@@ -4,7 +4,7 @@
 
 1. **Create a backup** ([Settings → Back up now](../funktionen/einstellungen.md#backup)).
 2. **Close** Open ClubManager.
-3. Download the new version from the [releases page](https://github.com/Waschndolos/open-clubmanager/releases) and **install it over the old version**. Your database file and settings are kept.
+3. Download the new version from the [releases page](https://github.com/nordbriselabs/open-clubmanager/releases) and **install it over the old version**. Your database file and settings are kept.
 4. Start Open ClubManager.
 5. Check the [release notes](versionshinweise.md) to see whether the new version needs manual steps (rare).
 
@@ -42,4 +42,4 @@ With collaboration, all devices exchange changes in a shared format. Therefore:
 
 ## If something goes wrong
 
-- If the program doesn't start after the update or shows a database error: **don't delete anything**, keep the backup at hand and report it in the [issue tracker](https://github.com/Waschndolos/open-clubmanager/issues) (without real member data).
+- If the program doesn't start after the update or shows a database error: **don't delete anything**, keep the backup at hand and report it in the [issue tracker](https://github.com/nordbriselabs/open-clubmanager/issues) (without real member data).

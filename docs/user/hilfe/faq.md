@@ -44,4 +44,4 @@
 
 ## Probleme melden
 
-Fehler gefunden oder eine Idee? Melde dich im [Issue-Tracker auf GitHub](https://github.com/Waschndolos/open-clubmanager/issues). Bitte schicke dabei **keine echten Mitgliederdaten** mit.
+Fehler gefunden oder eine Idee? Melde dich im [Issue-Tracker auf GitHub](https://github.com/nordbriselabs/open-clubmanager/issues). Bitte schicke dabei **keine echten Mitgliederdaten** mit.

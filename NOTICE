@@ -1,5 +1,5 @@
 Open ClubManager
-Copyright (C) 2024-2026 Waschndolos and contributors
+Copyright (C) 2024-2026 nordbriselabs and contributors
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU Affero General Public License as published by the Free
@@ -9,9 +9,18 @@ later version. See the LICENSE file.
 Third-party components are used under their own licenses; see the files in the
 "licenses/" directory.
 
+Open ClubManager is a project by nordbriselabs (https://nordbriselabs.de).
+
 Name and logo
 -------------
 The source code is licensed under the AGPL. This does not grant any rights in
-the name "Open ClubManager", the logo or the icons beyond what is needed to
-describe the origin of the software truthfully. Modified versions should not
-suggest that they are the official release.
+the names "Open ClubManager" and "nordbriselabs", their logos or the icons
+beyond what is needed to describe the origin of the software truthfully.
+Modified versions should not suggest that they are the official release.
+How the nordbriselabs name and logo are used is set out in
+https://github.com/nordbriselabs/corporate-identity.
+
+Fonts
+-----
+Space Grotesk and JetBrains Mono are used under the SIL Open Font License 1.1
+(https://openfontlicense.org).

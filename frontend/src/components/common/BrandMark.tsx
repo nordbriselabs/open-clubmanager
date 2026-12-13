@@ -1,5 +1,6 @@
 import { Box, Typography } from "@mui/material";
 import { keyframes, useTheme } from "@mui/material/styles";
+import { nbl } from "../../theme/createAppTheme";
 
 const drawRing = keyframes`
     from { stroke-dashoffset: 100; }
@@ -24,8 +25,12 @@ type BrandMarkProps = {
 /** Badge plus wordmark: an open "C" for club, with the accent dot sitting in the opening. */
 export default function BrandMark({ compact = false, inverted = false, size = 32, animated = false }: BrandMarkProps) {
     const theme = useTheme();
-    const badge = inverted ? "#FFFFFF" : theme.palette.primary.main;
-    const ring = inverted ? theme.palette.primary.dark : theme.palette.primary.contrastText;
+    // App icon colours from the nordbriselabs corporate identity: Schaum ring and
+    // Gischt dot on Tiefsee; inverted (on a Tiefsee panel) the badge turns Schaum.
+    const isDark = theme.palette.mode === "dark";
+    const badge = inverted ? nbl.schaum : isDark ? "#123A5E" : nbl.tiefsee;
+    const ring = inverted ? nbl.tiefsee : nbl.schaum;
+    const dot = inverted ? nbl.brise : nbl.gischt;
 
     return (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
@@ -50,7 +55,7 @@ export default function BrandMark({ compact = false, inverted = false, size = 32
                     cx={24.6}
                     cy={16}
                     r={2.3}
-                    fill={theme.custom.accent}
+                    fill={dot}
                     style={animated ? { transformBox: "fill-box", transformOrigin: "center", animation: `${popDot} 0.5s ease-out 1.2s both` } : undefined}
                 />
             </Box>
@@ -60,10 +65,10 @@ export default function BrandMark({ compact = false, inverted = false, size = 32
                     noWrap
                     sx={{
                         fontFamily: theme.typography.h1.fontFamily,
-                        fontWeight: 700,
-                        fontSize: size * 0.53,
+                        fontWeight: 600,
+                        fontSize: size * 0.55,
                         letterSpacing: "-0.02em",
-                        color: inverted ? "#FFFFFF" : "text.primary",
+                        color: inverted ? nbl.schaum : "text.primary",
                         lineHeight: 1,
                     }}
                 >

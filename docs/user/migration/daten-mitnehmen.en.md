@@ -15,7 +15,7 @@ Your data belongs to the club. You can get it out of Open ClubManager at any tim
 
 The database file is a regular **SQLite** database. Free tools like [DB Browser for SQLite](https://sqlitebrowser.org/) can open it and export every table as CSV, even without Open ClubManager. That's the way to do a complete move to other software.
 
-The table structure is described in the [data model](https://github.com/Waschndolos/open-clubmanager/blob/main/docs/data-model.md).
+The table structure is described in the [data model](https://github.com/nordbriselabs/open-clubmanager/blob/main/docs/data-model.md).
 
 !!! warning
     Only open the database while Open ClubManager is **closed**, and preferably work on a copy. Editing the database directly is not supported and can cause inconsistencies with collaboration.

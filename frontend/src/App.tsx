@@ -5,8 +5,8 @@ import {NotificationProvider} from "./context/NotificationContext";
 import {AuthProvider} from "./context/AuthContext";
 import {CollaborationProvider} from "./context/CollaborationContext";
 import './i18n';
-import '@fontsource-variable/figtree';
-import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/space-grotesk';
+import '@fontsource-variable/jetbrains-mono';
 
 /**
  * Root application component that composes all application-level providers

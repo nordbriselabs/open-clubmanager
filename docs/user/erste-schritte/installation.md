@@ -14,10 +14,10 @@ Open ClubManager ist ein Desktop-Programm. Es gibt keine Web-Version – du inst
 
 ## Herunterladen
 
-Die Installationsdateien findest du auf der [Release-Seite des Projekts](https://github.com/Waschndolos/open-clubmanager/releases).
+Die Installationsdateien findest du auf der [Release-Seite des Projekts](https://github.com/nordbriselabs/open-clubmanager/releases).
 
 !!! info "Noch keine fertigen Installer"
-    Solange es noch keine erste Version gibt, sind dort noch keine Installationsdateien. Wer technisch versiert ist, kann das Programm selbst bauen – siehe [README des Projekts](https://github.com/Waschndolos/open-clubmanager#development).
+    Solange es noch keine erste Version gibt, sind dort noch keine Installationsdateien. Wer technisch versiert ist, kann das Programm selbst bauen – siehe [README des Projekts](https://github.com/nordbriselabs/open-clubmanager#development).
 
 === "Windows"
 

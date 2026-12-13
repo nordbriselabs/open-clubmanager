@@ -54,9 +54,11 @@ export function useChartStyle() {
         positive: theme.palette.primary.main,
         negative: theme.palette.error.main,
         accent: theme.custom.accent,
+        // Led by the nordbriselabs colours (Tiefsee, Brise, Gischt), plus two warm
+        // and one cool tone so up to six series stay distinguishable.
         series: isDark
-            ? ['#5BC49A', '#E3A72F', '#6AB7E8', '#C99BE0', '#F08A7E', '#9FB7AC']
-            : ['#1E5A46', '#C98A12', '#2B6CB0', '#8E5BA8', '#C0392B', '#7C8C85'],
+            ? ['#5FD3C9', '#9FB6C8', '#E0B36A', '#7FB8E6', '#F08A7E', '#2FB5AC']
+            : ['#0E2A47', '#138A86', '#D08A3C', '#5FA8D3', '#C0392B', '#9FB6C8'],
         grid: theme.palette.divider,
         tick: { fontSize: 12, fill: theme.palette.text.secondary },
         tooltip: {

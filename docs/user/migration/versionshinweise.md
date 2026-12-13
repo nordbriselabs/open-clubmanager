@@ -7,7 +7,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 !!! success "Aktuell keine manuellen Schritte nötig"
     Bisher gibt es keine Version, die Handarbeit beim Update erfordert.
 
-Die vollständige Liste der Änderungen jeder Version findest du auf der [Release-Seite](https://github.com/Waschndolos/open-clubmanager/releases).
+Die vollständige Liste der Änderungen jeder Version findest du auf der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases).
 
 <!--
 Neue Einträge oben einfügen, hier und in versionshinweise.en.md (englisch). Vorlage: docs/templates/migration-guide.md

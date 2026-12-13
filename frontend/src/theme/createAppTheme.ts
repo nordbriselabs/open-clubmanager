@@ -1,41 +1,56 @@
 import { alpha, createTheme, ThemeOptions } from '@mui/material/styles';
 
 /**
- * Design tokens for Open ClubManager.
+ * Design tokens for Open ClubManager, taken from the nordbriselabs corporate
+ * identity (github.com/nordbriselabs/corporate-identity, `--nbl-*` tokens).
  *
- * Pine green is the club colour, pennant amber is the single accent and is
- * used sparingly (highlights, attention). Surfaces are separated by hairline
- * borders rather than shadows; radii follow hierarchy (surfaces > controls).
+ * Tiefsee is the main colour (text, dark surfaces, primary buttons), Brise is
+ * the accent on light ground and Gischt the accent on dark ground. Surfaces are
+ * flat and separated by hairline borders, no gradients; radii follow hierarchy
+ * (surfaces > controls).
  */
+export const nbl = {
+    tiefsee: '#0E2A47',
+    brise: '#138A86',
+    gischt: '#5FD3C9',
+    schaum: '#E8F4F3',
+    nebel: '#F3F6F8',
+    textMuted: '#4A5D6B',
+    textMutedDark: '#9FB6C8',
+} as const;
+
 export const tokens = {
     light: {
-        primary: '#1E5A46',
-        primaryLight: '#2F7A60',
-        primaryDark: '#143D30',
-        accent: '#C98A12',
-        canvas: '#F4F6F3',
+        primary: nbl.tiefsee,
+        primaryLight: '#1C4066',
+        primaryDark: '#071A2E',
+        accent: nbl.brise,
+        canvas: nbl.nebel,
         surface: '#FFFFFF',
-        sunken: '#EDF0EC',
-        ink: '#15201B',
-        inkMuted: '#5C6B64',
-        line: '#E1E6E0',
+        sunken: '#EAF0F3',
+        ink: nbl.tiefsee,
+        inkMuted: nbl.textMuted,
+        line: '#E2E9EE',
+        tint: nbl.schaum,
     },
     dark: {
-        primary: '#5BC49A',
-        primaryLight: '#7FD4B1',
-        primaryDark: '#3E9E78',
-        accent: '#E3A72F',
-        canvas: '#0F1513',
-        surface: '#161E1B',
-        sunken: '#121916',
-        ink: '#E6EEE9',
-        inkMuted: '#91A39A',
-        line: '#24302B',
+        primary: nbl.gischt,
+        primaryLight: '#8BE2DA',
+        primaryDark: '#2FB5AC',
+        accent: nbl.gischt,
+        canvas: '#071A2E',
+        surface: '#0B2239',
+        sunken: '#061627',
+        ink: nbl.schaum,
+        inkMuted: nbl.textMutedDark,
+        line: '#1A3450',
+        tint: '#0F3044',
     },
 } as const;
 
-export const fontDisplay = '"Bricolage Grotesque Variable", "Figtree Variable", system-ui, sans-serif';
-export const fontBody = '"Figtree Variable", system-ui, -apple-system, "Segoe UI", sans-serif';
+export const fontDisplay = '"Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif';
+export const fontBody = '"Space Grotesk Variable", "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif';
+export const fontMono = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
 
 export function createAppTheme(mode: 'light' | 'dark') {
     const c = tokens[mode];
@@ -48,14 +63,14 @@ export function createAppTheme(mode: 'light' | 'dark') {
                 main: c.primary,
                 light: c.primaryLight,
                 dark: c.primaryDark,
-                contrastText: isDark ? '#0C1712' : '#FFFFFF',
+                contrastText: isDark ? nbl.tiefsee : '#FFFFFF',
             },
             secondary: {
                 main: c.accent,
-                contrastText: '#1B1404',
+                contrastText: isDark ? nbl.tiefsee : '#FFFFFF',
             },
-            info: { main: isDark ? '#6AB7E8' : '#2B6CB0' },
-            success: { main: isDark ? '#5BC49A' : '#2E7D57' },
+            info: { main: isDark ? '#7FB8E6' : '#24639B' },
+            success: { main: isDark ? '#6FCF97' : '#2E7D57' },
             warning: { main: isDark ? '#E3A72F' : '#B7791F' },
             error: { main: isDark ? '#F08A7E' : '#C0392B' },
             background: {
@@ -74,31 +89,33 @@ export function createAppTheme(mode: 'light' | 'dark') {
         },
         typography: {
             fontFamily: fontBody,
-            h1: { fontFamily: fontDisplay, fontWeight: 700, letterSpacing: '-0.025em' },
-            h2: { fontFamily: fontDisplay, fontWeight: 700, letterSpacing: '-0.02em' },
-            h3: { fontFamily: fontDisplay, fontWeight: 700, letterSpacing: '-0.02em' },
-            h4: { fontFamily: fontDisplay, fontWeight: 700, letterSpacing: '-0.015em', fontSize: '1.875rem' },
-            h5: { fontFamily: fontDisplay, fontWeight: 650, letterSpacing: '-0.01em' },
-            h6: { fontFamily: fontDisplay, fontWeight: 650, letterSpacing: '-0.005em', fontSize: '1.0625rem' },
+            h1: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.025em' },
+            h2: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.02em' },
+            h3: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.02em' },
+            h4: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.015em', fontSize: '1.875rem' },
+            h5: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.01em' },
+            h6: { fontFamily: fontDisplay, fontWeight: 600, letterSpacing: '-0.005em', fontSize: '1.0625rem' },
             subtitle1: { fontWeight: 600 },
             subtitle2: { fontWeight: 600 },
             body1: { lineHeight: 1.55 },
             body2: { lineHeight: 1.5 },
             button: { fontWeight: 600, textTransform: 'none', letterSpacing: 0 },
-            overline: { textTransform: 'none', letterSpacing: 0, fontWeight: 600 },
+            overline: { fontFamily: fontMono, textTransform: 'none', letterSpacing: 0, fontWeight: 500 },
         },
         shape: { borderRadius: 10 },
         custom: {
             border: `1px solid ${c.line}`,
-            boxShadow: isDark ? '0 1px 2px rgba(0,0,0,0.4)' : '0 1px 2px rgba(21,32,27,0.05)',
+            boxShadow: isDark ? '0 1px 2px rgba(0,0,0,0.4)' : '0 1px 2px rgba(14,42,71,0.05)',
             accent: c.accent,
             sunken: c.sunken,
+            tint: c.tint,
+            fontMono,
         },
         components: {
             MuiCssBaseline: {
                 styleOverrides: {
                     body: { backgroundColor: c.canvas, color: c.ink },
-                    '::selection': { backgroundColor: alpha(c.primary, 0.25) },
+                    '::selection': { backgroundColor: nbl.gischt, color: nbl.tiefsee },
                     ':focus-visible': { outline: `2px solid ${c.primary}`, outlineOffset: 2 },
                 },
             },
@@ -149,7 +166,7 @@ export function createAppTheme(mode: 'light' | 'dark') {
                     root: {
                         backgroundColor: isDark ? c.sunken : c.surface,
                         borderRadius: 8,
-                        '& .MuiOutlinedInput-notchedOutline': { borderColor: isDark ? '#2C3934' : '#D3DAD3' },
+                        '& .MuiOutlinedInput-notchedOutline': { borderColor: isDark ? '#21405E' : '#CFD9E1' },
                         '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: alpha(c.primary, 0.6) },
                         '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: c.primary, borderWidth: 2 },
                     },
@@ -163,11 +180,12 @@ export function createAppTheme(mode: 'light' | 'dark') {
                     root: {
                         borderRadius: 8,
                         '&.Mui-selected': {
-                            backgroundColor: alpha(c.primary, isDark ? 0.16 : 0.09),
-                            color: c.primary,
-                            '& .MuiListItemIcon-root': { color: c.primary },
+                            backgroundColor: c.tint,
+                            color: c.ink,
+                            fontWeight: 600,
+                            '& .MuiListItemIcon-root': { color: c.accent },
                         },
-                        '&.Mui-selected:hover': { backgroundColor: alpha(c.primary, isDark ? 0.22 : 0.13) },
+                        '&.Mui-selected:hover': { backgroundColor: alpha(c.accent, isDark ? 0.24 : 0.16) },
                     },
                 },
             },
@@ -176,7 +194,7 @@ export function createAppTheme(mode: 'light' | 'dark') {
                     paper: {
                         border: `1px solid ${c.line}`,
                         borderRadius: 16,
-                        boxShadow: isDark ? '0 24px 64px rgba(0,0,0,0.5)' : '0 24px 64px rgba(21,32,27,0.16)',
+                        boxShadow: isDark ? '0 24px 64px rgba(0,0,0,0.5)' : '0 24px 64px rgba(14,42,71,0.16)',
                     },
                 },
             },
@@ -185,7 +203,7 @@ export function createAppTheme(mode: 'light' | 'dark') {
                     paper: {
                         border: `1px solid ${c.line}`,
                         borderRadius: 12,
-                        boxShadow: isDark ? '0 12px 32px rgba(0,0,0,0.45)' : '0 12px 32px rgba(21,32,27,0.12)',
+                        boxShadow: isDark ? '0 12px 32px rgba(0,0,0,0.45)' : '0 12px 32px rgba(14,42,71,0.12)',
                     },
                 },
             },
@@ -194,21 +212,21 @@ export function createAppTheme(mode: 'light' | 'dark') {
                     paper: {
                         border: `1px solid ${c.line}`,
                         borderRadius: 12,
-                        boxShadow: isDark ? '0 12px 32px rgba(0,0,0,0.45)' : '0 12px 32px rgba(21,32,27,0.12)',
+                        boxShadow: isDark ? '0 12px 32px rgba(0,0,0,0.45)' : '0 12px 32px rgba(14,42,71,0.12)',
                     },
                 },
             },
             MuiTooltip: {
                 styleOverrides: {
                     tooltip: {
-                        backgroundColor: isDark ? c.ink : '#1B2621',
-                        color: isDark ? c.canvas : '#F4F6F3',
+                        backgroundColor: isDark ? c.ink : nbl.tiefsee,
+                        color: isDark ? c.canvas : nbl.schaum,
                         borderRadius: 6,
                         fontSize: '0.75rem',
                         fontWeight: 500,
                         padding: '5px 9px',
                     },
-                    arrow: { color: isDark ? c.ink : '#1B2621' },
+                    arrow: { color: isDark ? c.ink : nbl.tiefsee },
                 },
             },
             MuiAlert: {

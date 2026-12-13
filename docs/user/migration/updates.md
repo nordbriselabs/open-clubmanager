@@ -4,7 +4,7 @@
 
 1. **Datensicherung erstellen** ([Einstellungen → Jetzt sichern](../funktionen/einstellungen.md#datensicherung)).
 2. Open ClubManager **schließen**.
-3. Die neue Version von der [Release-Seite](https://github.com/Waschndolos/open-clubmanager/releases) herunterladen und **über die alte Version installieren**. Deine Datenbankdatei und Einstellungen bleiben erhalten.
+3. Die neue Version von der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases) herunterladen und **über die alte Version installieren**. Deine Datenbankdatei und Einstellungen bleiben erhalten.
 4. Open ClubManager starten.
 5. In den [Versionshinweisen](versionshinweise.md) nachsehen, ob die neue Version Handarbeit erfordert (selten).
 
@@ -42,4 +42,4 @@ Bei der Zusammenarbeit tauschen alle Geräte Änderungen in einem gemeinsamen Fo
 
 ## Bei Problemen
 
-- Startet das Programm nach dem Update nicht oder zeigt eine Fehlermeldung zur Datenbank: **nichts löschen**, Datensicherung bereithalten und im [Issue-Tracker](https://github.com/Waschndolos/open-clubmanager/issues) melden (ohne echte Mitgliederdaten).
+- Startet das Programm nach dem Update nicht oder zeigt eine Fehlermeldung zur Datenbank: **nichts löschen**, Datensicherung bereithalten und im [Issue-Tracker](https://github.com/nordbriselabs/open-clubmanager/issues) melden (ohne echte Mitgliederdaten).

@@ -32,4 +32,4 @@ Der Link gilt eine Stunde und nur einmal; forderst du einen neuen an, wird der a
 Ohne E-Mail-Versand gilt:
 
 - **Du bist nicht der einzige Administrator:** Bitte einen anderen Administrator, dein Benutzerkonto in der [Benutzerverwaltung](../funktionen/benutzer.md) zu löschen und neu anzulegen.
-- **Du bist der einzige Administrator:** Spiele eine [Datensicherung](../funktionen/einstellungen.md#datensicherung) ein, deren Passwort du noch kennst, oder wende dich an die [Community](https://github.com/Waschndolos/open-clubmanager/issues).
+- **Du bist der einzige Administrator:** Spiele eine [Datensicherung](../funktionen/einstellungen.md#datensicherung) ein, deren Passwort du noch kennst, oder wende dich an die [Community](https://github.com/nordbriselabs/open-clubmanager/issues).

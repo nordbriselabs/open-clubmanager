@@ -21,6 +21,7 @@ import HouseholdAlerts from '../../components/dashboard/HouseholdAlerts';
 import MembersBySectionChart from '../../components/dashboard/MembersBySectionChart';
 import { useNavGroups } from '../../components/menu/navItems';
 import { useStatistics, useChartStatistics } from '../../hooks/statistics';
+import { nbl } from '../../theme/createAppTheme';
 
 // Statistic ids as delivered by GET /statistics (server/internal/handlers/statistics.go).
 const STAT = { members: 1, activeMembers: 2, groups: 3, roles: 4, sections: 5, fees: 6, paidFees: 7 } as const;
@@ -47,10 +48,10 @@ export default function Dashboard() {
     const paidFees = stat(STAT.paidFees);
     const number = new Intl.NumberFormat(i18n.language);
 
-    // The member panel is the one solid pine surface on the page.
+    // The member panel is the one solid Tiefsee surface on the page (nordbriselabs CI).
     const hero = theme.palette.mode === 'dark'
-        ? { bg: '#173F31', fg: '#E6EEE9' }
-        : { bg: theme.palette.primary.main, fg: '#FFFFFF' };
+        ? { bg: '#10304F', fg: nbl.schaum, accent: nbl.gischt }
+        : { bg: nbl.tiefsee, fg: '#FFFFFF', accent: nbl.gischt };
 
     const now = new Date();
     const today = now.toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -99,7 +100,7 @@ export default function Dashboard() {
                             sx={{ position: 'absolute', right: 24, top: 24, width: 44 }}
                         >
                             <rect x="0" y="0" width="2.5" height="32" rx="1.25" fill={hero.fg} opacity={0.5} />
-                            <path d="M2.5 1.5 L44 10 L2.5 18.5 Z" fill={theme.custom.accent} />
+                            <path d="M2.5 1.5 L44 10 L2.5 18.5 Z" fill={hero.accent} />
                         </Box>
                         <Typography sx={{ fontWeight: 600, opacity: 0.85, mb: 1 }}>{t('dashboard.stats.members')}</Typography>
                         {loaded ? (
@@ -136,7 +137,7 @@ export default function Dashboard() {
                                             height: 8,
                                             borderRadius: 4,
                                             bgcolor: alpha(hero.fg, 0.18),
-                                            '& .MuiLinearProgress-bar': { borderRadius: 4, bgcolor: hero.fg },
+                                            '& .MuiLinearProgress-bar': { borderRadius: 4, bgcolor: hero.accent },
                                         }}
                                     />
                                 </>

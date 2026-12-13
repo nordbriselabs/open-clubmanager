@@ -32,4 +32,4 @@ The link is valid for one hour and works only once; requesting a new one invalid
 Without email sending:
 
 - **You are not the only administrator:** ask another administrator to delete your user account in [user management](../funktionen/benutzer.md) and create it again.
-- **You are the only administrator:** restore a [backup](../funktionen/einstellungen.md#backup) whose password you still know, or ask the [community](https://github.com/Waschndolos/open-clubmanager/issues) for help.
+- **You are the only administrator:** restore a [backup](../funktionen/einstellungen.md#backup) whose password you still know, or ask the [community](https://github.com/nordbriselabs/open-clubmanager/issues) for help.
