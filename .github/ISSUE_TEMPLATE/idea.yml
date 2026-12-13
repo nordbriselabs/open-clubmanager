@@ -1,0 +1,26 @@
+name: Idee (Gründer)
+description: Nur für den Gründer – eine Idee für Open ClubManager. Das Team plant, baut und merged sie selbst. Fragen und Vorschläge von außen bitte über „Feature request“.
+title: '<bereich>: '
+labels:
+  - idea
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Das Team zerlegt die Idee in kleine Issues, baut sie und merged sie ohne dich. Was es selbst
+        entschieden hat, steht in jedem PR unter „Getroffene Annahmen“. Einspruch: `on-hold` setzen
+        oder kommentieren. Vorziehen: Label `prio`.
+  - type: textarea
+    id: idee
+    attributes:
+      label: Was soll Open ClubManager können?
+      description: Ein Stichwort reicht, mehr Kontext hilft – Situation im Verein, was du siehst oder tust.
+    validations:
+      required: true
+  - type: textarea
+    id: warum
+    attributes:
+      label: Warum? (optional)
+      description: Für wen, welches Problem, was ist heute schlecht.
+    validations:
+      required: false

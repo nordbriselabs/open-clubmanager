@@ -1,0 +1,25 @@
+# The autonomous team reviews and merges these updates (CLAUDE.md, orchestrate skill step 4).
+# GitHub Actions are left out on purpose: workflow changes are founder paths.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /server
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      go-minor-patch: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch: { update-types: [minor, patch] }
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule: { interval: monthly }
+  - package-ecosystem: pip
+    directory: /docs
+    schedule: { interval: monthly }

@@ -1,0 +1,11 @@
+# Founder paths (CLAUDE.md → "Merging"): the autonomous team never merges changes to these.
+# Effective once the ruleset on main requires a code owner review.
+/CLAUDE.md                   @Waschndolos
+**/CLAUDE.md                 @Waschndolos
+/.claude/                    @Waschndolos
+/.github/                    @Waschndolos
+/scripts/guard/              @Waschndolos
+/LICENSE                     @Waschndolos
+/NOTICE                      @Waschndolos
+/licenses/                   @Waschndolos
+/src-tauri/tauri.conf.json   @Waschndolos
