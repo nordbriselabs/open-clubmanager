@@ -189,7 +189,7 @@ The software is provided "as is", without warranty. Whoever runs it is responsib
 
 ## About nordbriselabs
 
-Open ClubManager is a project by [nordbriselabs](https://nordbriselabs.de), a small, non-commercial lab that builds useful apps in the open: no paid tiers, no ads, no tracking, your data stays with you. The projects are built with a team of AI agents; a person decides and reviews. How we work and write: [nordbriselabs/hq](https://github.com/nordbriselabs/hq). Contact: [hallo@nordbriselabs.de](mailto:hallo@nordbriselabs.de).
+Open ClubManager is a project by [nordbriselabs](https://nordbriselabs.de), a small, non-commercial lab that builds useful apps in the open: no paid tiers, no ads, no tracking, your data stays with you. The projects are built with a team of AI agents; a person decides and reviews. How we work and write: [nordbriselabs/hq](https://github.com/nordbriselabs/hq). Contact: [info@nordbriselabs.de](mailto:info@nordbriselabs.de).
 
 <p align="center">
   <a href="https://nordbriselabs.de"><img src="assets/nordbriselabs-mark.svg" alt="nordbriselabs" width="40" /></a>
