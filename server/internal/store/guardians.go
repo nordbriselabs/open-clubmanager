@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Guardian is a guardian (Erziehungsberechtigte/r) of a member, either another

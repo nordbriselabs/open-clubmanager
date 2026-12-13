@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sepa"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sepa"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 // ── Finance Transactions ──────────────────────────────────────────────────────

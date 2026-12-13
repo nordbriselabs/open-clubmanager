@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/fees"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/fees"
 )
 
 // How a member's fee model is chosen.

@@ -10,7 +10,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // ProtocolVersion is the sync protocol version this package implements.

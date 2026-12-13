@@ -8,8 +8,8 @@ import (
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 // ── ListMembers ──────────────────────────────────────────────────────────────

@@ -9,10 +9,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
-	"github.com/Waschndolos/open-clubmanager/server/internal/reconcile"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/reconcile"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 type reconAllocationJSON struct {

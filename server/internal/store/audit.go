@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // AuditEntry is one row of the append-only audit log.

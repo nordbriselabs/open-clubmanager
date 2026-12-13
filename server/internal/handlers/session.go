@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // ValidateSession is an auth.SessionCheck: it rejects tokens whose account

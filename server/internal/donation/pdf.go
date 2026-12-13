@@ -3,7 +3,7 @@ package donation
 import (
 	"strings"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/pdfdoc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 )
 
 const (

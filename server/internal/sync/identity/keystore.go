@@ -13,7 +13,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // ErrNoKeys is returned by KeyStore.Load when no keys are stored under ref.

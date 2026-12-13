@@ -51,7 +51,7 @@ def go():
     out = ["# Third-party licenses – Go server\n"]
     for line in lines:
         mod, directory = line.split("|", 1)
-        if mod.startswith("github.com/Waschndolos/"):
+        if mod.startswith("github.com/nordbriselabs/"):
             continue
         files = license_files(directory)
         body = "\n\n".join(f"### {f}\n\n{read(os.path.join(directory, f))}" for f in files) or "_(no license file found)_"

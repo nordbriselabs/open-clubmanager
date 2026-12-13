@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 func TestDeviceIDVector(t *testing.T) {

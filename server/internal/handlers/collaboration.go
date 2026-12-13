@@ -12,14 +12,14 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/collab"
-	dbpkg "github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/acl"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/club"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/identity"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // Collab returns the collaboration service, e.g. to start its background

@@ -15,12 +15,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/config"
-	dbpkg "github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/handlers"
-	"github.com/Waschndolos/open-clubmanager/server/internal/httpguard"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/handlers"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/httpguard"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // bearerAuthRequired wraps the given handler so that requests must carry a

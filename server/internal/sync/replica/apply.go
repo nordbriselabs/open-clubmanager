@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 // Clock is the conflict-ordering tuple of a field write (§12, §14.1).

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Password reset tokens are local to this device. Only the SHA-256 hash of a

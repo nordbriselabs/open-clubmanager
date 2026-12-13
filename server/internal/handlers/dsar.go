@@ -7,9 +7,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/dsar"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/dsar"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // ExportMemberData creates the data subject access report (GDPR Art. 15/20)

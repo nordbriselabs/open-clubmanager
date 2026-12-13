@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 const device = "abcdefghijklmnopqrstuvwxyz"

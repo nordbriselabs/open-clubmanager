@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 type outboxEntry struct {

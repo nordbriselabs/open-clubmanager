@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // NamedEntity is a role, group or section.

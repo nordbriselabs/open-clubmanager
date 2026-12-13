@@ -3,8 +3,8 @@ package engine
 import (
 	"fmt"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename

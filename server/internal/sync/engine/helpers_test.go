@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/club"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/identity"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 var ctx = context.Background()

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
 func cand(v *Version) Candidate { return Candidate{Path: v.Path(), Raw: v.Raw, Sig: v.Sig} }

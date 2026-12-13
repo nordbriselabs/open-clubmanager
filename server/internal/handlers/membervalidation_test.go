@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // POST and PUT /members refuse invalid members with 400 VALIDATION_FAILED and

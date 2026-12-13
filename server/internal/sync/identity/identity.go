@@ -12,7 +12,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 var deviceIDEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)

@@ -3,7 +3,7 @@ package acl
 import (
 	"fmt"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Perm is the access a role grants on a scope. A scope missing from a role

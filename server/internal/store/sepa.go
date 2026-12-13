@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sepa"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sepa"
 )
 
 // creditorID is the primary key of the single sepa_creditor row.

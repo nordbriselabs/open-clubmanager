@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 type contextKey string

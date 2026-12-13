@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/pdfdoc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 )
 
 func display(v any) string {

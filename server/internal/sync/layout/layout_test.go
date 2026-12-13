@@ -3,7 +3,7 @@ package layout
 import (
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 const (
