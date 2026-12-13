@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Item is a piece of club inventory.

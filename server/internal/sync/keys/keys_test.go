@@ -7,7 +7,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 func TestWrapUnwrap(t *testing.T) {

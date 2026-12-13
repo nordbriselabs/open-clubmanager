@@ -20,21 +20,10 @@ export const kenBurns = keyframes`
     to { transform: scale(1.16) translate3d(-1.5%, -2%, 0); }
 `;
 
-export const driftA = keyframes`
-    0% { transform: translate3d(-10%, -8%, 0) scale(1); }
-    50% { transform: translate3d(22%, 14%, 0) scale(1.25); }
-    100% { transform: translate3d(-10%, -8%, 0) scale(1); }
-`;
-
-export const driftB = keyframes`
-    0% { transform: translate3d(14%, 10%, 0) scale(1.15); }
-    50% { transform: translate3d(-18%, -12%, 0) scale(0.9); }
-    100% { transform: translate3d(14%, 10%, 0) scale(1.15); }
-`;
-
-export const gridPan = keyframes`
-    from { background-position: 0 0; }
-    to { background-position: 48px 48px; }
+/** Wind lines of the nordbriselabs look: a short dash travels along each path. */
+export const blow = keyframes`
+    from { stroke-dashoffset: 1580; }
+    to { stroke-dashoffset: 0; }
 `;
 
 export const shake = keyframes`
@@ -47,11 +36,6 @@ export const shake = keyframes`
 export const sheen = keyframes`
     from { transform: translateX(-120%) skewX(-20deg); }
     to { transform: translateX(260%) skewX(-20deg); }
-`;
-
-export const pulseRing = keyframes`
-    0% { transform: scale(0.9); opacity: 0.7; }
-    100% { transform: scale(2.2); opacity: 0; }
 `;
 
 export const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";

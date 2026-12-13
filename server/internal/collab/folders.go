@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/acl"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
 var (

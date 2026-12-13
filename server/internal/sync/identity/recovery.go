@@ -12,7 +12,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // RecoveryKit holds the private parts of a club's root key (§5.2). It exists

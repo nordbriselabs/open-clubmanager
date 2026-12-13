@@ -9,7 +9,7 @@ import (
 	// this also works where the OS has none (e.g. the Windows desktop build).
 	_ "time/tzdata"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Event categories.

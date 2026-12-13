@@ -16,8 +16,8 @@ import (
 	"filippo.io/age"
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // Size is the length of a scope key.

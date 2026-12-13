@@ -1,4 +1,4 @@
-module github.com/Waschndolos/open-clubmanager/server
+module github.com/nordbriselabs/open-clubmanager/server
 
 go 1.25.0
 

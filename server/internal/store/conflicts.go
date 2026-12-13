@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 // Conflict is a row flagged because it holds a unique value that another live

@@ -5,8 +5,9 @@ import { ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import BrandMark from "../common/BrandMark";
 import ThemeToggle from "../header/ThemeToggle";
-import { tokens } from "../../theme/createAppTheme";
-import { driftA, driftB, fadeIn, gridPan, pulseRing, reveal, slideInLeft } from "./authAnimations";
+import { nbl } from "../../theme/createAppTheme";
+import NordbriseByline from "../common/NordbriseByline";
+import { blow, fadeIn, reveal, slideInLeft } from "./authAnimations";
 
 type AuthLayoutProps = {
     title: string;
@@ -21,17 +22,26 @@ type AuthLayoutProps = {
 /**
  * Split-screen frame for login, password reset and first-time setup:
  * a brand panel that says what the app is for, and a calm form column.
- * The panel is pure CSS (drifting orbs, a moving grid and a cursor spotlight)
- * so no image has to be shipped. Below the md breakpoint the panel is dropped and the form stands alone.
+ * The panel follows the nordbriselabs corporate identity: a flat Tiefsee surface
+ * with wind lines, a terminal-style eyebrow and the "a project by nordbriselabs"
+ * byline. Pure SVG and CSS, so no image has to be shipped. Below the md breakpoint the panel is dropped and the form stands alone.
  */
+/** Wind lines from the nordbriselabs homepage hero. */
+const WIND = [
+    "M-40 110 C240 70 500 160 780 100 S1240 50 1480 120",
+    "M-40 210 C200 150 420 270 700 210 S1180 140 1480 220",
+    "M-40 330 C260 280 520 390 820 320 S1260 270 1480 340",
+    "M-40 520 C220 470 480 580 760 520 S1220 450 1480 530",
+    "M-40 620 C300 580 560 680 880 610 S1300 560 1480 640",
+];
+
 export default function AuthLayout({ title, subtitle, eyebrow, children, formWidth = 400 }: AuthLayoutProps) {
     const { t } = useTranslation();
     const theme = useTheme();
     const points = t("auth.brand.points", { returnObjects: true }) as string[];
     const asideRef = useRef<HTMLElement>(null);
-    const glow = tokens.dark;
 
-    // Cursor spotlight: write CSS variables directly, no React re-renders on mousemove.
+    // Cursor parallax for the wind lines: write CSS variables directly, no React re-renders on mousemove.
     const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
         const el = asideRef.current;
         if (!el) return;
@@ -67,63 +77,34 @@ export default function AuthLayout({ title, subtitle, eyebrow, children, formWid
                     flexDirection: "column",
                     justifyContent: "space-between",
                     p: { md: 5, lg: 6 },
-                    color: "#FFFFFF",
+                    color: nbl.schaum,
                     overflow: "hidden",
                     isolation: "isolate",
-                    backgroundColor: "#143D30",
+                    backgroundColor: nbl.tiefsee,
                     animation: `${fadeIn} 0.9s ease both`,
-                    // Deep club-green gradient base
-                    "&::after": {
-                        content: '""',
-                        position: "absolute",
-                        inset: 0,
-                        zIndex: -3,
-                        backgroundImage: `linear-gradient(160deg, #143D30 0%, #0E2A21 55%, #0B211A 100%)`,
-                    },
                 }}
             >
-                {/* Drifting colour orbs (club green + pennant amber) */}
-                <Box aria-hidden sx={{ position: "absolute", inset: 0, zIndex: -2, pointerEvents: "none", mixBlendMode: "screen" }}>
-                    <Box
-                        sx={{
-                            position: "absolute", top: "-10%", left: "-15%", width: "75%", aspectRatio: "1",
-                            borderRadius: "50%", filter: "blur(70px)", opacity: 0.45,
-                            background: `radial-gradient(circle, ${glow.primary} 0%, transparent 68%)`,
-                            animation: `${driftA} 22s ease-in-out infinite`,
-                        }}
-                    />
-                    <Box
-                        sx={{
-                            position: "absolute", bottom: "-18%", right: "-20%", width: "70%", aspectRatio: "1",
-                            borderRadius: "50%", filter: "blur(80px)", opacity: 0.32,
-                            background: `radial-gradient(circle, ${glow.accent} 0%, transparent 68%)`,
-                            animation: `${driftB} 26s ease-in-out infinite`,
-                        }}
-                    />
+                {/* Wind lines (nordbriselabs style): flat strokes, a dash drifts along each */}
+                <Box
+                    aria-hidden
+                    component="svg"
+                    viewBox="0 0 1440 800"
+                    preserveAspectRatio="none"
+                    sx={{
+                        position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: -1, pointerEvents: "none",
+                        transform: "translate3d(calc(var(--px) * 10px), calc(var(--py) * 8px), 0)",
+                        transition: "transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)",
+                        "& path": { fill: "none", strokeLinecap: "round", strokeWidth: 2, vectorEffect: "non-scaling-stroke" },
+                        "& .base": { stroke: alpha(nbl.gischt, 0.1) },
+                        "& .gust": { strokeDasharray: "180 1400", animation: `${blow} 11s linear infinite` },
+                        "& .gust:nth-of-type(2n)": { stroke: nbl.brise, animationDuration: "14s", animationDelay: "-4s" },
+                        "& .gust:nth-of-type(2n+1)": { stroke: nbl.gischt, opacity: 0.7 },
+                        "& .gust:nth-of-type(3)": { animationDelay: "-7s", animationDuration: "13s" },
+                    }}
+                >
+                    {WIND.map((d) => <path key={`b${d}`} className="base" d={d} />)}
+                    {WIND.map((d) => <path key={`g${d}`} className="gust" d={d} />)}
                 </Box>
-
-                {/* Moving grid, faded out towards the edges */}
-                <Box
-                    aria-hidden
-                    sx={{
-                        position: "absolute", inset: 0, zIndex: -1, pointerEvents: "none", opacity: 0.5,
-                        backgroundImage: `linear-gradient(${alpha("#FFFFFF", 0.07)} 1px, transparent 1px), linear-gradient(90deg, ${alpha("#FFFFFF", 0.07)} 1px, transparent 1px)`,
-                        backgroundSize: "48px 48px",
-                        animation: `${gridPan} 14s linear infinite`,
-                        maskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, #000 20%, transparent 100%)",
-                        WebkitMaskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, #000 20%, transparent 100%)",
-                    }}
-                />
-
-                {/* Cursor spotlight */}
-                <Box
-                    aria-hidden
-                    sx={{
-                        position: "absolute", inset: 0, zIndex: -1, pointerEvents: "none",
-                        background: `radial-gradient(420px circle at var(--mx) var(--my), ${alpha(glow.primaryLight, 0.2)}, transparent 70%)`,
-                        transition: "background 0.15s linear",
-                    }}
-                />
 
                 <Box sx={{ animation: reveal(0.15, slideInLeft), width: "fit-content" }}>
                     <BrandMark inverted animated size={36} />
@@ -138,12 +119,19 @@ export default function AuthLayout({ title, subtitle, eyebrow, children, formWid
                 >
                     <Typography
                         component="p"
+                        sx={{ fontFamily: theme.custom.fontMono, fontSize: "0.9rem", color: nbl.gischt, mb: 2.5, animation: reveal(0.25, fadeIn) }}
+                        aria-hidden
+                    >
+                        › ~/open-clubmanager
+                    </Typography>
+                    <Typography
+                        component="p"
                         sx={{
                             fontFamily: theme.typography.h1.fontFamily,
-                            fontWeight: 700,
+                            fontWeight: 500,
                             fontSize: { md: "2.5rem", lg: "3rem" },
                             lineHeight: 1.05,
-                            letterSpacing: "-0.03em",
+                            letterSpacing: "-0.04em",
                             mb: 3,
                             animation: reveal(0.3, undefined, 1),
                         }}
@@ -158,22 +146,15 @@ export default function AuthLayout({ title, subtitle, eyebrow, children, formWid
                                     key={point}
                                     sx={{ display: "flex", gap: 1.25, alignItems: "flex-start", animation: reveal(0.55 + i * 0.14, slideInLeft) }}
                                 >
-                                    <Box sx={{ position: "relative", display: "grid", placeItems: "center", mt: "1px", flexShrink: 0 }}>
-                                        <Box
-                                            aria-hidden
-                                            sx={{
-                                                position: "absolute", width: 20, height: 20, borderRadius: "50%",
-                                                border: `1.5px solid ${theme.custom.accent}`,
-                                                animation: `${pulseRing} 3.2s ease-out ${1.2 + i * 0.6}s infinite`,
-                                            }}
-                                        />
-                                        <CheckRoundedIcon sx={{ fontSize: 20, color: theme.custom.accent }} />
-                                    </Box>
-                                    <Typography sx={{ color: alpha("#FFFFFF", 0.86), fontSize: "0.975rem" }}>{point}</Typography>
+                                    <CheckRoundedIcon aria-hidden sx={{ fontSize: 20, mt: "2px", flexShrink: 0, color: nbl.gischt }} />
+                                    <Typography sx={{ color: alpha(nbl.schaum, 0.88), fontSize: "0.975rem" }}>{point}</Typography>
                                 </Box>
                             ))}
                         </Box>
                     )}
+                </Box>
+                <Box sx={{ animation: reveal(1.1, fadeIn, 1) }}>
+                    <NordbriseByline inverted />
                 </Box>
             </Box>
 

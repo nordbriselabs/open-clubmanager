@@ -5,11 +5,11 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/layout"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/segment"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // SnapshotSpec names everything a snapshot file needs besides the state.

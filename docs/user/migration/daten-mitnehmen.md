@@ -15,7 +15,7 @@ Deine Daten gehören dem Verein. Du kannst sie jederzeit aus Open ClubManager he
 
 Die Datenbankdatei ist eine normale **SQLite**-Datenbank. Mit kostenlosen Werkzeugen wie [DB Browser for SQLite](https://sqlitebrowser.org/) kannst du sie öffnen und jede Tabelle als CSV exportieren – auch ohne Open ClubManager. Das ist der Weg für einen vollständigen Umzug in eine andere Software.
 
-Die Tabellenstruktur ist im [Datenmodell](https://github.com/Waschndolos/open-clubmanager/blob/main/docs/data-model.md) beschrieben.
+Die Tabellenstruktur ist im [Datenmodell](https://github.com/nordbriselabs/open-clubmanager/blob/main/docs/data-model.md) beschrieben.
 
 !!! warning
     Öffne die Datenbank nur, während Open ClubManager **geschlossen** ist, und arbeite am besten mit einer Kopie. Änderungen direkt in der Datenbank sind nicht vorgesehen und können bei der Zusammenarbeit zu Inkonsistenzen führen.

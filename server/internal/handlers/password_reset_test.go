@@ -14,10 +14,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/config"
-	dbpkg "github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // newResetTestAPI serves the public reset endpoints on a fresh database and

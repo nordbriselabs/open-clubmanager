@@ -204,7 +204,7 @@ Open ClubManager recognises a returned direct debit on import by its bank code o
 When you confirm the returned debit, the fee is **open** again and can be collected in a new [direct debit run](#direct-debit-sepa). Bank charges for the return remain as a rest without fee.
 
 !!! tip "Trying it with the demo data"
-    If you chose the demo data during setup, you can try the reconciliation with the example file [`testdata/camt053-reconciliation.xml`](https://github.com/Waschndolos/open-clubmanager/blob/main/testdata/camt053-reconciliation.xml): it contains certain, probable and unclear payments, a family transfer, a returned direct debit and a sponsoring income.
+    If you chose the demo data during setup, you can try the reconciliation with the example file [`testdata/camt053-reconciliation.xml`](https://github.com/nordbriselabs/open-clubmanager/blob/main/testdata/camt053-reconciliation.xml): it contains certain, probable and unclear payments, a family transfer, a returned direct debit and a sponsoring income.
 
 ## Donation receipts
 

@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // financeAuditEntities are the audit-log entities that belong to the

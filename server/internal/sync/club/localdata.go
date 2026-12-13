@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/identity"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/op"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 )
 
 // ErrLocalData is returned when joining a club while synced tables already

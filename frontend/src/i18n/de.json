@@ -38,7 +38,7 @@
         "setupComplete": "Einrichtung abgeschlossen! Bitte melde dich mit deinem neuen Admin-Konto an.",
         "forgotPassword": "Passwort vergessen?",
         "welcomeTitle": "Willkommen beim Open ClubManager",
-        "welcomeSubtitle": "Verwalte Mitglieder, Finanzen, Gruppen und Vereinsprozesse in einer modernen, klaren und schnellen Anwendung.",
+        "welcomeSubtitle": "Melde dich mit deinem Konto an. Deine Daten liegen auf diesem Rechner.",
         "errorInvalidCredentials": "Login fehlgeschlagen. Bitte überprüfe deine Eingaben.",
         "errorTooManyAttempts": "Zu viele Fehlversuche. Bitte warte einen Moment und versuche es erneut.",
         "showPassword": "Passwort anzeigen",
@@ -979,6 +979,7 @@
     },
     "auth": {
         "brand": {
+            "byline": "Ein Projekt von",
             "tagline": "Dein Verein. Alles an einem Ort.",
             "points": [
                 "Mitglieder, Beiträge und Abteilungen auf einen Blick",

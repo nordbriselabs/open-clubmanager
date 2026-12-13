@@ -38,7 +38,7 @@
         "setupComplete": "Setup complete! Please log in with your new admin account.",
         "forgotPassword": "Forgot password?",
         "welcomeTitle": "Welcome to Open ClubManager",
-        "welcomeSubtitle": "Manage members, finances, groups, and club processes in a modern, clear, and fast application.",
+        "welcomeSubtitle": "Sign in with your account. Your data is stored on this computer.",
         "errorInvalidCredentials": "Login failed. Please check your credentials.",
         "errorTooManyAttempts": "Too many failed attempts. Please wait a moment and try again.",
         "showPassword": "Show password",
@@ -979,6 +979,7 @@
     },
     "auth": {
         "brand": {
+            "byline": "A project by",
             "tagline": "Your club. All in one place.",
             "points": [
                 "Members, fees and sections at a glance",

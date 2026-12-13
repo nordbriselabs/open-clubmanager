@@ -1,4 +1,4 @@
-name: 🐛 Bug Report
+name: Bug Report
 description: Report an issue or unexpected behavior
 title: "[Bug] "
 labels: ["bug", "needs triage"]
@@ -73,9 +73,3 @@ body:
       placeholder: Paste logs here or add screenshots (use drag and drop)
     validations:
       required: false
-
-  - type: markdown
-    attributes:
-      value: |
-        🧭 This issue may be tracked in the project board:  
-        👉 [Open ClubManager Project Board](https://github.com/users/Waschndolos/projects/1)

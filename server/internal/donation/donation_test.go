@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/pdfdoc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 )
 
 func TestWords(t *testing.T) {

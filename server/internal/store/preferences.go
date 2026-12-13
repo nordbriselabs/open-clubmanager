@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Preference is a per-user UI setting kept on this device only.

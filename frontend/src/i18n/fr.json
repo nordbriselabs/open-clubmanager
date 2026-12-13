@@ -38,7 +38,7 @@
         "setupComplete": "Configuration terminée ! Veuillez vous connecter avec votre nouveau compte administrateur.",
         "forgotPassword": "Mot de passe oublié ?",
         "welcomeTitle": "Bienvenue sur Open ClubManager",
-        "welcomeSubtitle": "Gérez les membres, les finances, les groupes et les processus du club dans une application moderne, claire et rapide.",
+        "welcomeSubtitle": "Connectez-vous avec votre compte. Vos données sont stockées sur cet ordinateur.",
         "errorInvalidCredentials": "Échec de la connexion. Veuillez vérifier vos identifiants.",
         "errorTooManyAttempts": "Trop de tentatives échouées. Veuillez patienter un instant et réessayer.",
         "showPassword": "Afficher le mot de passe",
@@ -616,6 +616,7 @@
     },
     "auth": {
         "brand": {
+            "byline": "Un projet de",
             "tagline": "Votre club. Tout au même endroit.",
             "points": [
                 "Membres, cotisations et sections en un coup d’œil",

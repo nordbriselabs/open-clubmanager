@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/acl"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/layout"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/transport"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // inClub reports whether n has local club state.

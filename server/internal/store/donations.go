@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/donation"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/donation"
 )
 
 // donationSettingsID is the primary key of the single donation_settings row.

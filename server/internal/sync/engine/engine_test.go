@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/acl"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/layout"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 func strp(s string) *string { return &s }

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/hlc"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/identity"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/wire"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 const testClubID = "0190f5c2-7b1e-7c3a-9d2e-4b8a1f6e3c21"

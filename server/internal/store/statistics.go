@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Counts are the headline numbers of the dashboard.

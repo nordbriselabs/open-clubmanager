@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/acl"
-	"github.com/Waschndolos/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 func TestCreateAdoptsLocalData(t *testing.T) {

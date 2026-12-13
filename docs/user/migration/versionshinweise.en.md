@@ -7,7 +7,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 !!! success "Currently no manual steps needed"
     So far no version has required manual steps when updating.
 
-The full list of changes in each version is on the [releases page](https://github.com/Waschndolos/open-clubmanager/releases).
+The full list of changes in each version is on the [releases page](https://github.com/nordbriselabs/open-clubmanager/releases).
 
 <!--
 Add new entries at the top, in both versionshinweise.md (German) and this file.

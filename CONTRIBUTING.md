@@ -1,12 +1,12 @@
 # Contributing to ClubManager
 
-First of all, thank you for taking the time to contribute to **ClubManager**! 🙏
+First of all, thank you for taking the time to contribute to **Open ClubManager**!
 
 We welcome contributions of all kinds, including bug reports, feature requests, documentation improvements, and code contributions.
 
 ---
 
-## 🧰 Prerequisites
+## Prerequisites
 
 * Node.js >= 18
 * npm or pnpm
@@ -16,7 +16,7 @@ We welcome contributions of all kinds, including bug reports, feature requests, 
 
 ---
 
-## 🧪 Running the App Locally
+## Running the App Locally
 
 ### Quick Setup
 
@@ -60,7 +60,7 @@ Backend will be available at `http://localhost:3001`, and frontend at `http://lo
 
 ---
 
-## ✅ How to Contribute
+## How to Contribute
 
 ### 1. Fork & Clone
 
@@ -115,7 +115,7 @@ git push origin feature/my-feature-name
 
 ---
 
-## 📎 Code Style
+## Code Style
 
 * Use TypeScript consistently
 * Use 2-space indentation
@@ -124,7 +124,7 @@ git push origin feature/my-feature-name
 
 ---
 
-## 🚫 Please Avoid
+## Please Avoid
 
 * Changing unrelated files
 * Adding large new dependencies without discussion
@@ -133,7 +133,7 @@ git push origin feature/my-feature-name
 
 ---
 
-## 📜 Licensing of contributions
+## Licensing of contributions
 
 The project is licensed under [AGPL-3.0-or-later](LICENSE). By contributing you agree that your contribution is licensed under the same license.
 
@@ -141,10 +141,10 @@ We use the [Developer Certificate of Origin](https://developercertificate.org/) 
 
 ---
 
-## 🛡️ Code of Conduct
+## Code of Conduct
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Please be respectful, inclusive, and constructive in your collaboration.
 
 ---
 
-Thank you again for helping make ClubManager better! 💙
+Thank you again for helping make Open ClubManager better.

@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 // Field is one stored value. Label is shown in the PDF, Key is the JSON name.

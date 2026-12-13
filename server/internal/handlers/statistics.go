@@ -4,7 +4,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // GetStatistics returns aggregated statistics from the database.

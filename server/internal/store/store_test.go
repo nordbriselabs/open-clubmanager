@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 func newTestStore(t *testing.T) (*Store, *sql.DB) {

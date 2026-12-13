@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	dbpkg "github.com/Waschndolos/open-clubmanager/server/internal/db"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // BackupDatabase creates a ZIP archive containing a consistent snapshot of

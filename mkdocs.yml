@@ -1,10 +1,10 @@
 site_name: Open ClubManager – Benutzerhandbuch
 site_description: Benutzerhandbuch für Open ClubManager, die freie Desktop-Vereinsverwaltung.
-site_url: https://waschndolos.github.io/open-clubmanager/
-repo_url: https://github.com/Waschndolos/open-clubmanager
-repo_name: Waschndolos/open-clubmanager
+site_url: https://nordbriselabs.github.io/open-clubmanager/
+repo_url: https://github.com/nordbriselabs/open-clubmanager
+repo_name: nordbriselabs/open-clubmanager
 edit_uri: edit/main/docs/user/
-copyright: Open ClubManager · AGPL-3.0-or-later
+copyright: Open ClubManager · ein Projekt von <a href="https://nordbriselabs.de">nordbriselabs</a> · AGPL-3.0-or-later
 
 docs_dir: docs/user
 site_dir: site

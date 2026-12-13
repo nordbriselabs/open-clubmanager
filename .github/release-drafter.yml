@@ -1,24 +1,24 @@
 template: |
-  ## 🚀 What's New in this Release
+  ## What's New in this Release
 
   $CHANGES
 
-  📖 User guide: https://waschndolos.github.io/open-clubmanager/en/ (Deutsch: https://waschndolos.github.io/open-clubmanager/) · Update notes: https://waschndolos.github.io/open-clubmanager/en/migration/versionshinweise/
+  User guide: https://nordbriselabs.github.io/open-clubmanager/en/ (Deutsch: https://nordbriselabs.github.io/open-clubmanager/) · Update notes: https://nordbriselabs.github.io/open-clubmanager/en/migration/versionshinweise/
 
 name-template: 'Release v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 
 categories:
-  - title: ⚠️ Manual steps needed when updating
+  - title: Manual steps needed when updating
     labels:
       - breaking-change
-  - title: 🚀 Features
+  - title: Features
     labels:
       - feature
-  - title: 🐛 Bug Fixes
+  - title: Bug Fixes
     labels:
       - bug
-  - title: 🧰 Maintenance
+  - title: Maintenance
     labels:
       - chore
 

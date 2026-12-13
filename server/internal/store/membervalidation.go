@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/sepa"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sepa"
 )
 
 // Codes of a FieldError. The frontend translates them, so they are part of

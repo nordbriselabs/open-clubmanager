@@ -12,7 +12,7 @@ input:-webkit-autofill:hover,
 input:-webkit-autofill:focus,
 input:-webkit-autofill:active {
   -webkit-box-shadow: 0 0 0 30px #FFFFFF inset !important;
-  -webkit-text-fill-color: #15201B !important;
+  -webkit-text-fill-color: #0E2A47 !important;
   transition: background-color 5000s ease-in-out 0s;
 }
 
@@ -20,8 +20,8 @@ input:-webkit-autofill:active {
 .dark input:-webkit-autofill:hover,
 .dark input:-webkit-autofill:focus,
 .dark input:-webkit-autofill:active {
-  -webkit-box-shadow: 0 0 0 30px #121916 inset !important;
-  -webkit-text-fill-color: #E6EEE9 !important;
+  -webkit-box-shadow: 0 0 0 30px #061627 inset !important;
+  -webkit-text-fill-color: #E8F4F3 !important;
 }
 
 body {

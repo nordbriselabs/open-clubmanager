@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Waschndolos/open-clubmanager/server/internal/auth"
-	"github.com/Waschndolos/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 // Which app roles (of the login) may change which data. The device scopes of

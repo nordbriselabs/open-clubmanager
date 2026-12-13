@@ -10,6 +10,8 @@ declare module '@mui/material/styles' {
             boxShadow: string;
             accent: string;
             sunken: string;
+            tint: string;
+            fontMono: string;
         };
     }
     interface ThemeOptions {
@@ -18,6 +20,8 @@ declare module '@mui/material/styles' {
             boxShadow?: string;
             accent?: string;
             sunken?: string;
+            tint?: string;
+            fontMono?: string;
         };
     }
 }

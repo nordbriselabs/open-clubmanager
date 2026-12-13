@@ -9,19 +9,23 @@
   Members, fees, events, attendance, inventory – on your own computer, without a subscription, without a cloud account.
 </p>
 
+<p align="center"><sub>A project by <a href="https://nordbriselabs.de"><b>nordbrise</b><code>labs</code></a></sub></p>
+
 <p align="center">
-  <a href="https://github.com/Waschndolos/open-clubmanager/actions/workflows/ci.yml"><img src="https://github.com/Waschndolos/open-clubmanager/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" /></a>
-  <a href="https://waschndolos.github.io/open-clubmanager/"><img src="https://img.shields.io/badge/docs-Benutzerhandbuch-2e7d5b" alt="User documentation" /></a>
+  <a href="https://github.com/nordbriselabs/open-clubmanager/actions/workflows/ci.yml"><img src="https://github.com/nordbriselabs/open-clubmanager/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-0E2A47" alt="License: AGPL-3.0-or-later" /></a>
+  <a href="https://nordbriselabs.github.io/open-clubmanager/"><img src="https://img.shields.io/badge/docs-Benutzerhandbuch-138A86" alt="User documentation" /></a>
 </p>
 
 <p align="center">
   <img src="docs/user/assets/screenshots/dashboard.en.png" alt="Dashboard of Open ClubManager" width="860" />
 </p>
 
-> 🚧 **Status: under active development.** The local mode is usable for testing; collaboration (sync between board members) is being built. There is no stable release yet – do not manage real bank data with it before the 1.0 release and the planned cryptography review.
+> **Kurz auf Deutsch:** Open ClubManager ist ein kostenloses Programm für die Vereinsverwaltung auf deinem Rechner: Mitglieder, Beiträge, Termine, Anwesenheit und Inventar. Ohne Abo und ohne Konto in einer Cloud. Deine Daten bleiben bei dir. Das [Benutzerhandbuch](https://nordbriselabs.github.io/open-clubmanager/) gibt es auf Deutsch.
 
-📖 **User guide:** [English](https://waschndolos.github.io/open-clubmanager/en/) · [Deutsch](https://waschndolos.github.io/open-clubmanager/) – source in [`docs/user/`](docs/user)
+> **Status: in development.** The local mode is usable for testing; collaboration (sync between board members) is being built. There is no stable release yet – do not manage real bank data with it before the 1.0 release and the planned cryptography review.
+
+**User guide:** [English](https://nordbriselabs.github.io/open-clubmanager/en/) · [Deutsch](https://nordbriselabs.github.io/open-clubmanager/) – source in [`docs/user/`](docs/user)
 
 ---
 
@@ -47,7 +51,7 @@ When several people need to work on the same data, they can switch on **collabor
 
 ## Why use it?
 
-- **It costs nothing – forever.** AGPL licensed, no tiers, no per-member pricing.
+- **Free of charge.** AGPL licensed, no paid tiers, no per-member pricing, no ads.
 - **Your data stays with you.** One SQLite file on your computer. No vendor sees member data, no data processing agreement with a cloud provider is needed for the local mode.
 - **Works offline.** Training hall without Wi‑Fi? Attendance is recorded anyway and synced later.
 - **Made for volunteers.** German-first UI (also English and French), guided wizards, demo data to try everything out.
@@ -58,7 +62,7 @@ When several people need to work on the same data, they can switch on **collabor
 
 Open ClubManager is deliberately **local-first**: the desktop app is the product, every device has its own database, and collaboration is a sync of encrypted changes. This is a trade-off – here it is, honestly.
 
-### ✅ Advantages
+### Advantages
 
 | | |
 |---|---|
@@ -69,7 +73,7 @@ Open ClubManager is deliberately **local-first**: the desktop app is the product
 | **Fast** | Local database, no network round-trips; small native app (Tauri, ~10 MB). |
 | **Long-lived** | If the project stopped tomorrow, the app keeps working and your data is a plain SQLite file. |
 
-### ⚠️ Drawbacks
+### Drawbacks
 
 | | |
 |---|---|
@@ -85,25 +89,25 @@ If you need members to log in online, a website or a hosted multi-tenant system,
 
 ## Features
 
-| Area | What you can do | |
+| Area | What you can do | Screenshot |
 |---|---|---|
-| **Members** | Master data, address, bank details & SEPA mandate, entry/exit, groups, sections, roles; Excel import with column mapping and Excel export; GDPR data export | [📷](docs/user/assets/screenshots/members.en.png) |
-| **Families & households** | Households with a main payer, shared address/bank details, guardians for minors | [📷](docs/user/assets/screenshots/households.en.png) |
-| **Events** | Club calendar (month/week/list), recurring events, target groups, iCal export | [📷](docs/user/assets/screenshots/events.en.png) |
-| **Attendance** | Record training attendance (also offline), statistics, CSV/PDF export, trainer role | [📷](docs/user/assets/screenshots/attendance-stats.en.png) |
-| **Finance** | Cash book, member fees, fee models with automatic billing runs (age limits, pro rata, duplicate protection), open items, SEPA direct debit runs (pain.008 export for your bank), CAMT.053 bank statement import with payment reconciliation (suggested matches of payments and returned debits to open fees), donation receipts after the official German template (single/collective, annual run, numbered log with duplicates) | [📷](docs/user/assets/screenshots/finance.en.png) |
-| **Inventory** | Items, loans, condition, inspection schedules, maintenance log (optionally booked as expense) | [📷](docs/user/assets/screenshots/inventory.en.png) |
-| **Anniversaries & honors** | Upcoming membership anniversaries and round birthdays, recorded honors, CSV export | [📷](docs/user/assets/screenshots/honors.en.png) |
-| **Qualifications** | Coach licences, first aid, police clearance with expiry warnings | [📷](docs/user/assets/screenshots/qualifications.en.png) |
-| **Tasks** | Tasks for board members and roles, recurring, due dates | [📷](docs/user/assets/screenshots/tasks.en.png) |
-| **Administration** | Users and app roles, audit history, backup/restore, language, dark mode, global search (Ctrl/Cmd + K) | [📷](docs/user/assets/screenshots/settings.en.png) |
-| **Collaboration** *(in progress)* | Invite board members, roles per device, conflict resolution, emergency key | [📷](docs/user/assets/screenshots/collaboration.en.png) |
+| **Members** | Master data, address, bank details & SEPA mandate, entry/exit, groups, sections, roles; Excel import with column mapping and Excel export; GDPR data export | [view](docs/user/assets/screenshots/members.en.png) |
+| **Families & households** | Households with a main payer, shared address/bank details, guardians for minors | [view](docs/user/assets/screenshots/households.en.png) |
+| **Events** | Club calendar (month/week/list), recurring events, target groups, iCal export | [view](docs/user/assets/screenshots/events.en.png) |
+| **Attendance** | Record training attendance (also offline), statistics, CSV/PDF export, trainer role | [view](docs/user/assets/screenshots/attendance-stats.en.png) |
+| **Finance** | Cash book, member fees, fee models with automatic billing runs (age limits, pro rata, duplicate protection), open items, SEPA direct debit runs (pain.008 export for your bank), CAMT.053 bank statement import with payment reconciliation (suggested matches of payments and returned debits to open fees), donation receipts after the official German template (single/collective, annual run, numbered log with duplicates) | [view](docs/user/assets/screenshots/finance.en.png) |
+| **Inventory** | Items, loans, condition, inspection schedules, maintenance log (optionally booked as expense) | [view](docs/user/assets/screenshots/inventory.en.png) |
+| **Anniversaries & honors** | Upcoming membership anniversaries and round birthdays, recorded honors, CSV export | [view](docs/user/assets/screenshots/honors.en.png) |
+| **Qualifications** | Coach licences, first aid, police clearance with expiry warnings | [view](docs/user/assets/screenshots/qualifications.en.png) |
+| **Tasks** | Tasks for board members and roles, recurring, due dates | [view](docs/user/assets/screenshots/tasks.en.png) |
+| **Administration** | Users and app roles, audit history, backup/restore, language, dark mode, global search (Ctrl/Cmd + K) | [view](docs/user/assets/screenshots/settings.en.png) |
+| **Collaboration** *(in progress)* | Invite board members, roles per device, conflict resolution, emergency key | [view](docs/user/assets/screenshots/collaboration.en.png) |
 
-The full, illustrated description of every feature is in the **[user guide](https://waschndolos.github.io/open-clubmanager/en/)** (also available [in German](https://waschndolos.github.io/open-clubmanager/)).
+The full, illustrated description of every feature is in the **[user guide](https://nordbriselabs.github.io/open-clubmanager/en/)** (also available [in German](https://nordbriselabs.github.io/open-clubmanager/)).
 
 ## Download
 
-Installers for Windows (`.msi`/`.exe`), macOS (`.dmg`) and Linux (`.deb`/`.AppImage`/`.rpm`) will be published on the [Releases page](https://github.com/Waschndolos/open-clubmanager/releases) with the first release. Until then, build it yourself (see below).
+Installers for Windows (`.msi`/`.exe`), macOS (`.dmg`) and Linux (`.deb`/`.AppImage`/`.rpm`) will be published on the [Releases page](https://github.com/nordbriselabs/open-clubmanager/releases) with the first release. Until then, build it yourself (see below).
 
 ## How it works
 
@@ -162,7 +166,7 @@ Settings are read from `config.json` (default `~/.config/open-clubmanager/config
 > When running the backend for tests, always set `SERVER_CONFIG_FILE` and `DATABASE_PATH` to throwaway paths – otherwise setup overwrites the config of your installed app.
 </details>
 
-More: [CONTRIBUTING.md](CONTRIBUTING.md) · [Data model](docs/data-model.md) · [API reference (ReDoc)](https://waschndolos.github.io/open-clubmanager/api/) · [Architecture decisions](docs/adr)
+More: [CONTRIBUTING.md](CONTRIBUTING.md) · [Data model](docs/data-model.md) · [API reference (ReDoc)](https://nordbriselabs.github.io/open-clubmanager/api/) · [Architecture decisions](docs/adr)
 
 ### Documentation
 
@@ -183,6 +187,10 @@ Open ClubManager is free software under the **GNU Affero General Public License 
 
 The software is provided "as is", without warranty. Whoever runs it is responsible for complying with data protection law (e.g. GDPR) for the member data they manage. Project name, logo and icons: see [NOTICE](NOTICE). Third-party licenses: [`licenses/`](licenses).
 
----
+## About nordbriselabs
 
-<p align="center">Built by volunteers, for volunteers. 💚</p>
+Open ClubManager is a project by [nordbriselabs](https://nordbriselabs.de), a small, non-commercial lab that builds useful apps in the open: no paid tiers, no ads, no tracking, your data stays with you. The projects are built with a team of AI agents; a person decides and reviews. How we work and write: [nordbriselabs/hq](https://github.com/nordbriselabs/hq). Contact: [hallo@nordbriselabs.de](mailto:hallo@nordbriselabs.de).
+
+<p align="center">
+  <a href="https://nordbriselabs.de"><img src="assets/nordbriselabs-mark.svg" alt="nordbriselabs" width="40" /></a>
+</p>

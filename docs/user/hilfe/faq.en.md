@@ -44,4 +44,4 @@
 
 ## Reporting problems
 
-Found a bug or have an idea? Get in touch via the [issue tracker on GitHub](https://github.com/Waschndolos/open-clubmanager/issues). Please **don't include real member data**.
+Found a bug or have an idea? Get in touch via the [issue tracker on GitHub](https://github.com/nordbriselabs/open-clubmanager/issues). Please **don't include real member data**.
