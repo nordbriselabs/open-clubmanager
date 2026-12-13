@@ -137,6 +137,21 @@ export function splitCommand(command) {
 const WRAPPERS = new Set(['env', 'command', 'sudo', 'nice', 'nohup', 'time', 'exec', 'builtin']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'eval', 'source', '.', 'xargs', 'parallel']);
 
+/** `2>&1`, `>file`, `&>log`, `<in`: a redirection, with its target attached or in the next word. */
+const REDIRECTION = /^(\d*|&)(>>?|<<?|>&|<&|>\|)(.*)$/;
+
+/** Drops redirections and their targets, which the shell does not pass as arguments. @param {string[]} words */
+function stripRedirections(words) {
+  /** @type {string[]} */
+  const kept = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const match = REDIRECTION.exec(words[i]);
+    if (!match) kept.push(words[i]);
+    else if (match[3] === '') i += 1; // the target is the next word
+  }
+  return kept;
+}
+
 /** Drops `VAR=value` prefixes and wrappers such as `env` or `timeout 30`. @param {string[]} words */
 function stripPrefixes(words) {
   let i = 0;
@@ -532,7 +547,7 @@ export function checkCall(input, deps) {
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : deps.projectDir;
   const segments = splitCommand(command);
   for (const { words: allWords, raw } of segments) {
-    const words = stripPrefixes(allWords);
+    const words = stripPrefixes(stripRedirections(allWords));
     if (words.length === 0) continue;
     const name = path.basename(words[0]);
     const args = words.slice(1);
