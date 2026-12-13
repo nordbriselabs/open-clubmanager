@@ -115,6 +115,13 @@ describe('git push', () => {
     allowed('git push origin HEAD:claude/x');
     allowed('git -C /repo push origin claude/x');
   });
+  it('ignores shell redirections', () => {
+    allowed('git push -q -u origin claude/x 2>&1 | tail -1');
+    allowed('git push origin claude/x > /tmp/push.log 2>/dev/null');
+    allowed('git push origin claude/x &>/tmp/push.log');
+    blocked('git push origin main 2>&1');
+    blocked('git push origin main >/dev/null');
+  });
   it('blocks main, tags, force and deletes', () => {
     blocked('git push origin main');
     blocked('git push origin HEAD:main');
