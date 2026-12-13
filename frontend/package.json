@@ -18,7 +18,7 @@
     "@fontsource-variable/space-grotesk": "^5.3.1",
     "@mui/icons-material": "^7.3.7",
     "@mui/material": "^7.3.7",
-    "@mui/x-data-grid": "^8.27.1",
+    "@mui/x-data-grid": "^9.19.0",
     "@mui/x-date-pickers": "^8.27.0",
     "axios": "^1.13.5",
     "dayjs": "^1.11.19",
