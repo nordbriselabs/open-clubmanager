@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="assets/clubmanager-icon.png" alt="Open ClubManager" width="96" />
-</p>
-
-<h1 align="center">Open ClubManager</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup-negative.svg" />
+    <img src="assets/logo/lockup-color.svg" alt="Open ClubManager" width="420" />
+  </picture>
+</h1>
 
 <p align="center">
   <strong>Free desktop software for small clubs and associations (Vereine).</strong><br/>
