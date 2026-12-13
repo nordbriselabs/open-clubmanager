@@ -68,11 +68,7 @@ func main() {
 
 	api := handlers.New(&cfg, conn)
 	jwtAuth := auth.Middleware(cfg.JWTSecret, api.ValidateSession)
-	openapi.HandlerWithOptions(api, openapi.ChiServerOptions{
-		BaseURL:     "/api/v2",
-		BaseRouter:  router,
-		Middlewares: []openapi.MiddlewareFunc{api.ScopeGuard, auth.MiddlewareAllowing(cfg.JWTSecret, api.AllowAnonymous, api.ValidateSession)},
-	})
+	api.MountAPI(router, auth.MiddlewareAllowing(cfg.JWTSecret, api.AllowAnonymous, api.ValidateSession))
 
 	// Backup / restore endpoints are not part of the generated OpenAPI spec, so
 	// they are wired up manually here with the same JWT auth enforcement.
