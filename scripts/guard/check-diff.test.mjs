@@ -51,6 +51,10 @@ describe('check-diff', () => {
     assert.equal(findProblems([], lines, none).length, 4);
   });
 
+  it('does not flag the guard scripts that name the patterns', () => {
+    assert.deepEqual(findProblems([], [{ file: 'scripts/guard/check-diff.mjs', line: '// eslint-disable' }], none), []);
+  });
+
   it('blocks deleting a test while its code stays', () => {
     const changes = [{ status: 'D', path: 'server/internal/fees/fees_test.go' }];
     assert.equal(findProblems(changes, [], (f) => f === 'server/internal/fees/fees.go').length, 1);

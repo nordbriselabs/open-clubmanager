@@ -57,6 +57,8 @@ export function findProblems(changes, addedLines, exists) {
     }
   }
   for (const { file, line } of addedLines) {
+    // The guard scripts name these patterns themselves; they are founder paths anyway.
+    if (file.startsWith('scripts/guard/') || file.startsWith('.claude/hooks/')) continue;
     for (const rule of ADDED_LINE_RULES) {
       if (rule.files.test(file) && rule.pattern.test(line)) {
         problems.push(`${file}: adds ${rule.what}: ${line.trim().slice(0, 120)}`);
