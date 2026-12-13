@@ -13,7 +13,7 @@ strict: true
 theme:
   name: material
   language: de
-  logo: assets/logo.png
+  logo: assets/logo-mark.svg
   favicon: assets/logo.png
   font: false
   palette:
