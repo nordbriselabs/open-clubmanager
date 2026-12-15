@@ -115,6 +115,10 @@ func main() {
 	router.Get("/api/v2/attendance/stats", bearerAuthRequired(jwtAuth, api.AttendanceStats))
 	router.Get("/api/v2/attendance/export", bearerAuthRequired(jwtAuth, api.ExportAttendance))
 
+	// Reports as PDF or CSV, built locally.
+	router.Get("/api/v2/reports/members", bearerAuthRequired(jwtAuth, api.MemberListReport))
+	router.Get("/api/v2/reports/cash", bearerAuthRequired(jwtAuth, api.CashReport))
+
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))
 	router.Post("/api/v2/households", bearerAuthRequired(jwtAuth, api.CreateHousehold))
