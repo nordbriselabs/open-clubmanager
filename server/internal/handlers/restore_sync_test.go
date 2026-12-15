@@ -212,7 +212,10 @@ func setOwnSeq(t *testing.T, conn *sql.DB, deviceID string, seq int) {
 func TestRestoreWaitsForCollaboration(t *testing.T) {
 	e := newRestoreEnv(t)
 	req := e.restoreRequest(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
-	resume := e.api.Collab().Pause()
+	resume, err := e.api.Collab().Pause(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan int, 1)
 	go func() {
 		rec := httptest.NewRecorder()
@@ -236,5 +239,31 @@ func TestRestoreWaitsForCollaboration(t *testing.T) {
 	}
 	if got := e.markers(t); len(got) != 1 || got[0] != "restored@example.org" {
 		t.Errorf("markers after restore: %v", got)
+	}
+}
+
+// A restore gives up with RESTORE_SYNC_BUSY when the collaboration service
+// stays busy (here: held by the test, as a hung sync would hold it), before
+// any copy is made, and changes nothing.
+func TestRestoreGivesUpWhenCollaborationStaysBusy(t *testing.T) {
+	e := newRestoreEnv(t)
+	old := restorePauseTimeout
+	restorePauseTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { restorePauseTimeout = old })
+	resume, err := e.api.Collab().Pause(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
+	resume()
+	wantCode(t, status, resp, http.StatusServiceUnavailable, "RESTORE_SYNC_BUSY")
+	e.assertUntouched(t)
+	if copies := e.preRestoreCopies(t); len(copies) != 0 {
+		t.Errorf("pre-restore copies: %v", copies)
+	}
+
+	// Once the service is free, the restore goes through.
+	if status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")})); status != http.StatusOK {
+		t.Fatalf("restore after the service was free: %d %s", status, resp.Error)
 	}
 }

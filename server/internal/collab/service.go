@@ -103,10 +103,35 @@ func New(dbFn func() *sql.DB, pathFn func() string) *Service {
 // segment, invite or ACL version is written in between. resume may be called
 // more than once. The caller must not hold the lock behind the database
 // getter DB: sync runs and admin actions take it while holding s.mu.
-func (s *Service) Pause() (resume func()) {
-	s.mu.Lock()
+//
+// Pause gives up with ctx's error when ctx ends first (a sync hanging on an
+// unreachable folder); then nothing stays paused and resume is nil.
+func (s *Service) Pause(ctx context.Context) (resume func(), err error) {
+	// s.mu may be held by an operation that waits on the folder, so it is
+	// taken without blocking past ctx. Contention is rare; polling is enough.
+	for !s.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	// Wake the wait below when ctx ends. The callback takes s.mu, so the
+	// broadcast cannot slip in between the check of ctx and Wait.
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.idle.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
 	s.paused = true
 	for s.busy > 0 {
+		if err := ctx.Err(); err != nil {
+			s.paused = false
+			s.idle.Broadcast()
+			s.mu.Unlock()
+			return nil, err
+		}
 		s.idle.Wait()
 	}
 	var once sync.Once
@@ -116,7 +141,7 @@ func (s *Service) Pause() (resume func()) {
 			s.idle.Broadcast()
 			s.mu.Unlock()
 		})
-	}
+	}, nil
 }
 
 // waitUnpausedLocked blocks while a Pause waits for running work to end.
@@ -144,11 +169,20 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := s.Sync(ctx); err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, ErrLocked) {
+			if _, err := s.Sync(ctx); worthLogging(err) {
 				log.Printf("collab: background refresh: %v", err)
 			}
 		}
 	}
+}
+
+// worthLogging reports whether a background refresh error is logged. States
+// the status already shows and that last until the user acts (no club, keys
+// locked, sync blocked after a restore) would otherwise be logged every
+// RefreshInterval.
+func worthLogging(err error) bool {
+	return err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, ErrLocked) &&
+		!errors.Is(err, club.ErrSyncBlocked)
 }
 
 // keyStore returns the key store for the open database, protected with the

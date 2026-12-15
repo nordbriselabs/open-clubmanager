@@ -350,7 +350,9 @@ state of invites, the scope keys and key drafts, the clock epochs and the HLC;
 the higher value always wins. Own files the backup still wanted to upload at a
 `seq` the replaced database had already used are dropped. The state of the
 replaced database is read only after nothing can write to it any more (no
-sync run or admin action is in progress). If the marks cannot be carried over
+sync run or admin action is in progress); if a running one does not end
+within 30 seconds (for example while the folder is unreachable), the restore
+is refused and nothing changes. If the marks cannot be carried over
 safely — the backup belongs to another club or device identity, its newer ACL
 chain does not extend the replaced one, it holds a different own segment at an
 already used `seq`, its own stream is further along without its next pending

@@ -429,7 +429,8 @@
                 "BACKUP_CORRUPT": "The backup is damaged and cannot be restored. Your current data is unchanged.",
                 "BACKUP_TOO_NEW": "The backup comes from a newer version of Open ClubManager. Please update the app first. Your current data is unchanged.",
                 "RESTORE_COPY_FAILED": "The current database could not be copied, so nothing was restored. Please check the free disk space.",
-                "RESTORE_FAILED": "The backup could not be restored. The previous database is still active."
+                "RESTORE_FAILED": "The backup could not be restored. The previous database is still active.",
+                "RESTORE_SYNC_BUSY": "Synchronisation is still running, so nothing was restored. The current data is unchanged. Please try again later."
             },
             "lastBackup": "Last backup",
             "never": "No backup created yet",

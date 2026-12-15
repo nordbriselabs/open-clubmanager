@@ -429,7 +429,8 @@
                 "BACKUP_CORRUPT": "Die Sicherung ist beschädigt und kann nicht eingespielt werden. Die aktuellen Daten bleiben unverändert.",
                 "BACKUP_TOO_NEW": "Die Sicherung stammt aus einer neueren Version von Open ClubManager. Bitte aktualisieren Sie zuerst die App. Die aktuellen Daten bleiben unverändert.",
                 "RESTORE_COPY_FAILED": "Die aktuelle Datenbank konnte nicht gesichert werden, daher wurde nichts eingespielt. Bitte prüfen Sie den freien Speicherplatz.",
-                "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv."
+                "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv.",
+                "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut."
             },
             "lastBackup": "Letztes Backup",
             "never": "Noch kein Backup erstellt",

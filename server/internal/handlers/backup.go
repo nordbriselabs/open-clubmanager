@@ -182,7 +182,17 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// sync still running then could commit afterwards, so the restored
 	// database would hand out the same seq again. The pause is taken before
 	// a.dbMu, the order sync runs use.
-	resume := a.collab.Pause()
+	// A sync hanging on an unreachable folder must not hang the restore, which
+	// could then finish unnoticed much later: it gives up before any copy.
+	pauseCtx, cancel := context.WithTimeout(ctx, restorePauseTimeout)
+	resume, err := a.collab.Pause(pauseCtx)
+	cancel()
+	if err != nil {
+		log.Printf("restore: collaboration still busy after %s, nothing was changed: %v", restorePauseTimeout, err)
+		(&restoreFailure{http.StatusServiceUnavailable, "RESTORE_SYNC_BUSY",
+			"synchronisation is still running, nothing was changed; try again later"}).write(w)
+		return
+	}
 	defer resume()
 	a.dbMu.Lock()
 	defer a.dbMu.Unlock()
@@ -673,6 +683,10 @@ var carryOverSyncState = club.CarryOverSyncState
 // readPreviousSyncState reads the sync state of the database a restore
 // replaces; a variable so tests can make it fail.
 var readPreviousSyncState = club.ReadPreviousSyncState
+
+// restorePauseTimeout is how long RestoreDatabase waits for running sync runs
+// and admin actions to end; a variable so tests can shorten it.
+var restorePauseTimeout = 30 * time.Second
 
 // beforeSwap is called by RestoreDatabase right before the switch, after the
 // copy of the current database was made; tests use it to write to the current
