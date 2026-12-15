@@ -151,6 +151,43 @@ func TestCSVNeutralisesFormulas(t *testing.T) {
 	}
 }
 
+func TestCSVSafeLeadingWhitespace(t *testing.T) {
+	cases := map[string]string{
+		" =HYPERLINK(1)": "' =HYPERLINK(1)",
+		"\n=1+1":         "'\n=1+1",
+		"\t@SUM(A1)":     "'\t@SUM(A1)",
+		"\r+1":           "'\r+1",
+		"  -2+3":         "'  -2+3",
+		"=1":             "'=1",
+		" Jugend":        " Jugend",
+		"Jugend":         "Jugend",
+		"":               "",
+		"a=1":            "a=1",
+	}
+	for in, want := range cases {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMemberCSVNeutralisesGroupNameWithLeadingSpace(t *testing.T) {
+	m := store.Member{ID: "x", Number: 9, FirstName: "Eva", LastName: "Ernst", EntryDate: dayPtr("2020-01-01"),
+		Groups: []store.NamedEntity{{ID: "g9", Name: " =HYPERLINK(1)"}}}
+	tab, err := MemberList([]store.Member{m}, MemberListOptions{From: day("2026-01-01"), To: day("2026-12-31"), Status: StatusAll,
+		Columns: []Column{ColName, ColGroups}}, Labels("de"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var csv bytes.Buffer
+	if err := tab.CSV(&csv); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(csv.String(), "' =HYPERLINK(1)") {
+		t.Fatalf("group name formula not neutralised: %q", csv.String())
+	}
+}
+
 func tx(date, typ string, amount float64, category string) store.Transaction {
 	t := store.Transaction{Date: day(date), Type: typ, Amount: amount, Description: "x"}
 	if category != "" {
