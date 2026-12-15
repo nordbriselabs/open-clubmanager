@@ -28,5 +28,45 @@
       "Read(~/.config/gh/hosts.yml)",
       "Read(~/.git-credentials)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Monitor)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(Edit|Write|NotebookEdit|MultiEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(WebFetch|WebSearch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^[Mm][Cc][Pp]__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      }
+    ]
   }
 }
