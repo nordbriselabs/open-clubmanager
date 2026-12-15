@@ -1,8 +1,5 @@
 # Leitlinie Open ClubManager
 
-> **ENTWURF** des Teams, abgeleitet aus `README.md` und `docs/user/datenschutz.md`. Der Gründer
-> korrigiert ihn; danach gilt nur seine Fassung.
-
 Diese Datei schreibt und ändert nur der Gründer. Das Team plant jeden Milestone innerhalb
 dieser Leitlinie. Etwa eine halbe Seite reicht.
 

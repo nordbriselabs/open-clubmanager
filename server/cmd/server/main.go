@@ -115,6 +115,10 @@ func main() {
 	router.Get("/api/v2/attendance/stats", bearerAuthRequired(jwtAuth, api.AttendanceStats))
 	router.Get("/api/v2/attendance/export", bearerAuthRequired(jwtAuth, api.ExportAttendance))
 
+	// Reports as PDF or CSV, built locally.
+	router.Get("/api/v2/reports/members", bearerAuthRequired(jwtAuth, api.MemberListReport))
+	router.Get("/api/v2/reports/cash", bearerAuthRequired(jwtAuth, api.CashReport))
+
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))
 	router.Post("/api/v2/households", bearerAuthRequired(jwtAuth, api.CreateHousehold))
@@ -123,6 +127,9 @@ func main() {
 	router.Get("/api/v2/members/{id}/guardians", bearerAuthRequired(jwtAuth, api.ListGuardians))
 	router.Post("/api/v2/members/{id}/guardians", bearerAuthRequired(jwtAuth, api.CreateGuardian))
 	router.Delete("/api/v2/guardians/{id}", bearerAuthRequired(jwtAuth, api.DeleteGuardian))
+
+	// Recipients for e-mails and letters (BCC list, mailto:, CSV); nothing is sent.
+	router.Get("/api/v2/mail-recipients", bearerAuthRequired(jwtAuth, api.ListMailRecipients))
 
 	// SEPA direct debit runs (pain.008) for member fees.
 	router.Get("/api/v2/sepa/creditor", bearerAuthRequired(jwtAuth, api.GetSEPACreditor))
