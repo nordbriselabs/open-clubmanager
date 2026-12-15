@@ -160,28 +160,112 @@ func TestRecoverInterruptedRestoreWithoutLeftoversDoesNothing(t *testing.T) {
 	}
 }
 
-func TestRecoverInterruptedRestoreNeverOverwrites(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "club.db")
-	files := map[string]string{
-		dbPath + ".restore-old":     "previous",
-		dbPath + ".restore-old-wal": "previous wal",
-		dbPath + "-wal":             "other wal",
-	}
+func writeFiles(t *testing.T, files map[string]string) {
+	t.Helper()
 	for name, data := range files {
 		if err := os.WriteFile(name, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := RecoverInterruptedRestore(dbPath); err == nil {
-		t.Fatal("recovery over an existing journal succeeded")
-	}
+}
+
+func assertFiles(t *testing.T, files map[string]string) {
+	t.Helper()
 	for name, want := range files {
 		if data, err := os.ReadFile(name); err != nil || string(data) != want {
 			t.Errorf("%s = %q (%v), want %q", name, data, err, want)
 		}
 	}
-	if _, err := os.Stat(dbPath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("main file moved although recovery was refused: %v", err)
+}
+
+func assertMissing(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s still there: %v", name, err)
+		}
+	}
+}
+
+// Removing the restored files after a failed open was cut off after the main
+// file: its journal files are left at dbPath while the previous database,
+// with its own journal files, is aside. They are kept out of the way, never
+// overwritten or deleted, and the previous database is moved back.
+func TestRecoverInterruptedRestoreKeepsOrphanedJournalOfRestoredDatabase(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "club.db")
+	writeFiles(t, map[string]string{
+		dbPath + ".restore-old":     "previous",
+		dbPath + ".restore-old-wal": "previous wal",
+		dbPath + ".restore-old-shm": "previous shm",
+		dbPath + "-wal":             "restored wal",
+		dbPath + "-shm":             "restored shm",
+	})
+	if err := RecoverInterruptedRestore(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, map[string]string{dbPath: "previous", dbPath + "-wal": "previous wal", dbPath + "-shm": "previous shm"})
+	assertMissing(t, dbPath+".restore-old", dbPath+".restore-old-wal", dbPath+".restore-old-shm")
+	kept, err := filepath.Glob(dbPath + ".restore-failed-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 2 {
+		t.Fatalf("orphaned journal files not kept: %v", kept)
+	}
+	got := map[string]bool{}
+	for _, name := range kept {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[string(data)] = true
+	}
+	if !got["restored wal"] || !got["restored shm"] {
+		t.Errorf("kept files: %v", got)
+	}
+}
+
+// A rollback was cut off after moving the previous main file back but before
+// its journal: the journal is moved back next to it.
+func TestRecoverInterruptedRestoreMovesJournalBackAfterRollback(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "club.db")
+	writeFiles(t, map[string]string{
+		dbPath:                      "previous",
+		dbPath + ".restore-old-wal": "previous wal",
+		dbPath + ".restore-old-shm": "previous shm",
+	})
+	if err := RecoverInterruptedRestore(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, map[string]string{dbPath: "previous", dbPath + "-wal": "previous wal", dbPath + "-shm": "previous shm"})
+	assertMissing(t, dbPath+".restore-old-wal", dbPath+".restore-old-shm")
+}
+
+func TestRecoverInterruptedRestoreLeavesJournalAsideIfOneIsInTheWay(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "club.db")
+	files := map[string]string{
+		dbPath:                      "current",
+		dbPath + "-wal":             "current wal",
+		dbPath + ".restore-old-wal": "previous wal",
+	}
+	writeFiles(t, files)
+	if err := RecoverInterruptedRestore(dbPath); err == nil {
+		t.Fatal("journal moved back over an existing one")
+	}
+	assertFiles(t, files)
+}
+
+func TestOpenCopyDoesNotTrustSchema(t *testing.T) {
+	conn, err := openCopy(filepath.Join(t.TempDir(), "copy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var v int
+	if err := conn.QueryRow(`PRAGMA trusted_schema`).Scan(&v); err != nil || v != 0 {
+		t.Errorf("trusted_schema = %d (%v), want 0", v, err)
 	}
 }

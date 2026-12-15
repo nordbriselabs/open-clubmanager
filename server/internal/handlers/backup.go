@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,9 @@ var preRestorePath = func(dbPath string, now time.Time) string {
 
 // dbFileSuffixes are the files that together make up an SQLite database.
 var dbFileSuffixes = []string{"", "-wal", "-shm", "-journal"}
+
+// dbFileSuffixesMainLast lists the same files with the main file last.
+var dbFileSuffixesMainLast = []string{"-wal", "-shm", "-journal", ""}
 
 // BackupDatabase creates a ZIP archive containing a consistent snapshot of
 // the SQLite database and streams it as a download. Only admins may call it.
@@ -343,25 +347,58 @@ func RemoveRestoreStaging(dbPath string) {
 // interrupted by a crash or power loss had already moved aside
 // ("club.db.restore-old"), but not yet replaced by the restored one. Without
 // this the app would find no database at dbPath and start the first-run
-// setup. It acts only when no database file exists at dbPath, so a finished
-// switch is never undone, and it moves nothing if a file of the previous
-// database would overwrite one at dbPath.
+// setup. It moves the main file back only when no database file exists at
+// dbPath, so a finished switch is never undone. It never deletes or
+// overwrites a file: journal files in the way are kept under a name with a
+// time stamp.
 func RecoverInterruptedRestore(dbPath string) error {
 	aside := dbPath + ".restore-old"
-	if _, err := os.Stat(dbPath); err == nil || !errors.Is(err, os.ErrNotExist) {
+	dbThere, err := fileExists(dbPath)
+	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(aside); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	asideThere, err := fileExists(aside)
+	if err != nil {
 		return err
 	}
-	for _, suffix := range dbFileSuffixes {
-		if _, err := os.Stat(aside + suffix); errors.Is(err, os.ErrNotExist) {
-			continue
+	if dbThere {
+		if asideThere {
+			return nil // the switch finished; aside is a leftover
 		}
-		if _, err := os.Stat(dbPath + suffix); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("previous database at %s not moved back: %s is in the way", aside, dbPath+suffix)
+		return recoverJournalAfterRollback(dbPath, aside)
+	}
+	if !asideThere {
+		return nil
+	}
+	// Moving the previous database aside renamed each of its files away from
+	// dbPath, so a journal file at dbPath whose counterpart is aside belongs
+	// to the restored database: removing it after a failed open was cut off
+	// after the main file. Keep it out of the way. A journal file without a
+	// counterpart aside is the previous database's own, not yet moved.
+	var orphans []string
+	for _, suffix := range dbFileSuffixes[1:] {
+		atAside, err := fileExists(aside + suffix)
+		if err != nil {
+			return err
+		}
+		atDB, err := fileExists(dbPath + suffix)
+		if err != nil {
+			return err
+		}
+		if atAside && atDB {
+			orphans = append(orphans, suffix)
+		}
+	}
+	if len(orphans) > 0 {
+		kept := dbPath + ".restore-failed-" + time.Now().UTC().Format("20060102-150405.000")
+		for _, suffix := range orphans {
+			if there, err := fileExists(kept + suffix); err != nil || there {
+				return fmt.Errorf("previous database at %s not moved back: %s is in the way and %s exists (%v)", aside, dbPath+suffix, kept+suffix, err)
+			}
+			if err := os.Rename(dbPath+suffix, kept+suffix); err != nil {
+				return fmt.Errorf("previous database at %s not moved back: moving %s out of the way: %w", aside, dbPath+suffix, err)
+			}
+			log.Printf("restore: journal file %s of the restored database kept at %s", dbPath+suffix, kept+suffix)
 		}
 	}
 	moved, err := moveDBFiles(aside, dbPath)
@@ -371,6 +408,53 @@ func RecoverInterruptedRestore(dbPath string) error {
 	logSyncDir(filepath.Dir(dbPath))
 	log.Printf("restore: an interrupted restore had moved the database aside; moved it back from %s", aside)
 	return nil
+}
+
+// recoverJournalAfterRollback handles a rollback that was cut off after it
+// had moved the previous main file back to dbPath but before its journal
+// files: they are still aside without a main file there. They are moved back
+// only if no journal file exists at dbPath, so nothing is overwritten and a
+// journal is never paired with a database it does not belong to. Moving
+// aside and removing aside both handle the main file last or first in a way
+// that never leaves this state otherwise.
+func recoverJournalAfterRollback(dbPath, aside string) error {
+	var back []string
+	for _, suffix := range dbFileSuffixes[1:] {
+		there, err := fileExists(aside + suffix)
+		if err != nil {
+			return err
+		}
+		if there {
+			back = append(back, suffix)
+		}
+	}
+	if len(back) == 0 {
+		return nil
+	}
+	for _, suffix := range dbFileSuffixes[1:] {
+		if there, err := fileExists(dbPath + suffix); err != nil || there {
+			return fmt.Errorf("journal files at %s not moved back: %s exists (%v)", aside, dbPath+suffix, err)
+		}
+	}
+	for _, suffix := range back {
+		if err := os.Rename(aside+suffix, dbPath+suffix); err != nil {
+			return fmt.Errorf("moving journal file %s back: %w", aside+suffix, err)
+		}
+	}
+	logSyncDir(filepath.Dir(dbPath))
+	log.Printf("restore: an interrupted rollback had left journal files at %s; moved them back next to %s", aside, dbPath)
+	return nil
+}
+
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 // readErrTracker remembers read errors so they can be told apart from write
@@ -484,7 +568,7 @@ func copyRawDatabase(dbPath, copyPath string) error {
 // effort: if the copy cannot be opened (for example because the database is
 // damaged), the raw files stay as they are and belong together.
 func consolidateCopy(ctx context.Context, copyPath string) {
-	conn, err := sql.Open("sqlite", copyPath)
+	conn, err := openCopy(copyPath)
 	if err != nil {
 		log.Printf("restore: could not open the copy at %s to make it standalone: %v", copyPath, err)
 		return
@@ -505,6 +589,15 @@ func consolidateCopy(ctx context.Context, copyPath string) {
 			log.Printf("restore: the copy at %s still needs %s next to it", copyPath, copyPath+suffix)
 		}
 	}
+}
+
+// openCopy opens a raw copy of a database that failed to open, so its schema
+// is not trusted: trusted_schema(0) keeps triggers and views in it from
+// calling functions with side effects, as in db.Open.
+func openCopy(copyPath string) (*sql.DB, error) {
+	q := url.Values{}
+	q.Add("_pragma", "trusted_schema(0)")
+	return sql.Open("sqlite", copyPath+"?"+q.Encode())
 }
 
 func syncFile(path string) error {
@@ -591,7 +684,10 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	}
 	a.conn, a.st = conn, store.New(conn)
 	logSyncDir(filepath.Dir(dbPath))
-	removeDBFiles(aside)
+	// Main file last: if this is cut off, no journal file is left aside
+	// without its main file (see recoverJournalAfterRollback).
+	removeSideFiles(aside)
+	_ = os.Remove(aside)
 	return nil
 }
 
@@ -610,7 +706,8 @@ func keepLeftovers(aside string, now time.Time) error {
 		return nil
 	}
 	kept := aside + "-" + now.UTC().Format("20060102-150405.000")
-	moved, err := moveDBFiles(aside, kept)
+	// Main file last, as in swapInRestored.
+	moved, err := moveFiles(aside, kept, dbFileSuffixesMainLast)
 	if err != nil {
 		return err
 	}
@@ -645,8 +742,14 @@ func (a *API) reopen(ctx context.Context, dbPath string, hadConn bool, cause err
 // moveDBFiles renames the database files at from to to and returns the
 // suffixes it moved.
 func moveDBFiles(from, to string) ([]string, error) {
+	return moveFiles(from, to, dbFileSuffixes)
+}
+
+// moveFiles renames the database files at from to to in the given order of
+// suffixes and returns the suffixes it moved.
+func moveFiles(from, to string, suffixes []string) ([]string, error) {
 	var moved []string
-	for _, suffix := range dbFileSuffixes {
+	for _, suffix := range suffixes {
 		if _, err := os.Stat(from + suffix); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
