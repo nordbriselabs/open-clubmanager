@@ -1739,6 +1739,9 @@
         "to": "To",
         "invalidPeriod": "The period is invalid.",
         "exportFailed": "The report could not be created.",
+        "periodTooLong": "The period may be at most {{days}} days long.",
+        "forbidden": "Your role may not see this report or one of the chosen columns.",
+        "badRequest": "The report settings are invalid. Check the period, selection and columns.",
         "noColumns": "Choose at least one column.",
         "members": {
             "title": "Member list",

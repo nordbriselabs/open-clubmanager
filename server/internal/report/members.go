@@ -225,24 +225,28 @@ func csvSafe(s string) string {
 	return s
 }
 
+// writeCSV writes the rows as they are; callers neutralise user text with
+// csvSafe first.
 func writeCSV(w io.Writer, rows [][]string) error {
 	cw := csv.NewWriter(w)
-	for _, r := range rows {
+	if err := cw.WriteAll(rows); err != nil {
+		return err
+	}
+	return cw.Error()
+}
+
+// CSV writes the table with a header row. Every cell is user text (or derived
+// from it), so every cell is neutralised.
+func (t MemberTable) CSV(w io.Writer) error {
+	rows := make([][]string, 0, len(t.Rows)+1)
+	for _, r := range append([][]string{t.Header}, t.Rows...) {
 		safe := make([]string, len(r))
 		for i, s := range r {
 			safe[i] = csvSafe(s)
 		}
-		if err := cw.Write(safe); err != nil {
-			return err
-		}
+		rows = append(rows, safe)
 	}
-	cw.Flush()
-	return cw.Error()
-}
-
-// CSV writes the table with a header row.
-func (t MemberTable) CSV(w io.Writer) error {
-	return writeCSV(w, append([][]string{t.Header}, t.Rows...))
+	return writeCSV(w, rows)
 }
 
 // PDF renders the table on A4, in landscape when the columns need it.
@@ -292,7 +296,9 @@ func (t MemberTable) PDF(l Text, from, to time.Time, filterName string) []byte {
 		d.Line(10, false, l.T("none"))
 		return d.Bytes()
 	}
-	d.Row(size, true, cells(t.Header)...)
+	header := func() { d.Row(size, true, cells(t.Header)...) }
+	header()
+	d.OnNewPage(header)
 	for _, r := range t.Rows {
 		d.Row(size, false, cells(r)...)
 	}

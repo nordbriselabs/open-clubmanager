@@ -130,6 +130,9 @@ func TestReports(t *testing.T) {
 		if got := rec.Body.String(); got != want {
 			t.Fatalf("csv = %q", got)
 		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q", got)
+		}
 		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Kassenbericht") {
 			t.Fatalf("pdf: %d", rec.Code)

@@ -33,6 +33,8 @@ func writeReport(w http.ResponseWriter, name, format string, body []byte) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.`+format+`"`)
+	// Reports carry member and finance data; never keep them in a cache.
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(body)
 }
 

@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import { Download, SummarizeOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
+import { isAxiosError } from 'axios';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
@@ -34,6 +35,25 @@ import {
 
 const DEFAULT_COLUMNS: MemberColumn[] = ['number', 'name', 'entryDate', 'groups'];
 
+// Same limit as the server (maxReportRangeDays).
+const MAX_RANGE_DAYS = 3660;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function rangeDays(from: string, to: string): number {
+    return (Date.parse(to) - Date.parse(from)) / DAY_MS;
+}
+
+// reportErrorKey maps the server's answer to a message; the server checks the
+// role and the data areas again, so a 403 can happen despite the UI.
+function reportErrorKey(e: unknown): string {
+    const status = isAxiosError(e) ? e.response?.status : undefined;
+    switch (status) {
+        case 403: return 'reports.forbidden';
+        case 400: return 'reports.badRequest';
+        default: return 'reports.exportFailed';
+    }
+}
+
 export default function Reports() {
     const { t } = useTranslation();
     const { appRole } = useAuth();
@@ -42,14 +62,17 @@ export default function Reports() {
     const year = new Date().getFullYear();
     const [from, setFrom] = useState(`${year}-01-01`);
     const [to, setTo] = useState(`${year}-12-31`);
-    const valid = from !== '' && to !== '' && from <= to;
+    const ordered = from !== '' && to !== '' && from <= to;
+    const tooLong = ordered && rangeDays(from, to) > MAX_RANGE_DAYS;
+    const valid = ordered && !tooLong;
+    const periodError = tooLong ? t('reports.periodTooLong', { days: MAX_RANGE_DAYS }) : t('reports.invalidPeriod');
 
     return (
         <Box p={3}>
             <PageHeader title={t('reports.title')} subtitle={t('reports.subtitle')} icon={<SummarizeOutlined fontSize="small" />} />
             <Box display="flex" gap={2} flexWrap="wrap" mb={2}>
                 <TextField size="small" type="date" label={t('reports.from')} value={from} onChange={(e) => setFrom(e.target.value)}
-                           error={!valid} helperText={valid ? undefined : t('reports.invalidPeriod')} slotProps={{ inputLabel: { shrink: true } }} />
+                           error={!valid} helperText={valid ? undefined : periodError} slotProps={{ inputLabel: { shrink: true } }} />
                 <TextField size="small" type="date" label={t('reports.to')} value={to} onChange={(e) => setTo(e.target.value)}
                            error={!valid} slotProps={{ inputLabel: { shrink: true } }} />
             </Box>
@@ -110,7 +133,7 @@ function MemberListCard({ from, to, valid }: PeriodProps) {
             from, to, status, columns: chosen,
             groupId: kind === 'group' ? id : undefined,
             sectionId: kind === 'section' ? id : undefined,
-        }, format, i18n.language).catch(() => addNotification(t('reports.exportFailed')));
+        }, format, i18n.language).catch((e: unknown) => addNotification(t(reportErrorKey(e))));
     };
 
     return (
@@ -151,7 +174,7 @@ function CashReportCard({ from, to, valid }: PeriodProps) {
     const { t, i18n } = useTranslation();
     const { addNotification } = useNotification();
     const download = (format: ReportFormat) =>
-        downloadCashReport(from, to, format, i18n.language).catch(() => addNotification(t('reports.exportFailed')));
+        downloadCashReport(from, to, format, i18n.language).catch((e: unknown) => addNotification(t(reportErrorKey(e))));
     return (
         <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="h6">{t('reports.cash.title')}</Typography>

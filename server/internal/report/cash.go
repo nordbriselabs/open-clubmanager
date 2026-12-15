@@ -50,15 +50,21 @@ func Cash(list []store.Transaction, from, to time.Time, l Text) CashReport {
 	first, last := from.Format(dayLayout), to.Format(dayLayout)
 	uncategorized := l.T("uncategorized")
 	income, expense := map[string]int64{}, map[string]int64{}
+	// Bookings are classified by their type and summed with their sign, like
+	// the finance page does: a negative income (a refund) lowers the income.
 	for _, t := range list {
-		cents := db.ToCents(t.Amount)
-		if t.Type == "expense" {
-			cents = -cents
+		if t.Type != "income" && t.Type != "expense" {
+			continue
 		}
+		cents := db.ToCents(t.Amount)
 		d := t.Date.Format(dayLayout)
 		switch {
 		case d < first:
-			r.Opening += cents
+			if t.Type == "expense" {
+				r.Opening -= cents
+			} else {
+				r.Opening += cents
+			}
 			continue
 		case d > last:
 			continue
@@ -67,12 +73,12 @@ func Cash(list []store.Transaction, from, to time.Time, l Text) CashReport {
 		if cat == "" {
 			cat = uncategorized
 		}
-		if cents >= 0 {
+		if t.Type == "expense" {
+			r.Expense += cents
+			expense[cat] += cents
+		} else {
 			r.Income += cents
 			income[cat] += cents
-		} else {
-			r.Expense -= cents
-			expense[cat] -= cents
 		}
 	}
 	r.Closing = r.Opening + r.Income - r.Expense
@@ -83,14 +89,16 @@ func Cash(list []store.Transaction, from, to time.Time, l Text) CashReport {
 func plain(cents int64) string { return strconv.FormatFloat(db.FromCents(cents), 'f', 2, 64) }
 
 // CSV writes the report as rows of type (opening, income, expense, closing),
-// category and amount with a decimal point, for further calculation.
+// category and amount with a decimal point, for further calculation. Only the
+// category names are user text and get neutralised; the amounts stay numbers,
+// negative ones included.
 func (r CashReport) CSV(w io.Writer) error {
 	rows := [][]string{{"type", "category", "amount"}, {"opening", "", plain(r.Opening)}}
 	for _, c := range r.IncomeByCategory {
-		rows = append(rows, []string{"income", c.Name, plain(c.Cents)})
+		rows = append(rows, []string{"income", csvSafe(c.Name), plain(c.Cents)})
 	}
 	for _, c := range r.ExpenseByCategory {
-		rows = append(rows, []string{"expense", c.Name, plain(c.Cents)})
+		rows = append(rows, []string{"expense", csvSafe(c.Name), plain(c.Cents)})
 	}
 	rows = append(rows, []string{"closing", "", plain(r.Closing)})
 	return writeCSV(w, rows)

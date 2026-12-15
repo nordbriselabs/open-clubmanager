@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -189,6 +190,56 @@ func TestCashReport(t *testing.T) {
 	}
 	if !strings.Contains(csv.String(), "closing,,804.45") {
 		t.Fatalf("csv = %q", csv.String())
+	}
+}
+
+func TestCashReportNegativeBalancesStayNumbers(t *testing.T) {
+	list := []store.Transaction{
+		tx("2025-06-01", "expense", 50, "=Formel"),
+		tx("2026-03-01", "expense", 20, "=Formel"),
+	}
+	r := Cash(list, day("2026-01-01"), day("2026-12-31"), Labels("de"))
+	var csv bytes.Buffer
+	if err := r.CSV(&csv); err != nil {
+		t.Fatal(err)
+	}
+	want := "type,category,amount\nopening,,-50.00\nexpense,'=Formel,20.00\nclosing,,-70.00\n"
+	if csv.String() != want {
+		t.Fatalf("csv = %q, want %q", csv.String(), want)
+	}
+}
+
+func TestCashReportClassifiesByType(t *testing.T) {
+	// A negative income (e.g. a refunded fee) lowers the income, it is no expense.
+	list := []store.Transaction{
+		tx("2026-02-01", "income", 100, "Beiträge"),
+		tx("2026-03-01", "income", -30, "Beiträge"),
+		tx("2026-04-01", "expense", 40, "Hallenmiete"),
+		tx("2026-05-01", "expense", -10, "Hallenmiete"),
+	}
+	r := Cash(list, day("2026-01-01"), day("2026-12-31"), Labels("de"))
+	if r.Income != 7000 || r.Expense != 3000 || r.Closing != 4000 {
+		t.Fatalf("got income %d expense %d closing %d", r.Income, r.Expense, r.Closing)
+	}
+	if len(r.IncomeByCategory) != 1 || r.IncomeByCategory[0].Cents != 7000 ||
+		len(r.ExpenseByCategory) != 1 || r.ExpenseByCategory[0].Cents != 3000 {
+		t.Fatalf("by category = %+v / %+v", r.IncomeByCategory, r.ExpenseByCategory)
+	}
+}
+
+func TestMemberPDFRepeatsHeaderOnEveryPage(t *testing.T) {
+	var many []store.Member
+	for i := 1; i <= 200; i++ {
+		many = append(many, store.Member{ID: strconv.Itoa(i), Number: i, FirstName: "Vor", LastName: "Nach"})
+	}
+	tab, _ := MemberList(many, MemberListOptions{Status: StatusAll, Columns: []Column{ColNumber, ColName}}, Labels("de"))
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	pages := bytes.Count(pdf, []byte("/Type /Page "))
+	if pages < 3 {
+		t.Fatalf("expected several pages, got %d", pages)
+	}
+	if headers := bytes.Count(pdf, []byte("(Nr.) Tj")); headers != pages {
+		t.Fatalf("header on %d of %d pages", headers, pages)
 	}
 }
 

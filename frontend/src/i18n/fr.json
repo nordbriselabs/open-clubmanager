@@ -1376,6 +1376,9 @@
         "to": "Au",
         "invalidPeriod": "La période n’est pas valide.",
         "exportFailed": "Le rapport n’a pas pu être créé.",
+        "periodTooLong": "La période peut durer au plus {{days}} jours.",
+        "forbidden": "Votre rôle ne permet pas de voir ce rapport ou l’une des colonnes choisies.",
+        "badRequest": "Les paramètres du rapport ne sont pas valides. Vérifiez la période, la sélection et les colonnes.",
         "noColumns": "Choisissez au moins une colonne.",
         "members": {
             "title": "Liste des membres",

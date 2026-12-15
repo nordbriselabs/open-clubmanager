@@ -7,7 +7,7 @@ routes:
 
 Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederversammlung, Kassenprüfung oder Versicherung, als **PDF** zum Ausdrucken oder als **CSV** für die Tabellenkalkulation. Die Berichte entstehen auf deinem Rechner; es werden keine Daten an einen Dienst geschickt.
 
-Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite; voreingestellt ist das laufende Kalenderjahr.
+Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
 ## Mitgliederliste
 
@@ -19,7 +19,10 @@ Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite
 3. Hake die **Spalten** an, die in der Liste stehen sollen, z. B. Nr., Name, Eintritt, Gruppen, E-Mail oder Anschrift.
 4. Klicke auf **PDF** oder **CSV**.
 
-Das PDF nennt Zeitraum, Auswahl, Filter und die Anzahl der Mitglieder. Bei vielen Spalten wird es im Querformat erstellt.
+Das PDF nennt Zeitraum, Auswahl, Filter und die Anzahl der Mitglieder. Bei vielen Spalten wird es im Querformat erstellt; bei mehreren Seiten steht die Kopfzeile der Tabelle auf jeder Seite.
+
+!!! info "Apostroph vor manchen Einträgen in der CSV-Datei"
+    Beginnt ein Eintrag mit `+`, `-`, `=` oder `@`, setzt Open ClubManager in der CSV-Datei ein `'` davor. Das betrifft vor allem **Telefonnummern im internationalen Format** wie `'+49 170 1234567`. So führt die Tabellenkalkulation den Eintrag nicht als Formel aus. Im PDF steht die Nummer ohne Apostroph.
 
 ## Kassenbericht
 
@@ -29,7 +32,9 @@ Der Kassenbericht fasst das [Kassenbuch](finanzen.md) für den Zeitraum zusammen
 - **Einnahmen** und **Ausgaben** je Kategorie mit Summe; Buchungen ohne Kategorie stehen unter „ohne Kategorie“
 - **Ergebnis des Zeitraums** und **Endbestand** am letzten Tag
 
-Die CSV-Datei enthält dieselben Zahlen mit Dezimalpunkt (Spalten `type`, `category`, `amount`), damit du sie weiterrechnen kannst.
+Maßgeblich ist die Art der Buchung (Einnahme oder Ausgabe), wie im Kassenbuch. Eine Einnahme mit negativem Betrag, etwa eine Rückerstattung, verringert die Einnahmen ihrer Kategorie.
+
+Die CSV-Datei enthält dieselben Zahlen mit Dezimalpunkt (Spalten `type`, `category`, `amount`), damit du sie weiterrechnen kannst. Negative Beträge, z. B. ein negativer Anfangsbestand, stehen dort als Zahl mit Minus (`-50.00`).
 
 ## Wer welche Berichte sieht
 

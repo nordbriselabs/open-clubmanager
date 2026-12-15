@@ -1739,6 +1739,9 @@
         "to": "Bis",
         "invalidPeriod": "Der Zeitraum ist ungültig.",
         "exportFailed": "Der Bericht konnte nicht erstellt werden.",
+        "periodTooLong": "Der Zeitraum darf höchstens {{days}} Tage lang sein.",
+        "forbidden": "Deine Rolle darf diesen Bericht oder eine der gewählten Spalten nicht sehen.",
+        "badRequest": "Die Angaben für den Bericht sind ungültig. Prüfe Zeitraum, Auswahl und Spalten.",
         "noColumns": "Wähle mindestens eine Spalte.",
         "members": {
             "title": "Mitgliederliste",

@@ -7,7 +7,7 @@ routes:
 
 Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
 
-At the top you choose the **period** (From/To). It applies to all reports on the page; the current calendar year is preset.
+At the top you choose the **period** (From/To). It applies to all reports on the page; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
 ## Member list
 
@@ -19,7 +19,10 @@ At the top you choose the **period** (From/To). It applies to all reports on the
 3. Tick the **columns** you want in the list, e.g. No., Name, Joined, Groups, Email or Address.
 4. Click **PDF** or **CSV**.
 
-The PDF states the period, selection, filter and the number of members. With many columns it is created in landscape format.
+The PDF states the period, selection, filter and the number of members. With many columns it is created in landscape format; on several pages, the table header is repeated on every page.
+
+!!! info "Apostrophe before some entries in the CSV file"
+    If an entry starts with `+`, `-`, `=` or `@`, Open ClubManager puts a `'` in front of it in the CSV file. This mainly affects **phone numbers in international format** such as `'+49 170 1234567`. This keeps the spreadsheet from running the entry as a formula. The PDF shows the number without the apostrophe.
 
 ## Cash report
 
@@ -29,7 +32,9 @@ The cash report sums up the [cash book](finanzen.md) for the period:
 - **Income** and **expenses** by category with totals; bookings without a category are listed as "uncategorised"
 - **Result of the period** and **closing balance** on the last day
 
-The CSV file contains the same figures with a decimal point (columns `type`, `category`, `amount`) so that you can calculate with them.
+What counts is the type of the booking (income or expense), as in the cash book. An income with a negative amount, such as a refund, lowers the income of its category.
+
+The CSV file contains the same figures with a decimal point (columns `type`, `category`, `amount`) so that you can calculate with them. Negative amounts, e.g. a negative opening balance, appear there as numbers with a minus sign (`-50.00`).
 
 ## Who sees which reports
 
