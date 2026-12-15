@@ -12,7 +12,8 @@ import (
 
 // TestFinanceImportKeysMigration checks that the migration adding the import
 // keys of the CAMT.053 import leaves existing transactions and their bank data
-// unchanged, gives them no key, and that keys of deleted rows go with them.
+// unchanged, gives them no key, and that keys survive a hard delete and
+// reinsert of their transaction (sync rebuild).
 func TestFinanceImportKeysMigration(t *testing.T) {
 	ctx := context.Background()
 	conn, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "club.db")+"?_pragma=foreign_keys(1)")
@@ -63,12 +64,16 @@ func TestFinanceImportKeysMigration(t *testing.T) {
 	// The same key may occur on several transactions.
 	mustExec(`INSERT INTO finance_transactions (id, date, description, amount_cents, type) VALUES ('t2', '2026-10-05', 'x', 1, 'income')`)
 	mustExec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('t1', 'k'), ('t2', 'k')`)
-	if _, err := conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('nobody', 'k')`); err == nil {
-		t.Error("key of an unknown transaction accepted")
-	}
+	// No foreign key: the sync engine's rebuild deletes and reinserts
+	// transactions with the same ids, and their keys must survive that.
 	mustExec(`DELETE FROM finance_transactions WHERE id = 't2'`)
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM finance_import_keys`).Scan(&keys); err != nil || keys != 1 {
-		t.Errorf("import keys after deleting a transaction = %d (%v), want 1 (cascade)", keys, err)
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM finance_import_keys`).Scan(&keys); err != nil || keys != 2 {
+		t.Errorf("import keys after deleting a transaction = %d (%v), want 2 (no cascade)", keys, err)
+	}
+	mustExec(`INSERT INTO finance_transactions (id, date, description, amount_cents, type) VALUES ('t2', '2026-10-05', 'x', 1, 'income')`)
+	var keyOfT2 string
+	if err := conn.QueryRow(`SELECT import_key FROM finance_import_keys WHERE transaction_id = 't2'`).Scan(&keyOfT2); err != nil || keyOfT2 != "k" {
+		t.Errorf("key of the reinserted transaction = %q (%v), want k", keyOfT2, err)
 	}
 
 	if _, err := provider.DownTo(ctx, 18); err != nil {

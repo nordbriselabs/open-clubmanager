@@ -34,12 +34,13 @@ If your device may not edit bank data in the club, the transactions are created 
 
 If you import a statement a second time, or one that overlaps with an earlier one, Open ClubManager books only the new movements. The summary then also says "x movements already present". Transactions that already exist stay unchanged.
 
-A movement counts as already present if it has the same bank reference as one imported before. If the bank provides no reference, Open ClubManager compares booking date, amount, the other party's account and the remittance text. Two genuinely identical movements in the same statement (e.g. two identical transfers on the same day) stay two transactions.
+A movement counts as already present if it has the same bank reference as one imported before. If the bank provides no reference, Open ClubManager compares booking date, amount, the other party's account and the remittance text. If your device may not edit bank data, it compares without the other party's account, so that nothing about the payer's IBAN is stored that way either. Two genuinely identical movements in the same statement (e.g. two identical transfers on the same day) stay two transactions.
 
 !!! warning "Current limitations"
     - Only movements imported **on this device** are detected. If another board member imports the same statement on their device, it is not detected as a duplicate there. Best agree on who imports the statements.
     - Movements from before this update and transactions entered by hand are not compared.
-    - If you delete an imported transaction, the next import of the same statement creates it again.
+    - If you delete an imported transaction or reset the cash book, the next import of the same statement creates the movements again.
+    - Two genuinely identical movements without a bank reference on the same day that are spread over **two separate** statements are treated as a duplicate when the second statement is imported, and are not booked. In this rare case check the summary and enter the missing transaction by hand.
 
 ## Member fees
 

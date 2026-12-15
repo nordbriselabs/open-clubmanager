@@ -34,12 +34,13 @@ Darf dein Gerät im Verein keine Bankdaten bearbeiten, werden die Buchungen ohne
 
 Importierst du einen Kontoauszug ein zweites Mal oder einen, der sich mit einem früheren überschneidet, bucht Open ClubManager nur die neuen Bewegungen. Die Zusammenfassung nennt dann zusätzlich „x Bewegungen bereits vorhanden“. Bereits vorhandene Buchungen bleiben unverändert.
 
-Eine Bewegung gilt als bereits vorhanden, wenn sie dieselbe Bankreferenz hat wie eine schon importierte. Liefert die Bank keine Referenz, vergleicht Open ClubManager Buchungsdatum, Betrag, Konto der Gegenseite und Verwendungszweck. Zwei wirklich gleiche Bewegungen im selben Auszug (z. B. zwei gleiche Überweisungen am selben Tag) bleiben zwei Buchungen.
+Eine Bewegung gilt als bereits vorhanden, wenn sie dieselbe Bankreferenz hat wie eine schon importierte. Liefert die Bank keine Referenz, vergleicht Open ClubManager Buchungsdatum, Betrag, Konto der Gegenseite und Verwendungszweck. Darf dein Gerät keine Bankdaten bearbeiten, vergleicht es ohne das Konto der Gegenseite, damit auch daraus nichts über die IBAN des Zahlers gespeichert wird. Zwei wirklich gleiche Bewegungen im selben Auszug (z. B. zwei gleiche Überweisungen am selben Tag) bleiben zwei Buchungen.
 
 !!! warning "Derzeit noch zu beachten"
     - Erkannt werden nur Bewegungen, die **auf diesem Gerät** importiert wurden. Importiert ein anderes Vorstandsmitglied denselben Auszug auf seinem Gerät, wird er dort nicht als doppelt erkannt. Vereinbart am besten, wer die Kontoauszüge importiert.
     - Bewegungen aus der Zeit vor diesem Update und von Hand angelegte Buchungen werden nicht abgeglichen.
-    - Löschst du eine importierte Buchung, wird sie beim nächsten Import desselben Auszugs wieder angelegt.
+    - Löschst du eine importierte Buchung oder setzt du das Kassenbuch zurück, werden die Bewegungen beim nächsten Import desselben Auszugs wieder angelegt.
+    - Zwei wirklich gleiche Bewegungen ohne Bankreferenz am selben Tag, die auf **zwei verschiedene** Auszüge verteilt sind, werden beim Import des zweiten Auszugs als doppelt erkannt und nicht gebucht. Prüfe in diesem seltenen Fall die Zusammenfassung und lege die fehlende Buchung von Hand an.
 
 ## Mitgliedsbeiträge
 

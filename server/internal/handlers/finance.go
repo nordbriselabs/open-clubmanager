@@ -309,14 +309,17 @@ func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Re
 			txType = "expense"
 			e.Amount = -e.Amount
 		}
+		// Without the bank permission neither the bank data nor anything
+		// derived from it is stored, the import key included.
 		var bank *store.BankEntry
+		key := e.KeyWithoutBank
 		if keepBank {
-			bank = &e.Bank
+			bank, key = &e.Bank, e.Key
 		}
 
 		t, err := st.ImportTransaction(r.Context(), store.TransactionInput{
 			Date: e.Date, Description: e.Description, Amount: e.Amount, Type: txType,
-		}, bank, e.Key)
+		}, bank, key)
 		if errors.Is(err, store.ErrAlreadyImported) {
 			duplicates++
 			continue
@@ -359,7 +362,11 @@ type camt053Entry struct {
 	Amount      float64
 	Description string
 	Bank        store.BankEntry
-	Key         store.ImportKey
+	// Key is the import key for a device that may write bank data;
+	// KeyWithoutBank the one for a device that may not, computed without the
+	// counter IBAN (see camt053ImportKey).
+	Key            store.ImportKey
+	KeyWithoutBank store.ImportKey
 }
 
 // camt053ImportKey identifies a statement entry across imports: by the bank's
@@ -369,6 +376,12 @@ type camt053Entry struct {
 // reference key also date and amount, as a guard against a bank reusing a
 // reference. The fields are length-prefixed and hashed with SHA-256; the hash
 // stays on this device (finance_import_keys).
+//
+// The reference key never contains the counter IBAN. For a device without
+// permission for the bank data (members.bank) the caller passes an empty
+// counterIBAN: a stored hash over the payer's IBAN could otherwise be
+// brute-forced on that device, since an IBAN has little entropy once date,
+// amount and text are known.
 func camt053ImportKey(account, ref string, date time.Time, amount float64, counterIBAN, text string) string {
 	cents := int64(math.Round(amount * 100))
 	fields := []string{"tx", account, date.Format("2006-01-02"), strconv.FormatInt(cents, 10), counterIBAN,
@@ -489,7 +502,7 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 	}
 
 	var results []camt053Entry
-	occurrences := map[string]int{}
+	occurrences, occurrencesWithoutBank := map[string]int{}, map[string]int{}
 	for _, se := range all {
 		e := se.Ntry
 		date, err := time.Parse("2006-01-02", e.BookgDt.Dt)
@@ -546,8 +559,11 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		}
 		key := camt053ImportKey(se.account, ref, date, amount, counterIBAN, description)
 		occurrences[key]++
+		keyWithoutBank := camt053ImportKey(se.account, ref, date, amount, "", description)
+		occurrencesWithoutBank[keyWithoutBank]++
 		results = append(results, camt053Entry{Date: date, Amount: amount, Description: description, Bank: bank,
-			Key: store.ImportKey{Key: key, Occurrence: occurrences[key]}})
+			Key:            store.ImportKey{Key: key, Occurrence: occurrences[key]},
+			KeyWithoutBank: store.ImportKey{Key: keyWithoutBank, Occurrence: occurrencesWithoutBank[keyWithoutBank]}})
 	}
 	return results, nil
 }
