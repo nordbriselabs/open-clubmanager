@@ -19,6 +19,18 @@ const MATCHERS = [
   '^[Mm][Cc][Pp]__',
 ];
 
+/**
+ * Opt-outs for build tools that phone home (hard limit 2: no telemetry). Set in the project's
+ * `.claude/settings.json` env, so every agent command runs with them; they override project values.
+ */
+export const TELEMETRY_ENV = Object.freeze({
+  DO_NOT_TRACK: '1',
+  TURBO_TELEMETRY_DISABLED: '1',
+  NEXT_TELEMETRY_DISABLED: '1',
+  EXPO_NO_TELEMETRY: '1',
+  STORYBOOK_DISABLE_TELEMETRY: '1',
+});
+
 /** The hook block that goes into the project's `.claude/settings.json`. */
 export function hookConfig() {
   return {
@@ -130,6 +142,8 @@ function mergedSettings(projectDir) {
     if (rest.length) kept.push({ ...entry, hooks: rest });
   }
   settings.hooks = { ...hooks, PreToolUse: [...kept, ...hookConfig().hooks.PreToolUse] };
+  if (settings.env !== undefined && !isObject(settings.env)) throw new Error('.claude/settings.json: "env" is not an object');
+  settings.env = { ...settings.env, ...TELEMETRY_ENV };
   return { text, next: `${JSON.stringify(settings, null, 2)}\n` };
 }
 

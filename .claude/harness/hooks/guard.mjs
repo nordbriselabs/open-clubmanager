@@ -343,8 +343,20 @@ function checkToolTarget(label, target, args, ctx, toolsOnly) {
 
 const NPX_DENIED = /^(-p|--package|-c|--call)(=|$)/;
 
+/** A pnpm workspace selector: package names, optionally scoped, with `*` globs; never a path or `{dir}`. */
+const PNPM_SELECTOR = /^(@[\w.*-]+\/)?[\w.*-]+$/;
+
 /** @param {string} name @param {string[]} args @param {Ctx} ctx @returns {Verdict} */
 function checkPackageManager(name, args, ctx) {
+  // `pnpm --filter <pkg> …` / `-F <pkg>` in front of the verb: selects workspace packages by name.
+  while (name === 'pnpm' && (args[0] === '--filter' || args[0] === '-F' || args[0]?.startsWith('--filter='))) {
+    const eq = args[0].startsWith('--filter=');
+    const selector = eq ? args[0].slice(9) : args[1];
+    if (selector === undefined || !PNPM_SELECTOR.test(selector) || /^\.+$/.test(selector)) {
+      return deny('pnpm --filter/-F takes only package names (no paths, no {dir} selectors).');
+    }
+    args = args.slice(eq ? 1 : 2);
+  }
   for (const a of args) {
     if (a === '--') break; // the rest goes to the script
     if (longOption(a, PACKAGE_DENIED) || shortCluster(a, 'gCL')) return deny(`${name} ${a.split('=')[0]} is not allowed (no --prefix, -C, --dir, -g, --location, config, cache, logs, modules, store or script-shell options).`);
