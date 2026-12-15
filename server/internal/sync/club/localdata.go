@@ -91,7 +91,9 @@ func adoptLocalData(ctx context.Context, tx *sql.Tx, deviceID string, created hl
 // the first segment of every scope has seq 1 and prev null. The files are
 // queued for upload in tx.
 func initialSnapshots(ctx context.Context, tx *sql.Tx, clubID string, dev *identity.Device, created hlc.Timestamp, scopeKeys map[db.Scope][]byte) error {
-	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs"} {
+	// Marks remembered from a restore belong to an earlier club (§8.4).
+	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs",
+		"sync_restore_marks"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

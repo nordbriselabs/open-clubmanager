@@ -1187,6 +1187,14 @@ components:
         storageError:
           type: boolean
           description: The storage location could not be opened.
+        syncBlocked:
+          type: string
+          enum: [unverified, other_club, other_device, acl_mismatch, stream_mismatch]
+          description: |
+            Set after restoring a database backup whose sync state could not be
+            checked against the replaced database (docs/sync-protocol.md §8.4).
+            Nothing is exchanged with the storage location until a database
+            the block can be checked against is restored.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }
