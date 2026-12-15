@@ -75,6 +75,12 @@ type Service struct {
 	badKeys  int
 	attempts map[string]int
 	syncing  bool
+	// busy counts sync runs and admin actions that use the club outside
+	// s.mu; paused is set while Pause waits for them to end. idle is
+	// signalled when busy drops or a pause ends.
+	busy   int
+	paused bool
+	idle   *sync.Cond
 	// incomplete is the number of readable scopes without a starting
 	// snapshot after the last sync.
 	incomplete int
@@ -85,7 +91,48 @@ type Service struct {
 
 // New returns a service. Call Run to start background refreshes.
 func New(dbFn func() *sql.DB, pathFn func() string) *Service {
-	return &Service{DB: dbFn, DBPath: pathFn, Now: time.Now, attempts: map[string]int{}}
+	s := &Service{DB: dbFn, DBPath: pathFn, Now: time.Now, attempts: map[string]int{}}
+	s.idle = sync.NewCond(&s.mu)
+	return s
+}
+
+// Pause waits until no sync run or admin action uses the club any more and
+// keeps new ones from starting until resume is called. A database restore
+// holds it while it reads the sync state of the current database and
+// switches to the restored one (docs/sync-protocol.md §8.4), so that no
+// segment, invite or ACL version is written in between. resume may be called
+// more than once. The caller must not hold the lock behind the database
+// getter DB: sync runs and admin actions take it while holding s.mu.
+func (s *Service) Pause() (resume func()) {
+	s.mu.Lock()
+	s.paused = true
+	for s.busy > 0 {
+		s.idle.Wait()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.paused = false
+			s.idle.Broadcast()
+			s.mu.Unlock()
+		})
+	}
+}
+
+// waitUnpausedLocked blocks while a Pause waits for running work to end.
+// Callers hold s.mu.
+func (s *Service) waitUnpausedLocked() {
+	for s.paused {
+		s.idle.Wait()
+	}
+}
+
+// done ends an admin action counted in s.busy (see useClub).
+func (s *Service) done() {
+	s.mu.Lock()
+	s.busy--
+	s.idle.Broadcast()
+	s.mu.Unlock()
 }
 
 // Run refreshes the club every RefreshInterval until ctx ends.
@@ -230,6 +277,7 @@ func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFo
 // status.
 func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	s.mu.Lock()
+	s.waitUnpausedLocked()
 	if _, err := s.current(); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -249,6 +297,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	}
 	c, eng := s.club, s.engine
 	s.syncing = true
+	s.busy++
 	s.mu.Unlock()
 
 	// Refresh the ACL and keys, then exchange data (spec §13: flush the
@@ -268,6 +317,8 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 
 	s.mu.Lock()
 	s.syncing = false
+	s.busy--
+	s.idle.Broadcast()
 	if s.club == c && errors.Is(err, club.ErrJoinRejected) {
 		s.dropClubLocked()
 		s.joinRejected = true
@@ -305,8 +356,9 @@ type Status struct {
 	// device's join request.
 	JoinRejected bool
 	// SyncBlocked is why sync is blocked after restoring a backup whose sync
-	// state could not be checked (club.Block*), or "". A new checkpoint is
-	// needed; until then nothing is exchanged with the storage location.
+	// state could not be checked (club.Block*), or "". Until a database the
+	// block can be checked against is restored, nothing is exchanged with
+	// the storage location.
 	SyncBlocked     string
 	Locked          bool
 	ClubName        string
@@ -438,10 +490,29 @@ func (s *Service) WriteAccess(ctx context.Context, sc db.Scope) (bool, error) {
 	return st.Permissions[sc] == PermWrite, nil
 }
 
-// Club returns the open club, or an error explaining why there is none.
+// openClub returns the open club, or an error explaining why there is none.
+// It is for actions that only read; actions that write use useClub.
 func (s *Service) openClub() (*club.Club, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.openClubOrErrLocked()
+}
+
+// useClub is openClub for actions that write to the database or the storage
+// location: a Pause waits until they call done.
+func (s *Service) useClub() (c *club.Club, done func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitUnpausedLocked()
+	if c, err = s.openClubOrErrLocked(); err != nil {
+		return nil, nil, err
+	}
+	s.busy++
+	return c, s.done, nil
+}
+
+// openClubOrErrLocked is openClub; callers hold s.mu.
+func (s *Service) openClubOrErrLocked() (*club.Club, error) {
 	conn, err := s.current()
 	if err != nil {
 		return nil, err

@@ -347,13 +347,22 @@ carries over from the database it replaces: the accepted ACL chain with its
 version and hash (a newer chain in the backup MUST extend it), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs and the HLC;
-the higher value always wins. If that cannot be done safely — the backup
-belongs to another club or device identity, its newer ACL chain does not extend
-the replaced one, it holds a different own segment at an already used `seq`, or
-the replaced database's state is unknown — the device MUST NOT read from or
-write to the transport for that club until a new checkpoint is loaded. The
-marks of the replaced database are kept, so restoring that database again lifts
-the block. This is local behaviour only; files and formats do not change.
+the higher value always wins. Own files the backup still wanted to upload at a
+`seq` the replaced database had already used are dropped. The state of the
+replaced database is read only after nothing can write to it any more (no
+sync run or admin action is in progress). If the marks cannot be carried over
+safely — the backup belongs to another club or device identity, its newer ACL
+chain does not extend the replaced one, it holds a different own segment at an
+already used `seq`, its own stream is further along without its next pending
+segment chaining to the replaced database's last one, or the replaced
+database's state is unknown or unreadable — the device MUST NOT read from or
+write to the transport for that club, and admin actions fail before anything
+is written locally. The marks of the replaced database are kept (invites only
+with their id and used state), so restoring that database again lifts the
+block; a joining device can also cancel its join. Marks that come with a
+backup are never trusted. Starting, joining, recovering or leaving a club
+forgets kept marks. This is local behaviour only; files and formats do not
+change.
 
 ## 9. Scope keys and epochs
 

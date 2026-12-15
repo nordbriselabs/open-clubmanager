@@ -707,7 +707,7 @@
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
             "joining": "Warte auf Bestätigung deines Beitritts",
             "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",
-            "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Erst ein neuer Prüfpunkt (Checkpoint) von einem Vorstandsgerät gibt sie wieder frei. Du kannst lokal weiterarbeiten; Änderungen werden bis dahin nicht geteilt. War es die falsche Sicherung, stelle die Kopie wieder her, die vor der Wiederherstellung angelegt wurde."
+            "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Du kannst lokal weiterarbeiten, aber Änderungen werden nicht geteilt. Die Sperre hebst du auf, indem du die Kopie wiederherstellst, die vor der Wiederherstellung angelegt wurde. Wartet dieses Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten."
         },
         "popover": {
             "lastSync": "Zuletzt synchronisiert: {{time}}",
@@ -1023,7 +1023,7 @@
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
             "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",
-            "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung ist die Synchronisierung gesperrt, bis ein neuer Prüfpunkt (Checkpoint) eingespielt ist.",
+            "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung ist die Synchronisierung gesperrt. Es wurde nichts geändert. Stelle die Kopie von vor der Wiederherstellung wieder her, um die Sperre aufzuheben.",
             "OWN_DEVICE": "Dein eigenes Gerät kannst du hier nicht ändern.",
             "READ_ONLY_AREA": "Deine Rolle darf diese Daten nur ansehen.",
             "COLLAB_STATUS_UNAVAILABLE": "Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts geändert. Bitte später erneut versuchen.",

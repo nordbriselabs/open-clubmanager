@@ -1,17 +1,60 @@
 package club
 
 import (
+	"crypto/ed25519"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
+
+// insertOwnMarks stores the current marks of conn in its sync_restore_marks,
+// as a database would that remembered them itself.
+func insertOwnMarks(t *testing.T, conn *sql.DB, from *sql.DB) {
+	t.Helper()
+	m, _, err := readMarks(ctx, from)
+	if err != nil || m == nil {
+		t.Fatalf("marks: %v, %v", m, err)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO sync_restore_marks (id, marks) VALUES (1, ?)`, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sealedSegment returns a segment file of deviceID with seq and prev.
+func sealedSegment(t *testing.T, clubID, deviceID string, s db.Scope, seq uint64, prev *string) []byte {
+	t.Helper()
+	nonce, err := segment.NewNonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := hlc.Timestamp{MS: 1}.String()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := segment.Header{ClubID: clubID, DeviceID: deviceID, Scope: s, Seq: seq, Prev: prev, Epoch: 1, ACLVersion: 1,
+		Schema: segment.SchemaVersion, Nonce: nonce, HLCMin: ts, HLCMax: ts}
+	data, err := segment.Seal(hdr, nonce, []byte("[]"), make([]byte, 32), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
 // backupOf writes a consistent copy of conn, as the backup download does.
 func backupOf(t *testing.T, conn *sql.DB) string {
@@ -194,8 +237,18 @@ func TestRestoreOfBackupWithoutClubRemembersMarks(t *testing.T) {
 	local := backupOf(t, a.conn)
 	a.create("TSV")
 	setOwnStream(t, a.conn, a.dev.ID, db.ScopeFinance, 4, "sha256:four")
+	used, err := a.club.CreateInvite(ctx, acl.RoleCoach, "Gast Eins", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	clubBackup := backupOf(t, a.conn)
-	a.club.CreateInvite(ctx, acl.RoleCoach, "", 0)
+	if _, err := a.club.CreateInvite(ctx, acl.RoleCoach, "Gast Zwei", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.conn.Exec(`UPDATE sync_invites SET used_at = '2026-12-01T00:00:00Z', used_by = 'dev-x' WHERE invite_id = ?`,
+		wire.EncodeB64(used.ID)); err != nil {
+		t.Fatal(err)
+	}
 	setOwnStream(t, a.conn, a.dev.ID, db.ScopeFinance, 9, "sha256:nine")
 
 	// A backup from before the club: local mode, nothing to block.
@@ -205,6 +258,17 @@ func TestRestoreOfBackupWithoutClubRemembersMarks(t *testing.T) {
 	}
 	if n := queryInt(t, plain, `SELECT COUNT(*) FROM sync_club`); n != 0 {
 		t.Fatal("club appeared in a backup without club")
+	}
+	// The remembered marks keep the invites only with id and used state:
+	// no invite secret or name stays in sync_restore_marks.
+	marks := queryString(t, plain, `SELECT marks FROM sync_restore_marks`)
+	if !strings.Contains(marks, wire.EncodeB64(used.ID)) {
+		t.Fatalf("used invite not remembered: %s", marks)
+	}
+	for _, leak := range []string{`"secret"`, "Gast Eins", "Gast Zwei"} {
+		if strings.Contains(marks, leak) {
+			t.Errorf("remembered marks contain %s", leak)
+		}
 	}
 
 	// Restoring the older club backup over it is still checked against the
@@ -216,8 +280,13 @@ func TestRestoreOfBackupWithoutClubRemembersMarks(t *testing.T) {
 	if seq := queryInt(t, back, `SELECT seq FROM sync_streams WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeFinance); seq != 9 {
 		t.Errorf("own seq %d, want 9", seq)
 	}
+	// The invite used after the backup stays used. The open invite created
+	// after the backup cannot be brought back without its secret.
+	if queryString(t, back, `SELECT used_at FROM sync_invites WHERE invite_id = ?`, wire.EncodeB64(used.ID)) == "" {
+		t.Error("used invite is open again")
+	}
 	if n := queryInt(t, back, `SELECT COUNT(*) FROM sync_invites`); n != 1 {
-		t.Errorf("%d invites, want the one created after the backup", n)
+		t.Errorf("%d invites, want only the one from the backup", n)
 	}
 	if n := queryInt(t, back, `SELECT COUNT(*) FROM sync_restore_marks`); n != 0 {
 		t.Error("remembered marks kept after they were applied")
@@ -358,5 +427,226 @@ func TestCarryOverFailureChangesNothing(t *testing.T) {
 	}
 	if _, err := ReadPreviousSyncState(ctx, restored); err == nil {
 		t.Error("unreadable remembered marks were ignored")
+	}
+}
+
+// Marks a backup brings along are never trusted: otherwise a backup could
+// lift its own block.
+func TestMarksInClubBackupAreNotTrusted(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	setOwnStream(t, a.conn, a.dev.ID, db.ScopeFinance, 2, "sha256:two")
+	insertOwnMarks(t, a.conn, a.conn)
+	backup := backupOf(t, a.conn)
+
+	first, reason := restoreOver(t, nil, backup)
+	if reason != BlockUnverified {
+		t.Fatalf("first restore: reason %q, want %s", reason, BlockUnverified)
+	}
+	if n := queryInt(t, first, `SELECT COUNT(*) FROM sync_restore_marks`); n != 0 {
+		t.Error("marks that came with the backup were kept")
+	}
+	if _, reason := restoreOver(t, first, backup); reason != BlockUnverified {
+		t.Errorf("second restore: reason %q, want %s", reason, BlockUnverified)
+	}
+}
+
+func TestMarksInBackupWithoutClubAreNotTrusted(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	clubBackup := backupOf(t, a.conn)
+
+	plainNode := newNode(t, "p", transport.NewMemory())
+	insertOwnMarks(t, plainNode.conn, a.conn)
+	plainBackup := backupOf(t, plainNode.conn)
+
+	fresh := newNode(t, "f", transport.NewMemory())
+	plain, reason := restoreOver(t, fresh.conn, plainBackup)
+	if reason != "" {
+		t.Fatalf("restore without club: %s", reason)
+	}
+	if n := queryInt(t, plain, `SELECT COUNT(*) FROM sync_restore_marks`); n != 0 {
+		t.Error("marks that came with the backup were kept")
+	}
+	if _, reason := restoreOver(t, plain, clubBackup); reason != BlockUnverified {
+		t.Errorf("club backup after it: reason %q, want %s", reason, BlockUnverified)
+	}
+}
+
+// A backup further along than the replaced database must continue its own
+// stream exactly where the replaced database stands.
+func TestIncompatibleNewerOwnStream(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	dev, scope := a.dev.ID, db.ScopeMembersCore
+	h3 := wire.Hash([]byte("segment 3"))
+	other := wire.Hash([]byte("another segment 3"))
+	trusted := &RestoreMarks{ClubID: "c", RootSignPub: "r", DeviceID: dev,
+		Streams: []markStream{{Scope: string(scope), Seq: 3, Hash: &h3}}}
+	newer := func(uploads ...markUpload) *RestoreMarks {
+		h5 := wire.Hash([]byte("segment 5"))
+		return &RestoreMarks{ClubID: "c", RootSignPub: "r", DeviceID: dev,
+			Streams: []markStream{{Scope: string(scope), Seq: 5, Hash: &h5}}, Uploads: uploads}
+	}
+	seg4 := func(clubID string, prev *string) markUpload {
+		return markUpload{Path: layout.SegmentPath(dev, scope, 4), Data: sealedSegment(t, clubID, dev, scope, 4, prev)}
+	}
+
+	if r := incompatible(trusted, newer(seg4("c", &h3))); r != "" {
+		t.Errorf("pending segment 4 chaining to the trusted hash: %q", r)
+	}
+	for name, res := range map[string]*RestoreMarks{
+		"segment 4 chains to another hash":  newer(seg4("c", &other)),
+		"segment 4 of another club":         newer(seg4("x", &h3)),
+		"segment 4 already uploaded":        newer(),
+		"segment 4 unreadable":              newer(markUpload{Path: layout.SegmentPath(dev, scope, 4), Data: []byte("junk")}),
+		"only a later segment still exists": newer(markUpload{Path: layout.SegmentPath(dev, scope, 5), Data: sealedSegment(t, "c", dev, scope, 5, &h3)}),
+	} {
+		if r := incompatible(trusted, res); r != BlockStreamMismatch {
+			t.Errorf("%s: %q, want %s", name, r, BlockStreamMismatch)
+		}
+	}
+	// Nothing written yet in the trusted database: any own stream continues it.
+	empty := &RestoreMarks{ClubID: "c", RootSignPub: "r", DeviceID: dev, Streams: []markStream{{Scope: string(scope)}}}
+	if r := incompatible(empty, newer()); r != "" {
+		t.Errorf("trusted stream without segments: %q", r)
+	}
+}
+
+// Own segments an older backup still wanted to upload at a seq the replaced
+// database already used are dropped; the replaced database's pending uploads
+// are kept.
+func TestRestoreDropsOutdatedOwnUploads(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	scope := db.ScopeMembersCore
+	old := layout.SegmentPath(a.dev.ID, scope, 2)
+	setOwnStream(t, a.conn, a.dev.ID, scope, 2, "sha256:two")
+	if _, err := a.conn.Exec(`DELETE FROM sync_uploads`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_uploads (path, data) VALUES (?, x'02')`, old); err != nil {
+		t.Fatal(err)
+	}
+	backup := backupOf(t, a.conn)
+
+	pending := layout.SegmentPath(a.dev.ID, scope, 4)
+	setOwnStream(t, a.conn, a.dev.ID, scope, 4, "sha256:four")
+	if _, err := a.conn.Exec(`DELETE FROM sync_uploads`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_uploads (path, data) VALUES (?, x'04')`, pending); err != nil {
+		t.Fatal(err)
+	}
+
+	restored, reason := restoreOver(t, a.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_uploads WHERE path = ?`, old); n != 0 {
+		t.Error("the backup's segment 2 would be uploaded again")
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_uploads WHERE path = ?`, pending); n != 1 {
+		t.Error("the pending segment 4 of the replaced database is lost")
+	}
+}
+
+// Leaving a club or starting another one forgets remembered marks.
+func TestClubChangesForgetRestoreMarks(t *testing.T) {
+	tr := transport.NewMemory()
+	a := newNode(t, "a", tr)
+	a.create("TSV")
+	marks := func(n *node) int {
+		return queryInt(t, n.conn, `SELECT COUNT(*) FROM sync_restore_marks`)
+	}
+
+	m := newNode(t, "m", tr)
+	insertOwnMarks(t, m.conn, a.conn)
+	m.join(a.invite(acl.RoleCoach))
+	if marks(m) != 0 {
+		t.Error("join kept the marks of the earlier club")
+	}
+	insertOwnMarks(t, m.conn, a.conn)
+	if err := m.club.CancelJoin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if marks(m) != 0 {
+		t.Error("cancelling the join kept the marks")
+	}
+
+	c := newNode(t, "c", transport.NewMemory())
+	insertOwnMarks(t, c.conn, a.conn)
+	c.create("FC")
+	if marks(c) != 0 {
+		t.Error("creating a club kept the marks of the earlier one")
+	}
+}
+
+// A joining device whose sync is blocked can still cancel its join.
+func TestBlockedJoiningDeviceCanCancel(t *testing.T) {
+	tr := transport.NewMemory()
+	a := newNode(t, "a", tr)
+	a.create("TSV")
+	m := newNode(t, "m", tr)
+	m.join(a.invite(acl.RoleCoach))
+	blocked, reason := restoreOver(t, nil, backupOf(t, m.conn))
+	if reason != BlockUnverified {
+		t.Fatalf("reason %q", reason)
+	}
+	c, err := Open(ctx, blocked, m.dev, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CancelJoin(ctx); err != nil {
+		t.Fatalf("cancel join of a blocked device: %v", err)
+	}
+	if n := queryInt(t, blocked, `SELECT COUNT(*) FROM sync_club`); n != 0 {
+		t.Error("club state kept after cancelling")
+	}
+}
+
+// Admin actions of a blocked club fail before anything is written locally.
+func TestBlockedClubAdminActionsWriteNothing(t *testing.T) {
+	tr := transport.NewMemory()
+	o := newNode(t, "o", tr)
+	o.create("FC")
+	inv, err := o.club.CreateInvite(ctx, acl.RoleCoach, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newNode(t, "m", tr)
+	m.join(inv.Code)
+
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	blocked, reason := restoreOver(t, a.conn, backupOf(t, o.conn))
+	if reason != BlockOtherClub {
+		t.Fatalf("reason %q", reason)
+	}
+	c, err := Open(ctx, blocked, o.dev, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := queryString(t, blocked, `SELECT group_concat(invite_id || coalesce(used_at, '')) FROM sync_invites`)
+
+	if _, err := c.CreateInvite(ctx, acl.RoleCoach, "", 0); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("create invite: %v", err)
+	}
+	if err := c.WithdrawInvite(ctx, wire.EncodeB64(inv.ID)); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("withdraw invite: %v", err)
+	}
+	if _, err := c.Approve(ctx, m.dev.ID); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("approve: %v", err)
+	}
+	if err := c.RejectRequest(ctx, m.dev.ID); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("reject: %v", err)
+	}
+	if _, err := c.ChangeRole(ctx, m.dev.ID, acl.RoleBoard); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("change role: %v", err)
+	}
+	if after := queryString(t, blocked, `SELECT group_concat(invite_id || coalesce(used_at, '')) FROM sync_invites`); after != before {
+		t.Errorf("invites changed: %q -> %q", before, after)
+	}
+	if !exists(t, tr, layout.RequestPath(m.dev.ID)) {
+		t.Error("the join request was touched")
 	}
 }

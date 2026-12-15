@@ -1472,10 +1472,10 @@
     },
     "collaboration": {
         "status": {
-            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Seul un nouveau point de contrôle (checkpoint) d'un appareil du comité la débloque. Vous pouvez continuer à travailler localement ; les modifications ne sont pas partagées d'ici là. S'il s'agissait de la mauvaise sauvegarde, restaurez la copie créée avant la restauration."
+            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
         "errors": {
-            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée jusqu'au chargement d'un nouveau point de contrôle (checkpoint)."
+            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage."
         }
     }
 }

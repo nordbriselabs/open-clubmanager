@@ -7,15 +7,20 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 // ErrSyncBlocked is returned by every sync and admin action of a club whose
 // database was restored from a backup whose sync state could not be checked
 // against the replaced one (docs/sync-protocol.md §8.4, "Restoring a
-// database backup"). It is lifted only by a new checkpoint.
-var ErrSyncBlocked = errors.New("club: sync is blocked after restoring a backup; a new checkpoint is needed")
+// database backup"). Restoring a database the block can be checked against
+// (such as the copy kept before the restore) lifts it; a joining device can
+// also cancel its join.
+var ErrSyncBlocked = errors.New("club: sync is blocked after restoring a backup")
 
 // Reasons why sync is blocked after a restore (sync_club.restore_blocked).
 const (
@@ -78,13 +83,16 @@ type markUpload struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// markInvite is an invite of the replaced database. Remembered marks
+// (sync_restore_marks) keep only InviteID, UsedAt and UsedBy: the secret
+// stays only in sync_invites (see forRemembering).
 type markInvite struct {
 	InviteID  string  `json:"invite_id"`
-	Secret    []byte  `json:"secret"`
-	Role      string  `json:"role"`
-	Person    string  `json:"person"`
-	CreatedAt string  `json:"created_at"`
-	ExpiresAt string  `json:"expires_at"`
+	Secret    []byte  `json:"secret,omitempty"`
+	Role      string  `json:"role,omitempty"`
+	Person    string  `json:"person,omitempty"`
+	CreatedAt string  `json:"created_at,omitempty"`
+	ExpiresAt string  `json:"expires_at,omitempty"`
 	UsedAt    *string `json:"used_at"`
 	UsedBy    *string `json:"used_by"`
 }
@@ -109,7 +117,10 @@ type PreviousSyncState struct {
 
 // ReadPreviousSyncState reads the sync state of the database a restore is
 // about to replace. For a club that is not blocked these are its own marks;
-// otherwise the marks it remembered from an earlier restore, if any.
+// otherwise the marks it remembered from an earlier restore, if any. Those
+// were always set by CarryOverSyncState from a database in use on this
+// device, never taken from a backup. The caller makes sure nothing writes to
+// conn meanwhile.
 func ReadPreviousSyncState(ctx context.Context, conn *sql.DB) (*PreviousSyncState, error) {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -280,24 +291,21 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 	if err != nil {
 		return "", err
 	}
+	// Marks that came with the backup (its sync_restore_marks) are never
+	// trusted: otherwise a backup could bring the marks that lift its own
+	// block. Only marks of the replaced database are remembered.
 	if res == nil {
-		// The backup has no club. Keep the newest known marks for a later
-		// restore of a club backup; without any, the backup's own stay.
-		if trusted != nil {
-			return "", remember(ctx, tx, trusted)
-		}
-		return "", nil
+		// The backup has no club. Keep the marks of the replaced database
+		// for a later restore of a club backup.
+		return "", remember(ctx, tx, trusted)
 	}
 
 	// A backup that was blocked itself is released only by marks it can be
 	// raised to: they are newer than anything it was blocked against.
 	reason := incompatible(trusted, res)
 	if reason != "" {
-		// Without newer marks, those the backup remembered stay in force.
-		if trusted != nil {
-			if err := remember(ctx, tx, trusted); err != nil {
-				return "", err
-			}
+		if err := remember(ctx, tx, trusted); err != nil {
+			return "", err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET restore_blocked = ? WHERE id = 1`, reason); err != nil {
 			return "", err
@@ -346,11 +354,45 @@ func incompatible(trusted, res *RestoreMarks) string {
 	}
 	for _, t := range trusted.Streams {
 		r, ok := resStreams[t.Scope]
-		if ok && r.Seq == t.Seq && strOr(r.Hash) != strOr(t.Hash) {
+		switch {
+		case !ok:
+		case r.Seq == t.Seq && strOr(r.Hash) != strOr(t.Hash):
+			return BlockStreamMismatch
+		case r.Seq > t.Seq && t.Seq > 0 && !continuesStream(res, t):
+			// The backup is further along than the replaced database: it
+			// must continue exactly the trusted position, or the two hold
+			// different segments at the same seq.
 			return BlockStreamMismatch
 		}
 	}
 	return ""
+}
+
+// continuesStream reports whether the own stream in the restored marks res
+// provably continues the trusted position t: its segment t.Seq+1 is still
+// waiting for upload and chains to t.Hash. Without that file the backup
+// cannot be checked and is treated as a fork.
+func continuesStream(res *RestoreMarks, t markStream) bool {
+	if t.Hash == nil {
+		return false
+	}
+	path := layout.SegmentPath(res.DeviceID, db.Scope(t.Scope), t.Seq+1)
+	for _, u := range res.Uploads {
+		if u.Path != path {
+			continue
+		}
+		f, err := segment.Parse(u.Data)
+		if err != nil {
+			return false
+		}
+		h, err := f.SegmentHeader()
+		if err != nil {
+			return false
+		}
+		return h.ClubID == res.ClubID && h.DeviceID == res.DeviceID && string(h.Scope) == t.Scope &&
+			h.Seq == t.Seq+1 && h.Prev != nil && *h.Prev == *t.Hash
+	}
+	return false
 }
 
 // apply raises the restored state to trusted. Both belong to the same club
@@ -389,7 +431,28 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		}
 	}
 	// Files written but not yet uploaded: a segment whose seq is already
-	// counted must still be uploaded with exactly these bytes.
+	// counted must still be uploaded with exactly these bytes. Own segments
+	// the backup still wanted to upload at a seq the replaced database had
+	// already used are dropped unless they are the replaced database's own:
+	// that seq belongs to the replaced database's segment.
+	trustedSeq := map[db.Scope]uint64{}
+	for _, s := range trusted.Streams {
+		trustedSeq[db.Scope(s.Scope)] = s.Seq
+	}
+	trustedUpload := map[string]bool{}
+	for _, u := range trusted.Uploads {
+		trustedUpload[u.Path] = true
+	}
+	for _, u := range res.Uploads {
+		e, ok := layout.Parse(u.Path)
+		if !ok || e.Kind != layout.KindSegment || e.DeviceID != trusted.DeviceID ||
+			e.Seq > trustedSeq[e.Scope] || trustedUpload[u.Path] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_uploads WHERE path = ?`, u.Path); err != nil {
+			return err
+		}
+	}
 	for _, u := range trusted.Uploads {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_uploads (path, data, created_at) VALUES (?, ?, ?)
@@ -400,8 +463,18 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	}
 
 	// Invites: used stays used, and an invite the replaced database no
-	// longer had (withdrawn) does not come back as open.
+	// longer had (withdrawn) does not come back as open. Remembered marks
+	// carry no secret: they only mark an invite the backup has as used; an
+	// open invite the backup lacks cannot be brought back and is dropped.
 	for _, i := range trusted.Invites {
+		if i.Secret == nil {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sync_invites SET used_at = COALESCE(?, used_at), used_by = COALESCE(?, used_by) WHERE invite_id = ?`,
+				i.UsedAt, i.UsedBy, i.InviteID); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at, used_at, used_by)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -473,8 +546,13 @@ func raiseClock(ctx context.Context, tx *sql.Tx, prevHLC string) error {
 	return err
 }
 
+// remember sets sync_restore_marks to exactly m, or clears it if m is nil.
 func remember(ctx context.Context, tx *sql.Tx, m *RestoreMarks) error {
-	raw, err := json.Marshal(m)
+	if m == nil {
+		_, err := tx.ExecContext(ctx, `DELETE FROM sync_restore_marks`)
+		return err
+	}
+	raw, err := json.Marshal(forRemembering(m))
 	if err != nil {
 		return err
 	}
@@ -483,6 +561,29 @@ func remember(ctx context.Context, tx *sql.Tx, m *RestoreMarks) error {
 		 ON CONFLICT (id) DO UPDATE SET marks = excluded.marks,
 		   created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, string(raw))
 	return err
+}
+
+// forgetRestoreMarks deletes the marks remembered from a restore. A device
+// that starts, joins or recovers a club, or leaves one, no longer needs the
+// marks of the club it had before: a later restore of such a backup is then
+// blocked as unverified instead.
+func forgetRestoreMarks(ctx context.Context, conn *sql.DB) error {
+	_, err := conn.ExecContext(ctx, `DELETE FROM sync_restore_marks`)
+	return err
+}
+
+// forRemembering returns the part of m that is kept in sync_restore_marks:
+// invites only with their id and used state, so that no invite secret or
+// name stays in that table. The ACL chain, wrapped scope keys and pending
+// uploads are kept as they are: they are needed to raise a later restore,
+// and they are the signed or encrypted files the storage location also sees.
+func forRemembering(m *RestoreMarks) *RestoreMarks {
+	out := *m
+	out.Invites = make([]markInvite, 0, len(m.Invites))
+	for _, i := range m.Invites {
+		out.Invites = append(out.Invites, markInvite{InviteID: i.InviteID, UsedAt: i.UsedAt, UsedBy: i.UsedBy})
+	}
+	return &out
 }
 
 // SyncBlocked returns why sync is blocked after a restore, or "".

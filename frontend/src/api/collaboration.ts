@@ -20,7 +20,7 @@ export interface CollaborationStatus {
     clubId?: string;
     storagePath?: string;
     storageError?: boolean;
-    /** Sync is blocked after restoring a backup until a new checkpoint is loaded. */
+    /** Sync is blocked after restoring a backup whose sync state could not be checked. */
     syncBlocked?: 'unverified' | 'other_club' | 'other_device' | 'acl_mismatch' | 'stream_mismatch';
     deviceId?: string;
     person?: string;

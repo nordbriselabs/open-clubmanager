@@ -1184,8 +1184,8 @@ components:
           description: |
             Set after restoring a database backup whose sync state could not be
             checked against the replaced database (docs/sync-protocol.md §8.4).
-            Nothing is exchanged with the storage location until a new
-            checkpoint is loaded.
+            Nothing is exchanged with the storage location until a database
+            the block can be checked against is restored.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }

@@ -136,9 +136,10 @@ func backupTooLarge() *restoreFailure {
 // database is kept next to it. The sync high-water marks of the current
 // database are carried over to the restored one, so a restore never rolls
 // the sync state back; where that is not safely possible, sync of the
-// restored club is blocked (club.CarryOverSyncState). If a check, the copy,
-// the switch or the carry-over fails, the previous database stays active and
-// unchanged. Backups taken before the UUID schema are migrated on open.
+// restored club is blocked (club.CarryOverSyncState). Sync runs and admin
+// actions of the collaboration service are paused meanwhile. If a check, the
+// copy, the switch or the carry-over fails, the previous database stays
+// active and unchanged. Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
@@ -175,22 +176,16 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// From here on the request must not be cancelled half-way: a rollback
 	// has to finish even if the client goes away.
 	ctx := context.WithoutCancel(r.Context())
+	// No sync run or admin action may write a segment, invite or ACL
+	// version until the switch is done: the sync state of the current
+	// database is read only after its last connection is closed, and a
+	// sync still running then could commit afterwards, so the restored
+	// database would hand out the same seq again. The pause is taken before
+	// a.dbMu, the order sync runs use.
+	resume := a.collab.Pause()
+	defer resume()
 	a.dbMu.Lock()
 	defer a.dbMu.Unlock()
-
-	// The sync high-water marks of the current database are carried over to
-	// the restored one (docs/sync-protocol.md §8.4). Without an open
-	// database they are unknown, and a restored club stays blocked.
-	var prev *club.PreviousSyncState
-	if a.conn != nil {
-		var err error
-		if prev, err = club.ReadPreviousSyncState(ctx, a.conn); err != nil {
-			log.Printf("restore: reading the sync state of the current database failed: %v", err)
-			(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
-				"failed to read the sync state of the current database, nothing was changed: " + err.Error()}).write(w)
-			return
-		}
-	}
 
 	copyPath := preRestorePath(dbPath, time.Now())
 	copied, err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath)
@@ -200,7 +195,10 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 			"failed to copy the current database, nothing was changed: " + err.Error()}).write(w)
 		return
 	}
-	if err := a.swapInRestored(ctx, dbPath, staged, prev); err != nil {
+	if beforeSwap != nil {
+		beforeSwap()
+	}
+	if err := a.swapInRestored(ctx, dbPath, staged); err != nil {
 		log.Printf("restore: switching the database failed: %v", err)
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
 			"failed to switch to the restored database, the previous database is still active: " + err.Error()}).write(w)
@@ -672,16 +670,48 @@ func copyFile(src, dst string, flags int) error {
 // replaced one's; a variable so tests can make it fail.
 var carryOverSyncState = club.CarryOverSyncState
 
+// readPreviousSyncState reads the sync state of the database a restore
+// replaces; a variable so tests can make it fail.
+var readPreviousSyncState = club.ReadPreviousSyncState
+
+// beforeSwap is called by RestoreDatabase right before the switch, after the
+// copy of the current database was made; tests use it to write to the current
+// database in that window. nil outside tests.
+var beforeSwap func()
+
+// previousSyncState reads the sync state of the database at dbPath that a
+// restore is about to replace (docs/sync-protocol.md §8.4). It is called after
+// the last connection to it was closed, so nothing committed before is
+// missed. If the state cannot be read it is unknown (nil): a restored club
+// then stays blocked, but the data itself can still be restored.
+func previousSyncState(ctx context.Context, dbPath string) *club.PreviousSyncState {
+	conn, err := dbpkg.Open(ctx, dbPath)
+	if err != nil {
+		log.Printf("restore: opening the current database to read its sync state failed, a restored club stays blocked: %v", err)
+		return nil
+	}
+	defer conn.Close()
+	prev, err := readPreviousSyncState(ctx, conn)
+	if err != nil {
+		log.Printf("restore: reading the sync state of the current database failed, a restored club stays blocked: %v", err)
+		return nil
+	}
+	return prev
+}
+
 // swapInRestored replaces the database at dbPath with the staged file, opens
-// it and carries the sync state prev of the replaced database over. On
-// failure it puts the previous files back and reopens them. The caller holds
-// a.dbMu.
-func (a *API) swapInRestored(ctx context.Context, dbPath, staged string, prev *club.PreviousSyncState) error {
+// it and carries the sync state of the replaced database over. On failure it
+// puts the previous files back and reopens them. The caller holds a.dbMu and
+// the pause of the collaboration service.
+func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	aside := dbPath + ".restore-old"
 	if err := keepLeftovers(aside, time.Now()); err != nil {
 		return fmt.Errorf("keep files of an interrupted restore at %s: %w", aside, err)
 	}
 
+	// Without an open database the sync state of the replaced one is
+	// unknown, and a restored club stays blocked.
+	var prev *club.PreviousSyncState
 	hadConn := a.conn != nil
 	if hadConn {
 		old := a.conn
@@ -689,6 +719,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string, prev *c
 		if err := old.Close(); err != nil {
 			return a.reopen(ctx, dbPath, hadConn, fmt.Errorf("close current database: %w", err))
 		}
+		prev = previousSyncState(ctx, dbPath)
 	}
 
 	moved, err := moveDBFiles(dbPath, aside)
@@ -712,7 +743,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string, prev *c
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("carry over sync state: %w", err))
 	}
 	if reason != "" {
-		log.Printf("restore: sync of the restored club is blocked until a new checkpoint is loaded (%s)", reason)
+		log.Printf("restore: sync of the restored club is blocked (%s)", reason)
 	}
 	a.conn, a.st = conn, store.New(conn)
 	logSyncDir(filepath.Dir(dbPath))

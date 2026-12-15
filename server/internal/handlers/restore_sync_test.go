@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
@@ -138,15 +141,100 @@ func TestRestoreKeepsOldDatabaseWhenCarryOverFails(t *testing.T) {
 	insertMarker(t, e.api.conn, "after@example.org")
 }
 
-func TestRestoreAbortsWhenSyncStateIsUnreadable(t *testing.T) {
+// Damaged sync tables must not keep the user from restoring the data: the
+// sync state counts as unknown, and the restored club stays blocked.
+func TestRestoreWithUnreadableSyncStateBlocksSync(t *testing.T) {
 	e := newRestoreEnv(t)
+	createClub(t, e.api.conn, "TSV")
+	backup := snapshotOf(t, e.api.conn)
+	if _, err := e.api.conn.Exec(`UPDATE sync_club SET restore_blocked = 'unverified'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.api.conn.Exec(`INSERT INTO sync_restore_marks (id, marks) VALUES (1, 'not json')`); err != nil {
 		t.Fatal(err)
 	}
-	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
-	wantCode(t, status, resp, http.StatusInternalServerError, "RESTORE_FAILED")
-	e.assertUntouched(t)
-	if copies := e.preRestoreCopies(t); len(copies) != 0 {
-		t.Errorf("copy written although nothing was changed: %v", copies)
+
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backup}))
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, resp.Error)
+	}
+	if got := e.markers(t); len(got) != 1 || got[0] != "current@example.org" {
+		t.Errorf("markers after restore: %v", got)
+	}
+	st, err := e.api.Collab().Status(context.Background())
+	if err != nil || st.SyncBlocked != club.BlockUnverified {
+		t.Errorf("status after restore: %+v, %v", st, err)
+	}
+	if copies := e.preRestoreCopies(t); len(copies) != 1 {
+		t.Errorf("pre-restore copy missing: %v", copies)
+	}
+}
+
+// A sync that commits a segment to the current database after the copy was
+// made, right before the switch, must still count for the restored database:
+// its sync state is read only after the current database is closed.
+func TestRestoreSeesSegmentWrittenBeforeSwitch(t *testing.T) {
+	e := newRestoreEnv(t)
+	c := createClub(t, e.api.conn, "TSV")
+	setOwnSeq(t, e.api.conn, c.Device().ID, 3)
+	backup := snapshotOf(t, e.api.conn)
+
+	beforeSwap = func() {
+		// The current database at this point, as a running sync would
+		// write to it: seq 4 is counted and waits for upload.
+		setOwnSeq(t, e.api.conn, c.Device().ID, 4)
+	}
+	t.Cleanup(func() { beforeSwap = nil })
+
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backup}))
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, resp.Error)
+	}
+	var seq int
+	if err := e.active(t).QueryRow(`SELECT seq FROM sync_streams WHERE device_id = ? AND scope = 'finance'`,
+		c.Device().ID).Scan(&seq); err != nil || seq < 4 {
+		t.Errorf("own seq after restore: %d, %v; want at least 4", seq, err)
+	}
+}
+
+func setOwnSeq(t *testing.T, conn *sql.DB, deviceID string, seq int) {
+	t.Helper()
+	if _, err := conn.Exec(
+		`INSERT INTO sync_streams (device_id, scope, seq, hash) VALUES (?, 'finance', ?, ?)
+		 ON CONFLICT (device_id, scope) DO UPDATE SET seq = excluded.seq, hash = excluded.hash`,
+		deviceID, seq, fmt.Sprintf("sha256:seg%d", seq)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A restore does not start while the collaboration service is busy (here:
+// held by the test, as a running sync holds it) and goes ahead afterwards.
+func TestRestoreWaitsForCollaboration(t *testing.T) {
+	e := newRestoreEnv(t)
+	req := e.restoreRequest(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
+	resume := e.api.Collab().Pause()
+	done := make(chan int, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		e.router.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	select {
+	case <-done:
+		resume()
+		t.Fatal("the restore ran while the collaboration service was busy")
+	case <-time.After(200 * time.Millisecond):
+	}
+	resume()
+	select {
+	case status := <-done:
+		if status != http.StatusOK {
+			t.Fatalf("status %d", status)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restore never finished")
+	}
+	if got := e.markers(t); len(got) != 1 || got[0] != "restored@example.org" {
+		t.Errorf("markers after restore: %v", got)
 	}
 }

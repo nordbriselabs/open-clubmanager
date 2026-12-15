@@ -470,8 +470,8 @@ type CollaborationStatus struct {
 
 	// SyncBlocked Set after restoring a database backup whose sync state could not be
 	// checked against the replaced database (docs/sync-protocol.md §8.4).
-	// Nothing is exchanged with the storage location until a new
-	// checkpoint is loaded.
+	// Nothing is exchanged with the storage location until a database
+	// the block can be checked against is restored.
 	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
 	Syncing     bool                            `json:"syncing"`
 
@@ -487,8 +487,8 @@ type CollaborationStatusMode string
 
 // CollaborationStatusSyncBlocked Set after restoring a database backup whose sync state could not be
 // checked against the replaced database (docs/sync-protocol.md §8.4).
-// Nothing is exchanged with the storage location until a new
-// checkpoint is loaded.
+// Nothing is exchanged with the storage location until a database
+// the block can be checked against is restored.
 type CollaborationStatusSyncBlocked string
 
 // ConfigureDatabaseRequest defines model for ConfigureDatabaseRequest.
