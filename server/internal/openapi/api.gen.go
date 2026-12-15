@@ -337,12 +337,18 @@ type Camt053ImportRequest struct {
 
 // Camt053ImportResponse defines model for Camt053ImportResponse.
 type Camt053ImportResponse struct {
+	// DuplicateCount Entries already imported on this device (same bank reference, or without one the same date, amount, counter account and remittance text) and therefore not booked again.
+	DuplicateCount       int `json:"duplicateCount"`
 	ImportedCount        int `json:"importedCount"`
 	MatchedMemberCount   int `json:"matchedMemberCount"`
 	MemberFeesCreated    int `json:"memberFeesCreated"`
 	MemberFeesMarkedPaid int `json:"memberFeesMarkedPaid"`
-	SkippedCount         int `json:"skippedCount"`
-	TotalCount           int `json:"totalCount"`
+
+	// SkippedCount Entries that could not be stored.
+	SkippedCount int `json:"skippedCount"`
+
+	// TotalCount All entries of the statement (imported, skipped and duplicates).
+	TotalCount int `json:"totalCount"`
 }
 
 // ChangeDeviceRoleRequest defines model for ChangeDeviceRoleRequest.

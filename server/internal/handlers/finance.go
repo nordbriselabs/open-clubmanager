@@ -1,8 +1,13 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -258,10 +263,12 @@ func (a *API) ResetFinanceLedger(w http.ResponseWriter, r *http.Request) {
 // ── CAMT.053 Import ───────────────────────────────────────────────────────────
 
 // ImportFinanceTransactionsCamt053 creates a transaction per statement entry.
-// On a device that may write bank data, the payer's name, IBAN and the
-// references are kept for the payment reconciliation; matchedMemberCount
-// counts the entries for which it has a suggestion. Nothing is assigned to
-// fees here, the treasurer confirms that in the reconciliation.
+// Entries this device imported before are skipped and counted in
+// duplicateCount (see camt053ImportKey). On a device that may write bank
+// data, the payer's name, IBAN and the references are kept for the payment
+// reconciliation; matchedMemberCount counts the entries for which it has a
+// suggestion. Nothing is assigned to fees here, the treasurer confirms that
+// in the reconciliation.
 func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok {
@@ -282,6 +289,7 @@ func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Re
 	keepBank := a.collab.CanWrite(r.Context(), db.ScopeMembersBank)
 	imported := 0
 	skipped := 0
+	duplicates := 0
 	var ids []string
 
 	for _, e := range entries {
@@ -297,7 +305,11 @@ func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Re
 
 		t, err := st.ImportTransaction(r.Context(), store.TransactionInput{
 			Date: e.Date, Description: e.Description, Amount: e.Amount, Type: txType,
-		}, bank)
+		}, bank, e.Key)
+		if errors.Is(err, store.ErrAlreadyImported) {
+			duplicates++
+			continue
+		}
 		if err != nil {
 			skipped++
 			continue
@@ -318,11 +330,12 @@ func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	total := imported + skipped
+	total := imported + skipped + duplicates
 	writeJSON(w, http.StatusOK, openapi.Camt053ImportResponse{
 		TotalCount:           total,
 		ImportedCount:        imported,
 		SkippedCount:         skipped,
+		DuplicateCount:       duplicates,
 		MatchedMemberCount:   matched,
 		MemberFeesCreated:    0,
 		MemberFeesMarkedPaid: 0,
@@ -335,6 +348,28 @@ type camt053Entry struct {
 	Amount      float64
 	Description string
 	Bank        store.BankEntry
+	Key         store.ImportKey
+}
+
+// camt053ImportKey identifies a statement entry across imports: by the bank's
+// reference of the entry (AcctSvcrRef) if there is one, otherwise by booking
+// date, amount, counter account and remittance text. Both include the club's
+// own account, so that statements of two accounts do not mix, and the
+// reference key also date and amount, as a guard against a bank reusing a
+// reference. The fields are length-prefixed and hashed with SHA-256; the hash
+// stays on this device (finance_import_keys).
+func camt053ImportKey(account, ref string, date time.Time, amount float64, counterIBAN, text string) string {
+	cents := int64(math.Round(amount * 100))
+	fields := []string{"tx", account, date.Format("2006-01-02"), strconv.FormatInt(cents, 10), counterIBAN,
+		strings.Join(strings.Fields(text), " ")}
+	if ref != "" {
+		fields = []string{"ref", account, ref, date.Format("2006-01-02"), strconv.FormatInt(cents, 10)}
+	}
+	h := sha256.New()
+	for _, f := range fields {
+		fmt.Fprintf(h, "%d:%s;", len(f), f)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // German bank transaction code (GVC) of a returned SEPA direct debit, as
@@ -389,9 +424,10 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		AddtlTxInf string `xml:"AddtlTxInf"`
 	}
 	type Ntry struct {
-		Amt       string `xml:"Amt"`
-		CdtDbtInd string `xml:"CdtDbtInd"`
-		BookgDt   struct {
+		AcctSvcrRef string `xml:"AcctSvcrRef"`
+		Amt         string `xml:"Amt"`
+		CdtDbtInd   string `xml:"CdtDbtInd"`
+		BookgDt     struct {
 			Dt   string `xml:"Dt"`
 			DtTm string `xml:"DtTm"`
 		} `xml:"BookgDt"`
@@ -401,8 +437,12 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		} `xml:"NtryDtls"`
 		AddtlNtryInf string `xml:"AddtlNtryInf"`
 	}
+	type Stmt struct {
+		Acct    Account `xml:"Acct"`
+		Entries []Ntry  `xml:"Ntry"`
+	}
 	type Document struct {
-		Entries []Ntry `xml:"BkToCstmrStmt>Stmt>Ntry"`
+		Statements []Stmt `xml:"BkToCstmrStmt>Stmt"`
 	}
 
 	var doc Document
@@ -425,8 +465,22 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		return p.Pty.Nm
 	}
 
+	type statementEntry struct {
+		account string
+		Ntry
+	}
+	var all []statementEntry
+	for _, s := range doc.Statements {
+		account := sepa.NormalizeIBAN(s.Acct.Id.IBAN)
+		for _, e := range s.Entries {
+			all = append(all, statementEntry{account, e})
+		}
+	}
+
 	var results []camt053Entry
-	for _, e := range doc.Entries {
+	occurrences := map[string]int{}
+	for _, se := range all {
+		e := se.Ntry
 		date, err := time.Parse("2006-01-02", e.BookgDt.Dt)
 		if err != nil && len(e.BookgDt.DtTm) >= 10 {
 			date, _ = time.Parse("2006-01-02", e.BookgDt.DtTm[:10])
@@ -471,7 +525,18 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		if iban := sepa.NormalizeIBAN(account.Id.IBAN); iban != "" {
 			bank.CounterpartyIBAN = &iban
 		}
-		results = append(results, camt053Entry{Date: date, Amount: amount, Description: description, Bank: bank})
+		ref := ""
+		if r := optional(e.AcctSvcrRef); r != nil && !strings.EqualFold(*r, "NONREF") {
+			ref = *r
+		}
+		counterIBAN := ""
+		if bank.CounterpartyIBAN != nil {
+			counterIBAN = *bank.CounterpartyIBAN
+		}
+		key := camt053ImportKey(se.account, ref, date, amount, counterIBAN, description)
+		occurrences[key]++
+		results = append(results, camt053Entry{Date: date, Amount: amount, Description: description, Bank: bank,
+			Key: store.ImportKey{Key: key, Occurrence: occurrences[key]}})
 	}
 	return results, nil
 }
