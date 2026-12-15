@@ -41,6 +41,11 @@ func main() {
 	var conn *sql.DB
 	if cfg.DatabasePath != "" {
 		sqlitePath := dbpkg.CleanPath(cfg.DatabasePath)
+		// Before deciding on setup: a restore cut off half-way may have left
+		// the database moved aside.
+		if err := handlers.RecoverInterruptedRestore(sqlitePath); err != nil {
+			log.Printf("warning: %v", err)
+		}
 		handlers.RemoveRestoreStaging(sqlitePath)
 		if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
 			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)

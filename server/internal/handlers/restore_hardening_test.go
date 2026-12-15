@@ -37,7 +37,7 @@ func TestCopyCurrentDatabaseRemovesCopyWhenSnapshotFails(t *testing.T) {
 	}
 	conn.Close() // VACUUM INTO fails after the empty copy was created
 	copyPath := filepath.Join(dir, "copy.db")
-	if err := copyCurrentDatabase(context.Background(), conn, filepath.Join(dir, "club.db"), copyPath); err == nil {
+	if _, err := copyCurrentDatabase(context.Background(), conn, filepath.Join(dir, "club.db"), copyPath); err == nil {
 		t.Fatal("copy with a closed connection succeeded")
 	}
 	assertNoCopy(t, copyPath)
@@ -55,7 +55,7 @@ func TestCopyCurrentDatabaseRemovesRawCopyWhenCopyFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyPath := filepath.Join(dir, "copy.db")
-	if err := copyCurrentDatabase(context.Background(), nil, dbPath, copyPath); err == nil {
+	if _, err := copyCurrentDatabase(context.Background(), nil, dbPath, copyPath); err == nil {
 		t.Fatal("raw copy with an unreadable journal succeeded")
 	}
 	assertNoCopy(t, copyPath)
@@ -67,7 +67,7 @@ func TestCopyCurrentDatabaseNeverOverwrites(t *testing.T) {
 	if err := os.WriteFile(copyPath, []byte("someone else's file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyCurrentDatabase(context.Background(), e.api.conn, e.dbPath, copyPath); err == nil {
+	if _, err := copyCurrentDatabase(context.Background(), e.api.conn, e.dbPath, copyPath); err == nil {
 		t.Fatal("copy over an existing file succeeded")
 	}
 	if data, err := os.ReadFile(copyPath); err != nil || string(data) != "someone else's file" {
@@ -89,8 +89,8 @@ func TestCopyCurrentDatabaseRawCopyIsStandalone(t *testing.T) {
 	}
 
 	copyPath := filepath.Join(dir, "copy.db")
-	if err := copyCurrentDatabase(context.Background(), nil, dbPath, copyPath); err != nil {
-		t.Fatal(err)
+	if copied, err := copyCurrentDatabase(context.Background(), nil, dbPath, copyPath); err != nil || !copied {
+		t.Fatalf("copied = %v, err = %v", copied, err)
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, err := os.Stat(copyPath + suffix); !errors.Is(err, os.ErrNotExist) {

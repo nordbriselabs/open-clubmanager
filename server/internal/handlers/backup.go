@@ -171,7 +171,8 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	defer a.dbMu.Unlock()
 
 	copyPath := preRestorePath(dbPath, time.Now())
-	if err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath); err != nil {
+	copied, err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath)
+	if err != nil {
 		log.Printf("restore: copy of the current database failed: %v", err)
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_COPY_FAILED",
 			"failed to copy the current database, nothing was changed: " + err.Error()}).write(w)
@@ -183,7 +184,11 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 			"failed to switch to the restored database, the previous database is still active: " + err.Error()}).write(w)
 		return
 	}
-	log.Printf("restore: database restored, previous database kept at %s", copyPath)
+	if copied {
+		log.Printf("restore: database restored, previous database kept at %s", copyPath)
+	} else {
+		log.Printf("restore: database restored, there was no previous database to keep")
+	}
 	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
 }
 
@@ -334,6 +339,40 @@ func RemoveRestoreStaging(dbPath string) {
 	}
 }
 
+// RecoverInterruptedRestore puts back the previous database that a restore
+// interrupted by a crash or power loss had already moved aside
+// ("club.db.restore-old"), but not yet replaced by the restored one. Without
+// this the app would find no database at dbPath and start the first-run
+// setup. It acts only when no database file exists at dbPath, so a finished
+// switch is never undone, and it moves nothing if a file of the previous
+// database would overwrite one at dbPath.
+func RecoverInterruptedRestore(dbPath string) error {
+	aside := dbPath + ".restore-old"
+	if _, err := os.Stat(dbPath); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Stat(aside); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for _, suffix := range dbFileSuffixes {
+		if _, err := os.Stat(aside + suffix); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Stat(dbPath + suffix); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("previous database at %s not moved back: %s is in the way", aside, dbPath+suffix)
+		}
+	}
+	moved, err := moveDBFiles(aside, dbPath)
+	if err != nil {
+		return fmt.Errorf("moving the previous database back from %s failed after %v: %w", aside, moved, err)
+	}
+	logSyncDir(filepath.Dir(dbPath))
+	log.Printf("restore: an interrupted restore had moved the database aside; moved it back from %s", aside)
+	return nil
+}
+
 // readErrTracker remembers read errors so they can be told apart from write
 // errors after io.Copy.
 type readErrTracker struct {
@@ -368,14 +407,14 @@ func checkFailure(err error) *restoreFailure {
 // readable by the owner and synced to disk. With an open connection it writes
 // a consistent snapshot; without one (the database failed to open at start)
 // it copies the files as they are and then tries to fold the journal into the
-// copy. Nothing is copied if there is no database yet. On failure no part of
-// the copy is left behind.
-func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath string) (err error) {
+// copy. Nothing is copied if there is no database yet; copied reports whether
+// a copy was written. On failure no part of the copy is left behind.
+func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath string) (copied bool, err error) {
 	if conn == nil {
 		if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
-			return nil
+			return false, nil
 		} else if statErr != nil {
-			return statErr
+			return false, statErr
 		}
 	}
 	// Create the file first with tight permissions: VACUUM INTO accepts an
@@ -384,11 +423,11 @@ func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath str
 	// is only removed below once it is ours.
 	f, err := os.OpenFile(copyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(copyPath)
-		return err
+		return false, err
 	}
 	defer func() {
 		if err != nil {
@@ -398,11 +437,11 @@ func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath str
 
 	if conn != nil {
 		if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, copyPath); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		if err := copyRawDatabase(dbPath, copyPath); err != nil {
-			return err
+			return false, err
 		}
 		consolidateCopy(ctx, copyPath)
 	}
@@ -411,11 +450,11 @@ func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath str
 			continue
 		}
 		if err := syncFile(copyPath + suffix); err != nil {
-			return err
+			return false, err
 		}
 	}
 	logSyncDir(filepath.Dir(copyPath))
-	return nil
+	return true, nil
 }
 
 // copyRawDatabase copies the database files at dbPath to copyPath, whose main
