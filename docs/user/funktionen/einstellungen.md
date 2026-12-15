@@ -59,7 +59,7 @@ Empfehlung:
 
 Bringt ein Update Änderungen an der Datenbank mit, legt Open ClubManager beim ersten Start vorher automatisch eine Kopie der Datenbank im selben Ordner an, z. B. `clubmanager.pre-migration-v00017-20261215-101500.db` (Schemastand und Uhrzeit in UTC). Die Kopie wird geprüft, bevor die Datenbank umgestellt wird. Lässt sie sich nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht fehlt, bleibt die Datenbank unverändert und Open ClubManager meldet einen Fehler.
 
-Die letzten drei dieser Kopien bleiben erhalten, ältere löscht Open ClubManager. Andere Dateien, auch deine eigenen Sicherungen, rührt es nicht an. Die Kopien enthalten alle Mitglieder- und Bankdaten. Sie ersetzen keine eigene Sicherung an einem anderen Ort.
+Ältere Kopien löscht Open ClubManager erst, nachdem ein Update erfolgreich durchgelaufen ist; scheitert es, bleiben alle Kopien liegen. Danach bleibt die jeweils neueste Kopie der letzten drei Schemastände erhalten. Andere Dateien, auch deine eigenen Sicherungen, rührt es nicht an. Die Kopien enthalten alle Mitglieder- und Bankdaten. Sie ersetzen keine eigene Sicherung an einem anderen Ort.
 
 ### Sicherung einspielen
 

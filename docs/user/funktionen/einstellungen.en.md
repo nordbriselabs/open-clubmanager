@@ -59,7 +59,7 @@ Recommendations:
 
 If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.db` (schema version and time in UTC). The copy is checked before the database is changed. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
 
-The last three of these copies are kept; Open ClubManager deletes older ones. It never touches other files, including your own backups. The copies contain all member and bank data. They do not replace a backup of your own in another place.
+Open ClubManager deletes older copies only after an update has completed successfully; if it fails, all copies stay. After that, the newest copy of each of the last three schema versions is kept. It never touches other files, including your own backups. The copies contain all member and bank data. They do not replace a backup of your own in another place.
 
 ### Restoring a backup
 

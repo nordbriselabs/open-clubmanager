@@ -22,6 +22,9 @@ import (
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
 
+// migrationSource returns the migrations Open applies; tests replace it.
+var migrationSource = func() (fs.FS, error) { return fs.Sub(embedMigrations, "migrations") }
+
 // now is the clock for backup file names; tests replace it.
 var now = time.Now
 
@@ -92,7 +95,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		}
 	}
 
-	migrations, err := fs.Sub(embedMigrations, "migrations")
+	migrations, err := migrationSource()
 	if err != nil {
 		return err
 	}
@@ -101,17 +104,23 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		return fmt.Errorf("init migrations: %w", err)
 	}
 	// A legacy database was backed up above; it has no schema version yet.
+	var backup string
 	if !legacy {
-		if err := backupBeforeMigration(ctx, db, provider, path); err != nil {
+		if backup, err = backupBeforeMigration(ctx, db, provider, path); err != nil {
 			return err
 		}
 	}
 	results, err := provider.Up(ctx)
 	if err != nil {
+		// Old backups stay: the database may be at an intermediate version,
+		// and one of them may be the only copy from before the update.
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	for _, r := range results {
 		log.Printf("db: applied migration %s (%s)", r.Source.Path, r.Duration)
+	}
+	if backup != "" {
+		rotatePreMigrationBackups(path, backup)
 	}
 
 	if legacy {

@@ -18,8 +18,9 @@ import (
 // it next to the database file, checks the copy and only then migrates. If an
 // update goes wrong, the club can go back to that copy.
 
-// keepPreMigrationBackups is how many automatic pre-migration backups of a
-// database are kept; older ones are deleted after a new one was written.
+// keepPreMigrationBackups is for how many schema versions an automatic
+// pre-migration backup is kept; older ones are deleted after a successful
+// update (see rotatePreMigrationBackups).
 const keepPreMigrationBackups = 3
 
 // preMigrationInfix marks the file names of automatic pre-migration backups:
@@ -35,35 +36,38 @@ var preMigrationSuffix = regexp.MustCompile(`^[.]pre-migration-v([0-9]+)-([0-9]{
 var verifyBackup = verifyBackupFile
 
 // backupBeforeMigration writes a checked backup of the database at path if
-// provider has migrations to apply. A new database (schema version 0) holds
-// nothing to save and gets no backup. Any error means no migration may run.
-func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Provider, path string) error {
+// provider has migrations to apply and returns its path. A new database
+// (schema version 0) holds nothing to save and gets no backup; the path is
+// then empty. Any error means no migration may run.
+//
+// It does not rotate old backups: the caller does that only after all
+// migrations were applied (see rotatePreMigrationBackups).
+func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Provider, path string) (string, error) {
 	pending, err := provider.HasPending(ctx)
 	if err != nil {
-		return fmt.Errorf("check pending migrations: %w", err)
+		return "", fmt.Errorf("check pending migrations: %w", err)
 	}
 	if !pending {
-		return nil
+		return "", nil
 	}
 	version, err := provider.GetDBVersion(ctx)
 	if err != nil {
-		return fmt.Errorf("read schema version: %w", err)
+		return "", fmt.Errorf("read schema version: %w", err)
 	}
 	if version == 0 {
-		return nil
+		return "", nil
 	}
 
 	backup := preMigrationBackupPath(path, version)
 	if err := writeBackup(ctx, db, backup); err != nil {
-		return fmt.Errorf("backup before migration to %s failed, no migration was attempted: %w", backup, err)
+		return "", fmt.Errorf("backup before migration to %s failed, no migration was attempted: %w", backup, err)
 	}
 	if err := verifyBackup(ctx, backup, version); err != nil {
 		removeBackup(backup)
-		return fmt.Errorf("backup before migration to %s failed its check, no migration was attempted: %w", backup, err)
+		return "", fmt.Errorf("backup before migration to %s failed its check, no migration was attempted: %w", backup, err)
 	}
 	log.Printf("db: schema version %d has pending migrations, backup written to %s", version, backup)
-	rotatePreMigrationBackups(path, backup)
-	return nil
+	return backup, nil
 }
 
 func preMigrationBackupPath(path string, version int64) string {
@@ -129,12 +133,22 @@ func verifyBackupFile(ctx context.Context, path string, want int64) error {
 	return nil
 }
 
-// rotatePreMigrationBackups deletes all but the newest keepPreMigrationBackups
-// automatic pre-migration backups of the database at path. Only files whose
-// name matches the pattern of preMigrationBackupPath for this database are
-// considered, so backups of other origin are never touched; keep, the backup
-// just written, is never deleted. Failures are logged: the new backup exists,
-// so they are no reason to stop the migration.
+// rotatePreMigrationBackups deletes old automatic pre-migration backups of the
+// database at path. It runs only after all migrations were applied: goose
+// applies each migration in its own transaction, so a failed update can leave
+// the database at an intermediate version, and every further start writes a
+// backup of that state. Rotating then would push the copy from before the
+// update out after a few failed starts.
+//
+// Of each schema version only the newest backup is kept, and only for the
+// keepPreMigrationBackups most recent schema versions. The backups of failed
+// starts all carry intermediate versions, so the copy from before the update
+// keeps its own slot. Only files whose name matches the pattern of
+// preMigrationBackupPath for this database are considered, so backups of other
+// origin are never touched; keep, the backup just written, is never deleted.
+// Deleted backups lose their SQLite side files too, as these may hold member
+// data. Failures are logged: the database is migrated and the new backup
+// exists, so they are no reason to fail.
 func rotatePreMigrationBackups(path, keep string) {
 	dir := filepath.Dir(path)
 	ext := filepath.Ext(path)
@@ -145,21 +159,29 @@ func rotatePreMigrationBackups(path, keep string) {
 		log.Printf("db: list old pre-migration backups in %s: %v", dir, err)
 		return
 	}
-	type backup struct{ name, stamp string }
+	// match returns the schema version and time stamp of an automatic backup
+	// of this database, or ok=false for any other file name.
+	match := func(name string) (version, stamp string, ok bool) {
+		if !strings.HasPrefix(name, stem) || !strings.HasSuffix(name, ext) || len(name) < len(stem)+len(ext) {
+			return "", "", false
+		}
+		m := preMigrationSuffix.FindStringSubmatch(name[len(stem) : len(name)-len(ext)])
+		if m == nil {
+			return "", "", false
+		}
+		return m[1], m[2], true
+	}
+
+	type backup struct{ name, version, stamp string }
 	var others []backup
 	for _, e := range entries {
 		name := e.Name()
 		if !e.Type().IsRegular() || name == filepath.Base(keep) {
 			continue
 		}
-		if !strings.HasPrefix(name, stem) || !strings.HasSuffix(name, ext) || len(name) < len(stem)+len(ext) {
-			continue
+		if version, stamp, ok := match(name); ok {
+			others = append(others, backup{name: name, version: version, stamp: stamp})
 		}
-		m := preMigrationSuffix.FindStringSubmatch(name[len(stem) : len(name)-len(ext)])
-		if m == nil {
-			continue
-		}
-		others = append(others, backup{name: name, stamp: m[2]})
 	}
 	// Newest first: by time stamp, then by name (which holds the version).
 	sort.Slice(others, func(i, j int) bool {
@@ -168,15 +190,22 @@ func rotatePreMigrationBackups(path, keep string) {
 		}
 		return others[i].name > others[j].name
 	})
-	if len(others) <= keepPreMigrationBackups-1 {
-		return
+
+	kept := map[string]bool{}
+	if version, _, ok := match(filepath.Base(keep)); ok {
+		kept[version] = true
 	}
-	for _, b := range others[keepPreMigrationBackups-1:] {
+	for _, b := range others {
+		if !kept[b.version] && len(kept) < keepPreMigrationBackups {
+			kept[b.version] = true
+			continue
+		}
 		old := filepath.Join(dir, b.name)
 		if err := os.Remove(old); err != nil {
 			log.Printf("db: delete old pre-migration backup %s: %v", old, err)
 			continue
 		}
+		removeSideFiles(old)
 		log.Printf("db: deleted old pre-migration backup %s", old)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -273,7 +274,7 @@ func TestOpenDoesNotMigrateWhenBackupCannotBeWritten(t *testing.T) {
 	}
 }
 
-func TestOpenDoesNotMigrateWhenBackupDirIsMissing(t *testing.T) {
+func TestBackupBeforeMigrationFailsWhenBackupDirIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	prev := previousVersion(t)
@@ -293,9 +294,9 @@ func TestOpenDoesNotMigrateWhenBackupDirIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The backup goes next to the given path, whose directory does not exist.
-	err = backupBeforeMigration(context.Background(), conn, provider, filepath.Join(dir, "missing", "club.db"))
+	backup, err := backupBeforeMigration(context.Background(), conn, provider, filepath.Join(dir, "missing", "club.db"))
 	if err == nil || !strings.Contains(err.Error(), "no migration was attempted") {
-		t.Fatalf("backupBeforeMigration = %v, want an error", err)
+		t.Fatalf("backupBeforeMigration = %q, %v, want an error", backup, err)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("error %v does not carry the cause", err)
@@ -388,5 +389,119 @@ func TestVerifyBackupFile(t *testing.T) {
 	}
 	if err := verifyBackupFile(ctx, damaged, prev); err == nil {
 		t.Error("damaged backup passed the check")
+	}
+}
+
+// useMigrations makes Open apply the embedded migrations plus extra, keyed by
+// file name, until the test ends.
+func useMigrations(t *testing.T, extra map[string]string) {
+	t.Helper()
+	embedded, err := fs.Sub(embedMigrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{}
+	entries, err := fs.ReadDir(embedded, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		data, err := fs.ReadFile(embedded, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[e.Name()] = &fstest.MapFile{Data: data}
+	}
+	for name, sql := range extra {
+		files[name] = &fstest.MapFile{Data: []byte(sql)}
+	}
+	orig := migrationSource
+	migrationSource = func() (fs.FS, error) { return files, nil }
+	t.Cleanup(func() { migrationSource = orig })
+}
+
+const failingMigration = `-- +goose Up
+SELECT * FROM no_such_table;
+`
+
+const fixedMigration = `-- +goose Up
+CREATE TABLE fixed_later (id TEXT PRIMARY KEY);
+`
+
+func TestFailedMigrationsNeverDeleteThePreUpdateBackup(t *testing.T) {
+	// goose applies each migration in its own transaction: when a later one
+	// fails, the earlier ones stay applied and every further start backs up
+	// that intermediate state. The copy from before the update must survive
+	// any number of failed starts and the successful start after them.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	latest := prev + 1
+	writeDBAtVersion(t, path, prev)
+
+	next := fmt.Sprintf("%05d_next.sql", latest+1)
+	useMigrations(t, map[string]string{next: failingMigration})
+	for i := range 5 {
+		fixNow(t, time.Date(2026, 12, 15, 10, i, 0, 0, time.UTC))
+		conn, err := Open(context.Background(), path)
+		if err == nil {
+			conn.Close()
+			t.Fatalf("start %d: Open succeeded although a migration fails", i)
+		}
+	}
+	preUpdate := backupName(prev, "20261215-100000")
+	if _, err := os.Stat(filepath.Join(dir, preUpdate)); err != nil {
+		t.Fatalf("pre-update backup %s is gone after failed starts: %v", preUpdate, err)
+	}
+	if got := preMigrationBackups(t, dir); len(got) != 5 {
+		t.Errorf("backups after failed starts = %v, want all 5 kept", got)
+	}
+
+	// A fixed release: the migration now works.
+	useMigrations(t, map[string]string{next: fixedMigration})
+	fixNow(t, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
+	conn, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open after the fix: %v", err)
+	}
+	conn.Close()
+
+	got := preMigrationBackups(t, dir)
+	want := []string{preUpdate, backupName(latest, "20261216-090000")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("backups after the successful update = %v, want %v", got, want)
+	}
+}
+
+func TestRotationRemovesSideFilesOfDeletedBackups(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	names := []string{
+		backupName(3, "20250101-080000"),
+		backupName(5, "20250601-080000"),
+		backupName(7, "20260101-080000"),
+		backupName(9, "20261201-080000"),
+	}
+	suffixes := []string{"", "-wal", "-shm", "-journal"}
+	for _, name := range names {
+		for _, suffix := range suffixes {
+			if err := os.WriteFile(filepath.Join(dir, name+suffix), []byte("synthetic"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rotatePreMigrationBackups(path, filepath.Join(dir, names[3]))
+
+	for _, suffix := range suffixes {
+		if _, err := os.Stat(filepath.Join(dir, names[0]+suffix)); !os.IsNotExist(err) {
+			t.Errorf("%s%s of a deleted backup left behind: %v", names[0], suffix, err)
+		}
+		for _, name := range names[1:] {
+			if _, err := os.Stat(filepath.Join(dir, name+suffix)); err != nil {
+				t.Errorf("%s%s of a kept backup removed: %v", name, suffix, err)
+			}
+		}
 	}
 }
