@@ -413,11 +413,12 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 
 // CanWrite reports whether this device may change data of scope sc. In local
 // mode everything is writable; in a club the ACL decides. It is used to
-// reject local writes that other devices would ignore anyway.
+// reject local writes that other devices would ignore anyway. If the status
+// cannot be read, the check fails closed.
 func (s *Service) CanWrite(ctx context.Context, sc db.Scope) bool {
 	st, err := s.Status(ctx)
 	if err != nil {
-		return true
+		return false
 	}
 	return st.Permissions[sc] == PermWrite
 }
@@ -445,11 +446,12 @@ func (s *Service) openClub() (*club.Club, error) {
 }
 
 // CanRead reports whether this device may read data of scope sc. In local
-// mode everything is readable; in a club the ACL decides.
+// mode everything is readable; in a club the ACL decides. If the status cannot
+// be read, the check fails closed.
 func (s *Service) CanRead(ctx context.Context, sc db.Scope) bool {
 	st, err := s.Status(ctx)
 	if err != nil {
-		return true
+		return false
 	}
 	return st.Permissions[sc] == PermRead || st.Permissions[sc] == PermWrite
 }
