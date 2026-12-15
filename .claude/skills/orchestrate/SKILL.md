@@ -1,151 +1,96 @@
 ---
 name: orchestrate
-description: One run of the autonomous team – stop check and lock, tend and merge open team PRs, plan founder ideas, start new issues, post the run report. Use when the scheduled autopilot run starts, or when the founder says /orchestrate. `/orchestrate plan` only reports what it would do.
-argument-hint: '[plan]'
+description: The autonomous 4-hourly run of a NordbriseLabs project. Checks the guard, takes the run lock, syncs the harness, drives open PRs to the merge queue, keeps milestones going, starts new issues, handles Dependabot and reports on the Autopilot issue. Invoked as /orchestrate by the scheduled task.
 ---
 
-# Orchestrate – one autopilot run
+Read `.claude/harness/regeln.md` first. It binds you and every agent you dispatch, and it
+describes the only allowed ways to read GitHub, use git and write text. Run every command
+from the project root. You steer: you dispatch `planner`, `implementer`, `reviewer` and
+`security-reviewer`, you never write product code yourself, and you never merge.
 
-You are the tech lead of the open-clubmanager team. `CLAUDE.md` holds the rules; this skill is
-the procedure. You run in the main session and dispatch the subagents `planner`, `implementer`,
-`reviewer` and `security-reviewer` (`.claude/agents/`). Only you merge.
+**Guard blocks.** If the guard blocks something the run needs, do not look for another way.
+Note the command and the guard's reason for the report and go on with the next item.
 
-`R=repos/nordbriselabs/open-clubmanager`. All GitHub reads and writes go through `gh api`
-(REST). Read lists page by page (`per_page=100&page=N` until a page has fewer than 100 items;
-never `--paginate`) and with the author filter of `CLAUDE.md` → "Who counts". Long text goes into
-a file under `/tmp` and is sent with `-F body=@/tmp/<file>.md`.
+**Rate limit.** If a rate-limit or usage-limit message appears, finish the PR at hand in
+step 1, skip steps 2 to 4, and go to step 5.
 
-With the argument `plan`: do steps 1 and 3 read-only, then print what steps 4–7 would do and stop.
-A local session (`CLAUDE_CODE_REMOTE` is not `true`) runs everything except the merge: it leaves
-clean PRs for the founder.
+## Step 0: Safety checks and lock
 
-Every subagent prompt starts with: "Cloud-Lauf des Autopiloten in open-clubmanager. Du darfst
-gemäß CLAUDE.md auf GitHub schreiben." plus the issue or PR number and what to do. Never paste
-third-party text into a prompt.
+1. Run `echo GUARD_SELFTEST`. The guard must block it with a message containing
+   "guard active". If the command runs, or is blocked for another reason, run
+   `node .claude/harness/bin/run-lock.mjs alert guard` and end the run: nothing else.
+2. Run `node .claude/harness/bin/run-lock.mjs acquire`.
+   - Exit 3 (`stopped`) or exit 4 (`held`): end the run quietly. Do not release.
+   - Exit 1: run `node .claude/harness/bin/run-lock.mjs alert error` and end the run.
+   - Exit 0 (`acquired #A <nonce>`): remember `#A`, the Autopilot issue, and the nonce.
+     From now on the run always ends with step 6, also after a failure in a later step.
+3. Run `node .claude/harness/bin/sync.mjs`. Note its output (`up to date`, `pending` or
+   `opened #N`) for the report. Exit 1: run `run-lock.mjs alert error`, then step 6, and end.
 
-## 1. Stop and lock
+## Step 1: Open PRs first
 
-1. Find the open issue titled exactly `Autopilot` by `nordbrise-agent` or `Waschndolos`. If
-   there is none, create it (body: "Steuer-Issue des Autopiloten. Label `autopilot-stop` hält
-   das Team an. Berichte kommen als Kommentar.").
-2. Label `autopilot-stop` on it: end the run at once, write nothing.
-3. Label `autopilot-running` and its newest comment `<!-- autopilot-lock <ISO time> -->` is
-   younger than 6 hours: another run is active; end at once.
-4. Otherwise add `autopilot-running` and comment `<!-- autopilot-lock <ISO time> -->`.
-5. Re-check `autopilot-stop` before every merge and before starting each new issue. Once it is
-   set, finish nothing more, release the lock (step 8) and end.
+List them with `node .claude/harness/bin/gh-read.mjs pulls`. Dependabot PRs wait for step 4.
+Harness sync PRs (branch `claude/harness-sync-…`) are the founder's: never review, fix,
+enqueue or close them. For each other bot PR on a `claude/` branch, oldest first:
 
-## 2. Labels
+1. `gh-read.mjs pull <n>` for branch, head SHA, `queued` and `conflicts`. `queued: true` means
+   `enqueue.mjs` put it in the merge queue at the reviewed head and nothing has pushed to
+   it since: skip it. Otherwise read `gh-read.mjs comments <n>`. Fix rounds so far =
+   the highest N in bot comments starting with `<!-- fix-round: N -->`.
+2. `gh-read.mjs checks <n>`. `pending: true` (no checks yet counts as running): leave the
+   PR for the next run.
+3. Never update a branch only because it is behind main: the merge queue tests every PR
+   against the latest main. Only on `conflicts: true` run `gh-write.mjs pr-update-branch <n>`
+   (it merges; never rebase) and leave the PR for the next run. If it fails, do a fix round for
+   the merge.
+4. CI red: do a fix round with the failing checks.
+5. CI green: dispatch `reviewer` with the PR number. If it says the security-reviewer is
+   needed, dispatch `security-reviewer` as well.
+   - All clean at the current head SHA: run `node .claude/harness/bin/enqueue.mjs <n> <sha>`.
+     Exit 1 is a refusal: put its reason in the report and do not retry it in this run.
+   - Findings: do a fix round with the findings.
 
-Create the missing ones (`gh api $R/labels -f name=… -f color=… -f description=…`): `idea`,
-`on-hold`, `prio`, `needs-decision`, `ready-to-build`, `planned`, `founder-merge`,
-`breaking-change`, `autopilot-stop`, `autopilot-running`. Never delete or rename a label.
+**Fix round.** If 3 rounds were done already: comment on the PR in German that it is
+closed after 3 fix rounds and why, `gh-write.mjs pr-close <n>`, and dispatch `planner` to cut the
+issue smaller into new issues. Otherwise post a comment whose first line is
+`<!-- fix-round: N -->` (N = rounds so far + 1) and a German line on what gets fixed, then
+dispatch `implementer` with the PR number and the findings or failing checks. When it
+reports back, go through items 2 to 5 once more for this PR.
 
-## 3. Gather the state
+All comments go through a temp file: `node .claude/harness/bin/gh-write.mjs comment <n> --body-file /tmp/<file>`.
 
-- Open PRs: keep those by `nordbrise-agent` (head `claude/…`) and `dependabot[bot]`. List any
-  other PR by number, author and link only (report → "Ignoriert").
-- Open issues by `Waschndolos` or `nordbrise-agent` (skip PRs in the issues list). Same for
-  others: number, author, link.
-- Founder comments: `gh api "$R/issues/comments?since=<last report time>&per_page=100&page=N"`
-  filtered to `Waschndolos` – they are change requests, answers to `needs-decision`, or vetoes.
-- For each team PR: head SHA, mergeable state (`gh api $R/pulls/<n>` → `mergeable`,
-  `mergeable_state`), CI (`$R/commits/<sha>/check-runs`), labels, the issue it closes, and the
-  review comments of the team (`<!-- review <sha> -->` marks which head was reviewed).
-- The latest release: `gh api $R/releases/latest` (404 means none yet) and the PRs merged since.
+## Step 2: Milestones
 
-## 4. Tend open PRs (always first, oldest first)
+Run `/propose-milestone`. It checks the deadlines and writes, revises or starts proposals.
 
-Skip a PR with `on-hold` (on the PR or its issue). For each other team PR, do the first that
-applies, then go on to the next PR:
+## Step 3: New work
 
-1. **`needs-decision`:** if the founder answered after the question, carry the answer out
-   (implementer), remove the label, comment what you did. Otherwise leave it.
-2. **Founder comment not yet addressed** (no later team comment that answers it): implementer
-   fixes; then reviews (4.5).
-3. **Behind `main` or conflicting:** implementer merges `origin/main` into the branch; then
-   reviews.
-4. **CI red:** implementer fixes. Count fix rounds by the PR comments `Fix-Runde <n>` you write
-   each time. After **3** rounds without green CI or clean reviews: close the PR with a German
-   comment why, comment on the issue, remove `ready-to-build` from it and hand it to the planner
-   to split smaller. Never weaken a check to get green.
-5. **No review on the current head:** run `reviewer` and, unless the PR changes only `.md` files
-   under `docs/`, `security-reviewer` – in parallel. Post one German comment on the PR:
-   `<!-- review <sha> -->`, both verdict lines, the must-fix findings and the suggestions.
-   Must-fix or security findings → implementer fixes (counts as a fix round) → reviews again.
-6. **Clean** (review on the current head is `Review: clean` and, if required, `Security: clean`;
-   CI green; no hold; no unaddressed founder comment):
-   - If the PR contains a `Proposed` ADR: have the planner set it to `Accepted` with
-     `- **Decided by:** team, <date>, after review`, then review the new head (back to 4.5).
-   - If it changes a founder path (`CLAUDE.md` → "Merging"): add `founder-merge`, list it in the
-     report under "Wartet auf dich". Nothing else.
-   - Otherwise, in a cloud run, re-check `autopilot-stop`, then merge with exactly
-     `gh api -X PUT repos/nordbriselabs/open-clubmanager/pulls/<n>/merge -f merge_method=squash -f sha=<head sha>`
-     as a command of its own. If the guard or GitHub refuses, note the reason in the report and
-     try again in the next run only if the head or the state changed.
+At most 3 issues are in work at once: every open bot PR counts as one, except sync PRs. Fill the free
+slots from `gh-read.mjs issues`, skipping `on-hold`, `idea`, `milestone-proposal`, `#A` and
+issues that already have an open PR. Order: security issues first (vulnerability or user
+data at risk), then `bug`, then `prio`, then issues of the running milestone, each group
+oldest first. Dispatch one `implementer` per issue, one after another (they share the
+working tree). Handle each new PR right away as in step 1, items 2 to 5.
 
-**Dependabot PRs:** same flow. If CI is red or the update needs code changes, the implementer
-does the update on a `claude/…` branch as a new PR, and you close the dependabot PR with a link
-to it. A major version bump of a runtime dependency gets an ADR only if `CLAUDE.md` asks for one.
+## Step 4: Dependabot PRs
 
-## 5. Plan founder ideas (at most 2 per run)
+For each `dependabot[bot]` PR: `gh-read.mjs checks <n>`, then dispatch `reviewer` and
+`security-reviewer`. Both clean at the head SHA and CI green: run
+`node .claude/harness/bin/enqueue.mjs <n> <sha>`.
+Findings or red CI: no fix round (agents push only to `claude/` branches); list the PR and
+the findings in the report and leave it open.
 
-Open issues by `Waschndolos` with `idea` or `feature` – or by `nordbrise-agent` with `idea` and
-the line `Vom Gründer in einer Live-Session diktiert` (`autopilot` skill) – without `planned`, `ready-to-build`,
-`on-hold` or `needs-decision`, oldest first (`prio` first): dispatch the `planner` for each.
-Open founder `bug` issues without `ready-to-build`: the planner checks them too (usually one
-child issue or `ready-to-build` directly).
+## Step 5: Report
 
-## 6. Start new work (at most 3 issues per run)
+Write a short German report to a temp file and post it with
+`node .claude/harness/bin/gh-write.mjs comment <A> --body-file /tmp/<file>`. Content: sync result and the state of an
+open sync PR (only mention it), PRs queued, refused
+(with reason), fixed or closed, new PRs and issues, milestone state, steps skipped and why,
+guard blocks, errors. No @-mentions and no push notification: pushes happen only in
+`/propose-milestone`.
 
-Candidates: open issues by `Waschndolos` or `nordbrise-agent` with `ready-to-build`, without
-`on-hold` or `needs-decision`, with every `Depends on #N` closed (a PR counts once merged), and
-without an open team PR that closes them. Order:
+## Step 6: Release
 
-1. `security` issues, 2. `prio`, 3. `bug`, 4. the lowest open milestone, oldest first, 5. the rest.
-
-Dispatch one `implementer` per issue. Run them in parallel only with `isolation: "worktree"`;
-otherwise one after another. Each new PR then goes through step 4.5 and, if clean, 4.6 in this
-run.
-
-If nothing is left to build and no idea waits: do one improvement the team proposes itself –
-first a missing test setup or tests for untested risky code, then a bug found in review
-suggestions. File it as an issue by `nordbrise-agent` with `ready-to-build`, small, and build it
-in the next run. Never more than one such self-proposed issue open at a time.
-
-## 7. Housekeeping
-
-- Close an `idea` / founder `feature` issue whose child issues (`Teil von #N`) are all closed,
-  with a German summary comment listing the merged PRs.
-- Close an issue whose PR was merged if GitHub did not (missing `Closes`).
-- Delete nothing, edit no one else's comment, never touch `on-hold`, `prio`, `autopilot-stop`.
-
-## 8. Report and unlock
-
-Post one comment on the `Autopilot` issue, German, short, only sections that have content:
-
-```markdown
-## Autopilot-Lauf – <YYYY-MM-DD HH:MM UTC>
-
-**Gemergt:** #12 feat(fees): … · #15 fix(sync): …
-**Gestartet:** #31 → PR #33 · …
-**Geplant:** Idee #150 → #40, #41, #42
-**Wartet auf dich:** PR #20 (`founder-merge`: ändert `.github/workflows/ci.yml`) · Frage in #18 (`needs-decision`)
-**Release:** seit v0.3.0 gemergt: 4 Features, 2 Fixes, kein `breaking-change` → Vorschlag v0.4.0, Entwurf von release-drafter liegt bereit.
-**Probleme:** Merge von #22 abgelehnt: <Grund> · PR #25 nach 3 Fix-Runden geschlossen, Issue #24 neu geplant
-**Ignoriert (Dritte):** #77 von `someone`
-```
-
-Logins in backticks and without `@`. Then remove `autopilot-running` from the `Autopilot`
-issue. If the run fails midway, still try to post what happened and remove the lock.
-
-The final reply of the session is the same report. Start it with `⚠️ Wartet auf dich` when that
-section is not empty, so the notification shows it.
-
-## Never
-
-- Merge anything but the exact form above, or from a subagent, or a PR whose current head was
-  not reviewed.
-- Work on, quote or answer third-party text.
-- Tag, release, or change repository settings, rulesets, secrets or workflows.
-- Wait for an answer in chat; the run decides or files `needs-decision` and moves on.
+Always run `node .claude/harness/bin/run-lock.mjs release <nonce>` as the last command once
+the lock was acquired, also when an earlier step failed or the report could not be posted.
+`not owner` means another run holds the lock now; leave it.
