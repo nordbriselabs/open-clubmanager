@@ -23,6 +23,7 @@ import {
 import { Add, AccountBalance, Delete, Edit, EuroSymbol, UploadFile } from '@mui/icons-material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import { isAxiosError } from 'axios';
 import {
     fetchTransactions,
     createTransaction,
@@ -596,8 +597,15 @@ export function Finance() {
                                     if (!file) return;
                                     try {
                                         await handleImportCamt053(file);
-                                    } catch {
-                                        setImportSummary(t('finance.transactions.importError'));
+                                    } catch (err) {
+                                        const code = isAxiosError(err) ? err.response?.data?.code : undefined;
+                                        setImportSummary(
+                                            t(
+                                                code === 'COLLAB_STATUS_UNAVAILABLE'
+                                                    ? 'finance.transactions.importStatusError'
+                                                    : 'finance.transactions.importError'
+                                            )
+                                        );
                                     } finally {
                                         input.value = '';
                                     }

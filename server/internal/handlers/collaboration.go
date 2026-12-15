@@ -568,10 +568,25 @@ func (a *API) ScopeGuard(next http.Handler) http.Handler {
 				continue
 			}
 			allowed := false
+			var statusErr error
 			for _, s := range ws.scopes {
-				if a.collab.CanWrite(r.Context(), s) {
+				ok, err := a.collab.WriteAccess(r.Context(), s)
+				if err != nil {
+					statusErr = err
+					continue
+				}
+				if ok {
 					allowed = true
 				}
+			}
+			if !allowed && statusErr != nil {
+				// The permissions are unknown, not denied: fail closed, but
+				// say so instead of calling the area read-only.
+				log.Printf("scope guard: collaboration status: %v", statusErr)
+				code := "COLLAB_STATUS_UNAVAILABLE"
+				writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
+					Error: "the permissions of this device could not be determined; nothing was changed"})
+				return
 			}
 			if !allowed {
 				code := "READ_ONLY_AREA"
