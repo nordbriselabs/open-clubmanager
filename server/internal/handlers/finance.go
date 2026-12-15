@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"encoding/xml"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -279,7 +280,17 @@ func (a *API) ImportFinanceTransactionsCamt053(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	keepBank := a.collab.CanWrite(r.Context(), db.ScopeMembersBank)
+	// Without permission for the bank data the entries are stored without it.
+	// If the permission cannot be determined, nothing is imported: storing
+	// the entries without their bank data would lose it unnoticed.
+	keepBank, err := a.collab.WriteAccess(r.Context(), db.ScopeMembersBank)
+	if err != nil {
+		log.Printf("camt053 import: collaboration status: %v", err)
+		code := "COLLAB_STATUS_UNAVAILABLE"
+		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
+			Error: "the permissions of this device could not be determined; nothing was imported"})
+		return
+	}
 	imported := 0
 	skipped := 0
 	var ids []string

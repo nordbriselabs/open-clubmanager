@@ -524,6 +524,7 @@
             "importCamt": "Importer CAMT.053",
             "importResult": "CAMT.053 : {{imported}} importées, {{skipped}} ignorées ({{total}} au total)",
             "importError": "Échec de l'import CAMT.053.",
+            "importStatusError": "Import CAMT.053 interrompu : les autorisations de cet appareil dans l'association n'ont pas pu être déterminées. Rien n'a été importé. Veuillez réessayer plus tard.",
             "fields": {
                 "date": "Date",
                 "description": "Description",

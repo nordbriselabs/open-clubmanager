@@ -28,6 +28,8 @@ Instead of typing every transaction, import your bank's statement in **CAMT.053*
 2. Open ClubManager creates a transaction for every bank movement: credits as income, debits as expenses. The payer's name and IBAN and the direct debit references are kept for the [payment reconciliation](#payment-reconciliation).
 3. Afterwards you see a summary of how many transactions were imported, and for how many there is a suggestion which open fee they pay. **Open reconciliation** takes you straight to the review.
 
+If your device may not edit bank data in the club, the transactions are created without the payer's name, IBAN and references. If Open ClubManager cannot determine your device's permissions at the moment, the import stops with a notice and creates **no** transaction. Try again later.
+
 !!! warning "Current limitations"
     Import each statement **only once**. Already imported movements are not detected yet and would be booked twice.
 
