@@ -77,6 +77,13 @@ the complete blob file), `size_bytes`, `sha256` (of the plaintext) and
 `media_type`, plus `updated_at` and `deleted_at`. The exact schema is settled
 in the migration.
 
+Encodings: `blob_hash` and `sha256` are written as `sha256:<b64>`, like every
+other hash in the protocol ([§3](../sync-protocol.md#3-cryptographic-primitives)),
+so one encoder and one validator serve all hashes. `blob_id` is the one
+exception: it is lowercase hex because it is part of file names, and
+base64url mixes upper and lower case, which collides on case-insensitive file
+systems (Windows, macOS by default) and cloud clients.
+
 Links:
 
 - `members.core`, `members.contact`, `members.bank`, `finance` and
@@ -101,7 +108,9 @@ The blob reference columns are always written together in one op. Since all
 columns of an op share one `(clock_epoch, hlc, device_id)` tuple, per-field
 last-writer-wins keeps them consistent: concurrent replacements never mix the
 hash of one file with the id of another. A `blob_id` is referenced by exactly
-one row; writers never reuse one, not even for a copy of a document.
+one row; writers never reuse one, not even for a copy of a document. Readers
+enforce this (rule 9 in 4), because a compromised device could otherwise
+point its own row at another document's blob and then purge it.
 
 **Changing the visibility (move).** A move needs `rw` on both scopes and
 runs in this order:
@@ -112,7 +121,8 @@ runs in this order:
    (see 9 for what a document purge keeps).
 3. Delete the old blob file from the sync folder at once. The moving device
    applied the purge itself and knows the blob belongs to that row, so the
-   safety conditions of 9 hold for this one blob.
+   safety conditions of 9 hold for this one blob. The deletion guard of 9
+   (no other known row references the `blob_id`) applies here too.
 
 A tombstone alone is not enough: the old blob would stay readable for the
 retention period, and anyone who later gets the old scope receives its old
@@ -146,7 +156,9 @@ chunks      ciphertext chunks
 ```
 
 - Header: `type: "blob"`, `club_id`, `scope`, `epoch`, `blob_id`, `schema`,
-  `size` (plaintext bytes), `chunk_size` and a random 16-byte `nonce_prefix`.
+  `size` (plaintext bytes), `chunk_size` and a random 16-byte `nonce_prefix`
+  (`b64`, §3). `schema` is the version of the blob header and is exactly `1`
+  for `OCB1`; a later layout gets a new magic and a new value.
 - **Blob key.** Blobs are not encrypted with `K(scope, epoch)` directly but
   with a subkey
   `K_blob = HKDF-SHA-256(ikm = K(scope, epoch), salt = empty, info = "ocm blob v1", 32 bytes)`.
@@ -183,8 +195,9 @@ decrypting anything, unless all of these hold:
    header is valid JSON with exactly the fields above.
 4. `type` is `"blob"`; `club_id` equals the pinned club; `scope` and
    `blob_id` equal the path; `blob_id` and `epoch` equal the row's `blob_id`
-   and `blob_epoch`; `size` equals the row's `size_bytes`; `chunk_size` is
-   exactly 1,048,576 (1 MiB); `nonce_prefix` is 16 bytes.
+   and `blob_epoch`; `schema` is exactly `1`; `size` equals the row's
+   `size_bytes`; `chunk_size` is exactly 1,048,576 (1 MiB); `nonce_prefix`
+   decodes to 16 bytes.
 5. The file length equals `8 + hdr_len + size + 16 * n`.
 
 Then it decrypts chunk by chunk and rejects the blob if any chunk fails to
@@ -202,13 +215,31 @@ There is no re-encryption of old blobs.
 ops from other devices. A signature proves who wrote them, not that they are
 harmless.
 
-- **Validation rule (added to sync protocol §13.2, rule 9).** Every op on a
-  `documents_*` table that sets the blob reference MUST have `blob_id`
-  matching `^[0-9a-f]{32}$`, `blob_epoch` a positive integer no higher than
-  the scope's epoch in the segment's `acl_version`, `blob_hash` and `sha256`
-  matching `^[0-9a-f]{64}$`, and `size_bytes` between 0 and the protocol
-  maximum. Text fields have length limits set in the migration. A segment
-  with an op that fails this is **rejected** like a failure of rule 9.
+- **Validation rule (added to sync protocol §13.2, rule 9).** For every op on
+  a `documents_*` table:
+  - The blob reference columns `blob_id`, `blob_epoch`, `blob_hash`,
+    `size_bytes` and `sha256` are set **all together or not at all**. An op
+    that sets only some of them is invalid. An op that creates a row (the row
+    id is not yet known on this device) MUST set all of them.
+  - When set, `blob_id` matches `^[0-9a-f]{32}$`, `blob_epoch` is a positive
+    integer no higher than the scope's epoch in the segment's `acl_version`,
+    `blob_hash` and `sha256` match `^sha256:[A-Za-z0-9_-]{43}$` (32 bytes,
+    `b64` as §3), and `size_bytes` is between 0 and the protocol maximum.
+  - **A `blob_id` belongs to one row.** The op is invalid if its `blob_id` is,
+    or ever was, referenced on this device by a different row id, in any
+    `documents_*` table and in any state (live, tombstoned or purged; a purge
+    keeps `blob_id`, see 9). Each device keeps the map `blob_id → row id` for
+    this, also for references that have ended. An op that sets the same
+    `blob_id` again on the same row is allowed (retries, replays).
+  - Text fields have length limits set in the migration.
+
+  A segment with an op that fails any of this is **rejected** like a failure
+  of rule 9. Admin devices show a rejection for a reused `blob_id` as a
+  security warning naming the author device. Honest writers draw `blob_id`
+  from 128 random bits and never collide; a compromised device that claims a
+  `blob_id` first can block the honest row on some devices (the honest
+  author's stream is quarantined there and visible, §20), but it can never
+  make devices delete a blob that belongs to another row.
 - **Paths come only from validated ids.** Local paths are built only from a
   validated `blob_id` (`documents/<blob_id>`) and opened through `os.Root` on
   the data directory, so no symlink or `..` can leave it. Transport paths are
@@ -244,8 +275,11 @@ harmless.
 
 - When a file is added, the device draws a `blob_id` and a fresh nonce prefix
   from the CSPRNG, encrypts the file and stores the complete ciphertext
-  atomically in the data directory (temporary file, `fsync`, rename) **before**
-  the row commits. The queue entry is local state and survives a crash.
+  atomically as `outbox/blobs/<blob_id>.blob` in the data directory (see 7;
+  temporary file, `fsync`, rename) **before** the row commits. The queue
+  entry is local state and survives a crash. The ciphertext file is deleted
+  only after the upload is confirmed (or the entry is discarded on
+  re-encryption).
 - The queue uploads a blob after the segment that carries its row. Applying
   segments never waits for a blob, and a pending upload never delays a
   segment.
@@ -258,6 +292,11 @@ harmless.
   prefix, update op) and discards the old ciphertext.
 - A nonce prefix is never reused. Re-encryption always means a new prefix and
   a new `blob_id`.
+- On re-encryption the local plaintext moves with the reference: the device
+  stores the new ciphertext, renames `documents/<old blob_id>` to
+  `documents/<new blob_id>` and then commits the update op. A crash between
+  rename and commit is repaired by the startup cleanup of 7, which matches
+  files by `sha256` before quarantining them.
 
 **Download.**
 
@@ -278,14 +317,16 @@ streaming extension of the transport interface (§18.1):
 
 - The size from `List` is checked against the row before reading. Reading
   stops at `8 + 65,536 + size_bytes + 16 * n` bytes.
-- The download goes to a temporary file in the data directory, never into
-  the sync folder, and is hashed while it is written.
+- The download goes to a temporary file in `documents/.tmp/` (see 7), never
+  into the sync folder or the system temp folder, and is hashed while it is
+  written.
 - Decryption reads exactly that hashed local copy, never the file in the sync
   folder again, so the checked bytes are the decrypted bytes (no TOCTOU).
-- Plaintext goes to a temporary file and becomes visible
-  (`documents/<blob_id>`) only after the `sha256` and size checks pass;
-  otherwise it is deleted.
-- Upload streams from the queued ciphertext file.
+- Plaintext goes to a temporary file in `documents/.tmp/` and becomes
+  visible (renamed to `documents/<blob_id>`) only after the `sha256` and size
+  checks pass; otherwise it is deleted. The ciphertext copy is deleted after
+  decryption either way.
+- Upload streams from the queued ciphertext file in `outbox/blobs/`.
 
 **Transport.** Blobs travel only through the club's existing transport
 ([§18](../sync-protocol.md#18-transports)). There is no other network
@@ -296,7 +337,18 @@ traffic. In server mode (§19):
 - `Create` under `blobs/<scope>/` requires `rw` on `<scope>` in the current
   ACL, a valid path, a header whose `club_id`, `scope` and `blob_id` match,
   and a size within the protocol maximum plus overhead.
-- `Delete` under `blobs/<scope>/` is allowed only for the cases in 9.
+- `Delete` under `blobs/<scope>/` requires `rw` on `<scope>` in the current
+  ACL and a valid path (`blobs/<scope>/<xx>/<blob_id>.blob` with a scope id
+  of §4.1, a valid `blob_id` and `<xx>` equal to its first two characters).
+  A request marked as garbage collection additionally requires an admin
+  device in the current ACL.
+- The server only transports ciphertext and cannot decrypt rows. It cannot
+  check whether a row references the blob, whether a purge happened or
+  whether the retention period has passed, and it cannot tell a purge
+  deletion from garbage collection except by the request's own marking.
+  **Reference, purge and retention checks are client-side** (4 and 9). The
+  server checks limit the damage to devices with `rw` on that scope, the
+  same set that could delete the file from a plain shared folder.
 
 ### 7. Local storage
 
@@ -319,19 +371,40 @@ traffic. In server mode (§19):
   protect against an attacker with access to the data directory. It is
   revisited together with database encryption. The app MUST refuse a data
   directory inside the sync folder.
-- Write order: write to a temporary file in the data directory, `fsync`,
+- **Fixed locations in the data directory.** All folders have mode `0700`,
+  all files `0600`, all are opened through the same `os.Root`:
+
+  | Path | Content |
+  |---|---|
+  | `documents/<blob_id>` | Plaintext of a document |
+  | `documents/.tmp/` | Plaintext temp files, downloaded ciphertext copies, backup and restore staging |
+  | `documents/.orphaned/` | Quarantined plaintext without a row |
+  | `outbox/blobs/<blob_id>.blob` | Ciphertext queued for upload (see 6) |
+
+  Nothing goes to the system temp folder or the sync folder.
+- Write order: write to a temporary file in `documents/.tmp/`, `fsync`,
   rename into place, then commit the row.
-- **Startup cleanup.** Files without a row are moved to
-  `documents/.orphaned/`, not deleted. They are deleted after 90 days or when
-  the user confirms in the settings. Restoring an older database therefore
-  never deletes documents; a later restore that knows the rows gets them
-  back.
+- **Startup cleanup**, before sync starts:
+  1. `documents/.tmp/` is emptied. Everything in it is either a partial
+     download, which is fetched again, or an unfinished write whose row was
+     never committed.
+  2. Files in `outbox/blobs/` are never treated as orphans. An entry whose
+     row was never committed (crash before the commit) is deleted; every
+     other entry stays queued.
+  3. A file directly in `documents/` without a row is first matched by its
+     `sha256` against rows whose local copy is missing; on a match it is
+     renamed to that row's `blob_id` (this repairs a crash during
+     re-encryption, see 6). Only files that still match no row are moved to
+     `documents/.orphaned/`, not deleted. They are deleted after 90 days or
+     when the user confirms in the settings. Restoring an older database
+     therefore never deletes documents; a later restore that knows the rows
+     gets them back.
 - **Backup.** The backup ZIP can include the `documents/` folder next to the
   database; restore checks each file against its row's `sha256` and the
   rules of 4. The user can protect a backup with a password (age with a
   scrypt recipient; `filippo.io/age` is already a dependency); the dialog
   recommends it when documents are included. Backup and restore stage files
-  only in the data directory, never in the system temp folder or the sync
+  only in `documents/.tmp/`, never in the system temp folder or the sync
   folder. Both stream; restore enforces a limit per entry (protocol maximum),
   on the total size and on the number of entries (implementation step 3).
 - Documents work in local mode too. When a club is created, the blobs of all
@@ -377,9 +450,10 @@ least as careful as compaction ([§15.2](../sync-protocol.md#152-compaction)).
 A device collects garbage under `blobs/<scope>/` only if all of these hold:
 
 1. It is an active admin device (`rw` on `admin`) in the newest unambiguous
-   ACL, **and** it can read `<scope>` there (it holds the scope's current
-   key). An admin without read on e.g. `members.bank` (allowed by §8.2) never
-   collects `blobs/members.bank/`.
+   ACL, **and** it has `rw` on `<scope>` there (it holds the scope's current
+   key; `rw` is also what the server requires for a delete, see 6). An admin
+   without access to e.g. `members.bank` (allowed by §8.2), or with only
+   `r` on it, never collects `blobs/members.bank/`.
 2. No stream of `<scope>` is `waiting` or `quarantined` on this device
    (§20), and it has applied every segment of `<scope>` it can see. A waiting
    stream may hold rows that reference blobs the device does not know yet.
@@ -388,6 +462,9 @@ A device collects garbage under `blobs/<scope>/` only if all of these hold:
    the reference ended (replacement, tombstone or purge).
 4. No live row references it, and the reference ended longer ago than the
    retention period of its table.
+5. Exactly one known row ever referenced the `blob_id` (rule 9 in 4 makes a
+   second one invalid, so this holds unless local state is damaged; if it
+   does not hold, the blob is never deleted automatically).
 
 A blob file with **no known referencing row** (for example uploaded before
 its segment arrived, referenced from a stream that waits, or replaced before
@@ -404,12 +481,23 @@ makes every device delete its local copy at once.
   data) next to the row id and tombstone, so the blob can still be found.
   Step 1 adds this exception to §15.3. `blob_hash`, `sha256`, `size_bytes`
   and all other columns are erased.
-- The purging device deletes the blob file immediately, independent of
-  retention. Every device with `rw` on the scope that applies the purge also
-  deletes it if it is still there; deleting a missing file is not an error.
+- The purging device deletes the blob file immediately, independent of the
+  90-day retention. Every device with `rw` on the scope that applies the
+  purge also deletes it if it is still there; deleting a missing file is not
+  an error.
+- **Deletion guard.** A device deletes a blob file because of a purge (or a
+  move, see 2) only if the purged row is the only row it has ever seen
+  reference that `blob_id` (rule 9 in 4). If any other known row, live,
+  tombstoned or purged, references it, the device deletes nothing and admin
+  devices show a security warning.
+- **Receipts.** For `documents_finance` the retention of § 147 AO takes
+  precedence, as in §15.3: a purge there erases the metadata and the local
+  plaintext copies, but **no device deletes the blob file on purge**. It
+  stays encrypted in the folder and is removed only by garbage collection
+  once its retention has passed (condition 4). The UI warns before a receipt
+  is purged.
 - The same limits as §15.3 apply (cloud trash, versions, backups, offline
-  devices); the user documentation says so. For `documents_finance` the
-  retention of § 147 AO takes precedence, as in §15.3.
+  devices); the user documentation says so.
 - Local copies of tombstoned documents are kept for the same retention as
   the blob, then removed.
 - Deleting blob files is added to the list of allowed deletions in sync
@@ -422,8 +510,9 @@ makes every device delete its local copy at once.
   version 1 readers already MUST ignore files whose names do not match a known
   pattern (§6), so `blobs/…` is invisible to them.
 - The new tables raise the sync schema version (`segment.SchemaVersion`, §16)
-  and come with an upcaster (none is needed for adding tables, but the
-  version step is recorded). An old device that meets a segment with the
+  by one. The step registers an identity upcaster: adding tables changes no
+  existing op, so ops of the old version are applied unchanged, and the
+  chain of upcasters stays complete. An old device that meets a segment with the
   newer schema lets that stream wait and asks the user to update (§13.2 rule
   10). It keeps working with its local data and loses nothing; it applies the
   waiting segments after the update.
@@ -499,7 +588,9 @@ Each step is its own PR. Steps 1 to 5 touch sync or crypto and get the
    subkey, reader checks and chunk rules (new section); `blobs/` in §6 and
    blob deletion in its list of allowed deletions; `documents_*` tables in
    §4.1 (`documents_admin` as the first SQL table of `admin`); the op
-   validation rule of 4 in §13.2; the document purge exception in §15.3;
+   validation rule of 4 in §13.2 (all-or-none blob reference, one row per
+   `blob_id`); the document purge exception, the deletion guard and the
+   receipt retention in §15.3;
    **the garbage-collection conditions of 9** (admin device that can read the
    scope, no waiting or quarantined stream, only known blobs after
    retention, unknown blobs never automatically); the access-pattern leak in
@@ -509,7 +600,9 @@ Each step is its own PR. Steps 1 to 5 touch sync or crypto and get the
    limits, tests for tampering, truncation and empty files.
 3. Local document store: `documents_finance` migration, files in the data
    directory through `os.Root`, name sanitizing, permissions and index
-   exclusion, orphan quarantine, store and API, backup and restore with
+   exclusion, the fixed folders of 7 and the startup cleanup (empty
+   `documents/.tmp/`, keep the upload queue, match by `sha256`, then
+   quarantine), store and API, backup and restore with
    documents (streaming, limits, entry-name checks, optional age password),
    raised sync schema version.
 4. Blob transfer in the sync engine: streaming transport extension (size
