@@ -39,7 +39,8 @@ func requireEmptySyncedData(ctx context.Context, conn *sql.DB) error {
 }
 
 // ClearSyncedData deletes all rows of synced tables together with their
-// field clocks, detected conflicts and the outbox, so that the device can
+// field clocks, detected conflicts, the outbox and the CAMT.053 import keys
+// of the deleted transactions, so that the device can
 // join a club. The caller must have offered an export or backup first.
 func ClearSyncedData(ctx context.Context, conn *sql.DB) error {
 	tx, err := conn.BeginTx(ctx, nil)
@@ -55,8 +56,10 @@ func ClearSyncedData(ctx context.Context, conn *sql.DB) error {
 			return err
 		}
 	}
+	// finance_import_keys is local but belongs to the finance_transactions
+	// deleted above (no foreign key, see migration 00019).
 	for _, t := range []string{"sync_field_clock", "sync_conflicts", "sync_outbox",
-		"sync_pending", "sync_history", "sync_scopes", "sync_streams", "sync_uploads"} {
+		"sync_pending", "sync_history", "sync_scopes", "sync_streams", "sync_uploads", "finance_import_keys"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

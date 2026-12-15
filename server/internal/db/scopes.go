@@ -93,9 +93,11 @@ var SyncedTables = []Table{
 //
 // users and audit_log are local because sync identity is the device, password
 // hashes must never leave it, and the signed change files already are the
-// shared audit trail (docs/sync-protocol.md §22).
+// shared audit trail (docs/sync-protocol.md §22). finance_import_keys holds
+// the duplicate-detection keys of this device's CAMT.053 imports, which may be
+// derived from bank data (scope members.bank).
 var LocalTables = []string{
-	"users", "audit_log", "user_preferences", "refresh_tokens", "password_reset_tokens",
+	"users", "audit_log", "user_preferences", "refresh_tokens", "password_reset_tokens", "finance_import_keys",
 	"sync_device", "sync_field_clock", "sync_outbox", "sync_conflicts",
 	"sync_club", "sync_acl", "sync_keys", "sync_key_drafts", "sync_invites", "sync_streams",
 	"sync_scopes", "sync_uploads", "sync_pending", "sync_history", "sync_clock_warnings", "sync_clock_epochs",
