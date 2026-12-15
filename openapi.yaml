@@ -2754,7 +2754,7 @@ paths:
             schema:
               $ref: '#/components/schemas/Camt053ImportRequest'
       responses:
-        '201':
+        '200':
           description: Import summary.
           content:
             application/json:

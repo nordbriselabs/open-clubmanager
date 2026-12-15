@@ -1015,6 +1015,7 @@
             "NOT_ADMIN": "Das darf nur der Vorstand.",
             "OWN_DEVICE": "Dein eigenes Gerät kannst du hier nicht ändern.",
             "READ_ONLY_AREA": "Deine Rolle darf diese Daten nur ansehen.",
+            "COLLAB_STATUS_UNAVAILABLE": "Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts geändert. Bitte später erneut versuchen.",
             "STORAGE_MISSING": "Der Speicherort ist nicht erreichbar. Läuft dein Sync-Programm, und ist der Ordner noch da?",
             "NETWORK": "Keine Verbindung zum Programm. Läuft Open ClubManager noch?",
             "DUPLICATE_VALUE": "Dieser Wert ist schon vergeben. Bitte wähle einen anderen.",

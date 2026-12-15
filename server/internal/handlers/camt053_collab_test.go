@@ -20,8 +20,10 @@ import (
 )
 
 // camtImportSetup returns a database and a function that imports the example
-// statement of testdata/ as a treasurer, returning status and body.
-func camtImportSetup(t *testing.T) (*sql.DB, func() (int, string)) {
+// statement of testdata/ as a treasurer, returning status and body. With
+// guarded the request goes through the routes as main mounts them, ScopeGuard
+// included; without, it reaches the handler directly.
+func camtImportSetup(t *testing.T, guarded bool) (*sql.DB, func() (int, string)) {
 	t.Helper()
 	conn, err := dbpkg.Open(context.Background(), filepath.Join(t.TempDir(), "club.db"))
 	if err != nil {
@@ -33,10 +35,14 @@ func camtImportSetup(t *testing.T) (*sql.DB, func() (int, string)) {
 	const secret = "test-secret"
 	api := New(&config.Config{JWTSecret: secret}, conn)
 	router := chi.NewRouter()
-	router.Post("/api/v2/finance/transactions/import/camt053", func(w http.ResponseWriter, r *http.Request) {
-		auth.Middleware(secret)(http.HandlerFunc(api.ImportFinanceTransactionsCamt053)).ServeHTTP(w,
-			r.WithContext(context.WithValue(r.Context(), openapi.BearerAuthScopes, []string{})))
-	})
+	if guarded {
+		api.MountAPI(router, auth.MiddlewareAllowing(secret, api.AllowAnonymous))
+	} else {
+		router.Post("/api/v2/finance/transactions/import/camt053", func(w http.ResponseWriter, r *http.Request) {
+			auth.Middleware(secret)(http.HandlerFunc(api.ImportFinanceTransactionsCamt053)).ServeHTTP(w,
+				r.WithContext(context.WithValue(r.Context(), openapi.BearerAuthScopes, []string{})))
+		})
+	}
 
 	xml, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "camt053-reconciliation.xml"))
 	if err != nil {
@@ -69,37 +75,72 @@ func countRows(t *testing.T, conn *sql.DB, table string) int {
 	return n
 }
 
+// errorCode returns the code of an ErrorResponse body, or "".
+func errorCode(t *testing.T, body string) string {
+	t.Helper()
+	var res openapi.ErrorResponse
+	if err := json.Unmarshal([]byte(body), &res); err != nil {
+		t.Fatalf("error body %q: %v", body, err)
+	}
+	if res.Code == nil {
+		return ""
+	}
+	return *res.Code
+}
+
 // If the collaboration status cannot be determined, the import stops with
-// 503 before the first entry instead of storing it without its bank data.
+// 503 before the first entry instead of storing it without its bank data:
+// in the app, where ScopeGuard checks the finance scope first, and in the
+// handler itself.
 func TestCamt053ImportAbortsOnStatusError(t *testing.T) {
-	conn, importStatement := camtImportSetup(t)
-	// Make Status() fail with an error other than "no club".
-	if _, err := conn.Exec(`DROP TABLE sync_club`); err != nil {
+	for _, guarded := range []bool{true, false} {
+		conn, importStatement := camtImportSetup(t, guarded)
+		// Make Status() fail with an error other than "no club".
+		if _, err := conn.Exec(`DROP TABLE sync_club`); err != nil {
+			t.Fatal(err)
+		}
+		code, body := importStatement()
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("guarded=%v: import on status error = %d (%s), want 503", guarded, code, body)
+		}
+		if c := errorCode(t, body); c != "COLLAB_STATUS_UNAVAILABLE" {
+			t.Errorf("guarded=%v: error code = %q, want COLLAB_STATUS_UNAVAILABLE", guarded, c)
+		}
+		if n := countRows(t, conn, "finance_transactions"); n != 0 {
+			t.Errorf("guarded=%v: %d transactions imported on status error, want 0", guarded, n)
+		}
+		if n := countRows(t, conn, "finance_transaction_bank"); n != 0 {
+			t.Errorf("guarded=%v: %d bank rows imported on status error, want 0", guarded, n)
+		}
+	}
+}
+
+// Without write permission for finance the guarded import is still refused
+// as a read-only area (403), not as an unknown status.
+func TestCamt053ImportReadOnlyAreaWhenLocked(t *testing.T) {
+	conn, importStatement := camtImportSetup(t, true)
+	// A club whose device keys are not unlocked: the status is readable and
+	// grants no scope.
+	if _, err := conn.Exec(`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)
+		VALUES (1, 'club', 'Testverein', 'pub', 'age', x'00', x'00', 'member')`); err != nil {
 		t.Fatal(err)
 	}
 	code, body := importStatement()
-	if code != http.StatusServiceUnavailable {
-		t.Fatalf("import on status error = %d (%s), want 503", code, body)
+	if code != http.StatusForbidden {
+		t.Fatalf("import without finance permission = %d (%s), want 403", code, body)
 	}
-	var res openapi.ErrorResponse
-	if err := json.Unmarshal([]byte(body), &res); err != nil {
-		t.Fatal(err)
-	}
-	if res.Code == nil || *res.Code != "COLLAB_STATUS_UNAVAILABLE" {
-		t.Errorf("error code = %v, want COLLAB_STATUS_UNAVAILABLE", res.Code)
+	if c := errorCode(t, body); c != "READ_ONLY_AREA" {
+		t.Errorf("error code = %q, want READ_ONLY_AREA", c)
 	}
 	if n := countRows(t, conn, "finance_transactions"); n != 0 {
-		t.Errorf("%d transactions imported on status error, want 0", n)
-	}
-	if n := countRows(t, conn, "finance_transaction_bank"); n != 0 {
-		t.Errorf("%d bank rows imported on status error, want 0", n)
+		t.Errorf("%d transactions stored without finance permission, want 0", n)
 	}
 }
 
 // Without permission for the bank data the import goes on as before and
 // stores the entries without payer, IBAN and references.
 func TestCamt053ImportWithoutBankPermission(t *testing.T) {
-	conn, importStatement := camtImportSetup(t)
+	conn, importStatement := camtImportSetup(t, false)
 	// A club whose device keys are not unlocked: the status is readable and
 	// grants no scope, members.bank included.
 	if _, err := conn.Exec(`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)

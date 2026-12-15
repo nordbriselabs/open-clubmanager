@@ -8139,16 +8139,16 @@ type ImportFinanceTransactionsCamt053ResponseObject interface {
 	VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error
 }
 
-type ImportFinanceTransactionsCamt053201JSONResponse Camt053ImportResponse
+type ImportFinanceTransactionsCamt053200JSONResponse Camt053ImportResponse
 
-func (response ImportFinanceTransactionsCamt053201JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
+func (response ImportFinanceTransactionsCamt053200JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8191,6 +8191,20 @@ func (response ImportFinanceTransactionsCamt053403JSONResponse) VisitImportFinan
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportFinanceTransactionsCamt053503JSONResponse ErrorResponse
+
+func (response ImportFinanceTransactionsCamt053503JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

@@ -1015,6 +1015,7 @@
             "NOT_ADMIN": "Only the board may do this.",
             "OWN_DEVICE": "You cannot change your own device here.",
             "READ_ONLY_AREA": "Your role may only see this data.",
+            "COLLAB_STATUS_UNAVAILABLE": "The permissions of this device in the club could not be determined. Nothing was changed. Please try again later.",
             "STORAGE_MISSING": "The storage location is not reachable. Is your sync client running and is the folder still there?",
             "NETWORK": "No connection to the program. Is Open ClubManager still running?",
             "DUPLICATE_VALUE": "This value is already taken. Please choose another one.",
