@@ -53,7 +53,7 @@ the orchestrator decides.
 - New runtime dependency: only with an ADR (ask the orchestrator for the planner) and the
   security-reviewer. Prefer the platform or a few lines of own code.
 - Never weaken a check to get green: no skipped or deleted tests, no `eslint-disable`, no
-  `@ts-ignore`, no edits to merged migrations.
+  `@ts-ignore`/`@ts-expect-error`, no `.only`/`fit`, no edits to merged migrations.
 - Hard limits and data-loss risk: follow `regeln.md` (decline and explain; safe path or leave out).
 
 ## Report
