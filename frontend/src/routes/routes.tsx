@@ -18,6 +18,7 @@ import Inventory from "../pages/inventory/Inventory";
 import Tasks from "../pages/tasks/Tasks";
 import Events from "../pages/events/Events";
 import Attendance from "../pages/attendance/Attendance";
+import Reports from "../pages/reports/Reports";
 import Households from "../pages/households/Households";
 import Honors from "../pages/honors/Honors";
 import Qualifications from "../pages/qualifications/Qualifications";
@@ -147,6 +148,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Attendance />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "reports",
+        element: (
+          <RequireAuth>
+            <Reports />
           </RequireAuth>
         ),
             },

@@ -1022,7 +1022,8 @@
         "tasks": "Aufgaben",
         "households": "Familien & Haushalte",
         "events": "Termine",
-        "attendance": "Anwesenheit"
+        "attendance": "Anwesenheit",
+        "reports": "Berichte"
     },
     "honors": {
         "title": "Jubiläen & Ehrungen",
@@ -1729,6 +1730,50 @@
             "feesDeductible": "Mitgliedsbeiträge sind steuerlich abziehbar (nicht bei Sport-, Kultur- mit Freizeitzweck, Heimatvereinen u. ä.)",
             "saved": "Angaben für Zuwendungsbestätigungen gespeichert.",
             "saveFailed": "Speichern fehlgeschlagen: {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Berichte",
+        "subtitle": "Mitgliederliste und Kassenbericht als PDF oder CSV",
+        "from": "Von",
+        "to": "Bis",
+        "invalidPeriod": "Der Zeitraum ist ungültig.",
+        "exportFailed": "Der Bericht konnte nicht erstellt werden.",
+        "noColumns": "Wähle mindestens eine Spalte.",
+        "members": {
+            "title": "Mitgliederliste",
+            "description": "Liste der Mitglieder mit frei wählbaren Spalten, z. B. für die Mitgliederversammlung.",
+            "status": "Auswahl",
+            "statuses": {
+                "active": "Mitglieder im Zeitraum",
+                "joined": "Eintritte im Zeitraum",
+                "left": "Austritte im Zeitraum",
+                "all": "Alle Mitglieder (auch ausgetretene)"
+            },
+            "filter": "Gruppe/Abteilung",
+            "allMembers": "Alle Gruppen und Abteilungen",
+            "groups": "Gruppen",
+            "sections": "Abteilungen",
+            "columnsLabel": "Spalten",
+            "columns": {
+                "number": "Nr.",
+                "name": "Name",
+                "birthday": "Geburtstag",
+                "entryDate": "Eintritt",
+                "exitDate": "Austritt",
+                "email": "E-Mail",
+                "phone": "Telefon",
+                "address": "Anschrift",
+                "groups": "Gruppen",
+                "sections": "Abteilungen",
+                "roles": "Funktionen",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Einige Spalten sind für deine Rolle nicht verfügbar."
+        },
+        "cash": {
+            "title": "Kassenbericht",
+            "description": "Einnahmen und Ausgaben nach Kategorie mit Anfangs- und Endbestand, z. B. für die Kassenprüfung."
         }
     }
 }

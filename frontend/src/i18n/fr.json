@@ -659,7 +659,8 @@
         "tasks": "Tâches",
         "households": "Familles & foyers",
         "events": "Événements",
-        "attendance": "Présences"
+        "attendance": "Présences",
+        "reports": "Rapports"
     },
     "honors": {
         "title": "Anniversaires & distinctions",
@@ -1366,6 +1367,50 @@
             "feesDeductible": "Les cotisations sont déductibles (pas pour les clubs sportifs, de loisirs, etc.)",
             "saved": "Données des reçus de dons enregistrées.",
             "saveFailed": "Échec de l'enregistrement : {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Rapports",
+        "subtitle": "Liste des membres et rapport de caisse en PDF ou CSV",
+        "from": "Du",
+        "to": "Au",
+        "invalidPeriod": "La période n’est pas valide.",
+        "exportFailed": "Le rapport n’a pas pu être créé.",
+        "noColumns": "Choisissez au moins une colonne.",
+        "members": {
+            "title": "Liste des membres",
+            "description": "Liste des membres avec les colonnes de votre choix, p. ex. pour l’assemblée générale.",
+            "status": "Sélection",
+            "statuses": {
+                "active": "Membres pendant la période",
+                "joined": "Adhésions pendant la période",
+                "left": "Départs pendant la période",
+                "all": "Tous les membres (anciens compris)"
+            },
+            "filter": "Groupe/section",
+            "allMembers": "Tous les groupes et sections",
+            "groups": "Groupes",
+            "sections": "Sections",
+            "columnsLabel": "Colonnes",
+            "columns": {
+                "number": "N°",
+                "name": "Nom",
+                "birthday": "Date de naissance",
+                "entryDate": "Adhésion",
+                "exitDate": "Départ",
+                "email": "E-mail",
+                "phone": "Téléphone",
+                "address": "Adresse",
+                "groups": "Groupes",
+                "sections": "Sections",
+                "roles": "Fonctions",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Certaines colonnes ne sont pas disponibles pour votre rôle."
+        },
+        "cash": {
+            "title": "Rapport de caisse",
+            "description": "Recettes et dépenses par catégorie avec solde initial et final, p. ex. pour la vérification des comptes."
         }
     }
 }

@@ -1,0 +1,205 @@
+package report
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+)
+
+func day(s string) time.Time {
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func dayPtr(s string) *time.Time {
+	t := day(s)
+	return &t
+}
+
+func str(s string) *string { return &s }
+
+func members() []store.Member {
+	youth := store.NamedEntity{ID: "g1", Name: "Jugend"}
+	return []store.Member{
+		{ID: "a", Number: 1, FirstName: "Anna", LastName: "Alt", EntryDate: dayPtr("2010-01-01"), ExitDate: dayPtr("2025-06-30"),
+			Groups: []store.NamedEntity{youth}},
+		{ID: "b", Number: 2, FirstName: "Ben", LastName: "Bach", EntryDate: dayPtr("2026-03-01"), Birthday: dayPtr("2012-05-04"),
+			Contact: store.MemberContact{Email: str("ben@example.org"), Street: str("Weg 1"), PostalCode: str("12345"), City: str("Ort")},
+			Bank:    store.MemberBank{IBAN: str("DE02120300000000202051")},
+			Groups:  []store.NamedEntity{youth}},
+		{ID: "c", Number: 3, FirstName: "Cem", LastName: "Cord", EntryDate: dayPtr("2020-01-01")},
+		{ID: "d", Number: 4, FirstName: "Dora", LastName: "Dorn"},
+	}
+}
+
+func names(t MemberTable) []string {
+	var out []string
+	for _, r := range t.Rows {
+		out = append(out, r[0])
+	}
+	return out
+}
+
+func TestMemberListStatusInPeriod(t *testing.T) {
+	cases := []struct {
+		status Status
+		want   string
+	}{
+		{StatusActive, "2,3,4"}, // Anna left before the period
+		{StatusJoined, "2"},
+		{StatusLeft, ""},
+		{StatusAll, "1,2,3,4"},
+	}
+	for _, c := range cases {
+		tab, err := MemberList(members(), MemberListOptions{From: day("2026-01-01"), To: day("2026-12-31"), Status: c.status,
+			Columns: []Column{ColNumber}}, Labels("de"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(names(tab), ","); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.status, got, c.want)
+		}
+	}
+	tab, _ := MemberList(members(), MemberListOptions{From: day("2025-01-01"), To: day("2025-12-31"), Status: StatusLeft,
+		Columns: []Column{ColNumber}}, Labels("de"))
+	if got := strings.Join(names(tab), ","); got != "1" {
+		t.Errorf("left 2025: got %q", got)
+	}
+}
+
+func TestMemberListGroupFilterAndColumns(t *testing.T) {
+	tab, err := MemberList(members(), MemberListOptions{From: day("2026-01-01"), To: day("2026-12-31"), Status: StatusAll, GroupID: "g1",
+		Columns: []Column{ColName, ColBirthday, ColEmail, ColAddress, ColIBAN, ColGroups}}, Labels("de"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.Rows) != 2 {
+		t.Fatalf("want 2 rows in the youth group, got %v", tab.Rows)
+	}
+	want := []string{"Bach, Ben", "04.05.2012", "ben@example.org", "Weg 1, 12345 Ort", "DE02120300000000202051", "Jugend"}
+	if strings.Join(tab.Rows[1], "|") != strings.Join(want, "|") {
+		t.Errorf("row = %v, want %v", tab.Rows[1], want)
+	}
+	if tab.Header[0] != "Name" || tab.Header[4] != "IBAN" {
+		t.Errorf("header = %v", tab.Header)
+	}
+}
+
+func TestMemberListRejectsUnknownColumn(t *testing.T) {
+	if _, err := MemberList(members(), MemberListOptions{Status: StatusAll, Columns: []Column{"password"}}, Labels("de")); err == nil {
+		t.Fatal("unknown column accepted")
+	}
+	if _, err := MemberList(members(), MemberListOptions{Status: "gone", Columns: []Column{ColName}}, Labels("de")); err == nil {
+		t.Fatal("unknown status accepted")
+	}
+	if _, err := MemberList(members(), MemberListOptions{Status: StatusAll}, Labels("de")); err == nil {
+		t.Fatal("no columns accepted")
+	}
+}
+
+func TestColumnScopes(t *testing.T) {
+	if ColIBAN.Scope() != db.ScopeMembersBank || ColEmail.Scope() != db.ScopeMembersContact || ColAddress.Scope() != db.ScopeMembersContact ||
+		ColName.Scope() != db.ScopeMembersCore || ColGroups.Scope() != db.ScopeMembersCore {
+		t.Fatal("column scopes wrong")
+	}
+}
+
+func TestMemberListOutputs(t *testing.T) {
+	tab, _ := MemberList(members(), MemberListOptions{From: day("2026-01-01"), To: day("2026-12-31"), Status: StatusActive,
+		Columns: []Column{ColNumber, ColName}}, Labels("de"))
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	if !bytes.HasPrefix(pdf, []byte("%PDF-1.4")) || !bytes.Contains(pdf, []byte("Mitgliederliste")) || !bytes.Contains(pdf, []byte("Bach, Ben")) {
+		t.Fatal("PDF lacks title or rows")
+	}
+	var csv bytes.Buffer
+	if err := tab.CSV(&csv); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(csv.String(), "Nr.,Name\n2,\"Bach, Ben\"\n") {
+		t.Fatalf("csv = %q", csv.String())
+	}
+}
+
+func TestWidePDFKeepsDatesAndIBAN(t *testing.T) {
+	var all []Column
+	for c := range columnSpec {
+		all = append(all, c)
+	}
+	tab, _ := MemberList(members(), MemberListOptions{Status: StatusAll, Columns: all}, Labels("de"))
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	for _, s := range []string{"04.05.2012", "01.03.2026", "DE02120300000000202051"} {
+		if !bytes.Contains(pdf, []byte("("+s+")")) {
+			t.Errorf("%s cut off in a wide table", s)
+		}
+	}
+}
+
+func TestCSVNeutralisesFormulas(t *testing.T) {
+	tab := MemberTable{Header: []string{"Name"}, Rows: [][]string{{"=HYPERLINK(1)"}}}
+	var csv bytes.Buffer
+	_ = tab.CSV(&csv)
+	if !strings.Contains(csv.String(), "'=HYPERLINK") {
+		t.Fatalf("formula not neutralised: %q", csv.String())
+	}
+}
+
+func tx(date, typ string, amount float64, category string) store.Transaction {
+	t := store.Transaction{Date: day(date), Type: typ, Amount: amount, Description: "x"}
+	if category != "" {
+		t.Category = &category
+	}
+	return t
+}
+
+func TestCashReport(t *testing.T) {
+	list := []store.Transaction{
+		tx("2025-12-31", "income", 1000, "Beiträge"),
+		tx("2025-06-01", "expense", 200.10, "Hallenmiete"),
+		tx("2026-01-01", "income", 50.05, "Beiträge"),
+		tx("2026-02-01", "income", 25, "Beiträge"),
+		tx("2026-03-01", "income", 10, ""),
+		tx("2026-12-31", "expense", 80.5, "Hallenmiete"),
+		tx("2027-01-01", "expense", 999, "Hallenmiete"),
+	}
+	r := Cash(list, day("2026-01-01"), day("2026-12-31"), Labels("de"))
+	if r.Opening != 79990 || r.Income != 8505 || r.Expense != 8050 || r.Closing != 80445 {
+		t.Fatalf("got opening %d income %d expense %d closing %d", r.Opening, r.Income, r.Expense, r.Closing)
+	}
+	if len(r.IncomeByCategory) != 2 || r.IncomeByCategory[0].Name != "Beiträge" || r.IncomeByCategory[0].Cents != 7505 ||
+		r.IncomeByCategory[1].Name != "ohne Kategorie" || r.IncomeByCategory[1].Cents != 1000 {
+		t.Fatalf("income by category = %+v", r.IncomeByCategory)
+	}
+	if len(r.ExpenseByCategory) != 1 || r.ExpenseByCategory[0].Cents != 8050 {
+		t.Fatalf("expense by category = %+v", r.ExpenseByCategory)
+	}
+	pdf := r.PDF(Labels("de"))
+	if !bytes.Contains(pdf, []byte("Kassenbericht")) || !bytes.Contains(pdf, []byte("804,45 ")) {
+		t.Fatal("PDF lacks title or closing balance")
+	}
+	var csv bytes.Buffer
+	if err := r.CSV(&csv); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(csv.String(), "closing,,804.45") {
+		t.Fatalf("csv = %q", csv.String())
+	}
+}
+
+func TestMoney(t *testing.T) {
+	cases := map[string]string{"de": "-1.234,56 €", "en": "-€1,234.56", "fr": "-1 234,56 €"}
+	for lang, want := range cases {
+		if got := Labels(lang).Money(-123456); got != want {
+			t.Errorf("%s: got %q, want %q", lang, got, want)
+		}
+	}
+	if Labels("xx").Lang != "en" {
+		t.Error("unknown language must fall back to English")
+	}
+}

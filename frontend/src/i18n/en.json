@@ -1022,7 +1022,8 @@
         "tasks": "Tasks",
         "households": "Families & households",
         "events": "Events",
-        "attendance": "Attendance"
+        "attendance": "Attendance",
+        "reports": "Reports"
     },
     "honors": {
         "title": "Anniversaries & honors",
@@ -1729,6 +1730,50 @@
             "feesDeductible": "Membership fees are tax-deductible (not for sports, leisure, local heritage clubs and similar)",
             "saved": "Donation receipt details saved.",
             "saveFailed": "Saving failed: {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Reports",
+        "subtitle": "Member list and cash report as PDF or CSV",
+        "from": "From",
+        "to": "To",
+        "invalidPeriod": "The period is invalid.",
+        "exportFailed": "The report could not be created.",
+        "noColumns": "Choose at least one column.",
+        "members": {
+            "title": "Member list",
+            "description": "List of members with the columns you choose, e.g. for the general meeting.",
+            "status": "Selection",
+            "statuses": {
+                "active": "Members in the period",
+                "joined": "Joined in the period",
+                "left": "Left in the period",
+                "all": "All members (including former)"
+            },
+            "filter": "Group/section",
+            "allMembers": "All groups and sections",
+            "groups": "Groups",
+            "sections": "Sections",
+            "columnsLabel": "Columns",
+            "columns": {
+                "number": "No.",
+                "name": "Name",
+                "birthday": "Birthday",
+                "entryDate": "Joined",
+                "exitDate": "Left",
+                "email": "Email",
+                "phone": "Phone",
+                "address": "Address",
+                "groups": "Groups",
+                "sections": "Sections",
+                "roles": "Roles",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Some columns are not available for your role."
+        },
+        "cash": {
+            "title": "Cash report",
+            "description": "Income and expenses by category with opening and closing balance, e.g. for the audit."
         }
     }
 }
