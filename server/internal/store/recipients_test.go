@@ -16,9 +16,18 @@ func TestMailRecipients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seniors, _ := s.CreateNamed(ctx, Groups, "Senioren")
-	football, _ := s.CreateNamed(ctx, Sections, "Fußball")
-	board, _ := s.CreateNamed(ctx, Roles, "Vorstand")
+	seniors, err := s.CreateNamed(ctx, Groups, "Senioren")
+	if err != nil {
+		t.Fatal(err)
+	}
+	football, err := s.CreateNamed(ctx, Sections, "Fußball")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := s.CreateNamed(ctx, Roles, "Vorstand")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	mk := func(n int, first string, c MemberContact, exit *time.Time, groups, sections, roles []string) Member {
 		m, err := s.CreateMember(ctx, MemberInput{Number: n, FirstName: first, LastName: "Kite", ExitDate: exit,
@@ -59,7 +68,7 @@ func TestMailRecipients(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if g := names(got); !slices.Equal(g, want) && (len(g) > 0 || len(want) > 0) {
+		if g := names(got); !slices.Equal(g, want) {
 			t.Errorf("%s: got %v, want %v", name, g, want)
 		}
 		return got

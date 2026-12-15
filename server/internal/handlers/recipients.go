@@ -51,6 +51,8 @@ func (a *API) ListMailRecipients(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.scopeAccess(w, r, false, "member contact data", db.ScopeMembersCore, db.ScopeMembersContact) {
 		return
 	}
+	// Contact data must not stay in any cache, whatever the format.
+	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
 	f := store.RecipientFilter{
 		GroupIDs: splitIDs(q.Get("groupIds")), SectionIDs: splitIDs(q.Get("sectionIds")), RoleIDs: splitIDs(q.Get("roleIds")),

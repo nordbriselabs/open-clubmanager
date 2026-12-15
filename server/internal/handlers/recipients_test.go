@@ -89,6 +89,13 @@ func TestMailRecipientsEndpoint(t *testing.T) {
 		t.Errorf("anonymous: %d, want 401", rec.Code)
 	}
 
+	// Contact data must not be kept in any cache, in JSON or CSV.
+	for _, q := range []string{"", "?format=csv&list=email", "?format=csv&list=letter"} {
+		if rec := call(openapi.ADMIN, q); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%q: status %d, Cache-Control %q, want no-store", q, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+
 	// Active members by default; the address only for those without e-mail.
 	out := decode(call(openapi.READONLY, ""))
 	if len(out.WithEmail) != 1 || out.WithEmail[0].Email != "pia@example.org" || out.WithEmail[0].Street != nil {
