@@ -124,6 +124,9 @@ func main() {
 	router.Post("/api/v2/members/{id}/guardians", bearerAuthRequired(jwtAuth, api.CreateGuardian))
 	router.Delete("/api/v2/guardians/{id}", bearerAuthRequired(jwtAuth, api.DeleteGuardian))
 
+	// Recipients for e-mails and letters (BCC list, mailto:, CSV); nothing is sent.
+	router.Get("/api/v2/mail-recipients", bearerAuthRequired(jwtAuth, api.ListMailRecipients))
+
 	// SEPA direct debit runs (pain.008) for member fees.
 	router.Get("/api/v2/sepa/creditor", bearerAuthRequired(jwtAuth, api.GetSEPACreditor))
 	router.Put("/api/v2/sepa/creditor", bearerAuthRequired(jwtAuth, api.SetSEPACreditor))

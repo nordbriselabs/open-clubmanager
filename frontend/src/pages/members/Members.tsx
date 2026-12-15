@@ -5,9 +5,9 @@ import MemberTable from "./MemberTable";
 import {Member, canEditData} from "../../api/types";
 import {useAuth} from "../../context/AuthContext";
 import {usePermission} from "../../context/CollaborationContext";
-import {Add, Clear, ManageAccounts} from "@mui/icons-material";
+import {Add, Clear, MailOutline, ManageAccounts} from "@mui/icons-material";
 import {useCallback, useEffect, useState} from "react";
-import {useSearchParams} from "react-router-dom";
+import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
 import {createMember, deleteMembers, fetchMembers} from "../../api/members";
 import {useNotification} from "../../context/NotificationContext";
@@ -153,11 +153,16 @@ export default function Members() {
             <PageHeader
                 title={t("members.title")}
                 icon={<ManageAccounts fontSize="small" />}
-                actions={canEdit && (
-                    <Button variant="contained" startIcon={<Add/>} onClick={() => setNewMemberDialogOpen(true)}>
-                        {t("members.create")}
+                actions={<>
+                    <Button variant="outlined" startIcon={<MailOutline/>} component={RouterLink} to="/members/mail">
+                        {t("members.mail.open")}
                     </Button>
-                )}
+                    {canEdit && (
+                        <Button variant="contained" startIcon={<Add/>} onClick={() => setNewMemberDialogOpen(true)}>
+                            {t("members.create")}
+                        </Button>
+                    )}
+                </>}
             />
             <Box display="flex" justifyContent="flex-start" alignItems="center" mb={2}>
                 <TextField
