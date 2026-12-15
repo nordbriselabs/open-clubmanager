@@ -61,4 +61,8 @@ Recommendations:
 2. Click **Restore backup** and confirm.
 3. **Restart Open ClubManager.**
 
-Restoring **overwrites** the current data completely. If in doubt, back up the current state first.
+Restoring **overwrites** the current data completely. So that nothing gets lost:
+
+- Open ClubManager **checks the backup first**: it must contain an undamaged database and must not come from a newer version of the app. If it fails a check, you see a message and your current data stays unchanged. Restore a backup from a newer version after you have updated the app.
+- Before switching, Open ClubManager keeps a **copy of the current database** in the same folder, e.g. `clubmanager.pre-restore-20261215-101500.123.db`. If you need the old state back, copy the file, rename the copy to `clubmanager.db`, put it into a `.zip` file and restore that. Delete the copy once you no longer need it, as it contains all member and bank data.
+- If restoring fails, the previous database stays active.
