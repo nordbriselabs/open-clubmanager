@@ -119,6 +119,49 @@ func TestCheckRestorableRejectsNewerSchema(t *testing.T) {
 	}
 }
 
+func TestCheckRestorableRejectsTriggersAndViews(t *testing.T) {
+	for name, stmt := range map[string]string{
+		"trigger": `CREATE TRIGGER evil AFTER INSERT ON users BEGIN DELETE FROM users; END`,
+		"view":    `CREATE VIEW evil AS SELECT * FROM users`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := vacuumCopy(t)
+			conn, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Exec(stmt); err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			err = CheckRestorable(context.Background(), path)
+			if !errors.Is(err, ErrUnexpectedSchema) {
+				t.Fatalf("err = %v, want ErrUnexpectedSchema", err)
+			}
+			if !strings.Contains(err.Error(), "evil") {
+				t.Errorf("error does not name the object: %v", err)
+			}
+		})
+	}
+}
+
+func TestOpenForCheckHardensConnection(t *testing.T) {
+	conn, err := openForCheck(vacuumCopy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for pragma, want := range map[string]int{"trusted_schema": 0, "cell_size_check": 1, "query_only": 1} {
+		var got int
+		if err := conn.QueryRow(`PRAGMA ` + pragma).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s = %d, want %d", pragma, got, want)
+		}
+	}
+}
+
 func TestCheckRestorableLeavesNoSideFiles(t *testing.T) {
 	path := vacuumCopy(t)
 	if err := CheckRestorable(context.Background(), path); err != nil {

@@ -41,6 +41,7 @@ func main() {
 	var conn *sql.DB
 	if cfg.DatabasePath != "" {
 		sqlitePath := dbpkg.CleanPath(cfg.DatabasePath)
+		handlers.RemoveRestoreStaging(sqlitePath)
 		if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
 			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)
 		} else if statErr != nil {

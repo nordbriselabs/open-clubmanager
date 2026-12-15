@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -141,25 +142,14 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	dbPath := dbpkg.CleanPath(a.cfg.DatabasePath)
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			backupTooLarge().write(w)
-			return
-		}
-		invalidBackup("failed to parse multipart form: " + err.Error()).write(w)
+	archive, failure := receiveUpload(r, dbPath)
+	if failure != nil {
+		failure.write(w)
 		return
 	}
-	defer func() { _ = r.MultipartForm.RemoveAll() }()
+	defer func() { _ = os.Remove(archive) }()
 
-	file, header, err := r.FormFile("backup")
-	if err != nil {
-		invalidBackup("backup file is required (field name: backup)").write(w)
-		return
-	}
-	defer file.Close()
-
-	staged, failure := stageBackup(file, header.Size, dbPath)
+	staged, failure := stageArchive(archive, dbPath)
 	if failure != nil {
 		failure.write(w)
 		return
@@ -197,8 +187,92 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
 }
 
+// receiveUpload streams the "backup" part of the multipart request into a new
+// file next to dbPath. Unlike ParseMultipartForm it never spills the upload,
+// which holds member and bank data, into the system temp directory.
+func receiveUpload(r *http.Request, dbPath string) (string, *restoreFailure) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return "", invalidBackup("expected a multipart/form-data upload: " + err.Error())
+	}
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			return "", invalidBackup("backup file is required (field name: backup)")
+		}
+		if err != nil {
+			if isTooBig(err) {
+				return "", backupTooLarge()
+			}
+			return "", invalidBackup("failed to parse multipart form: " + err.Error())
+		}
+		if part.FormName() != "backup" {
+			_ = part.Close()
+			continue
+		}
+		path, failure := writeStagingFile(part, dbPath, maxUploadBytes, "upload")
+		_ = part.Close()
+		return path, failure
+	}
+}
+
+func isTooBig(err error) bool {
+	var tooBig *http.MaxBytesError
+	return errors.As(err, &tooBig)
+}
+
+// writeStagingFile copies src into a new file next to dbPath, so the final
+// rename stays on one file system, and syncs it to disk. More than limit
+// bytes fail with BACKUP_TOO_LARGE; what names the source in messages.
+func writeStagingFile(src io.Reader, dbPath string, limit int64, what string) (string, *restoreFailure) {
+	out, err := os.CreateTemp(filepath.Dir(dbPath), filepath.Base(dbPath)+".restore-*")
+	if err != nil {
+		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "failed to create staging file: " + err.Error()}
+	}
+	staged := out.Name()
+	// Sizes in headers may lie; the limit applies to what is actually read.
+	in := &readErrTracker{r: io.LimitReader(src, limit+1)}
+	n, copyErr := io.Copy(out, in)
+	var syncErr error
+	if copyErr == nil {
+		syncErr = out.Sync()
+	}
+	closeErr := out.Close()
+	switch {
+	case in.err != nil && isTooBig(in.err):
+		_ = os.Remove(staged)
+		return "", backupTooLarge()
+	case in.err != nil:
+		_ = os.Remove(staged)
+		return "", invalidBackup("failed to read " + what + ": " + in.err.Error())
+	case n > limit:
+		_ = os.Remove(staged)
+		return "", backupTooLarge()
+	case copyErr != nil || syncErr != nil || closeErr != nil:
+		_ = os.Remove(staged)
+		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
+			fmt.Sprintf("failed to write staging file: %v", errors.Join(copyErr, syncErr, closeErr))}
+	}
+	return staged, nil
+}
+
+// stageArchive unpacks the database entry of the uploaded archive at path
+// into a new file next to dbPath.
+func stageArchive(path, dbPath string) (string, *restoreFailure) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "failed to open uploaded backup: " + err.Error()}
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "failed to open uploaded backup: " + err.Error()}
+	}
+	return stageBackup(f, info.Size(), dbPath)
+}
+
 // stageBackup unpacks the database entry of the archive into a new file next
-// to dbPath, so the final rename stays on one file system.
+// to dbPath.
 func stageBackup(src io.ReaderAt, size int64, dbPath string) (string, *restoreFailure) {
 	zr, err := zip.NewReader(src, size)
 	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
@@ -228,30 +302,36 @@ func stageBackup(src io.ReaderAt, size int64, dbPath string) (string, *restoreFa
 		return "", invalidBackup("failed to open " + backupEntry + " in the archive: " + err.Error())
 	}
 	defer rc.Close()
+	return writeStagingFile(rc, dbPath, maxRestoreBytes, backupEntry)
+}
 
-	out, err := os.CreateTemp(filepath.Dir(dbPath), filepath.Base(dbPath)+".restore-*")
+// RemoveRestoreStaging deletes staging files that a restore interrupted by a
+// crash or power loss left next to dbPath ("club.db.restore-<digits>" and their
+// journal files). They are uploads or unpacked backups that were never
+// switched in. Files of a previous database moved aside during a restore
+// ("club.db.restore-old…") are kept.
+func RemoveRestoreStaging(dbPath string) {
+	dir, base := filepath.Split(dbPath)
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "failed to create staging file: " + err.Error()}
+		return
 	}
-	staged := out.Name()
-	// The size in the archive header may lie; the limit applies to what is
-	// actually unpacked.
-	in := &readErrTracker{r: io.LimitReader(rc, maxRestoreBytes+1)}
-	n, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	switch {
-	case in.err != nil:
-		_ = os.Remove(staged)
-		return "", invalidBackup("failed to unpack " + backupEntry + ": " + in.err.Error())
-	case n > maxRestoreBytes:
-		_ = os.Remove(staged)
-		return "", backupTooLarge()
-	case copyErr != nil || closeErr != nil:
-		_ = os.Remove(staged)
-		return "", &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
-			fmt.Sprintf("failed to write staging file: %v", errors.Join(copyErr, closeErr))}
+	prefix := base + ".restore-"
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok || rest == "" || rest[0] < '0' || rest[0] > '9' || e.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		if err := os.Remove(path); err != nil {
+			log.Printf("restore: could not remove leftover staging file %s: %v", path, err)
+			continue
+		}
+		log.Printf("restore: removed leftover staging file %s", path)
 	}
-	return staged, nil
 }
 
 // readErrTracker remembers read errors so they can be told apart from write
@@ -277,27 +357,70 @@ func checkFailure(err error) *restoreFailure {
 		return &restoreFailure{http.StatusBadRequest, "BACKUP_CORRUPT", err.Error()}
 	case errors.Is(err, dbpkg.ErrSchemaTooNew):
 		return &restoreFailure{http.StatusBadRequest, "BACKUP_TOO_NEW", err.Error()}
+	case errors.Is(err, dbpkg.ErrUnexpectedSchema):
+		return invalidBackup(err.Error())
 	default:
 		return &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "failed to check backup: " + err.Error()}
 	}
 }
 
-// copyCurrentDatabase keeps a copy of the current database at copyPath. With
-// an open connection it writes a consistent snapshot; without one (the
-// database failed to open at start) it copies the files as they are. Nothing
-// is copied if there is no database yet.
-func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath string) error {
+// copyCurrentDatabase keeps a copy of the current database at copyPath, only
+// readable by the owner and synced to disk. With an open connection it writes
+// a consistent snapshot; without one (the database failed to open at start)
+// it copies the files as they are and then tries to fold the journal into the
+// copy. Nothing is copied if there is no database yet. On failure no part of
+// the copy is left behind.
+func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath string) (err error) {
+	if conn == nil {
+		if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		} else if statErr != nil {
+			return statErr
+		}
+	}
+	// Create the file first with tight permissions: VACUUM INTO accepts an
+	// existing empty file and would otherwise create it with the default
+	// mode. O_EXCL also keeps an existing file from being overwritten, so it
+	// is only removed below once it is ours.
+	f, err := os.OpenFile(copyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(copyPath)
+		return err
+	}
+	defer func() {
+		if err != nil {
+			removeDBFiles(copyPath)
+		}
+	}()
+
 	if conn != nil {
 		if _, err := conn.ExecContext(ctx, `VACUUM INTO ?`, copyPath); err != nil {
 			return err
 		}
-		return os.Chmod(copyPath, 0o600)
+	} else {
+		if err := copyRawDatabase(dbPath, copyPath); err != nil {
+			return err
+		}
+		consolidateCopy(ctx, copyPath)
 	}
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
+	for _, suffix := range dbFileSuffixes {
+		if _, statErr := os.Stat(copyPath + suffix); errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if err := syncFile(copyPath + suffix); err != nil {
+			return err
+		}
 	}
+	logSyncDir(filepath.Dir(copyPath))
+	return nil
+}
+
+// copyRawDatabase copies the database files at dbPath to copyPath, whose main
+// file already exists and is empty.
+func copyRawDatabase(dbPath, copyPath string) error {
 	for _, suffix := range dbFileSuffixes {
 		if suffix == "-shm" {
 			continue // shared-memory index, rebuilt on open
@@ -305,20 +428,82 @@ func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath str
 		if _, err := os.Stat(dbPath + suffix); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := copyFile(dbPath+suffix, copyPath+suffix); err != nil {
+		flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+		if suffix == "" {
+			flags = os.O_WRONLY | os.O_TRUNC
+		}
+		if err := copyFile(dbPath+suffix, copyPath+suffix, flags); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copyFile(src, dst string) error {
+// consolidateCopy opens the raw copy once so SQLite writes a WAL into it or
+// rolls back an unfinished transaction from the journal, and switches it to a
+// rollback journal so that it ends up as one standalone file. It is best
+// effort: if the copy cannot be opened (for example because the database is
+// damaged), the raw files stay as they are and belong together.
+func consolidateCopy(ctx context.Context, copyPath string) {
+	conn, err := sql.Open("sqlite", copyPath)
+	if err != nil {
+		log.Printf("restore: could not open the copy at %s to make it standalone: %v", copyPath, err)
+		return
+	}
+	conn.SetMaxOpenConns(1)
+	for _, stmt := range []string{`PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA journal_mode=DELETE`} {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			log.Printf("restore: could not make the copy at %s standalone (%s): %v", copyPath, stmt, err)
+			break
+		}
+	}
+	if err := conn.Close(); err != nil {
+		log.Printf("restore: closing the copy at %s: %v", copyPath, err)
+	}
+	_ = os.Remove(copyPath + "-shm")
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if _, err := os.Stat(copyPath + suffix); err == nil {
+			log.Printf("restore: the copy at %s still needs %s next to it", copyPath, copyPath+suffix)
+		}
+	}
+}
+
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// logSyncDir syncs a directory so that renames and new files in it survive a
+// power loss. Windows cannot sync directories; NTFS journals the metadata.
+func logSyncDir(dir string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		log.Printf("restore: sync directory %s: %v", dir, err)
+		return
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil {
+		log.Printf("restore: sync directory %s: %v", dir, err)
+	}
+}
+
+func copyFile(src, dst string, flags int) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := os.OpenFile(dst, flags, 0o600)
 	if err != nil {
 		return err
 	}
@@ -338,7 +523,9 @@ func copyFile(src, dst string) error {
 // caller holds a.dbMu.
 func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	aside := dbPath + ".restore-old"
-	removeDBFiles(aside) // leftovers of an interrupted restore
+	if err := keepLeftovers(aside, time.Now()); err != nil {
+		return fmt.Errorf("keep files of an interrupted restore at %s: %w", aside, err)
+	}
 
 	hadConn := a.conn != nil
 	if hadConn {
@@ -364,7 +551,31 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("open restored database: %w", err))
 	}
 	a.conn, a.st = conn, store.New(conn)
+	logSyncDir(filepath.Dir(dbPath))
 	removeDBFiles(aside)
+	return nil
+}
+
+// keepLeftovers renames the files of a previous database that an interrupted
+// restore left at aside to a name with a time stamp, so that they are neither
+// lost nor in the way. The pre-restore copy of that run is usually the same
+// data, but these files may be the only copy if the run stopped half-way.
+func keepLeftovers(aside string, now time.Time) error {
+	present := false
+	for _, suffix := range dbFileSuffixes {
+		if _, err := os.Stat(aside + suffix); err == nil {
+			present = true
+		}
+	}
+	if !present {
+		return nil
+	}
+	kept := aside + "-" + now.UTC().Format("20060102-150405.000")
+	moved, err := moveDBFiles(aside, kept)
+	if err != nil {
+		return err
+	}
+	log.Printf("restore: files of an interrupted restore (%s) kept at %s", strings.Join(moved, ", "), kept)
 	return nil
 }
 
@@ -375,6 +586,7 @@ func (a *API) rollback(ctx context.Context, dbPath, aside string, moved []string
 			return fmt.Errorf("%w; moving the previous database back failed, it is at %s: %v", cause, aside, err)
 		}
 	}
+	logSyncDir(filepath.Dir(dbPath))
 	return a.reopen(ctx, dbPath, hadConn, cause)
 }
 

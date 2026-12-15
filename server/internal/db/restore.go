@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ var (
 	ErrNotSQLite    = errors.New("file is not an SQLite database")
 	ErrCorrupt      = errors.New("database is damaged")
 	ErrSchemaTooNew = errors.New("database was written by a newer app version")
+	// ErrUnexpectedSchema: the database has triggers or views, which no
+	// version of this app creates.
+	ErrUnexpectedSchema = errors.New("database contains triggers or views this app does not create")
 )
 
 // sqliteHeader starts every SQLite 3 database file.
@@ -53,17 +57,64 @@ func CheckRestorable(ctx context.Context, path string) error {
 	}
 	defer removeSideFiles(path)
 
-	conn, err := sql.Open("sqlite", path+"?_pragma=query_only(1)")
+	conn, err := openForCheck(path)
 	if err != nil {
 		return fmt.Errorf("open backup: %w", err)
 	}
 	defer conn.Close()
-	conn.SetMaxOpenConns(1)
 
 	if err := checkIntegrity(ctx, conn); err != nil {
 		return err
 	}
+	if err := checkNoTriggersOrViews(ctx, conn); err != nil {
+		return err
+	}
 	return checkSchemaVersion(ctx, conn)
+}
+
+// openForCheck opens an untrusted database file read-only. trusted_schema(0)
+// keeps triggers and views in the file from calling functions with side
+// effects, and cell_size_check(1) makes SQLite verify b-tree cells as it reads
+// them instead of trusting their sizes.
+func openForCheck(path string) (*sql.DB, error) {
+	q := url.Values{}
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", "cell_size_check(1)")
+	q.Add("_pragma", "query_only(1)")
+	conn, err := sql.Open("sqlite", path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	return conn, nil
+}
+
+// checkNoTriggersOrViews rejects databases with triggers or views. None of the
+// embedded migrations creates one, so a backup written by this app never has
+// them; one that does was changed by hand and could run its own SQL on every
+// write once it is the club database.
+func checkNoTriggersOrViews(ctx context.Context, conn *sql.DB) error {
+	rows, err := conn.QueryContext(ctx,
+		`SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY type, name`)
+	if err != nil {
+		return fmt.Errorf("%w: read schema: %v", ErrCorrupt, err)
+	}
+	defer rows.Close()
+	var found []string
+	for rows.Next() {
+		var typ, name string
+		if err := rows.Scan(&typ, &name); err != nil {
+			return fmt.Errorf("%w: read schema: %v", ErrCorrupt, err)
+		}
+		found = append(found, typ+" "+name)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%w: read schema: %v", ErrCorrupt, err)
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("%w: %s", ErrUnexpectedSchema, strings.Join(found, ", "))
+	}
+	return nil
 }
 
 func checkHeader(path string) error {
