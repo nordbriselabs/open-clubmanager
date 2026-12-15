@@ -28,6 +28,8 @@ Statt jede Buchung abzutippen, importierst du den Kontoauszug deiner Bank im For
 2. Open ClubManager legt für jede Kontobewegung eine Buchung an: Gutschriften als Einnahme, Lastschriften als Ausgabe. Name und IBAN des Zahlers sowie die Lastschrift-Referenzen werden für den [Zahlungsabgleich](#zahlungsabgleich) gemerkt.
 3. Danach siehst du eine Zusammenfassung, wie viele Buchungen importiert wurden – und für wie viele es einen Vorschlag gibt, welchen offenen Beitrag sie bezahlen. **Zum Zahlungsabgleich** führt direkt zur Prüfung.
 
+Darf dein Gerät im Verein keine Bankdaten bearbeiten, werden die Buchungen ohne Name, IBAN und Referenzen des Zahlers angelegt. Kann Open ClubManager die Berechtigungen deines Geräts gerade nicht ermitteln, bricht der Import mit einem Hinweis ab und legt **keine** Buchung an. Versuche es dann später noch einmal.
+
 !!! warning "Derzeit noch zu beachten"
     Importiere jeden Kontoauszug **nur einmal**. Bereits importierte Bewegungen werden noch nicht erkannt und würden doppelt gebucht.
 

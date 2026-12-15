@@ -416,23 +416,36 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 // reject local writes that other devices would ignore anyway. If the status
 // cannot be read, the check fails closed.
 func (s *Service) CanWrite(ctx context.Context, sc db.Scope) bool {
+	ok, err := s.WriteAccess(ctx, sc)
+	return err == nil && ok
+}
+
+// WriteAccess reports whether this device may write data of scope sc, like
+// CanWrite, but returns the error when the status cannot be read. Callers
+// that would otherwise go on with less data (e.g. drop the bank data of an
+// import) use it to abort instead.
+func (s *Service) WriteAccess(ctx context.Context, sc db.Scope) (bool, error) {
 	st, err := s.Status(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return st.Permissions[sc] == PermWrite
+	return st.Permissions[sc] == PermWrite, nil
 }
 
 // Club returns the open club, or an error explaining why there is none.
 func (s *Service) openClub() (*club.Club, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.current(); err != nil {
+	conn, err := s.current()
+	if err != nil {
 		return nil, err
 	}
 	if s.dev == nil {
 		var n int
-		if s.conn.QueryRow(`SELECT COUNT(*) FROM sync_club`).Scan(&n); n == 0 {
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM sync_club`).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
 			return nil, club.ErrNoClub
 		}
 		return nil, ErrLocked
