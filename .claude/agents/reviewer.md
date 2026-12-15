@@ -26,7 +26,7 @@ push, and never post a GitHub review or approval. Your result goes back to the o
 - **Correctness.** Does the change do what the issue asks, all acceptance criteria included?
   Edge cases, error paths, concurrency, platform differences.
 - **Tests.** Every behaviour change has a test that would fail without it. No skipped or
-  deleted tests, no weakened assertions, no `eslint-disable` or `@ts-ignore`.
+  deleted tests, no weakened assertions, no `eslint-disable`, `@ts-ignore` or `@ts-expect-error`, no focused tests (`.only`, `fit`).
 - **Data integrity.** Can any path lose, corrupt or silently change user data? Migrations
   safe per `regeln.md`? Merged migrations untouched? Formats compatible with existing data?
 - **Hard limits.** Network traffic that breaks the data rule, telemetry, crash reporting, a
