@@ -422,10 +422,19 @@
             "restoreButton": "Restore backup",
             "restoreSuccess": "Database restored successfully. Please restart the application.",
             "restoreError": "Failed to restore the database.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "The file is not a valid Open ClubManager backup. Your current data is unchanged.",
+                "BACKUP_TOO_LARGE": "The backup is too large. Your current data is unchanged.",
+                "BACKUP_NOT_SQLITE": "The backup does not contain a database. Your current data is unchanged.",
+                "BACKUP_CORRUPT": "The backup is damaged and cannot be restored. Your current data is unchanged.",
+                "BACKUP_TOO_NEW": "The backup comes from a newer version of Open ClubManager. Please update the app first. Your current data is unchanged.",
+                "RESTORE_COPY_FAILED": "The current database could not be copied, so nothing was restored. Please check the free disk space.",
+                "RESTORE_FAILED": "The backup could not be restored. The previous database is still active."
+            },
             "lastBackup": "Last backup",
             "never": "No backup created yet",
             "confirmTitle": "Confirm Restore",
-            "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? This action cannot be undone.",
+            "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? The backup is checked first, and a copy of the current database is kept in the data folder.",
             "confirmButton": "Restore now",
             "selectFile": "Select backup file (.zip)"
         }

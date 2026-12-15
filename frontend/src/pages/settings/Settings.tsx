@@ -17,6 +17,7 @@ import {
     Typography,
 } from '@mui/material';
 import {useTranslation} from 'react-i18next';
+import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
@@ -28,6 +29,12 @@ import {SepaCreditorSettings} from "../finance/SepaDirectDebit";
 import {DonationSettingsCard} from "../finance/DonationReceipts";
 
 const LAST_BACKUP_KEY = 'lastBackupDate';
+
+/** Error codes of the restore endpoint that have their own message. */
+const RESTORE_ERROR_CODES = [
+    'BACKUP_INVALID', 'BACKUP_TOO_LARGE', 'BACKUP_NOT_SQLITE', 'BACKUP_CORRUPT', 'BACKUP_TOO_NEW',
+    'RESTORE_COPY_FAILED', 'RESTORE_FAILED',
+];
 
 export function Settings() {
     const {t, i18n} = useTranslation();
@@ -125,8 +132,12 @@ export function Settings() {
         try {
             await restoreBackup(pendingRestoreFile);
             setSnackBarState({ open: true, message: t("settings.backup.restoreSuccess") });
-        } catch {
-            setSnackBarState({ open: true, message: t("settings.backup.restoreError") });
+        } catch (e) {
+            const code = isAxiosError(e) ? e.response?.data?.code : undefined;
+            const message = code && RESTORE_ERROR_CODES.includes(code)
+                ? t(`settings.backup.restoreErrors.${code}`)
+                : t("settings.backup.restoreError");
+            setSnackBarState({ open: true, message });
         } finally {
             setRestoreLoading(false);
             setPendingRestoreFile(null);

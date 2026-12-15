@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ import (
 
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
+
+// now is the clock for backup file names; tests replace it.
+var now = time.Now
 
 // busyTimeout is how long a connection waits for a lock before failing with
 // SQLITE_BUSY.
@@ -49,6 +53,10 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// No migration or query relies on functions with side effects in the
+	// schema; a restored backup must not be able to call them from a trigger
+	// or view.
+	q.Add("_pragma", "trusted_schema(0)")
 	// Take the write lock at BEGIN so concurrent writers wait on busy_timeout
 	// instead of failing when upgrading a read transaction.
 	q.Set("_txlock", "immediate")
@@ -80,11 +88,9 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if legacy {
-		backup := legacyBackupPath(path)
-		if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-			return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+		if err := backupLegacy(ctx, db, path); err != nil {
+			return err
 		}
-		log.Printf("db: legacy schema detected, backup written to %s", backup)
 	}
 
 	migrations, err := fs.Sub(embedMigrations, "migrations")
@@ -112,7 +118,32 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
+// backupLegacy writes a copy of the pre-UUID database at path next to it
+// before it is migrated. The copy holds all member and bank data, so it is
+// created first, only readable by the owner: VACUUM INTO accepts an existing
+// empty file and would otherwise create it with the default mode. O_EXCL keeps
+// an existing file from being overwritten. On failure the copy is removed.
+func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
+	backup := legacyBackupPath(path)
+	f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(backup)
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			_ = os.Remove(backup + suffix)
+		}
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	log.Printf("db: legacy schema detected, backup written to %s", backup)
+	return nil
+}
+
 func legacyBackupPath(path string) string {
 	ext := filepath.Ext(path)
-	return fmt.Sprintf("%s.pre-uuid-%s%s", strings.TrimSuffix(path, ext), time.Now().UTC().Format("20060102-150405"), ext)
+	return fmt.Sprintf("%s.pre-uuid-%s%s", strings.TrimSuffix(path, ext), now().UTC().Format("20060102-150405"), ext)
 }

@@ -422,10 +422,19 @@
             "restoreButton": "Restaurer la sauvegarde",
             "restoreSuccess": "Base de données restaurée avec succès. Veuillez redémarrer l'application.",
             "restoreError": "Échec de la restauration de la base de données.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "Le fichier n'est pas une sauvegarde valide d'Open ClubManager. Vos données actuelles restent inchangées.",
+                "BACKUP_TOO_LARGE": "La sauvegarde est trop volumineuse. Vos données actuelles restent inchangées.",
+                "BACKUP_NOT_SQLITE": "La sauvegarde ne contient pas de base de données. Vos données actuelles restent inchangées.",
+                "BACKUP_CORRUPT": "La sauvegarde est endommagée et ne peut pas être restaurée. Vos données actuelles restent inchangées.",
+                "BACKUP_TOO_NEW": "La sauvegarde provient d'une version plus récente d'Open ClubManager. Veuillez d'abord mettre à jour l'application. Vos données actuelles restent inchangées.",
+                "RESTORE_COPY_FAILED": "La base de données actuelle n'a pas pu être copiée, rien n'a donc été restauré. Veuillez vérifier l'espace disque disponible.",
+                "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active."
+            },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
             "confirmTitle": "Confirmer la restauration",
-            "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? Cette action est irréversible.",
+            "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? La sauvegarde est d'abord vérifiée, et une copie de la base de données actuelle est conservée dans le dossier des données.",
             "confirmButton": "Restaurer maintenant",
             "selectFile": "Sélectionner le fichier de sauvegarde (.zip)"
         }

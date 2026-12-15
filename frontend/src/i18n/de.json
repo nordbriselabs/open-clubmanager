@@ -422,10 +422,19 @@
             "restoreButton": "Backup einspielen",
             "restoreSuccess": "Datenbank erfolgreich wiederhergestellt. Bitte starten Sie die Anwendung neu.",
             "restoreError": "Fehler beim Wiederherstellen der Datenbank.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "Die Datei ist keine gültige Sicherung von Open ClubManager. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_TOO_LARGE": "Die Sicherung ist zu groß. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_NOT_SQLITE": "Die Sicherung enthält keine Datenbank. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_CORRUPT": "Die Sicherung ist beschädigt und kann nicht eingespielt werden. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_TOO_NEW": "Die Sicherung stammt aus einer neueren Version von Open ClubManager. Bitte aktualisieren Sie zuerst die App. Die aktuellen Daten bleiben unverändert.",
+                "RESTORE_COPY_FAILED": "Die aktuelle Datenbank konnte nicht gesichert werden, daher wurde nichts eingespielt. Bitte prüfen Sie den freien Speicherplatz.",
+                "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv."
+            },
             "lastBackup": "Letztes Backup",
             "never": "Noch kein Backup erstellt",
             "confirmTitle": "Backup einspielen bestätigen",
-            "confirmDescription": "Möchten Sie die Datenbank wirklich mit der Sicherung \"{{filename}}\" überschreiben? Diese Aktion kann nicht rückgängig gemacht werden.",
+            "confirmDescription": "Möchten Sie die Datenbank wirklich mit der Sicherung \"{{filename}}\" überschreiben? Die Sicherung wird vorher geprüft, und eine Kopie der aktuellen Datenbank bleibt im Datenordner erhalten.",
             "confirmButton": "Jetzt wiederherstellen",
             "selectFile": "Backup-Datei auswählen (.zip)"
         }
