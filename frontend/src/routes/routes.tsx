@@ -3,6 +3,7 @@ import NotFound from "../pages/NotFound";
 import MainLayout from "../layouts/MainLayout";
 import Dashboard from "../pages/dashboard/Dashboard";
 import Members from "../pages/members/Members";
+import MemberMail from "../pages/members/MemberMail";
 import {Finance} from "../pages/finance/Finance";
 import { Settings } from "../pages/settings/Settings";
 import {EntitiesPage} from "../pages/entities/EntitiesPage";
@@ -66,6 +67,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Members />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "members/mail",
+        element: (
+          <RequireAuth>
+            <MemberMail />
           </RequireAuth>
         ),
             },
