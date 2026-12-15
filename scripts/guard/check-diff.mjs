@@ -12,7 +12,7 @@
  * - adds a focused test (only, fit, fdescribe), which silently skips every other test,
  * - adds a TypeScript expect-error suppression.
  *
- * The harness already checks migrations, skipped and deleted tests, eslint-disable, ts-ignore and
+ * The harness already checks migrations, skipped and deleted tests, lint and type suppressions and
  * secrets inside file contents.
  */
 import { execFileSync } from 'node:child_process';
