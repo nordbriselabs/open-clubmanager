@@ -28,20 +28,5 @@
       "Read(~/.config/gh/hosts.yml)",
       "Read(~/.git-credentials)"
     ]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "^(Bash|Monitor)$|^mcp__[A-Za-z0-9_-]*[Gg][Ii][Tt][Hh][Uu][Bb][A-Za-z0-9_-]*__",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"",
-            "timeout": 90,
-            "onFailure": "block"
-          }
-        ]
-      }
-    ]
   }
 }
