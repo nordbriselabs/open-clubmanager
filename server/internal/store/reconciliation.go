@@ -125,9 +125,17 @@ type ImportKey struct {
 // transactions with key.Key, the entry was imported before: nothing is
 // written and ErrAlreadyImported is returned. The check and the insert run
 // in one transaction. An empty key.Key imports without the check.
+//
+// First it removes the import keys of transactions that are no longer live,
+// e.g. deleted on another device and synced as a tombstone, so that no key
+// outlives its transaction for long.
 func (s *Store) ImportTransaction(ctx context.Context, in TransactionInput, bank *BankEntry, key ImportKey) (Transaction, error) {
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if _, err := w.ExecContext(ctx, `DELETE FROM finance_import_keys WHERE transaction_id NOT IN
+			(SELECT id FROM finance_transactions WHERE deleted_at IS NULL)`); err != nil {
+			return err
+		}
 		if key.Key != "" {
 			var existing int
 			if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM finance_import_keys k

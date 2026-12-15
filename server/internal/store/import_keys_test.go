@@ -99,3 +99,62 @@ func TestResetFinanceRemovesImportKeys(t *testing.T) {
 		t.Errorf("live transactions = %d (%v), want 1 after the failed reset", live, err)
 	}
 }
+
+// A transaction deleted on another device arrives through sync as a
+// tombstone, without DeleteTransaction running here, and leaves its import
+// key behind. The next import removes such keys and the ones of transactions
+// that no longer exist at all; keys of live transactions stay. This holds for
+// an import without key too (device without bank permission, no reference).
+func TestImportTransactionRemovesOrphanedImportKeys(t *testing.T) {
+	ctx := context.Background()
+	s, conn := newTestStore(t)
+	live, synced := importKeyed(t, s, "ka"), importKeyed(t, s, "kb")
+	if _, err := conn.Exec(`UPDATE finance_transactions SET deleted_at = '2026-11-01T00:00:00.000Z' WHERE id = ?`, synced.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('gone', 'kc')`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := s.ImportTransaction(ctx, TransactionInput{
+		Date: *date("2026-10-06"), Description: "Spende", Amount: 20, Type: "income",
+	}, nil, ImportKey{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := importKeyCount(t, conn, `transaction_id IN (?, 'gone')`, synced.ID); n != 0 {
+		t.Errorf("orphaned keys after the import = %d, want 0", n)
+	}
+	if n := importKeyCount(t, conn, `transaction_id = ?`, live.ID); n != 1 {
+		t.Errorf("key of the live transaction: %d rows, want 1", n)
+	}
+	if n := importKeyCount(t, conn, `transaction_id = ?`, tx.ID); n != 0 {
+		t.Errorf("import without key stored %d keys, want 0", n)
+	}
+}
+
+// If the orphaned keys cannot be removed, the entry is not imported either.
+func TestImportTransactionOrphanCleanupErrorRollsBack(t *testing.T) {
+	ctx := context.Background()
+	s, conn := newTestStore(t)
+	if _, err := conn.Exec(`CREATE TRIGGER fail_key_delete BEFORE DELETE ON finance_import_keys
+		BEGIN SELECT RAISE(ABORT, 'delete refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('gone', 'kc')`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ImportTransaction(ctx, TransactionInput{
+		Date: *date("2026-10-06"), Description: "Spende", Amount: 20, Type: "income",
+	}, nil, ImportKey{Key: "kd", Occurrence: 1}); err == nil {
+		t.Fatal("import succeeded although the orphaned keys could not be removed")
+	}
+	var n int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM finance_transactions`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("transactions = %d (%v), want 0 after the failed import", n, err)
+	}
+	if n := importKeyCount(t, conn, `1`); n != 1 {
+		t.Errorf("import keys = %d, want the 1 orphan left after the failed import", n)
+	}
+}

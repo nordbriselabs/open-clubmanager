@@ -364,7 +364,8 @@ type camt053Entry struct {
 	Bank        store.BankEntry
 	// Key is the import key for a device that may write bank data;
 	// KeyWithoutBank the one for a device that may not, computed without the
-	// counter IBAN (see camt053ImportKey).
+	// counter IBAN (see camt053ImportKey). It is empty for an entry without
+	// bank reference: such an entry is imported without duplicate check.
 	Key            store.ImportKey
 	KeyWithoutBank store.ImportKey
 }
@@ -377,11 +378,12 @@ type camt053Entry struct {
 // reference. The fields are length-prefixed and hashed with SHA-256; the hash
 // stays on this device (finance_import_keys).
 //
-// The reference key never contains the counter IBAN. For a device without
-// permission for the bank data (members.bank) the caller passes an empty
-// counterIBAN: a stored hash over the payer's IBAN could otherwise be
-// brute-forced on that device, since an IBAN has little entropy once date,
-// amount and text are known.
+// The reference key never contains the counter IBAN. A device without
+// permission for the bank data (members.bank) uses only the reference key: a
+// stored hash over the payer's IBAN could be brute-forced there, since an
+// IBAN has little entropy once date, amount and text are known, and a key
+// without the IBAN would take the same payment by two members for a
+// duplicate.
 func camt053ImportKey(account, ref string, date time.Time, amount float64, counterIBAN, text string) string {
 	cents := int64(math.Round(amount * 100))
 	fields := []string{"tx", account, date.Format("2006-01-02"), strconv.FormatInt(cents, 10), counterIBAN,
@@ -559,11 +561,19 @@ func parseCamt053(xmlData string) ([]camt053Entry, error) {
 		}
 		key := camt053ImportKey(se.account, ref, date, amount, counterIBAN, description)
 		occurrences[key]++
-		keyWithoutBank := camt053ImportKey(se.account, ref, date, amount, "", description)
-		occurrencesWithoutBank[keyWithoutBank]++
+		// Without the counter IBAN, an entry without a bank reference cannot
+		// be told apart from the same payment by another member (same day,
+		// amount and standard text). It gets no key and is always imported:
+		// a duplicate booking can be deleted, a dropped payment goes unseen.
+		var keyWithoutBank store.ImportKey
+		if ref != "" {
+			k := camt053ImportKey(se.account, ref, date, amount, "", description)
+			occurrencesWithoutBank[k]++
+			keyWithoutBank = store.ImportKey{Key: k, Occurrence: occurrencesWithoutBank[k]}
+		}
 		results = append(results, camt053Entry{Date: date, Amount: amount, Description: description, Bank: bank,
 			Key:            store.ImportKey{Key: key, Occurrence: occurrences[key]},
-			KeyWithoutBank: store.ImportKey{Key: keyWithoutBank, Occurrence: occurrencesWithoutBank[keyWithoutBank]}})
+			KeyWithoutBank: keyWithoutBank})
 	}
 	return results, nil
 }

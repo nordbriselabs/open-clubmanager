@@ -228,9 +228,10 @@ func storedImportKeys(t *testing.T, conn *sql.DB) string {
 	return keys.String
 }
 
-// On a device that may not write bank data the stored key does not depend
-// on the counter IBAN, with and without bank reference, so the payer's IBAN
-// cannot be recovered from it. A device with the permission keys by it.
+// On a device that may not write bank data only entries with a bank
+// reference get a key, and it does not depend on the counter IBAN, so the
+// payer's IBAN cannot be recovered from it. A device with the permission keys
+// every entry, the ones without reference by the counter IBAN.
 func TestCamt053KeyWithoutBankPermissionHasNoIBAN(t *testing.T) {
 	withRef := fee2
 	withRef.ref = "2026100700001"
@@ -246,8 +247,12 @@ func TestCamt053KeyWithoutBankPermissionHasNoIBAN(t *testing.T) {
 			t.Fatalf("bank rows = %d with bank permission %v", n, bankAllowed)
 		}
 		k := storedImportKeys(t, conn)
-		if strings.Count(k, ",") != 1 {
-			t.Fatalf("stored keys %q, want 2", k)
+		want := 1
+		if bankAllowed {
+			want = 2
+		}
+		if got := len(strings.Split(k, ",")); k == "" || got != want {
+			t.Fatalf("stored keys %q, want %d", k, want)
 		}
 		return k
 	}
@@ -258,11 +263,39 @@ func TestCamt053KeyWithoutBankPermissionHasNoIBAN(t *testing.T) {
 		t.Error("keys with bank permission do not distinguish the counter IBAN")
 	}
 
-	// Duplicates are still detected without the permission.
+	// Without the permission duplicates are detected by the bank reference
+	// only; entries without one are imported again.
 	conn, importXML := camtDuplicateSetup(t)
 	withoutBankPermission(t, conn)
 	wantCounts(t, "first import", importXML(statement(clubIBAN, fee1, withRef, expense)), 3, 0, 3)
-	wantCounts(t, "again", importXML(statement(clubIBAN, fee1, withRef, expense)), 0, 3, 3)
+	wantCounts(t, "again", importXML(statement(clubIBAN, fee1, withRef, expense)), 2, 1, 3)
+}
+
+// Two members pay the same amount with the same standard text on the same
+// day, and the payments arrive on two overlapping statements without bank
+// references. Without the bank permission the payer's IBAN is not compared,
+// so the second payment must not be taken for a duplicate of the first: it
+// is imported, never silently dropped.
+func TestCamt053WithoutBankPermissionKeepsSamePaymentsOfDifferentPayers(t *testing.T) {
+	first := stmtEntry{date: "2026-10-05", amount: "60.00", ind: "CRDT", iban: payerIBAN, text: "Mitgliedsbeitrag 2026"}
+	second := first
+	second.iban = otherIBAN
+
+	conn, importXML := camtDuplicateSetup(t)
+	withoutBankPermission(t, conn)
+	wantCounts(t, "first statement", importXML(statement(clubIBAN, first)), 1, 0, 1)
+	wantCounts(t, "second statement", importXML(statement(clubIBAN, second)), 1, 0, 1)
+	if n := liveTransactions(t, conn); n != 2 {
+		t.Errorf("transactions = %d, want 2", n)
+	}
+	if k := storedImportKeys(t, conn); k != "" {
+		t.Errorf("stored keys %q for entries without bank reference, want none", k)
+	}
+
+	// With the permission the counter IBAN tells the payments apart.
+	conn, importXML = camtDuplicateSetup(t)
+	wantCounts(t, "first statement, bank permission", importXML(statement(clubIBAN, first)), 1, 0, 1)
+	wantCounts(t, "second statement, bank permission", importXML(statement(clubIBAN, second)), 1, 0, 1)
 }
 
 // Only imported transactions count: a booking entered by hand is not matched,
