@@ -523,6 +523,8 @@
             "create": "Buchung hinzufügen",
             "importCamt": "CAMT.053 importieren",
             "importResult": "CAMT.053: {{imported}} importiert, {{skipped}} übersprungen ({{total}} gesamt)",
+            "importDuplicates_one": "{{count}} Bewegung bereits vorhanden, nicht erneut gebucht.",
+            "importDuplicates_other": "{{count}} Bewegungen bereits vorhanden, nicht erneut gebucht.",
             "importError": "CAMT.053 Import fehlgeschlagen.",
             "importStatusError": "CAMT.053 Import abgebrochen: Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts importiert. Bitte später erneut versuchen.",
             "fields": {

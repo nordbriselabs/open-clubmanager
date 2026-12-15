@@ -523,6 +523,8 @@
             "create": "Ajouter une transaction",
             "importCamt": "Importer CAMT.053",
             "importResult": "CAMT.053 : {{imported}} importées, {{skipped}} ignorées ({{total}} au total)",
+            "importDuplicates_one": "{{count}} opération déjà présente, non comptabilisée à nouveau.",
+            "importDuplicates_other": "{{count}} opérations déjà présentes, non comptabilisées à nouveau.",
             "importError": "Échec de l'import CAMT.053.",
             "importStatusError": "Import CAMT.053 interrompu : les autorisations de cet appareil dans l'association n'ont pas pu être déterminées. Rien n'a été importé. Veuillez réessayer plus tard.",
             "fields": {

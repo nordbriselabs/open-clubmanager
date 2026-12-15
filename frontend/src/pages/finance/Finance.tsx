@@ -359,12 +359,15 @@ export function Finance() {
         const [txs, memberFees] = await Promise.all([fetchTransactions(), fetchMemberFees()]);
         setTransactions(txs);
         setFees(memberFees);
+        const summary = t('finance.transactions.importResult', {
+            imported: result.importedCount,
+            skipped: result.skippedCount,
+            total: result.totalCount,
+        });
         setImportSummary(
-            t('finance.transactions.importResult', {
-                imported: result.importedCount,
-                skipped: result.skippedCount,
-                total: result.totalCount,
-            })
+            result.duplicateCount > 0
+                ? `${summary} ${t('finance.transactions.importDuplicates', { count: result.duplicateCount })}`
+                : summary
         );
         setImportMatched(sepa.visible ? result.matchedMemberCount : 0);
     };
