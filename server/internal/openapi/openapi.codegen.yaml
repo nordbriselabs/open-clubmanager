@@ -829,9 +829,17 @@ components:
         skippedCount:
           type: integer
           minimum: 0
+          description: Entries that could not be stored.
+        duplicateCount:
+          type: integer
+          minimum: 0
+          description: Entries already imported on this device (same bank reference,
+            or without one the same date, amount, counter account and remittance
+            text) and therefore not booked again.
         totalCount:
           type: integer
           minimum: 0
+          description: All entries of the statement (imported, skipped and duplicates).
         matchedMemberCount:
           type: integer
           minimum: 0
@@ -844,6 +852,7 @@ components:
       required:
       - importedCount
       - skippedCount
+      - duplicateCount
       - totalCount
       - matchedMemberCount
       - memberFeesMarkedPaid
