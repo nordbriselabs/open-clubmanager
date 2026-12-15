@@ -303,7 +303,11 @@ type Status struct {
 	Mode string
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
-	JoinRejected    bool
+	JoinRejected bool
+	// SyncBlocked is why sync is blocked after restoring a backup whose sync
+	// state could not be checked (club.Block*), or "". A new checkpoint is
+	// needed; until then nothing is exchanged with the storage location.
+	SyncBlocked     string
 	Locked          bool
 	ClubName        string
 	ClubID          string
@@ -346,14 +350,16 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		st.Permissions[sc] = PermWrite
 	}
 	var status, name, clubID string
-	err = conn.QueryRowContext(ctx, `SELECT status, name, club_id FROM sync_club WHERE id = 1`).Scan(&status, &name, &clubID)
+	var blocked sql.NullString
+	err = conn.QueryRowContext(ctx, `SELECT status, name, club_id, restore_blocked FROM sync_club WHERE id = 1`).
+		Scan(&status, &name, &clubID, &blocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	st.Mode, st.ClubName, st.ClubID = status, name, clubID
+	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
 	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = len(conflicts)

@@ -117,6 +117,33 @@ func (e CollaborationStatusMode) Valid() bool {
 	}
 }
 
+// Defines values for CollaborationStatusSyncBlocked.
+const (
+	AclMismatch    CollaborationStatusSyncBlocked = "acl_mismatch"
+	OtherClub      CollaborationStatusSyncBlocked = "other_club"
+	OtherDevice    CollaborationStatusSyncBlocked = "other_device"
+	StreamMismatch CollaborationStatusSyncBlocked = "stream_mismatch"
+	Unverified     CollaborationStatusSyncBlocked = "unverified"
+)
+
+// Valid indicates whether the value is a known member of the CollaborationStatusSyncBlocked enum.
+func (e CollaborationStatusSyncBlocked) Valid() bool {
+	switch e {
+	case AclMismatch:
+		return true
+	case OtherClub:
+		return true
+	case OtherDevice:
+		return true
+	case StreamMismatch:
+		return true
+	case Unverified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DatabaseMode.
 const (
 	SqliteLocal DatabaseMode = "sqlite-local"
@@ -440,7 +467,13 @@ type CollaborationStatus struct {
 	// StorageError The storage location could not be opened.
 	StorageError *bool   `json:"storageError,omitempty"`
 	StoragePath  *string `json:"storagePath,omitempty"`
-	Syncing      bool    `json:"syncing"`
+
+	// SyncBlocked Set after restoring a database backup whose sync state could not be
+	// checked against the replaced database (docs/sync-protocol.md §8.4).
+	// Nothing is exchanged with the storage location until a new
+	// checkpoint is loaded.
+	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
+	Syncing     bool                            `json:"syncing"`
 
 	// WaitingChanges Received changes waiting for a row they reference.
 	WaitingChanges int `json:"waitingChanges"`
@@ -451,6 +484,12 @@ type CollaborationStatus struct {
 
 // CollaborationStatusMode defines model for CollaborationStatus.Mode.
 type CollaborationStatusMode string
+
+// CollaborationStatusSyncBlocked Set after restoring a database backup whose sync state could not be
+// checked against the replaced database (docs/sync-protocol.md §8.4).
+// Nothing is exchanged with the storage location until a new
+// checkpoint is loaded.
+type CollaborationStatusSyncBlocked string
 
 // ConfigureDatabaseRequest defines model for ConfigureDatabaseRequest.
 type ConfigureDatabaseRequest struct {

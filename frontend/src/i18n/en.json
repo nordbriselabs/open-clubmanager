@@ -706,7 +706,8 @@
             "attention": "Please have a look",
             "locked": "Locked – log in with the account that set up collaboration.",
             "joining": "Waiting for your request to be approved",
-            "revoked": "This device was removed from the club. It no longer receives new data."
+            "revoked": "This device was removed from the club. It no longer receives new data.",
+            "syncBlocked": "Sync blocked: the restored backup could not be safely matched with this device's previous sync state. Only a new checkpoint from a board device releases it. You can keep working locally; changes are not shared until then. If it was the wrong backup, restore the copy that was made before the restore."
         },
         "popover": {
             "lastSync": "Last synchronized: {{time}}",
@@ -1022,6 +1023,7 @@
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
             "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",
+            "SYNC_BLOCKED": "After restoring a backup, sync is blocked until a new checkpoint is loaded.",
             "OWN_DEVICE": "You cannot change your own device here.",
             "READ_ONLY_AREA": "Your role may only see this data.",
             "COLLAB_STATUS_UNAVAILABLE": "The permissions of this device in the club could not be determined. Nothing was changed. Please try again later.",

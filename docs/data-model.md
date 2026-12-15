@@ -104,6 +104,7 @@ clears its flag.
 | `sync_history` | Ops of accepted segments with author, seq and clock, own ones included |
 | `sync_clock_epochs` | Current clock epoch per scope (from the newest ACL) |
 | `sync_clock_warnings` | Devices whose ops carried an HLC more than an hour ahead |
+| `sync_restore_marks` | High-water marks (JSON) of a database replaced by a restore that could not be carried over; a later restore is checked against them. `sync_club.restore_blocked` says why sync is blocked after such a restore (`docs/sync-protocol.md` §8.4) |
 
 Rows that existed before this bookkeeping (or were imported from a legacy
 database) have no field clocks and no outbox entries. Creating a club gives

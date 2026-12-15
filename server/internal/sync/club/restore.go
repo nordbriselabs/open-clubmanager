@@ -1,0 +1,547 @@
+package club
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+)
+
+// ErrSyncBlocked is returned by every sync and admin action of a club whose
+// database was restored from a backup whose sync state could not be checked
+// against the replaced one (docs/sync-protocol.md §8.4, "Restoring a
+// database backup"). It is lifted only by a new checkpoint.
+var ErrSyncBlocked = errors.New("club: sync is blocked after restoring a backup; a new checkpoint is needed")
+
+// Reasons why sync is blocked after a restore (sync_club.restore_blocked).
+const (
+	// BlockUnverified: no sync state of an earlier database is known to
+	// check the restored one against (no previous database, it could not be
+	// opened, or it was itself blocked without remembered marks).
+	BlockUnverified = "unverified"
+	// BlockOtherClub: the backup belongs to another club than the replaced
+	// database.
+	BlockOtherClub = "other_club"
+	// BlockOtherDevice: the backup was made with another device identity.
+	BlockOtherDevice = "other_device"
+	// BlockACLMismatch: the backup's ACL chain is newer than the replaced
+	// one but does not extend it.
+	BlockACLMismatch = "acl_mismatch"
+	// BlockStreamMismatch: the backup holds a different own segment at a
+	// sequence number the replaced database had already used.
+	BlockStreamMismatch = "stream_mismatch"
+)
+
+// RestoreMarks are the high-water marks of a database's sync state that a
+// restore must never move backwards (§8.4, §11.3): the accepted ACL chain,
+// this device's stream positions and the files still to upload, invites, scope
+// keys and key drafts, clock epochs.
+type RestoreMarks struct {
+	ClubID      string            `json:"club_id"`
+	RootSignPub string            `json:"root_sign_pub"`
+	DeviceID    string            `json:"device_id"`
+	Status      string            `json:"status"`
+	ACLVersion  uint64            `json:"acl_version"`
+	ACLHash     string            `json:"acl_hash,omitempty"`
+	ACL         []markACL         `json:"acl"`
+	Streams     []markStream      `json:"streams"`
+	Uploads     []markUpload      `json:"uploads"`
+	Invites     []markInvite      `json:"invites"`
+	Keys        []markKey         `json:"keys"`
+	KeyDrafts   []markKey         `json:"key_drafts"`
+	ClockEpochs map[string]uint64 `json:"clock_epochs"`
+}
+
+type markACL struct {
+	Version uint64 `json:"version"`
+	Hash    string `json:"hash"`
+	Body    []byte `json:"body"`
+	Sig     []byte `json:"sig"`
+}
+
+type markStream struct {
+	Scope    string  `json:"scope"`
+	Seq      uint64  `json:"seq"`
+	Hash     *string `json:"hash"`
+	Status   string  `json:"status"`
+	Failures int     `json:"failures"`
+	Detail   string  `json:"detail"`
+}
+
+type markUpload struct {
+	Path      string `json:"path"`
+	Data      []byte `json:"data"`
+	CreatedAt string `json:"created_at"`
+}
+
+type markInvite struct {
+	InviteID  string  `json:"invite_id"`
+	Secret    []byte  `json:"secret"`
+	Role      string  `json:"role"`
+	Person    string  `json:"person"`
+	CreatedAt string  `json:"created_at"`
+	ExpiresAt string  `json:"expires_at"`
+	UsedAt    *string `json:"used_at"`
+	UsedBy    *string `json:"used_by"`
+}
+
+type markKey struct {
+	Scope   string `json:"scope"`
+	Epoch   uint64 `json:"epoch"`
+	Wrapped []byte `json:"wrapped"`
+}
+
+// PreviousSyncState is what a restore carries over from the database it
+// replaces.
+type PreviousSyncState struct {
+	// HLC is the replaced database's clock; the restored clock never falls
+	// behind it (§12).
+	HLC string
+	// Trusted are the newest high-water marks known for the replaced
+	// database, or nil if there are none (no club, or blocked without
+	// remembered marks).
+	Trusted *RestoreMarks
+}
+
+// ReadPreviousSyncState reads the sync state of the database a restore is
+// about to replace. For a club that is not blocked these are its own marks;
+// otherwise the marks it remembered from an earlier restore, if any.
+func ReadPreviousSyncState(ctx context.Context, conn *sql.DB) (*PreviousSyncState, error) {
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	prev := &PreviousSyncState{}
+	if err := tx.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&prev.HLC); err != nil {
+		return nil, fmt.Errorf("club: read clock: %w", err)
+	}
+	own, blocked, err := readMarks(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if own != nil && blocked == "" {
+		prev.Trusted = own
+		return prev, nil
+	}
+	prev.Trusted, err = readRemembered(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return prev, nil
+}
+
+// readMarks returns the marks of the club in this database and its block
+// reason, or nil if there is no club.
+func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
+	m := &RestoreMarks{ClockEpochs: map[string]uint64{}}
+	var aclHash, blocked, deviceID sql.NullString
+	err := q.QueryRowContext(ctx,
+		`SELECT c.club_id, c.root_sign_pub, c.status, c.acl_version, c.acl_hash, c.restore_blocked, d.device_id
+		 FROM sync_club c, sync_device d WHERE c.id = 1 AND d.id = 1`).
+		Scan(&m.ClubID, &m.RootSignPub, &m.Status, &m.ACLVersion, &aclHash, &blocked, &deviceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("club: read club state: %w", err)
+	}
+	m.ACLHash, m.DeviceID = aclHash.String, deviceID.String
+
+	if err := scanAll(ctx, q, `SELECT version, hash, body, sig FROM sync_acl ORDER BY version`, func(r scanner) error {
+		var a markACL
+		if err := r.Scan(&a.Version, &a.Hash, &a.Body, &a.Sig); err != nil {
+			return err
+		}
+		m.ACL = append(m.ACL, a)
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read ACL chain: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT scope, seq, hash, status, failures, detail FROM sync_streams WHERE device_id = ? ORDER BY scope`,
+		func(r scanner) error {
+			var s markStream
+			var hash sql.NullString
+			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail); err != nil {
+				return err
+			}
+			s.Hash = nullPtr(hash)
+			m.Streams = append(m.Streams, s)
+			return nil
+		}, m.DeviceID); err != nil {
+		return nil, "", fmt.Errorf("club: read own streams: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT path, data, created_at FROM sync_uploads ORDER BY path`, func(r scanner) error {
+		var u markUpload
+		if err := r.Scan(&u.Path, &u.Data, &u.CreatedAt); err != nil {
+			return err
+		}
+		m.Uploads = append(m.Uploads, u)
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read pending uploads: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by FROM sync_invites ORDER BY invite_id`,
+		func(r scanner) error {
+			var i markInvite
+			var usedAt, usedBy sql.NullString
+			if err := r.Scan(&i.InviteID, &i.Secret, &i.Role, &i.Person, &i.CreatedAt, &i.ExpiresAt, &usedAt, &usedBy); err != nil {
+				return err
+			}
+			i.UsedAt, i.UsedBy = nullPtr(usedAt), nullPtr(usedBy)
+			m.Invites = append(m.Invites, i)
+			return nil
+		}); err != nil {
+		return nil, "", fmt.Errorf("club: read invites: %w", err)
+	}
+	for _, t := range []struct {
+		table string
+		dst   *[]markKey
+	}{{"sync_keys", &m.Keys}, {"sync_key_drafts", &m.KeyDrafts}} {
+		if err := scanAll(ctx, q, `SELECT scope, epoch, wrapped FROM `+t.table+` ORDER BY scope, epoch`, func(r scanner) error {
+			var k markKey
+			if err := r.Scan(&k.Scope, &k.Epoch, &k.Wrapped); err != nil {
+				return err
+			}
+			*t.dst = append(*t.dst, k)
+			return nil
+		}); err != nil {
+			return nil, "", fmt.Errorf("club: read %s: %w", t.table, err)
+		}
+	}
+	if err := scanAll(ctx, q, `SELECT scope, clock_epoch FROM sync_clock_epochs`, func(r scanner) error {
+		var s string
+		var e uint64
+		if err := r.Scan(&s, &e); err != nil {
+			return err
+		}
+		m.ClockEpochs[s] = e
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read clock epochs: %w", err)
+	}
+	return m, blocked.String, nil
+}
+
+func readRemembered(ctx context.Context, q queryer) (*RestoreMarks, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT marks FROM sync_restore_marks WHERE id = 1`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("club: read remembered marks: %w", err)
+	}
+	var m RestoreMarks
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, fmt.Errorf("club: remembered marks are unreadable: %w", err)
+	}
+	return &m, nil
+}
+
+// CarryOverSyncState brings the sync state of a restored database (conn, not
+// yet in use) up to the marks of the database it replaces (§8.4): the ACL
+// chain, own stream positions and pending uploads, invites, scope keys and
+// clock never fall behind. If the marks cannot be carried over safely, sync
+// of the restored club is blocked and the marks are remembered, so a later
+// restore can still be checked against them; the returned reason is then not
+// empty. Everything happens in one transaction: on error nothing is changed.
+func CarryOverSyncState(ctx context.Context, conn *sql.DB, prev *PreviousSyncState) (string, error) {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	reason, err := carryOver(ctx, tx, prev)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return reason, nil
+}
+
+func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string, error) {
+	var trusted *RestoreMarks
+	if prev != nil {
+		trusted = prev.Trusted
+		if err := raiseClock(ctx, tx, prev.HLC); err != nil {
+			return "", err
+		}
+	}
+	res, _, err := readMarks(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	if res == nil {
+		// The backup has no club. Keep the newest known marks for a later
+		// restore of a club backup; without any, the backup's own stay.
+		if trusted != nil {
+			return "", remember(ctx, tx, trusted)
+		}
+		return "", nil
+	}
+
+	// A backup that was blocked itself is released only by marks it can be
+	// raised to: they are newer than anything it was blocked against.
+	reason := incompatible(trusted, res)
+	if reason != "" {
+		// Without newer marks, those the backup remembered stay in force.
+		if trusted != nil {
+			if err := remember(ctx, tx, trusted); err != nil {
+				return "", err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET restore_blocked = ? WHERE id = 1`, reason); err != nil {
+			return "", err
+		}
+		return reason, nil
+	}
+	if err := apply(ctx, tx, trusted, res); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET restore_blocked = NULL WHERE id = 1`); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_restore_marks`); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+// incompatible returns why the restored marks res cannot be brought up to
+// trusted, or "" if they can.
+func incompatible(trusted, res *RestoreMarks) string {
+	switch {
+	case trusted == nil:
+		return BlockUnverified
+	case trusted.ClubID != res.ClubID || trusted.RootSignPub != res.RootSignPub:
+		return BlockOtherClub
+	case trusted.DeviceID == "" || trusted.DeviceID != res.DeviceID:
+		return BlockOtherDevice
+	}
+	// A newer chain in the backup must extend the trusted one; an older or
+	// equal one is replaced by the trusted chain.
+	if res.ACLVersion > trusted.ACLVersion && trusted.ACLVersion > 0 {
+		ok := false
+		for _, a := range res.ACL {
+			if a.Version == trusted.ACLVersion {
+				ok = a.Hash == trusted.ACLHash
+			}
+		}
+		if !ok {
+			return BlockACLMismatch
+		}
+	}
+	resStreams := map[string]markStream{}
+	for _, s := range res.Streams {
+		resStreams[s.Scope] = s
+	}
+	for _, t := range trusted.Streams {
+		r, ok := resStreams[t.Scope]
+		if ok && r.Seq == t.Seq && strOr(r.Hash) != strOr(t.Hash) {
+			return BlockStreamMismatch
+		}
+	}
+	return ""
+}
+
+// apply raises the restored state to trusted. Both belong to the same club
+// and device (see incompatible).
+func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
+	if trusted.ACLVersion >= res.ACLVersion && len(trusted.ACL) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {
+			return err
+		}
+		for _, a := range trusted.ACL {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_acl (version, hash, body, sig) VALUES (?, ?, ?, ?)`,
+				a.Version, a.Hash, a.Body, a.Sig); err != nil {
+				return err
+			}
+		}
+		var hash any
+		if trusted.ACLHash != "" {
+			hash = trusted.ACLHash
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET acl_version = ?, acl_hash = ?, status = ? WHERE id = 1`,
+			trusted.ACLVersion, hash, trusted.Status); err != nil {
+			return err
+		}
+	}
+
+	// Own streams: the next seq is seq + 1 (§11.3), so the higher position
+	// wins and a used seq is never handed out again.
+	for _, s := range trusted.Streams {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_streams (device_id, scope, seq, hash, status, failures, detail) VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (device_id, scope) DO UPDATE SET seq = excluded.seq, hash = excluded.hash,
+			   status = excluded.status, failures = excluded.failures, detail = excluded.detail
+			 WHERE excluded.seq > sync_streams.seq`,
+			trusted.DeviceID, s.Scope, s.Seq, s.Hash, s.Status, s.Failures, s.Detail); err != nil {
+			return err
+		}
+	}
+	// Files written but not yet uploaded: a segment whose seq is already
+	// counted must still be uploaded with exactly these bytes.
+	for _, u := range trusted.Uploads {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_uploads (path, data, created_at) VALUES (?, ?, ?)
+			 ON CONFLICT (path) DO UPDATE SET data = excluded.data, created_at = excluded.created_at`,
+			u.Path, u.Data, u.CreatedAt); err != nil {
+			return err
+		}
+	}
+
+	// Invites: used stays used, and an invite the replaced database no
+	// longer had (withdrawn) does not come back as open.
+	for _, i := range trusted.Invites {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at, used_at, used_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (invite_id) DO UPDATE SET secret = excluded.secret, role = excluded.role,
+			   person = excluded.person, created_at = excluded.created_at, expires_at = excluded.expires_at,
+			   used_at = COALESCE(excluded.used_at, sync_invites.used_at),
+			   used_by = COALESCE(excluded.used_by, sync_invites.used_by)`,
+			i.InviteID, i.Secret, i.Role, i.Person, i.CreatedAt, i.ExpiresAt, i.UsedAt, i.UsedBy); err != nil {
+			return err
+		}
+	}
+	known := make([]any, 0, len(trusted.Invites))
+	for _, i := range trusted.Invites {
+		known = append(known, i.InviteID)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM sync_invites WHERE used_at IS NULL AND invite_id NOT IN (SELECT value FROM json_each(?))`,
+		jsonList(known)); err != nil {
+		return err
+	}
+
+	// Scope keys and drafts: the replaced database's keys win; keys of a
+	// newer epoch are never dropped. Refresh verifies every key against the
+	// ACL's key checks.
+	for _, t := range []struct {
+		table string
+		keys  []markKey
+	}{{"sync_keys", trusted.Keys}, {"sync_key_drafts", trusted.KeyDrafts}} {
+		for _, k := range t.keys {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO `+t.table+` (scope, epoch, wrapped) VALUES (?, ?, ?)
+				 ON CONFLICT (scope, epoch) DO UPDATE SET wrapped = excluded.wrapped`,
+				k.Scope, k.Epoch, k.Wrapped); err != nil {
+				return err
+			}
+		}
+	}
+	for s, e := range trusted.ClockEpochs {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_clock_epochs (scope, clock_epoch) VALUES (?, ?)
+			 ON CONFLICT (scope) DO UPDATE SET clock_epoch = MAX(clock_epoch, excluded.clock_epoch)`, s, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// raiseClock sets the restored HLC to the replaced one if that is later.
+func raiseClock(ctx context.Context, tx *sql.Tx, prevHLC string) error {
+	if prevHLC == "" {
+		return nil
+	}
+	p, err := hlc.Parse(prevHLC)
+	if err != nil {
+		return fmt.Errorf("club: clock of the replaced database: %w", err)
+	}
+	var stored string
+	if err := tx.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&stored); err != nil {
+		return err
+	}
+	cur, err := hlc.Parse(stored)
+	if err != nil {
+		return fmt.Errorf("club: clock of the restored database: %w", err)
+	}
+	if cur.Compare(p) >= 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE sync_device SET hlc = ? WHERE id = 1`, p.String())
+	return err
+}
+
+func remember(ctx context.Context, tx *sql.Tx, m *RestoreMarks) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO sync_restore_marks (id, marks) VALUES (1, ?)
+		 ON CONFLICT (id) DO UPDATE SET marks = excluded.marks,
+		   created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, string(raw))
+	return err
+}
+
+// SyncBlocked returns why sync is blocked after a restore, or "".
+func SyncBlocked(ctx context.Context, conn *sql.DB) (string, error) {
+	var reason sql.NullString
+	err := conn.QueryRowContext(ctx, `SELECT restore_blocked FROM sync_club WHERE id = 1`).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return reason.String, err
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func scanAll(ctx context.Context, q queryer, query string, fn func(scanner) error, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func nullPtr(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
+	}
+	v := s.String
+	return &v
+}
+
+func strOr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func jsonList(v []any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// blockedTransport stands in for the storage location of a blocked club: the
+// device neither reads files that its rolled-back state could misjudge nor
+// writes files that could fork its streams or the ACL.
+type blockedTransport struct{}
+
+func (blockedTransport) List(context.Context, string) ([]transport.FileInfo, error) {
+	return nil, ErrSyncBlocked
+}
+func (blockedTransport) Get(context.Context, string) ([]byte, error)  { return nil, ErrSyncBlocked }
+func (blockedTransport) Create(context.Context, string, []byte) error { return ErrSyncBlocked }
+func (blockedTransport) Delete(context.Context, string) error         { return ErrSyncBlocked }

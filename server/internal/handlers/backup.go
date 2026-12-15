@@ -20,6 +20,7 @@ import (
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 )
 
 // backupEntry is the only archive entry BackupDatabase writes and
@@ -132,9 +133,12 @@ func backupTooLarge() *restoreFailure {
 // The backup is unpacked with a size limit, and only its "clubmanager.db"
 // entry is read. It must be an intact SQLite database whose schema is not
 // newer than this build knows. Before switching, a copy of the current
-// database is kept next to it. If a check, the copy or the switch fails, the
-// previous database stays active and unchanged. Backups taken before the UUID
-// schema are migrated on open.
+// database is kept next to it. The sync high-water marks of the current
+// database are carried over to the restored one, so a restore never rolls
+// the sync state back; where that is not safely possible, sync of the
+// restored club is blocked (club.CarryOverSyncState). If a check, the copy,
+// the switch or the carry-over fails, the previous database stays active and
+// unchanged. Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
@@ -174,6 +178,20 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	a.dbMu.Lock()
 	defer a.dbMu.Unlock()
 
+	// The sync high-water marks of the current database are carried over to
+	// the restored one (docs/sync-protocol.md §8.4). Without an open
+	// database they are unknown, and a restored club stays blocked.
+	var prev *club.PreviousSyncState
+	if a.conn != nil {
+		var err error
+		if prev, err = club.ReadPreviousSyncState(ctx, a.conn); err != nil {
+			log.Printf("restore: reading the sync state of the current database failed: %v", err)
+			(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
+				"failed to read the sync state of the current database, nothing was changed: " + err.Error()}).write(w)
+			return
+		}
+	}
+
 	copyPath := preRestorePath(dbPath, time.Now())
 	copied, err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath)
 	if err != nil {
@@ -182,7 +200,7 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 			"failed to copy the current database, nothing was changed: " + err.Error()}).write(w)
 		return
 	}
-	if err := a.swapInRestored(ctx, dbPath, staged); err != nil {
+	if err := a.swapInRestored(ctx, dbPath, staged, prev); err != nil {
 		log.Printf("restore: switching the database failed: %v", err)
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
 			"failed to switch to the restored database, the previous database is still active: " + err.Error()}).write(w)
@@ -650,10 +668,15 @@ func copyFile(src, dst string, flags int) error {
 	return out.Close()
 }
 
-// swapInRestored replaces the database at dbPath with the staged file and
-// opens it. On failure it puts the previous files back and reopens them. The
-// caller holds a.dbMu.
-func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
+// carryOverSyncState brings the restored database's sync state up to the
+// replaced one's; a variable so tests can make it fail.
+var carryOverSyncState = club.CarryOverSyncState
+
+// swapInRestored replaces the database at dbPath with the staged file, opens
+// it and carries the sync state prev of the replaced database over. On
+// failure it puts the previous files back and reopens them. The caller holds
+// a.dbMu.
+func (a *API) swapInRestored(ctx context.Context, dbPath, staged string, prev *club.PreviousSyncState) error {
 	aside := dbPath + ".restore-old"
 	if err := keepLeftovers(aside, time.Now()); err != nil {
 		return fmt.Errorf("keep files of an interrupted restore at %s: %w", aside, err)
@@ -681,6 +704,15 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 		// at dbPath now belong to the restored one.
 		removeDBFiles(dbPath)
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("open restored database: %w", err))
+	}
+	reason, err := carryOverSyncState(ctx, conn, prev)
+	if err != nil {
+		_ = conn.Close()
+		removeDBFiles(dbPath)
+		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("carry over sync state: %w", err))
+	}
+	if reason != "" {
+		log.Printf("restore: sync of the restored club is blocked until a new checkpoint is loaded (%s)", reason)
 	}
 	a.conn, a.st = conn, store.New(conn)
 	logSyncDir(filepath.Dir(dbPath))
