@@ -123,6 +123,20 @@ only SHA-256 hashes of the login refresh tokens, keyed by e-mail (the config
 administrator has no `users` row); see `handlers/refresh.go`. Restoring an old backup
 goes through the same path.
 
+## Backup before migrations
+
+Before `provider.Up`, `db.Open` asks goose whether migrations are pending. If
+they are and the database already has a schema version (a new, empty database
+has nothing to save), it writes a copy next to the database with `VACUUM INTO`
+(`<name>.pre-migration-v<schema version, 5 digits>-<UTC timestamp>.db`, mode
+0600, never overwriting a file), opens it read-only and checks it with
+`PRAGMA integrity_check` and its schema version. Only then are the migrations
+applied; if writing or checking fails, the copy is removed, nothing is migrated
+and `Open` returns an error. Of the files matching exactly this name pattern for
+this database, the three newest are kept and older ones deleted; other files
+(`.pre-uuid-`, `.pre-restore-`, hand-made copies) are never deleted. A legacy
+database gets only its `.pre-uuid-` copy. See `server/internal/db/premigration.go`.
+
 ## Adding a migration
 
 1. Add `server/internal/db/migrations/000NN_description.sql` with

@@ -55,6 +55,12 @@ Empfehlung:
 - die Sicherung **an einem anderen Ort** aufbewahren (USB-Stick, externe Festplatte, verschlüsselter Cloud-Speicher)
 - die Sicherung **schützen** – sie enthält alle Mitglieder- und Bankdaten
 
+### Automatische Sicherung bei Updates
+
+Bringt ein Update Änderungen an der Datenbank mit, legt Open ClubManager beim ersten Start vorher automatisch eine Kopie der Datenbank im selben Ordner an, z. B. `clubmanager.pre-migration-v00017-20261215-101500.db` (Schemastand und Uhrzeit in UTC). Die Kopie wird geprüft, bevor die Datenbank umgestellt wird. Lässt sie sich nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht fehlt, bleibt die Datenbank unverändert und Open ClubManager meldet einen Fehler.
+
+Die letzten drei dieser Kopien bleiben erhalten, ältere löscht Open ClubManager. Andere Dateien, auch deine eigenen Sicherungen, rührt es nicht an. Die Kopien enthalten alle Mitglieder- und Bankdaten. Sie ersetzen keine eigene Sicherung an einem anderen Ort.
+
 ### Sicherung einspielen
 
 1. Klicke auf **Backup-Datei auswählen (.zip)** und wähle die Sicherung.
@@ -67,4 +73,4 @@ Das Einspielen **überschreibt** die aktuellen Daten vollständig. Damit dabei n
 - Vor dem Umschalten legt Open ClubManager eine **Kopie der aktuellen Datenbank** im selben Ordner an, z. B. `clubmanager.pre-restore-20261215-101500.123.db`. Brauchst du den alten Stand wieder, kopiere die Datei, benenne die Kopie in `clubmanager.db` um, packe sie in eine `.zip`-Datei und spiele diese ein. Liegen neben der Kopie Dateien mit demselben Namen und der Endung `-wal` oder `-journal` (das kommt nur vor, wenn sich die bisherige Datenbank nicht öffnen ließ), gehören sie zur Kopie und enthalten einen Teil ihrer Daten: Verschiebe oder lösche sie nur zusammen mit der Kopie. Lösche die Kopie, wenn du sie nicht mehr brauchst – sie enthält alle Mitglieder- und Bankdaten.
 - Schlägt das Einspielen fehl, bleibt die bisherige Datenbank aktiv.
 - Bricht das Einspielen mittendrin ab, etwa durch einen Absturz oder Stromausfall, startet Open ClubManager beim nächsten Mal in der Regel mit der bisherigen oder schon mit der eingespielten Datenbank; die Kopie vor dem Einspielen bleibt immer erhalten. Prüfe dann den Stand und spiele die Sicherung bei Bedarf erneut ein.
-- Nach einem abgebrochenen Einspielen können im selben Ordner weitere Dateien liegen, deren Name `.restore-old` oder `.restore-failed` enthält. Nach dem Einspielen einer Sicherung aus einer älteren Version kann außerdem eine Datei mit `.pre-uuid-` im Namen entstehen. Sie enthalten Mitglieder- und Bankdaten. Sobald das Einspielen geklappt hat und deine Daten stimmen, kannst du sie löschen.
+- Nach einem abgebrochenen Einspielen können im selben Ordner weitere Dateien liegen, deren Name `.restore-old` oder `.restore-failed` enthält. Nach dem Einspielen einer Sicherung aus einer älteren Version kann außerdem eine Datei mit `.pre-uuid-` oder `.pre-migration-` im Namen entstehen (siehe [Automatische Sicherung bei Updates](#automatische-sicherung-bei-updates)). Sie enthalten Mitglieder- und Bankdaten. Sobald das Einspielen geklappt hat und deine Daten stimmen, kannst du sie löschen.

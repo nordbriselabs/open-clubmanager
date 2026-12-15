@@ -55,6 +55,12 @@ Recommendations:
 - keep the backup **in another place** (USB stick, external drive, encrypted cloud storage)
 - **protect** the backup: it contains all member and bank data
 
+### Automatic backup on updates
+
+If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.db` (schema version and time in UTC). The copy is checked before the database is changed. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
+
+The last three of these copies are kept; Open ClubManager deletes older ones. It never touches other files, including your own backups. The copies contain all member and bank data. They do not replace a backup of your own in another place.
+
 ### Restoring a backup
 
 1. Click **Select backup file (.zip)** and choose the backup.
@@ -67,4 +73,4 @@ Restoring **overwrites** the current data completely. So that nothing gets lost:
 - Before switching, Open ClubManager keeps a **copy of the current database** in the same folder, e.g. `clubmanager.pre-restore-20261215-101500.123.db`. If you need the old state back, copy the file, rename the copy to `clubmanager.db`, put it into a `.zip` file and restore that. If there are files with the same name ending in `-wal` or `-journal` next to the copy (this only happens if the previous database could not be opened), they belong to the copy and hold part of its data: only move or delete them together with the copy. Delete the copy once you no longer need it, as it contains all member and bank data.
 - If restoring fails, the previous database stays active.
 - If restoring is cut off half-way, for example by a crash or power loss, Open ClubManager usually starts next time with either the previous or the restored database; the copy made before restoring is always kept. Check which state you see and restore the backup again if needed.
-- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`. Restoring a backup from an older version can also create a file with `.pre-uuid-` in its name. They contain member and bank data. Once the restore has worked and your data is correct, you can delete them.
+- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`. Restoring a backup from an older version can also create a file with `.pre-uuid-` or `.pre-migration-` in its name (see [Automatic backup on updates](#automatic-backup-on-updates)). They contain member and bank data. Once the restore has worked and your data is correct, you can delete them.

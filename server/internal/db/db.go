@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"log"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -101,6 +100,12 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	if err != nil {
 		return fmt.Errorf("init migrations: %w", err)
 	}
+	// A legacy database was backed up above; it has no schema version yet.
+	if !legacy {
+		if err := backupBeforeMigration(ctx, db, provider, path); err != nil {
+			return err
+		}
+	}
 	results, err := provider.Up(ctx)
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -119,24 +124,10 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 }
 
 // backupLegacy writes a copy of the pre-UUID database at path next to it
-// before it is migrated. The copy holds all member and bank data, so it is
-// created first, only readable by the owner: VACUUM INTO accepts an existing
-// empty file and would otherwise create it with the default mode. O_EXCL keeps
-// an existing file from being overwritten. On failure the copy is removed.
+// before it is migrated (see writeBackup).
 func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	backup := legacyBackupPath(path)
-	f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(backup)
-		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
-	}
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-			_ = os.Remove(backup + suffix)
-		}
+	if err := writeBackup(ctx, db, backup); err != nil {
 		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
 	}
 	log.Printf("db: legacy schema detected, backup written to %s", backup)
