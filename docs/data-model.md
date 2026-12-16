@@ -129,24 +129,36 @@ goes through the same path.
 Before `provider.Up`, `db.Open` asks goose whether migrations are pending. If
 they are and the database already has a schema version (a new, empty database
 has nothing to save), it writes a copy next to the database with `VACUUM INTO`
-(`<name>.pre-migration-v<schema version, 5 digits>-<UTC timestamp>.db`, mode
-0600, never overwriting a file), opens it with `query_only(1)`,
-`trusted_schema(0)` and `cell_size_check(1)` (the connection refuses writes;
-the file itself is opened read-write, so SQLite may leave side files, which are
-removed after the check) and checks it with `PRAGMA integrity_check` and its
-schema version. Only then are the migrations applied; if writing or checking
-fails, the copy is removed, nothing is migrated and `Open` returns an error.
+(`<name>.pre-migration-v<schema version, 5 digits>-<UTC timestamp with
+milliseconds>.db`, e.g. `club.pre-migration-v00017-20261215-101500.123.db`;
+if that name is taken, a counter `-1`, `-2`, … is added before `.db`). Both the
+database's and the copy's schema version are the highest `version_id` with
+`is_applied` in `goose_db_version`. The copy is first written to the backup
+name plus `.tmp` (created with `O_EXCL`, mode 0600; this name never matches the
+rotation pattern), opened with `query_only(1)`, `trusted_schema(0)` and
+`cell_size_check(1)` (the connection refuses writes; the file itself is opened
+read-write, so SQLite may leave side files, which are removed after the check)
+and checked with `PRAGMA integrity_check` and its schema version. Then it is
+flushed to disk (`fsync`), renamed to the backup name (never overwriting a
+file) and the directory is flushed (skipped on Windows and on file systems that
+do not support it). Only then are the migrations applied, so after a crash or
+power loss a file under the backup name is always complete. If writing,
+checking or flushing fails, the copy is removed, nothing is migrated and `Open`
+returns an error. The `.pre-uuid-` copy of a legacy database is written the
+same way, without the schema version check.
 
 Old copies are deleted only after `provider.Up` succeeded. goose applies each
 migration in its own transaction, so a failed update can leave the database at
 an intermediate version, and each further start writes a copy of that state;
 rotating before `Up` would push the copy from before the update out after a few
 failed starts. After a successful update, of the files matching exactly this
-name pattern for this database, the newest copy of each schema version is kept
+name pattern for this database (names from before the millisecond timestamp,
+`-20261215-101500.db`, match too), the newest copy of each schema version is kept
 for the three most recent schema versions, and the rest is deleted together
 with its `-wal`, `-shm` and `-journal` files. The copies of failed starts carry
 intermediate versions, so the copy from before the update keeps its slot. Other
-files (`.pre-uuid-`, `.pre-restore-`, hand-made copies) are never deleted. A
+files (`.pre-uuid-`, `.pre-restore-`, `.tmp` leftovers of a copy cut off by a
+crash, hand-made copies) are never deleted. A
 legacy database gets only its `.pre-uuid-` copy. See
 `server/internal/db/premigration.go`.
 

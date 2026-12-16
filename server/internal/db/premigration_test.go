@@ -105,7 +105,7 @@ func TestOpenBacksUpBeforePendingMigrations(t *testing.T) {
 	}
 	conn.Close()
 
-	want := backupName(prev, "20261215-101500")
+	want := backupName(prev, "20261215-101500.000")
 	if got := preMigrationBackups(t, dir); !slices.Equal(got, []string{want}) {
 		t.Fatalf("backups = %v, want [%s]", got, want)
 	}
@@ -191,7 +191,7 @@ func TestOpenKeepsThreeNewestAutomaticBackups(t *testing.T) {
 	}
 	conn.Close()
 
-	for _, name := range []string{backupName(prev, "20261215-101500"), older[3], older[2]} {
+	for _, name := range []string{backupName(prev, "20261215-101500.000"), older[3], older[2]} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s should be kept: %v", name, err)
 		}
@@ -250,27 +250,216 @@ func assertNotMigrated(t *testing.T, path string, version int64, err error) {
 	}
 }
 
-func TestOpenDoesNotMigrateWhenBackupCannotBeWritten(t *testing.T) {
+func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
+	// Two starts within the same millisecond, or a leftover temporary copy,
+	// must neither fail the update nor overwrite a file.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev)
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 123_000_000, time.UTC))
+
+	taken := map[string]string{
+		backupName(prev, "20261215-101500.123"):            "older backup",
+		backupName(prev, "20261215-101500.123-1") + ".tmp": "aborted copy",
+	}
+	for name, data := range taken {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Called directly: Open would rotate the older backup of the same
+	// version away afterwards.
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	migrations, err := fs.Sub(embedMigrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, conn, migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := backupBeforeMigration(context.Background(), conn, provider, path)
+	if err != nil {
+		t.Fatalf("backupBeforeMigration: %v", err)
+	}
+
+	if want := filepath.Join(dir, backupName(prev, "20261215-101500.123-2")); backup != want {
+		t.Errorf("backup = %s, want %s", backup, want)
+	}
+	if v := schemaVersion(t, backup); v != prev {
+		t.Errorf("backup schema version = %d, want %d", v, prev)
+	}
+	for name, data := range taken {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != data {
+			t.Errorf("existing file %s changed: %q (%v)", name, got, err)
+		}
+	}
+}
+
+func TestPreMigrationBackupNamesAreUniquePerMillisecond(t *testing.T) {
+	path := filepath.Join("dir", "club.db")
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
+	a := preMigrationBackupPath(path, 17, 0)
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 1_000_000, time.UTC))
+	b := preMigrationBackupPath(path, 17, 0)
+	c := preMigrationBackupPath(path, 17, 3)
+	want := []string{
+		filepath.Join("dir", "club.pre-migration-v00017-20261215-101500.000.db"),
+		filepath.Join("dir", "club.pre-migration-v00017-20261215-101500.001.db"),
+		filepath.Join("dir", "club.pre-migration-v00017-20261215-101500.001-3.db"),
+	}
+	if got := []string{a, b, c}; !slices.Equal(got, want) {
+		t.Errorf("names = %v, want %v", got, want)
+	}
+}
+
+func TestBackupIsWrittenUnderTemporaryNameUntilChecked(t *testing.T) {
+	// A copy that is cut off or fails its check must never be found under a
+	// backup name: it is written to a temporary name that rotation and users
+	// do not take for a backup, and renamed only once checked and on disk.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	prev := previousVersion(t)
 	writeDBAtVersion(t, path, prev)
 	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
+	final := filepath.Join(dir, backupName(prev, "20261215-101500.000"))
 
-	// The target name is taken, as by a full disk or a missing write
-	// permission the file cannot be created.
-	backup := filepath.Join(dir, backupName(prev, "20261215-101500"))
-	if err := os.WriteFile(backup, []byte("older backup"), 0o600); err != nil {
-		t.Fatal(err)
+	orig := verifyBackup
+	var checked string
+	verifyBackup = func(ctx context.Context, p string, want int64) error {
+		checked = p
+		if _, err := os.Stat(final); !os.IsNotExist(err) {
+			t.Errorf("backup name exists before the check: %v", err)
+		}
+		if err := orig(ctx, p, want); err != nil {
+			t.Errorf("temporary copy is not a complete backup: %v", err)
+		}
+		return ErrCorrupt // as if the copy had been cut off
 	}
+	t.Cleanup(func() { verifyBackup = orig })
 
 	conn, err := Open(context.Background(), path)
 	if conn != nil {
 		conn.Close()
 	}
 	assertNotMigrated(t, path, prev, err)
-	if got, err := os.ReadFile(backup); err != nil || string(got) != "older backup" {
-		t.Errorf("existing file changed: %q (%v)", got, err)
+	if checked != final+".tmp" {
+		t.Errorf("checked %q, want the temporary name %q", checked, final+".tmp")
+	}
+	if _, _, ok := matchPreMigrationBackup(path, filepath.Base(checked)); ok {
+		t.Errorf("temporary name %s matches the backup pattern", checked)
+	}
+	if got := preMigrationBackups(t, dir); len(got) != 0 {
+		t.Errorf("files left after a failed copy: %v", got)
+	}
+}
+
+func TestAppliedVersion(t *testing.T) {
+	ctx := context.Background()
+	conn, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "v.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if v, err := appliedVersion(ctx, conn); err != nil || v != 0 {
+		t.Errorf("without version table: %d, %v; want 0", v, err)
+	}
+	if _, err := conn.Exec(`CREATE TABLE goose_db_version (id INTEGER PRIMARY KEY,
+		version_id INTEGER NOT NULL, is_applied INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO goose_db_version (version_id, is_applied)
+		VALUES (0, 1), (16, 1), (17, 1), (18, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := appliedVersion(ctx, conn); err != nil || v != 17 {
+		t.Errorf("appliedVersion = %d, %v; want 17 (rows not applied do not count)", v, err)
+	}
+}
+
+func TestRotationMatchesOldAndNewNameFormats(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	names := []string{
+		backupName(3, "20250101-080000"),       // old format, deleted
+		backupName(5, "20250601-080000"),       // old format, kept
+		backupName(7, "20260101-080000.250"),   // older of version 7, deleted
+		backupName(7, "20260101-080000.250-1"), // newer of version 7, kept
+		backupName(9, "20261201-080000.000"),   // just written
+		backupName(9, "20261201-080000.000") + ".tmp",
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotatePreMigrationBackups(path, filepath.Join(dir, names[4]))
+
+	got := preMigrationBackups(t, dir)
+	want := []string{names[1], names[3], names[4], names[5]}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("backups = %v, want %v", got, want)
+	}
+}
+
+func TestRotationContinuesWhenDeletingFails(t *testing.T) {
+	// Deleting an old backup can fail (file locked by a virus scanner or a
+	// sync client); that is logged, the update counts as done and the other
+	// old backups are still deleted.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev)
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
+
+	older := []string{
+		backupName(1, "20240101-080000"),
+		backupName(2, "20240601-080000"),
+		backupName(3, "20250101-080000"),
+		backupName(4, "20250601-080000"),
+	}
+	for _, name := range older {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	locked := filepath.Join(dir, older[0])
+	orig := removeFile
+	removeFile = func(name string) error {
+		if name == locked {
+			return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrPermission}
+		}
+		return orig(name)
+	}
+	t.Cleanup(func() { removeFile = orig })
+
+	conn, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open failed because an old backup could not be deleted: %v", err)
+	}
+	conn.Close()
+	latest, _ := LatestVersion()
+	if v := schemaVersion(t, path); v != latest {
+		t.Errorf("database schema version = %d, want %d", v, latest)
+	}
+	if _, err := os.Stat(locked); err != nil {
+		t.Errorf("locked backup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, older[1])); !os.IsNotExist(err) {
+		t.Errorf("%s should still be deleted: %v", older[1], err)
+	}
+	for _, name := range older[2:] {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s should be kept: %v", name, err)
+		}
 	}
 }
 
@@ -345,11 +534,13 @@ func TestWriteBackupRemovesPartialCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(dir, "copy.db")
-	if err := writeBackup(ctx, conn, dest); err == nil {
+	if err := writeBackup(ctx, conn, dest, nil); err == nil {
 		t.Fatal("writeBackup succeeded inside a transaction")
 	}
-	if _, err := os.Stat(dest); !os.IsNotExist(err) {
-		t.Errorf("partial backup left behind: %v", err)
+	for _, name := range []string{dest, dest + ".tmp"} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Errorf("partial backup %s left behind: %v", name, err)
+		}
 	}
 }
 
@@ -449,7 +640,7 @@ func TestFailedMigrationsNeverDeleteThePreUpdateBackup(t *testing.T) {
 			t.Fatalf("start %d: Open succeeded although a migration fails", i)
 		}
 	}
-	preUpdate := backupName(prev, "20261215-100000")
+	preUpdate := backupName(prev, "20261215-100000.000")
 	if _, err := os.Stat(filepath.Join(dir, preUpdate)); err != nil {
 		t.Fatalf("pre-update backup %s is gone after failed starts: %v", preUpdate, err)
 	}
@@ -467,7 +658,7 @@ func TestFailedMigrationsNeverDeleteThePreUpdateBackup(t *testing.T) {
 	conn.Close()
 
 	got := preMigrationBackups(t, dir)
-	want := []string{preUpdate, backupName(latest, "20261216-090000")}
+	want := []string{preUpdate, backupName(latest, "20261216-090000.000")}
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {

@@ -136,7 +136,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 // before it is migrated (see writeBackup).
 func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	backup := legacyBackupPath(path)
-	if err := writeBackup(ctx, db, backup); err != nil {
+	if err := writeBackup(ctx, db, backup, nil); err != nil {
 		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
 	}
 	log.Printf("db: legacy schema detected, backup written to %s", backup)
