@@ -1,4 +1,11 @@
 {
+    "databaseTooNew": {
+        "title": "Veuillez mettre à jour Open ClubManager",
+        "message": "Les données de l'association ont déjà été ouvertes avec une version plus récente d'Open ClubManager. Cette version ne peut pas les lire. Pour qu'elles restent intactes, elles n'ont pas été modifiées. Installez la dernière version et redémarrez le programme. Vous pouvez aussi choisir une autre base de données ou restaurer une sauvegarde dans les paramètres.",
+        "openSettings": "Aller aux paramètres",
+        "settingsHint": "Les données de l'association proviennent d'une version plus récente d'Open ClubManager et restent inchangées. Mettez à jour Open ClubManager, ou choisissez ici une autre base de données ou restaurez une sauvegarde.",
+        "switch": "Cette base de données provient d'une version plus récente d'Open ClubManager. Veuillez mettre à jour Open ClubManager pour l'ouvrir. Rien n'a été modifié."
+    },
     "header": {
         "notifications": {
             "title": "Notifications",
@@ -225,6 +232,50 @@
     },
     "members": {
         "automatedDeletionNotice": "a été supprimé automatiquement.",
+        "mail": {
+            "open": "Écrire aux membres",
+            "title": "Écrire aux membres",
+            "subtitle": "Choisissez les destinataires et transmettez-les à votre propre logiciel de messagerie. L'application n'envoie rien elle-même.",
+            "filters": "Choisir les destinataires",
+            "groups": "Groupes",
+            "sections": "Sections",
+            "roles": "Rôles",
+            "status": "Statut",
+            "statusActive": "Membres actifs",
+            "statusFormer": "Anciens membres",
+            "statusAll": "Tous les membres",
+            "feeOpen": "Seulement avec cotisation impayée",
+            "filterHelp": "Plusieurs entrées dans un champ : le membre fait partie d'au moins l'une d'elles. Plusieurs champs : toutes les conditions s'appliquent.",
+            "withEmail_one": "{{count}} destinataire avec adresse e-mail",
+            "withEmail_other": "{{count}} destinataires avec adresse e-mail",
+            "withoutEmail_one": "{{count}} membre sans adresse e-mail",
+            "withoutEmail_other": "{{count}} membres sans adresse e-mail",
+            "withoutEmailHelp": "Contactez ces membres par courrier ou par téléphone. La liste pour courrier contient l'adresse postale.",
+            "separator": "Séparateur",
+            "separatorComma": "Virgule (la plupart des logiciels)",
+            "separatorSemicolon": "Point-virgule (Outlook)",
+            "copyBcc": "Copier la liste Cci",
+            "openMailto": "Ouvrir dans la messagerie",
+            "exportEmail": "Liste e-mail (CSV)",
+            "exportLetter": "Liste pour courrier (CSV)",
+            "copied_one": "{{count}} adresse copiée. Collez-la dans le champ Cci de votre messagerie.",
+            "copied_other": "{{count}} adresses copiées. Collez-les dans le champ Cci de votre messagerie.",
+            "copyFailed": "La copie a échoué. Veuillez exporter la liste en CSV.",
+            "exportFailed": "L'export a échoué.",
+            "loadError": "Les destinataires n'ont pas pu être chargés.",
+            "mailtoTooLong": "Trop d'adresses pour les ouvrir directement dans la messagerie. Copiez la liste Cci et collez-la dans votre messagerie.",
+            "bccHint": "Mettez toujours les adresses en Cci, jamais en À ou Cc : sinon chaque destinataire voit toutes les autres adresses.",
+            "noAccess": "Votre rôle ne permet pas de voir les coordonnées des membres.",
+            "columns": {
+                "number": "N°",
+                "firstName": "Prénom",
+                "lastName": "Nom",
+                "email": "E-mail",
+                "street": "Rue",
+                "postalCode": "Code postal",
+                "city": "Ville"
+            }
+        },
         "saveErrors": {
             "duplicate": "Le numéro de membre ou l’adresse e-mail est déjà utilisé.",
             "generic": "Le membre n’a pas pu être enregistré : {{message}}"
@@ -378,10 +429,20 @@
             "restoreButton": "Restaurer la sauvegarde",
             "restoreSuccess": "Base de données restaurée avec succès. Veuillez redémarrer l'application.",
             "restoreError": "Échec de la restauration de la base de données.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "Le fichier n'est pas une sauvegarde valide d'Open ClubManager. Vos données actuelles restent inchangées.",
+                "BACKUP_TOO_LARGE": "La sauvegarde est trop volumineuse. Vos données actuelles restent inchangées.",
+                "BACKUP_NOT_SQLITE": "La sauvegarde ne contient pas de base de données. Vos données actuelles restent inchangées.",
+                "BACKUP_CORRUPT": "La sauvegarde est endommagée et ne peut pas être restaurée. Vos données actuelles restent inchangées.",
+                "BACKUP_TOO_NEW": "La sauvegarde provient d'une version plus récente d'Open ClubManager. Veuillez d'abord mettre à jour l'application. Vos données actuelles restent inchangées.",
+                "RESTORE_COPY_FAILED": "La base de données actuelle n'a pas pu être copiée, rien n'a donc été restauré. Veuillez vérifier l'espace disque disponible.",
+                "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
+                "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard."
+            },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
             "confirmTitle": "Confirmer la restauration",
-            "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? Cette action est irréversible.",
+            "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? La sauvegarde est d'abord vérifiée, et une copie de la base de données actuelle est conservée dans le dossier des données.",
             "confirmButton": "Restaurer maintenant",
             "selectFile": "Sélectionner le fichier de sauvegarde (.zip)"
         }
@@ -479,7 +540,10 @@
             "create": "Ajouter une transaction",
             "importCamt": "Importer CAMT.053",
             "importResult": "CAMT.053 : {{imported}} importées, {{skipped}} ignorées ({{total}} au total)",
+            "importDuplicates_one": "{{count}} opération déjà présente, non comptabilisée à nouveau.",
+            "importDuplicates_other": "{{count}} opérations déjà présentes, non comptabilisées à nouveau.",
             "importError": "Échec de l'import CAMT.053.",
+            "importStatusError": "Import CAMT.053 interrompu : les autorisations de cet appareil dans l'association n'ont pas pu être déterminées. Rien n'a été importé. Veuillez réessayer plus tard.",
             "fields": {
                 "date": "Date",
                 "description": "Description",
@@ -659,7 +723,8 @@
         "tasks": "Tâches",
         "households": "Familles & foyers",
         "events": "Événements",
-        "attendance": "Présences"
+        "attendance": "Présences",
+        "reports": "Rapports"
     },
     "honors": {
         "title": "Anniversaires & distinctions",
@@ -1366,6 +1431,61 @@
             "feesDeductible": "Les cotisations sont déductibles (pas pour les clubs sportifs, de loisirs, etc.)",
             "saved": "Données des reçus de dons enregistrées.",
             "saveFailed": "Échec de l'enregistrement : {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Rapports",
+        "subtitle": "Liste des membres et rapport de caisse en PDF ou CSV",
+        "from": "Du",
+        "to": "Au",
+        "invalidPeriod": "La période n’est pas valide.",
+        "exportFailed": "Le rapport n’a pas pu être créé.",
+        "periodTooLong": "La période peut durer au plus {{days}} jours.",
+        "forbidden": "Votre rôle ne permet pas de voir ce rapport ou l’une des colonnes choisies.",
+        "badRequest": "Les paramètres du rapport ne sont pas valides. Vérifiez la période, la sélection et les colonnes.",
+        "noColumns": "Choisissez au moins une colonne.",
+        "members": {
+            "title": "Liste des membres",
+            "description": "Liste des membres avec les colonnes de votre choix, p. ex. pour l’assemblée générale.",
+            "status": "Sélection",
+            "statuses": {
+                "active": "Membres pendant la période",
+                "joined": "Adhésions pendant la période",
+                "left": "Départs pendant la période",
+                "all": "Tous les membres (anciens compris)"
+            },
+            "filter": "Groupe/section",
+            "allMembers": "Tous les groupes et sections",
+            "groups": "Groupes",
+            "sections": "Sections",
+            "columnsLabel": "Colonnes",
+            "columns": {
+                "number": "N°",
+                "name": "Nom",
+                "birthday": "Date de naissance",
+                "entryDate": "Adhésion",
+                "exitDate": "Départ",
+                "email": "E-mail",
+                "phone": "Téléphone",
+                "address": "Adresse",
+                "groups": "Groupes",
+                "sections": "Sections",
+                "roles": "Fonctions",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Certaines colonnes ne sont pas disponibles pour votre rôle."
+        },
+        "cash": {
+            "title": "Rapport de caisse",
+            "description": "Recettes et dépenses par catégorie avec solde initial et final, p. ex. pour la vérification des comptes."
+        }
+    },
+    "collaboration": {
+        "status": {
+            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
+        },
+        "errors": {
+            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage."
         }
     }
 }

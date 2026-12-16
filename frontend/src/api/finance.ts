@@ -4,6 +4,7 @@ import { FinanceTransaction, MemberFee } from './types';
 export interface Camt053ImportResult {
     importedCount: number;
     skippedCount: number;
+    duplicateCount: number;
     totalCount: number;
     matchedMemberCount: number;
     memberFeesMarkedPaid: number;

@@ -117,6 +117,7 @@ plugins:
             Jubiläen & Ehrungen: Anniversaries & honors
             Qualifikationen: Qualifications
             Aufgaben: Tasks
+            Berichte: Reports
             Vereinsstruktur: Club structure
             Verlauf: History
             Benutzerverwaltung: User management
@@ -169,6 +170,7 @@ nav:
       - Jubiläen & Ehrungen: funktionen/ehrungen.md
       - Qualifikationen: funktionen/qualifikationen.md
       - Aufgaben: funktionen/aufgaben.md
+      - Berichte: funktionen/berichte.md
       - Vereinsstruktur: funktionen/vereinsstruktur.md
       - Verlauf: funktionen/verlauf.md
       - Benutzerverwaltung: funktionen/benutzer.md

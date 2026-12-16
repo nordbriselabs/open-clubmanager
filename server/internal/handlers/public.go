@@ -1,6 +1,24 @@
 package handlers
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+)
+
+// MountAPI registers the generated OpenAPI routes on router under /api/v2.
+// authenticate and the ScopeGuard run as router middleware, before the
+// generated wrappers bind parameters: a caller without a token gets 401 on
+// every non-public route, never a 400 that reveals which parameters it has
+// (#179). As openapi middlewares they would run only after the binding.
+func (a *API) MountAPI(router chi.Router, authenticate openapi.MiddlewareFunc) {
+	openapi.HandlerWithOptions(a, openapi.ChiServerOptions{
+		BaseURL:    "/api/v2",
+		BaseRouter: router.With(authenticate, a.ScopeGuard),
+	})
+}
 
 // publicOperations may be called without a token at any time: signing in,
 // recovering a password and checking whether the server is up.
