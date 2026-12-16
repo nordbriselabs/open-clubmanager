@@ -124,8 +124,8 @@ func preMigrationBackupPath(path string, version int64, n int) string {
 // nor the temporary name is overwritten: if one exists, the error wraps
 // fs.ErrExist. On any failure the copy and its SQLite side files are removed.
 // A temporary copy left by a crash is dealt with on the next Open
-// (removeLeftoverTempBackups): deleted if the database was not migrated
-// since, kept as the backup otherwise.
+// (removeLeftoverTempBackups): deleted if the database still has the schema
+// version of the copy, kept as the backup otherwise.
 func writeBackup(ctx context.Context, db *sql.DB, dest string, verify func(tmp string) error) error {
 	if err := ensureMissing(dest); err != nil {
 		return err

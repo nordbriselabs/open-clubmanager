@@ -62,7 +62,7 @@ func TestRemoveLeftoverTempBackups(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	// Not migrated since any of the copies below: each one may go.
-	databaseAt(t, 0, nil)
+	databaseAt(t, 17, nil)
 
 	gone := []string{
 		// New format, with all side files.
@@ -73,10 +73,8 @@ func TestRemoveLeftoverTempBackups(t *testing.T) {
 		// With a counter.
 		"club.pre-migration-v00017-20261215-101500.123-2.db.tmp",
 		// Old format without milliseconds.
-		"club.pre-migration-v00016-20261214-090000.db.tmp",
-		"club.pre-migration-v00016-20261214-090000-1.db.tmp",
-		// Copy of a legacy database.
-		"club.pre-uuid-20261215-101500.db.tmp",
+		"club.pre-migration-v00017-20261214-090000.db.tmp",
+		"club.pre-migration-v00017-20261214-090000-1.db.tmp",
 		// Orphaned side files whose .tmp main file is missing.
 		"club.pre-migration-v00018-20261215-101500.123.db.tmp-wal",
 		"club.pre-migration-v00018-20261215-101500.123.db.tmp-shm",
@@ -90,6 +88,9 @@ func TestRemoveLeftoverTempBackups(t *testing.T) {
 		"club.pre-migration-v00017-20261215-101500.123.db",
 		"club.pre-uuid-20261215-101500.db",
 		"club.pre-migration-v00017-20261215-101500.123.db-wal",
+		// Copy of a legacy database at version 0: the database was migrated
+		// since and its backup name is taken, so it stays.
+		"club.pre-uuid-20261215-101500.db.tmp",
 		// Another database in the same folder.
 		"other.pre-migration-v00017-20261215-101500.123.db.tmp",
 		"xclub.pre-migration-v00017-20261215-101500.123.db.tmp",
@@ -172,7 +173,7 @@ func TestAutomaticBackupVersion(t *testing.T) {
 func TestRemoveLeftoverTempBackupsOnlyLogsFailures(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
-	databaseAt(t, 0, nil)
+	databaseAt(t, 17, nil)
 	stuck := "club.pre-migration-v00017-20261215-101500.123.db.tmp"
 	other := "club.pre-migration-v00017-20261215-101600.123.db.tmp"
 	writeFiles(t, dir, stuck, stuck+"-wal", other)
@@ -316,7 +317,7 @@ func TestOpenKeepsLeftoverAsBackupAfterMigration(t *testing.T) {
 	if v := schemaVersion(t, backup); v != prev {
 		t.Errorf("kept backup has schema version %d, want %d", v, prev)
 	}
-	if !strings.Contains(logs.String(), "kept as backup "+filepath.Base(backup)) {
+	if !strings.Contains(logs.String(), "as backup "+filepath.Base(backup)) {
 		t.Errorf("log does not say the copy was kept as backup:\n%s", logs.String())
 	}
 	assertLogHasNoDir(t, logs, dir)
@@ -386,6 +387,13 @@ func TestRemoveLeftoverTempBackupsKeepsCopyItCannotPreserve(t *testing.T) {
 			message: "check:",
 		},
 		{
+			desc: "database version lower than in the name, check fails",
+			setup: func(t *testing.T, dir string) {
+				databaseAt(t, 3, nil)
+			},
+			message: "older than the copy",
+		},
+		{
 			desc: "backup name taken by another file",
 			setup: func(t *testing.T, dir string) {
 				databaseAt(t, 5, nil)
@@ -440,6 +448,96 @@ func TestRemoveLeftoverTempBackupsKeepsCopyItCannotPreserve(t *testing.T) {
 			}
 			assertLogHasNoDir(t, logs, dir)
 		})
+	}
+}
+
+// A database older than the copy (a restored older backup, a replaced or
+// empty file) does not hold what the copy holds: the copy is kept as the
+// backup, not deleted.
+func TestRemoveLeftoverTempBackupsKeepsCopyNewerThanDatabase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev-1)
+	backup := filepath.Join(dir, backupName(prev, "20261201-080000.000"))
+	tmp := backup + tempBackupSuffix
+	copyDBAtVersion(t, tmp, prev)
+	logs := captureLog(t)
+
+	removeLeftoverTempBackups(context.Background(), path)
+
+	assertMissing(t, tmp)
+	if v := schemaVersion(t, backup); v != prev {
+		t.Errorf("kept backup has schema version %d, want %d", v, prev)
+	}
+	if out := logs.String(); !strings.Contains(out, "as backup "+filepath.Base(backup)) || !strings.Contains(out, "older than the copy") {
+		t.Errorf("log does not say the copy was kept as backup and why:\n%s", out)
+	}
+	assertLogHasNoDir(t, logs, dir)
+}
+
+// os.Link and os.Rename fail with an *os.LinkError that names both full
+// paths; the log line keeps only the cause.
+func TestPreserveLeftoverLogsNoDirectoryOnLinkOrRenameError(t *testing.T) {
+	const name = "club.pre-migration-v00004-20261201-080000.000.db"
+	for _, tc := range []struct {
+		desc  string
+		link  func(tmp, dest string) error
+		cause error
+	}{
+		{
+			desc: "link finds the name taken",
+			link: func(tmp, dest string) error {
+				return &os.LinkError{Op: "link", Old: tmp, New: dest, Err: syscall.EEXIST}
+			},
+			cause: syscall.EEXIST,
+		},
+		{
+			desc: "rename fails after link is not supported",
+			link: func(tmp, dest string) error {
+				// The copy vanishes, so the fallback os.Rename fails too.
+				if err := os.Rename(tmp, tmp+".aside"); err != nil {
+					return err
+				}
+				return &os.LinkError{Op: "link", Old: tmp, New: dest, Err: syscall.EPERM}
+			},
+			cause: syscall.ENOENT,
+		},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "club.db")
+			writeFiles(t, dir, name+tempBackupSuffix)
+			databaseAt(t, 5, nil)
+			replaceHook(t, &verifyBackup, func(context.Context, string, int64) error { return nil })
+			replaceHook(t, &linkFile, tc.link)
+			logs := captureLog(t)
+
+			removeLeftoverTempBackups(context.Background(), path)
+
+			out := logs.String()
+			if !strings.Contains(out, "kept leftover temporary backup "+name+tempBackupSuffix) || !strings.Contains(out, tc.cause.Error()) {
+				t.Errorf("log does not say the copy was kept and why (%v):\n%s", tc.cause, out)
+			}
+			assertLogHasNoDir(t, logs, dir)
+			assertMissing(t, filepath.Join(dir, name))
+		})
+	}
+}
+
+func TestWithoutPath(t *testing.T) {
+	for _, err := range []error{
+		&os.PathError{Op: "open", Path: "/home/erika/club.db", Err: syscall.EACCES},
+		&os.LinkError{Op: "rename", Old: "/home/erika/a", New: "/home/erika/b", Err: syscall.EACCES},
+		fmt.Errorf("rename: %w", &os.LinkError{Op: "link", Old: "/home/erika/a", New: "/home/erika/b", Err: syscall.EACCES}),
+	} {
+		if got := withoutPath(err); got != syscall.EACCES {
+			t.Errorf("withoutPath(%v) = %v, want %v", err, got, syscall.EACCES)
+		}
+	}
+	other := errors.New("no path here")
+	if got := withoutPath(other); got != other {
+		t.Errorf("withoutPath(%v) = %v, want it unchanged", other, got)
 	}
 }
 

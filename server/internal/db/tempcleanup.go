@@ -115,16 +115,17 @@ func parseLeftover(path, name string) (leftover, bool) {
 //
 //   - deleted if it is a second name (hard link) of its finished backup,
 //     which moveNoReplace could not remove: the backup stays intact;
-//   - deleted if the schema version of the database is not higher than the
-//     one in the name: no migration ran since, so the database itself still
-//     holds everything the copy holds;
-//   - otherwise kept, because it may be the only backup from before the
-//     migration: writeBackup gives the copy its name and only then migrates,
+//   - deleted if the schema version of the database equals the one in the
+//     name: no migration ran since, so the database itself still holds
+//     everything the copy holds;
+//   - otherwise kept, because it may be the only copy of its data: after a
+//     migration, writeBackup gives the copy its name and only then migrates,
 //     but where the directory cannot be flushed (Windows, some network
-//     drives) a power loss can lose the name and leave the .tmp. Such a copy
-//     becomes the finished backup (preserveLeftover); if that is not
-//     possible, or the schema version of the database cannot be read, it
-//     stays as it is.
+//     drives) a power loss can lose the name and leave the .tmp; a database
+//     older than the copy (a restored older backup, a replaced or empty
+//     file) does not hold what the copy holds either. Such a copy becomes
+//     the finished backup (preserveLeftover); if that is not possible, or
+//     the schema version of the database cannot be read, it stays as it is.
 //
 // Journal files go with their copy: they are deleted unless the copy is still
 // there afterwards, so also if it is missing.
@@ -133,9 +134,12 @@ func parseLeftover(path, name string) (leftover, bool) {
 // can run concurrently: handlers.openDatabase (setup, switching the
 // database) calls it without a.dbMu, a restore calls it under a.dbMu. One
 // Open can then delete the .tmp another is still writing; that backup then
-// fails and its Open migrates nothing. A copy is kept only once the database
-// is past its version, which a migration reaches only after the backup got
-// its name, so no backup in progress is ever taken over. Failures are logged
+// fails and its Open migrates nothing. A copy whose version differs from the
+// database's is kept as the backup, and with several Opens at once (one of
+// them switching to an older database) that can be a copy another Open is
+// still writing. This loses no data: preserveLeftover keeps it only if it
+// passes the check, and the other Open then finds the backup name taken
+// (fs.ErrExist) and writes its backup under the next counter. Failures are logged
 // with the file name only (the directory usually holds the user's name) and
 // never stop Open.
 func removeLeftoverTempBackups(ctx context.Context, path string) {
@@ -201,17 +205,23 @@ func handleLeftover(ctx context.Context, dir string, l leftover, dbVersion func(
 			l.name, withoutPath(err))
 		return
 	}
-	if version <= l.version {
+	if version == l.version {
 		remove(dir, l.name, "leftover temporary backup")
 		return
 	}
+	// Migrated since, or the database at path is older than the copy (a
+	// restore of an older backup, a replaced or empty file): either way the
+	// copy may hold data the database does not.
+	why := "the database was migrated since"
+	if version < l.version {
+		why = "the database is older than the copy"
+	}
 	if err := preserveLeftover(ctx, tmp, dest, l.version); err != nil {
-		log.Printf("db: kept leftover temporary backup %s, the database was migrated since and it may be the only backup from before: %v",
-			l.name, withoutPath(err))
+		log.Printf("db: kept leftover temporary backup %s, %s and it may be the only copy of its data: %v",
+			l.name, why, withoutPath(err))
 		return
 	}
-	log.Printf("db: the database was migrated after leftover temporary backup %s was written; it is kept as backup %s",
-		l.name, l.backup)
+	log.Printf("db: kept leftover temporary backup %s as backup %s, %s", l.name, l.backup, why)
 }
 
 // preserveLeftover gives the temporary copy tmp, which should hold schema

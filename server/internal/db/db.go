@@ -306,12 +306,17 @@ func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
-// withoutPath drops the path an *os.PathError carries, so that a log line
-// does not name the user's directories, which usually hold their name.
+// withoutPath drops the paths an *os.PathError or *os.LinkError (os.Link,
+// os.Rename) carries, so that a log line does not name the user's
+// directories, which usually hold their name.
 func withoutPath(err error) error {
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
 		return pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.Err
 	}
 	return err
 }

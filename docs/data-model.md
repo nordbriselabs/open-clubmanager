@@ -184,10 +184,11 @@ without milliseconds, version `N`) and `<name>.pre-uuid-<yyyymmdd-hhmmss>.db.tmp
 
 - **deleted** if it is a second name of its finished backup (checked with
   `os.SameFile`; the backup stays intact);
-- **deleted** if the schema version of the database, read read-only, is not
-  higher than `N`: no migration ran since, so the database still holds
-  everything the copy holds;
-- otherwise **kept as the backup**: it is checked like a new backup
+- **deleted** if the schema version of the database, read read-only, equals
+  `N`: no migration ran since, so the database still holds everything the
+  copy holds;
+- otherwise (the database was migrated since, or it is older than `N`, for
+  example after a restore of an older backup) **kept as the backup**: it is checked like a new backup
   (integrity and schema version `N`), flushed and given its backup name
   without replacing a file, then the directory is flushed where possible;
 - otherwise **left as it is**: when the schema version of the database cannot
@@ -207,9 +208,11 @@ is logged with the file name only and never stops `Open` or the migration.
 `Open` takes no lock for this. In the server, `Open` for the same path can run
 concurrently (setup and the database switch call it without `dbMu`, a restore
 under `dbMu`), so one `Open` can delete the `.tmp` another is still writing;
-that backup then fails and nothing is migrated. A `.tmp` is kept only once the
-database is past its version, which a migration reaches only after the backup
-got its name, so no backup in progress is taken over. See
+that backup then fails and nothing is migrated. With several `Open`s at once
+(one of them switching to an older database), a `.tmp` another `Open` is still
+writing can also be kept as the backup. No data is lost: it is kept only if it
+passes the check, and the other `Open` then finds the backup name taken
+(`ErrExist`) and writes its backup under the next counter. See
 `server/internal/db/tempcleanup.go`.
 
 ## Copies next to the database
