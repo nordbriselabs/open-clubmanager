@@ -23,7 +23,7 @@ Bringt ein Update Änderungen an der Datenbank mit, läuft beim ersten Start ein
 
 - Die Kopie liegt im **selben Ordner wie die Datenbankdatei**. Im Namen stehen der Stand der Datenbank vor dem Update (z. B. `v00017`) sowie Datum und Uhrzeit in UTC. Ist der Name schon belegt, folgt eine Zahl wie `-1`.
 - Open ClubManager **prüft die Kopie** und schreibt sie vollständig auf die Festplatte, **bevor** die Datenbank umgestellt wird.
-- Lässt sich die Kopie nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht im Ordner fehlt, wird die Datenbank **nicht verändert**, und Open ClubManager meldet einen Fehler. Schaffe dann Platz oder prüfe die Rechte und starte erneut.
+- Lässt sich die Kopie nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht im Ordner fehlt, wird die Datenbank **nicht verändert**. Open ClubManager lädt deine Daten dann nicht, und die Seiten der App zeigen nur Ladefehler. Schaffe dann Platz oder prüfe die Rechte und starte erneut.
 - Ändert ein Update die Datenbank nicht, oder ist die Datenbank ganz neu und noch leer, entsteht keine Kopie.
 - Die Kopien bleiben liegen, **bis du sie selbst löschst**. Sobald du nach dem Update geprüft hast, dass alles stimmt, und eine eigene Sicherung erstellt hast, kannst du sie löschen.
 
@@ -41,13 +41,13 @@ Spiele die `.zip`-Datei in den [Einstellungen](../funktionen/einstellungen.md#si
 
 So kommst du auf den Stand von direkt vor dem Update, zum Beispiel weil du zur alten Version zurückwillst:
 
-1. Willst du zur alten Version zurück, installiere **die Version, die du vor dem Update hattest**. Beim Start zeigt sie den [Hinweis „Bitte aktualisiere Open ClubManager“](#hinweis-neuere-version); klicke dort auf **Zu den Einstellungen**. Bleibst du bei der neuen Version, öffne einfach die Einstellungen.
+1. Willst du zur alten Version zurück, installiere **die Version, die du vor dem Update hattest**. Zeigt sie beim Start den [Hinweis „Bitte aktualisiere Open ClubManager“](#hinweis-neuere-version), klicke dort auf **Zu den Einstellungen**. Ältere Versionen kennen diesen Hinweis noch nicht und öffnen die Datenbank womöglich trotzdem; öffne dann sofort die Einstellungen und arbeite vorher nicht in der App weiter. Bleibst du bei der neuen Version, öffne einfach die Einstellungen.
 2. Kopiere die Datei `….pre-migration-v….db` aus dem Ordner der Datenbank an einen anderen Ort, zum Beispiel auf den Schreibtisch. Lass das Original liegen.
-3. Benenne die Kopie in `clubmanager.db` um und packe sie in eine `.zip`-Datei (Windows: Rechtsklick → **Senden an → ZIP-komprimierter Ordner**; macOS: Rechtsklick → **Komprimieren**).
+3. Benenne die Kopie in `clubmanager.db` um. Unter Windows schalte vorher im Explorer unter **Ansicht** die **Dateinamenerweiterungen** ein, sonst heißt die Datei am Ende `clubmanager.db.db`. Packe sie dann sie in eine `.zip`-Datei (Windows: Rechtsklick → **Senden an → ZIP-komprimierter Ordner**; macOS: Rechtsklick → **Komprimieren**).
 4. Klicke unter **Datensicherung** auf **Backup-Datei auswählen (.zip)**, wähle die `.zip`-Datei, klicke auf **Backup einspielen** und bestätige.
 5. **Starte Open ClubManager neu.**
 
-Bleibst du bei der neuen Version, wird die eingespielte Datenbank beim Neustart wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
+Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
 
 !!! note "Bei der Zusammenarbeit"
     Das Einspielen setzt nur die Vereinsdaten auf den Stand der Sicherung zurück, nicht den Abgleich mit den anderen Geräten. Was dabei genau passiert und wann die Synchronisierung gesperrt bleibt, steht unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen).
@@ -79,6 +79,6 @@ Bei jeder dieser Meldungen bleiben deine aktuellen Daten unverändert.
 ## Wenn etwas schiefgeht
 
 - **Nichts löschen.** Weder die Datenbankdatei noch Sicherungen oder automatische Kopien, bis alles wieder läuft und du die Daten geprüft hast.
-- **Fehler beim ersten Start nach einem Update:** Konnte die Kopie vor dem Update nicht angelegt werden, ist die Datenbank unverändert. Prüfe freien Speicherplatz und Schreibrechte im Ordner der Datenbank und starte erneut.
+- **Ladefehler beim ersten Start nach einem Update:** Zeigen alle Seiten nur Ladefehler, kann es sein, dass die Kopie vor dem Update nicht angelegt werden konnte. Die Datenbank ist dann unverändert. Prüfe freien Speicherplatz und Schreibrechte im Ordner der Datenbank und starte erneut.
 - **Startet die App nach dem Update gar nicht oder zeigt einen anderen Datenbankfehler:** Halte deine letzte Sicherung und die Kopie vor dem Update bereit und melde den Fehler im [Issue-Tracker](https://github.com/nordbriselabs/open-clubmanager/issues), ohne echte Mitgliederdaten.
 - **Nach dem Zurückgehen:** Stichproben machen (Mitgliederzahl, einige Bankdaten) und danach eine neue eigene Sicherung erstellen.
