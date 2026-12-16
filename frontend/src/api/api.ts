@@ -73,9 +73,56 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     return config;
 });
 
+/**
+ * Error code of the server when the database was migrated by a newer app
+ * version. The server then neither migrates nor writes it.
+ */
+export const DATABASE_TOO_NEW = 'DATABASE_TOO_NEW';
+
+/** Reports whether an API error carries the code DATABASE_TOO_NEW. */
+export const isDatabaseTooNew = (error: unknown): boolean => {
+    const data = (error as AxiosError<{ code?: string }> | undefined)?.response?.data;
+    return typeof data === 'object' && data !== null && data.code === DATABASE_TOO_NEW;
+};
+
+type DatabaseTooNewListener = (tooNew: boolean) => void;
+const databaseTooNewListeners = new Set<DatabaseTooNewListener>();
+let databaseTooNewSeen = false;
+
+const setDatabaseTooNew = (tooNew: boolean) => {
+    if (databaseTooNewSeen === tooNew) return;
+    databaseTooNewSeen = tooNew;
+    databaseTooNewListeners.forEach((listener) => listener(tooNew));
+};
+
+/**
+ * Subscribes to whether the server reports that the open database is from a
+ * newer app version. The listener is called at once with the current state
+ * and again whenever it changes.
+ */
+export const onDatabaseTooNew = (listener: DatabaseTooNewListener): (() => void) => {
+    databaseTooNewListeners.add(listener);
+    listener(databaseTooNewSeen);
+    return () => {
+        databaseTooNewListeners.delete(listener);
+    };
+};
+
+/**
+ * Clears the DATABASE_TOO_NEW state once another database is open: after
+ * choosing a database in the settings or restoring a backup.
+ */
+export const resetDatabaseTooNew = () => setDatabaseTooNew(false);
+
 api.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
+        // 503: the server could not open its database at all. A 409 only
+        // refuses switching to another database and is shown where it occurs.
+        if (error.response?.status === 503 && isDatabaseTooNew(error)) {
+            setDatabaseTooNew(true);
+        }
+
         const originalRequest = error.config as RetryAxiosRequestConfig | undefined;
 
         // Only a request sent with a token belongs to a session that a

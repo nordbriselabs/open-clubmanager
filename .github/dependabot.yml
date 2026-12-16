@@ -12,7 +12,12 @@ updates:
     directory: /frontend
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    # A package goes into the first group that matches. MUI and Vite packages only work in
+    # matching versions, so each family is bumped together, majors included.
     groups:
+      mui: { patterns: ['@mui/*'] }
+      vite: { patterns: [vite, '@vitejs/*', vitest] }
+      i18next: { patterns: [i18next, 'i18next-*', react-i18next] }
       npm-minor-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /

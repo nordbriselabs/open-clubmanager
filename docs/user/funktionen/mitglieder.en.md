@@ -1,6 +1,7 @@
 ---
 routes:
   - /members
+  - /members/mail
 ---
 
 # Members
@@ -65,6 +66,36 @@ Exports the member list as `memberlist.xlsx`, e.g. for mail merges or as a list 
 
 !!! warning "Exported files are not protected"
     An exported Excel file contains personal data and is no longer protected by Open ClubManager. Only pass it on when necessary, and delete it when you no longer need it.
+
+## Writing to members
+
+For invitations, news or fee reminders, you put the recipients together here and hand them to your own mail program. Open ClubManager sends no e-mails itself and needs no setup for this.
+
+Click **Write to members** in the member list and select the recipients:
+
+| Filter | Effect |
+|---|---|
+| **Groups, sections, roles** | Members in at least one of the selected groups (sections, roles). Empty means: no filter. |
+| **Status** | Active members (without an exit date or with one in the future), former members or all |
+| **Only with an open fee** | Members with at least one unpaid [fee](finanzen.md). Only for roles that may see the finances. |
+
+Several filters apply together, e.g. "group Youth" and "section Football" gives the young members of the football section.
+
+For the members **with an e-mail address** you have three ways:
+
+- **Copy BCC list:** copies all addresses to the clipboard. Paste them into the **BCC** field of your mail program. Outlook expects a semicolon as separator; set it under **Separator** first.
+- **Open in mail program:** opens a new e-mail with all addresses in BCC. With very many addresses this is not possible because mail programs cut long links; then copy the list.
+- **E-mail list (CSV):** saves number, name and e-mail address as a file.
+
+!!! warning "Always use BCC"
+    Never put the addresses in **To** or **CC**. Otherwise every recipient sees the addresses of all other members.
+
+Below are the selected members **without an e-mail address**, with their postal address. **Letter list (CSV)** saves them as a file, e.g. for a mail merge.
+
+Anyone who may not see the members' contact data (see [People & devices](../zusammenarbeit/personen-geraete.md)) gets no recipient list. Open ClubManager does not log sent e-mails; your mail program does that.
+
+!!! warning "Exported lists are not protected"
+    Copied addresses and CSV files are no longer protected by Open ClubManager. Delete the files when you no longer need them.
 
 ## Data export (GDPR)
 

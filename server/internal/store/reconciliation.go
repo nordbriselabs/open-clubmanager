@@ -24,6 +24,9 @@ var (
 	// ErrAllocationExceeds is returned when the assigned amounts exceed the
 	// amount of the transaction.
 	ErrAllocationExceeds = errors.New("assigned amounts exceed the transaction")
+	// ErrAlreadyImported is returned when a bank statement entry was
+	// imported before.
+	ErrAlreadyImported = errors.New("statement entry already imported")
 )
 
 // AllocationError lists the fees of a confirmation that cannot take the
@@ -107,17 +110,54 @@ type Allocation struct {
 	AmountCents int64
 }
 
+// ImportKey identifies a bank statement entry for the duplicate detection of
+// the import. Occurrence counts entries with the same Key within one
+// statement (1 for the first), so that genuinely identical entries are not
+// merged.
+type ImportKey struct {
+	Key        string
+	Occurrence int
+}
+
 // ImportTransaction inserts a transaction with its bank statement data (nil
 // to import the transaction alone, e.g. on a device without access to bank
-// data).
-func (s *Store) ImportTransaction(ctx context.Context, in TransactionInput, bank *BankEntry) (Transaction, error) {
+// data). If this device already holds at least key.Occurrence live imported
+// transactions with key.Key, the entry was imported before: nothing is
+// written and ErrAlreadyImported is returned. The check and the insert run
+// in one transaction. An empty key.Key imports without the check.
+//
+// First it removes the import keys of transactions that are no longer live,
+// e.g. deleted on another device and synced as a tombstone, so that no key
+// outlives its transaction for long.
+func (s *Store) ImportTransaction(ctx context.Context, in TransactionInput, bank *BankEntry, key ImportKey) (Transaction, error) {
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if _, err := w.ExecContext(ctx, `DELETE FROM finance_import_keys WHERE transaction_id NOT IN
+			(SELECT id FROM finance_transactions WHERE deleted_at IS NULL)`); err != nil {
+			return err
+		}
+		if key.Key != "" {
+			var existing int
+			if err := w.QueryRowContext(ctx, `SELECT COUNT(*) FROM finance_import_keys k
+				JOIN finance_transactions t ON t.id = k.transaction_id AND t.deleted_at IS NULL
+				WHERE k.import_key = ?`, key.Key).Scan(&existing); err != nil {
+				return err
+			}
+			if existing >= key.Occurrence {
+				return ErrAlreadyImported
+			}
+		}
 		now := db.Now()
 		values := transactionColumns(in)
 		values["id"], values["created_at"] = id, now
 		if err := w.insert("finance_transactions", values); err != nil {
 			return err
+		}
+		if key.Key != "" {
+			if _, err := w.ExecContext(ctx, `INSERT INTO finance_import_keys (transaction_id, import_key, created_at)
+				VALUES (?, ?, ?)`, id, key.Key, now); err != nil {
+				return err
+			}
 		}
 		if bank == nil {
 			return nil

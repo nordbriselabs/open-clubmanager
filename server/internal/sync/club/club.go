@@ -63,6 +63,9 @@ type Club struct {
 	genesis *acl.Genesis
 	chain   []*acl.Version
 	status  string
+	// blocked is why sync is blocked after a restore, or "" (see
+	// CarryOverSyncState).
+	blocked string
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
 }
@@ -101,6 +104,11 @@ func (c *Club) Status() string {
 
 // Device returns this device.
 func (c *Club) Device() *identity.Device { return c.dev }
+
+// SyncBlocked returns why sync is blocked after restoring a backup, or "".
+// A blocked club returns ErrSyncBlocked for every action that would read
+// from or write to the storage location.
+func (c *Club) SyncBlocked() string { return c.blocked }
 
 // Create creates a new club (§17.1): it generates the root key, writes
 // club.json, the keys of epoch 1 of every scope for this device and root, and
@@ -251,7 +259,9 @@ func requireNoClub(ctx context.Context, conn *sql.DB) error {
 func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport) (*Club, error) {
 	var gRaw, gSig []byte
 	var status string
-	err := conn.QueryRowContext(ctx, `SELECT genesis, genesis_sig, status FROM sync_club WHERE id = 1`).Scan(&gRaw, &gSig, &status)
+	var blocked sql.NullString
+	err := conn.QueryRowContext(ctx, `SELECT genesis, genesis_sig, status, restore_blocked FROM sync_club WHERE id = 1`).
+		Scan(&gRaw, &gSig, &status, &blocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoClub
 	}
@@ -263,6 +273,11 @@ func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		return nil, err
 	}
 	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: status, Now: time.Now}
+	if blocked.String != "" {
+		// After a restore that could not be checked (§8.4): no file is
+		// read from or written to the storage location.
+		c.blocked, c.tr = blocked.String, blockedTransport{}
+	}
 	cached, err := c.cachedCandidates(ctx)
 	if err != nil {
 		return nil, err
@@ -376,6 +391,9 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	if c.status == "" {
 		// This device left the club (cancelled or rejected join).
 		return nil, ErrNoClub
+	}
+	if c.blocked != "" {
+		return nil, ErrSyncBlocked
 	}
 	if err := c.checkRemoteGenesis(ctx); err != nil {
 		return nil, err

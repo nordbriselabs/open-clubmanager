@@ -16,6 +16,10 @@ info:
       request it in the response body with `refreshTokenInBody` and send it
       in the `X-Refresh-Token` header. Every refresh rotates the token; a
       replaced token presented again revokes the login.
+    - If the configured database was migrated by a newer app version, the
+      server leaves it closed and unchanged. Every request that needs the
+      database then answers 503 with the code `DATABASE_TOO_NEW`
+      (`ErrorResponse`), so the client can ask the user to update the app.
 servers:
   - url: http://localhost:3001/api/v2
     description: Local development server
@@ -60,7 +64,13 @@ components:
       properties:
         code:
           type: string
-          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT]
+          description: >-
+            Stable identifier the client uses to pick a message.
+            `DATABASE_TOO_NEW`: the database was migrated by a newer app
+            version; this version neither migrates nor writes it, and the app
+            has to be updated (503 on data requests while no other database is
+            open, 409 when switching to such a database).
+          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW]
         error:
           type: string
         fields:
@@ -816,9 +826,18 @@ components:
         skippedCount:
           type: integer
           minimum: 0
+          description: Entries that could not be stored.
+        duplicateCount:
+          type: integer
+          minimum: 0
+          description: >-
+            Entries already imported on this device (same bank reference, or
+            without one the same date, amount, counter account and remittance
+            text) and therefore not booked again.
         totalCount:
           type: integer
           minimum: 0
+          description: All entries of the statement (imported, skipped and duplicates).
         matchedMemberCount:
           type: integer
           minimum: 0
@@ -828,7 +847,7 @@ components:
         memberFeesCreated:
           type: integer
           minimum: 0
-      required: [importedCount, skippedCount, totalCount, matchedMemberCount, memberFeesMarkedPaid, memberFeesCreated]
+      required: [importedCount, skippedCount, duplicateCount, totalCount, matchedMemberCount, memberFeesMarkedPaid, memberFeesCreated]
       additionalProperties: false
 
     FinanceResetRequest:
@@ -1178,6 +1197,14 @@ components:
         storageError:
           type: boolean
           description: The storage location could not be opened.
+        syncBlocked:
+          type: string
+          enum: [unverified, other_club, other_device, acl_mismatch, stream_mismatch]
+          description: |
+            Set after restoring a database backup whose sync state could not be
+            checked against the replaced database (docs/sync-protocol.md §8.4).
+            Nothing is exchanged with the storage location until a database
+            the block can be checked against is restored.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }
@@ -1560,6 +1587,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    DatabaseTooNew:
+      description: >-
+        The chosen database was migrated by a newer app version (code
+        `DATABASE_TOO_NEW`). It was neither migrated nor changed, and the
+        previous database stays active. The app has to be updated first.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
 paths:
   /system/health:
@@ -1623,6 +1659,8 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2567,6 +2605,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SetDbPathResponse'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2624,6 +2664,8 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2754,7 +2796,7 @@ paths:
             schema:
               $ref: '#/components/schemas/Camt053ImportRequest'
       responses:
-        '201':
+        '200':
           description: Import summary.
           content:
             application/json:
@@ -2766,6 +2808,15 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The permissions of this device in its club could not be determined
+            (code COLLAB_STATUS_UNAVAILABLE). Nothing was imported, so that no
+            entry is stored without its bank data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /finance/memberfees:
     get:

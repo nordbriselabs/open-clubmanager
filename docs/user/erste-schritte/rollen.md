@@ -19,7 +19,9 @@ Es gilt immer die strengere der beiden Regeln.
 
 „Vereinsdaten“ sind Mitglieder, Vereinsstruktur, Inventar, Termine, Haushalte und Aufgaben.
 
-„Keine Finanzen“ heißt: kein Kassenbuch, keine Beiträge und Beitragsmodelle, keine Lastschriften, kein Zahlungsabgleich, keine Zuwendungsbestätigungen – und im [Verlauf](../funktionen/verlauf.md) keine Einträge dazu.
+„Keine Finanzen“ heißt: kein Kassenbuch, keine Beiträge und Beitragsmodelle, keine Lastschriften, kein Zahlungsabgleich, keine Zuwendungsbestätigungen, kein [Kassenbericht](../funktionen/berichte.md) – und im [Verlauf](../funktionen/verlauf.md) keine Einträge dazu.
+
+Bankdaten (IBAN) gibt es in der [Mitgliederliste](../funktionen/berichte.md) nur für **Administrator** und **Kassenwart**, auch wenn das Gerät Bankdaten sehen darf.
 
 !!! info "Wie findet Open ClubManager die Gruppen eines Trainers?"
     Ein Konto mit der Rolle **Trainer** wird über die **E-Mail-Adresse** mit einem Mitglied verknüpft. Die Gruppen und Abteilungen dieses Mitglieds bestimmen, für welche Termine der Trainer Anwesenheit erfassen darf.
