@@ -15,6 +15,7 @@ import ManageAccountsOutlined from "@mui/icons-material/ManageAccountsOutlined";
 import WorkspacePremiumOutlined from "@mui/icons-material/WorkspacePremiumOutlined";
 import SettingsOutlined from "@mui/icons-material/SettingsOutlined";
 import SpaceDashboardOutlined from "@mui/icons-material/SpaceDashboardOutlined";
+import SummarizeOutlined from "@mui/icons-material/SummarizeOutlined";
 import { useAuth } from "../../context/AuthContext";
 import { usePermission } from "../../context/CollaborationContext";
 
@@ -53,6 +54,7 @@ export function useNavGroups(): NavGroup[] {
         ...(membersArea !== "none" && (appRole === "ADMIN" || appRole === "SECRETARY")
             ? [{ label: t("nav.qualifications"), icon: <WorkspacePremiumOutlined />, link: "/qualifications" }] : []),
         ...(membersArea !== "none" ? [{ label: t("nav.tasks"), icon: <TaskAltOutlined />, link: "/tasks" }] : []),
+        ...(membersArea !== "none" ? [{ label: t("nav.reports"), icon: <SummarizeOutlined />, link: "/reports" }] : []),
         { label: t("nav.entities"), icon: <AccountTreeOutlined />, link: "/entities" },
     ];
 

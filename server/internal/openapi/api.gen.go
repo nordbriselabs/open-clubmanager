@@ -117,6 +117,33 @@ func (e CollaborationStatusMode) Valid() bool {
 	}
 }
 
+// Defines values for CollaborationStatusSyncBlocked.
+const (
+	AclMismatch    CollaborationStatusSyncBlocked = "acl_mismatch"
+	OtherClub      CollaborationStatusSyncBlocked = "other_club"
+	OtherDevice    CollaborationStatusSyncBlocked = "other_device"
+	StreamMismatch CollaborationStatusSyncBlocked = "stream_mismatch"
+	Unverified     CollaborationStatusSyncBlocked = "unverified"
+)
+
+// Valid indicates whether the value is a known member of the CollaborationStatusSyncBlocked enum.
+func (e CollaborationStatusSyncBlocked) Valid() bool {
+	switch e {
+	case AclMismatch:
+		return true
+	case OtherClub:
+		return true
+	case OtherDevice:
+		return true
+	case StreamMismatch:
+		return true
+	case Unverified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DatabaseMode.
 const (
 	SqliteLocal DatabaseMode = "sqlite-local"
@@ -337,12 +364,18 @@ type Camt053ImportRequest struct {
 
 // Camt053ImportResponse defines model for Camt053ImportResponse.
 type Camt053ImportResponse struct {
+	// DuplicateCount Entries already imported on this device (same bank reference, or without one the same date, amount, counter account and remittance text) and therefore not booked again.
+	DuplicateCount       int `json:"duplicateCount"`
 	ImportedCount        int `json:"importedCount"`
 	MatchedMemberCount   int `json:"matchedMemberCount"`
 	MemberFeesCreated    int `json:"memberFeesCreated"`
 	MemberFeesMarkedPaid int `json:"memberFeesMarkedPaid"`
-	SkippedCount         int `json:"skippedCount"`
-	TotalCount           int `json:"totalCount"`
+
+	// SkippedCount Entries that could not be stored.
+	SkippedCount int `json:"skippedCount"`
+
+	// TotalCount All entries of the statement (imported, skipped and duplicates).
+	TotalCount int `json:"totalCount"`
 }
 
 // ChangeDeviceRoleRequest defines model for ChangeDeviceRoleRequest.
@@ -440,7 +473,13 @@ type CollaborationStatus struct {
 	// StorageError The storage location could not be opened.
 	StorageError *bool   `json:"storageError,omitempty"`
 	StoragePath  *string `json:"storagePath,omitempty"`
-	Syncing      bool    `json:"syncing"`
+
+	// SyncBlocked Set after restoring a database backup whose sync state could not be
+	// checked against the replaced database (docs/sync-protocol.md §8.4).
+	// Nothing is exchanged with the storage location until a database
+	// the block can be checked against is restored.
+	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
+	Syncing     bool                            `json:"syncing"`
 
 	// WaitingChanges Received changes waiting for a row they reference.
 	WaitingChanges int `json:"waitingChanges"`
@@ -451,6 +490,12 @@ type CollaborationStatus struct {
 
 // CollaborationStatusMode defines model for CollaborationStatus.Mode.
 type CollaborationStatusMode string
+
+// CollaborationStatusSyncBlocked Set after restoring a database backup whose sync state could not be
+// checked against the replaced database (docs/sync-protocol.md §8.4).
+// Nothing is exchanged with the storage location until a database
+// the block can be checked against is restored.
+type CollaborationStatusSyncBlocked string
 
 // ConfigureDatabaseRequest defines model for ConfigureDatabaseRequest.
 type ConfigureDatabaseRequest struct {
@@ -8139,16 +8184,16 @@ type ImportFinanceTransactionsCamt053ResponseObject interface {
 	VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error
 }
 
-type ImportFinanceTransactionsCamt053201JSONResponse Camt053ImportResponse
+type ImportFinanceTransactionsCamt053200JSONResponse Camt053ImportResponse
 
-func (response ImportFinanceTransactionsCamt053201JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
+func (response ImportFinanceTransactionsCamt053200JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8191,6 +8236,20 @@ func (response ImportFinanceTransactionsCamt053403JSONResponse) VisitImportFinan
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportFinanceTransactionsCamt053503JSONResponse ErrorResponse
+
+func (response ImportFinanceTransactionsCamt053503JSONResponse) VisitImportFinanceTransactionsCamt053Response(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

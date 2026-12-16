@@ -32,13 +32,38 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|Monitor)$|^mcp__[A-Za-z0-9_-]*[Gg][Ii][Tt][Hh][Uu][Bb][A-Za-z0-9_-]*__",
+        "matcher": "^(Bash|Monitor)$",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"",
-            "timeout": 90,
-            "onFailure": "block"
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(Edit|Write|NotebookEdit|MultiEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(WebFetch|WebSearch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^[Mm][Cc][Pp]__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/harness/hooks/guard-entry.mjs\""
           }
         ]
       }

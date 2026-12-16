@@ -338,6 +338,34 @@ MUST NOT infer the current state solely from the files returned by the
 transport. This protects against rollback relative to the admin's checkpoint;
 folder-only transports cannot prove that no later files are being withheld.
 
+**Restoring a database backup.** The local state of [§20](#20-local-state)
+lives in the same database as the data, so restoring a backup would also
+restore older high-water marks. The rules above, the `seq` rule of
+[§11.3](#113-writing) and the HLC of [§12](#12-hybrid-logical-clock) still
+apply across a restore. Before the restored database is used, the device
+carries over from the database it replaces: the accepted ACL chain with its
+version and hash (a newer chain in the backup MUST extend it), the position and
+hash of each own stream and the files still to upload, the used and withdrawn
+state of invites, the scope keys and key drafts, the clock epochs and the HLC;
+the higher value always wins. Own files the backup still wanted to upload at a
+`seq` the replaced database had already used are dropped. The state of the
+replaced database is read only after nothing can write to it any more (no
+sync run or admin action is in progress); if a running one does not end
+within 30 seconds (for example while the folder is unreachable), the restore
+is refused and nothing changes. If the marks cannot be carried over
+safely — the backup belongs to another club or device identity, its newer ACL
+chain does not extend the replaced one, it holds a different own segment at an
+already used `seq`, its own stream is further along without its next pending
+segment chaining to the replaced database's last one, or the replaced
+database's state is unknown or unreadable — the device MUST NOT read from or
+write to the transport for that club, and admin actions fail before anything
+is written locally. The marks of the replaced database are kept (invites only
+with their id and used state), so restoring that database again lifts the
+block; a joining device can also cancel its join. Marks that come with a
+backup are never trusted. Starting, joining, recovering or leaving a club
+forgets kept marks. This is local behaviour only; files and formats do not
+change.
+
 ## 9. Scope keys and epochs
 
 - Each scope `S` and epoch `e` has a random 32-byte key `K(S,e)`.
@@ -1014,6 +1042,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
+| `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)) |
 
 Local writes go through the store package. In the same transaction as the
 data change, it writes the field clocks and the ops to `sync_outbox`.

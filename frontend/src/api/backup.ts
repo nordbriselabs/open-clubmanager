@@ -1,4 +1,4 @@
-import api from './api';
+import api, { resetDatabaseTooNew } from './api';
 import { BACKEND_URL } from './baseUrl';
 
 const SYSTEM_URL = `${BACKEND_URL}/system`;
@@ -35,4 +35,6 @@ export async function restoreBackup(file: File): Promise<void> {
     await api.post(`${SYSTEM_URL}/restore`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
     });
+    // The restored database is open now.
+    resetDatabaseTooNew();
 }

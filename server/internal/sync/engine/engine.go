@@ -107,6 +107,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		e.keys = nil
 	}()
 
+	if e.Club.SyncBlocked() != "" {
+		return nil, club.ErrSyncBlocked
+	}
 	rep := &Report{}
 	chain := e.Club.Chain()
 	if len(chain) == 0 || e.Club.Status() != club.StatusMember {

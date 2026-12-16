@@ -4,6 +4,7 @@ import { useState } from "react";
 import AppMenu from "../components/menu/AppMenu";
 import Content from "../components/content/Content";
 import Header from "../components/header/Header";
+import DatabaseTooNewNotice from "../components/common/DatabaseTooNewNotice";
 import { useAuth } from "../context/AuthContext";
 import { useAttendanceSync } from "../pages/attendance/useAttendanceSync";
 
@@ -48,6 +49,7 @@ export default function MainLayout() {
   return (
     <Box sx={{ display: "flex", height: "100vh", width: "100%", bgcolor: "background.default" }}>
       {appRole && <AttendanceSync />}
+      <DatabaseTooNewNotice />
       {isMobile ? (
         <Drawer
           open={drawerOpen}

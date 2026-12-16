@@ -127,10 +127,14 @@ func transactionColumns(in TransactionInput) row {
 }
 
 // DeleteTransaction tombstones a transaction. Fees it was assigned to are
-// settled again without it.
+// settled again without it. Its CAMT.053 import key (finance_import_keys) is
+// removed, so that no key outlives the transaction it was imported as.
 func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
 		if err := affected(w.update("finance_transactions", `id = ? AND deleted_at IS NULL`, []any{id}, row{"deleted_at": db.Now()})); err != nil {
+			return err
+		}
+		if _, err := w.ExecContext(ctx, `DELETE FROM finance_import_keys WHERE transaction_id = ?`, id); err != nil {
 			return err
 		}
 		return removePayments(w, `transaction_id = ?`, id)
@@ -238,7 +242,8 @@ func (s *Store) DeleteFee(ctx context.Context, id string) error {
 
 // ResetFinance tombstones all live fees, billing runs, transactions and
 // payment assignments and reports how many fees and transactions were
-// removed. Fee models and the members' assignments stay.
+// removed. Fee models and the members' assignments stay. All CAMT.053 import
+// keys are removed with the transactions.
 func (s *Store) ResetFinance(ctx context.Context) (fees, transactions int, err error) {
 	err = s.inWriteTx(ctx, func(w *writer) error {
 		tombstone := row{"deleted_at": db.Now()}
@@ -251,7 +256,10 @@ func (s *Store) ResetFinance(ctx context.Context) (fees, transactions int, err e
 				return err
 			}
 		}
-		transactions, err = w.update("finance_transactions", `deleted_at IS NULL`, nil, tombstone)
+		if transactions, err = w.update("finance_transactions", `deleted_at IS NULL`, nil, tombstone); err != nil {
+			return err
+		}
+		_, err = w.ExecContext(ctx, `DELETE FROM finance_import_keys`)
 		return err
 	})
 	return fees, transactions, err

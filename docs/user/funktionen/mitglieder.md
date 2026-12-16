@@ -1,6 +1,7 @@
 ---
 routes:
   - /members
+  - /members/mail
 ---
 
 # Mitglieder
@@ -65,6 +66,36 @@ Exportiert die Mitgliederliste als `memberlist.xlsx`, z. B. für Serienbriefe od
 
 !!! warning "Exportierte Dateien sind nicht geschützt"
     Eine exportierte Excel-Datei enthält personenbezogene Daten und unterliegt nicht mehr dem Schutz von Open ClubManager. Gib sie nur weiter, wenn nötig, und lösche sie, wenn du sie nicht mehr brauchst.
+
+## Mitglieder anschreiben
+
+Für Einladungen, Infos oder Beitragserinnerungen stellst du hier die Empfänger zusammen und gibst sie an dein eigenes Mailprogramm weiter. Open ClubManager verschickt selbst keine E-Mails und braucht dafür keine Einrichtung.
+
+Klicke in der Mitgliederliste auf **Anschreiben** und wähle die Empfänger aus:
+
+| Filter | Wirkung |
+|---|---|
+| **Gruppen, Abteilungen, Rollen** | Mitglieder, die in mindestens einer der gewählten Gruppen (Abteilungen, Rollen) sind. Leer heißt: kein Filter. |
+| **Status** | Aktive Mitglieder (ohne Austritt oder mit Austritt in der Zukunft), ausgetretene oder alle |
+| **Nur mit offenem Beitrag** | Mitglieder mit mindestens einem unbezahlten [Beitrag](finanzen.md). Nur für Rollen, die die Finanzen sehen dürfen. |
+
+Mehrere Filter gelten zusammen, z. B. „Gruppe Jugend“ und „Abteilung Fußball“ ergibt die Jugendlichen der Fußballabteilung.
+
+Für die Mitglieder **mit E-Mail-Adresse** hast du drei Wege:
+
+- **BCC-Liste kopieren:** kopiert alle Adressen in die Zwischenablage. Füge sie in deinem Mailprogramm in das Feld **BCC** ein. Outlook erwartet ein Semikolon als Trennzeichen; stelle es vorher unter **Trennzeichen** ein.
+- **Im Mailprogramm öffnen:** öffnet eine neue E-Mail mit allen Adressen in BCC. Bei sehr vielen Adressen ist das nicht möglich, weil Mailprogramme lange Links abschneiden; dann kopierst du die Liste.
+- **E-Mail-Liste (CSV):** speichert Nummer, Name und E-Mail-Adresse als Datei.
+
+!!! warning "Immer BCC verwenden"
+    Setze die Adressen nie in **An** oder **CC**. Sonst sieht jeder Empfänger die Adressen aller anderen Mitglieder.
+
+Darunter stehen die ausgewählten Mitglieder **ohne E-Mail-Adresse**, mit ihrer Anschrift. Über **Briefliste (CSV)** speicherst du sie als Datei, z. B. für einen Serienbrief.
+
+Wer die Kontaktdaten der Mitglieder nicht sehen darf (siehe [Personen und Geräte](../zusammenarbeit/personen-geraete.md)), bekommt keine Empfängerliste. Gesendete E-Mails protokolliert Open ClubManager nicht; das übernimmt dein Mailprogramm.
+
+!!! warning "Exportierte Listen sind nicht geschützt"
+    Kopierte Adressen und CSV-Dateien unterliegen nicht mehr dem Schutz von Open ClubManager. Lösche die Dateien, wenn du sie nicht mehr brauchst.
 
 ## Datenauskunft (DSGVO)
 
