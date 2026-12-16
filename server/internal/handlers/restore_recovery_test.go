@@ -68,7 +68,7 @@ func TestRestoreWithPreviousDatabaseLogsCopy(t *testing.T) {
 		t.Fatalf("status %d: %s", status, resp.Error)
 	}
 	copies := e.preRestoreCopies(t)
-	if len(copies) != 1 || !strings.Contains(logs.String(), "previous database kept at "+copies[0]) {
+	if len(copies) != 1 || !strings.Contains(logs.String(), "previous database kept as "+filepath.Base(copies[0])) {
 		t.Errorf("copies %v, log: %s", copies, logs)
 	}
 }

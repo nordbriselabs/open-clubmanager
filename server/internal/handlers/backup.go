@@ -220,7 +220,7 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := restoreResponse{Success: true}
 	if copied {
-		log.Printf("restore: database restored, previous database kept at %s", copyPath)
+		log.Printf("restore: database restored, previous database kept as %s", filepath.Base(copyPath))
 		// Only the newest copy is kept: older ones hold data that deletions
 		// in the app no longer reach. Under a block they are all kept.
 		if keepOlder {
@@ -404,10 +404,10 @@ func RemoveRestoreStaging(dbPath string) {
 		}
 		path := filepath.Join(dir, e.Name())
 		if err := os.Remove(path); err != nil {
-			log.Printf("restore: could not remove leftover staging file %s: %v", path, err)
+			log.Printf("restore: could not remove leftover staging file %s: %v", e.Name(), unwrapPathError(err))
 			continue
 		}
-		log.Printf("restore: removed leftover staging file %s", path)
+		log.Printf("restore: removed leftover staging file %s", e.Name())
 	}
 }
 
@@ -466,7 +466,7 @@ func RecoverInterruptedRestore(dbPath string) error {
 			if err := os.Rename(dbPath+suffix, kept+suffix); err != nil {
 				return fmt.Errorf("previous database at %s not moved back: moving %s out of the way: %w", aside, dbPath+suffix, err)
 			}
-			log.Printf("restore: journal file %s of the restored database kept at %s", dbPath+suffix, kept+suffix)
+			log.Printf("restore: journal file %s of the restored database kept as %s", filepath.Base(dbPath+suffix), filepath.Base(kept+suffix))
 		}
 	}
 	moved, err := moveDBFiles(aside, dbPath)
@@ -474,7 +474,7 @@ func RecoverInterruptedRestore(dbPath string) error {
 		return fmt.Errorf("moving the previous database back from %s failed after %v: %w", aside, moved, err)
 	}
 	logSyncDir(filepath.Dir(dbPath))
-	log.Printf("restore: an interrupted restore had moved the database aside; moved it back from %s", aside)
+	log.Printf("restore: an interrupted restore had moved the database aside; moved it back from %s to %s", filepath.Base(aside), filepath.Base(dbPath))
 	return nil
 }
 
@@ -510,7 +510,7 @@ func recoverJournalAfterRollback(dbPath, aside string) error {
 		}
 	}
 	logSyncDir(filepath.Dir(dbPath))
-	log.Printf("restore: an interrupted rollback had left journal files at %s; moved them back next to %s", aside, dbPath)
+	log.Printf("restore: an interrupted rollback had left journal files of %s; moved them back next to %s", filepath.Base(aside), filepath.Base(dbPath))
 	return nil
 }
 
@@ -638,23 +638,23 @@ func copyRawDatabase(dbPath, copyPath string) error {
 func consolidateCopy(ctx context.Context, copyPath string) {
 	conn, err := openCopy(copyPath)
 	if err != nil {
-		log.Printf("restore: could not open the copy at %s to make it standalone: %v", copyPath, err)
+		log.Printf("restore: could not open the copy %s to make it standalone: %v", filepath.Base(copyPath), unwrapPathError(err))
 		return
 	}
 	conn.SetMaxOpenConns(1)
 	for _, stmt := range []string{`PRAGMA wal_checkpoint(TRUNCATE)`, `PRAGMA journal_mode=DELETE`} {
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
-			log.Printf("restore: could not make the copy at %s standalone (%s): %v", copyPath, stmt, err)
+			log.Printf("restore: could not make the copy %s standalone (%s): %v", filepath.Base(copyPath), stmt, unwrapPathError(err))
 			break
 		}
 	}
 	if err := conn.Close(); err != nil {
-		log.Printf("restore: closing the copy at %s: %v", copyPath, err)
+		log.Printf("restore: closing the copy %s: %v", filepath.Base(copyPath), unwrapPathError(err))
 	}
 	_ = os.Remove(copyPath + "-shm")
 	for _, suffix := range []string{"-wal", "-journal"} {
 		if _, err := os.Stat(copyPath + suffix); err == nil {
-			log.Printf("restore: the copy at %s still needs %s next to it", copyPath, copyPath+suffix)
+			log.Printf("restore: the copy %s still needs %s next to it", filepath.Base(copyPath), filepath.Base(copyPath+suffix))
 		}
 	}
 }
@@ -688,12 +688,12 @@ func logSyncDir(dir string) {
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		log.Printf("restore: sync directory %s: %v", dir, err)
+		log.Printf("restore: sync of the database directory failed: %v", unwrapPathError(err))
 		return
 	}
 	defer d.Close()
 	if err := d.Sync(); err != nil {
-		log.Printf("restore: sync directory %s: %v", dir, err)
+		log.Printf("restore: sync of the database directory failed: %v", unwrapPathError(err))
 	}
 }
 
@@ -831,7 +831,7 @@ func keepLeftovers(aside string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("restore: files of an interrupted restore (%s) kept at %s", strings.Join(moved, ", "), kept)
+	log.Printf("restore: files of an interrupted restore (%s) kept as %s", strings.Join(moved, ", "), filepath.Base(kept))
 	return nil
 }
 
