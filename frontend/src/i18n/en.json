@@ -439,6 +439,10 @@
                 "RESTORE_FAILED": "The backup could not be restored. The previous database is still active.",
                 "RESTORE_SYNC_BUSY": "Synchronisation is still running, so nothing was restored. The current data is unchanged. Please try again later."
             },
+            "preRestoreCopy": {
+                "notice": "A copy of the previous database is kept here. It is not encrypted and contains all member and bank data:",
+                "retention": "The copy is deleted automatically on the first start from {{date}}, and also when you restore a backup the next time. It is kept for as long as synchronisation is blocked after the restore."
+            },
             "lastBackup": "Last backup",
             "never": "No backup created yet",
             "confirmTitle": "Confirm Restore",

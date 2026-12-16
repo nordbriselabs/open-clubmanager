@@ -439,6 +439,10 @@
                 "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv.",
                 "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut."
             },
+            "preRestoreCopy": {
+                "notice": "Eine Kopie der bisherigen Datenbank liegt hier. Sie ist nicht verschlüsselt und enthält alle Mitglieder- und Bankdaten:",
+                "retention": "Die Kopie wird beim ersten Start ab dem {{date}} automatisch gelöscht, ebenso beim nächsten Einspielen einer Sicherung. Solange die Synchronisierung nach dem Einspielen gesperrt ist, bleibt sie erhalten."
+            },
             "lastBackup": "Letztes Backup",
             "never": "Noch kein Backup erstellt",
             "confirmTitle": "Backup einspielen bestätigen",

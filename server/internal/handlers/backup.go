@@ -133,7 +133,8 @@ func backupTooLarge() *restoreFailure {
 // The backup is unpacked with a size limit, and only its "clubmanager.db"
 // entry is read. It must be an intact SQLite database whose schema is not
 // newer than this build knows. Before switching, a copy of the current
-// database is kept next to it. The sync high-water marks of the current
+// database is kept next to it; once the switch succeeded, older copies are
+// deleted and the answer names the new one. The sync high-water marks of the current
 // database are carried over to the restored one, so a restore never rolls
 // the sync state back; where that is not safely possible, sync of the
 // restored club is blocked (club.CarryOverSyncState). Sync runs and admin
@@ -214,12 +215,48 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 			"failed to switch to the restored database, the previous database is still active: " + err.Error()}).write(w)
 		return
 	}
+	resp := restoreResponse{Success: true}
 	if copied {
 		log.Printf("restore: database restored, previous database kept at %s", copyPath)
+		// Only the newest copy is kept: older ones hold data that deletions
+		// in the app no longer reach.
+		if err := removeOtherPreRestoreCopies(dbPath, copyPath); err != nil {
+			log.Printf("restore: some older pre-restore copies could not be deleted")
+		}
+		resp.PreRestoreCopy = newPreRestoreCopyInfo(dbPath, copyPath)
 	} else {
 		log.Printf("restore: database restored, there was no previous database to keep")
 	}
-	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// restoreResponse is the answer to a successful restore.
+type restoreResponse struct {
+	Success bool `json:"success"`
+	// PreRestoreCopy is where the copy of the previous database is kept;
+	// absent if there was no previous database.
+	PreRestoreCopy *preRestoreCopyInfo `json:"preRestoreCopy,omitempty"`
+}
+
+// preRestoreCopyInfo tells the UI where the copy of the previous database is
+// and from when on it is deleted.
+type preRestoreCopyInfo struct {
+	Path        string    `json:"path"`
+	DeleteAfter time.Time `json:"deleteAfter"`
+}
+
+func newPreRestoreCopyInfo(dbPath, copyPath string) *preRestoreCopyInfo {
+	path := copyPath
+	if abs, err := filepath.Abs(copyPath); err == nil {
+		path = abs
+	}
+	info := &preRestoreCopyInfo{Path: path}
+	if created, ok := preRestoreCopyTime(dbPath, filepath.Base(copyPath)); ok {
+		info.DeleteAfter = created.Add(preRestoreRetention)
+	} else {
+		info.DeleteAfter = time.Now().UTC().Add(preRestoreRetention)
+	}
+	return info
 }
 
 // receiveUpload streams the "backup" part of the multipart request into a new

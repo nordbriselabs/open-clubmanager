@@ -439,6 +439,10 @@
                 "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
                 "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard."
             },
+            "preRestoreCopy": {
+                "notice": "Une copie de l'ancienne base de données est conservée ici. Elle n'est pas chiffrée et contient toutes les données des membres et les données bancaires :",
+                "retention": "La copie est supprimée automatiquement au premier démarrage à partir du {{date}}, ainsi qu'à la prochaine restauration d'une sauvegarde. Elle est conservée tant que la synchronisation reste bloquée après la restauration."
+            },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
             "confirmTitle": "Confirmer la restauration",
