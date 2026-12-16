@@ -18,8 +18,14 @@ import {DeletingMemberDialog} from "./DeletingMemberDialog";
 import {ExportMembersDialog} from "./ExportMembersDialog";
 import ImportMembersWizard, {ImportMatchField} from "./ImportMembersWizard";
 import {useTheme} from '@mui/material/styles';
-import {DataGrid, GridColDef, GridColumnVisibilityModel, GridRowSelectionModel} from '@mui/x-data-grid';
-import type {GridRenderCellParams} from "@mui/x-data-grid/models/params/gridCellParams";
+import {
+    DataGrid,
+    GridColDef,
+    GridColumnVisibilityModel,
+    GridRowSelectionModel,
+    type GridRenderCellParams,
+} from "@mui/x-data-grid";
+import {selectedFromModel} from "./selection";
 import {isAxiosError} from "axios";
 import {useNotification} from "../../context/NotificationContext";
 import {problemText, serverFieldProblems} from "./memberValidation";
@@ -128,9 +134,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     }, [getPreference, keys]);
 
     const handleSelectionChanged = (selectionModel: GridRowSelectionModel) => {
-        const selected = members.filter(member =>
-            selectionModel.ids.has(member.id)
-        );
+        const selected = selectedFromModel(members, selectionModel);
 
         setSelectedMembers(selected.length ? selected : null);
     };
@@ -352,6 +356,10 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                         onColumnVisibilityModelChange={(visibilityModel: GridColumnVisibilityModel) => {
                             handleColumnToggle(visibilityModel)
                         }}
+                        // "Select all" must give an `include` model of the visible rows. An
+                        // `exclude` model made without a filter keeps filtered-out rows selected
+                        // when a filter is applied later, so Delete would hit them too.
+                        disableRowSelectionExcludeModel
                         checkboxSelection />
 
                 </div>
