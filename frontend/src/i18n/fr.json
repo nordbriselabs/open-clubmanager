@@ -429,7 +429,8 @@
                 "BACKUP_CORRUPT": "La sauvegarde est endommagée et ne peut pas être restaurée. Vos données actuelles restent inchangées.",
                 "BACKUP_TOO_NEW": "La sauvegarde provient d'une version plus récente d'Open ClubManager. Veuillez d'abord mettre à jour l'application. Vos données actuelles restent inchangées.",
                 "RESTORE_COPY_FAILED": "La base de données actuelle n'a pas pu être copiée, rien n'a donc été restauré. Veuillez vérifier l'espace disque disponible.",
-                "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active."
+                "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
+                "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard."
             },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
@@ -1470,6 +1471,14 @@
         "cash": {
             "title": "Rapport de caisse",
             "description": "Recettes et dépenses par catégorie avec solde initial et final, p. ex. pour la vérification des comptes."
+        }
+    },
+    "collaboration": {
+        "status": {
+            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
+        },
+        "errors": {
+            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage."
         }
     }
 }

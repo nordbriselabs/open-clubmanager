@@ -53,6 +53,9 @@ type keyJob struct {
 // root key (§17.5) and missing keys are taken from the root's key files.
 // c.mu must be held.
 func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next *acl.ACL) error) (*acl.Version, error) {
+	if c.blocked != "" {
+		return nil, ErrSyncBlocked
+	}
 	if _, err := c.refresh(ctx); err != nil {
 		return nil, err
 	}
@@ -368,6 +371,9 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		return nil, nil, err
 	}
 	kit.Wipe()
+	if err := forgetRestoreMarks(ctx, conn); err != nil {
+		return nil, nil, err
+	}
 	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)
 		 VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,

@@ -77,6 +77,7 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrUnknownDevice, http.StatusNotFound, "UNKNOWN_DEVICE"},
 		{club.ErrDeviceRevoked, http.StatusConflict, "DEVICE_REVOKED"},
 		{club.ErrNotMember, http.StatusConflict, "NOT_MEMBER"},
+		{club.ErrSyncBlocked, http.StatusConflict, "SYNC_BLOCKED"},
 	} {
 		if errors.Is(err, m.target) {
 			code := m.code
@@ -180,6 +181,10 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 	if st.JoinRejected {
 		t := true
 		out.JoinRejected = &t
+	}
+	if st.SyncBlocked != "" {
+		b := openapi.CollaborationStatusSyncBlocked(st.SyncBlocked)
+		out.SyncBlocked = &b
 	}
 	return out
 }

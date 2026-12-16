@@ -138,7 +138,8 @@ func zipOf(t *testing.T, entries ...zipEntry) []byte {
 	return buf.Bytes()
 }
 
-func (e *restoreEnv) restore(t *testing.T, archive []byte) (int, openapi.ErrorResponse) {
+// restoreRequest returns an admin's restore request uploading archive.
+func (e *restoreEnv) restoreRequest(t *testing.T, archive []byte) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -155,6 +156,12 @@ func (e *restoreEnv) restore(t *testing.T, archive []byte) (int, openapi.ErrorRe
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/system/restore", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+e.token)
+	return req
+}
+
+func (e *restoreEnv) restore(t *testing.T, archive []byte) (int, openapi.ErrorResponse) {
+	t.Helper()
+	req := e.restoreRequest(t, archive)
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
 	var resp openapi.ErrorResponse
