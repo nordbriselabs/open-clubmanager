@@ -169,9 +169,12 @@ func (a *API) ListJubilees(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// csvSafe neutralises spreadsheet formulas in exported text.
+// csvSafe neutralises spreadsheet formulas in exported text. Spreadsheets
+// may skip leading whitespace, so a formula character after it counts too.
 func csvSafe(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+	t := strings.TrimLeft(s, " \t\r\n")
+	if (s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0]))) ||
+		(t != "" && strings.ContainsRune("=+-@", rune(t[0]))) {
 		return "'" + s
 	}
 	return s

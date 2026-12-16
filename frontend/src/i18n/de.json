@@ -1,4 +1,11 @@
 {
+    "databaseTooNew": {
+        "title": "Bitte aktualisiere Open ClubManager",
+        "message": "Die Vereinsdaten wurden schon mit einer neueren Version von Open ClubManager geöffnet. Diese Version kann sie nicht lesen. Damit nichts verloren geht, wurden sie nicht verändert. Installiere die neueste Version und starte das Programm neu. In den Einstellungen kannst du stattdessen eine andere Datenbank wählen oder eine Sicherung wiederherstellen.",
+        "openSettings": "Zu den Einstellungen",
+        "settingsHint": "Die Vereinsdaten stammen aus einer neueren Version von Open ClubManager und bleiben unverändert. Aktualisiere Open ClubManager, oder wähle hier eine andere Datenbank oder stelle eine Sicherung wieder her.",
+        "switch": "Diese Datenbank stammt aus einer neueren Version von Open ClubManager. Bitte aktualisiere Open ClubManager, um sie zu öffnen. Es wurde nichts verändert."
+    },
     "header": {
         "notifications": {
             "title": "Benachrichtigungen",
@@ -225,6 +232,50 @@
     },
     "members": {
         "automatedDeletionNotice": "wurde automatisch gelöscht.",
+        "mail": {
+            "open": "Anschreiben",
+            "title": "Mitglieder anschreiben",
+            "subtitle": "Empfänger auswählen und an dein eigenes Mailprogramm übergeben. Die App verschickt selbst nichts.",
+            "filters": "Empfänger auswählen",
+            "groups": "Gruppen",
+            "sections": "Abteilungen",
+            "roles": "Rollen",
+            "status": "Status",
+            "statusActive": "Aktive Mitglieder",
+            "statusFormer": "Ausgetretene Mitglieder",
+            "statusAll": "Alle Mitglieder",
+            "feeOpen": "Nur mit offenem Beitrag",
+            "filterHelp": "Mehrere Einträge in einem Feld: Mitglied ist in mindestens einem davon. Mehrere Felder: alle Bedingungen gelten.",
+            "withEmail_one": "{{count}} Empfänger mit E-Mail-Adresse",
+            "withEmail_other": "{{count}} Empfänger mit E-Mail-Adresse",
+            "withoutEmail_one": "{{count}} Mitglied ohne E-Mail-Adresse",
+            "withoutEmail_other": "{{count}} Mitglieder ohne E-Mail-Adresse",
+            "withoutEmailHelp": "Diese Mitglieder erreichst du per Brief oder Telefon. Die Briefliste enthält die Anschrift.",
+            "separator": "Trennzeichen",
+            "separatorComma": "Komma (die meisten Programme)",
+            "separatorSemicolon": "Semikolon (Outlook)",
+            "copyBcc": "BCC-Liste kopieren",
+            "openMailto": "Im Mailprogramm öffnen",
+            "exportEmail": "E-Mail-Liste (CSV)",
+            "exportLetter": "Briefliste (CSV)",
+            "copied_one": "{{count}} Adresse kopiert. Füge sie im Mailprogramm in das Feld BCC ein.",
+            "copied_other": "{{count}} Adressen kopiert. Füge sie im Mailprogramm in das Feld BCC ein.",
+            "copyFailed": "Kopieren hat nicht geklappt. Bitte die Liste als CSV exportieren.",
+            "exportFailed": "Export fehlgeschlagen.",
+            "loadError": "Empfänger konnten nicht geladen werden.",
+            "mailtoTooLong": "Zu viele Adressen, um sie direkt im Mailprogramm zu öffnen. Kopiere die BCC-Liste und füge sie dort ein.",
+            "bccHint": "Setze die Adressen immer in BCC, nie in An oder CC: Sonst sieht jeder Empfänger alle anderen Adressen.",
+            "noAccess": "Deine Rolle darf die Kontaktdaten der Mitglieder nicht sehen.",
+            "columns": {
+                "number": "Nr.",
+                "firstName": "Vorname",
+                "lastName": "Nachname",
+                "email": "E-Mail",
+                "street": "Straße",
+                "postalCode": "PLZ",
+                "city": "Ort"
+            }
+        },
         "saveErrors": {
             "duplicate": "Mitgliedsnummer oder E-Mail-Adresse ist bereits vergeben.",
             "generic": "Mitglied konnte nicht gespeichert werden: {{message}}"
@@ -378,10 +429,20 @@
             "restoreButton": "Backup einspielen",
             "restoreSuccess": "Datenbank erfolgreich wiederhergestellt. Bitte starten Sie die Anwendung neu.",
             "restoreError": "Fehler beim Wiederherstellen der Datenbank.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "Die Datei ist keine gültige Sicherung von Open ClubManager. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_TOO_LARGE": "Die Sicherung ist zu groß. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_NOT_SQLITE": "Die Sicherung enthält keine Datenbank. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_CORRUPT": "Die Sicherung ist beschädigt und kann nicht eingespielt werden. Die aktuellen Daten bleiben unverändert.",
+                "BACKUP_TOO_NEW": "Die Sicherung stammt aus einer neueren Version von Open ClubManager. Bitte aktualisieren Sie zuerst die App. Die aktuellen Daten bleiben unverändert.",
+                "RESTORE_COPY_FAILED": "Die aktuelle Datenbank konnte nicht gesichert werden, daher wurde nichts eingespielt. Bitte prüfen Sie den freien Speicherplatz.",
+                "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv.",
+                "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut."
+            },
             "lastBackup": "Letztes Backup",
             "never": "Noch kein Backup erstellt",
             "confirmTitle": "Backup einspielen bestätigen",
-            "confirmDescription": "Möchten Sie die Datenbank wirklich mit der Sicherung \"{{filename}}\" überschreiben? Diese Aktion kann nicht rückgängig gemacht werden.",
+            "confirmDescription": "Möchten Sie die Datenbank wirklich mit der Sicherung \"{{filename}}\" überschreiben? Die Sicherung wird vorher geprüft, und eine Kopie der aktuellen Datenbank bleibt im Datenordner erhalten.",
             "confirmButton": "Jetzt wiederherstellen",
             "selectFile": "Backup-Datei auswählen (.zip)"
         }
@@ -479,7 +540,10 @@
             "create": "Buchung hinzufügen",
             "importCamt": "CAMT.053 importieren",
             "importResult": "CAMT.053: {{imported}} importiert, {{skipped}} übersprungen ({{total}} gesamt)",
+            "importDuplicates_one": "{{count}} Bewegung bereits vorhanden, nicht erneut gebucht.",
+            "importDuplicates_other": "{{count}} Bewegungen bereits vorhanden, nicht erneut gebucht.",
             "importError": "CAMT.053 Import fehlgeschlagen.",
+            "importStatusError": "CAMT.053 Import abgebrochen: Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts importiert. Bitte später erneut versuchen.",
             "fields": {
                 "date": "Datum",
                 "description": "Beschreibung",
@@ -652,7 +716,8 @@
             "attention": "Bitte ansehen",
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
             "joining": "Warte auf Bestätigung deines Beitritts",
-            "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr."
+            "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",
+            "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Du kannst lokal weiterarbeiten, aber Änderungen werden nicht geteilt. Die Sperre hebst du auf, indem du die Kopie wiederherstellst, die vor der Wiederherstellung angelegt wurde. Wartet dieses Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten."
         },
         "popover": {
             "lastSync": "Zuletzt synchronisiert: {{time}}",
@@ -968,8 +1033,10 @@
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
             "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",
+            "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung ist die Synchronisierung gesperrt. Es wurde nichts geändert. Stelle die Kopie von vor der Wiederherstellung wieder her, um die Sperre aufzuheben.",
             "OWN_DEVICE": "Dein eigenes Gerät kannst du hier nicht ändern.",
             "READ_ONLY_AREA": "Deine Rolle darf diese Daten nur ansehen.",
+            "COLLAB_STATUS_UNAVAILABLE": "Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts geändert. Bitte später erneut versuchen.",
             "STORAGE_MISSING": "Der Speicherort ist nicht erreichbar. Läuft dein Sync-Programm, und ist der Ordner noch da?",
             "NETWORK": "Keine Verbindung zum Programm. Läuft Open ClubManager noch?",
             "DUPLICATE_VALUE": "Dieser Wert ist schon vergeben. Bitte wähle einen anderen.",
@@ -1022,7 +1089,8 @@
         "tasks": "Aufgaben",
         "households": "Familien & Haushalte",
         "events": "Termine",
-        "attendance": "Anwesenheit"
+        "attendance": "Anwesenheit",
+        "reports": "Berichte"
     },
     "honors": {
         "title": "Jubiläen & Ehrungen",
@@ -1729,6 +1797,53 @@
             "feesDeductible": "Mitgliedsbeiträge sind steuerlich abziehbar (nicht bei Sport-, Kultur- mit Freizeitzweck, Heimatvereinen u. ä.)",
             "saved": "Angaben für Zuwendungsbestätigungen gespeichert.",
             "saveFailed": "Speichern fehlgeschlagen: {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Berichte",
+        "subtitle": "Mitgliederliste und Kassenbericht als PDF oder CSV",
+        "from": "Von",
+        "to": "Bis",
+        "invalidPeriod": "Der Zeitraum ist ungültig.",
+        "exportFailed": "Der Bericht konnte nicht erstellt werden.",
+        "periodTooLong": "Der Zeitraum darf höchstens {{days}} Tage lang sein.",
+        "forbidden": "Deine Rolle darf diesen Bericht oder eine der gewählten Spalten nicht sehen.",
+        "badRequest": "Die Angaben für den Bericht sind ungültig. Prüfe Zeitraum, Auswahl und Spalten.",
+        "noColumns": "Wähle mindestens eine Spalte.",
+        "members": {
+            "title": "Mitgliederliste",
+            "description": "Liste der Mitglieder mit frei wählbaren Spalten, z. B. für die Mitgliederversammlung.",
+            "status": "Auswahl",
+            "statuses": {
+                "active": "Mitglieder im Zeitraum",
+                "joined": "Eintritte im Zeitraum",
+                "left": "Austritte im Zeitraum",
+                "all": "Alle Mitglieder (auch ausgetretene)"
+            },
+            "filter": "Gruppe/Abteilung",
+            "allMembers": "Alle Gruppen und Abteilungen",
+            "groups": "Gruppen",
+            "sections": "Abteilungen",
+            "columnsLabel": "Spalten",
+            "columns": {
+                "number": "Nr.",
+                "name": "Name",
+                "birthday": "Geburtstag",
+                "entryDate": "Eintritt",
+                "exitDate": "Austritt",
+                "email": "E-Mail",
+                "phone": "Telefon",
+                "address": "Anschrift",
+                "groups": "Gruppen",
+                "sections": "Abteilungen",
+                "roles": "Funktionen",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Einige Spalten sind für deine Rolle nicht verfügbar."
+        },
+        "cash": {
+            "title": "Kassenbericht",
+            "description": "Einnahmen und Ausgaben nach Kategorie mit Anfangs- und Endbestand, z. B. für die Kassenprüfung."
         }
     }
 }

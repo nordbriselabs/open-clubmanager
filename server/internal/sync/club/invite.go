@@ -106,6 +106,9 @@ func ParseInviteCode(code string) (id, secret []byte, err error) {
 func (c *Club) CreateInvite(ctx context.Context, role, person string, ttl time.Duration) (*Invite, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.blocked != "" {
+		return nil, ErrSyncBlocked
+	}
 	head := c.head()
 	if head == nil || !head.IsAdmin(c.dev.ID) {
 		return nil, ErrNotAdmin
@@ -146,6 +149,9 @@ var ErrNoInvite = errors.New("club: no such invite")
 func (c *Club) WithdrawInvite(ctx context.Context, inviteID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.blocked != "" {
+		return ErrSyncBlocked
+	}
 	inv, err := scanInvite(c.db.QueryRowContext(ctx,
 		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by FROM sync_invites WHERE invite_id = ? AND used_at IS NULL`,
 		inviteID))
@@ -304,6 +310,9 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	}
 	if err := tr.Create(ctx, path, raw); err != nil {
 		return nil, "", fmt.Errorf("club: write join request: %w", err)
+	}
+	if err := forgetRestoreMarks(ctx, conn); err != nil {
+		return nil, "", err
 	}
 	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id)
@@ -465,6 +474,9 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 func (c *Club) Approve(ctx context.Context, deviceID string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.blocked != "" {
+		return nil, ErrSyncBlocked
+	}
 	if _, err := c.refresh(ctx); err != nil {
 		return nil, err
 	}
@@ -512,6 +524,9 @@ func (c *Club) Approve(ctx context.Context, deviceID string) (*acl.Version, erro
 func (c *Club) RejectRequest(ctx context.Context, deviceID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.blocked != "" {
+		return ErrSyncBlocked
+	}
 	head := c.head()
 	if head == nil || !head.IsAdmin(c.dev.ID) {
 		return ErrNotAdmin
