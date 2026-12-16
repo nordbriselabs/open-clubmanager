@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 func changePassword(t *testing.T, h http.Handler, token, body string) (int, string) {
@@ -335,6 +336,42 @@ func TestCollaborationSetupWaitsForPasswordChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPasswordResetAndSetupWaitForPasswordChange checks that a password reset
+// and the first-run setup set the password under the same lock as a password
+// change. Otherwise a change that rolls back after a failed config save could
+// overwrite a reset that already reported success.
+func TestPasswordResetAndSetupWaitForPasswordChange(t *testing.T) {
+	waitsForLock := func(t *testing.T, api *API, h http.Handler, path, body string, want int) {
+		t.Helper()
+		api.passwordMu.Lock()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- serve(h, http.MethodPost, path, body, "") }()
+		select {
+		case rec := <-done:
+			api.passwordMu.Unlock()
+			t.Fatalf("answered while a password change holds the lock: %d %s", rec.Code, rec.Body)
+		case <-time.After(100 * time.Millisecond):
+		}
+		api.passwordMu.Unlock()
+		if rec := <-done; rec.Code != want {
+			t.Fatalf("after the lock: %d %s, want %d", rec.Code, rec.Body, want)
+		}
+	}
+	t.Run("reset", func(t *testing.T) {
+		api, router, _, _ := newResetTestAPI(t)
+		if err := api.store().CreatePasswordResetToken(context.Background(), dbpkg.AdminUserID, "reset-token", time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		waitsForLock(t, api, router, "/api/v2/auth/reset-password",
+			`{"token":"reset-token","newPassword":"new-secret-123"}`, http.StatusOK)
+	})
+	t.Run("setup", func(t *testing.T) {
+		api, router := newPublicTestRouter(t, "")
+		waitsForLock(t, api, router, "/api/v2/setup/initialize",
+			`{"email":"admin@example.org","password":"admin-password"}`, http.StatusCreated)
+	})
 }
 
 // TestCreateClubConcurrentWithPasswordChange runs a password change and the

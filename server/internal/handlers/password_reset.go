@@ -97,6 +97,11 @@ func (a *API) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Under the lock of password changes, so a change that rolls back the
+	// admin password cannot overwrite this reset.
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+
 	// Redeeming deletes the token, so a request that fails afterwards needs
 	// a new reset link.
 	userID, err := st.ConsumePasswordResetToken(r.Context(), req.Token)

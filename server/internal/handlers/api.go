@@ -265,6 +265,10 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 func (a *API) InitializeSetup(w http.ResponseWriter, r *http.Request) {
 	a.setupMu.Lock()
 	defer a.setupMu.Unlock()
+	// Also under the lock of password changes, which may roll back the admin
+	// password; lock order: setupMu, then passwordMu.
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
 	if a.cfg.AdminPassword != "" {
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Error: "setup has already been completed"})
 		return

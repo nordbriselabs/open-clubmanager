@@ -312,7 +312,12 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	if s.afterRewrap != nil {
 		s.afterRewrap()
 	}
-	if _, err := identity.Load(ctx, conn, s.keyStore(newPassphrase)); err != nil {
+	check, err := identity.Load(ctx, conn, s.keyStore(newPassphrase))
+	if err == nil {
+		// Only the read-back counts; drop its copy of the keys.
+		check.Wipe()
+	}
+	if err != nil {
 		// Put the old protection back so the keys stay usable.
 		if _, rerr := s.keyStore(oldPassphrase).Save(dev); rerr != nil {
 			return false, fmt.Errorf("%w: verify re-encrypted keys: %v; restore: %v", ErrKeysPassphraseUnknown, err, rerr)
