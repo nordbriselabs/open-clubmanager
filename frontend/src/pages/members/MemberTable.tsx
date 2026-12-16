@@ -19,7 +19,8 @@ import {ExportMembersDialog} from "./ExportMembersDialog";
 import ImportMembersWizard, {ImportMatchField} from "./ImportMembersWizard";
 import {useTheme} from '@mui/material/styles';
 import {DataGrid, GridColDef, GridColumnVisibilityModel, GridRowSelectionModel} from '@mui/x-data-grid';
-import type {GridRenderCellParams} from "@mui/x-data-grid/models/params/gridCellParams";
+import type {GridRenderCellParams} from '@mui/x-data-grid';
+import {selectedFromModel} from "./selection";
 import {isAxiosError} from "axios";
 import {useNotification} from "../../context/NotificationContext";
 import {problemText, serverFieldProblems} from "./memberValidation";
@@ -128,9 +129,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     }, [getPreference, keys]);
 
     const handleSelectionChanged = (selectionModel: GridRowSelectionModel) => {
-        const selected = members.filter(member =>
-            selectionModel.ids.has(member.id)
-        );
+        const selected = selectedFromModel(members, selectionModel);
 
         setSelectedMembers(selected.length ? selected : null);
     };
