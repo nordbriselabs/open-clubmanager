@@ -146,10 +146,16 @@ without replacing a file: a hard link to the backup name (fails if the name
 exists; the copy is then dropped and written again under the next name), then
 the `.tmp` name is removed. On file systems without hard links (FAT, some
 network drives) it is renamed after checking that the name is still free. Then
-the directory is flushed (skipped on Windows and where the file system answers
-with `ErrUnsupported` or `EINVAL`); if that fails, the backup is removed. Only
-then are the migrations applied, so after a crash or power loss a file under
-the backup name is always complete.
+the directory is flushed. This is skipped on Windows, which cannot flush
+directories, and where the file system rejects the flush: `ErrUnsupported`
+(`ENOTSUP`, `EOPNOTSUPP`, `ENOSYS`), `EINVAL`, and `EPERM`, `EACCES` or `EBADF`,
+which network drives and FUSE file systems return for `fsync` on a directory.
+A database on such a drive would otherwise never start after an update. The
+backup file itself was flushed before; only its name may then not survive a
+power loss. A skipped flush is logged once with the kind of error, never the
+path. Any other error (for example `EIO`) means the backup is removed and no
+migration is attempted. Only then are the migrations applied, so after a crash
+or power loss a file under the backup name is always complete.
 
 If writing, checking or flushing fails, the `.tmp` file and its `-wal`,
 `-shm` and `-journal` files are removed, no migration is attempted and `Open`

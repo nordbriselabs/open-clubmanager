@@ -219,7 +219,7 @@ func syncFile(path string) error {
 
 // syncDir flushes the directory dir, so a new name in it survives a power
 // loss. Windows cannot flush directories, and some file systems reject it
-// (ErrUnsupported, EINVAL); there it is skipped.
+// (see checkDirSync); there it is skipped.
 func syncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -229,11 +229,27 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	// errors.ErrUnsupported covers ENOTSUP, EOPNOTSUPP and ENOSYS.
-	if err := d.Sync(); err != nil && !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
-		return err
+	return checkDirSync(d.Sync())
+}
+
+// checkDirSync returns the error of a directory flush, or nil if the file
+// system only rejected the flush: errors.ErrUnsupported (ENOTSUP, EOPNOTSUPP,
+// ENOSYS), EINVAL, and EPERM, EACCES or EBADF, which network drives and FUSE
+// file systems return for fsync on a directory. The backup file itself was
+// flushed before; only its name may then not survive a power loss. A skipped
+// flush is logged with the kind of error, never the path. All other errors,
+// such as EIO, are returned.
+func checkDirSync(err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	for _, skip := range []error{errors.ErrUnsupported, syscall.EINVAL, syscall.EPERM, syscall.EACCES, syscall.EBADF} {
+		if errors.Is(err, skip) {
+			log.Printf("db: flush of the backup directory skipped, the file system rejects it (%v); the backup file itself is flushed", withoutPath(err))
+			return nil
+		}
+	}
+	return err
 }
 
 // removeBackup removes a backup file and the journal files SQLite may have
