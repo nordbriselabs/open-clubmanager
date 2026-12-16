@@ -21,6 +21,7 @@ export default function CollaborationBanner() {
         );
     }
 
+    if (status.syncBlocked) return <Alert severity="error" sx={{ mb: 2 }}>{t('collaboration.status.syncBlocked')}</Alert>;
     if (status.mode === 'joining') {
         return (
             <Alert severity="info" sx={{ mb: 2 }}

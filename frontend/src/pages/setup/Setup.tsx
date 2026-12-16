@@ -18,6 +18,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
     configureDatabase,
+    DatabaseTooNewError,
     initializeAdmin,
     getSetupStatus,
 } from '../../api/setup';
@@ -102,7 +103,11 @@ const Setup: React.FC = () => {
             setDatabaseConfigured(true);
             setCurrentStep(2);
         } catch (e: unknown) {
-            setError(e instanceof Error ? e.message : t('setup.error.generic'));
+            if (e instanceof DatabaseTooNewError) {
+                setError(t('databaseTooNew.switch'));
+            } else {
+                setError(e instanceof Error ? e.message : t('setup.error.generic'));
+            }
         } finally {
             setSubmitting(false);
         }

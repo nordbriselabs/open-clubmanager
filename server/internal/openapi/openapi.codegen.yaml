@@ -829,9 +829,17 @@ components:
         skippedCount:
           type: integer
           minimum: 0
+          description: Entries that could not be stored.
+        duplicateCount:
+          type: integer
+          minimum: 0
+          description: Entries already imported on this device (same bank reference,
+            or without one the same date, amount, counter account and remittance
+            text) and therefore not booked again.
         totalCount:
           type: integer
           minimum: 0
+          description: All entries of the statement (imported, skipped and duplicates).
         matchedMemberCount:
           type: integer
           minimum: 0
@@ -844,6 +852,7 @@ components:
       required:
       - importedCount
       - skippedCount
+      - duplicateCount
       - totalCount
       - matchedMemberCount
       - memberFeesMarkedPaid
@@ -1210,6 +1219,14 @@ components:
         storageError:
           type: boolean
           description: The storage location could not be opened.
+        syncBlocked:
+          type: string
+          enum: [unverified, other_club, other_device, acl_mismatch, stream_mismatch]
+          description: |
+            Set after restoring a database backup whose sync state could not be
+            checked against the replaced database (docs/sync-protocol.md §8.4).
+            Nothing is exchanged with the storage location until a database
+            the block can be checked against is restored.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }
@@ -2790,7 +2807,7 @@ paths:
             schema:
               $ref: '#/components/schemas/Camt053ImportRequest'
       responses:
-        '201':
+        '200':
           description: Import summary.
           content:
             application/json:
@@ -2802,6 +2819,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: The permissions of this device in its club could not
+            be determined (code COLLAB_STATUS_UNAVAILABLE). Nothing was imported,
+            so that no entry is stored without its bank data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /finance/memberfees:
     get:
       tags:

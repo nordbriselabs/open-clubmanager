@@ -299,19 +299,21 @@ func (s *Service) Invites(ctx context.Context) ([]club.Invite, error) {
 
 // CreateInvite creates an invite and returns it with its code (UX F3).
 func (s *Service) CreateInvite(ctx context.Context, role, person string) (*club.Invite, error) {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	return c.CreateInvite(ctx, role, strings.TrimSpace(person), 0)
 }
 
 // WithdrawInvite deletes an unused invite.
 func (s *Service) WithdrawInvite(ctx context.Context, inviteID string) error {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
+	defer done()
 	return c.WithdrawInvite(ctx, inviteID)
 }
 
@@ -341,10 +343,11 @@ func normalizeCode(code string) string {
 // Approve admits a requesting device if safetyCode matches. After
 // MaxApproveAttempts wrong codes the request is rejected.
 func (s *Service) Approve(ctx context.Context, deviceID, safetyCode string) error {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
+	defer done()
 	reqs, err := c.JoinRequests(ctx)
 	if err != nil {
 		return err
@@ -384,10 +387,11 @@ func (s *Service) Approve(ctx context.Context, deviceID, safetyCode string) erro
 
 // Reject deletes a join request.
 func (s *Service) Reject(ctx context.Context, deviceID string) error {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
+	defer done()
 	if err := c.RejectRequest(ctx, deviceID); err != nil {
 		return err
 	}
@@ -460,10 +464,11 @@ func (s *Service) Roles() map[string]acl.Role {
 
 // ChangeRole gives another device a new role (UX F6).
 func (s *Service) ChangeRole(ctx context.Context, deviceID, role string) error {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
+	defer done()
 	if deviceID == c.Device().ID {
 		return ErrOwnDevice
 	}
@@ -474,10 +479,11 @@ func (s *Service) ChangeRole(ctx context.Context, deviceID, role string) error {
 // Revoke removes another device (UX F6). The cutoff is computed by the club
 // from the streams this device accepted.
 func (s *Service) Revoke(ctx context.Context, deviceID string) error {
-	c, err := s.openClub()
+	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
+	defer done()
 	if deviceID == c.Device().ID {
 		return ErrOwnDevice
 	}

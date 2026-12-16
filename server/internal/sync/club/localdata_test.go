@@ -57,8 +57,15 @@ func TestJoinRequiresEmptyTables(t *testing.T) {
 	if _, _, err := RecoverNew(ctx, b.conn, b.dev, mem, "irrelevant", "b", ""); !errors.Is(err, ErrLocalData) {
 		t.Fatalf("recover with local data: %v", err)
 	}
+	if _, err := b.conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('t1', 'k')`); err != nil {
+		t.Fatal(err)
+	}
 	if err := ClearSyncedData(ctx, b.conn); err != nil {
 		t.Fatal(err)
+	}
+	var keys int
+	if err := b.conn.QueryRow(`SELECT COUNT(*) FROM finance_import_keys`).Scan(&keys); err != nil || keys != 0 {
+		t.Errorf("import keys after ClearSyncedData = %d (%v), want 0", keys, err)
 	}
 	b.join(code)
 
