@@ -23,6 +23,7 @@ import {
 import { Add, AccountBalance, Delete, Edit, EuroSymbol, UploadFile } from '@mui/icons-material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import { isAxiosError } from 'axios';
 import {
     fetchTransactions,
     createTransaction,
@@ -358,12 +359,15 @@ export function Finance() {
         const [txs, memberFees] = await Promise.all([fetchTransactions(), fetchMemberFees()]);
         setTransactions(txs);
         setFees(memberFees);
+        const summary = t('finance.transactions.importResult', {
+            imported: result.importedCount,
+            skipped: result.skippedCount,
+            total: result.totalCount,
+        });
         setImportSummary(
-            t('finance.transactions.importResult', {
-                imported: result.importedCount,
-                skipped: result.skippedCount,
-                total: result.totalCount,
-            })
+            result.duplicateCount > 0
+                ? `${summary} ${t('finance.transactions.importDuplicates', { count: result.duplicateCount })}`
+                : summary
         );
         setImportMatched(sepa.visible ? result.matchedMemberCount : 0);
     };
@@ -596,8 +600,15 @@ export function Finance() {
                                     if (!file) return;
                                     try {
                                         await handleImportCamt053(file);
-                                    } catch {
-                                        setImportSummary(t('finance.transactions.importError'));
+                                    } catch (err) {
+                                        const code = isAxiosError(err) ? err.response?.data?.code : undefined;
+                                        setImportSummary(
+                                            t(
+                                                code === 'COLLAB_STATUS_UNAVAILABLE'
+                                                    ? 'finance.transactions.importStatusError'
+                                                    : 'finance.transactions.importError'
+                                            )
+                                        );
                                     } finally {
                                         input.value = '';
                                     }
