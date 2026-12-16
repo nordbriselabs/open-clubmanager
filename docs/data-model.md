@@ -159,6 +159,37 @@ before disk space. A `.tmp` file left by a crash is not removed either. A legacy
 database gets only its `.pre-uuid-` copy (see above). See
 `server/internal/db/premigration.go`.
 
+## Copies next to the database
+
+The app writes these unencrypted copies of the database into its folder.
+Names are shown for `club.db`; time stamps are UTC.
+
+| Name | Written by | Kept |
+|---|---|---|
+| `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
+| `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | an interrupted restore: files of the previous database (`keepLeftovers`) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`RecoverInterruptedRestore`) | 30 days |
+| `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
+| `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | until the user deletes it |
+
+They are out of reach of deletions in the app (GDPR), so all but the
+pre-migration backups expire. On every start that opens the database,
+`handlers.RemoveExpiredCopies` deletes each copy whose time stamp is 30 days
+old or older, with its `-wal`, `-shm` and `-journal` files (the main file
+last, stopping at the first failure). Rules:
+
+- Only regular files whose name is exactly one of the patterns above for this
+  database count; a stamp that does not parse back to itself is not a copy.
+- Nothing is deleted while sync is blocked after a restore or that state
+  cannot be read (`docs/sync-protocol.md` §8.4): the copy that lifts the
+  block is not necessarily the newest one.
+- A `.pre-uuid-` copy is deleted only if the open database no longer has the
+  legacy `"Member"` table; if that cannot be read, it stays.
+- Failures are logged with the file name only and never stop the start; the
+  next start tries again.
+
+See `server/internal/handlers/prerestore.go`.
+
 ## Adding a migration
 
 1. Add `server/internal/db/migrations/000NN_description.sql` with

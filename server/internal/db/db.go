@@ -294,7 +294,16 @@ func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
+// LegacyBackupInfix and LegacyBackupStampLayout make up the name of the copy
+// backupLegacy writes: "<name>.pre-uuid-<UTC time><ext>", for example
+// "club.pre-uuid-20261215-101500.db". The app deletes such a copy after 30
+// days (handlers.RemoveExpiredCopies).
+const (
+	LegacyBackupInfix       = ".pre-uuid-"
+	LegacyBackupStampLayout = "20060102-150405"
+)
+
 func legacyBackupPath(path string) string {
 	ext := filepath.Ext(path)
-	return fmt.Sprintf("%s.pre-uuid-%s%s", strings.TrimSuffix(path, ext), now().UTC().Format("20060102-150405"), ext)
+	return strings.TrimSuffix(path, ext) + LegacyBackupInfix + now().UTC().Format(LegacyBackupStampLayout) + ext
 }

@@ -38,7 +38,7 @@ var (
 // next to it, for example "club.pre-restore-20261215-101500.123.db".
 var preRestorePath = func(dbPath string, now time.Time) string {
 	ext := filepath.Ext(dbPath)
-	return fmt.Sprintf("%s.pre-restore-%s%s", strings.TrimSuffix(dbPath, ext), now.UTC().Format("20060102-150405.000"), ext)
+	return fmt.Sprintf("%s.pre-restore-%s%s", strings.TrimSuffix(dbPath, ext), now.UTC().Format(copyStampLayout), ext)
 }
 
 // dbFileSuffixes are the files that together make up an SQLite database.
@@ -458,7 +458,7 @@ func RecoverInterruptedRestore(dbPath string) error {
 		}
 	}
 	if len(orphans) > 0 {
-		kept := dbPath + ".restore-failed-" + time.Now().UTC().Format("20060102-150405.000")
+		kept := dbPath + ".restore-failed-" + time.Now().UTC().Format(copyStampLayout)
 		for _, suffix := range orphans {
 			if there, err := fileExists(kept + suffix); err != nil || there {
 				return fmt.Errorf("previous database at %s not moved back: %s is in the way and %s exists (%v)", aside, dbPath+suffix, kept+suffix, err)
@@ -814,6 +814,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 // restore left at aside to a name with a time stamp, so that they are neither
 // lost nor in the way. The pre-restore copy of that run is usually the same
 // data, but these files may be the only copy if the run stopped half-way.
+// RemoveExpiredCopies deletes them after 30 days.
 func keepLeftovers(aside string, now time.Time) error {
 	present := false
 	for _, suffix := range dbFileSuffixes {
@@ -824,7 +825,7 @@ func keepLeftovers(aside string, now time.Time) error {
 	if !present {
 		return nil
 	}
-	kept := aside + "-" + now.UTC().Format("20060102-150405.000")
+	kept := aside + "-" + now.UTC().Format(copyStampLayout)
 	// Main file last, as in swapInRestored.
 	moved, err := moveFiles(aside, kept, dbFileSuffixesMainLast)
 	if err != nil {

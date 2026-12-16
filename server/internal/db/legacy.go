@@ -25,6 +25,13 @@ func hasLegacySchema(ctx context.Context, db *sql.DB) (bool, error) {
 	return tableExists(ctx, db, "Member")
 }
 
+// HasLegacySchema reports whether the database open as db still has the
+// tables of the pre-UUID schema, that is, its data has not been carried over
+// into the current schema yet.
+func HasLegacySchema(ctx context.Context, db *sql.DB) (bool, error) {
+	return hasLegacySchema(ctx, db)
+}
+
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }

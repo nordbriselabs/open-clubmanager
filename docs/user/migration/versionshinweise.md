@@ -6,17 +6,17 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 ## Nächste Version – Kopien vor dem Einspielen werden aufgeräumt
 
-**Betrifft:** alle, die schon einmal eine Sicherung eingespielt haben
+**Betrifft:** alle, die schon einmal eine Sicherung eingespielt oder eine Datenbank aus einer sehr alten Version übernommen haben
 **Aufwand:** ca. 5 Minuten
 
 ### Was ändert sich?
 
-Beim Einspielen einer Sicherung legt Open ClubManager eine Kopie der bisherigen Datenbank an (`<Name>.pre-restore-<Datum>-<Uhrzeit>.db` im Ordner der Datenbank). Bisher blieben diese Kopien für immer liegen. Ab dieser Version bleibt nur die neueste Kopie erhalten, und sie wird nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md)). Schon beim **ersten Start nach dem Update** werden vorhandene Kopien gelöscht, die älter als 30 Tage sind – außer solange die Synchronisierung nach einem Einspielen gesperrt ist.
+Beim Einspielen einer Sicherung legt Open ClubManager eine Kopie der bisherigen Datenbank an (`<Name>.pre-restore-<Datum>-<Uhrzeit>.db` im Ordner der Datenbank). Bisher blieben diese Kopien für immer liegen. Ab dieser Version bleibt nur die neueste Kopie erhalten, und sie wird nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)). Dasselbe gilt für die Dateien eines abgebrochenen Einspielens (`.restore-old-`, `.restore-failed-`) und für die Kopie einer Datenbank aus einer sehr alten Version (`.pre-uuid-`). Schon beim **ersten Start nach dem Update** werden vorhandene Kopien gelöscht, die älter als 30 Tage sind – außer solange die Synchronisierung nach einem Einspielen gesperrt ist. Kopien vor Updates (`.pre-migration-`) bleiben liegen.
 
 ### Vor dem Update
 
 1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
-2. Im Ordner der Datenbank nach Dateien suchen, deren Name `.pre-restore-` enthält. Willst du eine davon behalten, verschiebe sie samt gleichnamiger `-wal`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.
+2. Im Ordner der Datenbank nach Dateien suchen, deren Name `.pre-restore-`, `.restore-old-`, `.restore-failed-` oder `.pre-uuid-` enthält. Willst du eine davon behalten, verschiebe sie samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.
 
 ### Nach dem Update
 

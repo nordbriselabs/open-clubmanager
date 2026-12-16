@@ -60,9 +60,10 @@ func main() {
 		} else {
 			conn = opened
 			defer conn.Close()
-			// Copies kept by a restore are deleted after 30 days, on the
-			// first start that opens the database.
-			handlers.RemoveExpiredPreRestoreCopies(context.Background(), conn, sqlitePath, time.Now())
+			// Unencrypted copies of the database (kept by a restore or
+			// before the pre-UUID migration) are deleted after 30 days,
+			// on the first start that opens the database.
+			handlers.RemoveExpiredCopies(context.Background(), conn, sqlitePath, time.Now())
 		}
 	}
 
