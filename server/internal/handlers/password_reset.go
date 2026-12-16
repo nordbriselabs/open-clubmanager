@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/smtp"
+	"regexp"
 	"time"
 
 	"encoding/json"
@@ -67,8 +68,9 @@ func (a *API) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := a.sendResetEmail(to, token); err != nil {
-		// Log but do not expose the error to the caller.
-		log.Printf("password reset: failed to send email: %v", err)
+		// Log but do not expose the error to the caller. SMTP replies often
+		// repeat the recipient, so the address and the token are masked.
+		log.Printf("password reset: failed to send email: %s", redact(err.Error(), to, token))
 	}
 
 	writeJSON(w, http.StatusOK, openapi.MessageResponse{Message: forgotPasswordMessage})
@@ -165,20 +167,32 @@ func generateToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// redact replaces every case-insensitive occurrence of the secrets in msg.
+func redact(msg string, secrets ...string) string {
+	for _, s := range secrets {
+		if s == "" {
+			continue
+		}
+		msg = regexp.MustCompile("(?i)"+regexp.QuoteMeta(s)).ReplaceAllLiteralString(msg, "[redacted]")
+	}
+	return msg
+}
+
 // sendResetEmail sends the password reset link via SMTP.
-// If SMTP is not configured it falls back to logging the link to the console.
+// If SMTP is not configured no email is sent. The link is never logged: it
+// holds a valid token, and anyone reading the log could reset the password.
 func (a *API) sendResetEmail(to, token string) error {
+	smtpCfg := a.cfg.SMTP
+	if smtpCfg.Host == "" {
+		log.Printf("password reset: SMTP not configured, no reset email sent")
+		return nil
+	}
+
 	baseURL := a.cfg.AppBaseURL
 	if baseURL == "" {
 		baseURL = "http://localhost:1420"
 	}
 	resetURL := fmt.Sprintf("%s/reset-password?token=%s", baseURL, token)
-
-	smtpCfg := a.cfg.SMTP
-	if smtpCfg.Host == "" {
-		log.Printf("SMTP not configured – password reset link for %s: %s", to, resetURL)
-		return nil
-	}
 
 	from := smtpCfg.From
 	if from == "" {
