@@ -25,7 +25,7 @@ func TestSaveWritesConfigWith0600(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", "config.json")
 
-	cfg := Config{Port: 4000, AdminEmail: "admin@example.org", AdminPassword: "hash", JWTSecret: "s"}
+	cfg := Config{Port: 4000, AdminEmail: "admin@example.org", AdminPassword: "test-hash", JWTSecret: "test-value"}
 	if err := Save(cfg, path); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestSaveWritesConfigWith0600(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.AdminEmail != "new@example.org" || got.AdminPassword != "hash" || got.Port != 4000 {
+	if got.AdminEmail != "new@example.org" || got.AdminPassword != "test-hash" || got.Port != 4000 {
 		t.Fatalf("unexpected content: %+v", got)
 	}
 	if names := listDir(t, filepath.Dir(path)); len(names) != 1 {
@@ -78,7 +78,7 @@ func TestSaveKeepsGeneratedSecretOutOfFile(t *testing.T) {
 func TestSaveEncodeErrorKeepsOldFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	old := []byte("{\"adminPasswordHash\": \"keep-me\"}\n")
+	old := []byte("{\"adminEmail\": \"keep@example.org\"}\n")
 	if err := os.WriteFile(path, old, 0o600); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

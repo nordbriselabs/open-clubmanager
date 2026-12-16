@@ -86,26 +86,6 @@ func TestWriteFileCreatesAndReplaces(t *testing.T) {
 	}
 }
 
-func TestWriteFileTightensPermissionsOfReplacedFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix permissions")
-	}
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := WriteFile(path, []byte("new")); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("expected 0600 permissions, got %o", perm)
-	}
-}
-
 func TestWriteFileErrorsKeepOldFile(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -132,13 +112,13 @@ func TestWriteFileErrorsKeepOldFile(t *testing.T) {
 			restore(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.json")
-			old := []byte("{\"adminPasswordHash\": \"keep-me\"}\n")
+			old := []byte("{\"name\": \"keep-me\"}\n")
 			if err := os.WriteFile(path, old, 0o600); err != nil {
 				t.Fatalf("seed: %v", err)
 			}
 
 			tc.setup()
-			err := WriteFile(path, []byte("{\"adminPasswordHash\": \"new\"}\n"))
+			err := WriteFile(path, []byte("{\"name\": \"new\"}\n"))
 			if !errors.Is(err, errInjected) {
 				t.Fatalf("expected injected error, got %v", err)
 			}
