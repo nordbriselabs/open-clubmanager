@@ -302,7 +302,11 @@ func (a *API) InitializeSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.setAdmin(adminCredentials{Email: string(req.Email), PasswordHash: string(hash)})
+	// Revoke every admin token issued before the setup: a setup redone after
+	// clearing the password by hand must not revive tokens of a former admin
+	// or ones an earlier cutoff had revoked.
+	a.setAdmin(adminCredentials{Email: string(req.Email), PasswordHash: string(hash),
+		TokensValidAfter: time.Now().Unix()})
 
 	if err := saveConfig(a); err != nil {
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})

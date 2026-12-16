@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,8 +19,12 @@ import (
 // the admin fields of the config must only be read and written under a lock.
 func TestAdminCredentialsConcurrentAccess(t *testing.T) {
 	api, h := newSessionTestAPI(t)
-	now := time.Now()
-	api.logins.now = func() time.Time { return now }
+	// The limiter is not under test here. Readers log in with a password that
+	// may be outdated; let its clock jump past every lockout and failure
+	// window on each call, so their failures never lock the account.
+	var ticks atomic.Int64
+	start := time.Now()
+	api.logins.now = func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Hour) }
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -66,6 +71,44 @@ func TestAdminCredentialsConcurrentAccess(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	loginToken(t, h, "admin@example.org", "admin-password")
+}
+
+// TestSetupRevokesEarlierAdminTokens checks that redoing the setup (after the
+// admin password was cleared by hand in config.json) does not bring back
+// access tokens that an earlier cutoff had revoked, nor accepts any token
+// issued before the setup.
+func TestSetupRevokesEarlierAdminTokens(t *testing.T) {
+	api, h := newSessionTestAPI(t)
+	now := time.Now()
+	claimsAt := func(issued time.Time) *auth.Claims {
+		return &auth.Claims{Email: "admin@example.org", AppRole: openapi.ADMIN,
+			RegisteredClaims: jwt.RegisteredClaims{IssuedAt: jwt.NewNumericDate(issued)}}
+	}
+	revoked := claimsAt(now.Add(-2 * time.Hour))
+	beforeSetup := claimsAt(now.Add(-time.Minute))
+
+	// The password was cleared by hand; the cutoff in the config remains.
+	api.passwordMu.Lock()
+	api.setAdmin(adminCredentials{Email: "admin@example.org", TokensValidAfter: now.Add(-time.Hour).Unix()})
+	api.passwordMu.Unlock()
+	if err := api.ValidateSession(context.Background(), revoked); err == nil {
+		t.Fatal("revoked token accepted before setup")
+	}
+
+	if rec := sessionCall(t, h, http.MethodPost, "/api/v2/setup/initialize", "",
+		`{"email":"admin@example.org","password":"admin-password"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body)
+	}
+	if err := api.ValidateSession(context.Background(), revoked); err == nil {
+		t.Error("setup brought back a revoked admin token")
+	}
+	if err := api.ValidateSession(context.Background(), beforeSetup); err == nil {
+		t.Error("admin token issued before the setup accepted after it")
+	}
+	if code := sessionCall(t, h, http.MethodGet, "/api/v2/auth/profile",
+		loginToken(t, h, "admin@example.org", "admin-password"), "").Code; code != http.StatusOK {
+		t.Fatalf("login after setup: %d", code)
+	}
 }
 
 // TestLoginUnlocksKeysUnderPasswordLock checks that the login unlocks the
