@@ -25,16 +25,30 @@ export async function createBackup(): Promise<void> {
     URL.revokeObjectURL(url);
 }
 
+/** The copy of the previous database that a restore keeps next to it. */
+export interface PreRestoreCopy {
+    /** Absolute path of the copy on this computer. */
+    path: string;
+    /** From this time on, the copy is deleted on the next start (ISO 8601). */
+    deleteAfter: string;
+}
+
+export interface RestoreResult {
+    /** Absent if there was no previous database to keep. */
+    preRestoreCopy?: PreRestoreCopy;
+}
+
 /**
  * Uploads a ZIP backup file to the server and restores the database from it.
  */
-export async function restoreBackup(file: File): Promise<void> {
+export async function restoreBackup(file: File): Promise<RestoreResult> {
     const formData = new FormData();
     formData.append('backup', file);
 
-    await api.post(`${SYSTEM_URL}/restore`, formData, {
+    const response = await api.post<RestoreResult>(`${SYSTEM_URL}/restore`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
     });
     // The restored database is open now.
     resetDatabaseTooNew();
+    return response.data ?? {};
 }

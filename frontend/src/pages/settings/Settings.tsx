@@ -24,11 +24,12 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
 import {isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
 import {validatePath} from "../../api/validation";
-import {createBackup, restoreBackup} from "../../api/backup";
+import {createBackup, restoreBackup, type PreRestoreCopy} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
 import {useNavigate} from "react-router-dom";
 import {SepaCreditorSettings} from "../finance/SepaDirectDebit";
 import {DonationSettingsCard} from "../finance/DonationReceipts";
+import {useCollaboration} from "../../context/CollaborationContext";
 
 const LAST_BACKUP_KEY = 'lastBackupDate';
 
@@ -59,7 +60,11 @@ export function Settings() {
     );
     const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
     const [confirmOpen, setConfirmOpen] = useState(false);
+    // Where the last restore kept the copy of the previous database.
+    const [preRestoreCopy, setPreRestoreCopy] = useState<PreRestoreCopy | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    // While sync is blocked after a restore, a restore deletes no older copy.
+    const {status: collabStatus, refresh: refreshCollab} = useCollaboration();
 
     // The club database is from a newer app version (DATABASE_TOO_NEW).
     const [databaseTooNew, setDatabaseTooNew] = useState(false);
@@ -124,6 +129,7 @@ export function Settings() {
         if (file) {
             setPendingRestoreFile(file);
             setConfirmOpen(true);
+            void refreshCollab();
         }
         // Reset input so the same file can be re-selected after a cancel
         if (fileInputRef.current) {
@@ -135,9 +141,12 @@ export function Settings() {
         if (!pendingRestoreFile) return;
         setConfirmOpen(false);
         setRestoreLoading(true);
+        setPreRestoreCopy(null);
         try {
-            await restoreBackup(pendingRestoreFile);
+            const result = await restoreBackup(pendingRestoreFile);
+            setPreRestoreCopy(result.preRestoreCopy ?? null);
             setSnackBarState({ open: true, message: t("settings.backup.restoreSuccess") });
+            void refreshCollab();
         } catch (e) {
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
             const message = code && RESTORE_ERROR_CODES.includes(code)
@@ -281,6 +290,18 @@ export function Settings() {
                 >
                     {t("settings.backup.selectFile")}
                 </Button>
+
+                {preRestoreCopy && (
+                    <Alert severity="warning" sx={{mt: 2}} onClose={() => setPreRestoreCopy(null)}>
+                        {t("settings.backup.preRestoreCopy.notice")}
+                        <Box component="code" sx={{display: 'block', my: 1, wordBreak: 'break-all'}}>
+                            {preRestoreCopy.path}
+                        </Box>
+                        {t("settings.backup.preRestoreCopy.retention", {
+                            date: new Date(preRestoreCopy.deleteAfter).toLocaleDateString(i18n.language),
+                        })}
+                    </Alert>
+                )}
             </Paper>
 
             <Snackbar
@@ -298,6 +319,11 @@ export function Settings() {
                     <DialogContentText>
                         {t("settings.backup.confirmDescription", { filename: pendingRestoreFile?.name ?? '' })}
                     </DialogContentText>
+                    {!collabStatus?.syncBlocked && (
+                        <DialogContentText sx={{mt: 2}}>
+                            {t("settings.backup.confirmOlderCopies")}
+                        </DialogContentText>
+                    )}
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => { setConfirmOpen(false); setPendingRestoreFile(null); }}>
