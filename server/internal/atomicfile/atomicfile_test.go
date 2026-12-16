@@ -3,9 +3,11 @@ package atomicfile
 import (
 	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -137,12 +139,59 @@ func TestWriteFileErrorsKeepOldFile(t *testing.T) {
 	}
 }
 
-func TestWriteFileReturnsDirSyncError(t *testing.T) {
+// TestWriteFileDirSyncFailureCountsAsWritten checks the contract that nil
+// means "new content in place": a failed directory sync after the rename is
+// logged without the path and does not make the write look failed.
+func TestWriteFileDirSyncFailureCountsAsWritten(t *testing.T) {
 	restore(t)
-	syncDir = func(string) error { return errInjected }
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := WriteFile(path, []byte("data")); !errors.Is(err, errInjected) {
-		t.Fatalf("expected injected error, got %v", err)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	called := false
+	syncDir = func(string) error {
+		called = true
+		return &os.PathError{Op: "open", Path: dir, Err: errInjected}
+	}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	if err := WriteFile(path, []byte("new")); err != nil {
+		t.Fatalf("expected nil after a successful rename, got %v", err)
+	}
+	if !called {
+		t.Fatal("directory sync was not attempted")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(data) != "new" {
+		t.Fatalf("unexpected content %q", data)
+	}
+	if names := entries(t, dir); len(names) != 1 {
+		t.Fatalf("expected only the target file, got %v", names)
+	}
+	if !strings.Contains(logged.String(), errInjected.Error()) {
+		t.Fatalf("dir sync failure not logged: %q", logged.String())
+	}
+	if strings.Contains(logged.String(), dir) {
+		t.Fatalf("log contains the path: %q", logged.String())
+	}
+}
+
+func TestSetDirSyncForTestRestores(t *testing.T) {
+	restore(t)
+	orig := syncDir
+	undo := SetDirSyncForTest(func(string) error { return errInjected })
+	if syncDir(".") == nil {
+		t.Fatal("replacement not installed")
+	}
+	undo()
+	if syncDir(".") != orig(".") {
+		t.Fatal("original not restored")
 	}
 }
 

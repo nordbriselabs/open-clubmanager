@@ -6,6 +6,7 @@ package atomicfile
 import (
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,12 @@ var (
 // in the same directory, syncs and closes it, renames it over path and then
 // syncs the directory. On any error before the rename, path is left
 // unchanged and the temp file is removed. The directory must exist.
+//
+// A nil error means path holds the new content. A failed directory sync
+// after the rename is therefore logged and not returned: the content is
+// already in place, and an error would make callers treat a written file as
+// unwritten (for example device keys already re-encrypted with a new
+// passphrase).
 func WriteFile(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
 	f, err := createTemp(dir, "."+filepath.Base(path)+".tmp-*")
@@ -68,12 +75,25 @@ func WriteFile(path string, data []byte) (err error) {
 	}
 	renamed = true
 	// The new content is in place; a failed directory sync only means the
-	// rename may not survive a crash yet. Report it, but there is no temp
-	// file left to remove.
+	// rename may not survive a crash yet. Log it without the path, which
+	// may contain the user's name.
 	if dirErr := syncDir(dir); dirErr != nil {
-		return dirErr
+		var pe *os.PathError
+		if errors.As(dirErr, &pe) {
+			dirErr = pe.Err
+		}
+		log.Printf("atomicfile: file replaced, but syncing its directory failed: %v", dirErr)
 	}
 	return nil
+}
+
+// SetDirSyncForTest replaces the directory sync step and returns a function
+// that restores it. For tests in other packages only; not safe for parallel
+// tests.
+func SetDirSyncForTest(f func(dir string) error) (restore func()) {
+	orig := syncDir
+	syncDir = f
+	return func() { syncDir = orig }
 }
 
 // syncDirectory flushes the directory entry so the rename is durable.
