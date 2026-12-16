@@ -1,0 +1,60 @@
+import api from './api';
+
+export type MemberColumn =
+    | 'number' | 'name' | 'birthday' | 'entryDate' | 'exitDate'
+    | 'email' | 'phone' | 'address'
+    | 'groups' | 'sections' | 'roles'
+    | 'iban';
+
+/** Data area each column reads; the server checks the same. */
+export const MEMBER_COLUMNS: { key: MemberColumn; area: 'membersCore' | 'membersContact' | 'membersBank' }[] = [
+    { key: 'number', area: 'membersCore' },
+    { key: 'name', area: 'membersCore' },
+    { key: 'birthday', area: 'membersCore' },
+    { key: 'entryDate', area: 'membersCore' },
+    { key: 'exitDate', area: 'membersCore' },
+    { key: 'email', area: 'membersContact' },
+    { key: 'phone', area: 'membersContact' },
+    { key: 'address', area: 'membersContact' },
+    { key: 'groups', area: 'membersCore' },
+    { key: 'sections', area: 'membersCore' },
+    { key: 'roles', area: 'membersCore' },
+    { key: 'iban', area: 'membersBank' },
+];
+
+export type MemberStatus = 'active' | 'joined' | 'left' | 'all';
+export const MEMBER_STATUSES: MemberStatus[] = ['active', 'joined', 'left', 'all'];
+
+export type ReportFormat = 'pdf' | 'csv';
+
+export interface MemberListParams {
+    from: string;
+    to: string;
+    status: MemberStatus;
+    columns: MemberColumn[];
+    groupId?: string;
+    sectionId?: string;
+}
+
+// The PDF is written in the app's language, which may differ from the system's.
+async function download(path: string, params: Record<string, string | undefined>, name: string, format: ReportFormat, lang: string) {
+    const res = await api.get(path, { params: { ...params, format }, responseType: 'blob', headers: { 'Accept-Language': lang } });
+    const href = URL.createObjectURL(new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'text/csv' }));
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = `${name}.${format}`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(href);
+}
+
+export function downloadMemberList(p: MemberListParams, format: ReportFormat, lang: string): Promise<void> {
+    return download('/reports/members', {
+        from: p.from, to: p.to, status: p.status, columns: p.columns.join(','), groupId: p.groupId, sectionId: p.sectionId,
+    }, `members-${p.from}-${p.to}`, format, lang);
+}
+
+export function downloadCashReport(from: string, to: string, format: ReportFormat, lang: string): Promise<void> {
+    return download('/reports/cash', { from, to }, `cash-report-${from}-${to}`, format, lang);
+}

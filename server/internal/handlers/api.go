@@ -32,6 +32,9 @@ type API struct {
 	dbMu sync.RWMutex
 	conn *sql.DB
 	st   *store.Store
+	// openErr is why the configured database could not be opened at start;
+	// it only matters while no database is open.
+	openErr error
 
 	collab *collab.Service
 
@@ -63,11 +66,37 @@ func (a *API) store() *store.Store {
 	return a.st
 }
 
+// SetDatabaseOpenError records why the configured database could not be
+// opened at start, so that requests can tell the user (DATABASE_TOO_NEW).
+func (a *API) SetDatabaseOpenError(err error) {
+	a.dbMu.Lock()
+	defer a.dbMu.Unlock()
+	a.openErr = err
+}
+
+// codeDatabaseTooNew tells the client that the database was migrated by a
+// newer app version and that the app needs an update.
+const codeDatabaseTooNew = "DATABASE_TOO_NEW"
+
+// writeDatabaseTooNew answers with the given status and DATABASE_TOO_NEW.
+func writeDatabaseTooNew(w http.ResponseWriter, status int) {
+	code := codeDatabaseTooNew
+	writeJSON(w, status, openapi.ErrorResponse{Code: &code,
+		Error: "the database was written by a newer version of the app; update the app to open it"})
+}
+
 // requireStore returns the active store, or writes a 503 error and returns
-// false when no database is open.
+// false when no database is open. If the database is from a newer app
+// version, the error carries the code DATABASE_TOO_NEW.
 func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
-	st := a.store()
+	a.dbMu.RLock()
+	st, openErr := a.st, a.openErr
+	a.dbMu.RUnlock()
 	if st == nil {
+		if errors.Is(openErr, dbpkg.ErrSchemaTooNew) {
+			writeDatabaseTooNew(w, http.StatusServiceUnavailable)
+			return nil, false
+		}
 		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Error: "database not configured yet"})
 		return nil, false
 	}
@@ -83,7 +112,7 @@ func (a *API) openDatabase(ctx context.Context, path string) error {
 	}
 	a.dbMu.Lock()
 	old := a.conn
-	a.conn, a.st = conn, store.New(conn)
+	a.conn, a.st, a.openErr = conn, store.New(conn), nil
 	a.dbMu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -209,6 +238,10 @@ const defaultDatabasePath = "./clubmanager.db"
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
 	if err := a.openDatabase(r.Context(), path); err != nil {
 		log.Printf("open database %s: %v", path, err)
+		if errors.Is(err, dbpkg.ErrSchemaTooNew) {
+			writeDatabaseTooNew(w, http.StatusConflict)
+			return false
+		}
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to open database: " + err.Error()})
 		return false
 	}

@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+    Alert,
     Box,
     Button,
     CircularProgress,
@@ -17,9 +18,11 @@ import {
     Typography,
 } from '@mui/material';
 import {useTranslation} from 'react-i18next';
+import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
+import {isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
 import {validatePath} from "../../api/validation";
 import {createBackup, restoreBackup} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
@@ -28,6 +31,12 @@ import {SepaCreditorSettings} from "../finance/SepaDirectDebit";
 import {DonationSettingsCard} from "../finance/DonationReceipts";
 
 const LAST_BACKUP_KEY = 'lastBackupDate';
+
+/** Error codes of the restore endpoint that have their own message. */
+const RESTORE_ERROR_CODES = [
+    'BACKUP_INVALID', 'BACKUP_TOO_LARGE', 'BACKUP_NOT_SQLITE', 'BACKUP_CORRUPT', 'BACKUP_TOO_NEW',
+    'RESTORE_COPY_FAILED', 'RESTORE_FAILED', 'RESTORE_SYNC_BUSY',
+];
 
 export function Settings() {
     const {t, i18n} = useTranslation();
@@ -51,6 +60,10 @@ export function Settings() {
     const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
     const [confirmOpen, setConfirmOpen] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // The club database is from a newer app version (DATABASE_TOO_NEW).
+    const [databaseTooNew, setDatabaseTooNew] = useState(false);
+    useEffect(() => onDatabaseTooNew(setDatabaseTooNew), []);
 
     const languageCodes = Object.keys(i18n.services.resourceStore.data);
 
@@ -78,10 +91,10 @@ export function Settings() {
                 open: true,
                 message: t("settings.labels.saveSuccess")
             });
-        }, () => {
+        }, (error: unknown) => {
             setSnackBarState({
                 open: true,
-                message: t("settings.labels.saveFails")
+                message: isDatabaseTooNew(error) ? t("databaseTooNew.switch") : t("settings.labels.saveFails")
             })
         });
 
@@ -125,8 +138,12 @@ export function Settings() {
         try {
             await restoreBackup(pendingRestoreFile);
             setSnackBarState({ open: true, message: t("settings.backup.restoreSuccess") });
-        } catch {
-            setSnackBarState({ open: true, message: t("settings.backup.restoreError") });
+        } catch (e) {
+            const code = isAxiosError(e) ? e.response?.data?.code : undefined;
+            const message = code && RESTORE_ERROR_CODES.includes(code)
+                ? t(`settings.backup.restoreErrors.${code}`)
+                : t("settings.backup.restoreError");
+            setSnackBarState({ open: true, message });
         } finally {
             setRestoreLoading(false);
             setPendingRestoreFile(null);
@@ -143,6 +160,10 @@ export function Settings() {
                 title={t("settings.title")}
                 icon={<SettingsIcon fontSize="small" />}
             />
+
+            {databaseTooNew && (
+                <Alert severity="warning" sx={{mb: 2}}>{t("databaseTooNew.settingsHint")}</Alert>
+            )}
 
             <Paper sx={{
                 p: 3,

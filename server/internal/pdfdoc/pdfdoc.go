@@ -29,7 +29,14 @@ type Doc struct {
 	cur     strings.Builder
 	y       int
 	started bool
+	// onNewPage writes e.g. a table header at the top of every further page.
+	onNewPage   func()
+	inPageStart bool
 }
+
+// OnNewPage sets a function that runs at the top of every page started from
+// now on, e.g. to repeat a table header.
+func (d *Doc) OnNewPage(f func()) { d.onNewPage = f }
 
 // New returns an empty A4 document, in landscape orientation if requested.
 func New(landscape bool) *Doc {
@@ -87,6 +94,11 @@ func (d *Doc) NewPage() {
 	d.cur.Reset()
 	d.y = d.h - Margin
 	d.started = false
+	if d.onNewPage != nil && !d.inPageStart {
+		d.inPageStart = true
+		d.onNewPage()
+		d.inPageStart = false
+	}
 }
 
 // Bytes renders the document.

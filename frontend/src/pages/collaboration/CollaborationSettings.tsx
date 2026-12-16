@@ -88,6 +88,7 @@ function Overview({ roles }: { roles: ClubRole[] }) {
     ];
     return (
         <Paper sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {status.syncBlocked && <Alert severity="error">{t('collaboration.status.syncBlocked')}</Alert>}
             <Typography variant="h6">{t('collaboration.settings.overviewTitle')}</Typography>
             <Table size="small">
                 <TableBody>

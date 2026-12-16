@@ -3,6 +3,7 @@ import NotFound from "../pages/NotFound";
 import MainLayout from "../layouts/MainLayout";
 import Dashboard from "../pages/dashboard/Dashboard";
 import Members from "../pages/members/Members";
+import MemberMail from "../pages/members/MemberMail";
 import {Finance} from "../pages/finance/Finance";
 import { Settings } from "../pages/settings/Settings";
 import {EntitiesPage} from "../pages/entities/EntitiesPage";
@@ -18,6 +19,7 @@ import Inventory from "../pages/inventory/Inventory";
 import Tasks from "../pages/tasks/Tasks";
 import Events from "../pages/events/Events";
 import Attendance from "../pages/attendance/Attendance";
+import Reports from "../pages/reports/Reports";
 import Households from "../pages/households/Households";
 import Honors from "../pages/honors/Honors";
 import Qualifications from "../pages/qualifications/Qualifications";
@@ -65,6 +67,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Members />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "members/mail",
+        element: (
+          <RequireAuth>
+            <MemberMail />
           </RequireAuth>
         ),
             },
@@ -147,6 +157,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Attendance />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "reports",
+        element: (
+          <RequireAuth>
+            <Reports />
           </RequireAuth>
         ),
             },
