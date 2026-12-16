@@ -28,8 +28,20 @@ Statt jede Buchung abzutippen, importierst du den Kontoauszug deiner Bank im For
 2. Open ClubManager legt für jede Kontobewegung eine Buchung an: Gutschriften als Einnahme, Lastschriften als Ausgabe. Name und IBAN des Zahlers sowie die Lastschrift-Referenzen werden für den [Zahlungsabgleich](#zahlungsabgleich) gemerkt.
 3. Danach siehst du eine Zusammenfassung, wie viele Buchungen importiert wurden – und für wie viele es einen Vorschlag gibt, welchen offenen Beitrag sie bezahlen. **Zum Zahlungsabgleich** führt direkt zur Prüfung.
 
+Darf dein Gerät im Verein keine Bankdaten bearbeiten, werden die Buchungen ohne Name, IBAN und Referenzen des Zahlers angelegt. Kann Open ClubManager die Berechtigungen deines Geräts gerade nicht ermitteln, bricht der Import mit einem Hinweis ab und legt **keine** Buchung an. Versuche es dann später noch einmal.
+
+#### Doppelte Kontoauszüge
+
+Importierst du einen Kontoauszug ein zweites Mal oder einen, der sich mit einem früheren überschneidet, bucht Open ClubManager nur die neuen Bewegungen. Die Zusammenfassung nennt dann zusätzlich „x Bewegungen bereits vorhanden“. Bereits vorhandene Buchungen bleiben unverändert.
+
+Eine Bewegung gilt als bereits vorhanden, wenn sie dieselbe Bankreferenz hat wie eine schon importierte. Liefert die Bank keine Referenz, vergleicht Open ClubManager Buchungsdatum, Betrag, Konto der Gegenseite und Verwendungszweck. Darf dein Gerät keine Bankdaten bearbeiten, erkennt es doppelte Bewegungen nur an der Bankreferenz: Ohne das Konto der Gegenseite ließen sich zwei gleiche Zahlungen verschiedener Mitglieder (z. B. „Mitgliedsbeitrag 2026“ über 60,00 € am selben Tag) nicht unterscheiden, und eine echte Zahlung könnte verloren gehen. Bewegungen ohne Bankreferenz werden auf einem solchen Gerät deshalb immer gebucht. Zwei wirklich gleiche Bewegungen im selben Auszug (z. B. zwei gleiche Überweisungen am selben Tag) bleiben zwei Buchungen.
+
 !!! warning "Derzeit noch zu beachten"
-    Importiere jeden Kontoauszug **nur einmal**. Bereits importierte Bewegungen werden noch nicht erkannt und würden doppelt gebucht.
+    - Erkannt werden nur Bewegungen, die **auf diesem Gerät** importiert wurden. Importiert ein anderes Vorstandsmitglied denselben Auszug auf seinem Gerät, wird er dort nicht als doppelt erkannt. Vereinbart am besten, wer die Kontoauszüge importiert.
+    - Bewegungen aus der Zeit vor diesem Update und von Hand angelegte Buchungen werden nicht abgeglichen.
+    - Löschst du eine importierte Buchung oder setzt du das Kassenbuch zurück, werden die Bewegungen beim nächsten Import desselben Auszugs wieder angelegt.
+    - Darf dein Gerät keine Bankdaten bearbeiten, werden Bewegungen ohne Bankreferenz bei einem erneuten Import wieder gebucht. Importiere Auszüge ohne Bankreferenz auf einem solchen Gerät daher nur einmal, oder lösche doppelte Buchungen danach von Hand.
+    - Zwei wirklich gleiche Bewegungen ohne Bankreferenz vom selben Konto am selben Tag, die auf **zwei verschiedene** Auszüge verteilt sind, werden beim Import des zweiten Auszugs als doppelt erkannt und nicht gebucht. Prüfe in diesem seltenen Fall die Zusammenfassung und lege die fehlende Buchung von Hand an.
 
 ## Mitgliedsbeiträge
 

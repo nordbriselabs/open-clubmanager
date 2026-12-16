@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"log"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -21,6 +23,9 @@ import (
 
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
+
+// now is the clock for backup file names; tests replace it.
+var now = time.Now
 
 // busyTimeout is how long a connection waits for a lock before failing with
 // SQLITE_BUSY.
@@ -37,11 +42,18 @@ func CleanPath(p string) string {
 // Open opens (creating if necessary) the SQLite database at path with WAL
 // journaling, enforced foreign keys and a busy timeout, and applies all pending
 // migrations. A database still using the pre-UUID schema is backed up next to
-// the original file and its data imported into the new schema.
+// the original file and its data imported into the new schema. A database at a
+// schema version newer than this build knows is refused with ErrSchemaTooNew.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	path = CleanPath(path)
 	if path == "" || path == "." {
 		return nil, errors.New("database path is empty")
+	}
+	// A database a newer app version has migrated is never migrated or
+	// written by this one. The check runs before the connection below, whose
+	// pragmas (journal_mode) would already change the file.
+	if err := checkNotTooNew(ctx, path); err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
 
 	q := url.Values{}
@@ -49,6 +61,10 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// No migration or query relies on functions with side effects in the
+	// schema; a restored backup must not be able to call them from a trigger
+	// or view.
+	q.Add("_pragma", "trusted_schema(0)")
 	// Take the write lock at BEGIN so concurrent writers wait on busy_timeout
 	// instead of failing when upgrading a read transaction.
 	q.Set("_txlock", "immediate")
@@ -67,11 +83,143 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
+	// The authoritative second gate: never migrate a database from a newer
+	// app version. It covers a file checkNotTooNew could not read at all,
+	// and the race where another process (a newer app version, a sync tool
+	// restoring a file) replaced or wrote the database between the checks
+	// in checkNotTooNew and this open.
+	if err := checkSchemaVersion(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
 	if err := migrate(ctx, db, path); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+// checkNotTooNew returns ErrSchemaTooNew if the database at path was migrated
+// by a newer app version. It reads the file over a read-only connection
+// (SQLITE_OPEN_READONLY) without the journal_mode pragma, so the file is not
+// converted to WAL, and an existing -wal is neither checkpointed nor deleted
+// when the connection closes.
+//
+// If the file cannot be read that way (the typical case is a hot rollback
+// journal left by a crash, which SQLite must roll back before anyone may read
+// the file: SQLITE_READONLY_ROLLBACK), the version is read once more over a
+// read-write connection that sets no pragma that writes: only SQLite's normal
+// crash recovery runs, the journal mode is left as it is. Any other problem
+// (no file yet, not readable at all) is left to the regular open, which
+// reports it as before and checks the version once more.
+func checkNotTooNew(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	// Without a -wal or -journal the main file holds every committed change,
+	// and immutable=1 reads it without creating any side file (mode=ro would
+	// create a -wal and -shm for a WAL database and leave them behind).
+	// Otherwise SQLite has to read the -wal through a -shm, which it creates
+	// if missing; that is only an index rebuilt from the -wal. This decision
+	// can race with another process writing the file between exists() and
+	// the open; the check in Open after its PingContext is the authoritative
+	// second gate for that case.
+	immutable := !exists(path+"-wal") && !exists(path+"-journal")
+	err := readSchemaVersionReadOnly(ctx, path, immutable)
+	if err == nil || errors.Is(err, ErrSchemaTooNew) {
+		return err
+	}
+	log.Printf("db: read-only version check of %s failed, retrying with recovery: %v", path, err)
+	err = readSchemaVersionRecovering(ctx, path)
+	if err == nil || errors.Is(err, ErrSchemaTooNew) {
+		return err
+	}
+	log.Printf("db: version check of %s failed, checking after open: %v", path, err)
+	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool) error {
+	q := url.Values{}
+	q.Set("mode", "ro")
+	if immutable {
+		q.Set("immutable", "1")
+	}
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
+}
+
+// readSchemaVersionRecovering reads the schema version over a read-write
+// connection (mode=rw: never creates the file) without journal_mode,
+// synchronous or any other pragma that changes the file. Opening it lets
+// SQLite roll back a hot journal into the main file and delete it, which is
+// its normal crash recovery and leaves the last committed state; queries
+// stay read-only through query_only. A WAL database stays in WAL mode; as
+// on every close of its last connection, SQLite may checkpoint its -wal
+// into the main file, which keeps all committed data.
+func readSchemaVersionRecovering(ctx context.Context, path string) error {
+	q := url.Values{}
+	q.Set("mode", "rw")
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
+}
+
+func readSchemaVersionURI(ctx context.Context, dsn string) error {
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	conn.SetMaxOpenConns(1)
+	err = checkSchemaVersion(ctx, conn)
+	if cerr := conn.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// fileURI turns a file-system path into an SQLite "file:" URI, which is
+// needed for the mode parameter.
+func fileURI(path string) string {
+	return slashPathURI(filepath.ToSlash(path), runtime.GOOS == "windows")
+}
+
+// slashPathURI builds the URI for a path with forward slashes. Characters
+// SQLite would read as part of the URI syntax are percent-encoded. A path
+// starting with "/" (Unix, or a Windows UNC path after ToSlash) gets an empty
+// authority so that it is not taken for a host. On Windows the
+// extended-length prefix ("//?/" after ToSlash, "//?/UNC/" for a share) is
+// dropped: SQLite hands the decoded path to its own Windows path handling,
+// which builds the long-path form itself where it needs one, and keeping
+// the prefix would percent-encode its '?'.
+func slashPathURI(p string, windows bool) string {
+	if windows {
+		if rest, ok := strings.CutPrefix(p, "//?/UNC/"); ok {
+			p = "//" + rest
+		} else if rest, ok := strings.CutPrefix(p, "//?/"); ok {
+			p = rest
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; c {
+		case '%', '?', '#':
+			fmt.Fprintf(&b, "%%%02X", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	if strings.HasPrefix(p, "/") {
+		return "file://" + b.String()
+	}
+	return "file:" + b.String()
 }
 
 func migrate(ctx context.Context, db *sql.DB, path string) error {
@@ -80,11 +228,9 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if legacy {
-		backup := legacyBackupPath(path)
-		if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-			return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+		if err := backupLegacy(ctx, db, path); err != nil {
+			return err
 		}
-		log.Printf("db: legacy schema detected, backup written to %s", backup)
 	}
 
 	migrations, err := fs.Sub(embedMigrations, "migrations")
@@ -112,7 +258,32 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
+// backupLegacy writes a copy of the pre-UUID database at path next to it
+// before it is migrated. The copy holds all member and bank data, so it is
+// created first, only readable by the owner: VACUUM INTO accepts an existing
+// empty file and would otherwise create it with the default mode. O_EXCL keeps
+// an existing file from being overwritten. On failure the copy is removed.
+func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
+	backup := legacyBackupPath(path)
+	f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(backup)
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			_ = os.Remove(backup + suffix)
+		}
+		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
+	}
+	log.Printf("db: legacy schema detected, backup written to %s", backup)
+	return nil
+}
+
 func legacyBackupPath(path string) string {
 	ext := filepath.Ext(path)
-	return fmt.Sprintf("%s.pre-uuid-%s%s", strings.TrimSuffix(path, ext), time.Now().UTC().Format("20060102-150405"), ext)
+	return fmt.Sprintf("%s.pre-uuid-%s%s", strings.TrimSuffix(path, ext), now().UTC().Format("20060102-150405"), ext)
 }

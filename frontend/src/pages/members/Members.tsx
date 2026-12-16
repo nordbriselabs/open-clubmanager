@@ -5,9 +5,9 @@ import MemberTable from "./MemberTable";
 import {Member, canEditData} from "../../api/types";
 import {useAuth} from "../../context/AuthContext";
 import {usePermission} from "../../context/CollaborationContext";
-import {Add, Clear, ManageAccounts} from "@mui/icons-material";
+import {Add, Clear, MailOutline, ManageAccounts} from "@mui/icons-material";
 import {useCallback, useEffect, useState} from "react";
-import {useSearchParams} from "react-router-dom";
+import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
 import {createMember, deleteMembers, fetchMembers} from "../../api/members";
 import {useNotification} from "../../context/NotificationContext";
@@ -53,7 +53,11 @@ export default function Members() {
     const [params, setParams] = useSearchParams();
     const [openMemberId, setOpenMemberId] = useState<string | null>(null);
     const {appRole} = useAuth();
-    const canEdit = canEditData(appRole) && usePermission('membersCore') === 'write';
+    const corePermission = usePermission('membersCore');
+    const contactPermission = usePermission('membersContact');
+    const canEdit = canEditData(appRole) && corePermission === 'write';
+    // Same check as the mail page: the list needs core and contact data.
+    const canMail = corePermission !== 'none' && contactPermission !== 'none';
 
     // Deep links: ?new=1 opens the dialog, ?q= prefills the search (command
     // palette), ?edit=<id> opens a member (household page).
@@ -153,11 +157,18 @@ export default function Members() {
             <PageHeader
                 title={t("members.title")}
                 icon={<ManageAccounts fontSize="small" />}
-                actions={canEdit && (
-                    <Button variant="contained" startIcon={<Add/>} onClick={() => setNewMemberDialogOpen(true)}>
-                        {t("members.create")}
-                    </Button>
-                )}
+                actions={<>
+                    {canMail && (
+                        <Button variant="outlined" startIcon={<MailOutline/>} component={RouterLink} to="/members/mail">
+                            {t("members.mail.open")}
+                        </Button>
+                    )}
+                    {canEdit && (
+                        <Button variant="contained" startIcon={<Add/>} onClick={() => setNewMemberDialogOpen(true)}>
+                            {t("members.create")}
+                        </Button>
+                    )}
+                </>}
             />
             <Box display="flex" justifyContent="flex-start" alignItems="center" mb={2}>
                 <TextField

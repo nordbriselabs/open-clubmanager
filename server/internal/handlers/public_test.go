@@ -37,8 +37,7 @@ func newPublicTestRouter(t *testing.T, adminPassword string) (*API, chi.Router) 
 		DatabasePath:  filepath.Join(t.TempDir(), "club.db"),
 	}, conn)
 	router := chi.NewRouter()
-	openapi.HandlerWithOptions(api, openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router,
-		Middlewares: []openapi.MiddlewareFunc{api.ScopeGuard, auth.MiddlewareAllowing(publicTestSecret, api.AllowAnonymous)}})
+	api.MountAPI(router, auth.MiddlewareAllowing(publicTestSecret, api.AllowAnonymous))
 	router.Post("/api/v2/system/backup", auth.Middleware(publicTestSecret)(http.HandlerFunc(api.BackupDatabase)).ServeHTTP)
 	router.Post("/api/v2/system/restore", auth.Middleware(publicTestSecret)(http.HandlerFunc(api.RestoreDatabase)).ServeHTTP)
 	return api, router
