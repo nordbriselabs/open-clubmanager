@@ -39,14 +39,24 @@ func main() {
 	// A missing file is not created here so that the first-run setup decides
 	// where the database lives.
 	var conn *sql.DB
+	var openErr error
 	if cfg.DatabasePath != "" {
 		sqlitePath := dbpkg.CleanPath(cfg.DatabasePath)
+		// Before deciding on setup: a restore cut off half-way may have left
+		// the database moved aside.
+		if err := handlers.RecoverInterruptedRestore(sqlitePath); err != nil {
+			log.Printf("warning: %v", err)
+		}
+		handlers.RemoveRestoreStaging(sqlitePath)
 		if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
 			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)
 		} else if statErr != nil {
 			log.Printf("warning: failed to stat sqlite database %s: %v", sqlitePath, statErr)
 		} else if opened, dbErr := dbpkg.Open(context.Background(), sqlitePath); dbErr != nil {
+			// A database from a newer app version stays closed and unchanged;
+			// the API then answers DATABASE_TOO_NEW.
 			log.Printf("warning: failed to open database: %v", dbErr)
+			openErr = dbErr
 		} else {
 			conn = opened
 			defer conn.Close()
@@ -67,6 +77,7 @@ func main() {
 	router.Use(guard.Middleware)
 
 	api := handlers.New(&cfg, conn)
+	api.SetDatabaseOpenError(openErr)
 	jwtAuth := auth.Middleware(cfg.JWTSecret, api.ValidateSession)
 	api.MountAPI(router, auth.MiddlewareAllowing(cfg.JWTSecret, api.AllowAnonymous, api.ValidateSession))
 
@@ -115,6 +126,10 @@ func main() {
 	router.Get("/api/v2/attendance/stats", bearerAuthRequired(jwtAuth, api.AttendanceStats))
 	router.Get("/api/v2/attendance/export", bearerAuthRequired(jwtAuth, api.ExportAttendance))
 
+	// Reports as PDF or CSV, built locally.
+	router.Get("/api/v2/reports/members", bearerAuthRequired(jwtAuth, api.MemberListReport))
+	router.Get("/api/v2/reports/cash", bearerAuthRequired(jwtAuth, api.CashReport))
+
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))
 	router.Post("/api/v2/households", bearerAuthRequired(jwtAuth, api.CreateHousehold))
@@ -123,6 +138,9 @@ func main() {
 	router.Get("/api/v2/members/{id}/guardians", bearerAuthRequired(jwtAuth, api.ListGuardians))
 	router.Post("/api/v2/members/{id}/guardians", bearerAuthRequired(jwtAuth, api.CreateGuardian))
 	router.Delete("/api/v2/guardians/{id}", bearerAuthRequired(jwtAuth, api.DeleteGuardian))
+
+	// Recipients for e-mails and letters (BCC list, mailto:, CSV); nothing is sent.
+	router.Get("/api/v2/mail-recipients", bearerAuthRequired(jwtAuth, api.ListMailRecipients))
 
 	// SEPA direct debit runs (pain.008) for member fees.
 	router.Get("/api/v2/sepa/creditor", bearerAuthRequired(jwtAuth, api.GetSEPACreditor))

@@ -42,7 +42,7 @@ fails if a table is missing from it or lacks the sync columns.
 | `finance` | `finance_transactions`, `member_fees`, `fee_models`, `member_fee_models` (1:1 with `members`), `fee_runs`, `fee_charges` (1:1 with `member_fees`), `member_fee_payments`, `donation_settings`, `donors`, `finance_transaction_donations` (1:1 with `finance_transactions`), `donation_receipts`, `donation_receipt_items` | Cash book and membership fees; fee models, the model assigned to a member (no row: by age; `fee_model_id` NULL: exempt) and the billing runs with the period each created fee charges; the confirmed assignments of transactions to fees (positive for payments, negative for returned debits); donation receipts: the club's tax exemption data, external donors with address, the member or donor of a donation and the issued receipts with their items (the log; issuer and recipient data copied, duplicates and voided receipts kept) |
 | `inventory` | `inventory_items`, `inventory_loans` | Club equipment and who has borrowed it |
 | `admin` | – (ACL and club settings, not SQL tables in protocol v1) | |
-| *local only* | `users`, `audit_log`, `user_preferences`, `refresh_tokens`, `password_reset_tokens`, `sync_*` | Device-bound state that must never be synced. `users` holds logins with password hashes; sync identity is the device. `audit_log` records this device's actions; the signed change files are the shared audit trail. |
+| *local only* | `users`, `audit_log`, `user_preferences`, `refresh_tokens`, `password_reset_tokens`, `finance_import_keys`, `sync_*` | Device-bound state that must never be synced. `users` holds logins with password hashes; sync identity is the device. `audit_log` records this device's actions; the signed change files are the shared audit trail. `finance_import_keys` holds, per transaction imported from a CAMT.053 statement on this device, the SHA-256 key the import uses to skip entries imported before. On a device that may write `members.bank` the key of an entry without bank reference is derived from the payer's IBAN, so the table stays out of the `finance` scope; on a device without that permission only entries with a bank reference get a key, and it never contains the IBAN. The table has no foreign key (a sync rebuild deletes and reinserts transactions with the same ids); deleting a transaction, resetting the cash book and joining a club remove the keys, every import first removes the keys of transactions that are no longer live (e.g. deleted on another device and synced), and the import counts only keys of live transactions. |
 
 A member without contact data or bank details has no row in the respective
 table; clearing all fields of a part tombstones its row. This keeps scopes the
@@ -104,6 +104,7 @@ clears its flag.
 | `sync_history` | Ops of accepted segments with author, seq and clock, own ones included |
 | `sync_clock_epochs` | Current clock epoch per scope (from the newest ACL) |
 | `sync_clock_warnings` | Devices whose ops carried an HLC more than an hour ahead |
+| `sync_restore_marks` | High-water marks (JSON) of a database replaced by a restore that could not be carried over; a later restore is checked against them. `sync_club.restore_blocked` says why sync is blocked after such a restore (`docs/sync-protocol.md` §8.4) |
 
 Rows that existed before this bookkeeping (or were imported from a legacy
 database) have no field clocks and no outbox entries. Creating a club gives
@@ -134,3 +135,11 @@ goes through the same path.
    Write synced tables only through the store's `writer`.
 3. Put sensitive fields into a table of the narrowest scope rather than adding
    columns to a broader one.
+4. Add synthetic rows for the new version to `upgradeSeeds` in
+   `server/internal/db/upgrade_test.go`. The upgrade test applies the
+   migrations one at a time, writes these rows after each version, and checks
+   after every migration and after the last one that all rows written before
+   are still there with unchanged values in the columns that still exist. It
+   fails while a migration has no entry, a table has no row or a column is
+   `NULL` in every row. A migration that drops rows on purpose (only rows that
+   cannot hold user data) lists the table in `upgradeDroppedTables`.

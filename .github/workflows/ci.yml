@@ -1,16 +1,25 @@
 name: CI
 
+# Keep exactly these two triggers. The checks run untrusted PR code, so they must never run
+# with the base repo's write token or secrets.
 on:
-  push:
-    branches: [main]
   pull_request:
-    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Shared guardrails of the nordbriselabs harness (migrations, skipped tests, secrets, ...).
+  guardrails:
+    uses: nordbriselabs/harness/.github/workflows/guardrails.yml@main
+    with:
+      migrations-path: server/internal/db/migrations/
+
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -18,6 +27,8 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -42,6 +53,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -64,6 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -80,20 +95,22 @@ jobs:
       - name: Build user documentation
         run: mkdocs build --strict
 
-  # Guardrails of the autonomous agent team (CLAUDE.md → "Guardrails").
-  guardrails:
+  # Project rules the harness guardrails do not cover (scripts/guard/check-diff.mjs).
+  project-rules:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Test the guard scripts
-        run: node --test '.claude/hooks/*.test.mjs' 'scripts/guard/*.test.mjs'
+      - name: Test the project check
+        run: node --test scripts/guard/check-diff.test.mjs
 
-      - name: Check the diff against the base branch
-        if: github.event_name == 'pull_request'
-        run: node scripts/guard/check-diff.mjs "origin/${GITHUB_BASE_REF}"
+      - name: Check the diff against the base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: node scripts/guard/check-diff.mjs "$BASE_SHA"
