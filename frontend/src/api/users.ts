@@ -20,6 +20,7 @@ export async function deleteAppUser(id: string): Promise<void> {
     await api.delete(`/users/${id}`);
 }
 
-export async function changePassword(newPassword: string, currentPassword?: string): Promise<void> {
+/** Changes the signed-in user's own password; the current one is required. */
+export async function changePassword(newPassword: string, currentPassword: string): Promise<void> {
     await api.post('/auth/change-password', { newPassword, currentPassword });
 }

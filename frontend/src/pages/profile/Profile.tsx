@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Avatar, Box, Button, Paper, Snackbar, TextField, Typography } from "@mui/material";
 import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import LockIcon from "@mui/icons-material/Lock";
+import { isAxiosError } from "axios";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { getProfile, login } from "../../api/authentication";
 import { setAccessToken as setApiAccessToken } from "../../api/api";
@@ -9,9 +11,24 @@ import { changePassword } from "../../api/users";
 import PageHeader from "../../components/common/PageHeader";
 import { useTranslation } from "react-i18next";
 
+/** The server's password policy (server/internal/handlers/password_policy.go). */
+const MIN_PASSWORD_LENGTH = 8;
+
+/** Picks the message for a failed password change from the server's answer. */
+function changePasswordErrorKey(err: unknown): string {
+    if (!isAxiosError(err)) return "profile.changePassword.error";
+    const code = (err.response?.data as { code?: string } | undefined)?.code;
+    if (err.response?.status === 429) return "profile.changePassword.tooManyAttempts";
+    if (code === "WRONG_PASSWORD") return "profile.changePassword.wrongCurrent";
+    if (code === "PASSWORD_TOO_SHORT") return "profile.changePassword.tooShort";
+    if (code === "KEYS_PASSWORD_MISMATCH") return "profile.changePassword.keysPasswordMismatch";
+    return "profile.changePassword.error";
+}
+
 export default function Profile() {
     const { t } = useTranslation();
-    const { accessToken, appRole, setAccessToken } = useAuth();
+    const navigate = useNavigate();
+    const { accessToken, appRole, setAccessToken, logout } = useAuth();
     const [email, setEmail] = useState("");
 
     const [currentPassword, setCurrentPassword] = useState("");
@@ -40,29 +57,41 @@ export default function Profile() {
 
     const initials = email ? email.charAt(0).toUpperCase() : "?";
 
+    const showError = (message: string) => setSnack({ open: true, message, severity: "error" });
+
     const handleChangePassword = async () => {
-        if (newPassword.length < 8) {
-            setSnack({ open: true, message: t("profile.changePassword.tooShort"), severity: "error" });
+        // Count characters like the server's password policy does.
+        if ([...newPassword].length < MIN_PASSWORD_LENGTH) {
+            showError(t("profile.changePassword.tooShort"));
             return;
         }
         if (newPassword !== confirmPassword) {
-            setSnack({ open: true, message: t("profile.changePassword.mismatch"), severity: "error" });
+            showError(t("profile.changePassword.mismatch"));
             return;
         }
         setPwLoading(true);
         try {
-            await changePassword(newPassword, currentPassword || undefined);
+            await changePassword(newPassword, currentPassword);
+        } catch (err) {
+            showError(t(changePasswordErrorKey(err)));
+            setPwLoading(false);
+            return;
+        }
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        try {
             // The server revokes all tokens issued before the change,
             // including this session's; sign in again with the new password.
             const { accessToken: token } = await login(email, newPassword);
             setApiAccessToken(token);
             setAccessToken(token);
-            setCurrentPassword("");
-            setNewPassword("");
-            setConfirmPassword("");
             setSnack({ open: true, message: t("profile.changePassword.success"), severity: "success" });
         } catch {
-            setSnack({ open: true, message: t("profile.changePassword.error"), severity: "error" });
+            // The password is changed, but this session has ended.
+            logout();
+            // The login page shows setupWarning as a notice above the form.
+            navigate("/login", { replace: true, state: { email, setupWarning: t("profile.changePassword.signInAgain") } });
         } finally {
             setPwLoading(false);
         }
@@ -106,18 +135,24 @@ export default function Profile() {
                         {t("profile.changePassword.title")}
                     </Typography>
                 </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {t("profile.changePassword.hint")}
+                </Typography>
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                     <TextField
                         label={t("profile.changePassword.currentPassword")}
                         type="password"
+                        autoComplete="current-password"
                         value={currentPassword}
                         onChange={(e) => setCurrentPassword(e.target.value)}
                         fullWidth
                         size="small"
+                        required
                     />
                     <TextField
                         label={t("profile.changePassword.newPassword")}
                         type="password"
+                        autoComplete="new-password"
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         fullWidth
@@ -127,6 +162,7 @@ export default function Profile() {
                     <TextField
                         label={t("profile.changePassword.confirmPassword")}
                         type="password"
+                        autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         fullWidth
@@ -136,7 +172,7 @@ export default function Profile() {
                     <Button
                         variant="contained"
                         onClick={handleChangePassword}
-                        disabled={pwLoading || !newPassword || !confirmPassword}
+                        disabled={pwLoading || !currentPassword || !newPassword || !confirmPassword}
                         sx={{ alignSelf: "flex-start" }}
                     >
                         {pwLoading ? t("profile.changePassword.saving") : t("profile.changePassword.save")}

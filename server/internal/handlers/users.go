@@ -1,15 +1,19 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -162,12 +166,21 @@ func (a *API) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ChangePassword lets the currently authenticated user change their own password.
-// Admins may omit currentPassword; other users must supply it.
+// ChangePassword lets the currently authenticated user change their own
+// password. Everyone, administrators included, must supply the current
+// password: a session alone (an unattended, unlocked app) must not be enough
+// to take over the account. Wrong current passwords count towards the login
+// lockout of the account and the source address.
 func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, openapi.ErrorResponse{Error: "unauthorized"})
+		return
+	}
+	email := claims.Email
+	if wait := a.logins.retryAfter(email, r); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Round(time.Second).Seconds())))
+		writeJSON(w, http.StatusTooManyRequests, openapi.ErrorResponse{Error: "too many failed attempts, try again later"})
 		return
 	}
 	st, ok := a.requireStore(w)
@@ -180,62 +193,30 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
 	}
-
 	if req.NewPassword == "" {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "newPassword is required"})
 		return
 	}
+	if req.CurrentPassword == nil || *req.CurrentPassword == "" {
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "currentPassword is required"})
+		return
+	}
+	current := *req.CurrentPassword
 	if !checkPasswordPolicy(w, req.NewPassword, "newPassword") {
 		return
 	}
-
-	email := claims.Email
-
-	// Check whether this is the config-based admin.
-	if email == a.cfg.AdminEmail {
-		if claims.AppRole != openapi.ADMIN && req.CurrentPassword != nil {
-			if bcrypt.CompareHashAndPassword([]byte(a.cfg.AdminPassword), []byte(*req.CurrentPassword)) != nil {
-				writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Error: "current password is incorrect"})
-				return
-			}
-		} else if claims.AppRole != openapi.ADMIN && req.CurrentPassword == nil {
-			writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "currentPassword is required"})
-			return
-		}
-
-		hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to hash password"})
-			return
-		}
-		a.cfg.AdminPassword = string(hash)
-		a.cfg.AdminTokensValidAfter = time.Now().Unix()
-		if err := saveConfig(a); err != nil {
-			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
-			return
-		}
-		a.revokeAdminRefreshTokens(r.Context())
-		writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
+	// One change at a time: a second change that checked the same current
+	// password before the first one stored the new one would otherwise set
+	// its password while the device keys stay on the first one's.
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+	if !a.checkPassword(r, current) {
+		a.logins.failure(email, r)
+		code := "WRONG_PASSWORD"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "current password is incorrect"})
 		return
 	}
-
-	// DB user: verify current password unless caller is admin.
-	user, err := st.GetUserByEmail(r.Context(), email)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, openapi.ErrorResponse{Error: "user not found"})
-		return
-	}
-
-	if claims.AppRole != openapi.ADMIN {
-		if req.CurrentPassword == nil || *req.CurrentPassword == "" {
-			writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "currentPassword is required"})
-			return
-		}
-		if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(*req.CurrentPassword)) != nil {
-			writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Error: "current password is incorrect"})
-			return
-		}
-	}
+	a.logins.success(email)
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -243,11 +224,69 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := st.SetUserPassword(r.Context(), email, string(hash)); err != nil {
-		writeStoreError(w, err, "user not found", "failed to update password")
+	// The device keys of collaboration mode are protected with the login
+	// password of the user who set it up. Re-encrypt them first; if the new
+	// password cannot be stored afterwards, they go back to the old one.
+	rewrap := a.collab.ChangePassphrase
+	if a.rewrapKeys != nil {
+		rewrap = a.rewrapKeys
+	}
+	rewrapped, err := rewrap(r.Context(), current, req.NewPassword)
+	if errors.Is(err, collab.ErrKeysPassphraseUnknown) {
+		log.Printf("change password: re-encrypt collaboration keys: %v; the login keeps the old password, "+
+			"but the collaboration keys may now be protected with the new password", err)
+		code := "KEYS_PASSWORD_MISMATCH"
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+			Error: "password not changed, but the collaboration keys may now be protected with the new password"})
+		return
+	}
+	if err != nil {
+		log.Printf("change password: re-encrypt collaboration keys: %v", err)
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to re-encrypt the collaboration keys"})
+		return
+	}
+	// undoRewrap puts the device keys back on the old password after the new
+	// one could not be stored. If that fails too, it answers with
+	// KEYS_PASSWORD_MISMATCH and returns false: the login stays on the old
+	// password, but the keys now need the new one to unlock.
+	undoRewrap := func() bool {
+		if !rewrapped {
+			return true
+		}
+		if _, err := rewrap(context.WithoutCancel(r.Context()), req.NewPassword, current); err != nil {
+			log.Printf("change password: restore collaboration keys: %v; the login keeps the old password, "+
+				"but the collaboration keys are now protected with the new password", err)
+			code := "KEYS_PASSWORD_MISMATCH"
+			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+				Error: "password not changed, but the collaboration keys are now protected with the new password"})
+			return false
+		}
+		return true
+	}
+
+	if email == a.cfg.AdminEmail {
+		oldHash, oldCutoff := a.cfg.AdminPassword, a.cfg.AdminTokensValidAfter
+		a.cfg.AdminPassword = string(hash)
+		a.cfg.AdminTokensValidAfter = time.Now().Unix()
+		if err := saveConfig(a); err != nil {
+			a.cfg.AdminPassword, a.cfg.AdminTokensValidAfter = oldHash, oldCutoff
+			if undoRewrap() {
+				writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
+			}
+			return
+		}
+		a.revokeAdminRefreshTokens(r.Context())
+		writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
 		return
 	}
 
+	// SetUserPassword moves updated_at, which revokes older sessions.
+	if err := st.SetUserPassword(r.Context(), email, string(hash)); err != nil {
+		if undoRewrap() {
+			writeStoreError(w, err, "user not found", "failed to update password")
+		}
+		return
+	}
 	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
 }
 

@@ -464,7 +464,12 @@
             "success": "Mot de passe changé avec succès.",
             "error": "Impossible de changer le mot de passe.",
             "tooShort": "Le mot de passe doit comporter au moins 8 caractères.",
-            "mismatch": "Les mots de passe ne correspondent pas."
+            "mismatch": "Les mots de passe ne correspondent pas.",
+            "hint": "Pour votre sécurité, votre mot de passe actuel est nécessaire. Après la modification, toutes les autres connexions avec ce compte prennent fin.",
+            "wrongCurrent": "Le mot de passe actuel n'est pas correct.",
+            "keysPasswordMismatch": "Le mot de passe n'a pas été changé, mais la clé d'appareil de la collaboration est déjà protégée par le nouveau mot de passe. Changez à nouveau le mot de passe pour le même nouveau mot de passe.",
+            "tooManyAttempts": "Trop de tentatives erronées. Veuillez patienter un moment puis réessayer.",
+            "signInAgain": "Mot de passe changé. Veuillez vous reconnecter avec le nouveau mot de passe."
         }
     },
     "users": {
