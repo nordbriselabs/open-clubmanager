@@ -77,7 +77,7 @@ func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Prov
 		if err != nil {
 			return "", fmt.Errorf("backup before migration to %s failed, no migration was attempted: %w", backup, err)
 		}
-		log.Printf("db: schema version %d has pending migrations, backup written to %s", version, backup)
+		log.Printf("db: schema version %d has pending migrations, backup written to %s", version, filepath.Base(backup))
 		return backup, nil
 	}
 	return "", fmt.Errorf("backup before migration failed, no migration was attempted: %d names for schema version %d are taken: %w",
