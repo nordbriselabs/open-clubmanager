@@ -59,7 +59,9 @@ Recommendations:
 
 If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` (schema version and time in UTC with milliseconds; if the name is taken, a number like `-1` follows). The copy is checked and fully written to disk before the database is changed. While it is being created, its name ends in `.tmp`. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
 
-The copies stay until you delete them yourself. They contain all member and bank data, and so does a `.tmp` file left over after a crash or power failure. Delete copies you no longer need. They do not replace a backup of your own in another place.
+The copies stay until you delete them yourself. They contain all member and bank data. Delete copies you no longer need. They do not replace a backup of your own in another place.
+
+If creating a copy is cut off, for example by a crash or power failure, a file ending in `.tmp` can be left over (perhaps with files of the same name ending in `-wal`, `-shm` or `-journal`). It is **not encrypted** and can contain all member and bank data. Open ClubManager takes care of it itself **on the next start**, even if no new copy is made then or the disk is full: if the database was not changed since, the `.tmp` file is deleted, because the database then holds everything it holds. If the database was changed since, the `.tmp` file may be the only copy from before (for example after a power failure on Windows or on a network drive). It is then checked and kept as a finished copy without `.tmp`; if that is not possible, it stays as it is and you can delete it yourself if you do not need it. Only files whose name is exactly such an automatic copy plus `.tmp` are affected; finished copies without `.tmp` stay.
 
 ### Restoring a backup
 

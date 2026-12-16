@@ -44,7 +44,9 @@ func CleanPath(p string) string {
 
 // Open opens (creating if necessary) the SQLite database at path with WAL
 // journaling, enforced foreign keys and a busy timeout, and applies all pending
-// migrations. Before pending migrations change an existing database, a checked
+// migrations. It first deals with temporary copies of automatic backups that
+// a crash left next to the database (removeLeftoverTempBackups). Before
+// pending migrations change an existing database, a checked
 // backup is written next to it (see backupBeforeMigration); if that fails,
 // nothing is migrated. A database still using the pre-UUID schema is backed up next to
 // the original file and its data imported into the new schema. A database at a
@@ -54,6 +56,10 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" || path == "." {
 		return nil, errors.New("database path is empty")
 	}
+	// Temporary copies a crash left behind hold all data in clear text. They
+	// go first, before anything can fail or a new backup is written, unless
+	// one may be the only backup from before a migration.
+	removeLeftoverTempBackups(ctx, path)
 	// A database a newer app version has migrated is never migrated or
 	// written by this one. The check runs before the connection below, whose
 	// pragmas (journal_mode) would already change the file.
@@ -149,6 +155,12 @@ func exists(path string) bool {
 }
 
 func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool) error {
+	return readSchemaVersionURI(ctx, readOnlyDSN(path, immutable))
+}
+
+// readOnlyDSN opens the database at path read-only (SQLITE_OPEN_READONLY),
+// with immutable=1 if immutable, without any pragma that changes the file.
+func readOnlyDSN(path string, immutable bool) string {
 	q := url.Values{}
 	q.Set("mode", "ro")
 	if immutable {
@@ -157,7 +169,7 @@ func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool)
 	q.Add("_pragma", "query_only(1)")
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
-	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
+	return fileURI(path) + "?" + q.Encode()
 }
 
 // readSchemaVersionRecovering reads the schema version over a read-write
@@ -294,12 +306,17 @@ func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
-// withoutPath drops the path an *os.PathError carries, so that a log line
-// does not name the user's directories, which usually hold their name.
+// withoutPath drops the paths an *os.PathError or *os.LinkError (os.Link,
+// os.Rename) carries, so that a log line does not name the user's
+// directories, which usually hold their name.
 func withoutPath(err error) error {
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
 		return pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.Err
 	}
 	return err
 }
