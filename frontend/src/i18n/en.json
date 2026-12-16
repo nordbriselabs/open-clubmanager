@@ -439,10 +439,15 @@
                 "RESTORE_FAILED": "The backup could not be restored. The previous database is still active.",
                 "RESTORE_SYNC_BUSY": "Synchronisation is still running, so nothing was restored. The current data is unchanged. Please try again later."
             },
+            "preRestoreCopy": {
+                "notice": "A copy of the previous database is kept here. It is not encrypted and contains all member and bank data:",
+                "retention": "The copy is deleted automatically on the first start from {{date}}, and also when you restore a backup the next time. As long as synchronisation is blocked after the restore, Open ClubManager deletes none of these copies."
+            },
             "lastBackup": "Last backup",
             "never": "No backup created yet",
             "confirmTitle": "Confirm Restore",
             "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? The backup is checked first, and a copy of the current database is kept in the data folder.",
+            "confirmOlderCopies": "An older copy from an earlier restore is deleted in the process.",
             "confirmButton": "Restore now",
             "selectFile": "Select backup file (.zip)"
         }
@@ -459,7 +464,12 @@
             "success": "Password changed successfully.",
             "error": "Failed to change password.",
             "tooShort": "Password must be at least 8 characters long.",
-            "mismatch": "Passwords do not match."
+            "mismatch": "Passwords do not match.",
+            "hint": "For your security you need your current password. After the change, all other sign-ins with this account end.",
+            "wrongCurrent": "The current password is not correct.",
+            "keysPasswordMismatch": "The password was not changed, but the collaboration device key is already protected with the new password. Change the password again to the same new password.",
+            "tooManyAttempts": "Too many wrong attempts. Please wait a moment and try again.",
+            "signInAgain": "Password changed. Please sign in again with the new password."
         }
     },
     "users": {

@@ -6,6 +6,7 @@ import Members from "../pages/members/Members";
 import MemberMail from "../pages/members/MemberMail";
 import {Finance} from "../pages/finance/Finance";
 import { Settings } from "../pages/settings/Settings";
+import Profile from "../pages/profile/Profile";
 import {EntitiesPage} from "../pages/entities/EntitiesPage";
 import Login from "../pages/login/Login";
 import ForgotPassword from "../pages/login/ForgotPassword";
@@ -91,6 +92,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Settings />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "profile",
+        element: (
+          <RequireAuth>
+            <Profile />
           </RequireAuth>
         ),
             },

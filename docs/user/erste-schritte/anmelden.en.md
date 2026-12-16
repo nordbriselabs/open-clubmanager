@@ -3,6 +3,7 @@ routes:
   - /login
   - /forgot-password
   - /reset-password
+  - /profile
 ---
 
 # Login & password
@@ -15,13 +16,20 @@ You stay logged in while the program is open, also when the page is reloaded. If
 
 ## Changing your password
 
-!!! note "Not available yet"
-    A profile page for changing your own password exists but cannot be reached from the menu yet. Until then, an administrator can delete your account in [user management](../funktionen/benutzer.md) and create it again with a new password.
+You change your own password on your profile page:
 
-The new password must be at least 8 characters long.
+1. Click your account at the bottom left of the sidebar → **Profile**.
+2. Under **Change Password**, enter your **current password**. This applies to every role, administrators included.
+3. Enter the **new password** twice and click **Change Password**.
+
+The new password must be at least 8 characters long. After the change you stay logged in on this device; all other sessions of your account end.
+
+If you enter the current password wrongly several times, your account is locked for a short time, just like at login. Wait a moment and try again.
 
 !!! warning "Collaboration: your password protects the device key"
-    When [collaboration](../zusammenarbeit/index.md) is turned on, your password also protects this device's key. Remember it well.
+    When [collaboration](../zusammenarbeit/index.md) is turned on, your password also protects this device's key. Remember it well. When you change your password on the profile page, the device key is protected with the new password automatically. A **reset** through "Forgot password?" cannot do this, because the old password is missing.
+
+    Rarely, the new password cannot be stored after the device key has already been switched, and the key cannot be switched back. The profile page then reports that the password was not changed, but the device key is already protected with the new password. You still log in with the old password. Change the password again right away to **the same new password**; afterwards your login and the device key match again.
 
 ## Forgot password
 

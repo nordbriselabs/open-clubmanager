@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Avatar, Box, ButtonBase, Divider, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import AccountCircleOutlined from "@mui/icons-material/AccountCircleOutlined";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import SettingsOutlined from "@mui/icons-material/SettingsOutlined";
 import UnfoldMoreRoundedIcon from "@mui/icons-material/UnfoldMoreRounded";
@@ -21,7 +22,7 @@ type Props = {
     onNavigate?: () => void;
 };
 
-/** The signed-in user at the foot of the sidebar, with settings and sign-out. */
+/** The signed-in user at the foot of the sidebar, with profile, settings and sign-out. */
 export default function AccountMenu({ collapsed, onNavigate }: Props) {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -109,6 +110,10 @@ export default function AccountMenu({ collapsed, onNavigate }: Props) {
                     <Typography sx={{ fontWeight: 600, fontSize: "0.9rem", wordBreak: "break-all" }}>{email}</Typography>
                 </Box>
                 <Divider />
+                <MenuItem onClick={() => go("/profile")}>
+                    <ListItemIcon><AccountCircleOutlined fontSize="small" /></ListItemIcon>
+                    {t("menu.profile")}
+                </MenuItem>
                 <MenuItem onClick={() => go("/settings")}>
                     <ListItemIcon><SettingsOutlined fontSize="small" /></ListItemIcon>
                     {t("nav.settings")}

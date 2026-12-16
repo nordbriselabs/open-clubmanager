@@ -4,8 +4,32 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
-!!! success "Aktuell keine manuellen Schritte nötig"
-    Bisher gibt es keine Version, die Handarbeit beim Update erfordert.
+## Nächste Version – Kopien vor dem Einspielen werden aufgeräumt
+
+**Betrifft:** alle, die schon einmal eine Sicherung eingespielt haben
+**Aufwand:** ca. 5 Minuten
+
+### Was ändert sich?
+
+Beim Einspielen einer Sicherung legt Open ClubManager eine Kopie der bisherigen Datenbank an (`<Name>.pre-restore-<Datum>-<Uhrzeit>.db` im Ordner der Datenbank). Bisher blieben diese Kopien für immer liegen. Ab dieser Version bleibt nur die neueste Kopie erhalten, und sie wird nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md)). Schon beim **ersten Start nach dem Update** werden vorhandene Kopien gelöscht, die älter als 30 Tage sind – außer solange die Synchronisierung nach einem Einspielen gesperrt ist.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+2. Im Ordner der Datenbank nach Dateien suchen, deren Name `.pre-restore-` enthält. Willst du eine davon behalten, verschiebe sie samt gleichnamiger `-wal`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.
+
+### Nach dem Update
+
+1. Nichts zu tun. Kopien, die du verschoben hast, bleiben erhalten.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden. Ist die Synchronisierung nach einem Einspielen gesperrt, löscht Open ClubManager keine Kopie, bis die Sperre aufgehoben ist.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Bereits gelöschte Kopien kommen dadurch nicht zurück.
 
 Die vollständige Liste der Änderungen jeder Version findest du auf der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases).
 

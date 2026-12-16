@@ -90,7 +90,7 @@ func (s *PassphraseFileStore) Save(d *Device) (string, error) {
 		return "", err
 	}
 
-	name := "device-" + d.ID + ".key.age"
+	name := fileName(d.ID)
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return "", err
 	}
@@ -98,6 +98,14 @@ func (s *PassphraseFileStore) Save(d *Device) (string, error) {
 		return "", err
 	}
 	return fileRefPrefix + name, nil
+}
+
+func fileName(deviceID string) string { return "device-" + deviceID + ".key.age" }
+
+// Ref returns the reference Save returns for the device with id deviceID,
+// without writing anything.
+func (s *PassphraseFileStore) Ref(deviceID string) string {
+	return fileRefPrefix + fileName(deviceID)
 }
 
 func (s *PassphraseFileStore) Load(ref string) (*KeyPair, error) {

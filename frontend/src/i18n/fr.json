@@ -439,10 +439,15 @@
                 "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
                 "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard."
             },
+            "preRestoreCopy": {
+                "notice": "Une copie de l'ancienne base de données est conservée ici. Elle n'est pas chiffrée et contient toutes les données des membres et les données bancaires :",
+                "retention": "La copie est supprimée automatiquement au premier démarrage à partir du {{date}}, ainsi qu'à la prochaine restauration d'une sauvegarde. Tant que la synchronisation reste bloquée après la restauration, Open ClubManager ne supprime aucune de ces copies."
+            },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
             "confirmTitle": "Confirmer la restauration",
             "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? La sauvegarde est d'abord vérifiée, et une copie de la base de données actuelle est conservée dans le dossier des données.",
+            "confirmOlderCopies": "Une copie plus ancienne issue d'une restauration précédente est alors supprimée.",
             "confirmButton": "Restaurer maintenant",
             "selectFile": "Sélectionner le fichier de sauvegarde (.zip)"
         }
@@ -459,7 +464,12 @@
             "success": "Mot de passe changé avec succès.",
             "error": "Impossible de changer le mot de passe.",
             "tooShort": "Le mot de passe doit comporter au moins 8 caractères.",
-            "mismatch": "Les mots de passe ne correspondent pas."
+            "mismatch": "Les mots de passe ne correspondent pas.",
+            "hint": "Pour votre sécurité, votre mot de passe actuel est nécessaire. Après la modification, toutes les autres connexions avec ce compte prennent fin.",
+            "wrongCurrent": "Le mot de passe actuel n'est pas correct.",
+            "keysPasswordMismatch": "Le mot de passe n'a pas été changé, mais la clé d'appareil de la collaboration est déjà protégée par le nouveau mot de passe. Changez à nouveau le mot de passe pour le même nouveau mot de passe.",
+            "tooManyAttempts": "Trop de tentatives erronées. Veuillez patienter un moment puis réessayer.",
+            "signInAgain": "Mot de passe changé. Veuillez vous reconnecter avec le nouveau mot de passe."
         }
     },
     "users": {
