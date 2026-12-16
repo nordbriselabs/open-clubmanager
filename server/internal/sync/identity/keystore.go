@@ -13,6 +13,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -94,7 +95,7 @@ func (s *PassphraseFileStore) Save(d *Device) (string, error) {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return "", err
 	}
-	if err := writeFileAtomic(filepath.Join(s.Dir, name), buf.Bytes()); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(s.Dir, name), buf.Bytes()); err != nil {
 		return "", err
 	}
 	return fileRefPrefix + name, nil
@@ -156,25 +157,4 @@ func (s *PassphraseFileStore) Load(ref string) (*KeyPair, error) {
 		return nil, errors.New("identity: key file does not match its device id")
 	}
 	return k, nil
-}
-
-// writeFileAtomic writes data to a temp file next to path and renames it.
-func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-key-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }
