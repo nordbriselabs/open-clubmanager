@@ -169,23 +169,47 @@ above). See `server/internal/db/premigration.go`.
 A crash or power loss while a backup is written can leave its `.tmp` file
 behind. It is **not encrypted**, may be complete and then holds all member and
 bank data. A `.tmp` can also be a second name (hard link) of a finished backup
-if removing that name failed after the link. So on every `Open`, first thing,
-before the schema checks and before any backup is written, whether or not
-migrations are pending, `removeLeftoverTempBackups` deletes in the folder of
-the database:
+if removing that name failed after the link. And where the directory cannot be
+flushed (Windows, network drives that reject it), a power loss just after a
+successful migration can lose the backup's name while the checked `.tmp`
+survives: it is then the only backup from before the migration.
 
-- regular files whose name is exactly an automatic backup name of this
-  database plus `.tmp`: `<name>.pre-migration-v<N>-<yyyymmdd-hhmmss>[.mmm][-n].db.tmp`
-  (with or without milliseconds) and `<name>.pre-uuid-<yyyymmdd-hhmmss>.db.tmp`;
-- their `-wal`, `-shm` and `-journal` files, also when the `.tmp` main file is
-  missing.
+So on every `Open`, first thing, before the schema checks and before any
+backup is written, whether or not migrations are pending,
+`removeLeftoverTempBackups` looks at the regular files in the folder of the
+database whose name is exactly an automatic backup name of this database plus
+`.tmp`: `<name>.pre-migration-v<N>-<yyyymmdd-hhmmss>[.mmm][-n].db.tmp` (with or
+without milliseconds, version `N`) and `<name>.pre-uuid-<yyyymmdd-hhmmss>.db.tmp`
+(version 0). Such a `.tmp` is
+
+- **deleted** if it is a second name of its finished backup (checked with
+  `os.SameFile`; the backup stays intact);
+- **deleted** if the schema version of the database, read read-only, is not
+  higher than `N`: no migration ran since, so the database still holds
+  everything the copy holds;
+- otherwise **kept as the backup**: it is checked like a new backup
+  (integrity and schema version `N`), flushed and given its backup name
+  without replacing a file, then the directory is flushed where possible;
+- otherwise **left as it is**: when the schema version of the database cannot
+  be read (for example the database file is missing), the check fails, the
+  backup name is taken by another file, a `-journal` file lies next to the
+  copy (opening it could roll the journal back) or flushing or renaming
+  fails. The next start tries again.
+
+Their `-wal`, `-shm` and `-journal` files go with them: they are deleted
+unless their `.tmp` is still there afterwards, so also when it is missing.
 
 Symbolic links, directories, finished backups, other databases' files, other
 endings and other copies (`.pre-restore-` and so on) are never touched. Files
-are only unlinked, never overwritten, so deleting a `.tmp` that is a second
-name of a finished backup (checked with `os.SameFile` and logged as such)
-leaves the backup intact. A failure is logged with the file name only and
-never stops `Open` or the migration; the next start tries again. See
+are only unlinked or renamed without replacing, never overwritten. A failure
+is logged with the file name only and never stops `Open` or the migration.
+
+`Open` takes no lock for this. In the server, `Open` for the same path can run
+concurrently (setup and the database switch call it without `dbMu`, a restore
+under `dbMu`), so one `Open` can delete the `.tmp` another is still writing;
+that backup then fails and nothing is migrated. A `.tmp` is kept only once the
+database is past its version, which a migration reaches only after the backup
+got its name, so no backup in progress is taken over. See
 `server/internal/db/tempcleanup.go`.
 
 ## Copies next to the database
