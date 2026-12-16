@@ -47,6 +47,13 @@ So geht es weiter:
 2. Die neueste Version von der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases) installieren.
 3. Open ClubManager starten. Deine Daten sind wieder da.
 
+Willst du bei der älteren Version bleiben, zum Beispiel nach dem Weg [zurück zur alten Version](#zuruck-zur-alten-version), klicke im Hinweis auf **Zu den Einstellungen**. Dort kannst du trotz des Hinweises:
+
+- eine **Datensicherung wiederherstellen**, etwa die von vor dem Update. Die Datenbank aus der neueren Version wird dabei nicht gelöscht, sondern als Kopie daneben aufbewahrt.
+- eine **andere Datenbank wählen**.
+
+Danach arbeitet Open ClubManager wieder normal.
+
 Wählst du in den Einstellungen oder bei der Einrichtung eine Datenbank aus einer neueren Version, erscheint derselbe Hinweis; die bisherige Datenbank bleibt dann geöffnet.
 
 ## Updates bei der Zusammenarbeit

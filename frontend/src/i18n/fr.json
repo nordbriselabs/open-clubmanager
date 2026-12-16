@@ -1,7 +1,9 @@
 {
     "databaseTooNew": {
         "title": "Veuillez mettre à jour Open ClubManager",
-        "message": "Les données de l'association ont déjà été ouvertes avec une version plus récente d'Open ClubManager. Cette version ne peut pas les lire. Pour qu'elles restent intactes, elles n'ont pas été modifiées. Installez la dernière version et redémarrez le programme.",
+        "message": "Les données de l'association ont déjà été ouvertes avec une version plus récente d'Open ClubManager. Cette version ne peut pas les lire. Pour qu'elles restent intactes, elles n'ont pas été modifiées. Installez la dernière version et redémarrez le programme. Vous pouvez aussi choisir une autre base de données ou restaurer une sauvegarde dans les paramètres.",
+        "openSettings": "Aller aux paramètres",
+        "settingsHint": "Les données de l'association proviennent d'une version plus récente d'Open ClubManager et restent inchangées. Mettez à jour Open ClubManager, ou choisissez ici une autre base de données ou restaurez une sauvegarde.",
         "switch": "Cette base de données provient d'une version plus récente d'Open ClubManager. Veuillez mettre à jour Open ClubManager pour l'ouvrir. Rien n'a été modifié."
     },
     "header": {

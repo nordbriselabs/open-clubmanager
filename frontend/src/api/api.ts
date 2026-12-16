@@ -85,21 +85,34 @@ export const isDatabaseTooNew = (error: unknown): boolean => {
     return typeof data === 'object' && data !== null && data.code === DATABASE_TOO_NEW;
 };
 
-type DatabaseTooNewListener = () => void;
+type DatabaseTooNewListener = (tooNew: boolean) => void;
 const databaseTooNewListeners = new Set<DatabaseTooNewListener>();
 let databaseTooNewSeen = false;
 
+const setDatabaseTooNew = (tooNew: boolean) => {
+    if (databaseTooNewSeen === tooNew) return;
+    databaseTooNewSeen = tooNew;
+    databaseTooNewListeners.forEach((listener) => listener(tooNew));
+};
+
 /**
- * Subscribes to the server reporting that the open database is from a newer
- * app version. A listener added after that was seen is called at once.
+ * Subscribes to whether the server reports that the open database is from a
+ * newer app version. The listener is called at once with the current state
+ * and again whenever it changes.
  */
 export const onDatabaseTooNew = (listener: DatabaseTooNewListener): (() => void) => {
     databaseTooNewListeners.add(listener);
-    if (databaseTooNewSeen) listener();
+    listener(databaseTooNewSeen);
     return () => {
         databaseTooNewListeners.delete(listener);
     };
 };
+
+/**
+ * Clears the DATABASE_TOO_NEW state once another database is open: after
+ * choosing a database in the settings or restoring a backup.
+ */
+export const resetDatabaseTooNew = () => setDatabaseTooNew(false);
 
 api.interceptors.response.use(
     (response) => response,
@@ -107,8 +120,7 @@ api.interceptors.response.use(
         // 503: the server could not open its database at all. A 409 only
         // refuses switching to another database and is shown where it occurs.
         if (error.response?.status === 503 && isDatabaseTooNew(error)) {
-            databaseTooNewSeen = true;
-            databaseTooNewListeners.forEach((listener) => listener());
+            setDatabaseTooNew(true);
         }
 
         const originalRequest = error.config as RetryAxiosRequestConfig | undefined;

@@ -4,7 +4,6 @@ import {ThemeProvider} from './theme/ThemeContext';
 import {NotificationProvider} from "./context/NotificationContext";
 import {AuthProvider} from "./context/AuthContext";
 import {CollaborationProvider} from "./context/CollaborationContext";
-import DatabaseTooNewNotice from "./components/common/DatabaseTooNewNotice";
 import './i18n';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
@@ -21,7 +20,6 @@ export default function App() {
                 <AuthProvider>
                     <CollaborationProvider>
                         <RouterProvider router={router}/>
-                        <DatabaseTooNewNotice/>
                     </CollaborationProvider>
                 </AuthProvider>
             </NotificationProvider>

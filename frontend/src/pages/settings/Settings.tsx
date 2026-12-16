@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+    Alert,
     Box,
     Button,
     CircularProgress,
@@ -21,7 +22,7 @@ import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
-import {isDatabaseTooNew} from "../../api/api";
+import {isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
 import {validatePath} from "../../api/validation";
 import {createBackup, restoreBackup} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
@@ -59,6 +60,10 @@ export function Settings() {
     const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
     const [confirmOpen, setConfirmOpen] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // The club database is from a newer app version (DATABASE_TOO_NEW).
+    const [databaseTooNew, setDatabaseTooNew] = useState(false);
+    useEffect(() => onDatabaseTooNew(setDatabaseTooNew), []);
 
     const languageCodes = Object.keys(i18n.services.resourceStore.data);
 
@@ -155,6 +160,10 @@ export function Settings() {
                 title={t("settings.title")}
                 icon={<SettingsIcon fontSize="small" />}
             />
+
+            {databaseTooNew && (
+                <Alert severity="warning" sx={{mb: 2}}>{t("databaseTooNew.settingsHint")}</Alert>
+            )}
 
             <Paper sx={{
                 p: 3,
