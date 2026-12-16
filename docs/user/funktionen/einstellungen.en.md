@@ -55,6 +55,12 @@ Recommendations:
 - keep the backup **in another place** (USB stick, external drive, encrypted cloud storage)
 - **protect** the backup: it contains all member and bank data
 
+### Automatic backup on updates
+
+If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` (schema version and time in UTC with milliseconds; if the name is taken, a number like `-1` follows). The copy is checked and fully written to disk before the database is changed. While it is being created, its name ends in `.tmp`. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
+
+The copies stay until you delete them yourself. They contain all member and bank data, and so does a `.tmp` file left over after a crash or power failure. Delete copies you no longer need. They do not replace a backup of your own in another place.
+
 ### Restoring a backup
 
 1. Click **Select backup file (.zip)** and choose the backup.
@@ -74,4 +80,4 @@ Restoring **overwrites** the current data completely. So that nothing gets lost:
 - If restoring fails, the previous database stays active.
 - **With [collaboration](../zusammenarbeit/index.md)**, restoring does not turn the sync back: Open ClubManager carries the state of roles and devices, the number of changes you already shared, used invites and the keys over from the previous database into the restored one. The data itself (members, fees …) is then at the state of the backup. If the backup cannot be matched safely – for example because it belongs to another club or another device, or because the sync state of the previous database could not be read – **sync stays blocked** and a notice appears at the top. You can keep working locally, but nothing is shared. To lift the block, restore the copy made before restoring. If the device is still waiting for its join to be approved, you can also cancel the join and join again with a new invite. There is currently no other way to lift the block, so keep the copy until sync works again. If you restored further backups while blocked, use the copy made by the restore that caused the block, not the newest one. Open ClubManager deletes no copy while the block lasts. If a sync is running that does not finish within 30 seconds (for example because the shared folder cannot be reached), nothing is restored and your data stays unchanged; try again later.
 - If restoring is cut off half-way, for example by a crash or power loss, Open ClubManager usually starts next time with either the previous or the restored database; the copy made before restoring is kept (until it is deleted as described above). Check which state you see and restore the backup again if needed.
-- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`. Restoring a backup from an older version can also create a file with `.pre-uuid-` in its name. They contain member and bank data. Once the restore has worked and your data is correct, you can delete them.
+- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`. Restoring a backup from an older version can also create a file with `.pre-uuid-` or `.pre-migration-` in its name (see [Automatic backup on updates](#automatic-backup-on-updates)). They contain member and bank data. Once the restore has worked and your data is correct, you can delete them.

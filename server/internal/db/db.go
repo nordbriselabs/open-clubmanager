@@ -24,6 +24,9 @@ import (
 //go:embed migrations/*.sql
 var embedMigrations embed.FS
 
+// migrationSource returns the migrations Open applies; tests replace it.
+var migrationSource = func() (fs.FS, error) { return fs.Sub(embedMigrations, "migrations") }
+
 // now is the clock for backup file names; tests replace it.
 var now = time.Now
 
@@ -41,7 +44,9 @@ func CleanPath(p string) string {
 
 // Open opens (creating if necessary) the SQLite database at path with WAL
 // journaling, enforced foreign keys and a busy timeout, and applies all pending
-// migrations. A database still using the pre-UUID schema is backed up next to
+// migrations. Before pending migrations change an existing database, a checked
+// backup is written next to it (see backupBeforeMigration); if that fails,
+// nothing is migrated. A database still using the pre-UUID schema is backed up next to
 // the original file and its data imported into the new schema. A database at a
 // schema version newer than this build knows is refused with ErrSchemaTooNew.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
@@ -233,13 +238,19 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		}
 	}
 
-	migrations, err := fs.Sub(embedMigrations, "migrations")
+	migrations, err := migrationSource()
 	if err != nil {
 		return err
 	}
 	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
 	if err != nil {
 		return fmt.Errorf("init migrations: %w", err)
+	}
+	// A legacy database was backed up above; it has no schema version yet.
+	if !legacy {
+		if _, err := backupBeforeMigration(ctx, db, provider, path); err != nil {
+			return err
+		}
 	}
 	results, err := provider.Up(ctx)
 	if err != nil {

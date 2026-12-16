@@ -124,6 +124,41 @@ only SHA-256 hashes of the login refresh tokens, keyed by e-mail (the config
 administrator has no `users` row); see `handlers/refresh.go`. Restoring an old backup
 goes through the same path.
 
+## Backup before migrations
+
+Before `provider.Up`, `db.Open` asks goose whether migrations are pending. If
+they are and the database already has a schema version (a new, empty database
+has nothing to save; an up-to-date one has nothing to migrate), it writes a
+copy next to the database with `VACUUM INTO`:
+`<name>.pre-migration-v<schema version, 5 digits>-<UTC timestamp with
+milliseconds>.db`, e.g. `club.pre-migration-v00017-20261215-101500.123.db`.
+If that name is taken, a counter `-1`, `-2`, … is added before `.db`; after 100
+taken names `Open` gives up. Both the database's and the copy's schema version
+are read by the same function (`appliedVersion`): the highest `version_id` with
+`is_applied` in `goose_db_version`.
+
+The copy is first written to the backup name plus `.tmp` (created with
+`O_EXCL`, mode 0600), opened read-only (`query_only(1)`, `trusted_schema(0)`,
+`cell_size_check(1)`) and checked: SQLite header, `PRAGMA integrity_check` and
+the expected schema version. Side files SQLite leaves are removed after the
+check. Then the copy is flushed to disk (`fsync`) and gets the backup name
+without replacing a file: a hard link to the backup name (fails if the name
+exists; the copy is then dropped and written again under the next name), then
+the `.tmp` name is removed. On file systems without hard links (FAT, some
+network drives) it is renamed after checking that the name is still free. Then
+the directory is flushed (skipped on Windows and where the file system answers
+with `ErrUnsupported` or `EINVAL`); if that fails, the backup is removed. Only
+then are the migrations applied, so after a crash or power loss a file under
+the backup name is always complete.
+
+If writing, checking or flushing fails, the `.tmp` file and its `-wal`,
+`-shm` and `-journal` files are removed, no migration is attempted and `Open`
+returns an error with the cause that says so. A failed migration leaves the
+backup in place. Automatic backups are never deleted by the app yet: data comes
+before disk space. A `.tmp` file left by a crash is not removed either. A legacy
+database gets only its `.pre-uuid-` copy (see above). See
+`server/internal/db/premigration.go`.
+
 ## Adding a migration
 
 1. Add `server/internal/db/migrations/000NN_description.sql` with
