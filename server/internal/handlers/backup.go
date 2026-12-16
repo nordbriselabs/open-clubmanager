@@ -759,7 +759,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	if reason != "" {
 		log.Printf("restore: sync of the restored club is blocked (%s)", reason)
 	}
-	a.conn, a.st = conn, store.New(conn)
+	a.conn, a.st, a.openErr = conn, store.New(conn), nil
 	logSyncDir(filepath.Dir(dbPath))
 	// Main file last: if this is cut off, no journal file is left aside
 	// without its main file (see recoverJournalAfterRollback).
@@ -812,7 +812,7 @@ func (a *API) reopen(ctx context.Context, dbPath string, hadConn bool, cause err
 	if err != nil {
 		return fmt.Errorf("%w; reopening the previous database failed: %v", cause, err)
 	}
-	a.conn, a.st = conn, store.New(conn)
+	a.conn, a.st, a.openErr = conn, store.New(conn), nil
 	return cause
 }
 

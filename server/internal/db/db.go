@@ -48,6 +48,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" || path == "." {
 		return nil, errors.New("database path is empty")
 	}
+	// A database a newer app version has migrated is never migrated or
+	// written by this one. The check runs before the connection below, whose
+	// pragmas (journal_mode) would already change the file.
+	if err := checkNotTooNew(ctx, path); err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
 
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
@@ -76,8 +82,8 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	// A database a newer app version has migrated is never migrated or
-	// written by this one (ErrSchemaTooNew).
+	// Last line of defence if the read-only check could not read the file:
+	// never migrate a database from a newer app version.
 	if err := checkSchemaVersion(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
@@ -87,6 +93,80 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// checkNotTooNew returns ErrSchemaTooNew if the database at path was migrated
+// by a newer app version. It reads the file over a read-only connection
+// (SQLITE_OPEN_READONLY) without the journal_mode pragma, so the file is not
+// converted to WAL, and an existing -wal is neither checkpointed nor deleted
+// when the connection closes. Any other problem (no file yet, not readable
+// this way) is left to the regular open, which reports it as before and
+// checks the version once more.
+func checkNotTooNew(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	// Without a -wal or -journal the main file holds every committed change,
+	// and immutable=1 reads it without creating any side file (mode=ro would
+	// create a -wal and -shm for a WAL database and leave them behind).
+	// Otherwise SQLite has to read the -wal through a -shm, which it creates
+	// if missing; that is only an index rebuilt from the -wal.
+	immutable := !exists(path+"-wal") && !exists(path+"-journal")
+	err := readSchemaVersionReadOnly(ctx, path, immutable)
+	if errors.Is(err, ErrSchemaTooNew) {
+		return err
+	}
+	if err != nil {
+		log.Printf("db: read-only version check of %s failed, checking after open: %v", path, err)
+	}
+	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool) error {
+	q := url.Values{}
+	q.Set("mode", "ro")
+	if immutable {
+		q.Set("immutable", "1")
+	}
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	conn, err := sql.Open("sqlite", readOnlyURI(path)+"?"+q.Encode())
+	if err != nil {
+		return err
+	}
+	conn.SetMaxOpenConns(1)
+	err = checkSchemaVersion(ctx, conn)
+	if cerr := conn.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// readOnlyURI turns a file-system path into an SQLite "file:" URI, which is
+// needed for mode=ro. Characters SQLite would read as part of the URI syntax
+// are percent-encoded. A path starting with "/" (Unix, or a Windows UNC path
+// after ToSlash) gets an empty authority so that it is not taken for a host.
+func readOnlyURI(path string) string {
+	p := filepath.ToSlash(path)
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; c {
+		case '%', '?', '#':
+			fmt.Fprintf(&b, "%%%02X", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	if strings.HasPrefix(p, "/") {
+		return "file://" + b.String()
+	}
+	return "file:" + b.String()
 }
 
 func migrate(ctx context.Context, db *sql.DB, path string) error {

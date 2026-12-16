@@ -78,6 +78,13 @@ func (a *API) SetDatabaseOpenError(err error) {
 // newer app version and that the app needs an update.
 const codeDatabaseTooNew = "DATABASE_TOO_NEW"
 
+// writeDatabaseTooNew answers with the given status and DATABASE_TOO_NEW.
+func writeDatabaseTooNew(w http.ResponseWriter, status int) {
+	code := codeDatabaseTooNew
+	writeJSON(w, status, openapi.ErrorResponse{Code: &code,
+		Error: "the database was written by a newer version of the app; update the app to open it"})
+}
+
 // requireStore returns the active store, or writes a 503 error and returns
 // false when no database is open. If the database is from a newer app
 // version, the error carries the code DATABASE_TOO_NEW.
@@ -87,9 +94,7 @@ func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
 	a.dbMu.RUnlock()
 	if st == nil {
 		if errors.Is(openErr, dbpkg.ErrSchemaTooNew) {
-			code := codeDatabaseTooNew
-			writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
-				Error: "the database was written by a newer version of the app; update the app to open it"})
+			writeDatabaseTooNew(w, http.StatusServiceUnavailable)
 			return nil, false
 		}
 		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Error: "database not configured yet"})
@@ -234,9 +239,7 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 	if err := a.openDatabase(r.Context(), path); err != nil {
 		log.Printf("open database %s: %v", path, err)
 		if errors.Is(err, dbpkg.ErrSchemaTooNew) {
-			code := codeDatabaseTooNew
-			writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
-				Error: "the database was written by a newer version of the app; update the app to open it"})
+			writeDatabaseTooNew(w, http.StatusConflict)
 			return false
 		}
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to open database: " + err.Error()})

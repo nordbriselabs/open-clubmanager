@@ -126,3 +126,53 @@ func TestSwitchToDatabaseFromNewerVersionIsRefused(t *testing.T) {
 		t.Error("the database from the newer version was changed")
 	}
 }
+
+// Choosing another database in the settings leaves the DATABASE_TOO_NEW
+// state: data requests work on the chosen database.
+func TestSwitchingDatabaseClearsDatabaseTooNew(t *testing.T) {
+	path := newerDatabase(t)
+	_, openErr := dbpkg.Open(context.Background(), path)
+	api, router := newNewerDBRouter(t, nil, path)
+	api.SetDatabaseOpenError(openErr)
+	t.Cleanup(func() {
+		api.dbMu.Lock()
+		if api.conn != nil {
+			api.conn.Close()
+		}
+		api.dbMu.Unlock()
+	})
+
+	other := filepath.Join(t.TempDir(), "other.db")
+	body := fmt.Sprintf(`{"mode":"sqlite-local","databaseUrl":%q}`, other)
+	if rec := serve(router, http.MethodPost, "/api/v2/settings/database", body, tokenFor(t, openapi.ADMIN)); rec.Code != http.StatusOK {
+		t.Fatalf("switch: status %d: %s", rec.Code, rec.Body)
+	}
+	if rec := serve(router, http.MethodGet, "/api/v2/members", "", tokenFor(t, openapi.ADMIN)); rec.Code != http.StatusOK {
+		t.Fatalf("members after switch: status %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// Restoring a backup in the DATABASE_TOO_NEW state replaces the newer
+// database, keeps it as the pre-restore copy and clears the state.
+func TestRestoreClearsDatabaseTooNew(t *testing.T) {
+	e := newRestoreEnv(t)
+	e.api.dbMu.Lock()
+	e.api.conn.Close()
+	e.api.conn, e.api.st = nil, nil
+	e.api.dbMu.Unlock()
+	e.api.SetDatabaseOpenError(fmt.Errorf("open sqlite: %w", dbpkg.ErrSchemaTooNew))
+
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, resp.Error)
+	}
+	e.api.dbMu.RLock()
+	openErr := e.api.openErr
+	e.api.dbMu.RUnlock()
+	if openErr != nil {
+		t.Errorf("openErr after restore = %v, want nil", openErr)
+	}
+	if copies := e.preRestoreCopies(t); len(copies) != 1 {
+		t.Errorf("pre-restore copies: %v", copies)
+	}
+}
