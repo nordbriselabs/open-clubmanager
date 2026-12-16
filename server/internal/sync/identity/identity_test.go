@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -158,6 +159,40 @@ func TestRecoveryKit(t *testing.T) {
 	k2.Wipe()
 	if !bytes.Equal(sign, make([]byte, len(sign))) {
 		t.Error("Wipe did not clear the signing key")
+	}
+}
+
+// TestEnsureDirSyncFailure: a failed directory sync after the key file is in
+// place must not fail Ensure, or the next start would create a new device id
+// and leave the first key file orphaned.
+func TestEnsureDirSyncFailure(t *testing.T) {
+	ctx := context.Background()
+	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "club.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	t.Cleanup(atomicfile.SetDirSyncForTest(func(string) error { return errors.New("injected dir sync failure") }))
+
+	ks := testStore(t)
+	d, err := Ensure(ctx, conn, ks)
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	again, err := Ensure(ctx, conn, ks)
+	if err != nil || again.ID != d.ID {
+		t.Fatalf("second Ensure: %v, %v; want device %s", again, err, d.ID)
+	}
+	entries, err := os.ReadDir(ks.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != fileName(d.ID) {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("key dir = %v; want only %s", names, fileName(d.ID))
 	}
 }
 

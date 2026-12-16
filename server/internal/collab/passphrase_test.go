@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
 )
 
 // restarted returns a fresh service on the same database, as after an app
@@ -71,6 +73,43 @@ func TestChangePassphraseRewrapsDeviceKeys(t *testing.T) {
 	}
 	if st.Locked || st.DeviceID != deviceID || st.Mode != "member" {
 		t.Fatalf("new password: status %+v; want unlocked device %s", st, deviceID)
+	}
+}
+
+// TestChangePassphraseDirSyncFailure: when only the directory sync after the
+// key file rename fails, the keys are already protected by the new
+// passphrase. The change must report success, so the user does not keep
+// believing the old passphrase holds.
+func TestChangePassphraseDirSyncFailure(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+		t.Fatal(err)
+	}
+	deviceID := n.status(t).DeviceID
+	t.Cleanup(atomicfile.SetDirSyncForTest(func(string) error { return errors.New("injected dir sync failure") }))
+
+	rewrapped, err := n.svc.ChangePassphrase(ctx, "old-password", "new-password")
+	if err != nil || !rewrapped {
+		t.Fatalf("ChangePassphrase = %v, %v; want true, nil", rewrapped, err)
+	}
+	if files := keyFiles(t, n); len(files) != 1 {
+		t.Fatalf("key files = %d, want 1", len(files))
+	}
+
+	old := n.restarted(t)
+	if err := old.Unlock(ctx, "old-password"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := old.Status(ctx); err != nil || !st.Locked {
+		t.Fatalf("old password: status %+v, %v; want locked", st, err)
+	}
+	fresh := n.restarted(t)
+	if err := fresh.Unlock(ctx, "new-password"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := fresh.Status(ctx); err != nil || st.Locked || st.DeviceID != deviceID {
+		t.Fatalf("new password: status %+v, %v; want unlocked device %s", st, err, deviceID)
 	}
 }
 

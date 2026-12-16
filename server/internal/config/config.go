@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
 )
 
 // DefaultBindAddress keeps the API reachable from this machine only. Server
@@ -70,22 +73,23 @@ func DefaultConfigFilePath() (string, error) {
 	return filepath.Join(dir, "open-clubmanager", "config.json"), nil
 }
 
-// Save persists cfg as JSON to path, creating parent directories as needed.
+// Save persists cfg as JSON to path (0600), creating parent directories as
+// needed. The file is replaced atomically: on any error the previous file
+// stays as it was, so a crash cannot lose the admin password hash.
 func Save(cfg Config, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	if cfg.jwtSecretGenerated {
 		cfg.JWTSecret = ""
 	}
-	enc := json.NewEncoder(f)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
-	return enc.Encode(cfg)
+	if err := enc.Encode(cfg); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, buf.Bytes())
 }
 
 func Load() (Config, error) {
