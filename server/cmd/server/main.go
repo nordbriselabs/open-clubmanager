@@ -39,6 +39,7 @@ func main() {
 	// A missing file is not created here so that the first-run setup decides
 	// where the database lives.
 	var conn *sql.DB
+	var openErr error
 	if cfg.DatabasePath != "" {
 		sqlitePath := dbpkg.CleanPath(cfg.DatabasePath)
 		// Before deciding on setup: a restore cut off half-way may have left
@@ -52,7 +53,10 @@ func main() {
 		} else if statErr != nil {
 			log.Printf("warning: failed to stat sqlite database %s: %v", sqlitePath, statErr)
 		} else if opened, dbErr := dbpkg.Open(context.Background(), sqlitePath); dbErr != nil {
+			// A database from a newer app version stays closed and unchanged;
+			// the API then answers DATABASE_TOO_NEW.
 			log.Printf("warning: failed to open database: %v", dbErr)
+			openErr = dbErr
 		} else {
 			conn = opened
 			defer conn.Close()
@@ -73,6 +77,7 @@ func main() {
 	router.Use(guard.Middleware)
 
 	api := handlers.New(&cfg, conn)
+	api.SetDatabaseOpenError(openErr)
 	jwtAuth := auth.Middleware(cfg.JWTSecret, api.ValidateSession)
 	api.MountAPI(router, auth.MiddlewareAllowing(cfg.JWTSecret, api.AllowAnonymous, api.ValidateSession))
 
