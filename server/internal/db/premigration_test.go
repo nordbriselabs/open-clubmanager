@@ -295,11 +295,10 @@ func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
 	if v := schemaVersion(t, backup); v != prev {
 		t.Errorf("backup schema version = %d, want %d", v, prev)
 	}
-	for name, data := range taken {
-		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != data {
-			t.Errorf("existing file %s changed: %q (%v)", name, got, err)
-		}
-	}
+	// The name of the leftover was skipped (-2 above); once the new backup
+	// exists, the leftover itself is deleted (removeLeftoverTempBackups).
+	assertContent(t, filepath.Join(dir, backupName(prev, "20261215-101500.123")), "older backup")
+	assertMissing(t, filepath.Join(dir, backupName(prev, "20261215-101500.123-1")+".tmp"))
 }
 
 func TestPreMigrationBackupNamesAreUniquePerMillisecond(t *testing.T) {

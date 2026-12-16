@@ -139,13 +139,25 @@ rotation pattern), opened with `query_only(1)`, `trusted_schema(0)` and
 `cell_size_check(1)` (the connection refuses writes; the file itself is opened
 read-write, so SQLite may leave side files, which are removed after the check)
 and checked with `PRAGMA integrity_check` and its schema version. Then it is
-flushed to disk (`fsync`), renamed to the backup name (never overwriting a
-file) and the directory is flushed (skipped on Windows and on file systems that
-do not support it). Only then are the migrations applied, so after a crash or
-power loss a file under the backup name is always complete. If writing,
-checking or flushing fails, the copy is removed, nothing is migrated and `Open`
-returns an error. The `.pre-uuid-` copy of a legacy database is written the
-same way, without the schema version check.
+flushed to disk (`fsync`) and gets the backup name without replacing a file:
+a hard link to the backup name (fails if the name exists; the copy is then
+dropped and written again under the next name), then the `.tmp` name is
+removed. On file systems without hard links (FAT, some network drives) it is
+renamed after checking that the name is still free. Then the directory is
+flushed (skipped on Windows and on file systems that do not support it); if
+that fails, the backup is removed. Only then are the migrations applied, so
+after a crash or power loss a file under the backup name is always complete. If
+writing, checking or flushing fails, the copy is removed, nothing is migrated
+and `Open` returns an error. The `.pre-uuid-` copy of a legacy database is
+written the same way and checked by header and `PRAGMA integrity_check` (it has
+no schema version).
+
+A crash or power loss while a copy is written can leave the `.tmp` file
+behind. It may be complete and holds all member and bank data in clear text.
+After the next backup was written, `db.Open` deletes every regular file (no
+symbolic links or directories) whose name is exactly a `.pre-migration-` or
+`.pre-uuid-` backup name of this database plus `.tmp`, together with its
+`-wal`, `-shm` and `-journal` files; failures are only logged.
 
 Old copies are deleted only after `provider.Up` succeeded. goose applies each
 migration in its own transaction, so a failed update can leave the database at
@@ -157,8 +169,8 @@ name pattern for this database (names from before the millisecond timestamp,
 for the three most recent schema versions, and the rest is deleted together
 with its `-wal`, `-shm` and `-journal` files. The copies of failed starts carry
 intermediate versions, so the copy from before the update keeps its slot. Other
-files (`.pre-uuid-`, `.pre-restore-`, `.tmp` leftovers of a copy cut off by a
-crash, hand-made copies) are never deleted. A
+files (`.pre-uuid-`, `.pre-restore-`, hand-made copies) are never deleted by
+the rotation; `.tmp` leftovers are handled as described above. A
 legacy database gets only its `.pre-uuid-` copy. See
 `server/internal/db/premigration.go`.
 

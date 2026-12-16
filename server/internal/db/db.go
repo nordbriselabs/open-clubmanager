@@ -133,13 +133,16 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 }
 
 // backupLegacy writes a copy of the pre-UUID database at path next to it
-// before it is migrated (see writeBackup).
+// before it is migrated (see writeBackup); the copy is checked with
+// verifyLegacyBackup.
 func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 	backup := legacyBackupPath(path)
-	if err := writeBackup(ctx, db, backup, nil); err != nil {
+	check := func(tmp string) error { return verifyLegacyBackup(ctx, tmp) }
+	if err := writeBackup(ctx, db, backup, check); err != nil {
 		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
 	}
 	log.Printf("db: legacy schema detected, backup written to %s", backup)
+	removeLeftoverTempBackups(path)
 	return nil
 }
 

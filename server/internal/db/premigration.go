@@ -48,11 +48,19 @@ const maxBackupNameTries = 100
 // is never taken for a backup, by rotation or by a user.
 const tempBackupSuffix = ".tmp"
 
-// verifyBackup checks a freshly written backup; tests replace it.
-var verifyBackup = verifyBackupFile
-
-// removeFile deletes old backups during rotation; tests replace it.
-var removeFile = os.Remove
+// Tests replace these to reach the error paths.
+var (
+	// verifyBackup checks a freshly written pre-migration backup.
+	verifyBackup = verifyBackupFile
+	// verifyLegacyBackup checks a freshly written copy of a legacy database.
+	verifyLegacyBackup = verifyLegacyBackupFile
+	// removeFile deletes old backups and leftover temporary copies.
+	removeFile = os.Remove
+	// linkFile gives a checked copy its backup name (see moveNoReplace).
+	linkFile = os.Link
+	// syncBackupDir flushes the directory after a backup got its name.
+	syncBackupDir = syncDir
+)
 
 // backupBeforeMigration writes a checked backup of the database at path if
 // provider has migrations to apply and returns its path. A new database
@@ -89,6 +97,7 @@ func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Prov
 			return "", fmt.Errorf("backup before migration to %s failed, no migration was attempted: %w", backup, err)
 		}
 		log.Printf("db: schema version %d has pending migrations, backup written to %s", version, backup)
+		removeLeftoverTempBackups(path)
 		return backup, nil
 	}
 	return "", fmt.Errorf("backup before migration failed, no migration was attempted: %d names for schema version %d are taken: %w",
@@ -131,7 +140,8 @@ func preMigrationBackupPath(path string, version int64, n int) string {
 // leaves a half-written file under dest, and once writeBackup returns, the
 // backup is on disk before the migrations change the database. Neither dest
 // nor the temporary name is overwritten: if one exists, the error wraps
-// fs.ErrExist. On any failure the copy is removed.
+// fs.ErrExist. On any failure the copy is removed. A temporary copy left by a
+// crash is deleted by removeLeftoverTempBackups after the next backup.
 func writeBackup(ctx context.Context, db *sql.DB, dest string, verify func(tmp string) error) error {
 	if err := ensureMissing(dest); err != nil {
 		return err
@@ -149,8 +159,11 @@ func writeBackup(ctx context.Context, db *sql.DB, dest string, verify func(tmp s
 		removeBackup(tmp)
 		return err
 	}
-	if err := syncDir(filepath.Dir(dest)); err != nil {
+	if err := syncBackupDir(filepath.Dir(dest)); err != nil {
+		// The name may not survive a power loss, so the backup is not
+		// relied on; tmp is gone already unless removing it failed.
 		removeBackup(dest)
+		removeBackup(tmp)
 		return fmt.Errorf("flush backup directory: %w", err)
 	}
 	return nil
@@ -170,7 +183,29 @@ func finishBackup(ctx context.Context, db *sql.DB, tmp, dest string, verify func
 	if err := syncFile(tmp); err != nil {
 		return fmt.Errorf("flush backup: %w", err)
 	}
-	// os.Rename replaces an existing file, so check again right before it.
+	return moveNoReplace(tmp, dest)
+}
+
+// moveNoReplace gives the file tmp the name dest without replacing a file
+// that has it: a hard link fails if dest exists (the error wraps
+// fs.ErrExist), and tmp is removed once dest points to the copy. File systems
+// without hard links (FAT, some network drives) fall back to checking that
+// dest is missing and os.Rename, which would replace a file created between
+// the two steps; only one process uses the database, and backup names carry
+// milliseconds and a counter.
+func moveNoReplace(tmp, dest string) error {
+	err := linkFile(tmp, dest)
+	if err == nil {
+		if err := os.Remove(tmp); err != nil {
+			// dest is complete; the leftover is deleted after the next
+			// backup (removeLeftoverTempBackups).
+			log.Printf("db: remove temporary backup %s: %v", tmp, err)
+		}
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return err
+	}
 	if err := ensureMissing(dest); err != nil {
 		return err
 	}
@@ -234,6 +269,28 @@ func removeBackup(path string) {
 // verifyBackupFile opens the backup at path read-only and checks that it is an
 // intact SQLite database at schema version want.
 func verifyBackupFile(ctx context.Context, path string, want int64) error {
+	return checkCopy(ctx, path, func(conn *sql.DB) error {
+		version, err := appliedVersion(ctx, conn)
+		if err != nil {
+			return fmt.Errorf("%w: read schema version: %v", ErrCorrupt, err)
+		}
+		if version != want {
+			return fmt.Errorf("%w: backup has schema version %d, want %d", ErrCorrupt, version, want)
+		}
+		return nil
+	})
+}
+
+// verifyLegacyBackupFile checks that the copy of a legacy database at path is
+// an intact SQLite database. A legacy database has no schema version.
+func verifyLegacyBackupFile(ctx context.Context, path string) error {
+	return checkCopy(ctx, path, nil)
+}
+
+// checkCopy opens the copy at path read-only, checks its header and
+// PRAGMA integrity_check, then runs more (if not nil). Side files SQLite
+// leaves next to the copy are removed.
+func checkCopy(ctx context.Context, path string, more func(*sql.DB) error) error {
 	if err := checkHeader(path); err != nil {
 		return err
 	}
@@ -248,12 +305,8 @@ func verifyBackupFile(ctx context.Context, path string, want int64) error {
 	if err := checkIntegrity(ctx, conn); err != nil {
 		return err
 	}
-	version, err := appliedVersion(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("%w: read schema version: %v", ErrCorrupt, err)
-	}
-	if version != want {
-		return fmt.Errorf("%w: backup has schema version %d, want %d", ErrCorrupt, version, want)
+	if more != nil {
+		return more(conn)
 	}
 	return nil
 }
@@ -284,6 +337,56 @@ func matchPreMigrationBackup(path, name string) (version, order string, ok bool)
 		}
 	}
 	return m[1], fmt.Sprintf("%s.%s-%09d", m[2], millis, counter), true
+}
+
+// legacyBackupSuffix matches what follows the database name in the file name
+// of the copy of a legacy database (legacyBackupPath), without the extension.
+var legacyBackupSuffix = regexp.MustCompile(`^[.]pre-uuid-[0-9]{8}-[0-9]{6}$`)
+
+// isAutomaticBackupName reports whether name is the file name of an automatic
+// backup of the database at path: a pre-migration backup or the copy of a
+// legacy database.
+func isAutomaticBackupName(path, name string) bool {
+	if _, _, ok := matchPreMigrationBackup(path, name); ok {
+		return true
+	}
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(filepath.Base(path), ext)
+	if !strings.HasPrefix(name, stem) || !strings.HasSuffix(name, ext) || len(name) < len(stem)+len(ext) {
+		return false
+	}
+	return legacyBackupSuffix.MatchString(name[len(stem) : len(name)-len(ext)])
+}
+
+// removeLeftoverTempBackups deletes temporary copies (backup name plus
+// tempBackupSuffix) that a crash or power loss left behind while an automatic
+// backup of the database at path was written. Such a copy may be complete and
+// holds all member and bank data in clear text. It runs after a backup was
+// written, so no copy of this database is in progress. Only regular files
+// whose name is exactly an automatic backup name of this database plus
+// tempBackupSuffix are deleted, together with their SQLite side files;
+// symbolic links, directories and other files are never touched. Failures are
+// logged: the new backup exists, so they are no reason to fail.
+func removeLeftoverTempBackups(path string) {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("db: list leftover temporary backups in %s: %v", dir, err)
+		return
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), tempBackupSuffix)
+		if !ok || !e.Type().IsRegular() || !isAutomaticBackupName(path, name) {
+			continue
+		}
+		leftover := filepath.Join(dir, e.Name())
+		if err := removeFile(leftover); err != nil {
+			log.Printf("db: delete leftover temporary backup %s: %v", leftover, err)
+			continue
+		}
+		removeSideFiles(leftover)
+		log.Printf("db: deleted leftover temporary backup %s", leftover)
+	}
 }
 
 // rotatePreMigrationBackups deletes old automatic pre-migration backups of the
