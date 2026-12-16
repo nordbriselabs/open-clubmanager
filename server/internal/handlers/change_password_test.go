@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -251,15 +253,16 @@ func TestChangePasswordConcurrent(t *testing.T) {
 	token := loginToken(t, h, "secretary@example.org", "user-password")
 
 	passwords := []string{"first-new-password", "second-new-password"}
+	// The goroutines only record the answers (serve takes no *testing.T);
+	// the test goroutine checks them.
 	codes := make([]int, len(passwords))
 	var wg sync.WaitGroup
 	for i, pw := range passwords {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rec := sessionCall(t, h, http.MethodPost, "/api/v2/auth/change-password", token,
-				`{"currentPassword":"user-password","newPassword":"`+pw+`"}`)
-			codes[i] = rec.Code
+			codes[i] = serve(h, http.MethodPost, "/api/v2/auth/change-password",
+				`{"currentPassword":"user-password","newPassword":"`+pw+`"}`, token).Code
 		}()
 	}
 	wg.Wait()
@@ -279,5 +282,107 @@ func TestChangePasswordConcurrent(t *testing.T) {
 	loginToken(t, h, "secretary@example.org", winner)
 	if lockedAfterRestart(t, api, winner) {
 		t.Fatalf("device keys not open with the login password %q", winner)
+	}
+}
+
+// TestChangePasswordUnknownKeyStateIsReported checks that keys which could
+// neither be read back nor restored are reported as KEYS_PASSWORD_MISMATCH,
+// not as a plain failure.
+func TestChangePasswordUnknownKeyStateIsReported(t *testing.T) {
+	api, h := collabUserTestAPI(t)
+	token := loginToken(t, h, "secretary@example.org", "user-password")
+	api.rewrapKeys = func(context.Context, string, string) (bool, error) {
+		return false, fmt.Errorf("%w: test", collab.ErrKeysPassphraseUnknown)
+	}
+
+	code, ec := changePassword(t, h, token, `{"currentPassword":"user-password","newPassword":"new-password"}`)
+	if code != http.StatusInternalServerError || ec != "KEYS_PASSWORD_MISMATCH" {
+		t.Fatalf("change password: %d %q, want 500 KEYS_PASSWORD_MISMATCH", code, ec)
+	}
+	loginToken(t, h, "secretary@example.org", "user-password")
+}
+
+// TestCollaborationSetupWaitsForPasswordChange checks that creating, joining
+// and recovering a club check the password under the same lock as a password
+// change, so the device keys cannot end up on a password that was just
+// replaced.
+func TestCollaborationSetupWaitsForPasswordChange(t *testing.T) {
+	api, h := newSessionTestAPI(t)
+	token := loginToken(t, h, "admin@example.org", "admin-password")
+	requests := []struct{ name, path, body string }{
+		{"create", "/api/v2/collaboration/club",
+			`{"folder":"x","clubName":"TSV Beispielstadt e.V.","person":"Petra Schmidt","deviceName":"Laptop","password":"wrong-password"}`},
+		{"join", "/api/v2/collaboration/join",
+			`{"folder":"x","code":"x","person":"Petra Schmidt","deviceName":"Laptop","password":"wrong-password"}`},
+		{"recover", "/api/v2/collaboration/recover",
+			`{"recoveryKit":"x","person":"Petra Schmidt","deviceName":"Laptop","password":"wrong-password"}`},
+	}
+	for _, req := range requests {
+		t.Run(req.name, func(t *testing.T) {
+			api.passwordMu.Lock()
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- serve(h, http.MethodPost, req.path, req.body, token) }()
+			select {
+			case rec := <-done:
+				api.passwordMu.Unlock()
+				t.Fatalf("answered while a password change holds the lock: %d %s", rec.Code, rec.Body)
+			case <-time.After(100 * time.Millisecond):
+			}
+			api.passwordMu.Unlock()
+			rec := <-done
+			if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.String()) != "WRONG_PASSWORD" {
+				t.Fatalf("after the lock: %d %s, want 403 WRONG_PASSWORD", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// TestCreateClubConcurrentWithPasswordChange runs a password change and the
+// creation of a club at the same time: the device keys always end up on the
+// login password.
+func TestCreateClubConcurrentWithPasswordChange(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		api, h := newSessionTestAPI(t)
+		admin := loginToken(t, h, "admin@example.org", "admin-password")
+		// A database user: the session check of the configured administrator
+		// reads the config without a lock.
+		if rec := sessionCall(t, h, http.MethodPost, "/api/v2/users", admin,
+			`{"email":"second-admin@example.org","password":"admin-password","appRole":"ADMIN"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("create user: %d %s", rec.Code, rec.Body)
+		}
+		api.cfg.DatabasePath = filepath.Join(t.TempDir(), "club.db")
+		api.Collab().WorkFactor = 10
+		token := loginToken(t, h, "second-admin@example.org", "admin-password")
+		folder := t.TempDir()
+
+		var change, create int
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			change = serve(h, http.MethodPost, "/api/v2/auth/change-password",
+				`{"currentPassword":"admin-password","newPassword":"new-password"}`, token).Code
+		}()
+		go func() {
+			defer wg.Done()
+			create = serve(h, http.MethodPost, "/api/v2/collaboration/club",
+				`{"folder":"`+folder+`","clubName":"TSV Beispielstadt e.V.","person":"Petra Schmidt","deviceName":"Laptop","password":"admin-password"}`, token).Code
+		}()
+		wg.Wait()
+
+		if change != http.StatusOK {
+			t.Fatalf("run %d: change password: %d, want 200", i, change)
+		}
+		switch create {
+		case http.StatusCreated:
+			if lockedAfterRestart(t, api, "new-password") {
+				t.Fatalf("run %d: device keys not open with the login password", i)
+			}
+		case http.StatusForbidden, http.StatusUnauthorized:
+			// The change came first: the old password no longer counts, or
+			// the session was revoked with it.
+		default:
+			t.Fatalf("run %d: create club: %d, want 201 or 403", i, create)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -231,6 +232,14 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		rewrap = a.rewrapKeys
 	}
 	rewrapped, err := rewrap(r.Context(), current, req.NewPassword)
+	if errors.Is(err, collab.ErrKeysPassphraseUnknown) {
+		log.Printf("change password: re-encrypt collaboration keys: %v; the login keeps the old password, "+
+			"but the collaboration keys may now be protected with the new password", err)
+		code := "KEYS_PASSWORD_MISMATCH"
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+			Error: "password not changed, but the collaboration keys may now be protected with the new password"})
+		return
+	}
 	if err != nil {
 		log.Printf("change password: re-encrypt collaboration keys: %v", err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to re-encrypt the collaboration keys"})

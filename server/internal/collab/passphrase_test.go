@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,6 +72,61 @@ func TestChangePassphraseRewrapsDeviceKeys(t *testing.T) {
 	if st.Locked || st.DeviceID != deviceID || st.Mode != "member" {
 		t.Fatalf("new password: status %+v; want unlocked device %s", st, deviceID)
 	}
+}
+
+// TestChangePassphraseVerifyFailure checks the read-back after re-encrypting:
+// a failed read-back puts the old protection back, and if that fails too the
+// error says that the keys may now need the new passphrase.
+func TestChangePassphraseVerifyFailure(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("restored", func(t *testing.T) {
+		n := newNode(t)
+		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(filepath.Dir(n.path), "keys")
+		n.svc.afterRewrap = func() {
+			for name := range keyFiles(t, n) {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("garbage"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		rewrapped, err := n.svc.ChangePassphrase(ctx, "old-password", "new-password")
+		if err == nil || rewrapped || errors.Is(err, ErrKeysPassphraseUnknown) {
+			t.Fatalf("ChangePassphrase = %v, %v; want false and a plain error", rewrapped, err)
+		}
+		fresh := n.restarted(t)
+		if err := fresh.Unlock(ctx, "old-password"); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := fresh.Status(ctx); err != nil || st.Locked {
+			t.Fatalf("old password: status %+v, %v; want unlocked", st, err)
+		}
+	})
+
+	t.Run("restore fails", func(t *testing.T) {
+		n := newNode(t)
+		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+			t.Fatal(err)
+		}
+		// A regular file in place of the key folder makes both the
+		// read-back and the restore fail, even for root.
+		dir := filepath.Join(filepath.Dir(n.path), "keys")
+		n.svc.afterRewrap = func() {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Error(err)
+			}
+			if err := os.WriteFile(dir, nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		rewrapped, err := n.svc.ChangePassphrase(ctx, "old-password", "new-password")
+		if rewrapped || !errors.Is(err, ErrKeysPassphraseUnknown) {
+			t.Fatalf("ChangePassphrase = %v, %v; want false, ErrKeysPassphraseUnknown", rewrapped, err)
+		}
+	})
 }
 
 func TestChangePassphraseLeavesOtherKeysAlone(t *testing.T) {

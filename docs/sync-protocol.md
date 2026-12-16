@@ -157,8 +157,13 @@ protected with the new password (never the password itself): the login keeps
 the old password, the key file the new one. Repeating the same change on the
 profile page brings both together again, since keys that do not open with the
 old password are left as they are and only the login password is stored.
-Password changes run one at a time, so two concurrent changes cannot leave the
-login and the key file on different passwords. A password reset without the old password
+The same code is returned when the re-encrypted file cannot be read back and
+the old encryption cannot be restored either; the file may then need the new
+password, or may be unreadable.
+Password changes run one at a time, and creating, joining or recovering a club
+checks the password and stores the new keys under the same lock, so no
+concurrent change can leave the login and the key file on different passwords.
+A password reset without the old password
 cannot re-encrypt the file; the keys then stay locked. This is local storage
 only; nothing on the wire changes.
 

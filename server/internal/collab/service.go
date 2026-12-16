@@ -47,6 +47,11 @@ var (
 	ErrOwnDevice = errors.New("collab: this device cannot be changed here")
 	// ErrStorageMissing means the club's storage location is not reachable.
 	ErrStorageMissing = errors.New("collab: storage location not reachable")
+	// ErrKeysPassphraseUnknown is returned by ChangePassphrase when the keys
+	// were re-encrypted with the new passphrase, could not be read back, and
+	// the old protection could not be restored either: the key file may now
+	// need the new passphrase, or may be unreadable.
+	ErrKeysPassphraseUnknown = errors.New("collab: device keys may be protected with the new passphrase")
 )
 
 // Service is the collaboration state of this installation.
@@ -60,6 +65,9 @@ type Service struct {
 	WorkFactor int
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
+	// afterRewrap runs in ChangePassphrase between writing the re-encrypted
+	// keys and reading them back; tests use it to break the key folder.
+	afterRewrap func()
 
 	mu       sync.Mutex
 	conn     *sql.DB // database the state below belongs to
@@ -264,7 +272,8 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 // keys themselves stay the same. It reports false without touching anything
 // when there are no device keys yet or they are protected with another
 // password (another local user set up collaboration). On an error the key
-// file is unchanged; the file is replaced atomically.
+// file is unchanged (the file is replaced atomically), except for
+// ErrKeysPassphraseUnknown.
 func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error) {
 	if newPassphrase == "" {
 		return false, errors.New("collab: empty passphrase")
@@ -300,10 +309,13 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	if _, err := ks.Save(dev); err != nil {
 		return false, fmt.Errorf("collab: re-encrypt device keys: %w", err)
 	}
+	if s.afterRewrap != nil {
+		s.afterRewrap()
+	}
 	if _, err := identity.Load(ctx, conn, s.keyStore(newPassphrase)); err != nil {
 		// Put the old protection back so the keys stay usable.
 		if _, rerr := s.keyStore(oldPassphrase).Save(dev); rerr != nil {
-			return false, fmt.Errorf("collab: verify re-encrypted keys: %v; restore: %w", err, rerr)
+			return false, fmt.Errorf("%w: verify re-encrypted keys: %v; restore: %v", ErrKeysPassphraseUnknown, err, rerr)
 		}
 		return false, fmt.Errorf("collab: verify re-encrypted keys: %w", err)
 	}

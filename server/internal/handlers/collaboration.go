@@ -124,6 +124,10 @@ func (a *API) checkPassword(r *http.Request, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
 }
 
+// requirePassword answers 403 WRONG_PASSWORD unless password is the login
+// password of the current user. Handlers that then protect device keys with
+// it hold a.passwordMu from before this check until the keys are stored, so
+// a password change in between cannot leave the login and the keys apart.
 func (a *API) requirePassword(w http.ResponseWriter, r *http.Request, password string) bool {
 	if a.checkPassword(r, password) {
 		return true
@@ -251,6 +255,8 @@ func (a *API) CreateCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "club name and person are required"})
 		return
 	}
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
 	if !a.requirePassword(w, r, req.Password) {
 		return
 	}
@@ -271,6 +277,8 @@ func (a *API) JoinCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "person is required"})
 		return
 	}
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
 	if !a.requirePassword(w, r, req.Password) {
 		return
 	}
@@ -306,8 +314,19 @@ func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if !a.requirePassword(w, r, req.Password) {
+	if !a.recoverClub(w, r, &req) {
 		return
+	}
+	a.SyncCollaboration(w, r)
+}
+
+// recoverClub checks the password and stores the recovered device keys with
+// it while holding a.passwordMu; the sync afterwards runs without the lock.
+func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.RecoverRequest) bool {
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+	if !a.requirePassword(w, r, req.Password) {
+		return false
 	}
 	folder := ""
 	if req.Folder != nil {
@@ -316,9 +335,9 @@ func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
 	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace); err != nil {
 		collabError(w, err)
-		return
+		return false
 	}
-	a.SyncCollaboration(w, r)
+	return true
 }
 
 func (a *API) GetCollaborationLocalData(w http.ResponseWriter, r *http.Request) {
