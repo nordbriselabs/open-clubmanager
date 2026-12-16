@@ -135,3 +135,11 @@ goes through the same path.
    Write synced tables only through the store's `writer`.
 3. Put sensitive fields into a table of the narrowest scope rather than adding
    columns to a broader one.
+4. Add synthetic rows for the new version to `upgradeSeeds` in
+   `server/internal/db/upgrade_test.go`. The upgrade test applies the
+   migrations one at a time, writes these rows after each version, and checks
+   after every migration and after the last one that all rows written before
+   are still there with unchanged values in the columns that still exist. It
+   fails while a migration has no entry, a table has no row or a column is
+   `NULL` in every row. A migration that drops rows on purpose (only rows that
+   cannot hold user data) lists the table in `upgradeDroppedTables`.
