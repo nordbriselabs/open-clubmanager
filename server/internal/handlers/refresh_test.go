@@ -288,7 +288,7 @@ func TestRefreshRevocation(t *testing.T) {
 	t.Run("admin password change", func(t *testing.T) {
 		_, token := loginCookie(t, h, "admin@example.org", "admin-password")
 		if rec := sessionCall(t, h, http.MethodPost, "/api/v2/auth/change-password", admin,
-			`{"newPassword":"new-admin-password"}`); rec.Code != http.StatusOK {
+			`{"currentPassword":"admin-password","newPassword":"new-admin-password"}`); rec.Code != http.StatusOK {
 			t.Fatalf("change password: %d %s", rec.Code, rec.Body)
 		}
 		if code := refresh(token); code != http.StatusUnauthorized {

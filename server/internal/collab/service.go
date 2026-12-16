@@ -259,6 +259,57 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 	return nil
 }
 
+// ChangePassphrase re-encrypts the stored device keys from the old login
+// password to the new one, so they still unlock after a password change. The
+// keys themselves stay the same. It reports false without touching anything
+// when there are no device keys yet or they are protected with another
+// password (another local user set up collaboration). On an error the key
+// file is unchanged; the file is replaced atomically.
+func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error) {
+	if newPassphrase == "" {
+		return false, errors.New("collab: empty passphrase")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conn, err := s.current()
+	if errors.Is(err, ErrNoDatabase) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	dev, err := identity.Load(ctx, conn, s.keyStore(oldPassphrase))
+	if errors.Is(err, identity.ErrNoIdentity) || errors.Is(err, identity.ErrWrongPassphrase) || errors.Is(err, identity.ErrNoKeys) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer dev.Wipe()
+
+	var stored string
+	if err := conn.QueryRowContext(ctx, `SELECT sign_key_ref FROM sync_device WHERE id = 1`).Scan(&stored); err != nil {
+		return false, err
+	}
+	ref, err := s.keyStore(newPassphrase).Save(dev)
+	if err != nil {
+		return false, fmt.Errorf("collab: re-encrypt device keys: %w", err)
+	}
+	if ref != stored {
+		// Save wrote a second file next to the referenced one; the
+		// referenced keys are untouched.
+		return false, fmt.Errorf("collab: device key reference %q does not match %q", stored, ref)
+	}
+	if _, err := identity.Load(ctx, conn, s.keyStore(newPassphrase)); err != nil {
+		// Put the old protection back so the keys stay usable.
+		if _, rerr := s.keyStore(oldPassphrase).Save(dev); rerr != nil {
+			return false, fmt.Errorf("collab: verify re-encrypted keys: %v; restore: %w", err, rerr)
+		}
+		return false, fmt.Errorf("collab: verify re-encrypted keys: %w", err)
+	}
+	return true, nil
+}
+
 // storage is the JSON in sync_club.transport.
 type storage struct {
 	Kind string `json:"kind"`

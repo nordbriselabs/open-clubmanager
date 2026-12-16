@@ -150,7 +150,7 @@ func TestSessionRevocation(t *testing.T) {
 		old := loginToken(t, h, "admin@example.org", "admin-password")
 		nextSecond()
 		if rec := sessionCall(t, h, http.MethodPost, "/api/v2/auth/change-password", old,
-			`{"newPassword":"new-admin-password"}`); rec.Code != http.StatusOK {
+			`{"currentPassword":"admin-password","newPassword":"new-admin-password"}`); rec.Code != http.StatusOK {
 			t.Fatalf("change password: %d %s", rec.Code, rec.Body)
 		}
 		if code := profile(old); code != http.StatusUnauthorized {

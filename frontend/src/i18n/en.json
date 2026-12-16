@@ -459,7 +459,11 @@
             "success": "Password changed successfully.",
             "error": "Failed to change password.",
             "tooShort": "Password must be at least 8 characters long.",
-            "mismatch": "Passwords do not match."
+            "mismatch": "Passwords do not match.",
+            "hint": "For your security you need your current password. After the change, all other sign-ins with this account end.",
+            "wrongCurrent": "The current password is not correct.",
+            "tooManyAttempts": "Too many wrong attempts. Please wait a moment and try again.",
+            "signInAgain": "Password changed. Please sign in again with the new password."
         }
     },
     "users": {

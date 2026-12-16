@@ -146,6 +146,15 @@ The private keys MUST be stored encrypted:
 - in a file encrypted with an age scrypt recipient using the user's local
   passphrase.
 
+The app uses the login password of the user who set up collaboration as that
+passphrase. When this user changes the password (current password given), the
+key file is decrypted with the old password and written again, atomically,
+encrypted with the new one; the keys themselves and the device id stay the
+same. If the new password cannot be stored afterwards, the file is encrypted
+with the old password again. A password reset without the old password
+cannot re-encrypt the file; the keys then stay locked. This is local storage
+only; nothing on the wire changes.
+
 ### 5.2 Root key and recovery kit
 
 On club creation the first device generates the **root key**:

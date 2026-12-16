@@ -3,6 +3,7 @@ routes:
   - /login
   - /forgot-password
   - /reset-password
+  - /profile
 ---
 
 # Anmelden & Passwort
@@ -15,13 +16,18 @@ Die Anmeldung gilt, solange das Programm geöffnet ist – auch über ein Neulad
 
 ## Passwort ändern
 
-!!! note "Noch nicht verfügbar"
-    Eine Profilseite zum Ändern des eigenen Passworts ist vorbereitet, aber noch nicht über das Menü erreichbar. Bis dahin kann ein Administrator das Konto in der [Benutzerverwaltung](../funktionen/benutzer.md) löschen und mit neuem Passwort neu anlegen.
+Dein eigenes Passwort änderst du auf deiner Profilseite:
 
-Das neue Passwort muss mindestens 8 Zeichen lang sein.
+1. Klicke unten links in der Seitenleiste auf dein Konto → **Profil**.
+2. Gib unter **Passwort ändern** dein **aktuelles Passwort** ein – das gilt für alle Rollen, auch für Administratoren.
+3. Gib das **neue Passwort** zweimal ein und klicke auf **Passwort ändern**.
+
+Das neue Passwort muss mindestens 8 Zeichen lang sein. Nach der Änderung bleibst du auf diesem Gerät angemeldet; alle anderen Anmeldungen mit deinem Konto enden.
+
+Gibst du das aktuelle Passwort mehrmals falsch ein, wird dein Konto wie bei der Anmeldung für kurze Zeit gesperrt. Warte dann einen Moment und versuche es erneut.
 
 !!! warning "Zusammenarbeit: Passwort schützt den Geräteschlüssel"
-    Wenn die [Zusammenarbeit](../zusammenarbeit/index.md) eingeschaltet ist, schützt dein Passwort auch den Schlüssel dieses Geräts. Merke es dir gut.
+    Wenn die [Zusammenarbeit](../zusammenarbeit/index.md) eingeschaltet ist, schützt dein Passwort auch den Schlüssel dieses Geräts. Merke es dir gut. Änderst du dein Passwort auf der Profilseite, wird der Geräteschlüssel automatisch mit dem neuen Passwort geschützt. Beim **Zurücksetzen** über „Passwort vergessen?“ ist das nicht möglich, weil das alte Passwort fehlt.
 
 ## Passwort vergessen
 
