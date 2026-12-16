@@ -75,6 +75,12 @@ type Service struct {
 	badKeys  int
 	attempts map[string]int
 	syncing  bool
+	// busy counts sync runs and admin actions that use the club outside
+	// s.mu; paused is set while Pause waits for them to end. idle is
+	// signalled when busy drops or a pause ends.
+	busy   int
+	paused bool
+	idle   *sync.Cond
 	// incomplete is the number of readable scopes without a starting
 	// snapshot after the last sync.
 	incomplete int
@@ -85,7 +91,73 @@ type Service struct {
 
 // New returns a service. Call Run to start background refreshes.
 func New(dbFn func() *sql.DB, pathFn func() string) *Service {
-	return &Service{DB: dbFn, DBPath: pathFn, Now: time.Now, attempts: map[string]int{}}
+	s := &Service{DB: dbFn, DBPath: pathFn, Now: time.Now, attempts: map[string]int{}}
+	s.idle = sync.NewCond(&s.mu)
+	return s
+}
+
+// Pause waits until no sync run or admin action uses the club any more and
+// keeps new ones from starting until resume is called. A database restore
+// holds it while it reads the sync state of the current database and
+// switches to the restored one (docs/sync-protocol.md §8.4), so that no
+// segment, invite or ACL version is written in between. resume may be called
+// more than once. The caller must not hold the lock behind the database
+// getter DB: sync runs and admin actions take it while holding s.mu.
+//
+// Pause gives up with ctx's error when ctx ends first (a sync hanging on an
+// unreachable folder); then nothing stays paused and resume is nil.
+func (s *Service) Pause(ctx context.Context) (resume func(), err error) {
+	// s.mu may be held by an operation that waits on the folder, so it is
+	// taken without blocking past ctx. Contention is rare; polling is enough.
+	for !s.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	// Wake the wait below when ctx ends. The callback takes s.mu, so the
+	// broadcast cannot slip in between the check of ctx and Wait.
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.idle.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
+	s.paused = true
+	for s.busy > 0 {
+		if err := ctx.Err(); err != nil {
+			s.paused = false
+			s.idle.Broadcast()
+			s.mu.Unlock()
+			return nil, err
+		}
+		s.idle.Wait()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.paused = false
+			s.idle.Broadcast()
+			s.mu.Unlock()
+		})
+	}, nil
+}
+
+// waitUnpausedLocked blocks while a Pause waits for running work to end.
+// Callers hold s.mu.
+func (s *Service) waitUnpausedLocked() {
+	for s.paused {
+		s.idle.Wait()
+	}
+}
+
+// done ends an admin action counted in s.busy (see useClub).
+func (s *Service) done() {
+	s.mu.Lock()
+	s.busy--
+	s.idle.Broadcast()
+	s.mu.Unlock()
 }
 
 // Run refreshes the club every RefreshInterval until ctx ends.
@@ -97,11 +169,20 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := s.Sync(ctx); err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, ErrLocked) {
+			if _, err := s.Sync(ctx); worthLogging(err) {
 				log.Printf("collab: background refresh: %v", err)
 			}
 		}
 	}
+}
+
+// worthLogging reports whether a background refresh error is logged. States
+// the status already shows and that last until the user acts (no club, keys
+// locked, sync blocked after a restore) would otherwise be logged every
+// RefreshInterval.
+func worthLogging(err error) bool {
+	return err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, ErrLocked) &&
+		!errors.Is(err, club.ErrSyncBlocked)
 }
 
 // keyStore returns the key store for the open database, protected with the
@@ -230,6 +311,7 @@ func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFo
 // status.
 func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	s.mu.Lock()
+	s.waitUnpausedLocked()
 	if _, err := s.current(); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -249,6 +331,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	}
 	c, eng := s.club, s.engine
 	s.syncing = true
+	s.busy++
 	s.mu.Unlock()
 
 	// Refresh the ACL and keys, then exchange data (spec §13: flush the
@@ -268,6 +351,8 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 
 	s.mu.Lock()
 	s.syncing = false
+	s.busy--
+	s.idle.Broadcast()
 	if s.club == c && errors.Is(err, club.ErrJoinRejected) {
 		s.dropClubLocked()
 		s.joinRejected = true
@@ -303,7 +388,12 @@ type Status struct {
 	Mode string
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
-	JoinRejected    bool
+	JoinRejected bool
+	// SyncBlocked is why sync is blocked after restoring a backup whose sync
+	// state could not be checked (club.Block*), or "". Until a database the
+	// block can be checked against is restored, nothing is exchanged with
+	// the storage location.
+	SyncBlocked     string
 	Locked          bool
 	ClubName        string
 	ClubID          string
@@ -346,14 +436,16 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		st.Permissions[sc] = PermWrite
 	}
 	var status, name, clubID string
-	err = conn.QueryRowContext(ctx, `SELECT status, name, club_id FROM sync_club WHERE id = 1`).Scan(&status, &name, &clubID)
+	var blocked sql.NullString
+	err = conn.QueryRowContext(ctx, `SELECT status, name, club_id, restore_blocked FROM sync_club WHERE id = 1`).
+		Scan(&status, &name, &clubID, &blocked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	st.Mode, st.ClubName, st.ClubID = status, name, clubID
+	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
 	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = len(conflicts)
@@ -413,25 +505,58 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 
 // CanWrite reports whether this device may change data of scope sc. In local
 // mode everything is writable; in a club the ACL decides. It is used to
-// reject local writes that other devices would ignore anyway.
+// reject local writes that other devices would ignore anyway. If the status
+// cannot be read, the check fails closed.
 func (s *Service) CanWrite(ctx context.Context, sc db.Scope) bool {
-	st, err := s.Status(ctx)
-	if err != nil {
-		return true
-	}
-	return st.Permissions[sc] == PermWrite
+	ok, err := s.WriteAccess(ctx, sc)
+	return err == nil && ok
 }
 
-// Club returns the open club, or an error explaining why there is none.
+// WriteAccess reports whether this device may write data of scope sc, like
+// CanWrite, but returns the error when the status cannot be read. Callers
+// that would otherwise go on with less data (e.g. drop the bank data of an
+// import) use it to abort instead.
+func (s *Service) WriteAccess(ctx context.Context, sc db.Scope) (bool, error) {
+	st, err := s.Status(ctx)
+	if err != nil {
+		return false, err
+	}
+	return st.Permissions[sc] == PermWrite, nil
+}
+
+// openClub returns the open club, or an error explaining why there is none.
+// It is for actions that only read; actions that write use useClub.
 func (s *Service) openClub() (*club.Club, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.current(); err != nil {
+	return s.openClubOrErrLocked()
+}
+
+// useClub is openClub for actions that write to the database or the storage
+// location: a Pause waits until they call done.
+func (s *Service) useClub() (c *club.Club, done func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitUnpausedLocked()
+	if c, err = s.openClubOrErrLocked(); err != nil {
+		return nil, nil, err
+	}
+	s.busy++
+	return c, s.done, nil
+}
+
+// openClubOrErrLocked is openClub; callers hold s.mu.
+func (s *Service) openClubOrErrLocked() (*club.Club, error) {
+	conn, err := s.current()
+	if err != nil {
 		return nil, err
 	}
 	if s.dev == nil {
 		var n int
-		if s.conn.QueryRow(`SELECT COUNT(*) FROM sync_club`).Scan(&n); n == 0 {
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM sync_club`).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
 			return nil, club.ErrNoClub
 		}
 		return nil, ErrLocked
@@ -445,11 +570,12 @@ func (s *Service) openClub() (*club.Club, error) {
 }
 
 // CanRead reports whether this device may read data of scope sc. In local
-// mode everything is readable; in a club the ACL decides.
+// mode everything is readable; in a club the ACL decides. If the status cannot
+// be read, the check fails closed.
 func (s *Service) CanRead(ctx context.Context, sc db.Scope) bool {
 	st, err := s.Status(ctx)
 	if err != nil {
-		return true
+		return false
 	}
 	return st.Permissions[sc] == PermRead || st.Permissions[sc] == PermWrite
 }

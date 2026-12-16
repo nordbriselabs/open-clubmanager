@@ -1,4 +1,4 @@
-import api from "./api";
+import api, {resetDatabaseTooNew} from "./api";
 
 // Only local SQLite databases are supported.
 export type DatabaseMode = 'sqlite-local';
@@ -10,6 +10,8 @@ export interface DatabaseSettings {
 
 export async function saveDatabaseSettings(settings: DatabaseSettings): Promise<void> {
     await api.post('/settings/database', settings);
+    // The server now has the chosen database open.
+    resetDatabaseTooNew();
 }
 
 export async function getDatabaseSettings(): Promise<DatabaseSettings> {

@@ -1,4 +1,11 @@
 {
+    "databaseTooNew": {
+        "title": "Please update Open ClubManager",
+        "message": "The club data has already been opened with a newer version of Open ClubManager. This version cannot read it. To keep it safe, it was not changed. Install the latest version and start the program again. Instead, you can choose another database or restore a backup in the settings.",
+        "openSettings": "Go to settings",
+        "settingsHint": "The club data comes from a newer version of Open ClubManager and stays unchanged. Update Open ClubManager, or choose another database or restore a backup here.",
+        "switch": "This database comes from a newer version of Open ClubManager. Please update Open ClubManager to open it. Nothing was changed."
+    },
     "header": {
         "notifications": {
             "title": "Notifications",
@@ -225,6 +232,50 @@
     },
     "members": {
         "automatedDeletionNotice": "was automatically deleted.",
+        "mail": {
+            "open": "Write to members",
+            "title": "Write to members",
+            "subtitle": "Select recipients and hand them to your own mail program. The app itself sends nothing.",
+            "filters": "Select recipients",
+            "groups": "Groups",
+            "sections": "Sections",
+            "roles": "Roles",
+            "status": "Status",
+            "statusActive": "Active members",
+            "statusFormer": "Former members",
+            "statusAll": "All members",
+            "feeOpen": "Only with an open fee",
+            "filterHelp": "Several entries in one field: the member is in at least one of them. Several fields: all conditions apply.",
+            "withEmail_one": "{{count}} recipient with an e-mail address",
+            "withEmail_other": "{{count}} recipients with an e-mail address",
+            "withoutEmail_one": "{{count}} member without an e-mail address",
+            "withoutEmail_other": "{{count}} members without an e-mail address",
+            "withoutEmailHelp": "Reach these members by letter or phone. The letter list contains the postal address.",
+            "separator": "Separator",
+            "separatorComma": "Comma (most programs)",
+            "separatorSemicolon": "Semicolon (Outlook)",
+            "copyBcc": "Copy BCC list",
+            "openMailto": "Open in mail program",
+            "exportEmail": "E-mail list (CSV)",
+            "exportLetter": "Letter list (CSV)",
+            "copied_one": "{{count}} address copied. Paste it into the BCC field of your mail program.",
+            "copied_other": "{{count}} addresses copied. Paste them into the BCC field of your mail program.",
+            "copyFailed": "Copying did not work. Please export the list as CSV.",
+            "exportFailed": "Export failed.",
+            "loadError": "Recipients could not be loaded.",
+            "mailtoTooLong": "Too many addresses to open them directly in the mail program. Copy the BCC list and paste it there.",
+            "bccHint": "Always put the addresses in BCC, never in To or CC: otherwise every recipient sees all other addresses.",
+            "noAccess": "Your role may not see the members' contact data.",
+            "columns": {
+                "number": "No.",
+                "firstName": "First name",
+                "lastName": "Last name",
+                "email": "E-mail",
+                "street": "Street",
+                "postalCode": "Postal code",
+                "city": "City"
+            }
+        },
         "saveErrors": {
             "duplicate": "Member number or email address is already taken.",
             "generic": "Member could not be saved: {{message}}"
@@ -378,10 +429,20 @@
             "restoreButton": "Restore backup",
             "restoreSuccess": "Database restored successfully. Please restart the application.",
             "restoreError": "Failed to restore the database.",
+            "restoreErrors": {
+                "BACKUP_INVALID": "The file is not a valid Open ClubManager backup. Your current data is unchanged.",
+                "BACKUP_TOO_LARGE": "The backup is too large. Your current data is unchanged.",
+                "BACKUP_NOT_SQLITE": "The backup does not contain a database. Your current data is unchanged.",
+                "BACKUP_CORRUPT": "The backup is damaged and cannot be restored. Your current data is unchanged.",
+                "BACKUP_TOO_NEW": "The backup comes from a newer version of Open ClubManager. Please update the app first. Your current data is unchanged.",
+                "RESTORE_COPY_FAILED": "The current database could not be copied, so nothing was restored. Please check the free disk space.",
+                "RESTORE_FAILED": "The backup could not be restored. The previous database is still active.",
+                "RESTORE_SYNC_BUSY": "Synchronisation is still running, so nothing was restored. The current data is unchanged. Please try again later."
+            },
             "lastBackup": "Last backup",
             "never": "No backup created yet",
             "confirmTitle": "Confirm Restore",
-            "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? This action cannot be undone.",
+            "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? The backup is checked first, and a copy of the current database is kept in the data folder.",
             "confirmButton": "Restore now",
             "selectFile": "Select backup file (.zip)"
         }
@@ -479,7 +540,10 @@
             "create": "Add Transaction",
             "importCamt": "Import CAMT.053",
             "importResult": "CAMT.053: {{imported}} imported, {{skipped}} skipped ({{total}} total)",
+            "importDuplicates_one": "{{count}} movement already present, not booked again.",
+            "importDuplicates_other": "{{count}} movements already present, not booked again.",
             "importError": "CAMT.053 import failed.",
+            "importStatusError": "CAMT.053 import stopped: the permissions of this device in the club could not be determined. Nothing was imported. Please try again later.",
             "fields": {
                 "date": "Date",
                 "description": "Description",
@@ -652,7 +716,8 @@
             "attention": "Please have a look",
             "locked": "Locked – log in with the account that set up collaboration.",
             "joining": "Waiting for your request to be approved",
-            "revoked": "This device was removed from the club. It no longer receives new data."
+            "revoked": "This device was removed from the club. It no longer receives new data.",
+            "syncBlocked": "Sync blocked: the restored backup could not be safely matched with this device's previous sync state. You can keep working locally, but changes are not shared. To lift the block, restore the copy that was made before the restore. If this device is still waiting for its join to be approved, you can also cancel the join and join again with a new invite."
         },
         "popover": {
             "lastSync": "Last synchronized: {{time}}",
@@ -968,8 +1033,10 @@
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
             "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",
+            "SYNC_BLOCKED": "After restoring a backup, sync is blocked. Nothing was changed. Restore the copy from before the restore to lift the block.",
             "OWN_DEVICE": "You cannot change your own device here.",
             "READ_ONLY_AREA": "Your role may only see this data.",
+            "COLLAB_STATUS_UNAVAILABLE": "The permissions of this device in the club could not be determined. Nothing was changed. Please try again later.",
             "STORAGE_MISSING": "The storage location is not reachable. Is your sync client running and is the folder still there?",
             "NETWORK": "No connection to the program. Is Open ClubManager still running?",
             "DUPLICATE_VALUE": "This value is already taken. Please choose another one.",
@@ -1022,7 +1089,8 @@
         "tasks": "Tasks",
         "households": "Families & households",
         "events": "Events",
-        "attendance": "Attendance"
+        "attendance": "Attendance",
+        "reports": "Reports"
     },
     "honors": {
         "title": "Anniversaries & honors",
@@ -1729,6 +1797,53 @@
             "feesDeductible": "Membership fees are tax-deductible (not for sports, leisure, local heritage clubs and similar)",
             "saved": "Donation receipt details saved.",
             "saveFailed": "Saving failed: {{reason}}"
+        }
+    },
+    "reports": {
+        "title": "Reports",
+        "subtitle": "Member list and cash report as PDF or CSV",
+        "from": "From",
+        "to": "To",
+        "invalidPeriod": "The period is invalid.",
+        "exportFailed": "The report could not be created.",
+        "periodTooLong": "The period may be at most {{days}} days long.",
+        "forbidden": "Your role may not see this report or one of the chosen columns.",
+        "badRequest": "The report settings are invalid. Check the period, selection and columns.",
+        "noColumns": "Choose at least one column.",
+        "members": {
+            "title": "Member list",
+            "description": "List of members with the columns you choose, e.g. for the general meeting.",
+            "status": "Selection",
+            "statuses": {
+                "active": "Members in the period",
+                "joined": "Joined in the period",
+                "left": "Left in the period",
+                "all": "All members (including former)"
+            },
+            "filter": "Group/section",
+            "allMembers": "All groups and sections",
+            "groups": "Groups",
+            "sections": "Sections",
+            "columnsLabel": "Columns",
+            "columns": {
+                "number": "No.",
+                "name": "Name",
+                "birthday": "Birthday",
+                "entryDate": "Joined",
+                "exitDate": "Left",
+                "email": "Email",
+                "phone": "Phone",
+                "address": "Address",
+                "groups": "Groups",
+                "sections": "Sections",
+                "roles": "Roles",
+                "iban": "IBAN"
+            },
+            "hiddenColumns": "Some columns are not available for your role."
+        },
+        "cash": {
+            "title": "Cash report",
+            "description": "Income and expenses by category with opening and closing balance, e.g. for the audit."
         }
     }
 }
