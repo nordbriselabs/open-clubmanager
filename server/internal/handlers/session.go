@@ -18,8 +18,8 @@ func (a *API) ValidateSession(ctx context.Context, claims *auth.Claims) error {
 		issued = claims.IssuedAt.Time
 	}
 
-	if a.cfg.AdminEmail != "" && claims.Email == a.cfg.AdminEmail {
-		if claims.AppRole != openapi.ADMIN || issued.Unix() < a.cfg.AdminTokensValidAfter {
+	if admin := a.admin(); admin.Email != "" && claims.Email == admin.Email {
+		if claims.AppRole != openapi.ADMIN || issued.Unix() < admin.TokensValidAfter {
 			return auth.ErrSessionRevoked
 		}
 		return nil

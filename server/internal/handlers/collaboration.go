@@ -110,8 +110,8 @@ func strPtr(s string) *string {
 // every later login.
 func (a *API) checkPassword(r *http.Request, password string) bool {
 	email := currentUserID(r)
-	if email == a.cfg.AdminEmail && a.cfg.AdminPassword != "" {
-		return bcrypt.CompareHashAndPassword([]byte(a.cfg.AdminPassword), []byte(password)) == nil
+	if admin := a.admin(); email == admin.Email && admin.PasswordHash != "" {
+		return bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) == nil
 	}
 	st := a.store()
 	if st == nil {

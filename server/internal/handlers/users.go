@@ -264,12 +264,13 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
-	if email == a.cfg.AdminEmail {
-		oldHash, oldCutoff := a.cfg.AdminPassword, a.cfg.AdminTokensValidAfter
-		a.cfg.AdminPassword = string(hash)
-		a.cfg.AdminTokensValidAfter = time.Now().Unix()
+	if old := a.admin(); email == old.Email {
+		changed := old
+		changed.PasswordHash = string(hash)
+		changed.TokensValidAfter = time.Now().Unix()
+		a.setAdmin(changed)
 		if err := saveConfig(a); err != nil {
-			a.cfg.AdminPassword, a.cfg.AdminTokensValidAfter = oldHash, oldCutoff
+			a.setAdmin(old)
 			if undoRewrap() {
 				writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
 			}
