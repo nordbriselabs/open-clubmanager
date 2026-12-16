@@ -30,7 +30,7 @@ Nach einer Migration kann eine **ältere** Programmversion die Datenbank nicht m
 1. Ältere Version installieren.
 2. Die **Datensicherung von vor dem Update** einspielen.
 
-Änderungen, die du nach dem Update gemacht hast, gehen dabei verloren.
+Änderungen, die du nach dem Update gemacht hast, gehen dabei verloren. Hast du vor dem Update keine eigene Sicherung erstellt, nimm die automatische Kopie von vor dem Update; wie das geht, steht unter [Updates und Datensicherung](updates-datensicherung.md#aus-der-kopie-vor-einem-update).
 
 ## Hinweis „Bitte aktualisiere Open ClubManager“
 

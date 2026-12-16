@@ -7,6 +7,7 @@ Dieser Abschnitt beschreibt alle Situationen, in denen Daten von A nach B wander
 | Ihr verwaltet den Verein heute mit Excel-Listen | [Von Excel umsteigen](von-excel.md) |
 | Ihr nutzt eine andere Vereinssoftware | [Von anderer Vereinssoftware](von-anderer-software.md) |
 | Eine neue Version von Open ClubManager ist erschienen | [Updates & Datenbankversionen](updates.md) |
+| Nach einem Update willst du zu einer Sicherung zurück | [Updates und Datensicherung](updates-datensicherung.md) |
 | Du bekommst einen neuen Computer | [Auf neuen Computer umziehen](neuer-computer.md) |
 | Bisher allein, jetzt soll der Vorstand mitarbeiten | [Von lokal zu Zusammenarbeit](lokal-zu-zusammenarbeit.md) |
 | Ihr wollt Open ClubManager verlassen oder Daten weitergeben | [Daten exportieren & mitnehmen](daten-mitnehmen.md) |

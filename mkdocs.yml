@@ -133,6 +133,7 @@ plugins:
             Von Excel umsteigen: Switching from Excel
             Von anderer Vereinssoftware: From other club software
             Updates & Datenbankversionen: Updates & database versions
+            Updates und Datensicherung: Updates and backups
             Auf neuen Computer umziehen: Moving to a new computer
             Von lokal zu Zusammenarbeit: From local to collaboration
             Daten exportieren & mitnehmen: Exporting your data
@@ -188,6 +189,7 @@ nav:
       - Von Excel umsteigen: migration/von-excel.md
       - Von anderer Vereinssoftware: migration/von-anderer-software.md
       - Updates & Datenbankversionen: migration/updates.md
+      - Updates und Datensicherung: migration/updates-datensicherung.md
       - Auf neuen Computer umziehen: migration/neuer-computer.md
       - Von lokal zu Zusammenarbeit: migration/lokal-zu-zusammenarbeit.md
       - Daten exportieren & mitnehmen: migration/daten-mitnehmen.md

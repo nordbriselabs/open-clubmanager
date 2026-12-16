@@ -30,7 +30,7 @@ After a migration, an **older** program version can no longer open the database 
 1. Install the older version.
 2. Restore the **backup from before the update**.
 
-Changes you made after the update are lost.
+Changes you made after the update are lost. If you did not make a backup of your own before the update, use the automatic copy from before the update; how to do that is described under [Updates and backups](updates-datensicherung.md#from-the-copy-before-an-update).
 
 ## Notice "Please update Open ClubManager"
 
