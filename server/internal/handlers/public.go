@@ -58,5 +58,5 @@ func (a *API) AllowAnonymous(r *http.Request) bool {
 func (a *API) setupPending() bool {
 	a.setupMu.Lock()
 	defer a.setupMu.Unlock()
-	return a.cfg.AdminPassword == ""
+	return a.admin().PasswordHash == ""
 }

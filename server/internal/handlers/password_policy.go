@@ -28,7 +28,8 @@ func checkPasswordPolicy(w http.ResponseWriter, password, field string) bool {
 // isAdminEmail reports whether email is the config-file administrator's
 // address, ignoring case.
 func (a *API) isAdminEmail(email string) bool {
-	return a.cfg.AdminEmail != "" && strings.EqualFold(strings.TrimSpace(email), a.cfg.AdminEmail)
+	admin := a.admin().Email
+	return admin != "" && strings.EqualFold(strings.TrimSpace(email), admin)
 }
 
 // writeEmailInUse writes the 409 response for an e-mail address that already

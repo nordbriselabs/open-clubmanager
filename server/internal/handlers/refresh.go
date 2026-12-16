@@ -116,7 +116,7 @@ func (a *API) issueRefreshToken(ctx context.Context, email string, role openapi.
 		return "", nil
 	}
 	var userID string
-	if email != a.cfg.AdminEmail {
+	if email != a.admin().Email {
 		user, err := st.GetUserByEmail(ctx, email)
 		if err != nil {
 			return "", err
@@ -236,8 +236,8 @@ func (a *API) Logout(w http.ResponseWriter, r *http.Request) {
 // revokeAdminRefreshTokens ends all logins of the administrator from
 // config.json, after its password changed.
 func (a *API) revokeAdminRefreshTokens(ctx context.Context) {
-	if st := a.store(); st != nil && a.cfg.AdminEmail != "" {
-		if err := st.RevokeRefreshTokensForEmail(ctx, a.cfg.AdminEmail); err != nil {
+	if st, email := a.store(), a.admin().Email; st != nil && email != "" {
+		if err := st.RevokeRefreshTokensForEmail(ctx, email); err != nil {
 			log.Printf("auth: revoke admin refresh tokens: %v", err)
 		}
 	}

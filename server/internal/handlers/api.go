@@ -39,10 +39,18 @@ type API struct {
 	collab *collab.Service
 	// rewrapKeys replaces collab.ChangePassphrase in tests; nil in the app.
 	rewrapKeys func(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error)
+	// unlockKeys replaces collab.Unlock in tests; nil in the app.
+	unlockKeys func(ctx context.Context, password string) error
 	// passwordMu serialises password changes, so the check of the current
 	// password, the re-encryption of the device keys and the save happen
-	// as one step.
+	// as one step. The login holds it from the password check until the
+	// device keys are unlocked.
 	passwordMu sync.Mutex
+	// adminMu guards the admin fields of cfg (AdminEmail, AdminPassword,
+	// AdminTokensValidAfter); use a.admin() and a.setAdmin(). Writers also
+	// hold passwordMu. Lock order: setupMu, then passwordMu, then adminMu;
+	// adminMu is never held while taking another lock.
+	adminMu sync.RWMutex
 
 	logins *loginLimiter
 
@@ -252,7 +260,7 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 		return false
 	}
 	a.cfg.DatabasePath = path
-	if err := config.Save(*a.cfg, a.cfgFilePath); err != nil {
+	if err := saveConfig(a); err != nil {
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})
 		return false
 	}
@@ -269,7 +277,7 @@ func (a *API) InitializeSetup(w http.ResponseWriter, r *http.Request) {
 	// password; lock order: setupMu, then passwordMu.
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
-	if a.cfg.AdminPassword != "" {
+	if a.admin().PasswordHash != "" {
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Error: "setup has already been completed"})
 		return
 	}
@@ -294,10 +302,13 @@ func (a *API) InitializeSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.cfg.AdminEmail = string(req.Email)
-	a.cfg.AdminPassword = string(hash)
+	// Revoke every admin token issued before the setup: a setup redone after
+	// clearing the password by hand must not revive tokens of a former admin
+	// or ones an earlier cutoff had revoked.
+	a.setAdmin(adminCredentials{Email: string(req.Email), PasswordHash: string(hash),
+		TokensValidAfter: time.Now().Unix()})
 
-	if err := config.Save(*a.cfg, a.cfgFilePath); err != nil {
+	if err := saveConfig(a); err != nil {
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})
 		return
 	}
@@ -306,7 +317,7 @@ func (a *API) InitializeSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) Login(w http.ResponseWriter, r *http.Request) {
-	if a.cfg.AdminEmail == "" || a.cfg.AdminPassword == "" {
+	if admin := a.admin(); admin.Email == "" || admin.PasswordHash == "" {
 		writeJSON(w, http.StatusUnauthorized, openapi.ErrorResponse{Error: "admin credentials not configured"})
 		return
 	}
@@ -323,7 +334,7 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, openapi.ErrorResponse{Error: "too many failed login attempts, try again later"})
 		return
 	}
-	role, ok := a.checkLogin(r, email, req.Password)
+	role, ok := a.checkLoginAndUnlock(r, email, req.Password)
 	if !ok {
 		a.logins.failure(email, r)
 		writeJSON(w, http.StatusUnauthorized, openapi.ErrorResponse{Error: "invalid credentials"})
@@ -337,14 +348,6 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The device keys of collaboration mode are protected with the login
-	// password; unlock them now. A failure only leaves them locked.
-	if a.store() != nil {
-		if err := a.collab.Unlock(r.Context(), req.Password); err != nil {
-			log.Printf("collaboration: unlock device keys: %v", err)
-		}
-	}
-
 	resp := openapi.AccessTokenResponse{AccessToken: token}
 	if refresh, err := a.issueRefreshToken(r.Context(), email, role); err != nil {
 		// The login still works, it just ends with the access token.
@@ -355,11 +358,33 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// checkLoginAndUnlock verifies the credentials and, when they are right,
+// unlocks the device keys of collaboration mode, which are protected with the
+// login password. It holds a.passwordMu throughout, so a concurrent password
+// change cannot re-encrypt the keys between the check and the unlock. A
+// failed unlock only leaves the keys locked.
+func (a *API) checkLoginAndUnlock(r *http.Request, email, password string) (openapi.AppRole, bool) {
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+	role, ok := a.checkLogin(r, email, password)
+	if !ok || a.store() == nil {
+		return role, ok
+	}
+	unlock := a.collab.Unlock
+	if a.unlockKeys != nil {
+		unlock = a.unlockKeys
+	}
+	if err := unlock(r.Context(), password); err != nil {
+		log.Printf("collaboration: unlock device keys: %v", err)
+	}
+	return role, ok
+}
+
 // checkLogin verifies the credentials and returns the account's role.
 func (a *API) checkLogin(r *http.Request, email, password string) (openapi.AppRole, bool) {
 	// Try the config-based admin first (backwards compatibility).
-	if email == a.cfg.AdminEmail {
-		return openapi.ADMIN, bcrypt.CompareHashAndPassword([]byte(a.cfg.AdminPassword), []byte(password)) == nil
+	if admin := a.admin(); email == admin.Email {
+		return openapi.ADMIN, bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) == nil
 	}
 	st := a.store()
 	if st == nil {
@@ -454,6 +479,11 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 // saveConfig is a convenience helper used by handlers that modify the config.
+// It copies the admin fields under adminMu, so a save does not race with a
+// password change.
 func saveConfig(a *API) error {
-	return config.Save(*a.cfg, a.cfgFilePath)
+	a.adminMu.RLock()
+	cfg := *a.cfg
+	a.adminMu.RUnlock()
+	return config.Save(cfg, a.cfgFilePath)
 }

@@ -45,7 +45,7 @@ func (a *API) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 
 	var userID, to string
 	if a.isAdminEmail(email) {
-		userID, to = dbpkg.AdminUserID, a.cfg.AdminEmail
+		userID, to = dbpkg.AdminUserID, a.admin().Email
 	} else if u, err := st.GetUserByEmail(r.Context(), email); err == nil {
 		userID, to = u.ID, u.Email
 	} else {
@@ -141,12 +141,14 @@ func (a *API) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if a.cfg.AdminEmail == "" {
+	admin := a.admin()
+	if admin.Email == "" {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid or expired reset token"})
 		return
 	}
-	a.cfg.AdminPassword = string(hash)
-	a.cfg.AdminTokensValidAfter = time.Now().Unix()
+	admin.PasswordHash = string(hash)
+	admin.TokensValidAfter = time.Now().Unix()
+	a.setAdmin(admin)
 	if err := saveConfig(a); err != nil {
 		log.Printf("password reset: failed to save config: %v", err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
