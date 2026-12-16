@@ -177,7 +177,7 @@ func moveNoReplace(tmp, dest string) error {
 	if err == nil {
 		if err := os.Remove(tmp); err != nil {
 			// dest is complete; the second name of the same file stays.
-			log.Printf("db: remove temporary backup %s: %v", tmp, err)
+			log.Printf("db: remove temporary backup %s: %v", filepath.Base(tmp), withoutPath(err))
 		}
 		return nil
 	}

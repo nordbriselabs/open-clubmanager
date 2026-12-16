@@ -134,12 +134,12 @@ func checkNotTooNew(ctx context.Context, path string) error {
 	if err == nil || errors.Is(err, ErrSchemaTooNew) {
 		return err
 	}
-	log.Printf("db: read-only version check of %s failed, retrying with recovery: %v", path, err)
+	log.Printf("db: read-only version check of %s failed, retrying with recovery: %v", filepath.Base(path), withoutPath(err))
 	err = readSchemaVersionRecovering(ctx, path)
 	if err == nil || errors.Is(err, ErrSchemaTooNew) {
 		return err
 	}
-	log.Printf("db: version check of %s failed, checking after open: %v", path, err)
+	log.Printf("db: version check of %s failed, checking after open: %v", filepath.Base(path), withoutPath(err))
 	return nil
 }
 
@@ -290,8 +290,18 @@ func backupLegacy(ctx context.Context, db *sql.DB, path string) error {
 		}
 		return fmt.Errorf("backup legacy database to %s: %w", backup, err)
 	}
-	log.Printf("db: legacy schema detected, backup written to %s", backup)
+	log.Printf("db: legacy schema detected, backup written to %s", filepath.Base(backup))
 	return nil
+}
+
+// withoutPath drops the path an *os.PathError carries, so that a log line
+// does not name the user's directories, which usually hold their name.
+func withoutPath(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
 
 // LegacyBackupInfix and LegacyBackupStampLayout make up the name of the copy
