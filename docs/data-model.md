@@ -161,9 +161,32 @@ If writing, checking or flushing fails, the `.tmp` file and its `-wal`,
 `-shm` and `-journal` files are removed, no migration is attempted and `Open`
 returns an error with the cause that says so. A failed migration leaves the
 backup in place. Automatic backups are never deleted by the app yet: data comes
-before disk space. A `.tmp` file left by a crash is not removed either. A legacy
-database gets only its `.pre-uuid-` copy (see above). See
-`server/internal/db/premigration.go`.
+before disk space. A legacy database gets only its `.pre-uuid-` copy (see
+above). See `server/internal/db/premigration.go`.
+
+### Leftover temporary copies
+
+A crash or power loss while a backup is written can leave its `.tmp` file
+behind. It is **not encrypted**, may be complete and then holds all member and
+bank data. A `.tmp` can also be a second name (hard link) of a finished backup
+if removing that name failed after the link. So on every `Open`, first thing,
+before the schema checks and before any backup is written, whether or not
+migrations are pending, `removeLeftoverTempBackups` deletes in the folder of
+the database:
+
+- regular files whose name is exactly an automatic backup name of this
+  database plus `.tmp`: `<name>.pre-migration-v<N>-<yyyymmdd-hhmmss>[.mmm][-n].db.tmp`
+  (with or without milliseconds) and `<name>.pre-uuid-<yyyymmdd-hhmmss>.db.tmp`;
+- their `-wal`, `-shm` and `-journal` files, also when the `.tmp` main file is
+  missing.
+
+Symbolic links, directories, finished backups, other databases' files, other
+endings and other copies (`.pre-restore-` and so on) are never touched. Files
+are only unlinked, never overwritten, so deleting a `.tmp` that is a second
+name of a finished backup (checked with `os.SameFile` and logged as such)
+leaves the backup intact. A failure is logged with the file name only and
+never stops `Open` or the migration; the next start tries again. See
+`server/internal/db/tempcleanup.go`.
 
 ## Copies next to the database
 

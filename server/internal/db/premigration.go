@@ -18,8 +18,9 @@ import (
 
 // Before pending migrations change an existing database, Open writes a copy of
 // it next to the database file, checks the copy and only then migrates. If an
-// update goes wrong, the club can go back to that copy. Old copies are never
-// deleted here: data comes before disk space.
+// update goes wrong, the club can go back to that copy. Finished copies are
+// never deleted here: data comes before disk space. Only temporary copies a
+// crash left behind are (see tempcleanup.go).
 
 // preMigrationInfix marks the file names of automatic pre-migration backups:
 // "<name>.pre-migration-v<schema>-<UTC time, milliseconds>[-<n>]<ext>", for
@@ -121,6 +122,8 @@ func preMigrationBackupPath(path string, version int64, n int) string {
 // backup is on disk before the migrations change the database. Neither dest
 // nor the temporary name is overwritten: if one exists, the error wraps
 // fs.ErrExist. On any failure the copy and its SQLite side files are removed.
+// A temporary copy left by a crash is deleted on the next Open
+// (removeLeftoverTempBackups).
 func writeBackup(ctx context.Context, db *sql.DB, dest string, verify func(tmp string) error) error {
 	if err := ensureMissing(dest); err != nil {
 		return err
@@ -176,7 +179,8 @@ func moveNoReplace(tmp, dest string) error {
 	err := linkFile(tmp, dest)
 	if err == nil {
 		if err := os.Remove(tmp); err != nil {
-			// dest is complete; the second name of the same file stays.
+			// dest is complete; the second name of the same file stays
+			// until the next Open removes it (removeLeftoverTempBackups).
 			log.Printf("db: remove temporary backup %s: %v", filepath.Base(tmp), withoutPath(err))
 		}
 		return nil

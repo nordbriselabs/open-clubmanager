@@ -44,7 +44,8 @@ func CleanPath(p string) string {
 
 // Open opens (creating if necessary) the SQLite database at path with WAL
 // journaling, enforced foreign keys and a busy timeout, and applies all pending
-// migrations. Before pending migrations change an existing database, a checked
+// migrations. It first deletes temporary copies of automatic backups that a
+// crash left next to the database (removeLeftoverTempBackups). Before pending migrations change an existing database, a checked
 // backup is written next to it (see backupBeforeMigration); if that fails,
 // nothing is migrated. A database still using the pre-UUID schema is backed up next to
 // the original file and its data imported into the new schema. A database at a
@@ -54,6 +55,9 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	if path == "" || path == "." {
 		return nil, errors.New("database path is empty")
 	}
+	// Temporary copies a crash left behind hold all data in clear text. They
+	// go first, before anything can fail or a new backup is written.
+	removeLeftoverTempBackups(path)
 	// A database a newer app version has migrated is never migrated or
 	// written by this one. The check runs before the connection below, whose
 	// pragmas (journal_mode) would already change the file.

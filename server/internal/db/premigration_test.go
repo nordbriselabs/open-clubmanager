@@ -128,8 +128,10 @@ func TestOpenKeepsBackupWhenMigrationFails(t *testing.T) {
 }
 
 func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
-	// Two starts within the same millisecond, or a leftover temporary copy,
-	// must neither fail the update nor overwrite a file.
+	// Two starts within the same millisecond, or something under a temporary
+	// name that Open may not delete, must neither fail the update nor
+	// overwrite a file. (A leftover temporary file is deleted first, see
+	// tempcleanup_test.go.)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	prev := previousVersion(t)
@@ -137,11 +139,13 @@ func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
 	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 123_000_000, time.UTC))
 
 	older := filepath.Join(dir, backupName(prev, "20261215-101500.123"))
-	aborted := filepath.Join(dir, backupName(prev, "20261215-101500.123-1")+".tmp")
+	// A directory is never removed, so the temporary name of the next
+	// candidate stays taken.
+	taken := filepath.Join(dir, backupName(prev, "20261215-101500.123-1")+".tmp")
 	if err := os.WriteFile(older, []byte("older backup"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(aborted, []byte("aborted copy"), 0o600); err != nil {
+	if err := os.Mkdir(taken, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +161,9 @@ func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
 	}
 	// Files of other origin are never touched.
 	assertContent(t, older, "older backup")
-	assertContent(t, aborted, "aborted copy")
+	if fi, err := os.Lstat(taken); err != nil || !fi.IsDir() {
+		t.Errorf("directory %s was changed: %v", filepath.Base(taken), err)
+	}
 	assertMissing(t, filepath.Join(dir, backupName(prev, "20261215-101500.123-1")))
 }
 
