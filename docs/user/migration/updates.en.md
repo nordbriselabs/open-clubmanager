@@ -27,10 +27,10 @@ You can also **skip** versions: updating from 1.1 straight to 1.4 is no problem,
 
 After a migration, an **older** program version can no longer open the database (see [notice "Please update Open ClubManager"](#notice-please-update-open-clubmanager)). To go back:
 
-1. Install the older version.
+1. Install the older version. If it shows the notice "Please update Open ClubManager" on start, click **Go to settings**. Older versions do not know this notice yet and may open the database anyway; then open the settings right away and do not work in the app before.
 2. Restore the **backup from before the update**.
 
-Changes you made after the update are lost.
+Changes you made after the update are lost. If you did not make a backup of your own before the update, use the automatic copy from before the update; how to do that is described under [Updates and backups](updates-datensicherung.md#from-the-copy-before-an-update).
 
 ## Notice "Please update Open ClubManager"
 
@@ -47,7 +47,7 @@ What to do:
 2. Install the latest version from the [releases page](https://github.com/nordbriselabs/open-clubmanager/releases).
 3. Start Open ClubManager. Your data is back.
 
-If you want to stay on the older version, for example after [going back to the old version](#going-back-to-the-old-version), click **Go to settings** in the notice. There you can, despite the notice:
+If you want to stay on the older version, for example after [going back to the old version](#going-back-to-the-old-version), click **Go to settings** in the notice. If your older version does not show this notice because it does not know it yet, open the settings right away and do not work in the app before. There you can, despite the notice:
 
 - **restore a backup**, such as the one from before the update. The database from the newer version is not deleted but kept as a copy next to it.
 - **choose another database**.

@@ -27,10 +27,10 @@ Du kannst Versionen auch **überspringen**: Von 1.1 direkt auf 1.4 zu aktualisie
 
 Nach einer Migration kann eine **ältere** Programmversion die Datenbank nicht mehr öffnen (siehe [Hinweis „Bitte aktualisiere Open ClubManager“](#hinweis-bitte-aktualisiere-open-clubmanager)). Willst du zurück:
 
-1. Ältere Version installieren.
+1. Ältere Version installieren. Zeigt sie beim Start den Hinweis „Bitte aktualisiere Open ClubManager“, klicke auf **Zu den Einstellungen**. Ältere Versionen kennen diesen Hinweis noch nicht und öffnen die Datenbank womöglich trotzdem; öffne dann sofort die Einstellungen und arbeite vorher nicht in der App weiter.
 2. Die **Datensicherung von vor dem Update** einspielen.
 
-Änderungen, die du nach dem Update gemacht hast, gehen dabei verloren.
+Änderungen, die du nach dem Update gemacht hast, gehen dabei verloren. Hast du vor dem Update keine eigene Sicherung erstellt, nimm die automatische Kopie von vor dem Update; wie das geht, steht unter [Updates und Datensicherung](updates-datensicherung.md#aus-der-kopie-vor-einem-update).
 
 ## Hinweis „Bitte aktualisiere Open ClubManager“
 
@@ -47,7 +47,7 @@ So geht es weiter:
 2. Die neueste Version von der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases) installieren.
 3. Open ClubManager starten. Deine Daten sind wieder da.
 
-Willst du bei der älteren Version bleiben, zum Beispiel nach dem Weg [zurück zur alten Version](#zuruck-zur-alten-version), klicke im Hinweis auf **Zu den Einstellungen**. Dort kannst du trotz des Hinweises:
+Willst du bei der älteren Version bleiben, zum Beispiel nach dem Weg [zurück zur alten Version](#zuruck-zur-alten-version), klicke im Hinweis auf **Zu den Einstellungen**. Zeigt deine ältere Version diesen Hinweis nicht, weil sie ihn noch nicht kennt, öffne sofort die Einstellungen und arbeite vorher nicht in der App weiter. Dort kannst du trotz des Hinweises:
 
 - eine **Datensicherung wiederherstellen**, etwa die von vor dem Update. Die Datenbank aus der neueren Version wird dabei nicht gelöscht, sondern als Kopie daneben aufbewahrt.
 - eine **andere Datenbank wählen**.
