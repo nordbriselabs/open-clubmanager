@@ -19,7 +19,9 @@ The stricter of the two always wins.
 
 "Club data" means members, club structure, inventory, events, households and tasks.
 
-"No finances" means: no cash book, no fees or fee models, no direct debits, no payment reconciliation, no donation receipts – and no entries about them in the [history](../funktionen/verlauf.md).
+"No finances" means: no cash book, no fees or fee models, no direct debits, no payment reconciliation, no donation receipts, no [cash report](../funktionen/berichte.md) – and no entries about them in the [history](../funktionen/verlauf.md).
+
+Bank details (IBAN) in the [member list](../funktionen/berichte.md) are only offered to **Administrator** and **Treasurer**, even if the device may see bank details.
 
 !!! info "How does Open ClubManager know a trainer's groups?"
     An account with the role **Trainer** is linked to a member by **email address**. The groups and sections of that member decide for which events the trainer may record attendance.
