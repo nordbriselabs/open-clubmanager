@@ -6,17 +6,17 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 ## Next version – copies made before restoring are cleaned up
 
-**Affects:** everyone who has restored a backup before
+**Affects:** everyone who has restored a backup before or took over a database from a very old version
 **Effort:** about 5 minutes
 
 ### What changes?
 
-When you restore a backup, Open ClubManager keeps a copy of the previous database (`<name>.pre-restore-<date>-<time>.db` in the folder of the database). Until now these copies stayed forever. From this version on, only the newest copy is kept, and it is deleted after 30 days (see [Settings](../funktionen/einstellungen.md)). Already on the **first start after the update**, existing copies older than 30 days are deleted, except while sync is blocked after a restore.
+When you restore a backup, Open ClubManager keeps a copy of the previous database (`<name>.pre-restore-<date>-<time>.db` in the folder of the database). Until now these copies stayed forever. From this version on, only the newest copy is kept, and it is deleted after 30 days (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)). The same applies to the files of a restore that was cut off (`.restore-old-`, `.restore-failed-`) and to the copy of a database from a very old version (`.pre-uuid-`). Already on the **first start after the update**, existing copies older than 30 days are deleted, except while sync is blocked after a restore. Copies made before updates (`.pre-migration-`) are kept.
 
 ### Before the update
 
 1. Create a backup (Settings → Back up now).
-2. Look in the folder of the database for files whose name contains `.pre-restore-`. If you want to keep one of them, move it together with the files of the same name ending in `-wal` and `-journal` to another folder. Open ClubManager deletes nothing there.
+2. Look in the folder of the database for files whose name contains `.pre-restore-`, `.restore-old-`, `.restore-failed-` or `.pre-uuid-`. If you want to keep one of them, move it together with the files of the same name ending in `-wal`, `-shm` and `-journal` to another folder. Open ClubManager deletes nothing there.
 
 ### After the update
 

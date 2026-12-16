@@ -44,8 +44,13 @@ func assertGone(t *testing.T, dir string, names ...string) {
 	}
 }
 
+// otherKindCopy is an expired copy of club.db of another kind than a
+// pre-restore copy: a restore must keep it, RemoveExpiredCopies deletes it.
+const otherKindCopy = "club.db.restore-old-20200101-000000.000"
+
 // lookAlikes are files next to club.db whose names resemble a pre-restore
-// copy without being one; they must never be deleted.
+// copy without being one; a restore never deletes them, and only
+// otherKindCopy expires.
 var lookAlikes = []string{
 	"club.pre-restore-20200101-000000.000.db.bak",
 	"club.pre-restore-20200101-000000.000.zip",
@@ -56,7 +61,7 @@ var lookAlikes = []string{
 	"other.pre-restore-20200101-000000.000.db",
 	"xclub.pre-restore-20200101-000000.000.db",
 	"club.db.pre-restore-20200101-000000.000.db",
-	"club.db.restore-old-20200101-000000.000",
+	otherKindCopy,
 	"club.pre-uuid-20200101-000000.000.db",
 	"club.db.bak",
 }
@@ -301,7 +306,7 @@ var expiryNow = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 
 func daysAgo(n int) time.Time { return expiryNow.Add(-time.Duration(n) * 24 * time.Hour) }
 
-func TestRemoveExpiredPreRestoreCopies(t *testing.T) {
+func TestRemoveExpiredCopies(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
 	old := copyName(dbPath, daysAgo(31))
 	exactly := copyName(dbPath, expiryNow.Add(-preRestoreRetention))
@@ -313,11 +318,15 @@ func TestRemoveExpiredPreRestoreCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
-	assertGone(t, dir, old, old+"-wal", old+"-shm", exactly)
+	assertGone(t, dir, old, old+"-wal", old+"-shm", exactly, otherKindCopy)
 	assertExist(t, dir, young, young+"-wal", "club.db", asDir)
-	assertExist(t, dir, lookAlikes...)
+	for _, name := range lookAlikes {
+		if name != otherKindCopy {
+			assertExist(t, dir, name)
+		}
+	}
 	insertMarker(t, conn, "still-open@example.org")
 }
 
@@ -333,7 +342,7 @@ func TestRemoveExpiredPreRestoreCopiesKeepsAllWhileSyncBlocked(t *testing.T) {
 	underBlock := copyName(dbPath, daysAgo(40))
 	createFiles(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
 	assertExist(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 
@@ -341,7 +350,7 @@ func TestRemoveExpiredPreRestoreCopiesKeepsAllWhileSyncBlocked(t *testing.T) {
 	if _, err := conn.Exec(`UPDATE sync_club SET restore_blocked = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 	assertGone(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 }
 
@@ -357,7 +366,7 @@ func TestRemoveExpiredPreRestoreCopiesWithFutureStampWhileSyncBlocked(t *testing
 	future := copyName(dbPath, expiryNow.Add(365*24*time.Hour))
 	createFiles(t, dir, beforeBlock, future)
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
 	assertExist(t, dir, beforeBlock, future)
 }
@@ -369,7 +378,7 @@ func TestRemoveExpiredPreRestoreCopiesKeepsAllWhenSyncStateUnreadable(t *testing
 	createFiles(t, dir, oldest, newest)
 	conn.Close() // reading the sync state fails
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
 	assertExist(t, dir, oldest, newest)
 }
@@ -382,7 +391,7 @@ func TestRemoveExpiredPreRestoreCopiesGoesOnAfterDeleteFails(t *testing.T) {
 	failRemove(t, stuck+"-wal")
 	logged := captureLog(t)
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
 	// The main file stays with its journal file.
 	assertExist(t, dir, stuck, stuck+"-wal")
@@ -397,7 +406,7 @@ func TestRemoveExpiredPreRestoreCopiesGoesOnAfterDeleteFails(t *testing.T) {
 
 	// The next start deletes what is left.
 	removeFile = os.Remove
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 	assertGone(t, dir, stuck, stuck+"-wal")
 }
 
@@ -406,7 +415,7 @@ func TestRemoveExpiredPreRestoreCopiesWithoutDirectory(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing", "club.db")
 	logged := captureLog(t)
 
-	RemoveExpiredPreRestoreCopies(context.Background(), conn, missing, expiryNow)
+	RemoveExpiredCopies(context.Background(), conn, missing, expiryNow)
 
 	if out := logged.String(); !strings.Contains(out, "could not look") || strings.Contains(out, missing) {
 		t.Errorf("log: %q", out)

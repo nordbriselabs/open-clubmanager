@@ -11,24 +11,82 @@ import (
 	"strings"
 	"time"
 
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 )
 
-// preRestoreRetention is how long the copy a restore keeps of the previous
-// database stays on disk. It is unencrypted and out of reach of deletions in
-// the app, so it is not kept for good.
+// preRestoreRetention is how long the unencrypted copies of the database that
+// the app leaves next to it stay on disk: the copy a restore keeps of the
+// previous database, the files of an interrupted or failed restore and the
+// copy of a pre-UUID database. They are out of reach of deletions in the app,
+// so they are not kept for good.
 const preRestoreRetention = 30 * 24 * time.Hour
 
-// preRestoreStampLayout is the time stamp in the name of a pre-restore copy.
-const preRestoreStampLayout = "20060102-150405.000"
+// copyStampLayout is the time stamp in the names of pre-restore copies and of
+// the files an interrupted or failed restore keeps.
+const copyStampLayout = "20060102-150405.000"
 
 // removeFile deletes one file; a variable so tests can make it fail.
 var removeFile = os.Remove
 
-// preRestoreCopy is a copy of a previous database next to the active one,
-// with the files that make it up.
-type preRestoreCopy struct {
-	name    string    // main file name, e.g. "club.pre-restore-20261215-101500.123.db"
+// copyKind is one kind of unencrypted copy of the database that the app
+// leaves next to it. Its name is the database name, an infix, a time stamp in
+// UTC and, unless fullName is set, the extension of the database:
+// "club.pre-restore-<stamp>.db" or, with fullName, "club.db.restore-old-<stamp>".
+type copyKind struct {
+	what     string // for logs
+	infix    string
+	fullName bool   // the infix follows the full file name, extension included
+	layout   string // of the time stamp
+}
+
+var (
+	// preRestoreKind: the copy a restore keeps of the previous database
+	// (preRestorePath).
+	preRestoreKind = copyKind{what: "pre-restore copy", infix: ".pre-restore-", layout: copyStampLayout}
+	// restoreOldKind: the files of a previous database that an interrupted
+	// restore had moved aside (keepLeftovers).
+	restoreOldKind = copyKind{what: "copy left by an interrupted restore", infix: ".restore-old-", fullName: true, layout: copyStampLayout}
+	// restoreFailedKind: journal files of a restored database whose switch
+	// was cut off (RecoverInterruptedRestore).
+	restoreFailedKind = copyKind{what: "journal files kept by a failed restore", infix: ".restore-failed-", fullName: true, layout: copyStampLayout}
+	// preUUIDKind: the copy of a database in the pre-UUID schema written
+	// before its data was carried over (db.Open).
+	preUUIDKind = copyKind{what: "copy of the pre-UUID database", infix: dbpkg.LegacyBackupInfix, layout: dbpkg.LegacyBackupStampLayout}
+
+	// expiringKinds are the copies RemoveExpiredCopies deletes after
+	// preRestoreRetention. Pre-migration backups are not among them.
+	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &preUUIDKind}
+)
+
+// created reports whether name is exactly the name of a copy of this kind of
+// the database at dbPath, and when the copy was made.
+func (k *copyKind) created(dbPath, name string) (time.Time, bool) {
+	head, tail := filepath.Base(dbPath), ""
+	if !k.fullName {
+		tail = filepath.Ext(head)
+		head = strings.TrimSuffix(head, tail)
+	}
+	rest, ok := strings.CutPrefix(name, head+k.infix)
+	if !ok {
+		return time.Time{}, false
+	}
+	stamp, ok := strings.CutSuffix(rest, tail)
+	if !ok || len(stamp) != len(k.layout) {
+		return time.Time{}, false
+	}
+	created, err := time.ParseInLocation(k.layout, stamp, time.UTC)
+	if err != nil || created.Format(k.layout) != stamp {
+		return time.Time{}, false
+	}
+	return created, true
+}
+
+// dbCopy is a copy of a database next to the active one, with the files that
+// make it up.
+type dbCopy struct {
+	kind    *copyKind
+	name    string    // main file name, e.g. "club.pre-restore-20261215-101500.123.db"; it may be missing
 	created time.Time // from the name
 	files   []string  // file names present: journal files first, main file last
 }
@@ -36,34 +94,20 @@ type preRestoreCopy struct {
 // preRestoreCopyTime reports whether name is exactly the name preRestorePath
 // gives a copy of the database at dbPath, and when the copy was made.
 func preRestoreCopyTime(dbPath, name string) (time.Time, bool) {
-	base := filepath.Base(dbPath)
-	ext := filepath.Ext(base)
-	rest, ok := strings.CutPrefix(name, strings.TrimSuffix(base, ext)+".pre-restore-")
-	if !ok {
-		return time.Time{}, false
-	}
-	stamp, ok := strings.CutSuffix(rest, ext)
-	if !ok || len(stamp) != len(preRestoreStampLayout) {
-		return time.Time{}, false
-	}
-	created, err := time.ParseInLocation(preRestoreStampLayout, stamp, time.UTC)
-	if err != nil || created.Format(preRestoreStampLayout) != stamp {
-		return time.Time{}, false
-	}
-	return created, true
+	return preRestoreKind.created(dbPath, name)
 }
 
-// listPreRestoreCopies finds the pre-restore copies next to dbPath, oldest
+// listCopies finds the copies of the given kinds next to dbPath, oldest
 // first. Only regular files named exactly like a copy or one of its journal
 // files count; the active database never does.
-func listPreRestoreCopies(dbPath string) ([]preRestoreCopy, error) {
+func listCopies(dbPath string, kinds ...*copyKind) ([]dbCopy, error) {
 	dir := filepath.Dir(dbPath)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	active := filepath.Base(dbPath)
-	byName := map[string]*preRestoreCopy{}
+	byName := map[string]*dbCopy{}
 	for _, e := range entries {
 		if !e.Type().IsRegular() {
 			continue
@@ -79,18 +123,22 @@ func listPreRestoreCopies(dbPath string) ([]preRestoreCopy, error) {
 		if main == active {
 			continue
 		}
-		created, ok := preRestoreCopyTime(dbPath, main)
-		if !ok {
-			continue
-		}
 		c := byName[main]
 		if c == nil {
-			c = &preRestoreCopy{name: main, created: created}
+			for _, kind := range kinds {
+				if created, ok := kind.created(dbPath, main); ok {
+					c = &dbCopy{kind: kind, name: main, created: created}
+					break
+				}
+			}
+			if c == nil {
+				continue
+			}
 			byName[main] = c
 		}
 		c.files = append(c.files, name)
 	}
-	copies := make([]preRestoreCopy, 0, len(byName))
+	copies := make([]dbCopy, 0, len(byName))
 	for _, c := range byName {
 		// Main file last: if removing is cut off, no journal file is left
 		// without its main file.
@@ -111,18 +159,24 @@ func listPreRestoreCopies(dbPath string) ([]preRestoreCopy, error) {
 	return copies, nil
 }
 
-// removePreRestoreCopy deletes the files of one copy, the main file last. It
-// stops at the first failure, so a main file is never left without its
-// journal files; the next start tries again. Failures are logged with the
-// file name only: the directory may hold the name of a person.
-func removePreRestoreCopy(dir string, c preRestoreCopy, why string) error {
+// listPreRestoreCopies finds the pre-restore copies next to dbPath, oldest
+// first.
+func listPreRestoreCopies(dbPath string) ([]dbCopy, error) {
+	return listCopies(dbPath, &preRestoreKind)
+}
+
+// removeCopy deletes the files of one copy, the main file last. It stops at
+// the first failure, so a main file is never left without its journal files;
+// the next start tries again. Failures are logged with the file name only:
+// the directory may hold the name of a person.
+func removeCopy(dir string, c dbCopy, why string) error {
 	for _, name := range c.files {
 		if err := removeFile(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("restore: could not delete the pre-restore copy file %s (%s): %v", name, why, unwrapPathError(err))
+			log.Printf("cleanup: could not delete the %s file %s (%s): %v", c.kind.what, name, why, unwrapPathError(err))
 			return err
 		}
 	}
-	log.Printf("restore: deleted the pre-restore copy %s (%s)", c.name, why)
+	log.Printf("cleanup: deleted the %s %s (%s)", c.kind.what, c.name, why)
 	return nil
 }
 
@@ -139,7 +193,7 @@ func removeOtherPreRestoreCopies(dbPath, keepPath string) error {
 		if c.name == keep {
 			continue
 		}
-		if err := removePreRestoreCopy(filepath.Dir(dbPath), c, "replaced by a newer copy"); err != nil {
+		if err := removeCopy(filepath.Dir(dbPath), c, "replaced by a newer copy"); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -152,36 +206,57 @@ var syncBlocked = club.SyncBlocked
 
 // previousSyncBlocked reports whether sync of the database open as conn is
 // blocked after a restore, or whether that is unknown (no open database, or
-// the state cannot be read). Pre-restore copies are never deleted then: the
-// copy whose marks lift the block (docs/sync-protocol.md §8.4) is the one made
-// before the block, not necessarily the newest one, and the copies cannot be
-// told apart without opening them.
+// the state cannot be read). Copies are never deleted then: the copy whose
+// marks lift the block (docs/sync-protocol.md §8.4) is the one made before
+// the block, not necessarily the newest one, and the copies cannot be told
+// apart without opening them.
 func previousSyncBlocked(ctx context.Context, conn *sql.DB) bool {
 	if conn == nil {
 		return true
 	}
 	reason, err := syncBlocked(ctx, conn)
 	if err != nil {
-		log.Printf("restore: could not read whether sync is blocked, keeping all pre-restore copies: %v", err)
+		log.Printf("cleanup: could not read whether sync is blocked, keeping all copies of the database: %v", err)
 		return true
 	}
 	return reason != ""
 }
 
-// RemoveExpiredPreRestoreCopies deletes the pre-restore copies next to dbPath
-// that are older than preRestoreRetention. It runs on start once the database
-// at dbPath is open as conn. While sync is blocked after a restore, or that
-// cannot be read, no copy is deleted: restoring the copy made before the block
-// is the way to lift it (docs/sync-protocol.md §8.4), and that need not be
-// the newest one, nor the one with the newest time stamp, since the clock may
-// have been ahead once. Failures are logged and never stop the start.
-func RemoveExpiredPreRestoreCopies(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
-	copies, err := listPreRestoreCopies(dbPath)
+// legacySchema reads whether a database still has the pre-UUID schema; a
+// variable so tests can make it fail.
+var legacySchema = dbpkg.HasLegacySchema
+
+// migratedFromLegacy reports whether the database open as conn no longer has
+// the pre-UUID schema, so its .pre-uuid- copies are no longer the only copy
+// of that data. If that cannot be read, it reports false.
+func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
+	legacy, err := legacySchema(ctx, conn)
 	if err != nil {
-		log.Printf("restore: could not look for expired pre-restore copies: %v", unwrapPathError(err))
+		log.Printf("cleanup: could not read the schema of the database, keeping its .pre-uuid- copies: %v", err)
+		return false
+	}
+	if legacy {
+		log.Printf("cleanup: keeping the .pre-uuid- copies, the database is not migrated yet")
+	}
+	return !legacy
+}
+
+// RemoveExpiredCopies deletes the unencrypted copies of the database next to
+// dbPath (expiringKinds) whose time stamp is older than preRestoreRetention,
+// with their journal files. It runs on start once the database at dbPath is
+// open as conn. While sync is blocked after a restore, or that cannot be
+// read, nothing is deleted: restoring the copy made before the block is the
+// way to lift it (docs/sync-protocol.md §8.4), and that need not be the
+// newest one, nor the one with the newest time stamp, since the clock may
+// have been ahead once. A .pre-uuid- copy is deleted only once the database
+// is known to be migrated. Failures are logged and never stop the start.
+func RemoveExpiredCopies(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
+	copies, err := listCopies(dbPath, expiringKinds...)
+	if err != nil {
+		log.Printf("cleanup: could not look for expired copies of the database: %v", unwrapPathError(err))
 		return
 	}
-	var due []preRestoreCopy
+	var due []dbCopy
 	for _, c := range copies {
 		if expired(c, now) {
 			due = append(due, c)
@@ -191,15 +266,25 @@ func RemoveExpiredPreRestoreCopies(ctx context.Context, conn *sql.DB, dbPath str
 		return
 	}
 	if previousSyncBlocked(ctx, conn) {
-		log.Printf("restore: keeping %d expired pre-restore copies while sync is blocked", len(due))
+		log.Printf("cleanup: keeping %d expired copies of the database while sync is blocked", len(due))
 		return
 	}
+	keepPreUUID := false
 	for _, c := range due {
-		_ = removePreRestoreCopy(filepath.Dir(dbPath), c, "older than 30 days")
+		if c.kind == &preUUIDKind {
+			keepPreUUID = !migratedFromLegacy(ctx, conn)
+			break
+		}
+	}
+	for _, c := range due {
+		if keepPreUUID && c.kind == &preUUIDKind {
+			continue
+		}
+		_ = removeCopy(filepath.Dir(dbPath), c, "older than 30 days")
 	}
 }
 
-func expired(c preRestoreCopy, now time.Time) bool {
+func expired(c dbCopy, now time.Time) bool {
 	return !now.Before(c.created.Add(preRestoreRetention))
 }
 
