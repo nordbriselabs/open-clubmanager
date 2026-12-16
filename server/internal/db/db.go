@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -82,8 +83,11 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	// Last line of defence if the read-only check could not read the file:
-	// never migrate a database from a newer app version.
+	// The authoritative second gate: never migrate a database from a newer
+	// app version. It covers a file checkNotTooNew could not read at all,
+	// and the race where another process (a newer app version, a sync tool
+	// restoring a file) replaced or wrote the database between the checks
+	// in checkNotTooNew and this open.
 	if err := checkSchemaVersion(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
@@ -99,9 +103,15 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 // by a newer app version. It reads the file over a read-only connection
 // (SQLITE_OPEN_READONLY) without the journal_mode pragma, so the file is not
 // converted to WAL, and an existing -wal is neither checkpointed nor deleted
-// when the connection closes. Any other problem (no file yet, not readable
-// this way) is left to the regular open, which reports it as before and
-// checks the version once more.
+// when the connection closes.
+//
+// If the file cannot be read that way (the typical case is a hot rollback
+// journal left by a crash, which SQLite must roll back before anyone may read
+// the file: SQLITE_READONLY_ROLLBACK), the version is read once more over a
+// read-write connection that sets no pragma that writes: only SQLite's normal
+// crash recovery runs, the journal mode is left as it is. Any other problem
+// (no file yet, not readable at all) is left to the regular open, which
+// reports it as before and checks the version once more.
 func checkNotTooNew(ctx context.Context, path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return nil
@@ -110,15 +120,21 @@ func checkNotTooNew(ctx context.Context, path string) error {
 	// and immutable=1 reads it without creating any side file (mode=ro would
 	// create a -wal and -shm for a WAL database and leave them behind).
 	// Otherwise SQLite has to read the -wal through a -shm, which it creates
-	// if missing; that is only an index rebuilt from the -wal.
+	// if missing; that is only an index rebuilt from the -wal. This decision
+	// can race with another process writing the file between exists() and
+	// the open; the check in Open after its PingContext is the authoritative
+	// second gate for that case.
 	immutable := !exists(path+"-wal") && !exists(path+"-journal")
 	err := readSchemaVersionReadOnly(ctx, path, immutable)
-	if errors.Is(err, ErrSchemaTooNew) {
+	if err == nil || errors.Is(err, ErrSchemaTooNew) {
 		return err
 	}
-	if err != nil {
-		log.Printf("db: read-only version check of %s failed, checking after open: %v", path, err)
+	log.Printf("db: read-only version check of %s failed, retrying with recovery: %v", path, err)
+	err = readSchemaVersionRecovering(ctx, path)
+	if err == nil || errors.Is(err, ErrSchemaTooNew) {
+		return err
 	}
+	log.Printf("db: version check of %s failed, checking after open: %v", path, err)
 	return nil
 }
 
@@ -136,7 +152,28 @@ func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool)
 	q.Add("_pragma", "query_only(1)")
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
-	conn, err := sql.Open("sqlite", readOnlyURI(path)+"?"+q.Encode())
+	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
+}
+
+// readSchemaVersionRecovering reads the schema version over a read-write
+// connection (mode=rw: never creates the file) without journal_mode,
+// synchronous or any other pragma that changes the file. Opening it lets
+// SQLite roll back a hot journal into the main file and delete it, which is
+// its normal crash recovery and leaves the last committed state; queries
+// stay read-only through query_only. A WAL database stays in WAL mode; as
+// on every close of its last connection, SQLite may checkpoint its -wal
+// into the main file, which keeps all committed data.
+func readSchemaVersionRecovering(ctx context.Context, path string) error {
+	q := url.Values{}
+	q.Set("mode", "rw")
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
+}
+
+func readSchemaVersionURI(ctx context.Context, dsn string) error {
+	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
 	}
@@ -148,12 +185,28 @@ func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool)
 	return err
 }
 
-// readOnlyURI turns a file-system path into an SQLite "file:" URI, which is
-// needed for mode=ro. Characters SQLite would read as part of the URI syntax
-// are percent-encoded. A path starting with "/" (Unix, or a Windows UNC path
-// after ToSlash) gets an empty authority so that it is not taken for a host.
-func readOnlyURI(path string) string {
-	p := filepath.ToSlash(path)
+// fileURI turns a file-system path into an SQLite "file:" URI, which is
+// needed for the mode parameter.
+func fileURI(path string) string {
+	return slashPathURI(filepath.ToSlash(path), runtime.GOOS == "windows")
+}
+
+// slashPathURI builds the URI for a path with forward slashes. Characters
+// SQLite would read as part of the URI syntax are percent-encoded. A path
+// starting with "/" (Unix, or a Windows UNC path after ToSlash) gets an empty
+// authority so that it is not taken for a host. On Windows the
+// extended-length prefix ("//?/" after ToSlash, "//?/UNC/" for a share) is
+// dropped: SQLite hands the decoded path to its own Windows path handling,
+// which builds the long-path form itself where it needs one, and keeping
+// the prefix would percent-encode its '?'.
+func slashPathURI(p string, windows bool) string {
+	if windows {
+		if rest, ok := strings.CutPrefix(p, "//?/UNC/"); ok {
+			p = "//" + rest
+		} else if rest, ok := strings.CutPrefix(p, "//?/"); ok {
+			p = rest
+		}
+	}
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
 		switch c := p[i]; c {

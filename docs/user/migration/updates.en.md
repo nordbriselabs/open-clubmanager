@@ -54,7 +54,7 @@ If you want to stay on the older version, for example after [going back to the o
 
 After that, Open ClubManager works normally again.
 
-If you choose a database from a newer version in the settings or during setup, the same notice appears; the current database then stays open.
+If you choose a database from a newer version in the settings or during setup, a corresponding notice appears; the current database then stays open.
 
 ## Updates with collaboration
 
