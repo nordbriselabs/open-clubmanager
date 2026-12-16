@@ -29,6 +29,7 @@ import PageHeader from "../../components/common/PageHeader";
 import {useNavigate} from "react-router-dom";
 import {SepaCreditorSettings} from "../finance/SepaDirectDebit";
 import {DonationSettingsCard} from "../finance/DonationReceipts";
+import {useCollaboration} from "../../context/CollaborationContext";
 
 const LAST_BACKUP_KEY = 'lastBackupDate';
 
@@ -62,6 +63,8 @@ export function Settings() {
     // Where the last restore kept the copy of the previous database.
     const [preRestoreCopy, setPreRestoreCopy] = useState<PreRestoreCopy | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    // While sync is blocked after a restore, a restore deletes no older copy.
+    const {status: collabStatus, refresh: refreshCollab} = useCollaboration();
 
     // The club database is from a newer app version (DATABASE_TOO_NEW).
     const [databaseTooNew, setDatabaseTooNew] = useState(false);
@@ -126,6 +129,7 @@ export function Settings() {
         if (file) {
             setPendingRestoreFile(file);
             setConfirmOpen(true);
+            void refreshCollab();
         }
         // Reset input so the same file can be re-selected after a cancel
         if (fileInputRef.current) {
@@ -142,6 +146,7 @@ export function Settings() {
             const result = await restoreBackup(pendingRestoreFile);
             setPreRestoreCopy(result.preRestoreCopy ?? null);
             setSnackBarState({ open: true, message: t("settings.backup.restoreSuccess") });
+            void refreshCollab();
         } catch (e) {
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
             const message = code && RESTORE_ERROR_CODES.includes(code)
@@ -314,6 +319,11 @@ export function Settings() {
                     <DialogContentText>
                         {t("settings.backup.confirmDescription", { filename: pendingRestoreFile?.name ?? '' })}
                     </DialogContentText>
+                    {!collabStatus?.syncBlocked && (
+                        <DialogContentText sx={{mt: 2}}>
+                            {t("settings.backup.confirmOlderCopies")}
+                        </DialogContentText>
+                    )}
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => { setConfirmOpen(false); setPendingRestoreFile(null); }}>

@@ -441,12 +441,13 @@
             },
             "preRestoreCopy": {
                 "notice": "Eine Kopie der bisherigen Datenbank liegt hier. Sie ist nicht verschlüsselt und enthält alle Mitglieder- und Bankdaten:",
-                "retention": "Die Kopie wird beim ersten Start ab dem {{date}} automatisch gelöscht, ebenso beim nächsten Einspielen einer Sicherung. Solange die Synchronisierung nach dem Einspielen gesperrt ist, bleibt sie erhalten."
+                "retention": "Die Kopie wird beim ersten Start ab dem {{date}} automatisch gelöscht, ebenso beim nächsten Einspielen einer Sicherung. Solange die Synchronisierung nach dem Einspielen gesperrt ist, löscht Open ClubManager keine dieser Kopien."
             },
             "lastBackup": "Letztes Backup",
             "never": "Noch kein Backup erstellt",
             "confirmTitle": "Backup einspielen bestätigen",
             "confirmDescription": "Möchten Sie die Datenbank wirklich mit der Sicherung \"{{filename}}\" überschreiben? Die Sicherung wird vorher geprüft, und eine Kopie der aktuellen Datenbank bleibt im Datenordner erhalten.",
+            "confirmOlderCopies": "Eine ältere Kopie von einem früheren Einspielen wird dabei gelöscht.",
             "confirmButton": "Jetzt wiederherstellen",
             "selectFile": "Backup-Datei auswählen (.zip)"
         }

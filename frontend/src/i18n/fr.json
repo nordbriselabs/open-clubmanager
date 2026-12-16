@@ -441,12 +441,13 @@
             },
             "preRestoreCopy": {
                 "notice": "Une copie de l'ancienne base de données est conservée ici. Elle n'est pas chiffrée et contient toutes les données des membres et les données bancaires :",
-                "retention": "La copie est supprimée automatiquement au premier démarrage à partir du {{date}}, ainsi qu'à la prochaine restauration d'une sauvegarde. Elle est conservée tant que la synchronisation reste bloquée après la restauration."
+                "retention": "La copie est supprimée automatiquement au premier démarrage à partir du {{date}}, ainsi qu'à la prochaine restauration d'une sauvegarde. Tant que la synchronisation reste bloquée après la restauration, Open ClubManager ne supprime aucune de ces copies."
             },
             "lastBackup": "Dernière sauvegarde",
             "never": "Aucune sauvegarde créée",
             "confirmTitle": "Confirmer la restauration",
             "confirmDescription": "Êtes-vous sûr de vouloir remplacer la base de données par la sauvegarde \"{{filename}}\" ? La sauvegarde est d'abord vérifiée, et une copie de la base de données actuelle est conservée dans le dossier des données.",
+            "confirmOlderCopies": "Une copie plus ancienne issue d'une restauration précédente est alors supprimée.",
             "confirmButton": "Restaurer maintenant",
             "selectFile": "Sélectionner le fichier de sauvegarde (.zip)"
         }

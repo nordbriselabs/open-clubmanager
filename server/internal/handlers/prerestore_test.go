@@ -193,6 +193,80 @@ func TestRestoreSucceedsWhenOlderCopyCannotBeDeleted(t *testing.T) {
 	assertGone(t, dir, gone)
 }
 
+// A restore while sync is blocked must not delete the copy made before the
+// block: it is the only one whose marks lift the block.
+func TestRestoreWhileSyncBlockedKeepsOlderCopies(t *testing.T) {
+	e := newRestoreEnv(t)
+	createClub(t, e.api.conn, "TSV")
+	other, err := dbpkg.Open(context.Background(), filepath.Join(t.TempDir(), "other.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	createClub(t, other, "FC")
+	otherBackup := zipOf(t, zipEntry{"clubmanager.db", snapshotOf(t, other)})
+	dir := filepath.Dir(e.dbPath)
+	blocked := func() string {
+		t.Helper()
+		st, err := e.api.Collab().Status(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.SyncBlocked
+	}
+
+	// The first restore blocks sync; its copy holds the club's own database.
+	first := e.restoreWithResponse(t, otherBackup).PreRestoreCopy
+	if first == nil || blocked() == "" {
+		t.Fatalf("first restore: copy %+v, blocked %q", first, blocked())
+	}
+	time.Sleep(2 * time.Millisecond) // a new time stamp in the name
+
+	// The second restore runs while blocked and keeps the first copy.
+	second := e.restoreWithResponse(t, otherBackup).PreRestoreCopy
+	if second == nil || second.Path == first.Path {
+		t.Fatalf("second restore: copy %+v", second)
+	}
+	assertExist(t, dir, filepath.Base(first.Path), filepath.Base(second.Path))
+
+	// Restoring the first copy lifts the block.
+	data, err := os.ReadFile(first.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	e.restoreWithResponse(t, zipOf(t, zipEntry{"clubmanager.db", data}))
+	if reason := blocked(); reason != "" {
+		t.Fatalf("sync still blocked after restoring the copy made before the block: %s", reason)
+	}
+	if copies := exactCopies(t, e.dbPath); len(copies) != 3 {
+		t.Errorf("copies after lifting the block: %v", copies)
+	}
+
+	// With the block lifted, the next restore keeps only its own copy again.
+	time.Sleep(2 * time.Millisecond)
+	last := e.restoreWithResponse(t, zipOf(t, zipEntry{"clubmanager.db", data})).PreRestoreCopy
+	if copies := exactCopies(t, e.dbPath); len(copies) != 1 || last == nil || copies[0] != last.Path {
+		t.Errorf("copies after a restore without block: %v (answer %+v)", copies, last)
+	}
+}
+
+func TestRestoreKeepsOlderCopiesWhenSyncStateUnreadable(t *testing.T) {
+	e := newRestoreEnv(t)
+	old := syncBlocked
+	syncBlocked = func(context.Context, *sql.DB) (string, error) { return "", errors.New("damaged") }
+	t.Cleanup(func() { syncBlocked = old })
+	dir := filepath.Dir(e.dbPath)
+	older := "club.pre-restore-20200101-000000.000.db"
+	createFiles(t, dir, older)
+
+	resp := e.restoreWithResponse(t, zipOf(t, zipEntry{"clubmanager.db", backupDB(t, "restored@example.org")}))
+	if resp.PreRestoreCopy == nil {
+		t.Fatal("answer names no copy")
+	}
+	assertExist(t, dir, older, filepath.Base(resp.PreRestoreCopy.Path))
+}
+
 // failRemove makes removeFile fail for the file named name.
 func failRemove(t *testing.T, name string) {
 	t.Helper()
@@ -247,30 +321,48 @@ func TestRemoveExpiredPreRestoreCopies(t *testing.T) {
 	insertMarker(t, conn, "still-open@example.org")
 }
 
-func TestRemoveExpiredPreRestoreCopiesKeepsNewestWhileSyncBlocked(t *testing.T) {
+// The copy made before the block lifts it; later copies hold the blocked
+// database. Which one it is cannot be told from the name, so none expires.
+func TestRemoveExpiredPreRestoreCopiesKeepsAllWhileSyncBlocked(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
 	createClub(t, conn, "TSV")
 	if _, err := conn.Exec(`UPDATE sync_club SET restore_blocked = 'unverified'`); err != nil {
 		t.Fatal(err)
 	}
-	oldest := copyName(dbPath, daysAgo(90))
-	newest := copyName(dbPath, daysAgo(40))
-	createFiles(t, dir, oldest, newest)
+	beforeBlock := copyName(dbPath, daysAgo(90))
+	underBlock := copyName(dbPath, daysAgo(40))
+	createFiles(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 
 	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
 
-	assertGone(t, dir, oldest)
-	assertExist(t, dir, newest)
+	assertExist(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 
-	// Once the block is lifted, the copy expires like any other.
+	// Once the block is lifted, the copies expire like any other.
 	if _, err := conn.Exec(`UPDATE sync_club SET restore_blocked = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
-	assertGone(t, dir, newest)
+	assertGone(t, dir, beforeBlock, beforeBlock+"-wal", underBlock)
 }
 
-func TestRemoveExpiredPreRestoreCopiesKeepsNewestWhenSyncStateUnreadable(t *testing.T) {
+// A copy stamped in the future (the clock was ahead once) must not count as
+// the newest one and let the copy made before the block expire.
+func TestRemoveExpiredPreRestoreCopiesWithFutureStampWhileSyncBlocked(t *testing.T) {
+	dir, dbPath, conn := expiryEnv(t)
+	createClub(t, conn, "TSV")
+	if _, err := conn.Exec(`UPDATE sync_club SET restore_blocked = 'unverified'`); err != nil {
+		t.Fatal(err)
+	}
+	beforeBlock := copyName(dbPath, daysAgo(40))
+	future := copyName(dbPath, expiryNow.Add(365*24*time.Hour))
+	createFiles(t, dir, beforeBlock, future)
+
+	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
+
+	assertExist(t, dir, beforeBlock, future)
+}
+
+func TestRemoveExpiredPreRestoreCopiesKeepsAllWhenSyncStateUnreadable(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
 	oldest := copyName(dbPath, daysAgo(90))
 	newest := copyName(dbPath, daysAgo(40))
@@ -279,8 +371,7 @@ func TestRemoveExpiredPreRestoreCopiesKeepsNewestWhenSyncStateUnreadable(t *test
 
 	RemoveExpiredPreRestoreCopies(context.Background(), conn, dbPath, expiryNow)
 
-	assertGone(t, dir, oldest)
-	assertExist(t, dir, newest)
+	assertExist(t, dir, oldest, newest)
 }
 
 func TestRemoveExpiredPreRestoreCopiesGoesOnAfterDeleteFails(t *testing.T) {

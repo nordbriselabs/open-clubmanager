@@ -441,12 +441,13 @@
             },
             "preRestoreCopy": {
                 "notice": "A copy of the previous database is kept here. It is not encrypted and contains all member and bank data:",
-                "retention": "The copy is deleted automatically on the first start from {{date}}, and also when you restore a backup the next time. It is kept for as long as synchronisation is blocked after the restore."
+                "retention": "The copy is deleted automatically on the first start from {{date}}, and also when you restore a backup the next time. As long as synchronisation is blocked after the restore, Open ClubManager deletes none of these copies."
             },
             "lastBackup": "Last backup",
             "never": "No backup created yet",
             "confirmTitle": "Confirm Restore",
             "confirmDescription": "Are you sure you want to overwrite the database with the backup \"{{filename}}\"? The backup is checked first, and a copy of the current database is kept in the data folder.",
+            "confirmOlderCopies": "An older copy from an earlier restore is deleted in the process.",
             "confirmButton": "Restore now",
             "selectFile": "Select backup file (.zip)"
         }

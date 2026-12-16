@@ -198,6 +198,9 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	a.dbMu.Lock()
 	defer a.dbMu.Unlock()
 
+	// While sync of the current database is blocked, an older copy may be
+	// the only one whose marks lift the block: none is deleted then.
+	keepOlder := previousSyncBlocked(ctx, a.conn)
 	copyPath := preRestorePath(dbPath, time.Now())
 	copied, err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath)
 	if err != nil {
@@ -219,8 +222,10 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if copied {
 		log.Printf("restore: database restored, previous database kept at %s", copyPath)
 		// Only the newest copy is kept: older ones hold data that deletions
-		// in the app no longer reach.
-		if err := removeOtherPreRestoreCopies(dbPath, copyPath); err != nil {
+		// in the app no longer reach. Under a block they are all kept.
+		if keepOlder {
+			log.Printf("restore: sync of the previous database was blocked or its state unknown, older pre-restore copies are kept")
+		} else if err := removeOtherPreRestoreCopies(dbPath, copyPath); err != nil {
 			log.Printf("restore: some older pre-restore copies could not be deleted")
 		}
 		resp.PreRestoreCopy = newPreRestoreCopyInfo(dbPath, copyPath)

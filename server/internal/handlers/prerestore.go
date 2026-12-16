@@ -146,37 +146,56 @@ func removeOtherPreRestoreCopies(dbPath, keepPath string) error {
 	return errors.Join(errs...)
 }
 
+// syncBlocked reads why sync of a database is blocked after a restore; a
+// variable so tests can make it fail.
+var syncBlocked = club.SyncBlocked
+
+// previousSyncBlocked reports whether sync of the database open as conn is
+// blocked after a restore, or whether that is unknown (no open database, or
+// the state cannot be read). Pre-restore copies are never deleted then: the
+// copy whose marks lift the block (docs/sync-protocol.md §8.4) is the one made
+// before the block, not necessarily the newest one, and the copies cannot be
+// told apart without opening them.
+func previousSyncBlocked(ctx context.Context, conn *sql.DB) bool {
+	if conn == nil {
+		return true
+	}
+	reason, err := syncBlocked(ctx, conn)
+	if err != nil {
+		log.Printf("restore: could not read whether sync is blocked, keeping all pre-restore copies: %v", err)
+		return true
+	}
+	return reason != ""
+}
+
 // RemoveExpiredPreRestoreCopies deletes the pre-restore copies next to dbPath
 // that are older than preRestoreRetention. It runs on start once the database
-// at dbPath is open as conn. While sync is blocked after a restore, the newest
-// copy is kept: restoring it is the way to lift the block
-// (docs/sync-protocol.md §8.4). Failures are logged and never stop the start.
+// at dbPath is open as conn. While sync is blocked after a restore, or that
+// cannot be read, no copy is deleted: restoring the copy made before the block
+// is the way to lift it (docs/sync-protocol.md §8.4), and that need not be
+// the newest one, nor the one with the newest time stamp, since the clock may
+// have been ahead once. Failures are logged and never stop the start.
 func RemoveExpiredPreRestoreCopies(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
 	copies, err := listPreRestoreCopies(dbPath)
 	if err != nil {
 		log.Printf("restore: could not look for expired pre-restore copies: %v", unwrapPathError(err))
 		return
 	}
-	if len(copies) == 0 {
+	var due []preRestoreCopy
+	for _, c := range copies {
+		if expired(c, now) {
+			due = append(due, c)
+		}
+	}
+	if len(due) == 0 {
 		return
 	}
-	keepNewest := false
-	if reason, err := club.SyncBlocked(ctx, conn); err != nil {
-		log.Printf("restore: could not read whether sync is blocked, keeping the newest pre-restore copy: %v", err)
-		keepNewest = true
-	} else if reason != "" {
-		keepNewest = true
+	if previousSyncBlocked(ctx, conn) {
+		log.Printf("restore: keeping %d expired pre-restore copies while sync is blocked", len(due))
+		return
 	}
-	for i, c := range copies {
-		if keepNewest && i == len(copies)-1 {
-			if expired(c, now) {
-				log.Printf("restore: keeping the expired pre-restore copy %s while sync is blocked", c.name)
-			}
-			continue
-		}
-		if expired(c, now) {
-			_ = removePreRestoreCopy(filepath.Dir(dbPath), c, "older than 30 days")
-		}
+	for _, c := range due {
+		_ = removePreRestoreCopy(filepath.Dir(dbPath), c, "older than 30 days")
 	}
 }
 
