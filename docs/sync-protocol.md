@@ -151,7 +151,14 @@ passphrase. When this user changes the password (current password given), the
 key file is decrypted with the old password and written again, atomically,
 encrypted with the new one; the keys themselves and the device id stay the
 same. If the new password cannot be stored afterwards, the file is encrypted
-with the old password again. A password reset without the old password
+with the old password again. If that restore fails as well, the app answers
+with the error code `KEYS_PASSWORD_MISMATCH` and logs that the keys are now
+protected with the new password (never the password itself): the login keeps
+the old password, the key file the new one. Repeating the same change on the
+profile page brings both together again, since keys that do not open with the
+old password are left as they are and only the login password is stored.
+Password changes run one at a time, so two concurrent changes cannot leave the
+login and the key file on different passwords. A password reset without the old password
 cannot re-encrypt the file; the keys then stay locked. This is local storage
 only; nothing on the wire changes.
 

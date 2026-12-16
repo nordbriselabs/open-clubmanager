@@ -21,6 +21,7 @@ function changePasswordErrorKey(err: unknown): string {
     if (err.response?.status === 429) return "profile.changePassword.tooManyAttempts";
     if (code === "WRONG_PASSWORD") return "profile.changePassword.wrongCurrent";
     if (code === "PASSWORD_TOO_SHORT") return "profile.changePassword.tooShort";
+    if (code === "KEYS_PASSWORD_MISMATCH") return "profile.changePassword.keysPasswordMismatch";
     return "profile.changePassword.error";
 }
 

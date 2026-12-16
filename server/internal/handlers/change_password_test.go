@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,5 +165,119 @@ func TestChangePasswordSaveFailureKeepsOldPassword(t *testing.T) {
 	loginToken(t, h, "admin@example.org", "admin-password")
 	if lockedAfterRestart(t, api, "admin-password") {
 		t.Fatal("device keys no longer open with the old password")
+	}
+}
+
+// collabUserTestAPI creates a database user and sets up collaboration with
+// that user's password, so the device keys on disk are protected with it.
+func collabUserTestAPI(t *testing.T) (*API, http.Handler) {
+	t.Helper()
+	api, h := newSessionTestAPI(t)
+	admin := loginToken(t, h, "admin@example.org", "admin-password")
+	rec := sessionCall(t, h, http.MethodPost, "/api/v2/users", admin,
+		`{"email":"secretary@example.org","password":"user-password","appRole":"SECRETARY"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create user: %d %s", rec.Code, rec.Body)
+	}
+	api.cfg.DatabasePath = filepath.Join(t.TempDir(), "club.db")
+	api.Collab().WorkFactor = 10
+	if _, err := api.Collab().Create(context.Background(), t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "user-password"); err != nil {
+		t.Fatal(err)
+	}
+	return api, h
+}
+
+// failPasswordUpdates makes storing a user's password fail in the database.
+func failPasswordUpdates(t *testing.T, api *API) {
+	t.Helper()
+	if _, err := api.conn.Exec(`CREATE TRIGGER fail_password BEFORE UPDATE OF password ON users
+		BEGIN SELECT RAISE(ABORT, 'test: password not stored'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestChangePasswordUserStoreFailureKeepsOldPassword checks the database
+// user path: if the new password cannot be stored, the device keys go back
+// to the old password.
+func TestChangePasswordUserStoreFailureKeepsOldPassword(t *testing.T) {
+	api, h := collabUserTestAPI(t)
+	token := loginToken(t, h, "secretary@example.org", "user-password")
+	failPasswordUpdates(t, api)
+
+	if code, _ := changePassword(t, h, token, `{"currentPassword":"user-password","newPassword":"new-password"}`); code != http.StatusInternalServerError {
+		t.Fatalf("change password: %d, want 500", code)
+	}
+	loginToken(t, h, "secretary@example.org", "user-password")
+	if lockedAfterRestart(t, api, "user-password") {
+		t.Fatal("device keys no longer open with the old password")
+	}
+	if !lockedAfterRestart(t, api, "new-password") {
+		t.Fatal("device keys open with the password that was not stored")
+	}
+}
+
+// TestChangePasswordRestoreFailureIsReported checks that a failed restore of
+// the device keys is not hidden: the answer says that the keys now need the
+// new password.
+func TestChangePasswordRestoreFailureIsReported(t *testing.T) {
+	api, h := collabUserTestAPI(t)
+	token := loginToken(t, h, "secretary@example.org", "user-password")
+	failPasswordUpdates(t, api)
+	calls := 0
+	api.rewrapKeys = func(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error) {
+		calls++
+		if calls > 1 {
+			return false, errors.New("test: restore fails")
+		}
+		return api.Collab().ChangePassphrase(ctx, oldPassphrase, newPassphrase)
+	}
+
+	code, ec := changePassword(t, h, token, `{"currentPassword":"user-password","newPassword":"new-password"}`)
+	if code != http.StatusInternalServerError || ec != "KEYS_PASSWORD_MISMATCH" {
+		t.Fatalf("change password: %d %q, want 500 KEYS_PASSWORD_MISMATCH", code, ec)
+	}
+	// The login stays on the old password, the keys are on the new one.
+	loginToken(t, h, "secretary@example.org", "user-password")
+	if lockedAfterRestart(t, api, "new-password") {
+		t.Fatal("device keys not open with the new password")
+	}
+}
+
+// TestChangePasswordConcurrent checks that two changes of the same account
+// at the same time cannot leave the login password and the password of the
+// device keys apart.
+func TestChangePasswordConcurrent(t *testing.T) {
+	api, h := collabUserTestAPI(t)
+	token := loginToken(t, h, "secretary@example.org", "user-password")
+
+	passwords := []string{"first-new-password", "second-new-password"}
+	codes := make([]int, len(passwords))
+	var wg sync.WaitGroup
+	for i, pw := range passwords {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := sessionCall(t, h, http.MethodPost, "/api/v2/auth/change-password", token,
+				`{"currentPassword":"user-password","newPassword":"`+pw+`"}`)
+			codes[i] = rec.Code
+		}()
+	}
+	wg.Wait()
+
+	winner := ""
+	for i, code := range codes {
+		if code == http.StatusOK {
+			if winner != "" {
+				t.Fatalf("both changes succeeded: %v", codes)
+			}
+			winner = passwords[i]
+		}
+	}
+	if winner == "" {
+		t.Fatalf("no change succeeded: %v", codes)
+	}
+	loginToken(t, h, "secretary@example.org", winner)
+	if lockedAfterRestart(t, api, winner) {
+		t.Fatalf("device keys not open with the login password %q", winner)
 	}
 }

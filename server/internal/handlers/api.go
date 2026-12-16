@@ -37,6 +37,12 @@ type API struct {
 	openErr error
 
 	collab *collab.Service
+	// rewrapKeys replaces collab.ChangePassphrase in tests; nil in the app.
+	rewrapKeys func(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error)
+	// passwordMu serialises password changes, so the check of the current
+	// password, the re-encryption of the device keys and the save happen
+	// as one step.
+	passwordMu sync.Mutex
 
 	logins *loginLimiter
 

@@ -204,6 +204,11 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !checkPasswordPolicy(w, req.NewPassword, "newPassword") {
 		return
 	}
+	// One change at a time: a second change that checked the same current
+	// password before the first one stored the new one would otherwise set
+	// its password while the device keys stay on the first one's.
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
 	if !a.checkPassword(r, current) {
 		a.logins.failure(email, r)
 		code := "WRONG_PASSWORD"
@@ -221,19 +226,33 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// The device keys of collaboration mode are protected with the login
 	// password of the user who set it up. Re-encrypt them first; if the new
 	// password cannot be stored afterwards, they go back to the old one.
-	rewrapped, err := a.collab.ChangePassphrase(r.Context(), current, req.NewPassword)
+	rewrap := a.collab.ChangePassphrase
+	if a.rewrapKeys != nil {
+		rewrap = a.rewrapKeys
+	}
+	rewrapped, err := rewrap(r.Context(), current, req.NewPassword)
 	if err != nil {
 		log.Printf("change password: re-encrypt collaboration keys: %v", err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to re-encrypt the collaboration keys"})
 		return
 	}
-	undoRewrap := func() {
+	// undoRewrap puts the device keys back on the old password after the new
+	// one could not be stored. If that fails too, it answers with
+	// KEYS_PASSWORD_MISMATCH and returns false: the login stays on the old
+	// password, but the keys now need the new one to unlock.
+	undoRewrap := func() bool {
 		if !rewrapped {
-			return
+			return true
 		}
-		if _, err := a.collab.ChangePassphrase(context.WithoutCancel(r.Context()), req.NewPassword, current); err != nil {
-			log.Printf("change password: restore collaboration keys: %v", err)
+		if _, err := rewrap(context.WithoutCancel(r.Context()), req.NewPassword, current); err != nil {
+			log.Printf("change password: restore collaboration keys: %v; the login keeps the old password, "+
+				"but the collaboration keys are now protected with the new password", err)
+			code := "KEYS_PASSWORD_MISMATCH"
+			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+				Error: "password not changed, but the collaboration keys are now protected with the new password"})
+			return false
 		}
+		return true
 	}
 
 	if email == a.cfg.AdminEmail {
@@ -242,8 +261,9 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		a.cfg.AdminTokensValidAfter = time.Now().Unix()
 		if err := saveConfig(a); err != nil {
 			a.cfg.AdminPassword, a.cfg.AdminTokensValidAfter = oldHash, oldCutoff
-			undoRewrap()
-			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
+			if undoRewrap() {
+				writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
+			}
 			return
 		}
 		a.revokeAdminRefreshTokens(r.Context())
@@ -253,8 +273,9 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// SetUserPassword moves updated_at, which revokes older sessions.
 	if err := st.SetUserPassword(r.Context(), email, string(hash)); err != nil {
-		undoRewrap()
-		writeStoreError(w, err, "user not found", "failed to update password")
+		if undoRewrap() {
+			writeStoreError(w, err, "user not found", "failed to update password")
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})

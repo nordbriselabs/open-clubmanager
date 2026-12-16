@@ -462,6 +462,7 @@
             "mismatch": "Die Passwörter stimmen nicht überein.",
             "hint": "Zur Sicherheit brauchst du dein aktuelles Passwort. Nach der Änderung enden alle anderen Anmeldungen mit diesem Konto.",
             "wrongCurrent": "Das aktuelle Passwort ist nicht richtig.",
+            "keysPasswordMismatch": "Das Passwort wurde nicht geändert, der Geräteschlüssel der Zusammenarbeit ist aber schon mit dem neuen Passwort geschützt. Ändere das Passwort noch einmal auf dasselbe neue Passwort.",
             "tooManyAttempts": "Zu viele falsche Versuche. Bitte warte kurz und versuche es dann erneut.",
             "signInAgain": "Passwort geändert. Bitte melde dich mit dem neuen Passwort neu an."
         }

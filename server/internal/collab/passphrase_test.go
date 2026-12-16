@@ -109,6 +109,40 @@ func TestChangePassphraseLeavesOtherKeysAlone(t *testing.T) {
 		}
 	})
 
+	t.Run("key reference under another name", func(t *testing.T) {
+		n := newNode(t)
+		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
+			t.Fatal(err)
+		}
+		// Move the keys to a name Save would not write, and point the
+		// reference there.
+		dir := filepath.Join(filepath.Dir(n.path), "keys")
+		var orig string
+		for name := range keyFiles(t, n) {
+			orig = name
+		}
+		if err := os.Rename(filepath.Join(dir, orig), filepath.Join(dir, "renamed.key.age")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := n.conn.ExecContext(ctx, `UPDATE sync_device SET sign_key_ref = 'file:renamed.key.age' WHERE id = 1`); err != nil {
+			t.Fatal(err)
+		}
+		before := keyFiles(t, n)
+
+		if _, err := n.svc.ChangePassphrase(ctx, "owner-password", "new-password"); err == nil {
+			t.Fatal("mismatching key reference accepted")
+		}
+		after := keyFiles(t, n)
+		if len(after) != len(before) {
+			t.Fatalf("key files = %d, want %d: no second copy of the keys", len(after), len(before))
+		}
+		for name, data := range before {
+			if !bytes.Equal(after[name], data) {
+				t.Fatalf("key file %s changed", name)
+			}
+		}
+	})
+
 	t.Run("empty new passphrase", func(t *testing.T) {
 		n := newNode(t)
 		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {

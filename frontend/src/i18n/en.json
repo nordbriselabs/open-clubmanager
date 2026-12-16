@@ -462,6 +462,7 @@
             "mismatch": "Passwords do not match.",
             "hint": "For your security you need your current password. After the change, all other sign-ins with this account end.",
             "wrongCurrent": "The current password is not correct.",
+            "keysPasswordMismatch": "The password was not changed, but the collaboration device key is already protected with the new password. Change the password again to the same new password.",
             "tooManyAttempts": "Too many wrong attempts. Please wait a moment and try again.",
             "signInAgain": "Password changed. Please sign in again with the new password."
         }

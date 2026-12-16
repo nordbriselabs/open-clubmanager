@@ -29,6 +29,8 @@ If you enter the current password wrongly several times, your account is locked 
 !!! warning "Collaboration: your password protects the device key"
     When [collaboration](../zusammenarbeit/index.md) is turned on, your password also protects this device's key. Remember it well. When you change your password on the profile page, the device key is protected with the new password automatically. A **reset** through "Forgot password?" cannot do this, because the old password is missing.
 
+    Rarely, the new password cannot be stored after the device key has already been switched, and the key cannot be switched back. The profile page then reports that the password was not changed, but the device key is already protected with the new password. You still log in with the old password. Change the password again right away to **the same new password**; afterwards your login and the device key match again.
+
 ## Forgot password
 
 **Forgot password?** sends you a reset link by email. This only works if email sending (SMTP) is configured for Open ClubManager, which is usually **not** the case in a normal desktop installation.

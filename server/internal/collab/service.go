@@ -291,14 +291,14 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	if err := conn.QueryRowContext(ctx, `SELECT sign_key_ref FROM sync_device WHERE id = 1`).Scan(&stored); err != nil {
 		return false, err
 	}
-	ref, err := s.keyStore(newPassphrase).Save(dev)
-	if err != nil {
-		return false, fmt.Errorf("collab: re-encrypt device keys: %w", err)
-	}
-	if ref != stored {
-		// Save wrote a second file next to the referenced one; the
-		// referenced keys are untouched.
+	ks := s.keyStore(newPassphrase)
+	if ref := ks.Ref(dev.ID); ref != stored {
+		// Save would write a second copy of the keys next to the referenced
+		// file instead of replacing it; write nothing.
 		return false, fmt.Errorf("collab: device key reference %q does not match %q", stored, ref)
+	}
+	if _, err := ks.Save(dev); err != nil {
+		return false, fmt.Errorf("collab: re-encrypt device keys: %w", err)
 	}
 	if _, err := identity.Load(ctx, conn, s.keyStore(newPassphrase)); err != nil {
 		// Put the old protection back so the keys stay usable.
