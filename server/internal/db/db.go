@@ -41,7 +41,8 @@ func CleanPath(p string) string {
 // Open opens (creating if necessary) the SQLite database at path with WAL
 // journaling, enforced foreign keys and a busy timeout, and applies all pending
 // migrations. A database still using the pre-UUID schema is backed up next to
-// the original file and its data imported into the new schema.
+// the original file and its data imported into the new schema. A database at a
+// schema version newer than this build knows is refused with ErrSchemaTooNew.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	path = CleanPath(path)
 	if path == "" || path == "." {
@@ -72,6 +73,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 
 	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
+	// A database a newer app version has migrated is never migrated or
+	// written by this one (ErrSchemaTooNew).
+	if err := checkSchemaVersion(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}

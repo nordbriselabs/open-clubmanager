@@ -1,4 +1,5 @@
 import { BACKEND_V2_URL } from './baseUrl';
+import { DATABASE_TOO_NEW } from './api';
 
 const SETUP_URL = `${BACKEND_V2_URL}/setup`;
 
@@ -28,7 +29,16 @@ export async function configureDatabase(databaseUrl?: string): Promise<void> {
 
     if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        if (data.code === DATABASE_TOO_NEW) throw new DatabaseTooNewError();
         throw new Error(data.error || 'Database configuration failed');
+    }
+}
+
+/** The chosen database was migrated by a newer app version (DATABASE_TOO_NEW). */
+export class DatabaseTooNewError extends Error {
+    constructor() {
+        super(DATABASE_TOO_NEW);
+        this.name = 'DatabaseTooNewError';
     }
 }
 

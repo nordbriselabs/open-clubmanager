@@ -25,12 +25,29 @@ Du kannst Versionen auch **überspringen**: Von 1.1 direkt auf 1.4 zu aktualisie
 
 ## Zurück zur alten Version?
 
-Nach einer Migration kann eine **ältere** Programmversion die Datenbank nicht mehr zuverlässig öffnen. Willst du zurück:
+Nach einer Migration kann eine **ältere** Programmversion die Datenbank nicht mehr öffnen (siehe [Hinweis „Bitte aktualisiere Open ClubManager“](#hinweis-bitte-aktualisiere-open-clubmanager)). Willst du zurück:
 
 1. Ältere Version installieren.
 2. Die **Datensicherung von vor dem Update** einspielen.
 
 Änderungen, die du nach dem Update gemacht hast, gehen dabei verloren.
+
+## Hinweis „Bitte aktualisiere Open ClubManager“
+
+Diesen Hinweis zeigt Open ClubManager, wenn die Datenbank schon von einer **neueren** Version geöffnet und erweitert wurde, zum Beispiel:
+
+- Du hast auf einem anderen Computer schon aktualisiert und die Datenbankdatei hierher mitgenommen.
+- Du hast eine ältere Version über eine neuere installiert.
+
+Die ältere Version kennt die neuen Teile der Datenbank nicht. Damit nichts kaputtgeht, **öffnet sie die Datenbank nicht und verändert sie nicht**. Deine Daten sind also sicher.
+
+So geht es weiter:
+
+1. Open ClubManager schließen.
+2. Die neueste Version von der [Release-Seite](https://github.com/nordbriselabs/open-clubmanager/releases) installieren.
+3. Open ClubManager starten. Deine Daten sind wieder da.
+
+Wählst du in den Einstellungen oder bei der Einrichtung eine Datenbank aus einer neueren Version, erscheint derselbe Hinweis; die bisherige Datenbank bleibt dann geöffnet.
 
 ## Updates bei der Zusammenarbeit
 

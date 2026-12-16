@@ -16,6 +16,10 @@ info:
       request it in the response body with `refreshTokenInBody` and send it
       in the `X-Refresh-Token` header. Every refresh rotates the token; a
       replaced token presented again revokes the login.
+    - If the configured database was migrated by a newer app version, the
+      server leaves it closed and unchanged. Every request that needs the
+      database then answers 503 with the code `DATABASE_TOO_NEW`
+      (`ErrorResponse`), so the client can ask the user to update the app.
 servers:
   - url: http://localhost:3001/api/v2
     description: Local development server
@@ -60,7 +64,13 @@ components:
       properties:
         code:
           type: string
-          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT]
+          description: >-
+            Stable identifier the client uses to pick a message.
+            `DATABASE_TOO_NEW`: the database was migrated by a newer app
+            version; this version neither migrates nor writes it, and the app
+            has to be updated (503 on data requests while no other database is
+            open, 409 when switching to such a database).
+          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW]
         error:
           type: string
         fields:
@@ -1577,6 +1587,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    DatabaseTooNew:
+      description: >-
+        The chosen database was migrated by a newer app version (code
+        `DATABASE_TOO_NEW`). It was neither migrated nor changed, and the
+        previous database stays active. The app has to be updated first.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
 paths:
   /system/health:
@@ -1640,6 +1659,8 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2584,6 +2605,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SetDbPathResponse'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2641,6 +2664,8 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
 

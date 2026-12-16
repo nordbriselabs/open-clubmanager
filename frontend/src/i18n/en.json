@@ -1,4 +1,9 @@
 {
+    "databaseTooNew": {
+        "title": "Please update Open ClubManager",
+        "message": "The club data has already been opened with a newer version of Open ClubManager. This version cannot read it. To keep it safe, it was not changed. Install the latest version and start the program again.",
+        "switch": "This database comes from a newer version of Open ClubManager. Please update Open ClubManager to open it. Nothing was changed."
+    },
     "header": {
         "notifications": {
             "title": "Notifications",

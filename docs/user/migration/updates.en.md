@@ -25,12 +25,29 @@ You can also **skip** versions: updating from 1.1 straight to 1.4 is no problem,
 
 ## Going back to the old version?
 
-After a migration, an **older** program version can no longer reliably open the database. To go back:
+After a migration, an **older** program version can no longer open the database (see [notice "Please update Open ClubManager"](#notice-please-update-open-clubmanager)). To go back:
 
 1. Install the older version.
 2. Restore the **backup from before the update**.
 
 Changes you made after the update are lost.
+
+## Notice "Please update Open ClubManager"
+
+Open ClubManager shows this notice when the database has already been opened and extended by a **newer** version, for example:
+
+- You already updated on another computer and brought the database file over.
+- You installed an older version over a newer one.
+
+The older version does not know the new parts of the database. To keep anything from breaking, it **does not open the database and does not change it**. Your data is safe.
+
+What to do:
+
+1. Close Open ClubManager.
+2. Install the latest version from the [releases page](https://github.com/nordbriselabs/open-clubmanager/releases).
+3. Start Open ClubManager. Your data is back.
+
+If you choose a database from a newer version in the settings or during setup, the same notice appears; the current database then stays open.
 
 ## Updates with collaboration
 

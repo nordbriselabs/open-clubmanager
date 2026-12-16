@@ -21,6 +21,7 @@ import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
+import {isDatabaseTooNew} from "../../api/api";
 import {validatePath} from "../../api/validation";
 import {createBackup, restoreBackup} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
@@ -85,10 +86,10 @@ export function Settings() {
                 open: true,
                 message: t("settings.labels.saveSuccess")
             });
-        }, () => {
+        }, (error: unknown) => {
             setSnackBarState({
                 open: true,
-                message: t("settings.labels.saveFails")
+                message: isDatabaseTooNew(error) ? t("databaseTooNew.switch") : t("settings.labels.saveFails")
             })
         });
 
