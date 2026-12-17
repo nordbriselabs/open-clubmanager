@@ -172,9 +172,70 @@ or power loss a file under the backup name is always complete.
 If writing, checking or flushing fails, the `.tmp` file and its `-wal`,
 `-shm` and `-journal` files are removed, no migration is attempted and `Open`
 returns an error with the cause that says so. A failed migration leaves the
-backup in place. Automatic backups are never deleted by the app yet: data comes
-before disk space. A legacy database gets only its `.pre-uuid-` copy (see
+backup in place. A legacy database gets only its `.pre-uuid-` copy (see
 above). See `server/internal/db/premigration.go`.
+
+### Rotation of pre-migration backups
+
+Each backup is a full clear-text copy, also of members deleted since, so
+backups do not pile up. After `provider.Up` succeeded in an `Open` that wrote a
+backup, `rotatePreMigrationBackups` deletes old ones; a failed migration
+deletes nothing. goose applies each migration in its own transaction, so a
+failed update leaves the database at an intermediate version and every further
+start backs up that state; rotating then could push out the copy from before
+the update.
+
+Rule: of each schema version only the newest backup is kept, for three schema
+versions. Slots are filled in this order:
+
+1. the version of the backup just written, with that backup as its newest copy
+   (it is never deleted);
+2. the versions below it, highest first: backups of failed starts carry
+   intermediate versions, so the copy from before the update keeps its slot;
+3. the versions above it, highest first: backups from before an older backup
+   was restored.
+
+The versions, not the time stamps, pick the slots, so a clock set back changes
+nothing. Within one version the newest copy is the one with the latest time
+stamp (names without milliseconds count as `.000`), then the highest counter.
+
+Only regular files whose name is exactly
+`<name>.pre-migration-v<N>-<yyyymmdd-hhmmss>[.mmm][-n].db` of this database are
+looked at; `.tmp` files, `.pre-uuid-`, `.pre-restore-`, copies of the user,
+other databases, directories and symbolic links are never touched. A deleted
+backup loses its `-wal`, `-shm` and `-journal` files too; a backup that cannot
+be deleted keeps them. Failures are logged with the file name only, the rest is
+still deleted and `Open` succeeds. Within one `Open`, the pre-migration backup,
+the migrations and the rotation run under a process-wide mutex (`migrateMu`),
+so one `Open` never rotates away the backup another one is about to migrate
+from. The cleanup of leftover temporary copies (`removeLeftoverTempBackups`,
+see below) runs earlier in `Open`, outside `migrateMu`.
+
+A restore (`handlers.swapInRestored`) opens the restored database at the path
+of the current one with `db.OpenDeferringRotation`: it migrates and backs up
+like `Open`, but does not rotate. It returns the backup it wrote, also when
+opening fails after writing it, and calls its `Rotate` (under `migrateMu`)
+only after the sync state was carried over and the switch is final. If the
+restore is rolled back (opening the restored database or carrying the sync
+state over failed), the previous database is back in place and no older
+pre-migration backup was deleted. The backup of the restored database written
+on open holds the restored data under the previous database's name and the
+newest time stamp of its schema version, so the next update would keep it as
+the newest backup of that version and rotate away the previous database's own
+backup from before its update. The rollback therefore renames it, with its
+`-wal`, `-shm` and `-journal` files, to `club.db.discarded-restore-<stamp>`
+(`handlers.discardRestoredBackup`), outside the pre-migration pattern; it
+expires after 30 days like the other copies of a restore (see below). Nothing
+is deleted at that point. A failed rename is logged with file names only and
+does not fail the rollback; the backup then stays in the rotation.
+
+A backup the user opened in place as a database (database switch) still has a
+backup name of the original database and is rotated like any other. The user
+guide therefore says to copy or rename one before opening it.
+
+Known gap, accepted: an update that fails across more than three schema
+versions in a row can rotate away the copy from before the update. See
+`server/internal/db/rotation.go`.
 
 ### Leftover temporary copies
 
@@ -237,11 +298,12 @@ Names are shown for `club.db`; time stamps are UTC.
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | an interrupted restore: files of the previous database (`keepLeftovers`) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`RecoverInterruptedRestore`) | 30 days |
+| `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a rolled-back restore: the pre-migration backup of the restored database (`discardRestoredBackup`) | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
-| `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | until the user deletes it |
+| `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
 
 They are out of reach of deletions in the app (GDPR), so all but the
-pre-migration backups expire. On every start that opens the database,
+pre-migration backups expire; those are rotated instead (see above). On every start that opens the database,
 `handlers.RemoveExpiredCopies` deletes each copy whose time stamp is 30 days
 old or older, with its `-wal`, `-shm` and `-journal` files (the main file
 last, stopping at the first failure). Rules:

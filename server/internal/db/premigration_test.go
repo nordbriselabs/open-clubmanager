@@ -148,6 +148,14 @@ func TestOpenGivesEachBackupAUniqueName(t *testing.T) {
 	if err := os.Mkdir(taken, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// After the update, rotation would delete the older backup of the same
+	// version; it stays here to show that it was not overwritten.
+	replaceHook(t, &removeFile, func(name string) error {
+		if name == older {
+			return &os.PathError{Op: "remove", Path: name, Err: fs.ErrPermission}
+		}
+		return os.Remove(name)
+	})
 
 	conn, err := Open(context.Background(), path)
 	if err != nil {

@@ -24,6 +24,10 @@ func restoreFailedName(created time.Time) string {
 	return "club.db.restore-failed-" + created.UTC().Format(copyStampLayout)
 }
 
+func discardedRestoreName(created time.Time) string {
+	return "club.db.discarded-restore-" + created.UTC().Format(copyStampLayout)
+}
+
 func preUUIDName(created time.Time) string {
 	return "club" + dbpkg.LegacyBackupInfix + created.UTC().Format(dbpkg.LegacyBackupStampLayout) + ".db"
 }
@@ -40,6 +44,9 @@ var foreignFiles = []string{
 	"other.db.restore-old-20200101-000000.000",
 	"club.db.restore-failed-20200101-000000",
 	"other.db.restore-failed-20200101-000000.000-wal",
+	"club.db.discarded-restore-20200101-000000",
+	"other.db.discarded-restore-20200101-000000.000",
+	"club.discarded-restore-20200101-000000.000.db",
 	"club.restore-old-20200101-000000.000",
 	"club.db.restore-12345",
 	"club.pre-uuid-20200101-000000.000.db",
@@ -58,6 +65,7 @@ func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
 	expiredFiles := []string{
 		restoreOldName(old), restoreOldName(old) + "-wal", restoreOldName(old) + "-shm", restoreOldName(old) + "-journal",
 		restoreFailedName(old) + "-wal", restoreFailedName(old) + "-journal",
+		discardedRestoreName(old), discardedRestoreName(old) + "-wal",
 		preUUIDName(old), preUUIDName(old) + "-wal",
 		restoreOldName(expiryNow.Add(-preRestoreRetention)),
 		preUUIDName(daysAgo(400)),
@@ -65,6 +73,7 @@ func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
 	youngFiles := []string{
 		restoreOldName(young), restoreOldName(young) + "-wal",
 		restoreFailedName(young) + "-wal",
+		discardedRestoreName(young),
 		preUUIDName(young),
 		preUUIDName(expiryNow.Add(365 * 24 * time.Hour)),
 	}
@@ -83,6 +92,57 @@ func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
 	assertExist(t, dir, foreignFiles...)
 	assertExist(t, dir, "club.db", asDir)
 	insertMarker(t, conn, "still-open@example.org")
+}
+
+// The name comes from the code that makes the copy, not only from the test.
+func TestRemoveExpiredCopiesFindsDiscardedBackupOfARestore(t *testing.T) {
+	dir, dbPath, conn := expiryEnv(t)
+	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
+	createFiles(t, dir, filepath.Base(backup), filepath.Base(backup)+"-wal")
+	discardRestoredBackup(dbPath, backup, daysAgo(31))
+	kept := discardedRestoreName(daysAgo(31))
+	assertExist(t, dir, kept, kept+"-wal")
+	assertGone(t, dir, filepath.Base(backup), filepath.Base(backup)+"-wal")
+
+	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
+
+	assertGone(t, dir, kept, kept+"-wal")
+}
+
+// A taken name is never overwritten: the next millisecond is used.
+func TestDiscardRestoredBackupKeepsTakenName(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "club.db")
+	now := time.Date(2026, 12, 15, 10, 15, 0, 123e6, time.UTC)
+	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
+	taken := discardedRestoreName(now)
+	createFiles(t, dir, filepath.Base(backup), taken+"-wal")
+
+	discardRestoredBackup(dbPath, backup, now)
+
+	assertExist(t, dir, discardedRestoreName(now.Add(time.Millisecond)), taken+"-wal")
+	assertGone(t, dir, filepath.Base(backup), taken)
+}
+
+// A failed rename is logged with file names only and leaves the backup where
+// it is; it never stops the rollback, which goes on regardless.
+func TestDiscardRestoredBackupLogsFailedRename(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
+	createFiles(t, dir, filepath.Base(backup))
+	logged := captureLog(t)
+
+	// The target folder does not exist, so the rename fails.
+	discardRestoredBackup(filepath.Join(dir, "missing", "club.db"), backup, time.Now())
+
+	assertExist(t, dir, filepath.Base(backup))
+	out := logged.String()
+	if !strings.Contains(out, "could not move") || !strings.Contains(out, filepath.Base(backup)) {
+		t.Errorf("failure not logged: %q", out)
+	}
+	if strings.Contains(out, dir) {
+		t.Errorf("log names the directory: %q", out)
+	}
 }
 
 // The names come from the code that makes the copies, not only from the test.
@@ -223,10 +283,11 @@ func TestExpiredCopyKindsMatchTheirOwnNamesOnly(t *testing.T) {
 		ext := filepath.Ext(base)
 		stem := strings.TrimSuffix(base, ext)
 		names := map[*copyKind]string{
-			&preRestoreKind:    filepath.Base(preRestorePath(dbPath, created)),
-			&restoreOldKind:    base + ".restore-old-20261215-101500.123",
-			&restoreFailedKind: base + ".restore-failed-20261215-101500.123",
-			&preUUIDKind:       stem + ".pre-uuid-20261215-101500" + ext,
+			&preRestoreKind:       filepath.Base(preRestorePath(dbPath, created)),
+			&restoreOldKind:       base + ".restore-old-20261215-101500.123",
+			&restoreFailedKind:    base + ".restore-failed-20261215-101500.123",
+			&restoreDiscardedKind: base + ".discarded-restore-20261215-101500.123",
+			&preUUIDKind:          stem + ".pre-uuid-20261215-101500" + ext,
 		}
 		for kind, name := range names {
 			for _, other := range expiringKinds {

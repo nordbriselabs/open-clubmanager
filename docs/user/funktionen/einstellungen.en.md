@@ -59,7 +59,17 @@ Recommendations:
 
 If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` (schema version and time in UTC with milliseconds; if the name is taken, a number like `-1` follows). The copy is checked and fully written to disk before the database is changed. While it is being created, its name ends in `.tmp`. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
 
-The copies stay until you delete them yourself. They contain all member and bank data. Delete copies you no longer need. They do not replace a backup of your own in another place.
+The copies contain all member and bank data, also of people you have deleted in the app since. So that they do not pile up, Open ClubManager cleans up after a **successful** update:
+
+- Of each database version (the number after `v` in the name) only the **newest copy** is kept, and only for the **three most recent versions**. The copy just made before the update always stays, even if the computer's clock was set back.
+- Older copies are deleted, together with the files of the same name ending in `-wal`, `-shm` or `-journal`.
+- **If an update fails**, nothing is deleted. Even if it fails on several starts in a row, the copy from before the update is kept that way.
+- **Restoring a backup** from an older version also makes a copy before the update. Older copies are cleaned up only once the restore has worked. If it fails and the previous database stays in use, no older copy is deleted.
+- If you want to open one of these copies as your database (via the database path), **copy it to another place or give it another name first**. If you open it under its name in the same folder, it can be deleted on the next successful update of the original database.
+- Only files in the folder of the database whose name is built exactly as above are deleted. Files ending in `.tmp`, the copies made before a restore (`.pre-restore-`), copies with `.pre-uuid-`, copies of other databases and your own copies are left alone. To keep a copy longer, copy it to another place or give it another name.
+- If a copy cannot be deleted, Open ClubManager still starts; the other old copies are deleted, and the next successful update tries again.
+
+If you no longer need a copy, you can also delete it yourself earlier. They do not replace a backup of your own in another place.
 
 If creating a copy is cut off, for example by a crash or power failure, a file ending in `.tmp` can be left over (perhaps with files of the same name ending in `-wal`, `-shm` or `-journal`). It is **not encrypted** and can contain all member and bank data. Open ClubManager takes care of it itself **on the next start**, even if no new copy is made then or the disk is full: if the database was not changed since, the `.tmp` file is deleted, because the database then holds everything it holds. If the database was changed since, the `.tmp` file may be the only copy from before (for example after a power failure on Windows or on a network drive). It is then checked and kept as a finished copy without `.tmp`; if that is not possible, it stays as it is and you can delete it yourself if you do not need it. Only files whose name is exactly such an automatic copy plus `.tmp` are affected; finished copies without `.tmp` stay.
 
@@ -82,7 +92,7 @@ Restoring **overwrites** the current data completely. So that nothing gets lost:
 - If restoring fails, the previous database stays active.
 - **With [collaboration](../zusammenarbeit/index.md)**, restoring does not turn the sync back: Open ClubManager carries the state of roles and devices, the number of changes you already shared, used invites and the keys over from the previous database into the restored one. The data itself (members, fees …) is then at the state of the backup. If the backup cannot be matched safely – for example because it belongs to another club or another device, or because the sync state of the previous database could not be read – **sync stays blocked** and a notice appears at the top. You can keep working locally, but nothing is shared. To lift the block, restore the copy made before restoring. If the device is still waiting for its join to be approved, you can also cancel the join and join again with a new invite. There is currently no other way to lift the block, so keep the copy until sync works again. If you restored further backups while blocked, use the copy made by the restore that caused the block, not the newest one. Open ClubManager deletes no copy while the block lasts. If a sync is running that does not finish within 30 seconds (for example because the shared folder cannot be reached), nothing is restored and your data stays unchanged; try again later.
 - If restoring is cut off half-way, for example by a crash or power loss, Open ClubManager usually starts next time with either the previous or the restored database; the copy made before restoring is kept (until it is deleted as described above). Check which state you see and restore the backup again if needed.
-- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`. Restoring a backup from an older version can also create a file with `.pre-uuid-` or `.pre-migration-` in its name (see [Automatic backup on updates](#automatic-backup-on-updates)). They contain member and bank data. Once the restore has worked and your data is correct, you can delete them. What Open ClubManager deletes itself, and when, is in the next section.
+- After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`, after a failed one also `.discarded-restore`. Restoring a backup from an older version can also create a file with `.pre-uuid-` or `.pre-migration-` in its name (see [Automatic backup on updates](#automatic-backup-on-updates)). They contain member and bank data. Once the restore has worked and your data is correct, you can delete them. What Open ClubManager deletes itself, and when, is in the next section.
 
 ### Copies made automatically
 
@@ -93,8 +103,9 @@ In some cases Open ClubManager itself makes copies of the database in the folder
 | `clubmanager.pre-restore-<date>-<time>.db` | when you restore a backup: the previous database | only the newest one, at most 30 days |
 | `clubmanager.db.restore-old-<date>-<time>` | after a restore that was cut off: files of the previous database | 30 days |
 | `clubmanager.db.restore-failed-<date>-<time>-wal` (or `-shm`, `-journal`) | after a restore that was cut off: parts of the restored database | 30 days |
+| `clubmanager.db.discarded-restore-<date>-<time>` | after a failed restore of a backup from an older version: the copy before the update of the restored database, made while restoring. This way it does not push out the copy of your own database from before an update | 30 days |
 | `clubmanager.pre-uuid-<date>-<time>.db` | when a database from a very old version is converted | 30 days, but only once the conversion has worked |
-| `clubmanager.pre-migration-v<version>-<date>-<time>.db` | before an update that changes the database (see [above](#automatic-backup-on-updates)) | until you delete it yourself |
+| `clubmanager.pre-migration-v<version>-<date>-<time>.db` | before an update that changes the database (see [above](#automatic-backup-on-updates)) | the newest per version, for the three most recent versions; deleted after a successful update |
 
 This is how Open ClubManager goes about it:
 
