@@ -1820,7 +1820,7 @@
     },
     "reports": {
         "title": "Reports",
-        "subtitle": "Member list and cash report as PDF or CSV",
+        "subtitle": "Reports for the general meeting, the audit and insurance as PDF or CSV",
         "from": "From",
         "to": "To",
         "invalidPeriod": "The period is invalid.",
@@ -1829,6 +1829,10 @@
         "forbidden": "Your role may not see this report or one of the chosen columns.",
         "badRequest": "The report settings are invalid. Check the period, selection and columns.",
         "noColumns": "Choose at least one column.",
+        "inventory": {
+            "title": "Inventory list",
+            "description": "All items with category, location, condition, purchase date, purchase price and current loan, plus the total value, e.g. for insurance and the audit. Shows today's state, independent of the period above."
+        },
         "members": {
             "title": "Member list",
             "description": "List of members with the columns you choose, e.g. for the general meeting.",

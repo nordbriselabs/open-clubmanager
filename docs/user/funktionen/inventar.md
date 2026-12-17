@@ -36,3 +36,5 @@ Mit **Prüfung / Wartung erfassen** dokumentierst du Datum, wer geprüft hat, Ko
 In der Liste zeigt eine Markierung den Prüfstatus: **Im Plan**, **Bald fällig** oder **Überfällig**. Fällige Prüfungen erscheinen auch auf der [Übersicht](dashboard.md).
 
 Die **Wartungshistorie** zeigt alle bisherigen Prüfungen – nützlich als Nachweis, z. B. gegenüber Versicherungen.
+
+Eine **Inventarliste** mit Zustand, Ausleihen und Gesamtwert als PDF oder CSV, z. B. für die Versicherung, erstellst du unter [Berichte](berichte.md#inventarliste).

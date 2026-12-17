@@ -3234,6 +3234,40 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /reports/inventory:
+    get:
+      tags: [inventory]
+      summary: Download the inventory list (PDF or CSV)
+      description: |
+        All inventory items with name, category, location, condition,
+        quantity, purchase date and purchase price, and the loans not yet
+        returned (to whom and since when), as of today; it takes no period.
+        The last row is the total value: the sum of the purchase prices as
+        entered (not multiplied by the quantity); items without a price add
+        nothing. The report is built locally in the language of
+        `Accept-Language` (de, en, fr; others fall back to English). Only a
+        device that may read the `inventory` scope (and `members.core`, which
+        every role with inventory rights may read) gets it; others get 403.
+        The CSV has a localized header, prices with a decimal point and
+        several open loans of one item separated by `; `. PDF and CSV carry
+        `Cache-Control: no-store`.
+      operationId: downloadInventoryReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `inventory-<today>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /history:
     get:
       tags: [history]
