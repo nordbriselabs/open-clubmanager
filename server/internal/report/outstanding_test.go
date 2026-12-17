@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestOutstandingIgnoresPaidAndOverpaidFees(t *testing.T) {
 	if len(r.Rows) != 0 || r.AmountCents != 0 || r.PaidCents != 0 || r.OpenCents != 0 {
 		t.Fatalf("report = %+v", r)
 	}
-	pdf := r.PDF(Labels("de"))
+	pdf := r.PDF(Labels("de"), "")
 	if !bytes.Contains(pdf, []byte("Keine offenen Beitr")) {
 		t.Fatal("PDF lacks the empty note")
 	}
@@ -93,16 +94,27 @@ func TestOutstandingOutputs(t *testing.T) {
 	if csv.String() != want {
 		t.Fatalf("csv = %q, want %q", csv.String(), want)
 	}
-	pdf := string(r.PDF(Labels("de")))
+	pdf := string(r.PDF(Labels("de"), ""))
 	for _, s := range []string{"Offene Beitr", "Alt, Anna", "1.234,50 ", "1.270,00 ", "Summe", "01.01.2026"} {
 		if !strings.Contains(pdf, s) {
 			t.Errorf("PDF lacks %q", s)
 		}
 	}
-	if en := string(r.PDF(Labels("en"))); !strings.Contains(en, "Outstanding fees") {
+	if en := string(r.PDF(Labels("en"), "")); !strings.Contains(en, "Outstanding fees") {
 		t.Error("English PDF lacks the title")
 	}
-	if fr := string(r.PDF(Labels("fr"))); !strings.Contains(fr, "Cotisations impay") {
+	if fr := string(r.PDF(Labels("fr"), "")); !strings.Contains(fr, "Cotisations impay") {
 		t.Error("French PDF lacks the title")
 	}
+}
+
+// manyFees returns one open fee each for n members, enough for a PDF of
+// several pages.
+func manyFees(n int) []store.ReconcileFee {
+	list := make([]store.ReconcileFee, 0, n)
+	for i := 1; i <= n; i++ {
+		m := store.MemberRef{ID: strconv.Itoa(i), Number: i, FirstName: "Vor", LastName: "Nach"}
+		list = append(list, fee(m, "2026-03-01", 1000, 0))
+	}
+	return list
 }

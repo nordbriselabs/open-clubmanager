@@ -200,5 +200,5 @@ func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, outstanding.PDF(l))
+	writeReport(w, name, format, outstanding.PDF(l, a.printClubName()))
 }

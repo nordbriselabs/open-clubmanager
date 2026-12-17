@@ -78,9 +78,10 @@ func (r OutstandingReport) CSV(w io.Writer, l Text) error {
 	return writeCSV(w, rows)
 }
 
-// PDF renders the report on A4; the table header repeats on every page.
-func (r OutstandingReport) PDF(l Text) []byte {
-	d := pdfdoc.New(false)
+// PDF renders the report on A4; the table header repeats on every page and
+// club, when set, heads each page.
+func (r OutstandingReport) PDF(l Text, club string) []byte {
+	d := newDoc(false, club)
 	const size = 9
 	cells := func(number, name, amount, paid, open string) []pdfdoc.Cell {
 		return []pdfdoc.Cell{{X: 0, Text: number}, {X: 40, Text: pdfdoc.Fit(name, 40)},

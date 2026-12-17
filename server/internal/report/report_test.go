@@ -290,8 +290,13 @@ func TestReportPDFsCarryClubName(t *testing.T) {
 	tab, _ := MemberList(many, MemberListOptions{Status: StatusAll, Columns: []Column{ColNumber, ColName}}, Labels("de"))
 	cash := Cash([]store.Transaction{tx("2026-02-01", "income", 100, "Beiträge")}, day("2026-01-01"), day("2026-12-31"), Labels("de"))
 	reports := map[string]func(club string) []byte{
-		"member list": func(club string) []byte { return tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", club) },
+		"member list": func(club string) []byte {
+			return tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", club)
+		},
 		"cash report": func(club string) []byte { return cash.PDF(Labels("de"), club) },
+		"outstanding fees": func(club string) []byte {
+			return Outstanding(manyFees(200), day("2026-01-01"), day("2026-12-31")).PDF(Labels("de"), club)
+		},
 	}
 	for name, render := range reports {
 		pdf := render("TV Musterstadt e.V.")
