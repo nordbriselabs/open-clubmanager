@@ -24,9 +24,10 @@ import (
 
 // preMigrationSuffix matches what follows the database name in the file name
 // of an automatic pre-migration backup (preMigrationBackupPath), without the
-// extension; the first group is the schema version. Names from before the
+// extension. The groups are the schema version, the time stamp without
+// milliseconds, the milliseconds and the counter. Names from before the
 // millisecond time stamp ("-20261215-101500") match too.
-var preMigrationSuffix = regexp.MustCompile(`^[.]pre-migration-v([0-9]+)-[0-9]{8}-[0-9]{6}(?:[.][0-9]{3})?(?:-[0-9]+)?$`)
+var preMigrationSuffix = regexp.MustCompile(`^[.]pre-migration-v([0-9]+)-([0-9]{8}-[0-9]{6})(?:[.]([0-9]{3}))?(?:-([0-9]+))?$`)
 
 // legacyBackupSuffix matches what follows the database name in the file name
 // of the copy of a legacy database (legacyBackupPath), without the extension.

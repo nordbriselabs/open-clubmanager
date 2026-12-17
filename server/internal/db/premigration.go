@@ -19,9 +19,10 @@ import (
 // Before pending migrations change an existing database, Open writes a copy of
 // it next to the database file, checks the copy and only then migrates. If an
 // update goes wrong, the club can go back to that copy. Finished copies are
-// never deleted here: data comes before disk space. Only temporary copies a
-// crash left behind are, and only while the database was not migrated since
-// (see tempcleanup.go).
+// deleted only after a later update succeeded, and only beyond the newest copy
+// of the last few schema versions (see rotation.go). Temporary copies a crash
+// left behind are deleted only while the database was not migrated since (see
+// tempcleanup.go).
 
 // preMigrationInfix marks the file names of automatic pre-migration backups:
 // "<name>.pre-migration-v<schema>-<UTC time, milliseconds>[-<n>]<ext>", for

@@ -7,7 +7,7 @@ This page sums up how Open ClubManager protects your data during updates, where 
 | Backup | Who creates it? | Where is it? | How long does it stay? |
 |---|---|---|---|
 | **Your own backup**, e.g. `clubmanager-backup-2026-12-15.zip` | you, with **Back up now** in the [settings](../funktionen/einstellungen.md#creating-a-backup) | where Open ClubManager saves downloads (usually the "Downloads" folder); keep it in another place afterwards | until you delete it |
-| **Copy before an update**, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` | Open ClubManager, automatically on the first start after an update that changes the database | in the same folder as the database file | until you delete it |
+| **Copy before an update**, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` | Open ClubManager, automatically on the first start after an update that changes the database | in the same folder as the database file | the newest per version, for the three most recent versions ([details](../funktionen/einstellungen.md#automatic-backup-on-updates)) |
 | **Copy before a restore**, e.g. `clubmanager.pre-restore-20261215-101500.123.db` | Open ClubManager, automatically when you restore a backup | in the same folder as the database file | only the newest, at most 30 days ([details](../funktionen/einstellungen.md#copies-made-automatically)) |
 
 You see the folder of the database file in the [settings](../funktionen/einstellungen.md#database-path) under **Database Path**. If your database is not called `clubmanager.db`, the names of the copies start with the name of your database.
@@ -25,7 +25,8 @@ If an update changes the database, a [database migration](updates.md#what-happen
 - Open ClubManager **checks the copy** and fully writes it to disk **before** the database is changed.
 - If the copy cannot be created, for example because the disk is full or write permission in the folder is missing, the database is **not changed**. Open ClubManager then does not load your data, and the pages of the app only show loading errors. Free up space or check the permissions and start again.
 - If an update does not change the database, or the database is brand new and still empty, no copy is made.
-- The copies stay **until you delete them yourself**. Once you have checked after the update that everything is right and have made a backup of your own, you can delete them.
+- After a **successful** update, older copies are deleted: of each database version only the newest copy is kept, and only for the three most recent versions; the copy just made always stays. If an update fails, nothing is deleted. Only copies with exactly this name pattern are deleted; to keep one longer, copy it to another place. [Details](../funktionen/einstellungen.md#automatic-backup-on-updates).
+- Once you have checked after the update that everything is right and have made a backup of your own, you can also delete the copies yourself.
 
 More on this: [Automatic backup on updates](../funktionen/einstellungen.md#automatic-backup-on-updates).
 
@@ -47,7 +48,7 @@ This takes you back to the state right before the update, for example because yo
 4. Under **Data Backup**, click **Select backup file (.zip)**, choose the `.zip` file, click **Restore backup** and confirm.
 5. **Restart Open ClubManager.**
 
-If you stay on the new version, the restored database is brought up to date again already when restoring; this creates another copy before the update. Delete the `.zip` file and the copy on your desktop once everything is right.
+If you stay on the new version, the restored database is brought up to date again already when restoring; this creates another copy before the update. It replaces the previous copy of the same version, which is deleted then; that is why you copy the file to another place in step 2. Delete the `.zip` file and the copy on your desktop once everything is right.
 
 !!! note "With collaboration"
     A restore only resets the club data to the state of the backup, not the exchange with the other devices. What exactly happens and when syncing stays blocked is described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup).

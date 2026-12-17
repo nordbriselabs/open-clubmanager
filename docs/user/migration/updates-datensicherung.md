@@ -7,7 +7,7 @@ Diese Seite fasst zusammen, wie Open ClubManager deine Daten bei Updates schütz
 | Sicherung | Wer legt sie an? | Wo liegt sie? | Wie lange bleibt sie? |
 |---|---|---|---|
 | **Eigene Sicherung**, z. B. `clubmanager-backup-2026-12-15.zip` | du, über **Jetzt sichern** in den [Einstellungen](../funktionen/einstellungen.md#sicherung-erstellen) | dort, wo Open ClubManager Downloads speichert (meist der Ordner „Downloads“); bewahre sie danach an einem anderen Ort auf | bis du sie löschst |
-| **Kopie vor einem Update**, z. B. `clubmanager.pre-migration-v00017-20261215-101500.123.db` | Open ClubManager, automatisch beim ersten Start nach einem Update, das die Datenbank ändert | im selben Ordner wie die Datenbankdatei | bis du sie löschst |
+| **Kopie vor einem Update**, z. B. `clubmanager.pre-migration-v00017-20261215-101500.123.db` | Open ClubManager, automatisch beim ersten Start nach einem Update, das die Datenbank ändert | im selben Ordner wie die Datenbankdatei | je Stand die neueste, für die drei jüngsten Stände ([Einzelheiten](../funktionen/einstellungen.md#automatische-sicherung-bei-updates)) |
 | **Kopie vor dem Einspielen**, z. B. `clubmanager.pre-restore-20261215-101500.123.db` | Open ClubManager, automatisch beim Einspielen einer Sicherung | im selben Ordner wie die Datenbankdatei | nur die neueste, höchstens 30 Tage ([Einzelheiten](../funktionen/einstellungen.md#automatisch-angelegte-kopien)) |
 
 Den Ordner der Datenbankdatei siehst du in den [Einstellungen](../funktionen/einstellungen.md#datenbankpfad) unter **Datenbankpfad**. Heißt deine Datenbank nicht `clubmanager.db`, beginnen die Namen der Kopien mit dem Namen deiner Datenbank.
@@ -25,7 +25,8 @@ Bringt ein Update Änderungen an der Datenbank mit, läuft beim ersten Start ein
 - Open ClubManager **prüft die Kopie** und schreibt sie vollständig auf die Festplatte, **bevor** die Datenbank umgestellt wird.
 - Lässt sich die Kopie nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht im Ordner fehlt, wird die Datenbank **nicht verändert**. Open ClubManager lädt deine Daten dann nicht, und die Seiten der App zeigen nur Ladefehler. Schaffe dann Platz oder prüfe die Rechte und starte erneut.
 - Ändert ein Update die Datenbank nicht, oder ist die Datenbank ganz neu und noch leer, entsteht keine Kopie.
-- Die Kopien bleiben liegen, **bis du sie selbst löschst**. Sobald du nach dem Update geprüft hast, dass alles stimmt, und eine eigene Sicherung erstellt hast, kannst du sie löschen.
+- Nach einem **gelungenen** Update werden ältere Kopien gelöscht: Von jedem Datenbankstand bleibt nur die neueste Kopie, und das für die drei jüngsten Stände; die gerade angelegte Kopie bleibt immer. Scheitert ein Update, wird nichts gelöscht. Gelöscht werden nur Kopien mit genau diesem Namensmuster; willst du eine länger aufheben, kopiere sie an einen anderen Ort. [Einzelheiten](../funktionen/einstellungen.md#automatische-sicherung-bei-updates).
+- Sobald du nach dem Update geprüft hast, dass alles stimmt, und eine eigene Sicherung erstellt hast, kannst du die Kopien auch selbst löschen.
 
 Mehr dazu: [Automatische Sicherung bei Updates](../funktionen/einstellungen.md#automatische-sicherung-bei-updates).
 
@@ -47,7 +48,7 @@ So kommst du auf den Stand von direkt vor dem Update, zum Beispiel weil du zur a
 4. Klicke unter **Datensicherung** auf **Backup-Datei auswählen (.zip)**, wähle die `.zip`-Datei, klicke auf **Backup einspielen** und bestätige.
 5. **Starte Open ClubManager neu.**
 
-Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
+Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Sie ersetzt die bisherige Kopie desselben Stands, die dabei gelöscht wird; deshalb kopierst du die Datei in Schritt 2 an einen anderen Ort. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
 
 !!! note "Bei der Zusammenarbeit"
     Das Einspielen setzt nur die Vereinsdaten auf den Stand der Sicherung zurück, nicht den Abgleich mit den anderen Geräten. Was dabei genau passiert und wann die Synchronisierung gesperrt bleibt, steht unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen).

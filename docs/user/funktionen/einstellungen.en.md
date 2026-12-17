@@ -59,7 +59,15 @@ Recommendations:
 
 If an update changes the database, Open ClubManager first saves a copy of the database in the same folder on the first start, e.g. `clubmanager.pre-migration-v00017-20261215-101500.123.db` (schema version and time in UTC with milliseconds; if the name is taken, a number like `-1` follows). The copy is checked and fully written to disk before the database is changed. While it is being created, its name ends in `.tmp`. If it cannot be created, for example because the disk is full or write permission is missing, the database stays unchanged and Open ClubManager reports an error.
 
-The copies stay until you delete them yourself. They contain all member and bank data. Delete copies you no longer need. They do not replace a backup of your own in another place.
+The copies contain all member and bank data, also of people you have deleted in the app since. So that they do not pile up, Open ClubManager cleans up after a **successful** update:
+
+- Of each database version (the number after `v` in the name) only the **newest copy** is kept, and only for the **three most recent versions**. The copy just made before the update always stays, even if the computer's clock was set back.
+- Older copies are deleted, together with the files of the same name ending in `-wal`, `-shm` or `-journal`.
+- **If an update fails**, nothing is deleted. Even if it fails on several starts in a row, the copy from before the update is kept that way.
+- Only files in the folder of the database whose name is built exactly as above are deleted. Files ending in `.tmp`, the copies made before a restore (`.pre-restore-`), copies with `.pre-uuid-`, copies of other databases and your own copies are left alone. To keep a copy longer, copy it to another place or give it another name.
+- If a copy cannot be deleted, Open ClubManager still starts; the other old copies are deleted, and the next successful update tries again.
+
+If you no longer need a copy, you can also delete it yourself earlier. They do not replace a backup of your own in another place.
 
 If creating a copy is cut off, for example by a crash or power failure, a file ending in `.tmp` can be left over (perhaps with files of the same name ending in `-wal`, `-shm` or `-journal`). It is **not encrypted** and can contain all member and bank data. Open ClubManager takes care of it itself **on the next start**, even if no new copy is made then or the disk is full: if the database was not changed since, the `.tmp` file is deleted, because the database then holds everything it holds. If the database was changed since, the `.tmp` file may be the only copy from before (for example after a power failure on Windows or on a network drive). It is then checked and kept as a finished copy without `.tmp`; if that is not possible, it stays as it is and you can delete it yourself if you do not need it. Only files whose name is exactly such an automatic copy plus `.tmp` are affected; finished copies without `.tmp` stay.
 
@@ -94,7 +102,7 @@ In some cases Open ClubManager itself makes copies of the database in the folder
 | `clubmanager.db.restore-old-<date>-<time>` | after a restore that was cut off: files of the previous database | 30 days |
 | `clubmanager.db.restore-failed-<date>-<time>-wal` (or `-shm`, `-journal`) | after a restore that was cut off: parts of the restored database | 30 days |
 | `clubmanager.pre-uuid-<date>-<time>.db` | when a database from a very old version is converted | 30 days, but only once the conversion has worked |
-| `clubmanager.pre-migration-v<version>-<date>-<time>.db` | before an update that changes the database (see [above](#automatic-backup-on-updates)) | until you delete it yourself |
+| `clubmanager.pre-migration-v<version>-<date>-<time>.db` | before an update that changes the database (see [above](#automatic-backup-on-updates)) | the newest per version, for the three most recent versions; deleted after a successful update |
 
 This is how Open ClubManager goes about it:
 

@@ -50,7 +50,7 @@ The details are grouped into collapsible sections:
 ## Leaving and deleting members
 
 - **Leaving the club:** enter an exit date. The member is kept and counts as an exit in the statistics.
-- **Deleting:** removes the member completely. Use this when the data no longer has to be kept (data protection: don't store data longer than necessary).
+- **Deleting:** removes the member completely. Use this when the data no longer has to be kept (data protection: don't store data longer than necessary). Backups and copies of the database made automatically still contain the member: your own backups until you delete them, the automatic copies until Open ClubManager deletes them (copies before updates after a few more updates, see [Automatic backup on updates](einstellungen.md#automatic-backup-on-updates); the others usually after 30 days, see [Copies made automatically](einstellungen.md#copies-made-automatically)).
 
 ## Excel import
 

@@ -59,7 +59,15 @@ Empfehlung:
 
 Bringt ein Update Änderungen an der Datenbank mit, legt Open ClubManager beim ersten Start vorher automatisch eine Kopie der Datenbank im selben Ordner an, z. B. `clubmanager.pre-migration-v00017-20261215-101500.123.db` (Schemastand und Uhrzeit in UTC mit Millisekunden; ist der Name schon belegt, folgt eine Zahl wie `-1`). Die Kopie wird geprüft und vollständig auf die Festplatte geschrieben, bevor die Datenbank umgestellt wird. Solange sie entsteht, endet ihr Name auf `.tmp`. Lässt sie sich nicht anlegen, etwa weil die Festplatte voll ist oder das Schreibrecht fehlt, bleibt die Datenbank unverändert und Open ClubManager meldet einen Fehler.
 
-Die Kopien bleiben liegen, bis du sie selbst löschst. Sie enthalten alle Mitglieder- und Bankdaten. Lösche Kopien, die du nicht mehr brauchst. Sie ersetzen keine eigene Sicherung an einem anderen Ort.
+Die Kopien enthalten alle Mitglieder- und Bankdaten, auch von Personen, die du inzwischen in der App gelöscht hast. Damit sie sich nicht unbegrenzt ansammeln, räumt Open ClubManager nach einem **gelungenen** Update auf:
+
+- Von jedem Datenbankstand (die Zahl nach `v` im Namen) bleibt nur die **neueste Kopie**, und das für die **drei jüngsten Stände**. Die Kopie, die gerade vor dem Update entstanden ist, bleibt immer, auch wenn die Uhr des Computers zurückgestellt wurde.
+- Ältere Kopien werden gelöscht, zusammen mit den gleichnamigen Dateien mit der Endung `-wal`, `-shm` oder `-journal`.
+- **Scheitert ein Update**, wird nichts gelöscht. Auch wenn es bei mehreren Starts hintereinander scheitert, bleibt so die Kopie von vor dem Update erhalten.
+- Gelöscht werden nur Dateien im Ordner der Datenbank, deren Name genau so aufgebaut ist wie oben. Dateien mit `.tmp` am Ende, die Kopien vor dem Einspielen (`.pre-restore-`), Kopien mit `.pre-uuid-`, Kopien anderer Datenbanken und deine eigenen Kopien bleiben unberührt. Willst du eine Kopie länger aufheben, kopiere sie an einen anderen Ort oder gib ihr einen anderen Namen.
+- Lässt sich eine Kopie nicht löschen, startet Open ClubManager trotzdem; die übrigen alten Kopien werden gelöscht, und beim nächsten gelungenen Update wird es erneut versucht.
+
+Brauchst du eine Kopie nicht mehr, kannst du sie auch selbst früher löschen. Sie ersetzen keine eigene Sicherung an einem anderen Ort.
 
 Bricht das Anlegen ab, etwa durch einen Absturz oder Stromausfall, kann eine Datei mit `.tmp` am Ende übrig bleiben (dazu vielleicht gleichnamige Dateien mit `-wal`, `-shm` oder `-journal`). Sie ist **nicht verschlüsselt** und kann alle Mitglieder- und Bankdaten enthalten. Open ClubManager kümmert sich **beim nächsten Start** selbst darum, auch wenn dabei keine neue Kopie entsteht oder die Festplatte voll ist: Wurde die Datenbank seitdem nicht umgestellt, wird die `.tmp`-Datei gelöscht, denn die Datenbank enthält dann alles, was auch in ihr steht. Wurde die Datenbank seitdem umgestellt, kann die `.tmp`-Datei die einzige Kopie von vorher sein (etwa nach einem Stromausfall unter Windows oder auf einem Netzlaufwerk). Dann wird sie geprüft und als fertige Kopie ohne `.tmp` behalten; geht das nicht, bleibt sie unverändert liegen und du kannst sie selbst löschen, wenn du sie nicht brauchst. Betroffen sind nur Dateien, deren Name genau eine solche automatische Kopie mit `.tmp` ist; fertige Kopien ohne `.tmp` bleiben liegen.
 
@@ -94,7 +102,7 @@ Open ClubManager legt in einigen Fällen selbst Kopien der Datenbank im Ordner d
 | `clubmanager.db.restore-old-<Datum>-<Uhrzeit>` | nach einem abgebrochenen Einspielen: Dateien der bisherigen Datenbank | 30 Tage |
 | `clubmanager.db.restore-failed-<Datum>-<Uhrzeit>-wal` (oder `-shm`, `-journal`) | nach einem abgebrochenen Einspielen: Teile der eingespielten Datenbank | 30 Tage |
 | `clubmanager.pre-uuid-<Datum>-<Uhrzeit>.db` | beim Umstellen einer Datenbank aus einer sehr alten Version | 30 Tage, aber erst, wenn die Umstellung geklappt hat |
-| `clubmanager.pre-migration-v<Stand>-<Datum>-<Uhrzeit>.db` | vor einem Update, das die Datenbank ändert (siehe [oben](#automatische-sicherung-bei-updates)) | bis du sie selbst löschst |
+| `clubmanager.pre-migration-v<Stand>-<Datum>-<Uhrzeit>.db` | vor einem Update, das die Datenbank ändert (siehe [oben](#automatische-sicherung-bei-updates)) | je Stand die neueste, für die drei jüngsten Stände; gelöscht wird nach einem gelungenen Update |
 
 So geht Open ClubManager dabei vor:
 

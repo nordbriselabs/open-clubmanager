@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -29,6 +30,11 @@ var migrationSource = func() (fs.FS, error) { return fs.Sub(embedMigrations, "mi
 
 // now is the clock for backup file names; tests replace it.
 var now = time.Now
+
+// migrateMu serialises the pre-migration backup, the migrations and the
+// rotation of old backups across concurrent Opens in this process (see
+// migrate).
+var migrateMu sync.Mutex
 
 // busyTimeout is how long a connection waits for a lock before failing with
 // SQLITE_BUSY.
@@ -258,9 +264,15 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	if err != nil {
 		return fmt.Errorf("init migrations: %w", err)
 	}
+	// Backup, migrations and rotation of one Open run under migrateMu, so
+	// that the rotation of one Open never deletes the backup another Open has
+	// just written and is about to migrate from.
+	migrateMu.Lock()
+	defer migrateMu.Unlock()
 	// A legacy database was backed up above; it has no schema version yet.
+	var backup string
 	if !legacy {
-		if _, err := backupBeforeMigration(ctx, db, provider, path); err != nil {
+		if backup, err = backupBeforeMigration(ctx, db, provider, path); err != nil {
 			return err
 		}
 	}
@@ -270,6 +282,10 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 	}
 	for _, r := range results {
 		log.Printf("db: applied migration %s (%s)", r.Source.Path, r.Duration)
+	}
+	// Only after every migration succeeded: a failed update deletes nothing.
+	if backup != "" {
+		rotatePreMigrationBackups(path, backup)
 	}
 
 	if legacy {
