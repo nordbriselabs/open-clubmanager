@@ -29,6 +29,17 @@ type API struct {
 	cfg         *config.Config
 	cfgFilePath string
 
+	// Lock order of the whole API (#304): setupMu, then passwordMu, then the
+	// pause of the collaboration service (collab.Pause), then dbMu; adminMu
+	// last. Every step may be skipped, never reversed: a database switch
+	// takes passwordMu, the pause, then dbMu; a restore takes the pause, then
+	// dbMu; a sync run holds the service (the lock behind the pause) and
+	// takes dbMu through the database getter; a login holds passwordMu and
+	// takes the service lock to unlock the device keys.
+
+	// dbMu guards conn, st and openErr. Writers (a database switch, a
+	// restore) hold the pause of the collaboration service while they take
+	// it, so no sync run uses a connection that is being replaced.
 	dbMu sync.RWMutex
 	conn *sql.DB
 	st   *store.Store
@@ -36,6 +47,9 @@ type API struct {
 	// it only matters while no database is open.
 	openErr error
 
+	// collab is the collaboration service. Its pause (collab.Pause) comes
+	// after passwordMu and before dbMu in the lock order; it is never taken
+	// while holding dbMu or adminMu.
 	collab *collab.Service
 	// rewrapKeys replaces collab.ChangePassphrase in tests; nil in the app.
 	rewrapKeys func(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error)
@@ -52,8 +66,8 @@ type API struct {
 	// place (a.appPreferences()), and DatabasePath (a.databasePath()).
 	// Writers of these fields also hold passwordMu from the change until
 	// saveConfig is done, so passwordMu serialises all config writes.
-	// Lock order: setupMu, then passwordMu, then adminMu; adminMu is never
-	// held while taking another lock.
+	// Lock order: setupMu, then passwordMu, then the collaboration pause and
+	// dbMu, then adminMu; adminMu is never held while taking another lock.
 	adminMu sync.RWMutex
 
 	logins *loginLimiter
@@ -248,6 +262,10 @@ func (a *API) ConfigureSetupDatabase(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// codeDatabaseSwitchSyncBusy tells the client that a sync run did not end in
+// time, so the database was not switched.
+const codeDatabaseSwitchSyncBusy = "DATABASE_SWITCH_SYNC_BUSY"
+
 // defaultDatabasePath is used when setup does not name a database file.
 const defaultDatabasePath = "./clubmanager.db"
 
@@ -261,9 +279,28 @@ const defaultDatabasePath = "./clubmanager.db"
 // leave one database active and the other one saved. Callers must not hold
 // passwordMu or adminMu; setupMu is fine (lock order: setupMu, passwordMu,
 // adminMu).
+//
+// Under passwordMu it also pauses the collaboration service before it
+// touches a.dbMu, the order sync runs and RestoreDatabase use: no sync run
+// may write to the old or the new connection across the switch, and a
+// restore cannot interleave with it. If a sync stays busy longer than
+// switchPauseTimeout, it answers 503 DATABASE_SWITCH_SYNC_BUSY and changes
+// nothing. The pause ends when the switch is done, whether it succeeded or
+// not.
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
+	pauseCtx, cancel := context.WithTimeout(r.Context(), switchPauseTimeout)
+	resume, err := a.collab.Pause(pauseCtx)
+	cancel()
+	if err != nil {
+		log.Printf("switch database: collaboration still busy after %s, nothing was changed: %v", switchPauseTimeout, err)
+		code := codeDatabaseSwitchSyncBusy
+		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
+			Error: "synchronisation is still running, the database was not switched; try again later"})
+		return false
+	}
+	defer resume()
 	if err := a.openDatabase(r.Context(), path); err != nil {
 		log.Printf("open database %s: %v", path, err)
 		if errors.Is(err, dbpkg.ErrSchemaTooNew) {

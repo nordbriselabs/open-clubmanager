@@ -71,7 +71,14 @@ components:
             version; this version neither migrates nor writes it, and the app
             has to be updated (503 on data requests while no other database is
             open, 409 when switching to such a database).
-          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW]
+            `DATABASE_SWITCH_SYNC_BUSY`: a database switch (503) gave up
+            because a sync run did not end in time; nothing was changed.
+            `RESTORE_DATABASE_SWITCHED`: a restore (`POST /system/restore`,
+            not part of this spec) answers 409 when the database was switched
+            while the backup was being checked; neither database file was
+            changed, and the backup has to be restored again.
+          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
+            DATABASE_SWITCH_SYNC_BUSY, RESTORE_DATABASE_SWITCHED]
         error:
           type: string
         fields:
@@ -1600,6 +1607,16 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    DatabaseSwitchSyncBusy:
+      description: >-
+        A sync run of the collaboration service did not end within 30 seconds
+        (code `DATABASE_SWITCH_SYNC_BUSY`), for example because the shared
+        folder is not reachable. Nothing was changed: the previous database
+        stays active and its path stays saved. Try again later.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
 paths:
   /system/health:
@@ -1667,6 +1684,8 @@ paths:
           $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /setup/initialize:
     post:
@@ -2666,6 +2685,8 @@ paths:
           $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /settings/db-path:
     get:
@@ -2725,6 +2746,8 @@ paths:
           $ref: '#/components/responses/DatabaseTooNew'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /statistics:
     get:

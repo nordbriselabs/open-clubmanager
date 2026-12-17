@@ -416,7 +416,8 @@
             "dbPath": "Chemin de la base de données",
             "save": "Chemin de la base de données",
             "saveSuccess": "Paramètres enregistrés avec succès !",
-            "saveFails": "Échec de l’enregistrement des paramètres !"
+            "saveFails": "Échec de l’enregistrement des paramètres !",
+            "saveSyncBusy": "La synchronisation est encore en cours, la base de données n'a donc pas été changée. La base de données précédente reste active. Veuillez réessayer plus tard."
         },
         "print": {
             "title": "Impressions",
@@ -446,7 +447,8 @@
                 "BACKUP_TOO_NEW": "La sauvegarde provient d'une version plus récente d'Open ClubManager. Veuillez d'abord mettre à jour l'application. Vos données actuelles restent inchangées.",
                 "RESTORE_COPY_FAILED": "La base de données actuelle n'a pas pu être copiée, rien n'a donc été restauré. Veuillez vérifier l'espace disque disponible.",
                 "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
-                "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard."
+                "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard.",
+                "RESTORE_DATABASE_SWITCHED": "La base de données a été changée pendant la restauration, rien n'a donc été restauré. Aucune base de données n'a été modifiée. Veuillez restaurer la sauvegarde à nouveau."
             },
             "preRestoreCopy": {
                 "notice": "Une copie de l'ancienne base de données est conservée ici. Elle n'est pas chiffrée et contient toutes les données des membres et les données bancaires :",
