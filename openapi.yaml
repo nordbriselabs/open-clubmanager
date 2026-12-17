@@ -2546,8 +2546,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-        '500':
-          $ref: '#/components/responses/InternalError'
 
   /preferences/{identifier}:
     parameters:

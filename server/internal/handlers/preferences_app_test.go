@@ -82,13 +82,6 @@ func TestPrintClubNameRejectsBadValues(t *testing.T) {
 		"not a string": `{"value":42}`,
 		"line break":   `{"value":"Verein\nZeile"}`,
 		"null":         `{"value":null}`,
-	} {
-		if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", body, admin); rec.Code != http.StatusBadRequest {
-			t.Errorf("%s: %d, want 400", name, rec.Code)
-		}
-	}
-	for name, body := range map[string]string{
-		"not a string": `{"value":42}`,
 		"no JSON":      `value`,
 	} {
 		rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", body, admin)
