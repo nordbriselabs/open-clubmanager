@@ -197,11 +197,11 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "newPassword is required"})
 		return
 	}
-	if req.CurrentPassword == nil || *req.CurrentPassword == "" {
+	if req.CurrentPassword == "" {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "currentPassword is required"})
 		return
 	}
-	current := *req.CurrentPassword
+	current := req.CurrentPassword
 	if !checkPasswordPolicy(w, req.NewPassword, "newPassword") {
 		return
 	}
