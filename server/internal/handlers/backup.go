@@ -145,11 +145,12 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
 	}
-	if a.cfg.DatabasePath == "" {
+	configured := a.databasePath()
+	if configured == "" {
 		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Error: "database path is not configured"})
 		return
 	}
-	dbPath := dbpkg.CleanPath(a.cfg.DatabasePath)
+	dbPath := dbpkg.CleanPath(configured)
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	archive, failure := receiveUpload(r, dbPath)

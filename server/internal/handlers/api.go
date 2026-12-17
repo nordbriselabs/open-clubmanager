@@ -49,8 +49,11 @@ type API struct {
 	// adminMu guards the admin fields of cfg (AdminEmail, AdminPassword,
 	// AdminTokensValidAfter); use a.admin() and a.setAdmin(). It also guards
 	// the AppPreferences map field, which is replaced, never changed in
-	// place (a.appPreferences()). Writers also hold passwordMu. Lock order: setupMu, then passwordMu, then adminMu;
-	// adminMu is never held while taking another lock.
+	// place (a.appPreferences()), and DatabasePath (a.databasePath()).
+	// Writers of these fields also hold passwordMu from the change until
+	// saveConfig is done, so passwordMu serialises all config writes.
+	// Lock order: setupMu, then passwordMu, then adminMu; adminMu is never
+	// held while taking another lock.
 	adminMu sync.RWMutex
 
 	logins *loginLimiter
@@ -197,8 +200,8 @@ func (a *API) GetSystemMeta(w http.ResponseWriter, _ *http.Request) {
 
 func (a *API) GetSetupStatus(w http.ResponseWriter, _ *http.Request) {
 	databaseConfigured := false
-	if a.cfg.DatabasePath != "" {
-		_, err := os.Stat(dbpkg.CleanPath(a.cfg.DatabasePath))
+	if path := a.databasePath(); path != "" {
+		_, err := os.Stat(dbpkg.CleanPath(path))
 		databaseConfigured = err == nil
 	}
 
@@ -241,7 +244,7 @@ func (a *API) ConfigureSetupDatabase(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, openapi.ConfigureDatabaseResponse{
 		Mode:        openapi.SqliteLocal,
-		DatabaseUrl: a.cfg.DatabasePath,
+		DatabaseUrl: path,
 	})
 }
 
@@ -250,7 +253,17 @@ const defaultDatabasePath = "./clubmanager.db"
 
 // switchDatabase opens the database at path, makes it active and persists the
 // path. It writes an error response and returns false on failure.
+//
+// It holds passwordMu from the open until the config is saved, like every
+// other config write, so a concurrent save (an app preference, a password
+// change) can neither copy the old path and write it after the switch nor be
+// overwritten by it. The open is inside the lock too, so two switches cannot
+// leave one database active and the other one saved. Callers must not hold
+// passwordMu or adminMu; setupMu is fine (lock order: setupMu, passwordMu,
+// adminMu).
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
 	if err := a.openDatabase(r.Context(), path); err != nil {
 		log.Printf("open database %s: %v", path, err)
 		if errors.Is(err, dbpkg.ErrSchemaTooNew) {
@@ -260,8 +273,11 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to open database: " + err.Error()})
 		return false
 	}
+	a.adminMu.Lock()
 	a.cfg.DatabasePath = path
+	a.adminMu.Unlock()
 	if err := saveConfig(a); err != nil {
+		log.Printf("save database path %s: %v", path, err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})
 		return false
 	}
@@ -412,13 +428,13 @@ func (a *API) GetProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) GetDbPath(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"dbPath": a.cfg.DatabasePath})
+	writeJSON(w, http.StatusOK, map[string]string{"dbPath": a.databasePath()})
 }
 
 func (a *API) GetDatabaseSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, openapi.ConfigureDatabaseResponse{
 		Mode:        openapi.SqliteLocal,
-		DatabaseUrl: a.cfg.DatabasePath,
+		DatabaseUrl: a.databasePath(),
 	})
 }
 
@@ -479,9 +495,17 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+// databasePath returns the configured path of the database file.
+func (a *API) databasePath() string {
+	a.adminMu.RLock()
+	defer a.adminMu.RUnlock()
+	return a.cfg.DatabasePath
+}
+
 // saveConfig is a convenience helper used by handlers that modify the config.
-// It copies the admin fields under adminMu, so a save does not race with a
-// password change.
+// It copies the config under adminMu, so a save does not race with a
+// password change. Callers hold passwordMu from their change until it
+// returns, so no other save can write an older copy after theirs.
 func saveConfig(a *API) error {
 	a.adminMu.RLock()
 	cfg := *a.cfg

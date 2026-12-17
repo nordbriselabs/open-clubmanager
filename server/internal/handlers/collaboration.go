@@ -33,7 +33,7 @@ func newCollab(a *API) *collab.Service {
 			defer a.dbMu.RUnlock()
 			return a.conn
 		},
-		func() string { return a.cfg.DatabasePath },
+		a.databasePath,
 	)
 }
 
