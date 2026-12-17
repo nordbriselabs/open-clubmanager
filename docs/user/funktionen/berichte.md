@@ -9,6 +9,8 @@ Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederv
 
 Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
+Hast du in den [Einstellungen](einstellungen.md#ausdrucke) einen **Vereinsnamen für Ausdrucke** eingetragen, steht er oben auf jeder Seite aller Berichts-PDFs. Ohne Eintrag haben die PDFs keinen Kopf. In den CSV-Dateien steht der Name nicht.
+
 ## Mitgliederliste
 
 1. Wähle die **Auswahl**:
@@ -62,4 +64,4 @@ Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.m
 In der [Zusammenarbeit](../zusammenarbeit/index.md) gilt zusätzlich, welche Bereiche die Rolle des Geräts sehen darf.
 
 !!! note "Noch nicht enthalten"
-    Bestandserhebung für den Landessportbund, Inventarliste, Excel-Ausgabe (XLSX) sowie Vereinsname und Logo im PDF folgen in einer späteren Version.
+    Bestandserhebung für den Landessportbund, Inventarliste, Excel-Ausgabe (XLSX) sowie das Vereinslogo im PDF folgen in einer späteren Version.

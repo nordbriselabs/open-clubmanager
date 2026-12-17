@@ -126,7 +126,7 @@ func (a *API) MemberListReport(w http.ResponseWriter, r *http.Request) {
 	if len(filter) > 0 {
 		filterName = strings.Join(filter, ", ")
 	}
-	writeReport(w, name, format, table.PDF(l, from, to, filterName))
+	writeReport(w, name, format, table.PDF(l, from, to, filterName, a.printClubName()))
 }
 
 // CashReport downloads the cash report (income and expense by category with
@@ -162,7 +162,7 @@ func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, cash.PDF(l))
+	writeReport(w, name, format, cash.PDF(l, a.printClubName()))
 }
 
 // OutstandingFeesReport downloads the members who still owe fees due in a

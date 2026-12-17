@@ -9,6 +9,8 @@ Under **Reports** you create formatted reports for the general meeting, the audi
 
 At the top you choose the **period** (From/To). It applies to all reports on the page; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
+If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV files do not contain the name.
+
 ## Member list
 
 1. Choose the **selection**:
@@ -62,4 +64,4 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
 
 !!! note "Not included yet"
-    The membership census for the regional sports federation, the inventory list, Excel output (XLSX) and the club name and logo in the PDF will follow in a later version.
+    The membership census for the regional sports federation, the inventory list, Excel output (XLSX) and the club logo in the PDF will follow in a later version.
