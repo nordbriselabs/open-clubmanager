@@ -472,3 +472,76 @@ func TestOpenRotatesAfterSuccessfulUpdate(t *testing.T) {
 		t.Errorf("backups:\n got  %v\n want %v", got, want)
 	}
 }
+
+func TestOpenDeferringRotationRotatesOnlyWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev)
+	old := []string{
+		backupName(prev, "20261201-090000.000"),
+		backupName(prev-1, "20261101-090000.000"),
+		backupName(prev-2, "20261001-090000.000"),
+		backupName(prev-3, "20260901-090000.000"),
+	}
+	writeFiles(t, dir, old...)
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
+
+	conn, rotate, err := OpenDeferringRotation(context.Background(), path)
+	if err != nil {
+		t.Fatalf("OpenDeferringRotation: %v", err)
+	}
+	defer conn.Close()
+	if got := schemaVersion(t, path); got <= prev {
+		t.Errorf("schema version %d, want above %d", got, prev)
+	}
+	written := backupName(prev, "20261215-101500.000")
+	got := preMigrationBackups(t, dir)
+	want := append(slices.Clone(old), written)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("backups before rotate:\n got  %v\n want %v", got, want)
+	}
+
+	rotate()
+	got = preMigrationBackups(t, dir)
+	want = []string{written, backupName(prev-1, "20261101-090000.000"), backupName(prev-2, "20261001-090000.000")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("backups after rotate:\n got  %v\n want %v", got, want)
+	}
+}
+
+func TestOpenDeferringRotationWithoutBackupDeletesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	conn, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	old := []string{
+		backupName(10, "20261201-090000.000"),
+		backupName(10, "20261101-090000.000"),
+		backupName(9, "20261001-090000.000"),
+		backupName(8, "20260901-090000.000"),
+		backupName(7, "20260801-090000.000"),
+	}
+	writeFiles(t, dir, old...)
+
+	conn, rotate, err := OpenDeferringRotation(context.Background(), path)
+	if err != nil {
+		t.Fatalf("OpenDeferringRotation: %v", err)
+	}
+	defer conn.Close()
+	rotate()
+	got := preMigrationBackups(t, dir)
+	slices.Sort(got)
+	want := slices.Clone(old)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("backups:\n got  %v\n want %v", got, want)
+	}
+}

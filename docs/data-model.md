@@ -193,9 +193,23 @@ looked at; `.tmp` files, `.pre-uuid-`, `.pre-restore-`, copies of the user,
 other databases, directories and symbolic links are never touched. A deleted
 backup loses its `-wal`, `-shm` and `-journal` files too; a backup that cannot
 be deleted keeps them. Failures are logged with the file name only, the rest is
-still deleted and `Open` succeeds. Backup, migrations and rotation run under a
-process-wide mutex (`migrateMu`), so one `Open` never rotates away the backup
-another one is about to migrate from.
+still deleted and `Open` succeeds. Within one `Open`, the pre-migration backup,
+the migrations and the rotation run under a process-wide mutex (`migrateMu`),
+so one `Open` never rotates away the backup another one is about to migrate
+from. The cleanup of leftover temporary copies (`removeLeftoverTempBackups`,
+see below) runs earlier in `Open`, outside `migrateMu`.
+
+A restore (`handlers.swapInRestored`) opens the restored database at the path
+of the current one with `db.OpenDeferringRotation`: it migrates and backs up
+like `Open`, but does not rotate. It calls the returned rotation (under
+`migrateMu`) only after the sync state was carried over and the switch is
+final. If the restore is rolled back, the previous database is back in place
+and no older pre-migration backup was deleted; the backup of the restored
+database written on open stays and is rotated by the next update.
+
+A backup the user opened in place as a database (database switch) still has a
+backup name of the original database and is rotated like any other. The user
+guide therefore says to copy or rename one before opening it.
 
 Known gap, accepted: an update that fails across more than three schema
 versions in a row can rotate away the copy from before the update. See

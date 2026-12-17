@@ -64,6 +64,8 @@ Die Kopien enthalten alle Mitglieder- und Bankdaten, auch von Personen, die du i
 - Von jedem Datenbankstand (die Zahl nach `v` im Namen) bleibt nur die **neueste Kopie**, und das für die **drei jüngsten Stände**. Die Kopie, die gerade vor dem Update entstanden ist, bleibt immer, auch wenn die Uhr des Computers zurückgestellt wurde.
 - Ältere Kopien werden gelöscht, zusammen mit den gleichnamigen Dateien mit der Endung `-wal`, `-shm` oder `-journal`.
 - **Scheitert ein Update**, wird nichts gelöscht. Auch wenn es bei mehreren Starts hintereinander scheitert, bleibt so die Kopie von vor dem Update erhalten.
+- Beim **Einspielen einer Sicherung** aus einer älteren Version entsteht ebenfalls eine Kopie vor dem Update. Aufgeräumt wird dabei erst, wenn das Einspielen gelungen ist. Scheitert es und bleibt die bisherige Datenbank in Gebrauch, wird keine ältere Kopie gelöscht.
+- Willst du eine dieser Kopien als Datenbank öffnen (über den Datenbankpfad), **kopiere sie vorher an einen anderen Ort oder gib ihr einen anderen Namen**. Öffnest du sie unter ihrem Namen im selben Ordner, kann sie beim nächsten gelungenen Update der ursprünglichen Datenbank gelöscht werden.
 - Gelöscht werden nur Dateien im Ordner der Datenbank, deren Name genau so aufgebaut ist wie oben. Dateien mit `.tmp` am Ende, die Kopien vor dem Einspielen (`.pre-restore-`), Kopien mit `.pre-uuid-`, Kopien anderer Datenbanken und deine eigenen Kopien bleiben unberührt. Willst du eine Kopie länger aufheben, kopiere sie an einen anderen Ort oder gib ihr einen anderen Namen.
 - Lässt sich eine Kopie nicht löschen, startet Open ClubManager trotzdem; die übrigen alten Kopien werden gelöscht, und beim nächsten gelungenen Update wird es erneut versucht.
 

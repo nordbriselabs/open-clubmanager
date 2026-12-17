@@ -785,7 +785,10 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	if err := os.Rename(staged, dbPath); err != nil {
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("move restored database into place: %w", err))
 	}
-	conn, err := dbpkg.Open(ctx, dbPath)
+	// Old pre-migration backups are rotated only once the switch is final:
+	// until then a rollback can bring the previous database back, and the
+	// copies from before its updates are still needed.
+	conn, rotateBackups, err := dbpkg.OpenDeferringRotation(ctx, dbPath)
 	if err != nil {
 		// Every file of the previous database was moved aside, so all files
 		// at dbPath now belong to the restored one.
@@ -802,6 +805,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 		log.Printf("restore: sync of the restored club is blocked (%s)", reason)
 	}
 	a.conn, a.st, a.openErr = conn, store.New(conn), nil
+	rotateBackups()
 	logSyncDir(filepath.Dir(dbPath))
 	// Main file last: if this is cut off, no journal file is left aside
 	// without its main file (see recoverJournalAfterRollback).

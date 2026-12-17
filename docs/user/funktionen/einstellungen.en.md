@@ -64,6 +64,8 @@ The copies contain all member and bank data, also of people you have deleted in 
 - Of each database version (the number after `v` in the name) only the **newest copy** is kept, and only for the **three most recent versions**. The copy just made before the update always stays, even if the computer's clock was set back.
 - Older copies are deleted, together with the files of the same name ending in `-wal`, `-shm` or `-journal`.
 - **If an update fails**, nothing is deleted. Even if it fails on several starts in a row, the copy from before the update is kept that way.
+- **Restoring a backup** from an older version also makes a copy before the update. Older copies are cleaned up only once the restore has worked. If it fails and the previous database stays in use, no older copy is deleted.
+- If you want to open one of these copies as your database (via the database path), **copy it to another place or give it another name first**. If you open it under its name in the same folder, it can be deleted on the next successful update of the original database.
 - Only files in the folder of the database whose name is built exactly as above are deleted. Files ending in `.tmp`, the copies made before a restore (`.pre-restore-`), copies with `.pre-uuid-`, copies of other databases and your own copies are left alone. To keep a copy longer, copy it to another place or give it another name.
 - If a copy cannot be deleted, Open ClubManager still starts; the other old copies are deleted, and the next successful update tries again.
 

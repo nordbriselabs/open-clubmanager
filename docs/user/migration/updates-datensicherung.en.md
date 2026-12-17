@@ -48,7 +48,7 @@ This takes you back to the state right before the update, for example because yo
 4. Under **Data Backup**, click **Select backup file (.zip)**, choose the `.zip` file, click **Restore backup** and confirm.
 5. **Restart Open ClubManager.**
 
-If you stay on the new version, the restored database is brought up to date again already when restoring; this creates another copy before the update. It replaces the previous copy of the same version, which is deleted then; that is why you copy the file to another place in step 2. Delete the `.zip` file and the copy on your desktop once everything is right.
+If you stay on the new version, the restored database is brought up to date again already when restoring; this creates another copy before the update. It replaces the previous copy of the same version, which is deleted once the restore has worked; that is why you copy the file to another place in step 2. Delete the `.zip` file and the copy on your desktop once everything is right.
 
 !!! note "With collaboration"
     A restore only resets the club data to the state of the backup, not the exchange with the other devices. What exactly happens and when syncing stays blocked is described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup).

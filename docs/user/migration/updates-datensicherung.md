@@ -48,7 +48,7 @@ So kommst du auf den Stand von direkt vor dem Update, zum Beispiel weil du zur a
 4. Klicke unter **Datensicherung** auf **Backup-Datei auswählen (.zip)**, wähle die `.zip`-Datei, klicke auf **Backup einspielen** und bestätige.
 5. **Starte Open ClubManager neu.**
 
-Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Sie ersetzt die bisherige Kopie desselben Stands, die dabei gelöscht wird; deshalb kopierst du die Datei in Schritt 2 an einen anderen Ort. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
+Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Sie ersetzt die bisherige Kopie desselben Stands, die gelöscht wird, sobald das Einspielen gelungen ist; deshalb kopierst du die Datei in Schritt 2 an einen anderen Ort. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
 
 !!! note "Bei der Zusammenarbeit"
     Das Einspielen setzt nur die Vereinsdaten auf den Stand der Sicherung zurück, nicht den Abgleich mit den anderen Geräten. Was dabei genau passiert und wann die Synchronisierung gesperrt bleibt, steht unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen).

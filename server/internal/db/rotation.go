@@ -101,9 +101,12 @@ func parsePreMigrationBackup(path, name string) (preMigrationBackup, bool) {
 // holds the user's name) and the rest is still deleted: the database is
 // migrated and keep exists, so they are no reason to fail Open.
 //
-// migrate calls this under migrateMu, which also covers the backup and the
-// migrations of every other Open in this process: a backup another Open has
-// just written and is about to migrate from is never deleted here.
+// migrate (for Open) and the rotate function of OpenDeferringRotation (for a
+// restore, once its switch is final) call this under migrateMu, which also
+// covers the backup and the migrations of every other Open in this process: a
+// backup another Open has just written and is about to migrate from is never
+// deleted here. migrateMu does not cover removeLeftoverTempBackups, which
+// Open runs before it (see tempcleanup.go).
 func rotatePreMigrationBackups(path, keep string) {
 	dir := filepath.Dir(path)
 	kept, ok := parsePreMigrationBackup(path, filepath.Base(keep))
