@@ -43,7 +43,7 @@ func savedConfig(t *testing.T, path string) config.Config {
 // stored trimmed in the local config file and read back from there.
 func TestPrintClubNameSaveAndRead(t *testing.T) {
 	api, router := newPublicTestRouter(t, "$2a$10$configured")
-	token := tokenFor(t, openapi.SECRETARY)
+	token := tokenFor(t, openapi.ADMIN)
 
 	rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"  TV Musterstadt e.V. "}`, token)
 	if rec.Code != http.StatusOK {
@@ -87,10 +87,13 @@ func TestPrintClubNameRejectsBadValues(t *testing.T) {
 			t.Errorf("%s: %d, want 400", name, rec.Code)
 		}
 	}
-	for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.READONLY} {
-		rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"Fremd"}`, tokenFor(t, role))
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("%s: %d, want 403", role, rec.Code)
+	for name, body := range map[string]string{
+		"not a string": `{"value":42}`,
+		"no JSON":      `value`,
+	} {
+		rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", body, admin)
+		if got := errorCode(t, rec.Body.String()); rec.Code != http.StatusBadRequest || got != "INVALID_PREFERENCE_VALUE" {
+			t.Errorf("%s: %d %q, want 400 INVALID_PREFERENCE_VALUE", name, rec.Code, got)
 		}
 	}
 	if got := api.printClubName(); got != "Verein" {
@@ -139,5 +142,76 @@ func TestPrintClubNameIgnoresOddStoredValues(t *testing.T) {
 	api.cfg.AppPreferences = map[string]any{PrintClubNameKey: "  Verein  "}
 	if got := api.printClubName(); got != "Verein" {
 		t.Fatalf("printClubName() = %q", got)
+	}
+}
+
+// TestAppPreferenceOnlyAdminMayWrite checks that every role except ADMIN is
+// refused: the settings apply to all printouts of the device. Reading stays
+// open to all roles.
+func TestAppPreferenceOnlyAdminMayWrite(t *testing.T) {
+	api, router := newPublicTestRouter(t, "$2a$10$configured")
+	if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"Verein"}`, tokenFor(t, openapi.ADMIN)); rec.Code != http.StatusOK {
+		t.Fatalf("admin save: %d %s", rec.Code, rec.Body)
+	}
+	for _, role := range []openapi.AppRole{openapi.TREASURER, openapi.SECRETARY, openapi.TRAINER, openapi.READONLY} {
+		token := tokenFor(t, role)
+		rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"Fremd"}`, token)
+		if got := errorCode(t, rec.Body.String()); rec.Code != http.StatusForbidden || got != "FORBIDDEN" {
+			t.Errorf("%s: %d %q, want 403 FORBIDDEN", role, rec.Code, got)
+		}
+		// Unknown keys are refused with 403 too, before the key is looked at.
+		if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/somethingElse", `{"value":"x"}`, token); rec.Code != http.StatusForbidden {
+			t.Errorf("%s, unknown key: %d, want 403", role, rec.Code)
+		}
+		if got := appPrefs(t, router, token)[PrintClubNameKey]; got != "Verein" {
+			t.Errorf("%s reads %q", role, got)
+		}
+	}
+	if got := api.printClubName(); got != "Verein" {
+		t.Fatalf("name changed to %q", got)
+	}
+}
+
+// TestAppPreferenceRejectsUnknownKeys checks that only known keys reach the
+// config file.
+func TestAppPreferenceRejectsUnknownKeys(t *testing.T) {
+	api, router := newPublicTestRouter(t, "$2a$10$configured")
+	admin := tokenFor(t, openapi.ADMIN)
+	for _, key := range []string{"theme", "PrintClubName", "printClubName2", "jwtSecret"} {
+		rec := serve(router, http.MethodPut, "/api/v2/preferences/app/"+key, `{"value":"x"}`, admin)
+		if got := errorCode(t, rec.Body.String()); rec.Code != http.StatusBadRequest || got != "UNKNOWN_PREFERENCE" {
+			t.Errorf("%s: %d %q, want 400 UNKNOWN_PREFERENCE", key, rec.Code, got)
+		}
+		if _, ok := appPrefs(t, router, admin)[key]; ok {
+			t.Errorf("%s was stored", key)
+		}
+	}
+	if _, err := os.Stat(api.cfgFilePath); !os.IsNotExist(err) {
+		t.Fatalf("config file was written: %v", err)
+	}
+}
+
+// TestAppPreferenceKeepsUnknownStoredKeys checks that keys already in the
+// config file, which the server no longer accepts, are still read and are
+// not lost when a known key is saved.
+func TestAppPreferenceKeepsUnknownStoredKeys(t *testing.T) {
+	api, router := newPublicTestRouter(t, "$2a$10$configured")
+	admin := tokenFor(t, openapi.ADMIN)
+	api.cfg.AppPreferences = map[string]any{"legacyTheme": "dark", "legacyCount": 3.0}
+
+	if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"Verein"}`, admin); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	prefs := appPrefs(t, router, tokenFor(t, openapi.READONLY))
+	if prefs["legacyTheme"] != "dark" || prefs["legacyCount"] != 3.0 || prefs[PrintClubNameKey] != "Verein" {
+		t.Fatalf("read back %v", prefs)
+	}
+	rec := serve(router, http.MethodGet, "/api/v2/preferences/app/legacyTheme", "", admin)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"dark"`) {
+		t.Fatalf("get one unknown key: %d %s", rec.Code, rec.Body)
+	}
+	saved := savedConfig(t, api.cfgFilePath).AppPreferences
+	if saved["legacyTheme"] != "dark" || saved["legacyCount"] != 3.0 || saved[PrintClubNameKey] != "Verein" {
+		t.Fatalf("config file holds %v", saved)
 	}
 }

@@ -649,7 +649,7 @@ components:
       type: object
       properties:
         value:
-          description: Any JSON-serializable value.
+          description: The new value. Its type and limits depend on the key (see updateAppPreferenceByKey).
       required: [value]
       additionalProperties: false
 
@@ -2483,6 +2483,7 @@ paths:
       - name: key
         in: path
         required: true
+        description: The preference key. PUT accepts only `printClubName`; GET reads any stored key.
         schema:
           type: string
     get:
@@ -2506,12 +2507,22 @@ paths:
       summary: Update one app preference by key
       description: |
         App preferences live in the local config file of this device and are
-        never synchronised. The server uses `printClubName`: the club name
-        that report PDFs print at the top of each page (empty: no header).
-        It must be a single line of text with at most 120 characters
-        (surrounding spaces are removed), and only the roles ADMIN,
-        TREASURER and SECRETARY may change it. If the config file cannot be
-        written, the old value stays in effect and the answer is 500.
+        never synchronised. They apply to everyone who uses this device, so
+        only the role ADMIN may change them; any other role gets 403
+        `FORBIDDEN`. Reading stays open to all logged-in roles.
+
+        Only these keys are accepted; any other key gets 400
+        `UNKNOWN_PREFERENCE` and is not stored:
+
+        - `printClubName`: the club name that report PDFs print at the top
+          of each page (empty: no header). It must be a single line of text
+          with at most 120 characters; surrounding spaces are removed.
+
+        A value that does not fit its key, or a body that is not valid JSON,
+        gets 400 `INVALID_PREFERENCE_VALUE`. Keys that are already in the
+        config file but not listed here stay readable and are kept when
+        another key is saved. If the config file cannot be written, the old
+        value stays in effect and the answer is 500.
       operationId: updateAppPreferenceByKey
       security:
         - bearerAuth: []
@@ -2523,21 +2534,18 @@ paths:
               $ref: '#/components/schemas/UpdateAppPreferenceRequest'
       responses:
         '200':
-          description: Updated app preference response.
+          description: The saved preference as `{key: value}`, with the value as stored (e.g. trimmed).
           content:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
                 additionalProperties: true
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
         '500':
           $ref: '#/components/responses/InternalError'
 

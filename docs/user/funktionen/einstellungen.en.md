@@ -22,7 +22,7 @@ Under **Club name for printouts** you enter the name that appears at the top of 
 - The name applies **to this device only** and is not passed on to other devices in the [collaboration](../zusammenarbeit/index.md). Each board member enters it on their own device.
 - If you leave the field empty, the PDFs have no header, as before.
 - The name may be at most 120 characters long and must not contain a line break. Spaces at the start and end are removed.
-- **Administrators**, **treasurers** and **secretaries** may change it; the other roles only see it.
+- Only **administrators** may change it, because it applies to all printouts on this device; the other roles only see it.
 
 ## SEPA direct debit
 

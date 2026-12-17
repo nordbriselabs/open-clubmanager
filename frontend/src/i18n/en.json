@@ -423,6 +423,7 @@
             "description": "The club name appears at the top of every page of the report PDFs (member list, cash report). It applies to this device only and is not synchronised.",
             "clubName": "Club name for printouts",
             "clubNameHelp": "Leave empty if the PDFs should have no header.",
+            "adminOnly": "Only administrators can change the club name for printouts.",
             "saved": "Club name for printouts saved.",
             "saveFailed": "The club name could not be saved. {{reason}}",
             "loadFailed": "The club name for printouts could not be loaded."
