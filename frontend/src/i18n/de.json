@@ -424,6 +424,7 @@
             "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht). Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
             "clubName": "Vereinsname für Ausdrucke",
             "clubNameHelp": "Leer lassen, wenn die PDFs keinen Kopf haben sollen.",
+            "adminOnly": "Nur Administratoren können den Vereinsnamen für Ausdrucke ändern.",
             "saved": "Vereinsname für Ausdrucke gespeichert.",
             "saveFailed": "Der Vereinsname konnte nicht gespeichert werden. {{reason}}",
             "loadFailed": "Der Vereinsname für Ausdrucke konnte nicht geladen werden."

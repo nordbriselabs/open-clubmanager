@@ -47,7 +47,7 @@ func TestSwitchDatabaseConcurrentWithAppPreference(t *testing.T) {
 				default:
 				}
 				body := fmt.Sprintf(`{"value":"v%d-%d"}`, g, i)
-				if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/theme", body, token); rec.Code != http.StatusOK {
+				if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", body, token); rec.Code != http.StatusOK {
 					t.Errorf("save preference: %d %s", rec.Code, rec.Body)
 					return
 				}
@@ -163,7 +163,7 @@ func TestSwitchDatabaseSaveFailureReleasesLocks(t *testing.T) {
 
 	// A preference save still goes through the lock (and fails on the same
 	// broken path instead of hanging).
-	if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/theme", `{"value":"dark"}`, token); rec.Code != http.StatusInternalServerError {
+	if rec := serve(router, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"Verein"}`, token); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("preference save after failed switch: %d, want 500", rec.Code)
 	}
 }
