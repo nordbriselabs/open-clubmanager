@@ -15,6 +15,15 @@ Zeigt, welche Datenbankdatei Open ClubManager verwendet. Du kannst hier auf eine
 
 Deutsch, Englisch oder Französisch. Die Einstellung gilt für dieses Gerät.
 
+## Ausdrucke
+
+Unter **Vereinsname für Ausdrucke** trägst du den Namen ein, der oben auf jeder Seite der [Berichts-PDFs](berichte.md) steht, z. B. `TV Musterstadt 1880 e.V.`. So kannst du Mitgliederliste und Kassenbericht direkt für Versammlung, Kassenprüfung oder Verband verwenden.
+
+- Der Name gilt **nur auf diesem Gerät** und wird bei der [Zusammenarbeit](../zusammenarbeit/index.md) nicht an andere Geräte weitergegeben. Jedes Vorstandsmitglied trägt ihn auf seinem Gerät selbst ein.
+- Lässt du das Feld leer, haben die PDFs keinen Kopf, wie bisher.
+- Der Name darf höchstens 120 Zeichen lang sein und keinen Zeilenumbruch enthalten. Leerzeichen am Anfang und Ende werden entfernt.
+- Ändern dürfen ihn **Administrator**, **Kassenwart** und **Schriftführer**; die anderen Rollen sehen ihn nur.
+
 ## SEPA-Lastschrift
 
 Nur sichtbar für Administratoren und Kassenwarte. Hier hinterlegst du die Daten für den [Beitragseinzug per Lastschrift](finanzen.md#lastschrift-sepa):

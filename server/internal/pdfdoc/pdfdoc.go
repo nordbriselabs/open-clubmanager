@@ -32,7 +32,17 @@ type Doc struct {
 	// onNewPage writes e.g. a table header at the top of every further page.
 	onNewPage   func()
 	inPageStart bool
+	// header is printed in the top margin of every page; empty prints nothing.
+	header string
 }
+
+// headerSize is the font size of the page header.
+const headerSize = 10
+
+// SetHeader sets a header that is printed in the top margin of every page,
+// e.g. the club name. It takes no space from the content, so a document with
+// an empty header (or only spaces) is the same as one without.
+func (d *Doc) SetHeader(text string) { d.header = strings.TrimSpace(text) }
 
 // OnNewPage sets a function that runs at the top of every page started from
 // now on, e.g. to repeat a table header.
@@ -104,6 +114,14 @@ func (d *Doc) NewPage() {
 // Bytes renders the document.
 func (d *Doc) Bytes() []byte {
 	pages := append(append([]string(nil), d.pages...), d.cur.String())
+	if d.header != "" {
+		// Helvetica Bold averages about 0.58 em per character.
+		text := WinAnsi(Fit(d.header, d.Width()*100/(headerSize*58)))
+		head := fmt.Sprintf("BT /F2 %d Tf %d %d Td (%s) Tj ET\n", headerSize, Margin, d.h-Margin+18, text)
+		for i := range pages {
+			pages[i] = head + pages[i]
+		}
+	}
 
 	// Objects: 1 catalog, 2 pages, 3 F1, 4 F2, then page/content pairs.
 	var objs []string

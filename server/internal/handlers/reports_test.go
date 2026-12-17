@@ -139,6 +139,30 @@ func TestReports(t *testing.T) {
 		}
 	})
 
+	t.Run("club name in the PDF header", func(t *testing.T) {
+		pdfs := []string{
+			"/api/v2/reports/members?" + period + "&status=all&columns=number,name&format=pdf",
+			"/api/v2/reports/cash?" + period + "&format=pdf",
+		}
+		const header = "(TV Musterstadt e.V.) Tj"
+		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`)
+		for _, path := range pdfs {
+			if body := admin(http.MethodGet, path, ""); !strings.Contains(body, header) {
+				t.Errorf("%s: no club name in the PDF", path)
+			}
+		}
+		// The CSV stays data only.
+		if body := admin(http.MethodGet, "/api/v2/reports/cash?"+period+"&format=csv", ""); strings.Contains(body, "Musterstadt") {
+			t.Errorf("club name in the CSV: %q", body)
+		}
+		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":""}`)
+		for _, path := range pdfs {
+			if body := admin(http.MethodGet, path, ""); strings.Contains(body, "Musterstadt") {
+				t.Errorf("%s: club name printed after it was cleared", path)
+			}
+		}
+	})
+
 	t.Run("cash report only for finance roles", func(t *testing.T) {
 		for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.SECRETARY, openapi.READONLY} {
 			if rec := call(role, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", ""); rec.Code != http.StatusForbidden {

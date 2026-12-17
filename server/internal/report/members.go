@@ -259,8 +259,9 @@ func (t MemberTable) CSV(w io.Writer) error {
 	return writeCSV(w, rows)
 }
 
-// PDF renders the table on A4, in landscape when the columns need it.
-func (t MemberTable) PDF(l Text, from, to time.Time, filterName string) []byte {
+// PDF renders the table on A4, in landscape when the columns need it, with
+// the club name (if not empty) at the top of each page.
+func (t MemberTable) PDF(l Text, from, to time.Time, filterName, club string) []byte {
 	widths := make([]int, len(t.Columns))
 	total, fixed := 0, 0
 	for i, c := range t.Columns {
@@ -270,7 +271,7 @@ func (t MemberTable) PDF(l Text, from, to time.Time, filterName string) []byte {
 			fixed += widths[i]
 		}
 	}
-	d := pdfdoc.New(total > pdfdoc.New(false).Width())
+	d := newDoc(total > pdfdoc.New(false).Width(), club)
 	// Too wide even in landscape: shrink the text columns, keep numbers,
 	// dates and IBAN readable.
 	if avail := d.Width(); total > avail && total > fixed {
