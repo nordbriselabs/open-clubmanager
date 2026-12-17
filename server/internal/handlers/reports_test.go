@@ -38,6 +38,7 @@ func TestReports(t *testing.T) {
 	router.Get("/api/v2/reports/members", wrap(api.MemberListReport))
 	router.Get("/api/v2/reports/cash", wrap(api.CashReport))
 	router.Get("/api/v2/reports/outstanding-fees", wrap(api.OutstandingFeesReport))
+	router.Get("/api/v2/reports/inventory", wrap(api.InventoryReport))
 
 	call := func(role openapi.AppRole, method, path, body string) *httptest.ResponseRecorder {
 		token, err := auth.NewToken(strings.ToLower(string(role))+"@example.org", role, secret)
@@ -148,6 +149,7 @@ func TestReports(t *testing.T) {
 			"/api/v2/reports/members?" + period + "&status=all&columns=number,name&format=pdf",
 			"/api/v2/reports/cash?" + period + "&format=pdf",
 			"/api/v2/reports/outstanding-fees?" + period + "&format=pdf",
+			"/api/v2/reports/inventory?format=pdf",
 		}
 		const header = "(TV Musterstadt e.V.) Tj"
 		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`)

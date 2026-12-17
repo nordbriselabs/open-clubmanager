@@ -49,6 +49,13 @@ async function download(path: string, params: Record<string, string | undefined>
     URL.revokeObjectURL(href);
 }
 
+/** The inventory list shows today's state and takes no period. */
+export function downloadInventoryReport(format: ReportFormat, lang: string): Promise<void> {
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    return download('/reports/inventory', {}, `inventory-${today}`, format, lang);
+}
+
 export function downloadMemberList(p: MemberListParams, format: ReportFormat, lang: string): Promise<void> {
     return download('/reports/members', {
         from: p.from, to: p.to, status: p.status, columns: p.columns.join(','), groupId: p.groupId, sectionId: p.sectionId,

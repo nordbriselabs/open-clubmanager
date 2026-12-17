@@ -297,6 +297,10 @@ func TestReportPDFsCarryClubName(t *testing.T) {
 		"outstanding fees": func(club string) []byte {
 			return Outstanding(manyFees(200), day("2026-01-01"), day("2026-12-31")).PDF(Labels("de"), club)
 		},
+		"inventory list": func(club string) []byte {
+			items, conditions, loans, names := inventoryFixture()
+			return Inventory(items, conditions, loans, names).PDF(Labels("de"), club)
+		},
 	}
 	for name, render := range reports {
 		pdf := render("TV Musterstadt e.V.")

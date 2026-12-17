@@ -23,6 +23,7 @@ import { useNotification } from '../../context/NotificationContext';
 import { fetchGroups } from '../../api/groups';
 import { fetchSections } from '../../api/sections';
 import { NamedRef } from '../../api/events';
+import InventoryReportCard from './InventoryReportCard';
 import {
     downloadCashReport,
     downloadMemberList,
@@ -59,6 +60,8 @@ export default function Reports() {
     const { t } = useTranslation();
     const { appRole } = useAuth();
     const financeArea = usePermission('finance');
+    // The server checks the same: the device must be allowed to see the inventory.
+    const canViewInventory = usePermission('inventory') !== 'none';
     const canViewFinance = (appRole === 'ADMIN' || appRole === 'TREASURER') && financeArea !== 'none';
     const year = new Date().getFullYear();
     const [from, setFrom] = useState(`${year}-01-01`);
@@ -82,6 +85,11 @@ export default function Reports() {
                 {canViewFinance && <CashReportCard from={from} to={to} valid={valid} />}
                 {canViewFinance && <OutstandingFeesCard from={from} to={to} valid={valid} />}
             </Box>
+            {canViewInventory && (
+                <Box mt={2}>
+                    <InventoryReportCard />
+                </Box>
+            )}
         </Box>
     );
 }
