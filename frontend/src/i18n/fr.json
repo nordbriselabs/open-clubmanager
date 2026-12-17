@@ -1445,7 +1445,7 @@
     },
     "reports": {
         "title": "Rapports",
-        "subtitle": "Liste des membres et rapport de caisse en PDF ou CSV",
+        "subtitle": "Rapports pour l’assemblée générale, la vérification des comptes et l’assurance en PDF ou CSV",
         "from": "Du",
         "to": "Au",
         "invalidPeriod": "La période n’est pas valide.",
@@ -1454,6 +1454,10 @@
         "forbidden": "Votre rôle ne permet pas de voir ce rapport ou l’une des colonnes choisies.",
         "badRequest": "Les paramètres du rapport ne sont pas valides. Vérifiez la période, la sélection et les colonnes.",
         "noColumns": "Choisissez au moins une colonne.",
+        "inventory": {
+            "title": "Liste d’inventaire",
+            "description": "Tous les objets avec catégorie, emplacement, état, date d’achat, prix d’achat et prêt en cours, ainsi que la valeur totale, p. ex. pour l’assurance et la vérification des comptes. Montre l’état du jour, indépendamment de la période ci-dessus."
+        },
         "members": {
             "title": "Liste des membres",
             "description": "Liste des membres avec les colonnes de votre choix, p. ex. pour l’assemblée générale.",

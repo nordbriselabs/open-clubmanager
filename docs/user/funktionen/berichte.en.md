@@ -7,7 +7,7 @@ routes:
 
 Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
 
-At the top you choose the **period** (From/To). It applies to all reports on the page; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
+At the top you choose the **period** (From/To). It applies to all reports on the page except the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
 ## Member list
 
@@ -36,6 +36,19 @@ What counts is the type of the booking (income or expense), as in the cash book.
 
 The CSV file contains the same figures with a decimal point (columns `type`, `category`, `amount`) so that you can calculate with them. Negative amounts, e.g. a negative opening balance, appear there as numbers with a minus sign (`-50.00`).
 
+## Inventory list
+
+The **inventory list** lists all items of the [inventory](inventar.md), e.g. for the insurance or the audit. It shows **today's state**; the period at the top does not apply to it. That is why its card sits below the other reports. For each item it shows:
+
+- **Item**, **Category** and **Location**
+- **Condition**: Ready, Damaged, In repair or Retired. Retired items stay in the list.
+- **Qty**, **Purchased** (date) and **Purchase price**
+- **On loan**: to whom and since when, as long as the item has not been returned. If an item is lent to several members, the PDF shows each loan on a line of its own.
+
+At the end comes the **total value**: the sum of the purchase prices entered. The purchase price is **not multiplied by the quantity**; for ten balls, enter the price of all ten if the total value is to be right. Items without a purchase price do not count; the PDF says how many there are.
+
+The CSV file has the same columns with headings in your language, purchase prices with a decimal point (`199.99`) and separate columns **On loan to** and **On loan since**; several loans of one item are separated by `; ` there. The last row is the total value.
+
 ## Who sees which reports
 
 Every report follows the rights of your [role](../erste-schritte/rollen.md):
@@ -43,8 +56,9 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 - The **member list** is open to everyone who may see members. Contact columns (email, phone, address) are only offered if your device may see contact details.
 - The **IBAN** column is only offered to **Administrator** and **Treasurer**, and only if the device may see bank details. Trainers and secretaries get no bank data.
 - Only **Administrator** and **Treasurer** see the **cash report**.
+- Everyone whose device may see the inventory sees the **inventory list**. Without collaboration that is everyone; in collaboration all default roles have inventory rights, and a role without them does not see the card.
 
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
 
 !!! note "Not included yet"
-    The membership census for the regional sports federation, open fees, the inventory list, Excel output (XLSX) and the club name and logo in the PDF will follow in a later version.
+    The membership census for the regional sports federation, open fees, Excel output (XLSX) and the club name and logo in the PDF will follow in a later version.

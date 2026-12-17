@@ -1811,7 +1811,7 @@
     },
     "reports": {
         "title": "Berichte",
-        "subtitle": "Mitgliederliste und Kassenbericht als PDF oder CSV",
+        "subtitle": "Auswertungen für Versammlung, Kassenprüfung und Versicherung als PDF oder CSV",
         "from": "Von",
         "to": "Bis",
         "invalidPeriod": "Der Zeitraum ist ungültig.",
@@ -1820,6 +1820,10 @@
         "forbidden": "Deine Rolle darf diesen Bericht oder eine der gewählten Spalten nicht sehen.",
         "badRequest": "Die Angaben für den Bericht sind ungültig. Prüfe Zeitraum, Auswahl und Spalten.",
         "noColumns": "Wähle mindestens eine Spalte.",
+        "inventory": {
+            "title": "Inventarliste",
+            "description": "Alle Gegenstände mit Kategorie, Standort, Zustand, Kaufdatum, Kaufpreis und aktueller Ausleihe sowie dem Gesamtwert, z. B. für Versicherung und Kassenprüfung. Zeigt den heutigen Stand, unabhängig vom Zeitraum oben."
+        },
         "members": {
             "title": "Mitgliederliste",
             "description": "Liste der Mitglieder mit frei wählbaren Spalten, z. B. für die Mitgliederversammlung.",
