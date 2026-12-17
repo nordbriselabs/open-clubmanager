@@ -47,8 +47,9 @@ type API struct {
 	// device keys are unlocked.
 	passwordMu sync.Mutex
 	// adminMu guards the admin fields of cfg (AdminEmail, AdminPassword,
-	// AdminTokensValidAfter); use a.admin() and a.setAdmin(). Writers also
-	// hold passwordMu. Lock order: setupMu, then passwordMu, then adminMu;
+	// AdminTokensValidAfter); use a.admin() and a.setAdmin(). It also guards
+	// the AppPreferences map field, which is replaced, never changed in
+	// place (a.appPreferences()). Writers also hold passwordMu. Lock order: setupMu, then passwordMu, then adminMu;
 	// adminMu is never held while taking another lock.
 	adminMu sync.RWMutex
 

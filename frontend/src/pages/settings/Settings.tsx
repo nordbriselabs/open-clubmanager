@@ -30,6 +30,7 @@ import {useNavigate} from "react-router-dom";
 import {SepaCreditorSettings} from "../finance/SepaDirectDebit";
 import {DonationSettingsCard} from "../finance/DonationReceipts";
 import {useCollaboration} from "../../context/CollaborationContext";
+import {PrintSettingsCard} from "./PrintSettings";
 
 const LAST_BACKUP_KEY = 'lastBackupDate';
 
@@ -235,6 +236,9 @@ export function Settings() {
                     {t("collaboration.settings.open")}
                 </Button>
             </Paper>
+
+            {/* ── Printouts: club name in report PDFs ─────────────────────── */}
+            <PrintSettingsCard />
 
             {/* ── SEPA direct debit (treasurer only) ─────────────────────────── */}
             <SepaCreditorSettings />

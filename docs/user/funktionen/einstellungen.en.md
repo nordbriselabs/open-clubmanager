@@ -15,6 +15,15 @@ Shows which database file Open ClubManager uses. You can switch to another file 
 
 German, English or French. The setting applies to this device.
 
+## Printouts
+
+Under **Club name for printouts** you enter the name that appears at the top of every page of the [report PDFs](berichte.md), e.g. `TV Musterstadt 1880 e.V.`. This lets you use the member list and the cash report as they are for the general meeting, the audit or the federation.
+
+- The name applies **to this device only** and is not passed on to other devices in the [collaboration](../zusammenarbeit/index.md). Each board member enters it on their own device.
+- If you leave the field empty, the PDFs have no header, as before.
+- The name may be at most 120 characters long and must not contain a line break. Spaces at the start and end are removed.
+- **Administrators**, **treasurers** and **secretaries** may change it; the other roles only see it.
+
 ## SEPA direct debit
 
 Only visible to administrators and treasurers. Here you enter the details for [collecting fees by direct debit](finanzen.md#direct-debit-sepa):

@@ -115,7 +115,7 @@ func TestColumnScopes(t *testing.T) {
 func TestMemberListOutputs(t *testing.T) {
 	tab, _ := MemberList(members(), MemberListOptions{From: day("2026-01-01"), To: day("2026-12-31"), Status: StatusActive,
 		Columns: []Column{ColNumber, ColName}}, Labels("de"))
-	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", "")
 	if !bytes.HasPrefix(pdf, []byte("%PDF-1.4")) || !bytes.Contains(pdf, []byte("Mitgliederliste")) || !bytes.Contains(pdf, []byte("Bach, Ben")) {
 		t.Fatal("PDF lacks title or rows")
 	}
@@ -134,7 +134,7 @@ func TestWidePDFKeepsDatesAndIBAN(t *testing.T) {
 		all = append(all, c)
 	}
 	tab, _ := MemberList(members(), MemberListOptions{Status: StatusAll, Columns: all}, Labels("de"))
-	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", "")
 	for _, s := range []string{"04.05.2012", "01.03.2026", "DE02120300000000202051"} {
 		if !bytes.Contains(pdf, []byte("("+s+")")) {
 			t.Errorf("%s cut off in a wide table", s)
@@ -217,7 +217,7 @@ func TestCashReport(t *testing.T) {
 	if len(r.ExpenseByCategory) != 1 || r.ExpenseByCategory[0].Cents != 8050 {
 		t.Fatalf("expense by category = %+v", r.ExpenseByCategory)
 	}
-	pdf := r.PDF(Labels("de"))
+	pdf := r.PDF(Labels("de"), "")
 	if !bytes.Contains(pdf, []byte("Kassenbericht")) || !bytes.Contains(pdf, []byte("804,45 ")) {
 		t.Fatal("PDF lacks title or closing balance")
 	}
@@ -270,13 +270,38 @@ func TestMemberPDFRepeatsHeaderOnEveryPage(t *testing.T) {
 		many = append(many, store.Member{ID: strconv.Itoa(i), Number: i, FirstName: "Vor", LastName: "Nach"})
 	}
 	tab, _ := MemberList(many, MemberListOptions{Status: StatusAll, Columns: []Column{ColNumber, ColName}}, Labels("de"))
-	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle")
+	pdf := tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", "")
 	pages := bytes.Count(pdf, []byte("/Type /Page "))
 	if pages < 3 {
 		t.Fatalf("expected several pages, got %d", pages)
 	}
 	if headers := bytes.Count(pdf, []byte("(Nr.) Tj")); headers != pages {
 		t.Fatalf("header on %d of %d pages", headers, pages)
+	}
+}
+
+// TestReportPDFsCarryClubName checks that every report PDF prints the club
+// name at the top of each page when it is set, and nothing when it is not.
+func TestReportPDFsCarryClubName(t *testing.T) {
+	var many []store.Member
+	for i := 1; i <= 200; i++ {
+		many = append(many, store.Member{ID: strconv.Itoa(i), Number: i, FirstName: "Vor", LastName: "Nach"})
+	}
+	tab, _ := MemberList(many, MemberListOptions{Status: StatusAll, Columns: []Column{ColNumber, ColName}}, Labels("de"))
+	cash := Cash([]store.Transaction{tx("2026-02-01", "income", 100, "Beiträge")}, day("2026-01-01"), day("2026-12-31"), Labels("de"))
+	reports := map[string]func(club string) []byte{
+		"member list": func(club string) []byte { return tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", club) },
+		"cash report": func(club string) []byte { return cash.PDF(Labels("de"), club) },
+	}
+	for name, render := range reports {
+		pdf := render("TV Musterstadt e.V.")
+		pages := bytes.Count(pdf, []byte("/Type /Page "))
+		if got := bytes.Count(pdf, []byte("(TV Musterstadt e.V.) Tj")); got != pages {
+			t.Errorf("%s: club name on %d of %d pages", name, got, pages)
+		}
+		if pdf := render(""); bytes.Contains(pdf, []byte("Musterstadt")) {
+			t.Errorf("%s: header printed without a club name", name)
+		}
 	}
 }
 
