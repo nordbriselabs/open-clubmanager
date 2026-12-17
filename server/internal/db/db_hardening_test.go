@@ -135,7 +135,10 @@ func TestLegacyBackupRemovedWhenVacuumFails(t *testing.T) {
 	if err := backupLegacy(ctx, conn, path); err == nil {
 		t.Fatal("backupLegacy succeeded inside a transaction")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "club.pre-uuid-20261215-101500.db")); !os.IsNotExist(err) {
-		t.Errorf("partial backup left behind: %v", err)
+	backup := filepath.Join(dir, "club.pre-uuid-20261215-101500.db")
+	for _, name := range []string{backup, backup + tempBackupSuffix} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Errorf("partial backup %s left behind: %v", filepath.Base(name), err)
+		}
 	}
 }

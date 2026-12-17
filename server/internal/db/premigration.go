@@ -41,6 +41,8 @@ const tempBackupSuffix = ".tmp"
 var (
 	// verifyBackup checks a freshly written pre-migration backup.
 	verifyBackup = verifyBackupFile
+	// verifyLegacyBackup checks a freshly written copy of a legacy database.
+	verifyLegacyBackup = verifyLegacyBackupFile
 	// linkFile gives a checked copy its backup name (see moveNoReplace).
 	linkFile = os.Link
 	// syncBackupFile flushes the checked copy to disk.
@@ -279,6 +281,13 @@ func verifyBackupFile(ctx context.Context, path string, want int64) error {
 		}
 		return nil
 	})
+}
+
+// verifyLegacyBackupFile opens the copy of a legacy database at path
+// read-only and checks that it is an intact SQLite database. A legacy
+// database has no schema version to compare.
+func verifyLegacyBackupFile(ctx context.Context, path string) error {
+	return checkCopy(ctx, path, nil)
 }
 
 // checkCopy opens the copy at path read-only, checks its header and

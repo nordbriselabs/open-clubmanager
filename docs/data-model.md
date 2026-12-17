@@ -119,7 +119,19 @@ Before the goose migrations, the server created Prisma-style tables (`"Member"`,
 database by its `"Member"` table, writes a copy next to it
 (`<name>.pre-uuid-<timestamp>.db`), applies the migrations, copies all data into
 the new tables with fresh UUIDs, and drops the old tables. Refresh and password
-reset tokens are not carried over (they were unused). `refresh_tokens` holds
+reset tokens are not carried over (they were unused).
+
+The `.pre-uuid-` copy is written the same checked way as a backup before
+migrations (see below, `writeBackup`): created as `<copy name>.tmp` with mode
+0600, opened read-only and checked (SQLite header and `PRAGMA
+integrity_check`; a legacy database has no schema version, so none is
+compared), flushed, given its name without replacing a file, and the
+directory flushed where possible. Only then are the migrations applied. If the
+name is taken or any step fails, the `.tmp` and its side files are removed, no
+migration is attempted and `Open` returns an error that says so. A legacy
+database gets no additional `.pre-migration-` backup.
+
+`refresh_tokens` holds
 only SHA-256 hashes of the login refresh tokens, keyed by e-mail (the config
 administrator has no `users` row); see `handlers/refresh.go`. Restoring an old backup
 goes through the same path.
