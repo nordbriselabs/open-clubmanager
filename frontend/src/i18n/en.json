@@ -418,6 +418,15 @@
             "saveSuccess": "Settings saved successfully!",
             "saveFails": "Failed to save settings!"
         },
+        "print": {
+            "title": "Printouts",
+            "description": "The club name appears at the top of every page of the report PDFs (member list, cash report). It applies to this device only and is not synchronised.",
+            "clubName": "Club name for printouts",
+            "clubNameHelp": "Leave empty if the PDFs should have no header.",
+            "saved": "Club name for printouts saved.",
+            "saveFailed": "The club name could not be saved. {{reason}}",
+            "loadFailed": "The club name for printouts could not be loaded."
+        },
         "backup": {
             "title": "Data Backup",
             "description": "Create a backup of your database or restore an existing backup.",

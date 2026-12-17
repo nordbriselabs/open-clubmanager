@@ -418,6 +418,15 @@
             "saveSuccess": "Einstellungen erfolgreich gespeichert!",
             "saveFails": "Fehler beim Speichern der Einstellungen!"
         },
+        "print": {
+            "title": "Ausdrucke",
+            "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht). Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
+            "clubName": "Vereinsname für Ausdrucke",
+            "clubNameHelp": "Leer lassen, wenn die PDFs keinen Kopf haben sollen.",
+            "saved": "Vereinsname für Ausdrucke gespeichert.",
+            "saveFailed": "Der Vereinsname konnte nicht gespeichert werden. {{reason}}",
+            "loadFailed": "Der Vereinsname für Ausdrucke konnte nicht geladen werden."
+        },
         "backup": {
             "title": "Datensicherung",
             "description": "Erstellen Sie eine Sicherung Ihrer Datenbank oder stellen Sie eine vorhandene Sicherung wieder her.",

@@ -66,5 +66,5 @@ func (a *API) InventoryReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, list.PDF(l))
+	writeReport(w, name, format, list.PDF(l, a.printClubName()))
 }

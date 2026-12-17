@@ -37,6 +37,7 @@ func TestReports(t *testing.T) {
 	}
 	router.Get("/api/v2/reports/members", wrap(api.MemberListReport))
 	router.Get("/api/v2/reports/cash", wrap(api.CashReport))
+	router.Get("/api/v2/reports/inventory", wrap(api.InventoryReport))
 
 	call := func(role openapi.AppRole, method, path, body string) *httptest.ResponseRecorder {
 		token, err := auth.NewToken(strings.ToLower(string(role))+"@example.org", role, secret)
@@ -136,6 +137,31 @@ func TestReports(t *testing.T) {
 		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Kassenbericht") {
 			t.Fatalf("pdf: %d", rec.Code)
+		}
+	})
+
+	t.Run("club name in the PDF header", func(t *testing.T) {
+		pdfs := []string{
+			"/api/v2/reports/members?" + period + "&status=all&columns=number,name&format=pdf",
+			"/api/v2/reports/cash?" + period + "&format=pdf",
+			"/api/v2/reports/inventory?format=pdf",
+		}
+		const header = "(TV Musterstadt e.V.) Tj"
+		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`)
+		for _, path := range pdfs {
+			if body := admin(http.MethodGet, path, ""); !strings.Contains(body, header) {
+				t.Errorf("%s: no club name in the PDF", path)
+			}
+		}
+		// The CSV stays data only.
+		if body := admin(http.MethodGet, "/api/v2/reports/cash?"+period+"&format=csv", ""); strings.Contains(body, "Musterstadt") {
+			t.Errorf("club name in the CSV: %q", body)
+		}
+		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":""}`)
+		for _, path := range pdfs {
+			if body := admin(http.MethodGet, path, ""); strings.Contains(body, "Musterstadt") {
+				t.Errorf("%s: club name printed after it was cleared", path)
+			}
 		}
 	})
 
