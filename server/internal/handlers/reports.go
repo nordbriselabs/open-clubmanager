@@ -164,3 +164,41 @@ func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeReport(w, name, format, cash.PDF(l))
 }
+
+// OutstandingFeesReport downloads the members who still owe fees due in a
+// period, with amount due, paid and outstanding per member and in total, as
+// CSV or PDF: GET /api/v2/reports/outstanding-fees?from=&to=&format=csv|pdf.
+// Only finance roles on a device that may read finances get it; it holds no
+// bank data.
+func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.financeAccess(w, r, false) {
+		return
+	}
+	from, to, ok := parseRange(w, r, maxReportRangeDays)
+	if !ok {
+		return
+	}
+	format, ok := reportFormat(w, r)
+	if !ok {
+		return
+	}
+	list, err := st.ReconcileFees(r.Context())
+	if err != nil {
+		writeStoreError(w, err, "", "failed to load member fees")
+		return
+	}
+	l := report.Labels(requestLanguage(r))
+	outstanding := report.Outstanding(list, from, to)
+	name := "outstanding-fees-" + from.Format(dateLayout) + "-" + to.Format(dateLayout)
+	if format == "csv" {
+		var buf bytes.Buffer
+		if err := outstanding.CSV(&buf, l); err != nil {
+			writeStoreError(w, err, "", "failed to write report")
+			return
+		}
+		writeReport(w, name, format, buf.Bytes())
+		return
+	}
+	writeReport(w, name, format, outstanding.PDF(l))
+}

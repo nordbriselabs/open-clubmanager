@@ -37,6 +37,7 @@ func TestReports(t *testing.T) {
 	}
 	router.Get("/api/v2/reports/members", wrap(api.MemberListReport))
 	router.Get("/api/v2/reports/cash", wrap(api.CashReport))
+	router.Get("/api/v2/reports/outstanding-fees", wrap(api.OutstandingFeesReport))
 
 	call := func(role openapi.AppRole, method, path, body string) *httptest.ResponseRecorder {
 		token, err := auth.NewToken(strings.ToLower(string(role))+"@example.org", role, secret)
@@ -61,8 +62,11 @@ func TestReports(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal([]byte(admin(http.MethodPost, "/api/v2/groups", `{"name":"Jugend"}`)), &group)
-	admin(http.MethodPost, "/api/v2/members", `{"number":1,"firstName":"Ida","lastName":"Kite","email":"ida@example.org",`+
-		`"entryDate":"2020-01-01T00:00:00Z","iban":"DE02120300000000202051","groupIds":["`+group.ID+`"]}`)
+	var ida struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(admin(http.MethodPost, "/api/v2/members", `{"number":1,"firstName":"Ida","lastName":"Kite","email":"ida@example.org",`+
+		`"entryDate":"2020-01-01T00:00:00Z","iban":"DE02120300000000202051","accountHolder":"Ida Kite","bic":"GENODEF1XXX","groupIds":["`+group.ID+`"]}`)), &ida)
 	admin(http.MethodPost, "/api/v2/members", `{"number":2,"firstName":"Old","lastName":"Gone","entryDate":"2000-01-01T00:00:00Z",`+
 		`"exitDate":"2019-12-31T00:00:00Z"}`)
 	admin(http.MethodPost, "/api/v2/finance/transactions", `{"date":"2025-12-01T00:00:00Z","description":"Beitrag","amount":100,"type":"income","category":"Beiträge"}`)
@@ -144,6 +148,92 @@ func TestReports(t *testing.T) {
 			if rec := call(role, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", ""); rec.Code != http.StatusForbidden {
 				t.Errorf("%s: %d", role, rec.Code)
 			}
+		}
+	})
+
+	fee := func(due, amount, paid string) {
+		body := `{"memberId":"` + ida.ID + `","amount":` + amount + `,"dueDate":"` + due + `T00:00:00Z","year":` + due[:4]
+		if paid != "" {
+			body += `,"paidDate":"` + paid + `T00:00:00Z"`
+		}
+		admin(http.MethodPost, "/api/v2/finance/memberfees", body+`}`)
+	}
+	fee("2025-12-31", "10", "")           // before the period
+	fee("2026-01-01", "60", "")           // first day
+	fee("2026-12-31", "25.5", "")         // last day
+	fee("2026-06-01", "30", "2026-06-15") // paid
+	fee("2027-01-01", "99", "")           // after the period
+
+	t.Run("outstanding fees", func(t *testing.T) {
+		rec := call(openapi.TREASURER, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		want := "Nr.,Name,Forderung,bezahlt,offen\n1,\"Kite, Ida\",85.50,0.00,85.50\n,Summe,85.50,0.00,85.50\n"
+		if got := rec.Body.String(); got != want {
+			t.Fatalf("csv = %q, want %q", got, want)
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(rec.Header().Get("Content-Disposition"), "outstanding-fees-2026-01-01-2026-12-31.csv") {
+			t.Fatalf("headers = %v", rec.Header())
+		}
+		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=pdf", "")
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" {
+			t.Fatalf("pdf: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "Offene Beitr") || !strings.Contains(body, "Kite, Ida") || !strings.Contains(body, "85,50 ") {
+			t.Fatal("PDF lacks title, member or open amount")
+		}
+		for _, bank := range []string{"DE02120300000000202051", "GENODEF1XXX", "Ida Kite"} {
+			if strings.Contains(body, bank) {
+				t.Fatalf("PDF contains bank data %q", bank)
+			}
+		}
+	})
+
+	t.Run("outstanding fees only for finance roles", func(t *testing.T) {
+		for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.SECRETARY, openapi.READONLY} {
+			rec := call(role, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
+				t.Errorf("%s: %d %s", role, rec.Code, rec.Body)
+			}
+		}
+	})
+
+	t.Run("bad outstanding fees requests", func(t *testing.T) {
+		for _, q := range []string{
+			period + "&format=xlsx",
+			"from=2026-12-31&to=2026-01-01&format=csv",
+			"from=2000-01-01&to=2026-12-31&format=csv",
+			"to=2026-12-31&format=csv",
+		} {
+			if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+q, ""); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: %d", q, rec.Code)
+			}
+		}
+	})
+
+	t.Run("outstanding fees fail on a store error", func(t *testing.T) {
+		if _, err := conn.Exec(`ALTER TABLE member_fee_payments RENAME TO member_fee_payments_gone`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = conn.Exec(`ALTER TABLE member_fee_payments_gone RENAME TO member_fee_payments`) })
+		rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "Kite") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	})
+
+	// Scope checks fail closed: when the device's scopes cannot be read, even
+	// an admin gets no finance report.
+	t.Run("outstanding fees fail closed without the finance scope", func(t *testing.T) {
+		if _, err := conn.Exec(`DROP TABLE sync_club`); err != nil {
+			t.Fatal(err)
+		}
+		rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 	})
 }

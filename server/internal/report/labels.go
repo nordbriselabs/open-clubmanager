@@ -1,7 +1,8 @@
 // Package report builds the printable reports of the club (member list, cash
-// report) from store data and renders them as PDF (via pdfdoc) or CSV. It does
-// no access checks: the caller passes only data the login may see and asks
-// only for columns its role may read (see Column.Scope).
+// report, outstanding fees) from store data and renders them as PDF (via
+// pdfdoc) or CSV. It does no access checks: the caller passes only data the
+// login may see and asks only for columns its role may read (see
+// Column.Scope).
 package report
 
 import (
@@ -70,7 +71,8 @@ var texts = map[string]Text{
 		"col.roles": "Funktionen", "col.iban": "IBAN",
 		"cash.title": "Kassenbericht", "opening": "Anfangsbestand", "closing": "Endbestand", "income": "Einnahmen",
 		"expense": "Ausgaben", "result": "Ergebnis des Zeitraums", "total": "Summe", "uncategorized": "ohne Kategorie",
-		"noBookings": "Keine Buchungen im Zeitraum.",
+		"noBookings": "Keine Buchungen im Zeitraum.", "outstanding.title": "Offene Beiträge",
+		"outstanding.none": "Keine offenen Beiträge im Zeitraum.", "col.claim": "Forderung", "col.paid": "bezahlt", "col.open": "offen",
 	}},
 	"en": {Lang: "en", DateLayout: "2006-01-02", decimal: ".", thousands: ",", t: map[string]string{
 		"members.title": "Member list", "period": "Period", "filter": "Group/section", "all": "all members",
@@ -82,7 +84,8 @@ var texts = map[string]Text{
 		"col.roles": "Roles", "col.iban": "IBAN",
 		"cash.title": "Cash report", "opening": "Opening balance", "closing": "Closing balance", "income": "Income",
 		"expense": "Expenses", "result": "Result of the period", "total": "Total", "uncategorized": "uncategorised",
-		"noBookings": "No bookings in the period.",
+		"noBookings": "No bookings in the period.", "outstanding.title": "Outstanding fees",
+		"outstanding.none": "No outstanding fees in the period.", "col.claim": "Amount due", "col.paid": "Paid", "col.open": "Outstanding",
 	}},
 	"fr": {Lang: "fr", DateLayout: "02/01/2006", decimal: ",", thousands: " ", t: map[string]string{
 		"members.title": "Liste des membres", "period": "Période", "filter": "Groupe/section", "all": "tous les membres",
@@ -94,7 +97,9 @@ var texts = map[string]Text{
 		"col.roles": "Fonctions", "col.iban": "IBAN",
 		"cash.title": "Rapport de caisse", "opening": "Solde initial", "closing": "Solde final", "income": "Recettes",
 		"expense": "Dépenses", "result": "Résultat de la période", "total": "Total", "uncategorized": "sans catégorie",
-		"noBookings": "Aucune écriture pendant la période.",
+		"noBookings": "Aucune écriture pendant la période.", "outstanding.title": "Cotisations impayées",
+		"outstanding.none": "Aucune cotisation impayée pendant la période.", "col.claim": "Montant dû", "col.paid": "Payé",
+		"col.open": "Restant dû",
 	}},
 }
 

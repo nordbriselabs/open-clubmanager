@@ -1854,6 +1854,10 @@
         "cash": {
             "title": "Kassenbericht",
             "description": "Einnahmen und Ausgaben nach Kategorie mit Anfangs- und Endbestand, z. B. für die Kassenprüfung."
+        },
+        "outstanding": {
+            "title": "Offene Beiträge",
+            "description": "Mitglieder, deren Beiträge mit Fälligkeit im Zeitraum noch nicht vollständig bezahlt sind, mit Forderung, bezahltem und offenem Betrag und einer Summenzeile. Ohne Bankdaten."
         }
     }
 }

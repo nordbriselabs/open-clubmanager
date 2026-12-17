@@ -133,6 +133,7 @@ func main() {
 	// Reports as PDF or CSV, built locally.
 	router.Get("/api/v2/reports/members", bearerAuthRequired(jwtAuth, api.MemberListReport))
 	router.Get("/api/v2/reports/cash", bearerAuthRequired(jwtAuth, api.CashReport))
+	router.Get("/api/v2/reports/outstanding-fees", bearerAuthRequired(jwtAuth, api.OutstandingFeesReport))
 
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))

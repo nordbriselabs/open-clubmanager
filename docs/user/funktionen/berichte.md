@@ -36,15 +36,30 @@ Maßgeblich ist die Art der Buchung (Einnahme oder Ausgabe), wie im Kassenbuch. 
 
 Die CSV-Datei enthält dieselben Zahlen mit Dezimalpunkt (Spalten `type`, `category`, `amount`), damit du sie weiterrechnen kannst. Negative Beträge, z. B. ein negativer Anfangsbestand, stehen dort als Zahl mit Minus (`-50.00`).
 
+## Offene Beiträge
+
+Der Bericht **Offene Beiträge** zeigt, welche Mitglieder noch Beiträge schulden, z. B. für die Vorstandssitzung oder die Kassenprüfung. Er nimmt alle [Mitgliedsbeiträge](finanzen.md#mitgliedsbeitrage), die im Zeitraum **fällig** sind (Fälligkeit vom ersten bis einschließlich zum letzten Tag) und noch nicht vollständig bezahlt sind. Je Mitglied stehen dort:
+
+- **Nr.** und **Name**
+- **Forderung**: der Betrag dieser offenen Beiträge
+- **bezahlt**: was darauf schon eingegangen ist, etwa bei einer Teilzahlung
+- **offen**: was noch fehlt
+
+Darunter steht eine **Summenzeile** für Forderung, bezahlt und offen. Vollständig bezahlte Beiträge zählen nicht mit; ein Mitglied, das alles bezahlt hat, steht nicht in der Liste. Beiträge in einer Lastschrift, deren Eingang du noch nicht bestätigt hast, gelten als offen. Ausgetretene Mitglieder mit offenen Beiträgen stehen weiter in der Liste.
+
+Der Bericht enthält **keine Bankdaten** (IBAN, BIC, Kontoinhaber). Die CSV-Datei hat dieselben Spalten mit den Überschriften in deiner Sprache und Beträgen mit Dezimalpunkt (`85.50`), damit du sie weiterrechnen kannst; die letzte Zeile ist die Summe.
+
+Welche Beiträge im Moment offen sind, siehst du auch im Reiter [Offene Posten](finanzen.md#offene-posten) unter Finanzen.
+
 ## Wer welche Berichte sieht
 
 Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.md):
 
 - Die **Mitgliederliste** steht allen offen, die Mitglieder sehen dürfen. Kontaktspalten (E-Mail, Telefon, Anschrift) gibt es nur, wenn dein Gerät Kontaktdaten sehen darf.
 - Die Spalte **IBAN** gibt es nur für **Administrator** und **Kassenwart**, und nur wenn das Gerät Bankdaten sehen darf. Trainer und Schriftführer bekommen keine Bankdaten.
-- Den **Kassenbericht** sehen nur **Administrator** und **Kassenwart**.
+- Den **Kassenbericht** und die **Offenen Beiträge** sehen nur **Administrator** und **Kassenwart**, und nur wenn das Gerät die Finanzen sehen darf.
 
 In der [Zusammenarbeit](../zusammenarbeit/index.md) gilt zusätzlich, welche Bereiche die Rolle des Geräts sehen darf.
 
 !!! note "Noch nicht enthalten"
-    Bestandserhebung für den Landessportbund, offene Beiträge, Inventarliste, Excel-Ausgabe (XLSX) sowie Vereinsname und Logo im PDF folgen in einer späteren Version.
+    Bestandserhebung für den Landessportbund, Inventarliste, Excel-Ausgabe (XLSX) sowie Vereinsname und Logo im PDF folgen in einer späteren Version.

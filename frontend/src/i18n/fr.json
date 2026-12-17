@@ -1488,6 +1488,10 @@
         "cash": {
             "title": "Rapport de caisse",
             "description": "Recettes et dépenses par catégorie avec solde initial et final, p. ex. pour la vérification des comptes."
+        },
+        "outstanding": {
+            "title": "Cotisations impayées",
+            "description": "Membres dont les cotisations échues pendant la période ne sont pas encore entièrement payées, avec montant dû, payé et restant dû et une ligne de total. Sans données bancaires."
         }
     },
     "collaboration": {
