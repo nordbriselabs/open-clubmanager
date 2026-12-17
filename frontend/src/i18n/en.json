@@ -342,7 +342,8 @@
                 "id": "ID",
                 "number": "Member Number",
                 "birthday": "Birthday",
-                "phone": "Phone",
+                "gender": "Gender",
+                "phone":"Phone",
                 "phoneMobile": "Mobile",
                 "comment": "Comment",
                 "entryDate": "Entry Date",
@@ -387,7 +388,14 @@
             "iban_checksum": "The IBAN check digits do not match – please check for typos",
             "bic_invalid": "Not a valid BIC (8 or 11 characters, e.g. COBADEFFXXX)",
             "exitDate_before_entry": "The exit date cannot be before the entry date",
-            "birthday_in_future": "The birthday cannot be in the future"
+            "birthday_in_future": "The birthday cannot be in the future",
+            "gender_invalid": "Unknown gender – allowed are f, m, d or an empty cell"
+        },
+        "gender": {
+            "none": "Not stated",
+            "female": "female",
+            "male": "male",
+            "diverse": "diverse"
         }
     },
     "settings": {

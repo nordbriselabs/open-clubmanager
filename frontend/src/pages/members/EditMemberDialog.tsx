@@ -9,13 +9,14 @@ import {
     DialogContent,
     DialogTitle,
     Grid,
+    MenuItem,
     TextField,
     Typography,
 } from "@mui/material";
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useTranslation} from "react-i18next";
 import React, {useEffect, useState} from "react";
-import {Member, Role, Group, ClubSection, canEditData, canEditFinance} from "../../api/types";
+import {Member, Role, Group, ClubSection, Gender, genders, canEditData, canEditFinance} from "../../api/types";
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
 import {fetchSections} from "../../api/sections";
@@ -251,6 +252,15 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                                                 disabled={coreRO}
                                     />
                                 </Grid>
+                                <Grid size={{xs: 12, sm: 6}}><TextField fullWidth select
+                                                                        label={t("members.table.header.gender")}
+                                                                        value={formData.gender ?? ''}
+                                                                        {...check("gender")}
+                                                                        onChange={(e) => handleChange("gender", e.target.value === '' ? null : e.target.value as Gender)}
+                                                                        disabled={coreRO}>
+                                    <MenuItem value="">{t("members.gender.none")}</MenuItem>
+                                    {genders.map((g) => <MenuItem key={g} value={g}>{t(`members.gender.${g}`)}</MenuItem>)}
+                                </TextField></Grid>
                                 <Grid size={{xs: 12, sm: 6}}><TextField fullWidth
                                                                         label={t("members.table.header.comment")}
                                                                         value={formData.comment ?? ''}

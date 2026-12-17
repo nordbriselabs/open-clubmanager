@@ -1,11 +1,18 @@
 import React from 'react';
 import {MemberContainingNamedArtifact} from "../../api/types";
 import {Chip} from "@mui/material";
+import {useTranslation} from "react-i18next";
 
 type CellRendererProps = { value: unknown; row?: unknown };
 
 export function DateRenderer(props: CellRendererProps) {
     const value = props.value ? new Date(props.value as string).toLocaleDateString() : '';
+    return <span>{value}</span>;
+}
+
+export function GenderRenderer(props: CellRendererProps) {
+    const {t} = useTranslation();
+    const value = typeof props.value === "string" && props.value ? t([`members.gender.${props.value}`, props.value]) : "";
     return <span>{value}</span>;
 }
 

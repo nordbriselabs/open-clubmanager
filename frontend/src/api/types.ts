@@ -18,6 +18,10 @@ export type MemberSummary = {
     lastName: string;
 };
 
+/** Values of Member.gender, as in the server (store.Genders). */
+export const genders = ["female", "male", "diverse"] as const;
+export type Gender = typeof genders[number];
+
 export type Member = {
     id: string;
     versionToken?: string;
@@ -26,6 +30,8 @@ export type Member = {
     lastName?: string;
     email: string;
     birthday?: Date;
+    /** Missing or null: no statement. */
+    gender?: Gender | null;
     phone?: string;
     phoneMobile?: string;
     comment?: string;

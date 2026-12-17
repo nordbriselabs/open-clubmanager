@@ -342,6 +342,7 @@
                 "id": "ID",
                 "number": "Mitgliedsnummer",
                 "birthday": "Geburtstag",
+                "gender": "Geschlecht",
                 "phone": "Telefon",
                 "phoneMobile": "Mobil",
                 "comment": "Kommentar",
@@ -387,7 +388,14 @@
             "iban_checksum": "Die Prüfziffer der IBAN stimmt nicht – bitte auf Tippfehler prüfen",
             "bic_invalid": "Keine gültige BIC (8 oder 11 Zeichen, z. B. COBADEFFXXX)",
             "exitDate_before_entry": "Der Austritt darf nicht vor dem Eintritt liegen",
-            "birthday_in_future": "Der Geburtstag darf nicht in der Zukunft liegen"
+            "birthday_in_future": "Der Geburtstag darf nicht in der Zukunft liegen",
+            "gender_invalid": "Unbekanntes Geschlecht – erlaubt sind w, m, d oder ein leeres Feld"
+        },
+        "gender": {
+            "none": "Keine Angabe",
+            "female": "weiblich",
+            "male": "männlich",
+            "diverse": "divers"
         }
     },
     "settings": {

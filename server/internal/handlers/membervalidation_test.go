@@ -64,6 +64,8 @@ func TestMemberValidation(t *testing.T) {
 		{"long first name", valid(map[string]any{"firstName": strings.Repeat("x", 5000)}), "firstName:too_long"},
 		{"malformed e-mail", valid(map[string]any{"email": "not-an-email"}), "email:invalid"},
 		{"number as text", `{"number":"7","firstName":"Ada","lastName":"Lovelace"}`, "number:invalid"},
+		{"unknown gender", valid(map[string]any{"gender": "w"}), "gender:invalid"},
+		{"gender as number", `{"number":1,"firstName":"Ada","lastName":"Lovelace","gender":1}`, "gender:invalid"},
 	}
 	for _, tt := range tests {
 		code, resp := send(http.MethodPost, "/api/v2/members", tt.body)
@@ -85,11 +87,15 @@ func TestMemberValidation(t *testing.T) {
 	if code := doJSON(t, h, http.MethodPost, "/api/v2/members", valid(map[string]any{
 		"firstName": "  Ada ", "iban": "de89 3704 0044 0532 0130 00", "bic": "cobadeff xxx", "email": "ada@example.org",
 		"birthday": "1990-05-17T00:00:00.000Z", "entryDate": "2020-01-01T00:00:00.000Z", "exitDate": "2020-01-01T00:00:00.000Z",
+		"gender": "female",
 	}), &created); code != http.StatusCreated {
 		t.Fatalf("create valid member: %d", code)
 	}
 	if created.FirstName != "Ada" || *created.Iban != "DE89370400440532013000" || *created.Bic != "COBADEFFXXX" {
 		t.Errorf("not normalized: %q %q %q", created.FirstName, *created.Iban, *created.Bic)
+	}
+	if created.Gender == nil || *created.Gender != openapi.Female {
+		t.Errorf("gender %v, want female", created.Gender)
 	}
 
 	path := "/api/v2/members/" + created.Id
@@ -100,6 +106,17 @@ func TestMemberValidation(t *testing.T) {
 	var got openapi.Member
 	if doJSON(t, h, http.MethodGet, path, nil, &got); got.LastName != "Lovelace" || *got.Iban != "DE89370400440532013000" {
 		t.Errorf("rejected update was stored: %+v", got)
+	}
+	// No gender in an update clears it; an empty one too.
+	for _, body := range []map[string]any{valid(map[string]any{"gender": "male"}), valid(map[string]any{"gender": ""}), valid(map[string]any{"gender": "diverse"}), valid(nil)} {
+		var updated openapi.Member
+		if code := doJSON(t, h, http.MethodPut, path, body, &updated); code != http.StatusOK {
+			t.Fatalf("update with %v: %d", body, code)
+		}
+		want, _ := body["gender"].(string)
+		if (updated.Gender == nil && want != "") || (updated.Gender != nil && string(*updated.Gender) != want) {
+			t.Errorf("update with %v: gender %v", body, updated.Gender)
+		}
 	}
 	// A valid update of a missing member is still a 404.
 	if code := doJSON(t, h, http.MethodPut, "/api/v2/members/missing", valid(nil), nil); code != http.StatusNotFound {
