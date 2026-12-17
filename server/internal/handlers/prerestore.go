@@ -17,9 +17,9 @@ import (
 
 // preRestoreRetention is how long the unencrypted copies of the database that
 // the app leaves next to it stay on disk: the copy a restore keeps of the
-// previous database, the files of an interrupted or failed restore and the
-// copy of a pre-UUID database. They are out of reach of deletions in the app,
-// so they are not kept for good.
+// previous database, the files of an interrupted, failed or rolled-back
+// restore and the copy of a pre-UUID database. They are out of reach of
+// deletions in the app, so they are not kept for good.
 const preRestoreRetention = 30 * 24 * time.Hour
 
 // copyStampLayout is the time stamp in the names of pre-restore copies and of
@@ -50,13 +50,17 @@ var (
 	// restoreFailedKind: journal files of a restored database whose switch
 	// was cut off (RecoverInterruptedRestore).
 	restoreFailedKind = copyKind{what: "journal files kept by a failed restore", infix: ".restore-failed-", fullName: true, layout: copyStampLayout}
+	// restoreDiscardedKind: the pre-migration backup that opening a restored
+	// database wrote, moved out of the rotation of pre-migration backups
+	// after that restore was rolled back (discardRestoredBackup).
+	restoreDiscardedKind = copyKind{what: "backup of a rolled-back restore", infix: ".discarded-restore-", fullName: true, layout: copyStampLayout}
 	// preUUIDKind: the copy of a database in the pre-UUID schema written
 	// before its data was carried over (db.Open).
 	preUUIDKind = copyKind{what: "copy of the pre-UUID database", infix: dbpkg.LegacyBackupInfix, layout: dbpkg.LegacyBackupStampLayout}
 
 	// expiringKinds are the copies RemoveExpiredCopies deletes after
 	// preRestoreRetention. Pre-migration backups are not among them.
-	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &preUUIDKind}
+	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreDiscardedKind, &preUUIDKind}
 )
 
 // created reports whether name is exactly the name of a copy of this kind of
@@ -288,10 +292,16 @@ func expired(c dbCopy, now time.Time) bool {
 	return !now.Before(c.created.Add(preRestoreRetention))
 }
 
+// unwrapPathError returns the cause of a file error without the paths it
+// names (os.PathError, and os.LinkError from a rename).
 func unwrapPathError(err error) error {
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
 		return pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.Err
 	}
 	return err
 }

@@ -213,11 +213,21 @@ see below) runs earlier in `Open`, outside `migrateMu`.
 
 A restore (`handlers.swapInRestored`) opens the restored database at the path
 of the current one with `db.OpenDeferringRotation`: it migrates and backs up
-like `Open`, but does not rotate. It calls the returned rotation (under
-`migrateMu`) only after the sync state was carried over and the switch is
-final. If the restore is rolled back, the previous database is back in place
-and no older pre-migration backup was deleted; the backup of the restored
-database written on open stays and is rotated by the next update.
+like `Open`, but does not rotate. It returns the backup it wrote, also when
+opening fails after writing it, and calls its `Rotate` (under `migrateMu`)
+only after the sync state was carried over and the switch is final. If the
+restore is rolled back (opening the restored database or carrying the sync
+state over failed), the previous database is back in place and no older
+pre-migration backup was deleted. The backup of the restored database written
+on open holds the restored data under the previous database's name and the
+newest time stamp of its schema version, so the next update would keep it as
+the newest backup of that version and rotate away the previous database's own
+backup from before its update. The rollback therefore renames it, with its
+`-wal`, `-shm` and `-journal` files, to `club.db.discarded-restore-<stamp>`
+(`handlers.discardRestoredBackup`), outside the pre-migration pattern; it
+expires after 30 days like the other copies of a restore (see below). Nothing
+is deleted at that point. A failed rename is logged with file names only and
+does not fail the rollback; the backup then stays in the rotation.
 
 A backup the user opened in place as a database (database switch) still has a
 backup name of the original database and is rotated like any other. The user
@@ -288,6 +298,7 @@ Names are shown for `club.db`; time stamps are UTC.
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | an interrupted restore: files of the previous database (`keepLeftovers`) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`RecoverInterruptedRestore`) | 30 days |
+| `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a rolled-back restore: the pre-migration backup of the restored database (`discardRestoredBackup`) | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
 

@@ -64,33 +64,53 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return db, err
 }
 
+// DeferredBackup is the pre-migration backup OpenDeferringRotation wrote, if
+// any, with the rotation it deferred.
+type DeferredBackup struct {
+	dbPath string // the database it is a backup of
+	path   string // the backup; empty if none was written
+}
+
+// Path returns the path of the backup, or "" if none was written.
+func (b DeferredBackup) Path() string { return b.path }
+
+// Rotate deletes old pre-migration backups the way Open does after its
+// migrations succeeded, keeping this backup. It does nothing if no backup
+// was written.
+func (b DeferredBackup) Rotate() {
+	if b.path == "" {
+		return
+	}
+	migrateMu.Lock()
+	defer migrateMu.Unlock()
+	rotatePreMigrationBackups(b.dbPath, b.path)
+}
+
 // OpenDeferringRotation opens the database at path like Open, but does not
-// rotate old pre-migration backups. It returns rotate, which does that
-// rotation once called; it does nothing if Open would not have rotated.
+// rotate old pre-migration backups. It returns the backup it wrote before
+// migrating, whose Rotate does that rotation once called.
 //
 // A restore uses it: it opens the restored database at the path of the
 // current one and can still roll back to the current one afterwards. Until
 // the switch is final, the backups from before the current database's
-// updates are still needed, so the caller calls rotate only once it is.
-// Without the call, the next update rotates them.
-func OpenDeferringRotation(ctx context.Context, path string) (*sql.DB, func(), error) {
+// updates are still needed, so the caller rotates only once it is. If the
+// restore is rolled back, the backup holds the restored database, not the
+// current one, but carries the current one's name; the caller must move it
+// out of the rotation (Path), or the next update would take it for the
+// newest backup of its schema version. For that, the backup is also
+// returned when opening fails after it was written.
+func OpenDeferringRotation(ctx context.Context, path string) (*sql.DB, DeferredBackup, error) {
 	db, backup, err := open(ctx, path, false)
+	deferred := DeferredBackup{dbPath: CleanPath(path), path: backup}
 	if err != nil {
-		return nil, nil, err
+		return nil, deferred, err
 	}
-	rotate := func() {
-		if backup == "" {
-			return
-		}
-		migrateMu.Lock()
-		defer migrateMu.Unlock()
-		rotatePreMigrationBackups(CleanPath(path), backup)
-	}
-	return db, rotate, nil
+	return db, deferred, nil
 }
 
 // open is Open; it rotates old pre-migration backups only if rotate is set,
-// and returns the pre-migration backup it wrote ("" if none).
+// and returns the pre-migration backup it wrote ("" if none), also when it
+// fails after writing it.
 func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error) {
 	path = CleanPath(path)
 	if path == "" || path == "." {
@@ -146,7 +166,7 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	backup, err := migrate(ctx, db, path, rotate)
 	if err != nil {
 		db.Close()
-		return nil, "", err
+		return nil, backup, err
 	}
 	return db, backup, nil
 }
@@ -281,8 +301,9 @@ func slashPathURI(p string, windows bool) string {
 }
 
 // migrate applies the pending migrations to db and returns the pre-migration
-// backup it wrote before them ("" if none). Old pre-migration backups are
-// rotated only if rotate is set (see OpenDeferringRotation).
+// backup it wrote before them ("" if none), also when the migrations fail.
+// Old pre-migration backups are rotated only if rotate is set (see
+// OpenDeferringRotation).
 func migrate(ctx context.Context, db *sql.DB, path string, rotate bool) (string, error) {
 	legacy, err := hasLegacySchema(ctx, db)
 	if err != nil {
@@ -316,7 +337,7 @@ func migrate(ctx context.Context, db *sql.DB, path string, rotate bool) (string,
 	}
 	results, err := provider.Up(ctx)
 	if err != nil {
-		return "", fmt.Errorf("apply migrations: %w", err)
+		return backup, fmt.Errorf("apply migrations: %w", err)
 	}
 	for _, r := range results {
 		log.Printf("db: applied migration %s (%s)", r.Source.Path, r.Duration)

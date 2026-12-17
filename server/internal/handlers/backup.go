@@ -788,30 +788,86 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	// Old pre-migration backups are rotated only once the switch is final:
 	// until then a rollback can bring the previous database back, and the
 	// copies from before its updates are still needed.
-	conn, rotateBackups, err := dbpkg.OpenDeferringRotation(ctx, dbPath)
+	conn, backup, err := openRestored(ctx, dbPath)
 	if err != nil {
 		// Every file of the previous database was moved aside, so all files
 		// at dbPath now belong to the restored one.
 		removeDBFiles(dbPath)
+		discardRestoredBackup(dbPath, backup.Path(), time.Now())
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("open restored database: %w", err))
 	}
 	reason, err := carryOverSyncState(ctx, conn, prev)
 	if err != nil {
 		_ = conn.Close()
 		removeDBFiles(dbPath)
+		discardRestoredBackup(dbPath, backup.Path(), time.Now())
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("carry over sync state: %w", err))
 	}
 	if reason != "" {
 		log.Printf("restore: sync of the restored club is blocked (%s)", reason)
 	}
 	a.conn, a.st, a.openErr = conn, store.New(conn), nil
-	rotateBackups()
+	backup.Rotate()
 	logSyncDir(filepath.Dir(dbPath))
 	// Main file last: if this is cut off, no journal file is left aside
 	// without its main file (see recoverJournalAfterRollback).
 	removeSideFiles(aside)
 	_ = os.Remove(aside)
 	return nil
+}
+
+// openRestored opens a restored database at the path of the current one; a
+// variable so tests can make it fail after it wrote a backup.
+var openRestored = dbpkg.OpenDeferringRotation
+
+// maxDiscardNameTries bounds the time stamps discardRestoredBackup tries when
+// a name is taken.
+const maxDiscardNameTries = 100
+
+// discardRestoredBackup moves the pre-migration backup at backup, written
+// when a restored database was opened, out of the rotation of pre-migration
+// backups after that restore was rolled back. The backup holds the restored
+// database, not the previous one, but carries the previous one's name and
+// the newest time stamp of its schema version: the next update would keep it
+// as the newest backup of that version and delete the previous database's
+// own backup from before its update. It is renamed to
+// "<database file name>.discarded-restore-<stamp>", which
+// RemoveExpiredCopies deletes after 30 days, like the other copies a restore
+// leaves. Nothing is deleted here. A failed rename is only logged, with file
+// names only, and never fails the rollback.
+func discardRestoredBackup(dbPath, backup string, now time.Time) {
+	if backup == "" {
+		return
+	}
+	for i := range maxDiscardNameTries {
+		dest := dbPath + restoreDiscardedKind.infix +
+			now.Add(time.Duration(i)*time.Millisecond).UTC().Format(copyStampLayout)
+		if anyDBFileExists(dest) {
+			continue
+		}
+		// Main file last, as in keepLeftovers: journal files moved before a
+		// failure expire under the new name instead of piling up.
+		if _, err := moveFiles(backup, dest, dbFileSuffixesMainLast); err != nil {
+			log.Printf("restore: could not move the pre-migration backup %s of the rolled-back restore out of the rotation: %v",
+				filepath.Base(backup), unwrapPathError(err))
+			return
+		}
+		log.Printf("restore: pre-migration backup %s of the rolled-back restore kept as %s", filepath.Base(backup), filepath.Base(dest))
+		return
+	}
+	log.Printf("restore: could not move the pre-migration backup %s of the rolled-back restore out of the rotation: no free name",
+		filepath.Base(backup))
+}
+
+// anyDBFileExists reports whether path or one of its journal files exists,
+// or whether that cannot be told.
+func anyDBFileExists(path string) bool {
+	for _, suffix := range dbFileSuffixes {
+		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepLeftovers renames the files of a previous database that an interrupted

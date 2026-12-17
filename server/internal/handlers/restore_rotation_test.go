@@ -13,6 +13,7 @@ import (
 
 	"github.com/pressly/goose/v3"
 
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 )
 
@@ -21,6 +22,13 @@ import (
 // writes a pre-migration backup of it. It returns the file and the version
 // it holds.
 func olderBackupDB(t *testing.T, marker string) ([]byte, int64) {
+	t.Helper()
+	return dbBehindLatest(t, marker, 1)
+}
+
+// dbBehindLatest returns a database file at the schema version behind
+// versions below the newest one, with marker in it, and the version it holds.
+func dbBehindLatest(t *testing.T, marker string, behind int) ([]byte, int64) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "older.db")
@@ -34,10 +42,10 @@ func olderBackupDB(t *testing.T, marker string) ([]byte, int64) {
 		t.Fatal(err)
 	}
 	sources := provider.ListSources()
-	if len(sources) < 2 {
-		t.Fatalf("need at least two migrations, have %d", len(sources))
+	if len(sources) < behind+1 {
+		t.Fatalf("need at least %d migrations, have %d", behind+1, len(sources))
 	}
-	version := sources[len(sources)-2].Version
+	version := sources[len(sources)-1-behind].Version
 	if _, err := provider.UpTo(ctx, version); err != nil {
 		t.Fatalf("migrate to %d: %v", version, err)
 	}
@@ -121,9 +129,110 @@ func TestRestoreRolledBackKeepsPreMigrationBackups(t *testing.T) {
 	wantCode(t, status, resp, http.StatusInternalServerError, "RESTORE_FAILED")
 	e.assertUntouched(t)
 	assertExist(t, dir, existing...)
-	// The restored database was migrated, so a backup of it was written.
-	if got := newPreMigrationBackups(t, dir, existing); len(got) != 1 {
-		t.Errorf("new pre-migration backups: %v, want one", got)
+	assertBackupOfRestoreDiscarded(t, dir, existing)
+}
+
+// The restored database was migrated, so a backup of it was written under
+// the name of the current database. After the rollback it must no longer be
+// a pre-migration backup, but one copy kept for 30 days.
+func assertBackupOfRestoreDiscarded(t *testing.T, dir string, existing []string) {
+	t.Helper()
+	if got := newPreMigrationBackups(t, dir, existing); len(got) != 0 {
+		t.Errorf("pre-migration backups of the rolled-back restore: %v, want none", got)
+	}
+	copies, err := listCopies(filepath.Join(dir, "club.db"), &restoreDiscardedKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(copies) != 1 || len(copies[0].files) != 1 || copies[0].files[0] != copies[0].name {
+		t.Fatalf("discarded backups: %+v, want one main file", copies)
+	}
+	if got := markersInFile(t, filepath.Join(dir, copies[0].name)); len(got) != 1 || got[0] != "restored@example.org" {
+		t.Errorf("discarded backup holds %v", got)
+	}
+}
+
+// markersInFile lists the marker users in the database file at path.
+func markersInFile(t *testing.T, path string) []string {
+	t.Helper()
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	return markersIn(t, conn)
+}
+
+// A restore whose open fails after the backup of the restored database was
+// written discards that backup too.
+func TestRestoreFailingOpenDiscardsBackupOfRestoredDatabase(t *testing.T) {
+	e := newRestoreEnv(t)
+	dir := filepath.Dir(e.dbPath)
+	data, version := olderBackupDB(t, "restored@example.org")
+	existing := existingPreMigrationBackups(t, dir, version)
+
+	old := openRestored
+	openRestored = func(ctx context.Context, path string) (*sql.DB, dbpkg.DeferredBackup, error) {
+		conn, backup, err := old(ctx, path)
+		if err == nil {
+			conn.Close()
+		}
+		return nil, backup, errors.New("migration failed")
+	}
+	t.Cleanup(func() { openRestored = old })
+
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", data}))
+	wantCode(t, status, resp, http.StatusInternalServerError, "RESTORE_FAILED")
+	e.assertUntouched(t)
+	assertExist(t, dir, existing...)
+	assertBackupOfRestoreDiscarded(t, dir, existing)
+}
+
+// After a rolled-back restore, the next update must still keep the
+// current database's own backup of the restored database's schema version:
+// the backup written of the restored database must not take its slot.
+func TestUpdateAfterRolledBackRestoreKeepsOwnBackup(t *testing.T) {
+	e := newRestoreEnv(t)
+	dir := filepath.Dir(e.dbPath)
+	// The restored database is two versions behind, the update that follows
+	// starts one version behind, so the restored version is the one below
+	// the update's own backup.
+	restored, version := dbBehindLatest(t, "restored@example.org", 2)
+	beforeUpdate, updateFrom := dbBehindLatest(t, "current@example.org", 1)
+	own := preMigrationName(version, "20261201-090000.000")
+	older := preMigrationName(version-1, "20261101-090000.000")
+	createFiles(t, dir, own, older)
+
+	old := carryOverSyncState
+	carryOverSyncState = func(context.Context, *sql.DB, *club.PreviousSyncState) (string, error) {
+		return "", errors.New("disk full")
+	}
+	t.Cleanup(func() { carryOverSyncState = old })
+	status, resp := e.restore(t, zipOf(t, zipEntry{"clubmanager.db", restored}))
+	wantCode(t, status, resp, http.StatusInternalServerError, "RESTORE_FAILED")
+	e.assertUntouched(t)
+
+	// The update: the app starts with the database one version behind.
+	e.api.dbMu.Lock()
+	if err := e.api.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.api.conn = nil
+	e.api.dbMu.Unlock()
+	removeDBFiles(e.dbPath)
+	if err := os.WriteFile(e.dbPath, beforeUpdate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := dbpkg.Open(context.Background(), e.dbPath)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	conn.Close()
+
+	assertExist(t, dir, own, older)
+	written := newPreMigrationBackups(t, dir, []string{own, older})
+	if len(written) != 1 || !strings.HasPrefix(written[0], fmt.Sprintf("club.pre-migration-v%05d-", updateFrom)) {
+		t.Errorf("pre-migration backups besides the own ones: %v, want only the update's", written)
 	}
 }
 

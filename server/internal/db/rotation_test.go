@@ -487,7 +487,7 @@ func TestOpenDeferringRotationRotatesOnlyWhenAsked(t *testing.T) {
 	writeFiles(t, dir, old...)
 	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
 
-	conn, rotate, err := OpenDeferringRotation(context.Background(), path)
+	conn, backup, err := OpenDeferringRotation(context.Background(), path)
 	if err != nil {
 		t.Fatalf("OpenDeferringRotation: %v", err)
 	}
@@ -504,7 +504,10 @@ func TestOpenDeferringRotationRotatesOnlyWhenAsked(t *testing.T) {
 		t.Errorf("backups before rotate:\n got  %v\n want %v", got, want)
 	}
 
-	rotate()
+	if got := filepath.Base(backup.Path()); got != written {
+		t.Errorf("Path() = %s, want %s", got, written)
+	}
+	backup.Rotate()
 	got = preMigrationBackups(t, dir)
 	want = []string{written, backupName(prev-1, "20261101-090000.000"), backupName(prev-2, "20261001-090000.000")}
 	slices.Sort(got)
@@ -531,17 +534,50 @@ func TestOpenDeferringRotationWithoutBackupDeletesNothing(t *testing.T) {
 	}
 	writeFiles(t, dir, old...)
 
-	conn, rotate, err := OpenDeferringRotation(context.Background(), path)
+	conn, backup, err := OpenDeferringRotation(context.Background(), path)
 	if err != nil {
 		t.Fatalf("OpenDeferringRotation: %v", err)
 	}
 	defer conn.Close()
-	rotate()
+	if backup.Path() != "" {
+		t.Errorf("Path() = %q without a migration, want empty", backup.Path())
+	}
+	backup.Rotate()
 	got := preMigrationBackups(t, dir)
 	slices.Sort(got)
 	want := slices.Clone(old)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("backups:\n got  %v\n want %v", got, want)
+	}
+}
+
+// A restore rolls back if opening the restored database fails; it must learn
+// which backup was written before the failure to move it out of the rotation.
+func TestOpenDeferringRotationReturnsBackupWhenMigrationFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev)
+	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
+	latest, err := LatestVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	useMigrations(t, map[string]string{
+		fmt.Sprintf("%05d_broken.sql", latest+1): "-- +goose Up\nSELECT * FROM no_such_table;\n",
+	})
+
+	conn, backup, err := OpenDeferringRotation(context.Background(), path)
+	if err == nil {
+		conn.Close()
+		t.Fatal("OpenDeferringRotation succeeded despite a broken migration")
+	}
+	want := filepath.Join(dir, backupName(prev, "20261215-101500.000"))
+	if backup.Path() != want {
+		t.Errorf("Path() = %q, want %q", backup.Path(), want)
+	}
+	if _, err := os.Stat(want); err != nil {
+		t.Errorf("backup missing: %v", err)
 	}
 }
