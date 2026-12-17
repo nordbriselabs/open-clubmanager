@@ -65,3 +65,7 @@ export function downloadMemberList(p: MemberListParams, format: ReportFormat, la
 export function downloadCashReport(from: string, to: string, format: ReportFormat, lang: string): Promise<void> {
     return download('/reports/cash', { from, to }, `cash-report-${from}-${to}`, format, lang);
 }
+
+export function downloadOutstandingFees(from: string, to: string, format: ReportFormat, lang: string): Promise<void> {
+    return download('/reports/outstanding-fees', { from, to }, `outstanding-fees-${from}-${to}`, format, lang);
+}

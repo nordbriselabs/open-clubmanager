@@ -1867,6 +1867,10 @@
         "cash": {
             "title": "Cash report",
             "description": "Income and expenses by category with opening and closing balance, e.g. for the audit."
+        },
+        "outstanding": {
+            "title": "Outstanding fees",
+            "description": "Members whose fees due in the period are not yet paid in full, with amount due, paid and outstanding and a total row. No bank data."
         }
     }
 }

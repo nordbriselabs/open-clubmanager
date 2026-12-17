@@ -27,6 +27,7 @@ import InventoryReportCard from './InventoryReportCard';
 import {
     downloadCashReport,
     downloadMemberList,
+    downloadOutstandingFees,
     MEMBER_COLUMNS,
     MEMBER_STATUSES,
     MemberColumn,
@@ -82,6 +83,7 @@ export default function Reports() {
             <Box display="flex" flexDirection="column" gap={2}>
                 <MemberListCard from={from} to={to} valid={valid} />
                 {canViewFinance && <CashReportCard from={from} to={to} valid={valid} />}
+                {canViewFinance && <OutstandingFeesCard from={from} to={to} valid={valid} />}
             </Box>
             {canViewInventory && (
                 <Box mt={2}>
@@ -187,6 +189,20 @@ function CashReportCard({ from, to, valid }: PeriodProps) {
         <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="h6">{t('reports.cash.title')}</Typography>
             <Typography variant="body2" color="text.secondary" mb={2}>{t('reports.cash.description')}</Typography>
+            <DownloadButtons disabled={!valid} onDownload={download} />
+        </Paper>
+    );
+}
+
+function OutstandingFeesCard({ from, to, valid }: PeriodProps) {
+    const { t, i18n } = useTranslation();
+    const { addNotification } = useNotification();
+    const download = (format: ReportFormat) =>
+        downloadOutstandingFees(from, to, format, i18n.language).catch((e: unknown) => addNotification(t(reportErrorKey(e))));
+    return (
+        <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="h6">{t('reports.outstanding.title')}</Typography>
+            <Typography variant="body2" color="text.secondary" mb={2}>{t('reports.outstanding.description')}</Typography>
             <DownloadButtons disabled={!valid} onDownload={download} />
         </Paper>
     );

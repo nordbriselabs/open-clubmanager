@@ -42,6 +42,7 @@ tags:
   - name: events
   - name: history
   - name: collaboration
+  - name: reports
 
 components:
   securitySchemes:
@@ -3964,3 +3965,37 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/outstanding-fees:
+    get:
+      tags: [reports]
+      summary: Download the outstanding fees report (PDF or CSV)
+      description: |
+        Members who still owe fees due in the period (`from` to `to`, both
+        inclusive, compared as calendar days), with the amount of their open
+        fees, what has been paid on them (partial payments) and what is still
+        open, per member and in a total row. Fees paid in full are left out.
+        The report is built locally in the language of `Accept-Language`
+        (de, en, fr; others fall back to English) and holds no bank data.
+        Only the app roles ADMIN and TREASURER on a device that may read the
+        `finance` scope get it; others get 403. The CSV has a localized header
+        and amounts with a decimal point. The period may be at most 3660 days
+        long. Responses carry `Cache-Control: no-store`.
+      operationId: downloadOutstandingFeesReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `outstanding-fees-<from>-<to>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }

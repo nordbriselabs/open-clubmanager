@@ -294,6 +294,9 @@ func TestReportPDFsCarryClubName(t *testing.T) {
 			return tab.PDF(Labels("de"), day("2026-01-01"), day("2026-12-31"), "alle", club)
 		},
 		"cash report": func(club string) []byte { return cash.PDF(Labels("de"), club) },
+		"outstanding fees": func(club string) []byte {
+			return Outstanding(manyFees(200), day("2026-01-01"), day("2026-12-31")).PDF(Labels("de"), club)
+		},
 		"inventory list": func(club string) []byte {
 			items, conditions, loans, names := inventoryFixture()
 			return Inventory(items, conditions, loans, names).PDF(Labels("de"), club)
