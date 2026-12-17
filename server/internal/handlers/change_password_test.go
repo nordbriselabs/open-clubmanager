@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
 func changePassword(t *testing.T, h http.Handler, token, body string) (int, string) {
@@ -25,6 +27,23 @@ func changePassword(t *testing.T, h http.Handler, token, body string) (int, stri
 		code = errorCode(t, rec.Body.String())
 	}
 	return rec.Code, code
+}
+
+// TestChangePasswordRequestSpecRequiresCurrentPassword checks that the API
+// description matches the handler: currentPassword is a required field of
+// ChangePasswordRequest, so the generated model has a plain, non-optional
+// string for it.
+func TestChangePasswordRequestSpecRequiresCurrentPassword(t *testing.T) {
+	field, ok := reflect.TypeOf(openapi.ChangePasswordRequest{}).FieldByName("CurrentPassword")
+	if !ok {
+		t.Fatal("ChangePasswordRequest has no CurrentPassword field")
+	}
+	if field.Type.Kind() != reflect.String {
+		t.Errorf("CurrentPassword has type %s, want string (required in openapi.yaml)", field.Type)
+	}
+	if tag := field.Tag.Get("json"); tag != "currentPassword" {
+		t.Errorf("CurrentPassword json tag %q, want %q (required, no omitempty)", tag, "currentPassword")
+	}
 }
 
 // TestChangePasswordRequiresCurrentPassword checks that nobody, not even an

@@ -385,8 +385,9 @@ type ChangeDeviceRoleRequest struct {
 
 // ChangePasswordRequest defines model for ChangePasswordRequest.
 type ChangePasswordRequest struct {
-	CurrentPassword *string `json:"currentPassword,omitempty"`
-	NewPassword     string  `json:"newPassword"`
+	// CurrentPassword The user's current password. Required for everyone, administrators included; an empty value is rejected with 400.
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
 }
 
 // CheckFolderRequest defines model for CheckFolderRequest.
@@ -5670,7 +5671,7 @@ func (response ChangePassword200JSONResponse) VisitChangePasswordResponse(w http
 	return err
 }
 
-type ChangePassword400JSONResponse struct{ BadRequestJSONResponse }
+type ChangePassword400JSONResponse ErrorResponse
 
 func (response ChangePassword400JSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
 
@@ -5698,7 +5699,7 @@ func (response ChangePassword401JSONResponse) VisitChangePasswordResponse(w http
 	return err
 }
 
-type ChangePassword403JSONResponse struct{ ForbiddenJSONResponse }
+type ChangePassword403JSONResponse ErrorResponse
 
 func (response ChangePassword403JSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
 
@@ -5712,7 +5713,31 @@ func (response ChangePassword403JSONResponse) VisitChangePasswordResponse(w http
 	return err
 }
 
-type ChangePassword500JSONResponse struct{ InternalErrorJSONResponse }
+type ChangePassword429ResponseHeaders struct {
+	RetryAfter *int
+}
+
+type ChangePassword429JSONResponse struct {
+	Body    ErrorResponse
+	Headers ChangePassword429ResponseHeaders
+}
+
+func (response ChangePassword429JSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangePassword500JSONResponse ErrorResponse
 
 func (response ChangePassword500JSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
 

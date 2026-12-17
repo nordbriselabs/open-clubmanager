@@ -305,10 +305,13 @@ components:
       properties:
         currentPassword:
           type: string
+          description: >-
+            The user's current password. Required for everyone, administrators
+            included; an empty value is rejected with 400.
         newPassword:
           type: string
           minLength: 8
-      required: [newPassword]
+      required: [currentPassword, newPassword]
       additionalProperties: false
 
     NamedEntity:
@@ -1812,6 +1815,11 @@ paths:
     post:
       tags: [auth]
       summary: Change the current user's password
+      description: >-
+        Everyone, administrators included, must send the current password.
+        Wrong current passwords count towards the same lockout as failed
+        logins (per account and per source address). If collaboration mode is
+        set up, the device keys are re-encrypted with the new password.
       operationId: changePassword
       security:
         - bearerAuth: []
@@ -1829,13 +1837,47 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Invalid payload, `newPassword` or `currentPassword` missing or
+            empty, or the new password is too short (code
+            `PASSWORD_TOO_SHORT`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            The current password is wrong (code `WRONG_PASSWORD`). The attempt
+            counts towards the login lockout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: >-
+            Too many failed attempts for this account or source address. The
+            request was not checked; try again after the time in `Retry-After`.
+          headers:
+            Retry-After:
+              description: Seconds until the next attempt is allowed.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
-          $ref: '#/components/responses/InternalError'
+          description: >-
+            Unexpected server-side error; the password was not changed. Code
+            `KEYS_PASSWORD_MISMATCH`: the password was not changed, but the
+            collaboration device keys are (or may be) protected with the new
+            password now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /auth/profile:
     get:

@@ -8,7 +8,7 @@ We welcome contributions of all kinds, including bug reports, feature requests, 
 
 ## Prerequisites
 
-* Node.js >= 18
+* Node.js 22 (the version CI uses)
 * npm or pnpm
 * Go 1.24+
 * Rust + Cargo (optional, only for Tauri desktop development)
