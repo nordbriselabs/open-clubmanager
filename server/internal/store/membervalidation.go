@@ -93,7 +93,8 @@ func NormalizeMemberInput(in *MemberInput) {
 //
 // Every local write of a member goes through this check (store.CreateMember,
 // store.UpdateMember, used by the REST API and so also by the member import
-// of the frontend). Changes pulled from other devices of a collaboration club
+// of the frontend); store.UpdateMember skips the gender check for a value
+// equal to the stored one (validateMemberUpdate). Changes pulled from other devices of a collaboration club
 // are applied without it (package replica): they are per-field writes that
 // were validated on the device that made them, and dropping some of them
 // would let the devices' data diverge for good.
@@ -199,4 +200,23 @@ func latestToday(now time.Time) string {
 func prepareMemberInput(in *MemberInput) error {
 	NormalizeMemberInput(in)
 	return ValidateMemberInput(*in, time.Now())
+}
+
+// validateMemberUpdate validates a normalized input for updating member id
+// inside the write transaction. A gender equal to the member's stored value
+// is accepted even when it is not one of Genders: another device (e.g. a
+// newer version) may have synced it, and a save that only keeps it must not
+// fail, above all on a device that may not write members.core. Any other
+// unknown gender is invalid, as in ValidateMemberInput.
+func validateMemberUpdate(w *writer, id string, in MemberInput) error {
+	if in.Gender != nil && !slices.Contains(Genders, *in.Gender) {
+		kept, err := w.holds("members", "gender", *in.Gender, "id", id)
+		if err != nil {
+			return err
+		}
+		if kept {
+			in.Gender = nil // in is a copy; only the check skips the stored value
+		}
+	}
+	return ValidateMemberInput(in, time.Now())
 }

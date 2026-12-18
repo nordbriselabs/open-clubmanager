@@ -70,9 +70,9 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     const {t, i18n} = useTranslation();
     const language = pickerLanguage(i18n.language);
     // A gender synced from another device may be a value this version does not
-    // know. The server would reject it, so saving sends "not stated" instead
-    // (httpApiClient members.update); the field shows "not stated" and, if the
-    // device may change master data, a hint tells the user.
+    // know. The field shows "not stated". If the device may change master data,
+    // a hint says so and saving sends "not stated"; otherwise saving sends the
+    // stored value unchanged, which the server accepts.
     const unknownGender = member.gender != null && !isGender(member.gender);
     const [formData, setFormData] = useState<Member>({...member});
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -496,6 +496,10 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                             if (!await saveFeeModel()) return;
                             const payload = {
                                 ...formData,
+                                // An unknown gender the user left as it is becomes
+                                // "not stated" only where master data is writable.
+                                gender: unknownGender && !coreRO && formData.gender === member.gender
+                                    ? null : formData.gender,
                                 roleIds: formData.roles?.map(r => r.id),
                                 groupIds: formData.groups?.map(g => g.id),
                                 sectionIds: formData.sections?.map(s => s.id),
