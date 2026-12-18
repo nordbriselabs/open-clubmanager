@@ -61,7 +61,10 @@ const FREEZE_CSS = `*, *::before, *::after {
     animation: none !important; transition: none !important; caret-color: transparent !important;
 }`;
 
-/** Pages captured after login: [file name, route, optional action before the shot]. */
+/**
+ * Pages captured after login: [file name, route, optional action before the shot,
+ * optional { fullPage: true } to capture the whole page including the scrolled-out part].
+ */
 const SHOTS = [
     ['dashboard', '/dashboard'],
     ['search-palette', '/dashboard', async (page) => {
@@ -132,6 +135,11 @@ const SHOTS = [
     ['honors', '/honors'],
     ['qualifications', '/qualifications'],
     ['tasks', '/tasks'],
+    // The whole reports page with every card, from the member list to the inventory list.
+    ['reports', '/reports', async (page) => {
+        await page.getByRole('heading', { name: t('reports.outstanding.title') }).waitFor();
+        await page.getByRole('heading', { name: t('reports.inventory.title') }).waitFor();
+    }, { fullPage: true }],
     // The census card sits below the period-based reports.
     ['reports-census', '/reports', async (page) => {
         await page.getByRole('heading', { name: t('reports.census.title') })
@@ -190,15 +198,44 @@ async function save(buffer, file) {
     return existing ? 'updated' : 'new';
 }
 
-async function shot(page, name) {
+/**
+ * Height the viewport needs so that nothing is hidden in a scroll container. The
+ * main layout scrolls its content area, not the document, so Playwright's own
+ * fullPage option would only capture the visible part.
+ */
+async function fullHeight(page) {
+    return page.evaluate(() => {
+        let hidden = 0;
+        for (const el of document.querySelectorAll('*')) {
+            const { overflowY } = getComputedStyle(el);
+            if (overflowY === 'auto' || overflowY === 'scroll') {
+                hidden = Math.max(hidden, el.scrollHeight - el.clientHeight);
+            }
+        }
+        return window.innerHeight + hidden;
+    });
+}
+
+async function shot(page, name, { fullPage = false } = {}) {
     await page.waitForLoadState('networkidle');
     await page.addStyleTag({ content: FREEZE_CSS });
     await page.waitForTimeout(1500); // let charts settle
     await maskDbPath(page);
     await stabilizeTables(page);
+    const viewport = page.viewportSize();
+    if (fullPage) {
+        // Park the mouse in a corner so that no hover effect ends up in the shot.
+        await page.mouse.move(viewport.width - 1, 0);
+        await page.setViewportSize({ width: viewport.width, height: await fullHeight(page) });
+        await page.waitForTimeout(300);
+    }
     const file = `${name}${FILE_SUFFIX}.png`;
-    const result = await save(await page.screenshot(), path.join(OUT_DIR, file));
-    console.log(`  ✓ ${file} (${result})`);
+    try {
+        const result = await save(await page.screenshot(), path.join(OUT_DIR, file));
+        console.log(`  ✓ ${file} (${result})`);
+    } finally {
+        if (fullPage) await page.setViewportSize(viewport);
+    }
 }
 
 // The login token lives only in memory, so a full page load would log out again:
@@ -280,12 +317,12 @@ async function main() {
 
     console.log('Pages …');
     let failed = 0;
-    for (const [name, route, action] of SHOTS) {
+    for (const [name, route, action, options] of SHOTS) {
         try {
             await navigate(page, route);
             await page.waitForLoadState('networkidle');
             if (action) await action(page);
-            await shot(page, name);
+            await shot(page, name, options);
         } catch (err) {
             failed++;
             console.error(`  ✗ ${name}: ${err.message.split('\n')[0]}`);
