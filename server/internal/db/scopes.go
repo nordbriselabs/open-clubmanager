@@ -53,6 +53,7 @@ var SyncedTables = []Table{
 	{Name: "tasks", Scope: ScopeMembersCore, PK: idPK},
 	{Name: "qualification_types", Scope: ScopeMembersCore, PK: idPK},
 	{Name: "member_qualifications", Scope: ScopeMembersCore, PK: idPK},
+	{Name: "group_qualification_rules", Scope: ScopeMembersCore, PK: idPK},
 	{Name: "households", Scope: ScopeMembersCore, PK: idPK},
 	{Name: "household_members", Scope: ScopeMembersCore, PK: []string{"member_id"}},
 	{Name: "events", Scope: ScopeMembersCore, PK: idPK},

@@ -4,14 +4,18 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
-## Next version – gender of a member, update all devices
+## Next version – new fields for members, tasks and groups, update all devices
 
 **Affects:** collaboration only (several devices)
 **Effort:** about 5 minutes per device
 
 ### What changes?
 
-A member's gender can now be recorded (female, male, diverse or "Not stated"). Existing members have "Not stated". For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself.
+- A member's gender can now be recorded (female, male, diverse or "Not stated"). Existing members have "Not stated".
+- A task can now be linked to the event it prepares (see [Tasks](../funktionen/aufgaben.md#tasks-for-an-event)). Existing tasks have no linked event.
+- For each group you can now require at least one person with a valid qualification (see [Qualifications](../funktionen/qualifikationen.md#minimum-qualification-per-group)).
+
+For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself.
 
 ### Before the update
 

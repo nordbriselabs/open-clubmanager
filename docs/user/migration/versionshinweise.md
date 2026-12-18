@@ -4,14 +4,18 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
-## Nächste Version – Geschlecht am Mitglied, alle Geräte aktualisieren
+## Nächste Version – neue Felder für Mitglieder, Aufgaben und Gruppen, alle Geräte aktualisieren
 
 **Betrifft:** nur Zusammenarbeit (mehrere Geräte)
 **Aufwand:** ca. 5 Minuten pro Gerät
 
 ### Was ändert sich?
 
-Am Mitglied kann jetzt das Geschlecht erfasst werden (weiblich, männlich, divers oder „Keine Angabe“). Bestehende Mitglieder haben „Keine Angabe“. Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
+- Am Mitglied kann jetzt das Geschlecht erfasst werden (weiblich, männlich, divers oder „Keine Angabe“). Bestehende Mitglieder haben „Keine Angabe“.
+- Eine Aufgabe lässt sich jetzt mit dem Termin verknüpfen, den sie vorbereitet (siehe [Aufgaben](../funktionen/aufgaben.md#aufgaben-zu-einem-termin)). Bestehende Aufgaben haben keinen verknüpften Termin.
+- Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)).
+
+Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
 
 ### Vor dem Update
 

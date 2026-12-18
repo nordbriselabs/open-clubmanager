@@ -44,6 +44,7 @@ tags:
   - name: history
   - name: collaboration
   - name: reports
+  - name: qualifications
 
 components:
   securitySchemes:
@@ -1572,6 +1573,44 @@ components:
           type: string
           format: date
       required: [date]
+      additionalProperties: false
+    QualificationType:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        validityMonths: { type: integer, description: Default validity; missing means the qualification does not expire. }
+        inspectionOnly: { type: boolean, description: Only the inspection date is stored (police clearance certificate). }
+      required: [id, name, inspectionOnly]
+    QualificationRule:
+      type: object
+      description: >-
+        A group needs at least one member with a valid qualification of a
+        type. Only current members (not deleted, no exit date before today)
+        who are in the group count, each with their qualification of the type
+        that is valid longest.
+      properties:
+        id: { type: string }
+        group: { $ref: '#/components/schemas/NamedEntity' }
+        type: { $ref: '#/components/schemas/QualificationType' }
+        status:
+          type: string
+          enum: [met, expired, missing]
+          description: >-
+            `met`: at least one member of the group holds a qualification
+            that has not expired (one expiring today still counts);
+            `expired`: members of the group hold the qualification, but only
+            expired ones; `missing`: no member of the group holds it.
+        holders:
+          type: integer
+          description: Members of the group whose qualification of the type has not expired.
+      required: [id, group, type, status, holders]
+    QualificationRuleInput:
+      type: object
+      properties:
+        groupId: { type: string, minLength: 1 }
+        typeId: { type: string, minLength: 1 }
+      required: [groupId, typeId]
       additionalProperties: false
     TaskStatus:
       type: string
@@ -4205,3 +4244,66 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /qualification-rules:
+    get:
+      tags: [qualifications]
+      summary: List the minimum qualification rules of groups
+      description: >-
+        Rules of live groups and qualification types with their status as of
+        today; unmet rules first, then by group and type name. Only the app
+        roles ADMIN and SECRETARY on a device that may read `members.core`;
+        others get 403.
+      operationId: listQualificationRules
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/QualificationRule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [qualifications]
+      summary: Require a qualification in a group
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The server answers 400 when the group or type does
+        not exist or is deleted, and 409 when the group already has a rule
+        for the type.
+      operationId: createQualificationRule
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QualificationRuleInput' }
+      responses:
+        '201':
+          description: Rule created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QualificationRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /qualification-rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [qualifications]
+      summary: Delete a rule
+      description: Only the app roles ADMIN and SECRETARY on a device that may write `members.core`.
+      operationId: deleteQualificationRule
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }

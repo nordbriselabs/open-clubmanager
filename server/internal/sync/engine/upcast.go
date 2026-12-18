@@ -7,12 +7,17 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
+// groupQualificationRulesSchema is the schema version that adds the synced
+// table group_qualification_rules (#295).
+const groupQualificationRulesSchema = 4
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
 var upcasters = map[int]func([]op.Op) ([]op.Op, error){
-	1: upcastAddedColumns(map[string][]string{"members": {"gender"}}),
-	2: upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
+	1:                                 upcastAddedColumns(map[string][]string{"members": {"gender"}}),
+	2:                                 upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
+	groupQualificationRulesSchema - 1: upcastAddedTables("group_qualification_rules"),
 }
 
 // upcastAddedColumns returns the upcaster of a version that only adds
@@ -27,6 +32,23 @@ func upcastAddedColumns(added map[string][]string) func([]op.Op) ([]op.Op, error
 			for _, c := range added[o.T] {
 				if _, ok := o.Set[c]; ok {
 					return nil, fmt.Errorf("%s.%s did not exist in the schema of this segment", o.T, c)
+				}
+			}
+		}
+		return ops, nil
+	}
+}
+
+// upcastAddedTables returns the upcaster of a version that only adds synced
+// tables: ops of the previous version stay as they are. An op of the previous
+// version that targets an added table cannot come from an app of that
+// version and is refused.
+func upcastAddedTables(added ...string) func([]op.Op) ([]op.Op, error) {
+	return func(ops []op.Op) ([]op.Op, error) {
+		for _, o := range ops {
+			for _, t := range added {
+				if o.T == t {
+					return nil, fmt.Errorf("table %s did not exist in the schema of this segment", t)
 				}
 			}
 		}

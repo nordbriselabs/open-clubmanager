@@ -1210,7 +1210,31 @@
             "overview": "Overview",
             "types": "Types"
         },
+        "rules": {
+            "tab": "Group rules",
+            "add": "Add rule",
+            "delete": "Delete rule",
+            "confirmDelete": "Delete this rule?",
+            "hint": "Require at least one person with a valid qualification in a group. If nobody has it, the app warns here and on the dashboard.",
+            "group": "Group",
+            "holders": "People with a valid qualification",
+            "empty": "No rules yet.",
+            "exists": "This group already has a rule for this qualification.",
+            "noGroups": "First create a group under Club structure.",
+            "warning_one": "One group rule is not met.",
+            "warning_other": "{{count}} group rules are not met.",
+            "status": {
+                "met": "Met",
+                "expired": "Expired only",
+                "missing": "Missing"
+            },
+            "unmet": {
+                "expired": "{{group}}: “{{type}}” has expired for everyone",
+                "missing": "{{group}}: nobody has “{{type}}”"
+            }
+        },
         "dashboard": {
+            "rulesTitle": "Missing qualifications in groups",
             "title": "Expiring qualifications",
             "all": "Show all {{count}}"
         }

@@ -130,14 +130,18 @@ func (s *Store) UpdateQualificationType(ctx context.Context, id string, in Quali
 	return s.getQualType(ctx, id)
 }
 
-// DeleteQualificationType tombstones a type together with the qualifications of it.
+// DeleteQualificationType tombstones a type together with the qualifications
+// of it and the group rules that require it.
 func (s *Store) DeleteQualificationType(ctx context.Context, id string) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
 		tombstone := row{"deleted_at": db.Now()}
 		if err := affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, tombstone)); err != nil {
 			return err
 		}
-		_, err := w.update("member_qualifications", `type_id = ? AND deleted_at IS NULL`, []any{id}, tombstone)
+		if _, err := w.update("member_qualifications", `type_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
+			return err
+		}
+		_, err := w.update("group_qualification_rules", `type_id = ? AND deleted_at IS NULL`, []any{id}, tombstone)
 		return err
 	})
 }
