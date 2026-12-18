@@ -66,6 +66,11 @@ export function downloadCashReport(from: string, to: string, format: ReportForma
     return download('/reports/cash', { from, to }, `cash-report-${from}-${to}`, format, lang);
 }
 
+/** The census counts the members on 1 January of the year; it takes no period. */
+export function downloadCensusReport(year: number, format: ReportFormat, lang: string): Promise<void> {
+    return download('/reports/census', { year: String(year) }, `census-${year}`, format, lang);
+}
+
 export function downloadOutstandingFees(from: string, to: string, format: ReportFormat, lang: string): Promise<void> {
     return download('/reports/outstanding-fees', { from, to }, `outstanding-fees-${from}-${to}`, format, lang);
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
@@ -201,4 +202,50 @@ func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeReport(w, name, format, outstanding.PDF(l, a.printClubName()))
+}
+
+// Years the census accepts.
+const (
+	minCensusYear = 1900
+	maxCensusYear = 2999
+)
+
+// CensusReport downloads the membership census for the sports federations:
+// the members on 1 January of year by DOSB age group and gender, for the
+// whole club and per section, as CSV or PDF:
+// GET /api/v2/reports/census?year=&format=csv|pdf. It needs the same rights
+// as the member list and names no member.
+func (a *API) CensusReport(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.scopeAccess(w, r, false, "members", db.ScopeMembersCore) {
+		return
+	}
+	raw := r.URL.Query().Get("year")
+	year, err := strconv.Atoi(raw)
+	if err != nil || len(raw) != 4 || year < minCensusYear || year > maxCensusYear {
+		badRequest(w, "year (YYYY) is required, from 1900 to 2999")
+		return
+	}
+	format, ok := reportFormat(w, r)
+	if !ok {
+		return
+	}
+	members, _, err := st.ListMembers(r.Context(), store.MemberFilter{})
+	if err != nil {
+		writeStoreError(w, err, "", "failed to load members")
+		return
+	}
+	l := report.Labels(requestLanguage(r))
+	census := report.Census(members, year)
+	name := "census-" + raw
+	if format == "csv" {
+		var buf bytes.Buffer
+		if err := census.CSV(&buf, l); err != nil {
+			writeStoreError(w, err, "", "failed to write report")
+			return
+		}
+		writeReport(w, name, format, buf.Bytes())
+		return
+	}
+	writeReport(w, name, format, census.PDF(l, a.printClubName()))
 }

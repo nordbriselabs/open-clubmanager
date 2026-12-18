@@ -7,7 +7,7 @@ routes:
 
 Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederversammlung, Kassenprüfung oder Versicherung, als **PDF** zum Ausdrucken oder als **CSV** für die Tabellenkalkulation. Die Berichte entstehen auf deinem Rechner; es werden keine Daten an einen Dienst geschickt.
 
-Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite außer der Inventarliste; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
+Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite außer der Bestandserhebung und der Inventarliste; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
 Hast du in den [Einstellungen](einstellungen.md#ausdrucke) einen **Vereinsnamen für Ausdrucke** eingetragen, steht er oben auf jeder Seite aller Berichts-PDFs. Ohne Eintrag haben die PDFs keinen Kopf. In den CSV-Dateien steht der Name nicht.
 
@@ -53,6 +53,23 @@ Der Bericht enthält **keine Bankdaten** (IBAN, BIC, Kontoinhaber). Die CSV-Date
 
 Welche Beiträge im Moment offen sind, siehst du auch im Reiter [Offene Posten](finanzen.md#offene-posten) unter Finanzen.
 
+## Bestandserhebung
+
+![Die Karte Bestandserhebung auf der Seite Berichte](../assets/screenshots/reports-census.png){ .screenshot }
+
+Die **Bestandserhebung** zählt die Mitglieder für die jährliche Meldung an Landessportbund und Fachverband. Sie hat ein eigenes Feld **Jahr**; der Zeitraum oben spielt für sie keine Rolle. Voreingestellt ist das laufende Jahr. Gezählt wird zum **Stichtag 1. Januar** des gewählten Jahres:
+
+- Mitglied ist, wer **am Stichtag oder vorher eingetreten** ist und **nicht vor dem Stichtag ausgetreten** ist. Wer genau am 1. Januar eintritt, zählt mit; wer am 31. Dezember davor ausgetreten ist, nicht. Das Austrittsdatum ist der letzte Tag der Mitgliedschaft. Fehlt das Eintrittsdatum, zählt das Mitglied mit.
+- Das **Alter** ist das Alter in vollen Jahren am Stichtag. Wer am 1. Januar Geburtstag hat, ist an diesem Tag schon ein Jahr älter.
+- Die **Altersgruppen** sind die des DOSB: bis 6, 7–14, 15–18, 19–26, 27–40, 41–60 und ab 61 Jahre.
+- Je Altersgruppe stehen die Zahlen nach **Geschlecht**: weiblich, männlich, divers und **ohne Angabe**, dazu die Summe. Das Geschlecht trägst du bei den [Mitgliedern](mitglieder.md) ein.
+
+Mitglieder **ohne Geburtstag** fehlen nicht, sondern stehen in einer eigenen Zeile „ohne Geburtstag“. Dort steht auch, wessen Geburtstag nach dem Stichtag liegt, denn das kann nur ein Tippfehler sein. Mitglieder ohne Geschlecht zählen in der Spalte „ohne Angabe“. So siehst du vor der Meldung, wo noch Angaben fehlen.
+
+Der Bericht zeigt zuerst den **ganzen Verein** und danach je **Abteilung** eine eigene Tabelle, sortiert nach Namen. Wer in mehreren Abteilungen ist, zählt in jeder davon, im Gesamtverein aber nur einmal. Hat irgendein Mitglied eine Abteilung, folgt am Ende eine Tabelle **ohne Abteilung** für alle anderen. Ohne Abteilungen im Verein gibt es nur die Gesamttabelle.
+
+Der Bericht nennt **keine Namen**, nur Zahlen. Die CSV-Datei hat die Spalten **Bereich** (Gesamt oder der Name der Abteilung), **Altersgruppe**, weiblich, männlich, divers, ohne Angabe und gesamt, mit den Überschriften in deiner Sprache. Die Zahlen überträgst du von dort in das Meldeportal deines Landessportbunds; eine direkte Übermittlung gibt es nicht.
+
 ## Inventarliste
 
 Die **Inventarliste** führt alle Gegenstände aus dem [Inventar](inventar.md) auf, z. B. für die Versicherung oder die Kassenprüfung. Sie zeigt den **heutigen Stand**; der Zeitraum oben spielt für sie keine Rolle. Die Karte steht deshalb unter den anderen Berichten. Je Gegenstand stehen dort:
@@ -70,7 +87,7 @@ Die CSV-Datei hat dieselben Spalten mit den Überschriften in deiner Sprache, Ka
 
 Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.md):
 
-- Die **Mitgliederliste** steht allen offen, die Mitglieder sehen dürfen. Kontaktspalten (E-Mail, Telefon, Anschrift) gibt es nur, wenn dein Gerät Kontaktdaten sehen darf.
+- Die **Mitgliederliste** und die **Bestandserhebung** stehen allen offen, die Mitglieder sehen dürfen. Kontaktspalten (E-Mail, Telefon, Anschrift) gibt es nur, wenn dein Gerät Kontaktdaten sehen darf.
 - Die Spalte **IBAN** gibt es nur für **Administrator** und **Kassenwart**, und nur wenn das Gerät Bankdaten sehen darf. Trainer und Schriftführer bekommen keine Bankdaten.
 - Den **Kassenbericht** und die **Offenen Beiträge** sehen nur **Administrator** und **Kassenwart**, und nur wenn das Gerät die Finanzen sehen darf.
 - Die **Inventarliste** sieht jeder, dessen Gerät das Inventar sehen darf. Ohne Zusammenarbeit sind das alle; in der Zusammenarbeit haben alle Standardrollen Inventarrechte, eine Rolle ohne sie sieht die Karte nicht.
@@ -78,4 +95,4 @@ Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.m
 In der [Zusammenarbeit](../zusammenarbeit/index.md) gilt zusätzlich, welche Bereiche die Rolle des Geräts sehen darf.
 
 !!! note "Noch nicht enthalten"
-    Bestandserhebung für den Landessportbund, Excel-Ausgabe (XLSX) sowie das Vereinslogo im PDF folgen in einer späteren Version.
+    Excel-Ausgabe (XLSX) sowie das Vereinslogo im PDF folgen in einer späteren Version.

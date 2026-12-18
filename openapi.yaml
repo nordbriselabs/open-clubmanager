@@ -4244,6 +4244,45 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /reports/census:
+    get:
+      tags: [reports]
+      summary: Download the membership census (PDF or CSV)
+      description: |
+        The yearly membership census for the sports federations: the members
+        on the reference date 1 January of `year`, counted by DOSB age group
+        (up to 6, 7–14, 15–18, 19–26, 27–40, 41–60, 61 and over; age in full
+        years on the reference date) and gender (female, male, diverse, not
+        stated), for the whole club and per section. A member counts when the
+        entry date is on or before the reference date (or not set) and the
+        exit date is on or after it (or not set). Members without birthday, or
+        with a birthday after the reference date, are counted in a row of
+        their own; members without (or with an unknown) gender in the column
+        "not stated". A member in several sections counts once in the total
+        and in each section; members without section get their own block when
+        any member has a section. The report names no member. It is built
+        locally in the language of `Accept-Language` (de, en, fr; others fall
+        back to English) and needs the same rights as the member list: the
+        device must be able to read the `membersCore` scope, otherwise 403.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadCensusReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: year, in: query, required: true, schema: { type: integer, minimum: 1900, maximum: 2999 } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `census-<year>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /qualification-rules:
     get:
       tags: [qualifications]

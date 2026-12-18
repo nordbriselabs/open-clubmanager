@@ -15,7 +15,6 @@ import {
 } from '@mui/material';
 import { Download, SummarizeOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
-import { isAxiosError } from 'axios';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
@@ -23,7 +22,9 @@ import { useNotification } from '../../context/NotificationContext';
 import { fetchGroups } from '../../api/groups';
 import { fetchSections } from '../../api/sections';
 import { NamedRef } from '../../api/events';
+import CensusReportCard from './CensusReportCard';
 import InventoryReportCard from './InventoryReportCard';
+import { reportErrorKey } from './reportErrorKey';
 import {
     downloadCashReport,
     downloadMemberList,
@@ -43,17 +44,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function rangeDays(from: string, to: string): number {
     return (Date.parse(to) - Date.parse(from)) / DAY_MS;
-}
-
-// reportErrorKey maps the server's answer to a message; the server checks the
-// role and the data areas again, so a 403 can happen despite the UI.
-function reportErrorKey(e: unknown): string {
-    const status = isAxiosError(e) ? e.response?.status : undefined;
-    switch (status) {
-        case 403: return 'reports.forbidden';
-        case 400: return 'reports.badRequest';
-        default: return 'reports.exportFailed';
-    }
 }
 
 export default function Reports() {
@@ -84,6 +74,9 @@ export default function Reports() {
                 <MemberListCard from={from} to={to} valid={valid} />
                 {canViewFinance && <CashReportCard from={from} to={to} valid={valid} />}
                 {canViewFinance && <OutstandingFeesCard from={from} to={to} valid={valid} />}
+            </Box>
+            <Box mt={2}>
+                <CensusReportCard />
             </Box>
             {canViewInventory && (
                 <Box mt={2}>

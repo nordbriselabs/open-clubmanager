@@ -7,7 +7,7 @@ routes:
 
 Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
 
-At the top you choose the **period** (From/To). It applies to all reports on the page except the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
+At the top you choose the **period** (From/To). It applies to all reports on the page except the membership census and the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
 If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV files do not contain the name.
 
@@ -53,6 +53,23 @@ The report contains **no bank data** (IBAN, BIC, account holder). The CSV file h
 
 You can also see which fees are open right now in the [Open items](finanzen.md#open-items) tab under Finance.
 
+## Membership census
+
+![The membership census card on the reports page](../assets/screenshots/reports-census.png){ .screenshot }
+
+The **membership census** counts the members for the yearly return to the regional sports federation (Landessportbund) and the governing bodies. It has its own **Year** field; the period at the top does not apply to it. The current year is preset. Members are counted on the **reference date 1 January** of the chosen year:
+
+- A member counts who **joined on or before** the reference date and **did not leave before** it. Someone who joins exactly on 1 January counts; someone who left on 31 December before does not. The exit date is the last day of membership. Members without an entry date count.
+- The **age** is the age in full years on the reference date. Someone whose birthday is on 1 January is already a year older on that day.
+- The **age groups** are those of the DOSB (German Olympic Sports Confederation): up to 6, 7–14, 15–18, 19–26, 27–40, 41–60 and 61 and over.
+- For each age group the numbers are split by **gender**: female, male, diverse and **not stated**, plus the total. You enter the gender with the [members](mitglieder.md).
+
+Members **without a birthday** are not left out; they are counted in a row of their own, "without birthday". Members whose birthday lies after the reference date are counted there too, since that can only be a typo. Members without a gender count in the column "not stated". This shows you which details are still missing before you send the return.
+
+The report first shows the **whole club** and then one table per **section**, sorted by name. A member in several sections counts in each of them, but only once for the whole club. If any member has a section, a table **without section** for all others follows at the end. Without sections in the club there is only the table for the whole club.
+
+The report contains **no names**, only numbers. The CSV file has the columns **Area** (whole club or the name of the section), **Age group**, female, male, diverse, not stated and total, with headings in your language. You copy the numbers from there into the reporting portal of your federation; there is no direct submission.
+
 ## Inventory list
 
 The **inventory list** lists all items of the [inventory](inventar.md), e.g. for the insurance or the audit. It shows **today's state**; the period at the top does not apply to it. That is why its card sits below the other reports. For each item it shows:
@@ -70,7 +87,7 @@ The CSV file has the same columns with headings in your language, purchase price
 
 Every report follows the rights of your [role](../erste-schritte/rollen.md):
 
-- The **member list** is open to everyone who may see members. Contact columns (email, phone, address) are only offered if your device may see contact details.
+- The **member list** and the **membership census** are open to everyone who may see members. Contact columns (email, phone, address) are only offered if your device may see contact details.
 - The **IBAN** column is only offered to **Administrator** and **Treasurer**, and only if the device may see bank details. Trainers and secretaries get no bank data.
 - Only **Administrator** and **Treasurer** see the **cash report** and the **outstanding fees**, and only if the device may see the finances.
 - Everyone whose device may see the inventory sees the **inventory list**. Without collaboration that is everyone; in collaboration all default roles have inventory rights, and a role without them does not see the card.
@@ -78,4 +95,4 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
 
 !!! note "Not included yet"
-    The membership census for the regional sports federation, Excel output (XLSX) and the club logo in the PDF will follow in a later version.
+    Excel output (XLSX) and the club logo in the PDF will follow in a later version.
