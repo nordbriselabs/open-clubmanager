@@ -237,6 +237,10 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "sync_restore_marks", set: map[string]any{"id": 1, "marks": `{"acl_version":1}`, "created_at": tsMar}},
 	},
 	21: {
+		{table: "members", where: map[string]any{"id": memberErika}, set: map[string]any{"gender": "female"}},
+		{table: "members", where: map[string]any{"id": memberMax}, set: map[string]any{"gender": "male"}},
+	},
+	22: {
 		{table: "group_qualification_rules", set: map[string]any{"id": uid(120), "group_id": groupYouth, "type_id": qualTrainer, "created_at": tsMar, "updated_at": tsMar}},
 		{table: "group_qualification_rules", set: map[string]any{"id": uid(121), "group_id": groupOld, "type_id": qualClearance, "updated_at": tsDel, "deleted_at": tsDel}},
 	},

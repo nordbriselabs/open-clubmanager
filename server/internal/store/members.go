@@ -16,6 +16,8 @@ type Member struct {
 	FirstName string
 	LastName  string
 	Birthday  *time.Time
+	// Gender is GenderFemale, GenderMale, GenderDiverse or nil (no statement).
+	Gender    *string
 	EntryDate *time.Time
 	ExitDate  *time.Time
 	Comment   *string
@@ -73,6 +75,7 @@ type MemberInput struct {
 	FirstName  string
 	LastName   string
 	Birthday   *time.Time
+	Gender     *string
 	EntryDate  *time.Time
 	ExitDate   *time.Time
 	Comment    *string
@@ -100,7 +103,7 @@ type MemberFilter struct {
 }
 
 const memberSelect = `
-SELECT m.id, m.number, m.first_name, m.last_name, m.birthday, m.entry_date, m.exit_date, m.comment,
+SELECT m.id, m.number, m.first_name, m.last_name, m.birthday, m.gender, m.entry_date, m.exit_date, m.comment,
        m.created_at, m.updated_at,
        c.email, c.phone, c.phone_mobile, c.street, c.postal_code, c.city, c.state,
        b.account_holder, b.iban, b.bic, b.bank_name, b.sepa_mandate_date
@@ -115,11 +118,11 @@ type scanner interface {
 
 func scanMember(row scanner) (Member, error) {
 	var m Member
-	var birthday, entryDate, exitDate, comment sql.NullString
+	var birthday, gender, entryDate, exitDate, comment sql.NullString
 	var createdAt, updatedAt string
 	var email, phone, phoneMobile, street, postalCode, city, state sql.NullString
 	var holder, iban, bic, bankName, mandate sql.NullString
-	err := row.Scan(&m.ID, &m.Number, &m.FirstName, &m.LastName, &birthday, &entryDate, &exitDate, &comment,
+	err := row.Scan(&m.ID, &m.Number, &m.FirstName, &m.LastName, &birthday, &gender, &entryDate, &exitDate, &comment,
 		&createdAt, &updatedAt,
 		&email, &phone, &phoneMobile, &street, &postalCode, &city, &state,
 		&holder, &iban, &bic, &bankName, &mandate)
@@ -127,7 +130,7 @@ func scanMember(row scanner) (Member, error) {
 		return m, mapErr(err)
 	}
 	m.Birthday, m.EntryDate, m.ExitDate = nullTime(birthday), nullTime(entryDate), nullTime(exitDate)
-	m.Comment = nullStr(comment)
+	m.Comment, m.Gender = nullStr(comment), nullStr(gender)
 	m.CreatedAt, m.UpdatedAt = parseTime(createdAt), parseTime(updatedAt)
 	m.Contact = MemberContact{
 		Email: nullStr(email), Phone: nullStr(phone), PhoneMobile: nullStr(phoneMobile),
@@ -307,8 +310,8 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput) (Me
 func memberCore(in MemberInput) row {
 	return row{
 		"number": in.Number, "first_name": in.FirstName, "last_name": in.LastName,
-		"birthday": timeArg(in.Birthday), "entry_date": timeArg(in.EntryDate), "exit_date": timeArg(in.ExitDate),
-		"comment": strArg(in.Comment),
+		"birthday": timeArg(in.Birthday), "gender": strArg(in.Gender),
+		"entry_date": timeArg(in.EntryDate), "exit_date": timeArg(in.ExitDate), "comment": strArg(in.Comment),
 	}
 }
 

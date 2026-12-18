@@ -323,6 +323,11 @@ components:
       required: [currentPassword, newPassword]
       additionalProperties: false
 
+    Gender:
+      type: string
+      enum: [female, male, diverse]
+      description: Gender of a member. Missing, `null` or empty means no statement.
+
     NamedEntity:
       type: object
       properties:
@@ -384,6 +389,10 @@ components:
             - string
             - 'null'
           format: date-time
+        gender:
+          oneOf:
+            - $ref: '#/components/schemas/Gender'
+            - type: 'null'
         phone:
           type:
             - string
@@ -468,7 +477,7 @@ components:
     MemberCreateRequest:
       type: object
       description: >-
-        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date or the birthday lies in the future.
+        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`).
       properties:
         number:
           type: integer
@@ -485,6 +494,10 @@ components:
             - string
             - 'null'
           format: date-time
+        gender:
+          oneOf:
+            - $ref: '#/components/schemas/Gender'
+            - type: 'null'
         phone:
           type:
             - string

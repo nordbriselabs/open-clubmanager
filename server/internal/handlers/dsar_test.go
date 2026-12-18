@@ -37,6 +37,7 @@ func TestExportMemberData(t *testing.T) {
 	var m openapi.Member
 	if code := doJSON(t, router, http.MethodPost, "/api/v2/members", map[string]any{
 		"number": 7, "firstName": "Ada", "lastName": "Lovelace", "email": "ada@example.org", "iban": "DE02120300000000202051",
+		"gender": "female",
 	}, &m); code != http.StatusCreated {
 		t.Fatalf("create member: %d", code)
 	}
@@ -79,6 +80,11 @@ func TestExportMemberData(t *testing.T) {
 	}
 	if found["masterData"] != 1 || found["bank"] != 1 || !strings.Contains(rec.Body.String(), "DE02120300000000202051") {
 		t.Errorf("sections = %v", found)
+	}
+	for _, s := range report.Sections {
+		if s.Key == "masterData" && (len(s.Records) != 1 || s.Records[0]["gender"] != "female") {
+			t.Errorf("gender missing in the master data: %v", s.Records)
+		}
 	}
 	if _, ok := found["fees"]; !ok {
 		t.Errorf("fees section missing: %v", found)

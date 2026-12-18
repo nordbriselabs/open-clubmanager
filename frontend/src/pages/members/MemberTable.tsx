@@ -13,7 +13,7 @@ import {fetchRoles, createRole} from "../../api/roles";
 import {fetchGroups, createGroup} from "../../api/groups";
 import {fetchSections, createSection} from "../../api/sections";
 import {useUserPreference} from "../../hooks/useUserPreference";
-import {DateRenderer, DefaultRenderer, MemberContainingNamedArtifactRenderer} from "./renderer";
+import {DateRenderer, DefaultRenderer, GenderRenderer, MemberContainingNamedArtifactRenderer} from "./renderer";
 import {DeletingMemberDialog} from "./DeletingMemberDialog";
 import {ExportMembersDialog} from "./ExportMembersDialog";
 import ImportMembersWizard, {ImportMatchField} from "./ImportMembersWizard";
@@ -28,7 +28,7 @@ import {
 import {selectedFromModel} from "./selection";
 import {isAxiosError} from "axios";
 import {useNotification} from "../../context/NotificationContext";
-import {problemText, serverFieldProblems} from "./memberValidation";
+import {importGender, problemText, serverFieldProblems} from "./memberValidation";
 
 
 type MemberTableProps = {
@@ -99,6 +99,8 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                 case "exitDate":
                 case "birthday":
                     return DateRenderer;
+                case "gender":
+                    return GenderRenderer;
                 case "roles":
                 case "groups":
                 case "sections":
@@ -232,12 +234,21 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         // A row the server refuses (e.g. an invalid IBAN, #193) is skipped and
         // reported; the other rows are still imported.
         const failures: string[] = [];
-        for (const member of imported) {
-            const matchValue = getImportMatchValue(member, matchField);
+        for (const row of imported) {
+            const matchValue = getImportMatchValue(row, matchField);
             const progress = Math.round((i / max) * 100);
             setImportProgress(progress);
             i++;
             try {
+                // The file may spell the gender w/m/d, f/m/d or as a word (#292).
+                const member = {...row};
+                if (row.gender !== undefined) {
+                    const gender = importGender(row.gender);
+                    if (gender === undefined) {
+                        throw new Error(`${t("members.table.header.gender")}: ${problemText(t, "gender", {code: "invalid"})}`);
+                    }
+                    member.gender = gender;
+                }
                 const roleIds = await resolveEntityIds(
                     member.roles as unknown as { id: string; name: string }[] | string | undefined,
                     rolesList,

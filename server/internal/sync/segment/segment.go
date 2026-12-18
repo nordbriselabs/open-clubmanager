@@ -365,5 +365,6 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // the app is updated. Every migration that changes a synced table must raise
 // it and add an upcaster (package engine).
 //
-// History: 1 first version; 2 adds group_qualification_rules (#295).
-const SchemaVersion = 2
+// History: 1 first version; 2 adds members.gender (#292); 3 adds
+// group_qualification_rules (#295).
+const SchemaVersion = 3

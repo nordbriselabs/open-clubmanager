@@ -801,7 +801,8 @@ Schema versions:
 | Version | Change | Upcaster from the previous version |
 |---|---|---|
 | 1 | First version | – |
-| 2 | New table `group_qualification_rules` in `members.core` (minimum qualification per group) | Ops stay unchanged. An op of version 1 that targets `group_qualification_rules` is rejected. Snapshots of version 1 are loaded as they are; they have no rules. |
+| 2 | Optional column `members.gender` (`female`, `male`, `diverse`; NULL: no statement) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 1 that names `members.gender` is rejected. Snapshots of version 1 are loaded as they are; their members have no gender. |
+| 3 | New table `group_qualification_rules` in `members.core` (minimum qualification per group) | Ops of version 2 stay unchanged. An op of version 2 (or older) that targets `group_qualification_rules` is rejected. Snapshots of version 2 (or older) are loaded as they are; they have no rules. |
 
 ## 17. Device lifecycle
 

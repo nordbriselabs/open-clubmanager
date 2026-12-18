@@ -4,14 +4,17 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
-## Nächste Version – Mindestqualifikation je Gruppe, alle Geräte aktualisieren
+## Nächste Version – Geschlecht am Mitglied und Mindestqualifikation je Gruppe, alle Geräte aktualisieren
 
 **Betrifft:** nur Zusammenarbeit (mehrere Geräte)
 **Aufwand:** ca. 5 Minuten pro Gerät
 
 ### Was ändert sich?
 
-Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)). Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
+- Am Mitglied kann jetzt das Geschlecht erfasst werden (weiblich, männlich, divers oder „Keine Angabe“). Bestehende Mitglieder haben „Keine Angabe“.
+- Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)).
+
+Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
 
 ### Vor dem Update
 

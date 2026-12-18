@@ -285,6 +285,27 @@ func (e FolderInfoKind) Valid() bool {
 	}
 }
 
+// Defines values for Gender.
+const (
+	Diverse Gender = "diverse"
+	Female  Gender = "female"
+	Male    Gender = "male"
+)
+
+// Valid indicates whether the value is a known member of the Gender enum.
+func (e Gender) Valid() bool {
+	switch e {
+	case Diverse:
+		return true
+	case Female:
+		return true
+	case Male:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessTokenResponse defines model for AccessTokenResponse.
 type AccessTokenResponse struct {
 	AccessToken string `json:"accessToken"`
@@ -752,6 +773,9 @@ type ForgotPasswordRequest struct {
 	Email openapi_types.Email `json:"email"`
 }
 
+// Gender Gender of a member. Missing, `null` or empty means no statement.
+type Gender string
+
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
 	Service string `json:"service"`
@@ -866,6 +890,7 @@ type Member struct {
 	EntryDate       *time.Time           `json:"entryDate,omitempty"`
 	ExitDate        *time.Time           `json:"exitDate,omitempty"`
 	FirstName       string               `json:"firstName"`
+	Gender          *Gender              `json:"gender,omitempty"`
 	Groups          []NamedEntity        `json:"groups"`
 	Iban            *string              `json:"iban,omitempty"`
 	Id              string               `json:"id"`
@@ -882,7 +907,7 @@ type Member struct {
 	VersionToken    *string              `json:"versionToken,omitempty"`
 }
 
-// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date or the birthday lies in the future.
+// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`).
 type MemberCreateRequest struct {
 	AccountHolder   *string                 `json:"accountHolder,omitempty"`
 	BankName        *string                 `json:"bankName,omitempty"`
@@ -894,6 +919,7 @@ type MemberCreateRequest struct {
 	EntryDate       *time.Time              `json:"entryDate,omitempty"`
 	ExitDate        *time.Time              `json:"exitDate,omitempty"`
 	FirstName       string                  `json:"firstName"`
+	Gender          *Gender                 `json:"gender,omitempty"`
 	GroupIds        *[]string               `json:"groupIds,omitempty"`
 	Groups          *[]NamedEntityReference `json:"groups,omitempty"`
 	Iban            *string                 `json:"iban,omitempty"`
@@ -966,6 +992,7 @@ type MemberUpdateRequest struct {
 	ExitDate             *time.Time              `json:"exitDate,omitempty"`
 	ExpectedVersionToken string                  `json:"expectedVersionToken"`
 	FirstName            string                  `json:"firstName"`
+	Gender               *Gender                 `json:"gender,omitempty"`
 	GroupIds             *[]string               `json:"groupIds,omitempty"`
 	Groups               *[]NamedEntityReference `json:"groups,omitempty"`
 	Iban                 *string                 `json:"iban,omitempty"`

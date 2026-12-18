@@ -38,29 +38,45 @@ func TestUpcastGroupQualificationRules(t *testing.T) {
 	if _, err := upcasters[from]([]op.Op{ruleOp("r1", ts)}); err == nil || !strings.Contains(err.Error(), "group_qualification_rules") {
 		t.Errorf("rule op of schema %d: %v", from, err)
 	}
+	// Ops of every older schema pass the whole chain unchanged, but a rule op
+	// of any older schema is refused.
+	for v := 1; v < groupQualificationRulesSchema; v++ {
+		got, err := upcastOps(v, []op.Op{memberOp("m1", ts, 1)})
+		if err != nil || !reflect.DeepEqual(got, []op.Op{memberOp("m1", ts, 1)}) {
+			t.Errorf("member op of schema %d: %+v, %v", v, got, err)
+		}
+		if _, err := upcastOps(v, []op.Op{ruleOp("r1", ts)}); err == nil || !strings.Contains(err.Error(), "group_qualification_rules") {
+			t.Errorf("rule op of schema %d: %v", v, err)
+		}
+	}
 	// The same op is valid from the schema that adds the table on.
 	if got, err := upcastOps(groupQualificationRulesSchema, []op.Op{ruleOp("r1", ts)}); err != nil || len(got) != 1 {
 		t.Errorf("rule op of schema %d: %+v, %v", groupQualificationRulesSchema, got, err)
 	}
 }
 
-// A segment of the previous schema that names the new table is rejected.
+// A segment of any older schema that names the new table is rejected.
 func TestApplyOldSchemaSegmentWithRule(t *testing.T) {
 	ts := "0000019a1b2c-0001"
-	mem := transport.NewMemory()
-	a, w, r := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem)
-	a.create()
-	a.admit(w, acl.RoleBoard)
-	a.admit(r, acl.RoleBoard)
-	syncAll(a, w, r)
+	for v := 1; v < groupQualificationRulesSchema; v++ {
+		mem := transport.NewMemory()
+		a, w, r := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem)
+		a.create()
+		a.admit(w, acl.RoleBoard)
+		a.admit(r, acl.RoleBoard)
+		syncAll(a, w, r)
 
-	mem.Put(layout.SegmentPath(w.dev.ID, db.ScopeMembersCore, 1),
-		w.craft(craft{scope: db.ScopeMembersCore, seq: 1, schema: groupQualificationRulesSchema - 1, ops: []op.Op{ruleOp("r1", ts)}}))
-	for range DefaultMaxAttempts + 1 {
-		r.sync()
-	}
-	if st, _ := r.stream(w.dev.ID, db.ScopeMembersCore); st != StatusQuarantined {
-		t.Errorf("status %s, want %s", st, StatusQuarantined)
+		mem.Put(layout.SegmentPath(w.dev.ID, db.ScopeMembersCore, 1),
+			w.craft(craft{scope: db.ScopeMembersCore, seq: 1, schema: v, ops: []op.Op{ruleOp("r1", ts)}}))
+		for range DefaultMaxAttempts + 1 {
+			r.sync()
+		}
+		if st, _ := r.stream(w.dev.ID, db.ScopeMembersCore); st != StatusQuarantined {
+			t.Errorf("schema %d: status %s, want %s", v, st, StatusQuarantined)
+		}
+		if n := r.count(`SELECT COUNT(*) FROM group_qualification_rules`); n != 0 {
+			t.Errorf("schema %d: %d rules applied", v, n)
+		}
 	}
 }
 

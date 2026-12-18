@@ -18,6 +18,29 @@ export type MemberSummary = {
     lastName: string;
 };
 
+/** Values of Member.gender, as in the server (store.Genders). */
+export const genders = ["female", "male", "diverse"] as const;
+export type Gender = typeof genders[number];
+
+/**
+ * Whether value is one of the known genders. A member synced from another
+ * device may carry any text in members.gender, so values are checked before
+ * they are translated or put into a form.
+ */
+export function isGender(value: unknown): value is Gender {
+    return typeof value === "string" && (genders as readonly string[]).includes(value);
+}
+
+/**
+ * The gender to send to the server: a known value, otherwise null (not
+ * stated). The server rejects unknown values, so a member that carries one
+ * from sync could not be saved on any path (dialog, conflict resolution,
+ * import update) without this.
+ */
+export function knownGenderOrNull(value: unknown): Gender | null {
+    return isGender(value) ? value : null;
+}
+
 export type Member = {
     id: string;
     versionToken?: string;
@@ -26,6 +49,8 @@ export type Member = {
     lastName?: string;
     email: string;
     birthday?: Date;
+    /** Missing or null: no statement. */
+    gender?: Gender | null;
     phone?: string;
     phoneMobile?: string;
     comment?: string;
