@@ -430,7 +430,7 @@
         },
         "print": {
             "title": "Ausdrucke",
-            "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht). Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
+            "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht) und der Einladung zur Mitgliederversammlung; ohne ihn lässt sich die Einladung nicht erstellen. Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
             "clubName": "Vereinsname für Ausdrucke",
             "clubNameHelp": "Leer lassen, wenn die PDFs keinen Kopf haben sollen.",
             "adminOnly": "Nur Administratoren können den Vereinsnamen für Ausdrucke ändern.",
@@ -1444,6 +1444,15 @@
         "loadFailed": "Mitgliederversammlungen konnten nicht geladen werden.",
         "saveFailed": "Speichern fehlgeschlagen.",
         "agendaChanged": "Die Tagesordnung wurde inzwischen geändert und neu geladen.",
+        "invitation": "Einladung als PDF",
+        "invitationFailed": "Die Einladung konnte nicht erstellt werden.",
+        "clubNameMissing": "Für die Einladung fehlt der Vereinsname. Ein Administrator trägt ihn unter Einstellungen › Ausdrucke ein.",
+        "deadline": "Einladung spätestens am {{deadline}} verschicken.",
+        "noticeShort_one": "Die Ladungsfrist von {{count}} Tag ist nicht mehr einzuhalten: Die Einladung hätte bis zum {{deadline}} verschickt werden müssen.",
+        "noticeShort_other": "Die Ladungsfrist von {{count}} Tagen ist nicht mehr einzuhalten: Die Einladung hätte bis zum {{deadline}} verschickt werden müssen.",
+        "dashboard": {
+            "title": "Ladungsfrist der Mitgliederversammlung"
+        },
         "fields": {
             "title": "Titel",
             "description": "Erläuterung"

@@ -14,7 +14,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ArrowDownward, ArrowUpward, Delete, Edit, GavelOutlined, PlaceOutlined } from '@mui/icons-material';
+import { Add, ArrowDownward, ArrowUpward, Delete, Edit, GavelOutlined, PictureAsPdfOutlined, PlaceOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
@@ -27,7 +27,9 @@ import {
     canEditAssemblies,
     createAgendaItem,
     deleteAgendaItem,
+    downloadInvitation,
     fetchAssemblies,
+    formatDeadline,
     reorderAgenda,
     updateAgendaItem,
     updateNoticeDays,
@@ -103,6 +105,18 @@ export default function Assemblies() {
         void run(() => reorderAgenda(selected.eventId, ids));
     };
 
+    const [downloading, setDownloading] = useState(false);
+    const invitation = async (a: Assembly) => {
+        setDownloading(true);
+        try {
+            await downloadInvitation(a, i18n.language);
+        } catch (e) {
+            addNotification(t(statusOf(e) === 409 ? 'assemblies.clubNameMissing' : 'assemblies.invitationFailed'));
+        } finally {
+            setDownloading(false);
+        }
+    };
+
     const when = (a: Assembly) => {
         const start = new Date(a.start);
         const date = start.toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -139,14 +153,31 @@ export default function Assemblies() {
                                    slotProps={{ htmlInput: { min: 0, max: MAX_NOTICE_DAYS } }} sx={{ width: 220 }} />
                     </Box>
 
-                    <Paper variant="outlined" sx={{ p: 2 }}>
-                        <Typography variant="h6" component="h2">{selected.title}</Typography>
-                        <Typography color="text.secondary">{when(selected)}</Typography>
-                        {selected.location && (
-                            <Typography color="text.secondary" display="flex" alignItems="center" gap={0.5}>
-                                <PlaceOutlined fontSize="small" />{selected.location}
-                            </Typography>
-                        )}
+                    {selected.noticeShort && (
+                        <Alert severity="warning">
+                            {t('assemblies.noticeShort', { count: selected.noticeDays, deadline: formatDeadline(selected, i18n.language) })}
+                        </Alert>
+                    )}
+
+                    <Paper variant="outlined" sx={{ p: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'flex-start' }}>
+                        <Box flexGrow={1} minWidth={0}>
+                            <Typography variant="h6" component="h2">{selected.title}</Typography>
+                            <Typography color="text.secondary">{when(selected)}</Typography>
+                            {selected.location && (
+                                <Typography color="text.secondary" display="flex" alignItems="center" gap={0.5}>
+                                    <PlaceOutlined fontSize="small" />{selected.location}
+                                </Typography>
+                            )}
+                            {!selected.noticeShort && new Date(selected.end).getTime() >= Date.now() && (
+                                <Typography variant="body2" color="text.secondary" mt={1}>
+                                    {t('assemblies.deadline', { deadline: formatDeadline(selected, i18n.language) })}
+                                </Typography>
+                            )}
+                        </Box>
+                        <Button variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={downloading}
+                                onClick={() => void invitation(selected)}>
+                            {t('assemblies.invitation')}
+                        </Button>
                     </Paper>
 
                     <Box display="flex" alignItems="center" gap={1}>

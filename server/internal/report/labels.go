@@ -1,6 +1,6 @@
 // Package report builds the printable reports of the club (member list, cash
-// report, outstanding fees, inventory list, membership census) from store
-// data and renders them as PDF (via
+// report, outstanding fees, inventory list, membership census, invitation to
+// the general meeting) from store data and renders them as PDF (via
 // pdfdoc) or CSV. It does no access checks: the caller passes only data the
 // login may see and asks only for columns its role may read (see
 // Column.Scope).
@@ -88,6 +88,13 @@ var texts = map[string]Text{
 		"census.col.unknown": "ohne Angabe", "census.col.total": "gesamt",
 		"census.band.0": "bis 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "ab 61",
+		"assembly.title": "Einladung zur Mitgliederversammlung", "assembly.date": "Datum:", "assembly.time": "Uhrzeit:",
+		"assembly.timeSuffix": " Uhr", "assembly.place": "Ort:", "assembly.weekdaySep": ", ",
+		"assembly.intro":  "Hiermit laden wir alle Mitglieder herzlich zur Mitgliederversammlung ein.",
+		"assembly.agenda": "Tagesordnung", "assembly.agendaFollows": "Die Tagesordnung folgt.", "assembly.item": "TOP {n}",
+		"assembly.signature": "Der Vorstand",
+		"weekday.0":          "Sonntag", "weekday.1": "Montag", "weekday.2": "Dienstag", "weekday.3": "Mittwoch",
+		"weekday.4": "Donnerstag", "weekday.5": "Freitag", "weekday.6": "Samstag",
 	}},
 	"en": {Lang: "en", DateLayout: "2006-01-02", decimal: ".", thousands: ",", t: map[string]string{
 		"inventory.title": "Inventory list", "inventory.asOf": "As of", "inventory.none": "No inventory items.",
@@ -115,6 +122,13 @@ var texts = map[string]Text{
 		"census.col.diverse": "diverse", "census.col.unknown": "not stated", "census.col.total": "total",
 		"census.band.0": "up to 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 and over",
+		"assembly.title": "Invitation to the general meeting", "assembly.date": "Date:", "assembly.time": "Time:",
+		"assembly.timeSuffix": "", "assembly.place": "Venue:", "assembly.weekdaySep": ", ",
+		"assembly.intro":  "We cordially invite all members to the general meeting.",
+		"assembly.agenda": "Agenda", "assembly.agendaFollows": "The agenda will follow.", "assembly.item": "Item {n}",
+		"assembly.signature": "The board",
+		"weekday.0":          "Sunday", "weekday.1": "Monday", "weekday.2": "Tuesday", "weekday.3": "Wednesday",
+		"weekday.4": "Thursday", "weekday.5": "Friday", "weekday.6": "Saturday",
 	}},
 	"fr": {Lang: "fr", DateLayout: "02/01/2006", decimal: ",", thousands: " ", t: map[string]string{
 		"inventory.title": "Liste d'inventaire", "inventory.asOf": "État au", "inventory.none": "Aucun objet dans l'inventaire.",
@@ -143,6 +157,13 @@ var texts = map[string]Text{
 		"census.col.diverse": "divers", "census.col.unknown": "non précisé", "census.col.total": "total",
 		"census.band.0": "jusqu'à 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 et plus",
+		"assembly.title": "Convocation à l'assemblée générale", "assembly.date": "Date :", "assembly.time": "Heure :",
+		"assembly.timeSuffix": "", "assembly.place": "Lieu :", "assembly.weekdaySep": " ",
+		"assembly.intro":  "Nous invitons cordialement tous les membres à l'assemblée générale.",
+		"assembly.agenda": "Ordre du jour", "assembly.agendaFollows": "L'ordre du jour suivra.", "assembly.item": "Point {n}",
+		"assembly.signature": "Le comité directeur",
+		"weekday.0":          "dimanche", "weekday.1": "lundi", "weekday.2": "mardi", "weekday.3": "mercredi",
+		"weekday.4": "jeudi", "weekday.5": "vendredi", "weekday.6": "samedi",
 	}},
 }
 

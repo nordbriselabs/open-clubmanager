@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -52,6 +53,7 @@ func newAssemblyTest(t *testing.T) *assemblyTest {
 	router.Put("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", wrap(api.UpdateAgendaItem))
 	router.Delete("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", wrap(api.DeleteAgendaItem))
 	router.Put("/api/v2/assemblies/{eventId}/agenda-order", wrap(api.ReorderAgenda))
+	router.Get("/api/v2/assemblies/{eventId}/invitation", wrap(api.AssemblyInvitation))
 	return &assemblyTest{t: t, conn: conn, router: router}
 }
 
@@ -312,5 +314,132 @@ func TestAssemblyWritesNeedScope(t *testing.T) {
 	}
 	if n := countRows(t, at.conn, "sync_outbox"); n != 0 {
 		t.Errorf("%d ops written without permission", n)
+	}
+}
+
+func (at *assemblyTest) invitation(role openapi.AppRole, eventID, lang string) *httptest.ResponseRecorder {
+	at.t.Helper()
+	token, err := auth.NewToken("user@example.org", role, "test-secret")
+	if err != nil {
+		at.t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/assemblies/"+eventID+"/invitation", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if lang != "" {
+		req.Header.Set("Accept-Language", lang)
+	}
+	rec := httptest.NewRecorder()
+	at.router.ServeHTTP(rec, req)
+	return rec
+}
+
+// Every role that may read the assembly gets the invitation as PDF in its
+// language, headed by the club name and never cached.
+func TestAssemblyInvitation(t *testing.T) {
+	at := newAssemblyTest(t)
+	id := at.createAssembly()
+	if rec := at.call(openapi.ADMIN, http.MethodPost, "/api/v2/assemblies/"+id+"/agenda-items", `{"title":"Wahlen"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create item: %d %s", rec.Code, rec.Body)
+	}
+
+	// Without a club name for printouts the invitation would have no sender.
+	rec := at.invitation(openapi.ADMIN, id, "de")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "CLUB_NAME_MISSING") {
+		t.Fatalf("without club name: %d %s", rec.Code, rec.Body)
+	}
+	if rec := at.call(openapi.ADMIN, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`); rec.Code != http.StatusOK {
+		t.Fatalf("set club name: %d %s", rec.Code, rec.Body)
+	}
+
+	for _, role := range []openapi.AppRole{openapi.ADMIN, openapi.SECRETARY, openapi.TREASURER, openapi.TRAINER, openapi.READONLY} {
+		rec := at.invitation(role, id, "de-DE,de;q=0.9")
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.HasPrefix(body, "%PDF-") {
+			t.Fatalf("%s: %d %s", role, rec.Code, body)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/pdf" {
+			t.Errorf("Content-Type = %q", got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q", got)
+		}
+		if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="invitation-2026-03-20.pdf"` {
+			t.Errorf("Content-Disposition = %q", got)
+		}
+		for _, want := range []string{"(TV Musterstadt e.V.) Tj", "Einladung zur Mitgliederversammlung", "(TOP 1) Tj", "(Wahlen) Tj", "Uhrzeit: 19:00 Uhr"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: PDF lacks %q", role, want)
+			}
+		}
+	}
+	if body := at.invitation(openapi.READONLY, id, "en").Body.String(); !strings.Contains(body, "Invitation to the general meeting") {
+		t.Error("no English invitation")
+	}
+	if body := at.invitation(openapi.READONLY, id, "fr").Body.String(); !strings.Contains(body, "Ordre du jour") {
+		t.Error("no French invitation")
+	}
+
+	if rec := at.invitation(openapi.ADMIN, "missing", "de"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown assembly: %d", rec.Code)
+	}
+	rec = at.call(openapi.ADMIN, http.MethodPost, "/api/v2/events", strings.Replace(assemblyEventBody, `"assembly"`, `"meeting"`, 1))
+	if rec := at.invitation(openapi.ADMIN, between(rec.Body.String(), `"id":"`, `"`), "de"); rec.Code != http.StatusNotFound {
+		t.Errorf("invitation to a meeting: %d, want 404", rec.Code)
+	}
+}
+
+// A device that may not read members.core gets 403, a broken database 500;
+// neither gets a PDF.
+func TestAssemblyInvitationErrors(t *testing.T) {
+	locked := newAssemblyTest(t)
+	lockedID := locked.createAssembly()
+	lockClub(t, locked.conn)
+	if rec := locked.invitation(openapi.ADMIN, lockedID, "de"); rec.Code != http.StatusForbidden || strings.HasPrefix(rec.Body.String(), "%PDF") {
+		t.Errorf("without read permission: %d", rec.Code)
+	}
+
+	at := newAssemblyTest(t)
+	id := at.createAssembly()
+	if rec := at.call(openapi.ADMIN, http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`); rec.Code != http.StatusOK {
+		t.Fatalf("set club name: %d %s", rec.Code, rec.Body)
+	}
+	// Loading the agenda fails.
+	if _, err := at.conn.Exec(`DROP TABLE assembly_agenda_items`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := at.invitation(openapi.ADMIN, id, "de"); rec.Code != http.StatusInternalServerError || strings.HasPrefix(rec.Body.String(), "%PDF") {
+		t.Errorf("broken database: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// List and detail tell when the period of notice can no longer be kept.
+func TestAssemblyNoticeInJSON(t *testing.T) {
+	at := newAssemblyTest(t)
+	past := at.createAssembly() // 20 March 2026, in the past
+	rec := at.call(openapi.READONLY, http.MethodGet, "/api/v2/assemblies/"+past, "")
+	if !strings.Contains(rec.Body.String(), `"invitationDeadline":"2026-03-06"`) || !strings.Contains(rec.Body.String(), `"noticeShort":false`) {
+		t.Errorf("past assembly: %s", rec.Body)
+	}
+
+	soon := time.Now().AddDate(0, 0, 3).UTC().Format(time.RFC3339)
+	body := `{"title":"Außerordentliche MV","category":"assembly","start":"` + soon + `","end":"` + soon + `","timeZone":"UTC"}`
+	rec = at.call(openapi.SECRETARY, http.MethodPost, "/api/v2/events", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	soonID := between(rec.Body.String(), `"id":"`, `"`)
+	var list []assemblyJSON
+	rec = at.call(openapi.READONLY, http.MethodGet, "/api/v2/assemblies", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 2 {
+		t.Fatalf("list: %v %s", err, rec.Body)
+	}
+	for _, a := range list {
+		if want := a.EventID == soonID; a.NoticeShort != want {
+			t.Errorf("%s: noticeShort = %v, want %v", a.Title, a.NoticeShort, want)
+		}
+	}
+	// Without a period of notice it is never short.
+	if rec := at.call(openapi.SECRETARY, http.MethodPut, "/api/v2/assemblies/"+soonID, `{"noticeDays":0}`); !strings.Contains(rec.Body.String(), `"noticeShort":false`) {
+		t.Errorf("no notice: %s", rec.Body)
 	}
 }
