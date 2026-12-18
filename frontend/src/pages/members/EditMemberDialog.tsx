@@ -16,7 +16,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useTranslation} from "react-i18next";
 import React, {useEffect, useState} from "react";
-import {Member, Role, Group, ClubSection, Gender, genders, canEditData, canEditFinance} from "../../api/types";
+import {Member, Role, Group, ClubSection, Gender, genders, isGender, canEditData, canEditFinance} from "../../api/types";
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
 import {fetchSections} from "../../api/sections";
@@ -69,7 +69,12 @@ type Props = {
 export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}: Props) {
     const {t, i18n} = useTranslation();
     const language = pickerLanguage(i18n.language);
-    const [formData, setFormData] = useState<Member>({...member});
+    // A gender synced from another device may be a value this version does not
+    // know. The server would reject it on save, so the form starts with "not
+    // stated" instead and a hint tells the user.
+    const unknownGender = member.gender != null && !isGender(member.gender);
+    const [formData, setFormData] = useState<Member>(
+        unknownGender ? {...member, gender: null} : {...member});
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [expandedPanel, setExpandedPanel] = useState<string | false>('personal');
@@ -256,6 +261,8 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                                                                         label={t("members.table.header.gender")}
                                                                         value={formData.gender ?? ''}
                                                                         {...check("gender")}
+                                                                        {...(unknownGender && !problemOf("gender") && formData.gender == null
+                                                                            ? {helperText: t("members.gender.unknownHint")} : {})}
                                                                         onChange={(e) => handleChange("gender", e.target.value === '' ? null : e.target.value as Gender)}
                                                                         disabled={coreRO}>
                                     <MenuItem value="">{t("members.gender.none")}</MenuItem>

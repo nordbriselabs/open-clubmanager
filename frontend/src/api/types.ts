@@ -22,6 +22,15 @@ export type MemberSummary = {
 export const genders = ["female", "male", "diverse"] as const;
 export type Gender = typeof genders[number];
 
+/**
+ * Whether value is one of the known genders. A member synced from another
+ * device may carry any text in members.gender, so values are checked before
+ * they are translated or put into a form.
+ */
+export function isGender(value: unknown): value is Gender {
+    return typeof value === "string" && (genders as readonly string[]).includes(value);
+}
+
 export type Member = {
     id: string;
     versionToken?: string;

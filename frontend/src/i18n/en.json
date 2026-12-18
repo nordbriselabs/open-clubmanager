@@ -343,7 +343,7 @@
                 "number": "Member Number",
                 "birthday": "Birthday",
                 "gender": "Gender",
-                "phone":"Phone",
+                "phone": "Phone",
                 "phoneMobile": "Mobile",
                 "comment": "Comment",
                 "entryDate": "Entry Date",
@@ -395,7 +395,8 @@
             "none": "Not stated",
             "female": "female",
             "male": "male",
-            "diverse": "diverse"
+            "diverse": "diverse",
+            "unknownHint": "The stored value is unknown (e.g. from a newer device). Saving sets it to “Not stated”."
         }
     },
     "settings": {

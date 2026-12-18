@@ -395,7 +395,8 @@
             "none": "Keine Angabe",
             "female": "weiblich",
             "male": "männlich",
-            "diverse": "divers"
+            "diverse": "divers",
+            "unknownHint": "Der gespeicherte Wert ist unbekannt (z. B. von einem neueren Gerät). Beim Speichern wird „Keine Angabe“ gesetzt."
         }
     },
     "settings": {

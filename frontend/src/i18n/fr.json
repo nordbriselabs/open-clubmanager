@@ -343,7 +343,7 @@
                 "number": "Numéro de membre",
                 "birthday": "Date de naissance",
                 "gender": "Genre",
-                "phone":"Téléphone",
+                "phone": "Téléphone",
                 "phoneMobile": "Portable",
                 "comment": "Commentaire",
                 "entryDate": "Date d’entrée",
@@ -395,7 +395,8 @@
             "none": "Non renseigné",
             "female": "féminin",
             "male": "masculin",
-            "diverse": "divers"
+            "diverse": "divers",
+            "unknownHint": "La valeur enregistrée est inconnue (p. ex. d’un appareil plus récent). L’enregistrement la remplace par « Non renseigné »."
         }
     },
     "settings": {

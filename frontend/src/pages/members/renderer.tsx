@@ -1,5 +1,5 @@
 import React from 'react';
-import {MemberContainingNamedArtifact} from "../../api/types";
+import {isGender, MemberContainingNamedArtifact} from "../../api/types";
 import {Chip} from "@mui/material";
 import {useTranslation} from "react-i18next";
 
@@ -12,7 +12,10 @@ export function DateRenderer(props: CellRendererProps) {
 
 export function GenderRenderer(props: CellRendererProps) {
     const {t} = useTranslation();
-    const value = typeof props.value === "string" && props.value ? t([`members.gender.${props.value}`, props.value]) : "";
+    // Only known genders are translated: a value synced from another device
+    // could otherwise address any other translation key (e.g. "a.b" or "ns:key").
+    const value = isGender(props.value) ? t(`members.gender.${props.value}`)
+        : typeof props.value === "string" ? props.value : "";
     return <span>{value}</span>;
 }
 
