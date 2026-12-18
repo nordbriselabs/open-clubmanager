@@ -1,5 +1,5 @@
 import api from './api';
-import { Member, Role, Group, ClubSection } from './types';
+import { Member, Role, Group, ClubSection, knownGenderOrNull } from './types';
 import { DataClient } from './dataClient';
 
 export const httpApiClient: DataClient = {
@@ -21,6 +21,9 @@ export const httpApiClient: DataClient = {
             const { versionToken, ...memberData } = data;
             const res = await api.put<Member>(`/members/${data.id}`, {
                 ...memberData,
+                // Every update path goes through here, so an unknown gender
+                // from sync is dropped centrally instead of failing the save.
+                gender: knownGenderOrNull(memberData.gender),
                 expectedVersionToken: versionToken,
             });
             return res.data;

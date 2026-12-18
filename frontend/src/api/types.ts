@@ -31,6 +31,16 @@ export function isGender(value: unknown): value is Gender {
     return typeof value === "string" && (genders as readonly string[]).includes(value);
 }
 
+/**
+ * The gender to send to the server: a known value, otherwise null (not
+ * stated). The server rejects unknown values, so a member that carries one
+ * from sync could not be saved on any path (dialog, conflict resolution,
+ * import update) without this.
+ */
+export function knownGenderOrNull(value: unknown): Gender | null {
+    return isGender(value) ? value : null;
+}
+
 export type Member = {
     id: string;
     versionToken?: string;

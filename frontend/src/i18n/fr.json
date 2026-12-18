@@ -396,7 +396,7 @@
             "female": "féminin",
             "male": "masculin",
             "diverse": "divers",
-            "unknownHint": "La valeur enregistrée est inconnue (p. ex. d’un appareil plus récent). L’enregistrement la remplace par « Non renseigné »."
+            "unknownHint": "La valeur enregistrée n’est pas valide. L’enregistrement la remplace par « Non renseigné »."
         }
     },
     "settings": {

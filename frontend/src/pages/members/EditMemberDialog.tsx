@@ -70,11 +70,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     const {t, i18n} = useTranslation();
     const language = pickerLanguage(i18n.language);
     // A gender synced from another device may be a value this version does not
-    // know. The server would reject it on save, so the form starts with "not
-    // stated" instead and a hint tells the user.
+    // know. The server would reject it, so saving sends "not stated" instead
+    // (httpApiClient members.update); the field shows "not stated" and, if the
+    // device may change master data, a hint tells the user.
     const unknownGender = member.gender != null && !isGender(member.gender);
-    const [formData, setFormData] = useState<Member>(
-        unknownGender ? {...member, gender: null} : {...member});
+    const [formData, setFormData] = useState<Member>({...member});
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [expandedPanel, setExpandedPanel] = useState<string | false>('personal');
@@ -259,9 +259,9 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                                 </Grid>
                                 <Grid size={{xs: 12, sm: 6}}><TextField fullWidth select
                                                                         label={t("members.table.header.gender")}
-                                                                        value={formData.gender ?? ''}
+                                                                        value={isGender(formData.gender) ? formData.gender : ''}
                                                                         {...check("gender")}
-                                                                        {...(unknownGender && !problemOf("gender") && formData.gender == null
+                                                                        {...(unknownGender && !coreRO && !problemOf("gender") && !isGender(formData.gender)
                                                                             ? {helperText: t("members.gender.unknownHint")} : {})}
                                                                         onChange={(e) => handleChange("gender", e.target.value === '' ? null : e.target.value as Gender)}
                                                                         disabled={coreRO}>

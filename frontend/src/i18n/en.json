@@ -396,7 +396,7 @@
             "female": "female",
             "male": "male",
             "diverse": "diverse",
-            "unknownHint": "The stored value is unknown (e.g. from a newer device). Saving sets it to “Not stated”."
+            "unknownHint": "The stored value is not valid. Saving sets it to “Not stated”."
         }
     },
     "settings": {
