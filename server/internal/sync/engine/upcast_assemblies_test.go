@@ -178,7 +178,7 @@ func TestAssemblySyncs(t *testing.T) {
 		t.Errorf("a has %+v after reorder and delete on b", got.Agenda)
 	}
 
-	if err := a.store.DeleteEvent(ctx, ev.ID); err != nil {
+	if err := a.store.DeleteEvent(ctx, ev.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	syncAll(a, b)

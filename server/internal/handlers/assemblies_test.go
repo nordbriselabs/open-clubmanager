@@ -266,6 +266,32 @@ func TestAssemblyAgendaEndpoints(t *testing.T) {
 	}
 }
 
+// Agenda limits count characters like the UI (maxLength), not bytes:
+// umlauts take two bytes each in UTF-8.
+func TestAgendaLimitsCountCharacters(t *testing.T) {
+	at := newAssemblyTest(t)
+	items := "/api/v2/assemblies/" + at.createAssembly() + "/agenda-items"
+	for name, body := range map[string]string{
+		"title over limit": `{"title":"` + strings.Repeat("ä", 201) + `"}`,
+		"text over limit":  `{"title":"x","description":"` + strings.Repeat("ü", 5001) + `"}`,
+	} {
+		if rec := at.call(openapi.SECRETARY, http.MethodPost, items, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", name, rec.Code)
+		}
+	}
+	if n := countRows(t, at.conn, "assembly_agenda_items"); n != 0 {
+		t.Errorf("%d agenda items written by refused requests", n)
+	}
+	for name, body := range map[string]string{
+		"title at limit": `{"title":"` + strings.Repeat("ä", 200) + `"}`,
+		"text at limit":  `{"title":"x","description":"` + strings.Repeat("ü", 5000) + `"}`,
+	} {
+		if rec := at.call(openapi.SECRETARY, http.MethodPost, items, body); rec.Code != http.StatusCreated {
+			t.Errorf("%s: %d %s, want 201", name, rec.Code, rec.Body)
+		}
+	}
+}
+
 // Without write permission on members.core in the club, even an
 // administrator gets 403 and nothing is written.
 func TestAssemblyWritesNeedScope(t *testing.T) {

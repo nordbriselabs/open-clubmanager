@@ -137,18 +137,18 @@ func TestEventCRUD(t *testing.T) {
 		t.Errorf("unknown group: %v", err)
 	}
 
-	e, err = s.SetEventException(ctx, e.ID, *date("2026-10-20"), true)
+	e, err = s.SetEventException(ctx, e.ID, *date("2026-10-20"), true, false)
 	if err != nil || len(e.Exceptions) != 1 || e.Exceptions[0] != "2026-10-20" {
 		t.Fatalf("exception = %v, %v", e.Exceptions, err)
 	}
 
 	// Updating the series keeps exceptions and replaces the audience.
 	e, err = s.UpdateEvent(ctx, e.ID, EventInput{Title: "Training", Category: EventTraining, Start: start,
-		End: start.Add(2 * time.Hour), TimeZone: "Europe/Berlin", Recurrence: RecurWeekly, RoleIDs: []string{role.ID}})
+		End: start.Add(2 * time.Hour), TimeZone: "Europe/Berlin", Recurrence: RecurWeekly, RoleIDs: []string{role.ID}}, false)
 	if err != nil || len(e.Groups) != 0 || len(e.Roles) != 1 || len(e.Exceptions) != 1 || e.Location != nil {
 		t.Fatalf("updated = %+v, %v", e, err)
 	}
-	e, _ = s.SetEventException(ctx, e.ID, *date("2026-10-20"), false)
+	e, _ = s.SetEventException(ctx, e.ID, *date("2026-10-20"), false, false)
 	if len(e.Exceptions) != 0 {
 		t.Errorf("restored exception kept: %v", e.Exceptions)
 	}
@@ -165,7 +165,7 @@ func TestEventCRUD(t *testing.T) {
 	if occ := Occurrences(list, *date("2026-10-13"), *date("2026-10-27"), AudienceFilter{}); len(occ) != 3 {
 		t.Errorf("occurrences = %v", occDates(occ))
 	}
-	if err := s.DeleteEvent(ctx, e.ID); err != nil {
+	if err := s.DeleteEvent(ctx, e.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetEvent(ctx, e.ID); !errors.Is(err, ErrNotFound) {

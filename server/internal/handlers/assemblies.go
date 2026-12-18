@@ -3,10 +3,12 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -88,36 +90,35 @@ func (a *API) assemblyAccess(w http.ResponseWriter, r *http.Request, write bool)
 		return a.scopeAccess(w, r, false, "assemblies", db.ScopeMembersCore)
 	}
 	if !mayEditAssemblies(r) {
-		code := "FORBIDDEN"
-		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change assemblies"})
+		writeAssemblyForbidden(w)
 		return false
 	}
 	return a.scopeAccess(w, r, true, "assemblies", db.ScopeMembersCore)
 }
 
-// assemblyEventAccess refuses writes to an event that is or becomes an
-// assembly unless the login may edit assemblies. newCategory is the category
-// the request sets ("" when it sets none); the stored event is looked up by
-// id ("" for a new event). An unknown event is left to the handler (404).
-func assemblyEventAccess(w http.ResponseWriter, r *http.Request, st *store.Store, id, newCategory string) bool {
-	assembly := newCategory == store.EventAssembly
-	if !assembly && id != "" {
-		e, err := st.GetEvent(r.Context(), id)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			writeStoreError(w, err, "", "failed to load event")
-			return false
-		}
-		assembly = err == nil && e.Category == store.EventAssembly
-	}
-	if assembly && !mayEditAssemblies(r) {
-		code := "FORBIDDEN"
-		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change assemblies"})
+func writeAssemblyForbidden(w http.ResponseWriter) {
+	code := "FORBIDDEN"
+	writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change assemblies"})
+}
+
+// newAssemblyAccess refuses creating an event of category assembly unless
+// the login may edit assemblies. Changes to stored events are checked by the
+// store inside the write transaction (mayEditAssemblies, ErrAssemblyForbidden).
+func newAssemblyAccess(w http.ResponseWriter, r *http.Request, category string) bool {
+	if category == store.EventAssembly && !mayEditAssemblies(r) {
+		writeAssemblyForbidden(w)
 		return false
 	}
 	return true
 }
 
+// writeAssemblyError maps the assembly errors of the store and falls back to
+// writeStoreError.
 func writeAssemblyError(w http.ResponseWriter, err error, notFound, failure string) {
+	if errors.Is(err, store.ErrAssemblyForbidden) {
+		writeAssemblyForbidden(w)
+		return
+	}
 	if errors.Is(err, store.ErrAgendaChanged) {
 		code := "AGENDA_CHANGED"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
@@ -145,12 +146,13 @@ func decodeAgendaItem(w http.ResponseWriter, r *http.Request) (store.AgendaItemI
 		return store.AgendaItemInput{}, false
 	}
 	in := store.AgendaItemInput{Title: strings.TrimSpace(req.Title)}
-	if in.Title == "" || len(in.Title) > maxAgendaTitle {
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > maxAgendaTitle {
 		badRequest(w, "title is required (at most 200 characters)")
 		return in, false
 	}
-	var valid bool
-	if in.Description, valid = trimmed(req.Description, maxAgendaDescription); !valid {
+	// Limits count characters, as the UI does (maxLength), not bytes.
+	in.Description, _ = trimmed(req.Description, math.MaxInt)
+	if in.Description != nil && utf8.RuneCountInString(*in.Description) > maxAgendaDescription {
 		badRequest(w, "description is too long")
 		return in, false
 	}

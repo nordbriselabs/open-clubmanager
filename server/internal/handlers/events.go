@@ -169,7 +169,7 @@ func (a *API) CreateEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in, ok := decodeEvent(w, r)
-	if !ok || !assemblyEventAccess(w, r, st, "", in.Category) {
+	if !ok || !newAssemblyAccess(w, r, in.Category) {
 		return
 	}
 	e, err := st.CreateEvent(r.Context(), in)
@@ -202,12 +202,12 @@ func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	in, ok := decodeEvent(w, r)
-	if !ok || !assemblyEventAccess(w, r, st, id, in.Category) {
+	if !ok {
 		return
 	}
-	e, err := st.UpdateEvent(r.Context(), id, in)
+	e, err := st.UpdateEvent(r.Context(), id, in, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to update event")
+		writeAssemblyError(w, err, "event not found", "failed to update event")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))
@@ -217,11 +217,11 @@ func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 // DeleteEvent: DELETE /api/v2/events/{id}.
 func (a *API) DeleteEvent(w http.ResponseWriter, r *http.Request, id string) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	if err := st.DeleteEvent(r.Context(), id); err != nil {
-		writeStoreError(w, err, "event not found", "failed to delete event")
+	if err := st.DeleteEvent(r.Context(), id, mayEditAssemblies(r)); err != nil {
+		writeAssemblyError(w, err, "event not found", "failed to delete event")
 		return
 	}
 	st.Audit(r.Context(), "DELETE", "Event", id, currentUserID(r))
@@ -231,7 +231,7 @@ func (a *API) DeleteEvent(w http.ResponseWriter, r *http.Request, id string) {
 // AddEventException: POST /api/v2/events/{id}/exceptions.
 func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id string) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
 	var req openapi.EventExceptionRequest
@@ -239,9 +239,9 @@ func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id strin
 		badRequest(w, "date (YYYY-MM-DD) is required")
 		return
 	}
-	e, err := st.SetEventException(r.Context(), id, req.Date.Time, true)
+	e, err := st.SetEventException(r.Context(), id, req.Date.Time, true, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to exclude occurrence")
+		writeAssemblyError(w, err, "event not found", "failed to exclude occurrence")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))
@@ -251,12 +251,12 @@ func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id strin
 // RemoveEventException: DELETE /api/v2/events/{id}/exceptions/{date}.
 func (a *API) RemoveEventException(w http.ResponseWriter, r *http.Request, id string, date openapi_types.Date) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	e, err := st.SetEventException(r.Context(), id, date.Time, false)
+	e, err := st.SetEventException(r.Context(), id, date.Time, false, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to restore occurrence")
+		writeAssemblyError(w, err, "event not found", "failed to restore occurrence")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))

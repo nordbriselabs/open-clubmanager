@@ -71,7 +71,7 @@ func TestTaskLinkedEventInvalid(t *testing.T) {
 	ctx := context.Background()
 	s, conn := newTestStore(t)
 	gone := newLinkTestEvent(t, s, "Abgesagt")
-	if err := s.DeleteEvent(ctx, gone.ID); err != nil {
+	if err := s.DeleteEvent(ctx, gone.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"no-such-event", gone.ID} {
@@ -110,7 +110,7 @@ func TestTaskLinkedEventDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteEvent(ctx, fest.ID); err != nil {
+	if err := s.DeleteEvent(ctx, fest.ID, false); err != nil {
 		t.Fatal(err)
 	}
 

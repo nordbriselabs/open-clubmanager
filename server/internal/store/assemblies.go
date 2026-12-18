@@ -22,6 +22,37 @@ const DefaultNoticeDays = 14
 // deleted in the meantime (also on another device).
 var ErrAgendaChanged = errors.New("agenda changed")
 
+// ErrAssemblyForbidden is returned when a write would change an event that
+// is, or would become, an assembly and the caller may not edit assemblies.
+var ErrAssemblyForbidden = errors.New("assembly may not be changed")
+
+// checkAssemblyRight refuses, inside the write transaction, a write to the
+// live event id when it is stored as an assembly or newCategory makes it one
+// and mayEditAssemblies is false. Reading the stored category in the same
+// transaction as the write closes the gap in which a sync apply could turn
+// the event into an assembly. An unknown event passes; the write then
+// reports ErrNotFound.
+func checkAssemblyRight(w *writer, id, newCategory string, mayEditAssemblies bool) error {
+	if mayEditAssemblies {
+		return nil
+	}
+	if newCategory == EventAssembly {
+		return ErrAssemblyForbidden
+	}
+	var category string
+	err := w.QueryRowContext(w.ctx, `SELECT category FROM events WHERE id = ? AND deleted_at IS NULL`, id).Scan(&category)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if category == EventAssembly {
+		return ErrAssemblyForbidden
+	}
+	return nil
+}
+
 // AgendaItem is one item of an assembly's agenda.
 type AgendaItem struct {
 	ID          string

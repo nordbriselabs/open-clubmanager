@@ -289,7 +289,7 @@ func TestAssemblyFollowsEvent(t *testing.T) {
 	}
 
 	in.Category = EventMeeting
-	if _, err := s.UpdateEvent(ctx, ev.ID, in); err != nil {
+	if _, err := s.UpdateEvent(ctx, ev.ID, in, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAssembly(ctx, ev.ID); !errors.Is(err, ErrNotFound) {
@@ -299,7 +299,7 @@ func TestAssemblyFollowsEvent(t *testing.T) {
 		t.Errorf("list = %+v", list)
 	}
 	in.Category = EventAssembly
-	if _, err := s.UpdateEvent(ctx, ev.ID, in); err != nil {
+	if _, err := s.UpdateEvent(ctx, ev.ID, in, true); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.GetAssembly(ctx, ev.ID)
@@ -307,7 +307,7 @@ func TestAssemblyFollowsEvent(t *testing.T) {
 		t.Errorf("agenda after switching back: %+v, %v", a, err)
 	}
 
-	if err := s.DeleteEvent(ctx, ev.ID); err != nil {
+	if err := s.DeleteEvent(ctx, ev.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	var live int
@@ -363,5 +363,84 @@ func TestRecurringAssemblyStaysReadable(t *testing.T) {
 	}
 	if _, err := s.GetAssembly(ctx, ev.ID); err != nil {
 		t.Errorf("recurring assembly: %v", err)
+	}
+}
+
+// Without the right to edit assemblies, no write to an event that is (or
+// would become) an assembly reaches the database or the outbox. The stored
+// category is read inside the write transaction, so an event that became an
+// assembly through sync after the handler looked at it is refused too.
+func TestEventWritesNeedAssemblyRight(t *testing.T) {
+	s, conn := newTestStore(t)
+	ctx := context.Background()
+	in := assemblyInput("Vorstandstreffen")
+	in.Category = EventMeeting
+	ev, err := s.CreateEvent(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A sync apply turns the meeting into an assembly.
+	if _, err := conn.Exec(`UPDATE events SET category = 'assembly' WHERE id = ?`, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	countOutbox := func() int {
+		var n int
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM sync_outbox`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countOutbox()
+
+	renamed := in
+	renamed.Title = "Umbenannt"
+	if _, err := s.UpdateEvent(ctx, ev.ID, renamed, false); !errors.Is(err, ErrAssemblyForbidden) {
+		t.Errorf("update: %v, want ErrAssemblyForbidden", err)
+	}
+	if err := s.DeleteEvent(ctx, ev.ID, false); !errors.Is(err, ErrAssemblyForbidden) {
+		t.Errorf("delete: %v, want ErrAssemblyForbidden", err)
+	}
+	day := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
+	for _, excluded := range []bool{true, false} {
+		if _, err := s.SetEventException(ctx, ev.ID, day, excluded, false); !errors.Is(err, ErrAssemblyForbidden) {
+			t.Errorf("exception %v: %v, want ErrAssemblyForbidden", excluded, err)
+		}
+	}
+	if n := countOutbox(); n != before {
+		t.Errorf("outbox grew from %d to %d without the right", before, n)
+	}
+	got, err := s.GetEvent(ctx, ev.ID)
+	if err != nil || got.Title != "Vorstandstreffen" || len(got.Exceptions) != 0 {
+		t.Errorf("event changed without the right: %+v, %v", got, err)
+	}
+
+	// Making a stored non-assembly an assembly needs the right as well.
+	other, err := s.CreateEvent(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = countOutbox()
+	if _, err := s.UpdateEvent(ctx, other.ID, assemblyInput("Versammlung"), false); !errors.Is(err, ErrAssemblyForbidden) {
+		t.Errorf("update to assembly: %v, want ErrAssemblyForbidden", err)
+	}
+	if n := countOutbox(); n != before {
+		t.Errorf("outbox grew from %d to %d without the right", before, n)
+	}
+
+	// With the right, all of it works; ordinary events need no right.
+	if _, err := s.UpdateEvent(ctx, ev.ID, renamed, true); err != nil {
+		t.Errorf("update with the right: %v", err)
+	}
+	if _, err := s.SetEventException(ctx, ev.ID, day, true, true); err != nil {
+		t.Errorf("exception with the right: %v", err)
+	}
+	if err := s.DeleteEvent(ctx, ev.ID, true); err != nil {
+		t.Errorf("delete with the right: %v", err)
+	}
+	if err := s.DeleteEvent(ctx, other.ID, false); err != nil {
+		t.Errorf("delete of a meeting: %v", err)
+	}
+	if err := s.DeleteEvent(ctx, "missing", false); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete of a missing event: %v, want ErrNotFound", err)
 	}
 }
