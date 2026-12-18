@@ -5,7 +5,7 @@ routes:
 
 # General meeting
 
-Prepare the general meeting: date, period of notice and agenda in one place.
+Prepare the general meeting: date, period of notice, agenda, invitation and voting roll in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -50,13 +50,31 @@ Open ClubManager does not send the invitation. Print it or attach the PDF in you
 
 Every role that may see the meeting may create the invitation.
 
+## Voting rights and voting roll
+
+The **minimum voting age** says how old a member must be on the day of the meeting to vote. New meetings have 16 years. Enter the value from your statutes (0 to 100 years); it is saved as soon as you leave the field.
+
+A member may vote who, on the day of the meeting,
+
+- is a member: entry date empty or on or before the day of the meeting, exit date empty or on or after it (the exit date is the last day of membership), and
+- has the minimum age: whoever turns 16 on the day of the meeting may already vote with a minimum age of 16. Members born on 29 February turn a year older on 1 March in years without 29 February.
+
+The day of the meeting is the date of the event in its time zone. Under **Voting roll** you see how many members may vote and how many are below the minimum age.
+
+**Members without birthday** (or with a birthday after the day of the meeting) are not silently left out: they are shown separately and appear on the voting roll in a section of their own, "Without birthday – check the right to vote". Add the birthday to the member or check the age at the meeting.
+
+**PDF** and **CSV** download the voting roll. It holds member number, name and a column to sign, but no birthdays, contact or bank data. In the CSV file, cells that a spreadsheet would run as a formula are defused with an apostrophe.
+
+!!! note "Mind your statutes"
+    Open ClubManager only checks membership and age. Further rules of your statutes (e.g. no vote for supporting members or members in arrears) you have to apply to the list yourself.
+
 ## Who may do what?
 
-| Role | Meeting and agenda |
-|---|---|
-| **Administrator**, **Secretary** | create, change, delete |
-| **Treasurer**, **Trainer**, **Read Only** | view |
+| Role | Meeting, agenda and minimum age | Invitation and voting roll |
+|---|---|---|
+| **Administrator**, **Secretary** | create, change, delete | view, download |
+| **Treasurer**, **Trainer**, **Read Only** | view | view, download |
 
-With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings and agenda are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
+With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda and minimum age are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
 
 Deleting the event also removes period of notice and agenda. If you change the category to another one, the agenda is kept and shows again when you set the category back.

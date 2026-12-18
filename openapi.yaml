@@ -1659,6 +1659,11 @@ components:
         noticeDays:
           type: integer
           description: Period of notice in days the invitation is sent before the meeting (default 14).
+        votingMinAge:
+          type: integer
+          description: >-
+            Age in full years on the day of the meeting a member needs to vote
+            (default 16).
         invitationDeadline:
           type: string
           format: date
@@ -1675,13 +1680,51 @@ components:
           type: array
           description: Ordered by position, then id.
           items: { $ref: '#/components/schemas/AgendaItem' }
-      required: [eventId, title, location, start, end, allDay, timeZone, noticeDays, invitationDeadline, noticeShort, agenda]
+      required: [eventId, title, location, start, end, allDay, timeZone, noticeDays, votingMinAge, invitationDeadline, noticeShort, agenda]
     AssemblyInput:
       type: object
+      description: The details to change; at least one. A detail left out stays as it is.
       properties:
         noticeDays: { type: integer, minimum: 0, maximum: 365 }
-      required: [noticeDays]
+        votingMinAge: { type: integer, minimum: 0, maximum: 100 }
+      minProperties: 1
       additionalProperties: false
+    VotingRollEntry:
+      type: object
+      description: A member on the voting roll. It carries no birthday, contact or bank data.
+      properties:
+        memberId: { type: string }
+        number: { type: integer }
+        firstName: { type: string }
+        lastName: { type: string }
+      required: [memberId, number, firstName, lastName]
+    VotingRoll:
+      type: object
+      description: Who may vote at a general meeting.
+      properties:
+        eventId: { type: string }
+        date:
+          type: string
+          format: date
+          description: The day of the meeting, the local date of its start in the event's time zone.
+        minAge: { type: integer, description: The minimum voting age of the assembly. }
+        eligible:
+          type: array
+          description: >-
+            Members on the day of the meeting with at least the minimum age
+            that day, sorted by last name, first name and number.
+          items: { $ref: '#/components/schemas/VotingRollEntry' }
+        withoutBirthday:
+          type: array
+          description: >-
+            Members on the day of the meeting without a birthday, or with one
+            after that day; their right to vote has to be checked by hand.
+            Same order.
+          items: { $ref: '#/components/schemas/VotingRollEntry' }
+        underage:
+          type: integer
+          description: Number of members on the day of the meeting below the minimum age.
+      required: [eventId, date, minAge, eligible, withoutBirthday, underage]
     AgendaOrderInput:
       type: object
       properties:
@@ -4471,8 +4514,11 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [assemblies]
-      summary: Set the period of notice of a general meeting
-      description: Only the app roles ADMIN and SECRETARY on a device that may write `members.core`.
+      summary: Set the period of notice or the minimum voting age of a general meeting
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. Changes only the details the request names; 400 when
+        it names none or a value is out of range.
       operationId: updateAssembly
       security:
         - bearerAuth: []
@@ -4621,3 +4667,63 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /assemblies/{eventId}/voting-roll:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Who may vote at a general meeting
+      description: >-
+        A member may vote when they are a member on the day of the meeting
+        (entry date on or before it or not set, exit date on or after it or
+        not set; the exit date is the last day of membership) and have at
+        least the assembly's `votingMinAge` in full years that day (born on 29
+        February: a year older on 1 March in common years). Members without a
+        valid birthday are listed apart. Every app role on a device that may
+        read `members.core`, as for the assembly itself. 404 when the event
+        does not exist, is deleted or is not of category `assembly`.
+      operationId: getVotingRoll
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The voting roll.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VotingRoll' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/voting-roll/download:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the voting roll to sign (PDF or CSV)
+      description: |
+        The voting roll of `GET /assemblies/{eventId}/voting-roll` with an
+        empty signature column: number, last name and first name of the
+        members entitled to vote, then the members without birthday, marked
+        for a check (PDF: a section of its own; CSV: column "right to vote").
+        It holds no birthday, contact or bank data. CSV cells that a
+        spreadsheet would run as a formula get a leading apostrophe. Built
+        locally in the language of `Accept-Language` (de, en, fr; others fall
+        back to English); same rights as the voting roll. Responses carry
+        `Cache-Control: no-store`.
+      operationId: downloadVotingRoll
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+      responses:
+        '200':
+          description: The voting roll as a download (`Content-Disposition` attachment `voting-roll-<date>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }

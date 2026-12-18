@@ -71,6 +71,11 @@ export function downloadCensusReport(year: number, format: ReportFormat, lang: s
     return download('/reports/census', { year: String(year) }, `census-${year}`, format, lang);
 }
 
+/** The voting roll of an assembly with a signature column; date is the day of the meeting (YYYY-MM-DD). */
+export function downloadVotingRoll(eventId: string, date: string, format: ReportFormat, lang: string): Promise<void> {
+    return download(`/assemblies/${encodeURIComponent(eventId)}/voting-roll/download`, {}, `voting-roll-${date}`, format, lang);
+}
+
 export function downloadOutstandingFees(from: string, to: string, format: ReportFormat, lang: string): Promise<void> {
     return download('/reports/outstanding-fees', { from, to }, `outstanding-fees-${from}-${to}`, format, lang);
 }

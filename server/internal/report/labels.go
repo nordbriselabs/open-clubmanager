@@ -1,6 +1,6 @@
 // Package report builds the printable reports of the club (member list, cash
 // report, outstanding fees, inventory list, membership census, invitation to
-// the general meeting) from store data and renders them as PDF (via
+// the general meeting, voting roll) from store data and renders them as PDF (via
 // pdfdoc) or CSV. It does no access checks: the caller passes only data the
 // login may see and asks only for columns its role may read (see
 // Column.Scope).
@@ -88,6 +88,13 @@ var texts = map[string]Text{
 		"census.col.unknown": "ohne Angabe", "census.col.total": "gesamt",
 		"census.band.0": "bis 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "ab 61",
+		"voting.title": "Stimmliste", "voting.assembly": "Versammlung", "voting.date": "Versammlungstag",
+		"voting.minAge": "Mindestalter", "voting.years": "Jahre", "voting.eligible": "Stimmberechtigt",
+		"voting.noBirthday":     "Ohne Geburtstag – Stimmrecht prüfen",
+		"voting.noBirthdayHint": "Für diese Mitglieder ist kein gültiger Geburtstag eingetragen. Vor der Stimmabgabe das Alter prüfen.",
+		"voting.none":           "Keine stimmberechtigten Mitglieder.", "voting.col.number": "Nr.", "voting.col.lastName": "Name",
+		"voting.col.firstName": "Vorname", "voting.col.name": "Name", "voting.col.right": "Stimmrecht",
+		"voting.col.signature": "Unterschrift", "voting.right.yes": "ja", "voting.right.check": "prüfen: kein Geburtstag",
 		"assembly.title": "Einladung zur Mitgliederversammlung", "assembly.date": "Datum:", "assembly.time": "Uhrzeit:",
 		"assembly.timeSuffix": " Uhr", "assembly.place": "Ort:", "assembly.weekdaySep": ", ",
 		"assembly.intro":  "Hiermit laden wir alle Mitglieder herzlich zur Mitgliederversammlung ein.",
@@ -122,6 +129,13 @@ var texts = map[string]Text{
 		"census.col.diverse": "diverse", "census.col.unknown": "not stated", "census.col.total": "total",
 		"census.band.0": "up to 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 and over",
+		"voting.title": "Voting roll", "voting.assembly": "Meeting", "voting.date": "Date of the meeting",
+		"voting.minAge": "Minimum age", "voting.years": "years", "voting.eligible": "Entitled to vote",
+		"voting.noBirthday":     "Without birthday – check the right to vote",
+		"voting.noBirthdayHint": "These members have no valid birthday on record. Check their age before they vote.",
+		"voting.none":           "No members entitled to vote.", "voting.col.number": "No.", "voting.col.lastName": "Last name",
+		"voting.col.firstName": "First name", "voting.col.name": "Name", "voting.col.right": "Right to vote",
+		"voting.col.signature": "Signature", "voting.right.yes": "yes", "voting.right.check": "check: no birthday",
 		"assembly.title": "Invitation to the general meeting", "assembly.date": "Date:", "assembly.time": "Time:",
 		"assembly.timeSuffix": "", "assembly.place": "Venue:", "assembly.weekdaySep": ", ",
 		"assembly.intro":  "We cordially invite all members to the general meeting.",
@@ -157,6 +171,13 @@ var texts = map[string]Text{
 		"census.col.diverse": "divers", "census.col.unknown": "non précisé", "census.col.total": "total",
 		"census.band.0": "jusqu'à 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
 		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 et plus",
+		"voting.title": "Liste d'émargement des votants", "voting.assembly": "Assemblée", "voting.date": "Date de l'assemblée",
+		"voting.minAge": "Âge minimum", "voting.years": "ans", "voting.eligible": "Membres ayant le droit de vote",
+		"voting.noBirthday":     "Sans date de naissance – vérifier le droit de vote",
+		"voting.noBirthdayHint": "Aucune date de naissance valide n'est enregistrée pour ces membres. Vérifier leur âge avant le vote.",
+		"voting.none":           "Aucun membre n'a le droit de vote.", "voting.col.number": "N°", "voting.col.lastName": "Nom",
+		"voting.col.firstName": "Prénom", "voting.col.name": "Nom", "voting.col.right": "Droit de vote",
+		"voting.col.signature": "Signature", "voting.right.yes": "oui", "voting.right.check": "à vérifier : pas de date de naissance",
 		"assembly.title": "Convocation à l'assemblée générale", "assembly.date": "Date :", "assembly.time": "Heure :",
 		"assembly.timeSuffix": "", "assembly.place": "Lieu :", "assembly.weekdaySep": " ",
 		"assembly.intro":  "Nous invitons cordialement tous les membres à l'assemblée générale.",
