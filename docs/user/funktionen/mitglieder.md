@@ -47,6 +47,9 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 !!! info "Mitgliedsnummern"
     Mitgliedsnummern und E-Mail-Adressen müssen eindeutig sein. Bei der [Zusammenarbeit](../zusammenarbeit/index.md) kann es passieren, dass zwei Personen gleichzeitig dieselbe Nummer vergeben – das wird dann unter [Klärungsbedarf](../zusammenarbeit/konflikte.md) angezeigt.
 
+!!! info "Rechte bei der Zusammenarbeit"
+    Bei der [Zusammenarbeit](../zusammenarbeit/index.md) bestimmt die Rolle deines Geräts, was du an Mitgliedern ändern darfst. Neue Mitglieder anlegen kann nur, wer die Stammdaten (Name, Nummer, Daten der Mitgliedschaft) ändern darf. Darf deine Rolle Kontaktdaten (E-Mail, Telefon, Adresse) oder Bankdaten nicht ändern, lass diese Felder beim Anlegen leer; sonst lehnt Open ClubManager das Speichern ab und legt nichts an.
+
 ## Mitglieder löschen und austreten lassen
 
 - **Austritt:** Trage ein Austrittsdatum ein. Das Mitglied bleibt erhalten und zählt in den Statistiken als Austritt.

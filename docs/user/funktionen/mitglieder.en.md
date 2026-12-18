@@ -47,6 +47,9 @@ The details are grouped into collapsible sections:
 !!! info "Membership numbers"
     Membership numbers and email addresses must be unique. With [collaboration](../zusammenarbeit/index.md), two people may assign the same number at the same time; this then shows up under [Needs attention](../zusammenarbeit/konflikte.md).
 
+!!! info "Permissions with collaboration"
+    With [collaboration](../zusammenarbeit/index.md), the role of your device decides what you may change about members. Only someone who may change the core data (name, number, membership dates) can add new members. If your role may not change contact details (email, phone, address) or bank details, leave those fields empty when adding a member; otherwise Open ClubManager refuses to save and adds nothing.
+
 ## Leaving and deleting members
 
 - **Leaving the club:** enter an exit date. The member is kept and counts as an exit in the statistics.
