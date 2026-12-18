@@ -7,6 +7,8 @@ routes:
 
 Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
 
+![The reports page with the period at the top and one card per report](../assets/screenshots/reports.png){ .screenshot }
+
 At the top you choose the **period** (From/To). It applies to all reports on the page except the membership census and the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
 If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV files do not contain the name.

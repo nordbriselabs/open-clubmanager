@@ -7,6 +7,8 @@ routes:
 
 Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederversammlung, Kassenprüfung oder Versicherung, als **PDF** zum Ausdrucken oder als **CSV** für die Tabellenkalkulation. Die Berichte entstehen auf deinem Rechner; es werden keine Daten an einen Dienst geschickt.
 
+![Die Seite Berichte mit dem Zeitraum oben und je einer Karte pro Bericht](../assets/screenshots/reports.png){ .screenshot }
+
 Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite außer der Bestandserhebung und der Inventarliste; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
 Hast du in den [Einstellungen](einstellungen.md#ausdrucke) einen **Vereinsnamen für Ausdrucke** eingetragen, steht er oben auf jeder Seite aller Berichts-PDFs. Ohne Eintrag haben die PDFs keinen Kopf. In den CSV-Dateien steht der Name nicht.
