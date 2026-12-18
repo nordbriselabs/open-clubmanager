@@ -93,7 +93,7 @@ type AudienceFilter struct {
 // ValidEventCategory reports whether c is a known category.
 func ValidEventCategory(c string) bool {
 	switch c {
-	case EventTraining, EventFestival, EventMeeting, EventCompetition, EventOther:
+	case EventTraining, EventFestival, EventMeeting, EventCompetition, EventOther, EventAssembly:
 		return true
 	}
 	return false
@@ -233,7 +233,10 @@ func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 		if err := w.insert("events", values); err != nil {
 			return err
 		}
-		return writeAudiences(w, id, in)
+		if err := writeAudiences(w, id, in); err != nil {
+			return err
+		}
+		return ensureAssemblyOf(w, id, in)
 	})
 	if err != nil {
 		return Event{}, err
@@ -242,12 +245,22 @@ func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 }
 
 // UpdateEvent replaces a live event (the whole series). Exceptions are kept.
-func (s *Store) UpdateEvent(ctx context.Context, id string, in EventInput) (Event, error) {
+// An event that becomes an assembly gets its assembly row; one that stops
+// being an assembly keeps it and its agenda, which show again when the
+// category is set back. Without mayEditAssemblies an event that is or would
+// become an assembly is not changed (ErrAssemblyForbidden).
+func (s *Store) UpdateEvent(ctx context.Context, id string, in EventInput, mayEditAssemblies bool) (Event, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if err := checkAssemblyRight(w, id, in.Category, mayEditAssemblies); err != nil {
+			return err
+		}
 		if err := affected(w.update("events", `id = ? AND deleted_at IS NULL`, []any{id}, eventColumns(in))); err != nil {
 			return err
 		}
-		return writeAudiences(w, id, in)
+		if err := writeAudiences(w, id, in); err != nil {
+			return err
+		}
+		return ensureAssemblyOf(w, id, in)
 	})
 	if err != nil {
 		return Event{}, err
@@ -338,14 +351,28 @@ func writeAudiences(w *writer, eventID string, in EventInput) error {
 	return nil
 }
 
-// DeleteEvent tombstones an event with its audiences, exceptions and attendance.
-func (s *Store) DeleteEvent(ctx context.Context, id string) error {
+// ensureAssemblyOf gives an event written with category assembly its
+// assembly row.
+func ensureAssemblyOf(w *writer, id string, in EventInput) error {
+	if in.Category != EventAssembly {
+		return nil
+	}
+	return ensureAssembly(w, id)
+}
+
+// DeleteEvent tombstones an event with its audiences, exceptions, attendance
+// and, for an assembly, its details and agenda. Without mayEditAssemblies an
+// assembly is not deleted (ErrAssemblyForbidden).
+func (s *Store) DeleteEvent(ctx context.Context, id string, mayEditAssemblies bool) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
+		if err := checkAssemblyRight(w, id, "", mayEditAssemblies); err != nil {
+			return err
+		}
 		tombstone := row{"deleted_at": db.Now()}
 		if err := affected(w.update("events", `id = ? AND deleted_at IS NULL`, []any{id}, tombstone)); err != nil {
 			return err
 		}
-		for _, table := range []string{"event_audiences", "event_exceptions", "event_attendance"} {
+		for _, table := range []string{"event_audiences", "event_exceptions", "event_attendance", "assemblies", "assembly_agenda_items"} {
 			if _, err := w.update(table, `event_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
 				return err
 			}
@@ -355,9 +382,13 @@ func (s *Store) DeleteEvent(ctx context.Context, id string) error {
 }
 
 // SetEventException excludes (or, with excluded false, restores) the
-// occurrence of a live event on the given local date.
-func (s *Store) SetEventException(ctx context.Context, id string, date time.Time, excluded bool) (Event, error) {
+// occurrence of a live event on the given local date. Without
+// mayEditAssemblies an assembly is not changed (ErrAssemblyForbidden).
+func (s *Store) SetEventException(ctx context.Context, id string, date time.Time, excluded, mayEditAssemblies bool) (Event, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if err := checkAssemblyRight(w, id, "", mayEditAssemblies); err != nil {
+			return err
+		}
 		var one int
 		err := w.QueryRowContext(ctx, `SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL`, id).Scan(&one)
 		if err != nil {

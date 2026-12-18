@@ -76,6 +76,10 @@ const SHOTS = [
     ['events-list', '/events', async (page) => {
         await page.getByRole('button', { name: exact('events.views.list') }).click();
     }],
+    // The general meeting of the demo data with its agenda.
+    ['assemblies', '/assemblies', async (page) => {
+        await page.getByRole('heading', { name: t('assemblies.agenda') }).waitFor();
+    }],
     ['attendance', '/attendance'],
     ['attendance-stats', '/attendance', async (page) => {
         await page.getByRole('tab', { name: t('attendance.tabs.stats') }).click();

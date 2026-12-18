@@ -14,6 +14,8 @@ import {
     TextField,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { canEditAssemblies } from '../../api/assemblies';
+import { useAuth } from '../../context/AuthContext';
 import { fetchGroups } from '../../api/groups';
 import { fetchRoles } from '../../api/roles';
 import { fetchSections } from '../../api/sections';
@@ -25,6 +27,7 @@ import {
     EventCategory,
     EventInput,
     EventRecurrence,
+    knownCategory,
     localTimeZone,
     NamedRef,
     ymd,
@@ -44,6 +47,9 @@ const localDateTime = (d: Date) => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMi
 
 export default function EventDialog({ event, initialDate, onClose, onSave }: Props) {
     const { t } = useTranslation();
+    const { appRole } = useAuth();
+    // Only administrators and secretaries may create general meetings.
+    const categories = EVENT_CATEGORIES.filter((c) => c !== 'assembly' || canEditAssemblies(appRole) || event?.category === 'assembly');
     const [groups, setGroups] = useState<NamedRef[]>([]);
     const [sections, setSections] = useState<NamedRef[]>([]);
     const [roles, setRoles] = useState<NamedRef[]>([]);
@@ -57,7 +63,7 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
     const endDate = event ? new Date(event.end) : new Date(defaultStart.getTime() + 90 * 60000);
 
     const [title, setTitle] = useState(event?.title ?? '');
-    const [category, setCategory] = useState<EventCategory>(event?.category ?? 'training');
+    const [category, setCategory] = useState<EventCategory>(event ? knownCategory(event.category) : 'training');
     const [allDay, setAllDay] = useState(event?.allDay ?? false);
     const [start, setStart] = useState(localDateTime(startDate));
     const [end, setEnd] = useState(localDateTime(endDate));
@@ -82,7 +88,10 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
     const startValue = allDay ? new Date(`${startDay}T00:00`) : new Date(start);
     const endValue = allDay ? addDays(new Date(`${endDay}T00:00`), 1) : new Date(end);
     const timesValid = !Number.isNaN(startValue.getTime()) && !Number.isNaN(endValue.getTime()) && endValue >= startValue;
-    const untilValid = recurrence === 'none' || !until || until >= ymd(startValue);
+    // A general meeting never recurs.
+    const assembly = category === 'assembly';
+    const effectiveRecurrence: EventRecurrence = assembly ? 'none' : recurrence;
+    const untilValid = effectiveRecurrence === 'none' || !until || until >= ymd(startValue);
     const valid = title.trim() !== '' && timesValid && untilValid;
 
     const save = async () => {
@@ -92,7 +101,7 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
                 title: title.trim(), category, allDay, timeZone: event?.timeZone && event.timeZone !== 'UTC' ? event.timeZone : localTimeZone(),
                 start: startValue.toISOString(), end: endValue.toISOString(),
                 location: location.trim() || undefined, description: description.trim() || undefined,
-                recurrence, recurrenceUntil: recurrence !== 'none' && until ? until : undefined,
+                recurrence: effectiveRecurrence, recurrenceUntil: effectiveRecurrence !== 'none' && until ? until : undefined,
                 groupIds: groupSel.map((g) => g.id), sectionIds: sectionSel.map((s) => s.id), roleIds: roleSel.map((r) => r.id),
             });
         } finally {
@@ -116,7 +125,7 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
                         <Grid size={{ xs: 12, sm: 6 }}>
                             <TextField select fullWidth label={t('events.fields.category')} value={category}
                                        onChange={(e) => setCategory(e.target.value as EventCategory)}>
-                                {EVENT_CATEGORIES.map((c) => <MenuItem key={c} value={c}>{t(`events.category.${c}`)}</MenuItem>)}
+                                {categories.map((c) => <MenuItem key={c} value={c}>{t(`events.category.${c}`)}</MenuItem>)}
                             </TextField>
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
@@ -153,13 +162,14 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
                             </Grid>
                         </>}
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField select fullWidth label={t('events.fields.recurrence')} value={recurrence}
+                            <TextField select fullWidth label={t('events.fields.recurrence')} value={effectiveRecurrence}
+                                       disabled={assembly} helperText={assembly ? t('events.assemblyNoRecurrence') : undefined}
                                        onChange={(e) => setRecurrence(e.target.value as EventRecurrence)}>
                                 {EVENT_RECURRENCES.map((r) => <MenuItem key={r} value={r}>{t(`events.recurrence.${r}`)}</MenuItem>)}
                             </TextField>
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            {recurrence !== 'none' && (
+                            {effectiveRecurrence !== 'none' && (
                                 <TextField fullWidth type="date" label={t('events.fields.until')} value={until} error={!untilValid}
                                            helperText={t('events.untilHelp')} onChange={(e) => setUntil(e.target.value)}
                                            slotProps={{ inputLabel: { shrink: true } }} />

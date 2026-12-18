@@ -63,7 +63,7 @@ var (
 	feeErika, feeMax                        = uid(42), uid(43)
 	qualTrainer, qualClearance              = uid(50), uid(51)
 	householdOne                            = uid(60)
-	eventTraining, eventOld                 = uid(70), uid(71)
+	eventTraining, eventOld, eventAssembly  = uid(70), uid(71), uid(72)
 	sepaRun                                 = uid(80)
 	feeModelAdult, feeModelOld              = uid(90), uid(91)
 	feeRun                                  = uid(92)
@@ -246,6 +246,13 @@ var upgradeSeeds = map[int64][]seedRow{
 	23: {
 		{table: "group_qualification_rules", set: map[string]any{"id": uid(120), "group_id": groupYouth, "type_id": qualTrainer, "created_at": tsMar, "updated_at": tsMar}},
 		{table: "group_qualification_rules", set: map[string]any{"id": uid(121), "group_id": groupOld, "type_id": qualClearance, "updated_at": tsDel, "deleted_at": tsDel}},
+	},
+	24: {
+		{table: "events", set: map[string]any{"id": eventAssembly, "title": "Jahreshauptversammlung", "starts_at": dateOne, "ends_at": dateOne, "category": "assembly", "created_at": tsMar, "updated_at": tsMar}},
+		{table: "assemblies", set: map[string]any{"event_id": eventAssembly, "notice_days": 21, "created_at": tsMar, "updated_at": tsMar}},
+		{table: "assemblies", set: map[string]any{"event_id": eventOld, "notice_days": 14, "updated_at": tsDel, "deleted_at": tsDel}},
+		{table: "assembly_agenda_items", set: map[string]any{"id": uid(130), "event_id": eventAssembly, "position": 1, "title": "Bericht des Vorstands", "description": "Rückblick auf das Jahr", "created_at": tsMar, "updated_at": tsMar}},
+		{table: "assembly_agenda_items", set: map[string]any{"id": uid(131), "event_id": eventOld, "position": 2, "title": "Alt", "updated_at": tsDel, "deleted_at": tsDel}},
 	},
 }
 

@@ -1415,7 +1415,7 @@ components:
       required: [table, rowId, column, value, keptRowId, detectedAt]
     EventCategory:
       type: string
-      enum: [training, festival, meeting, competition, other]
+      enum: [training, festival, meeting, competition, assembly, other]
     EventRecurrence:
       type: string
       description: Repetition of the event; `biweekly` means every 14 days.

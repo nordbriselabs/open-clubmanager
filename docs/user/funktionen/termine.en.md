@@ -21,7 +21,7 @@ Click **Add event** and fill in:
 
 | Field | Note |
 |---|---|
-| **Title** and **category** | Training, Festival, Meeting, Competition or Other; the category sets the colour in the calendar |
+| **Title** and **category** | Training, Festival, Meeting, Competition, [General meeting](mitgliederversammlung.md) or Other; the category sets the colour in the calendar. A general meeting never repeats and only administrators and secretaries create one |
 | **All day** | for multi-day events such as tournaments or camps |
 | **Start** / **End** | |
 | **Recurrence** | never, weekly, every 2 weeks or monthly; with **Repeat until** (empty = no end) |

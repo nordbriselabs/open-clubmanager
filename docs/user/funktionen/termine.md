@@ -21,7 +21,7 @@ Klicke auf **Termin anlegen** und fülle aus:
 
 | Feld | Hinweis |
 |---|---|
-| **Titel** und **Kategorie** | Training, Fest, Versammlung, Wettkampf oder Sonstiges – die Kategorie bestimmt die Farbe im Kalender |
+| **Titel** und **Kategorie** | Training, Fest, Versammlung, Wettkampf, [Mitgliederversammlung](mitgliederversammlung.md) oder Sonstiges – die Kategorie bestimmt die Farbe im Kalender. Eine Mitgliederversammlung wird nie wiederholt und nur von Administrator und Schriftführer angelegt |
 | **Ganztägig** | für mehrtägige Veranstaltungen wie Turniere oder Freizeiten |
 | **Beginn** / **Ende** | |
 | **Wiederholung** | keine, wöchentlich, alle 14 Tage oder monatlich; mit **Wiederholen bis** (leer = ohne Ende) |

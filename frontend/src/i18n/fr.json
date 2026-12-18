@@ -755,6 +755,7 @@
         "households": "Familles & foyers",
         "events": "Événements",
         "attendance": "Présences",
+        "assemblies": "Assemblée générale",
         "reports": "Rapports"
     },
     "honors": {
@@ -1034,6 +1035,7 @@
             "festival": "Fête",
             "meeting": "Assemblée",
             "competition": "Compétition",
+            "assembly": "Assemblée générale",
             "other": "Autre"
         },
         "recurrence": {
@@ -1048,7 +1050,38 @@
         },
         "attendance": "Présences",
         "tasks": "Tâches de préparation",
-        "tasksEmpty": "Aucune tâche n'est liée à cet événement."
+        "tasksEmpty": "Aucune tâche n'est liée à cet événement.",
+        "agenda": "Ordre du jour",
+        "assemblyNoRecurrence": "Une assemblée générale ne se répète pas."
+    },
+    "assemblies": {
+        "title": "Assemblée générale",
+        "subtitle": "Délai de convocation et ordre du jour des assemblées générales.",
+        "select": "Assemblée",
+        "empty": "Pas encore d'assemblée générale. Crée sous Événements un événement de la catégorie « Assemblée générale ».",
+        "toEvents": "Vers les événements",
+        "forbidden": "Ton rôle sur cet appareil ne permet pas de voir les assemblées générales.",
+        "noticeDays": "Délai de convocation (jours)",
+        "noticeHelp": "La convocation doit partir autant de jours avant.",
+        "noticeInvalid": "0 à 365 jours",
+        "agenda": "Ordre du jour",
+        "agendaEmpty": "Pas encore de points à l'ordre du jour.",
+        "addItem": "Ajouter un point",
+        "newItem": "Nouveau point de l'ordre du jour",
+        "editItem": "Modifier le point",
+        "deleteItem": "Supprimer le point",
+        "confirmDelete": "Supprimer le point « {{title}} » ?",
+        "moveUp": "Monter",
+        "moveDown": "Descendre",
+        "itemNumber": "Point {{number}}",
+        "readOnly": "Seuls les administrateurs et les secrétaires peuvent modifier l'ordre du jour.",
+        "loadFailed": "Les assemblées générales n'ont pas pu être chargées.",
+        "saveFailed": "L'enregistrement a échoué.",
+        "agendaChanged": "L'ordre du jour a été modifié entre-temps et a été rechargé.",
+        "fields": {
+            "title": "Titre",
+            "description": "Explication"
+        }
     },
     "attendance": {
         "title": "Présences",

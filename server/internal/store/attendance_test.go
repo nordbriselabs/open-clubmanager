@@ -118,13 +118,13 @@ func TestAttendance(t *testing.T) {
 	}
 
 	// Excluding an occurrence hides its records; deleting the event removes them.
-	if _, err := s.SetEventException(ctx, training.ID, *date("2026-10-20"), true); err != nil {
+	if _, err := s.SetEventException(ctx, training.ID, *date("2026-10-20"), true, false); err != nil {
 		t.Fatal(err)
 	}
 	if records, _ := s.AttendanceRecords(ctx, from, to, AttendanceScope{All: true}, AttendanceFilter{}); len(records) != 3 {
 		t.Errorf("records after excluding 20 Oct = %d, want 3", len(records))
 	}
-	if err := s.DeleteEvent(ctx, training.ID); err != nil {
+	if err := s.DeleteEvent(ctx, training.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	var live int

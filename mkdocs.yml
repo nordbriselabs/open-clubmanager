@@ -112,6 +112,7 @@ plugins:
             Familien & Haushalte: Families & households
             Termine: Events
             Anwesenheit: Attendance
+            Mitgliederversammlung: General meeting
             Finanzen: Finances
             Inventar: Inventory
             Jubiläen & Ehrungen: Anniversaries & honors
@@ -166,6 +167,7 @@ nav:
       - Familien & Haushalte: funktionen/haushalte.md
       - Termine: funktionen/termine.md
       - Anwesenheit: funktionen/anwesenheit.md
+      - Mitgliederversammlung: funktionen/mitgliederversammlung.md
       - Finanzen: funktionen/finanzen.md
       - Inventar: funktionen/inventar.md
       - Jubiläen & Ehrungen: funktionen/ehrungen.md

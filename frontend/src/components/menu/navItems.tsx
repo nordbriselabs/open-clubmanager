@@ -6,6 +6,7 @@ import GroupsOutlined from "@mui/icons-material/GroupsOutlined";
 import FamilyRestroomOutlined from "@mui/icons-material/FamilyRestroomOutlined";
 import EventOutlined from "@mui/icons-material/EventOutlined";
 import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
+import GavelOutlined from "@mui/icons-material/GavelOutlined";
 import CelebrationOutlined from "@mui/icons-material/CelebrationOutlined";
 import TaskAltOutlined from "@mui/icons-material/TaskAltOutlined";
 import HistoryOutlined from "@mui/icons-material/HistoryOutlined";
@@ -47,6 +48,7 @@ export function useNavGroups(): NavGroup[] {
         { label: t("nav.members"), icon: <GroupsOutlined />, link: "/members" },
         ...(membersArea !== "none" ? [{ label: t("nav.events"), icon: <EventOutlined />, link: "/events" }] : []),
         ...(membersArea !== "none" ? [{ label: t("nav.attendance"), icon: <FactCheckOutlined />, link: "/attendance" }] : []),
+        ...(membersArea !== "none" ? [{ label: t("nav.assemblies"), icon: <GavelOutlined />, link: "/assemblies" }] : []),
         ...(membersArea !== "none" ? [{ label: t("nav.households"), icon: <FamilyRestroomOutlined />, link: "/households" }] : []),
         ...(canViewFinance ? [{ label: t("nav.finance"), icon: <AccountBalanceOutlined />, link: "/finance" }] : []),
         ...(inventoryArea !== "none" ? [{ label: t("nav.inventory"), icon: <Inventory2Outlined />, link: "/inventory" }] : []),

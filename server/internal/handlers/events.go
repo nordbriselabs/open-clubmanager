@@ -99,9 +99,11 @@ func decodeEvent(w http.ResponseWriter, r *http.Request) (store.EventInput, bool
 	case in.Title == "" || len(in.Title) > 200:
 		badRequest(w, "title is required (at most 200 characters)")
 	case !store.ValidEventCategory(in.Category):
-		badRequest(w, "category must be training, festival, meeting, competition or other")
+		badRequest(w, "category must be training, festival, meeting, competition, assembly or other")
 	case !store.ValidEventRecurrence(in.Recurrence):
 		badRequest(w, "recurrence must be none, weekly, biweekly or monthly")
+	case in.Category == store.EventAssembly && in.Recurrence != store.RecurNone:
+		badRequest(w, "an assembly does not recur (recurrence must be none)")
 	case in.Start.IsZero() || in.End.Before(in.Start):
 		badRequest(w, "end must not be before start")
 	case in.End.Sub(in.Start) > 366*24*time.Hour:
@@ -167,7 +169,7 @@ func (a *API) CreateEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in, ok := decodeEvent(w, r)
-	if !ok {
+	if !ok || !newAssemblyAccess(w, r, in.Category) {
 		return
 	}
 	e, err := st.CreateEvent(r.Context(), in)
@@ -203,9 +205,9 @@ func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 	if !ok {
 		return
 	}
-	e, err := st.UpdateEvent(r.Context(), id, in)
+	e, err := st.UpdateEvent(r.Context(), id, in, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to update event")
+		writeAssemblyError(w, err, "event not found", "failed to update event")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))
@@ -218,8 +220,8 @@ func (a *API) DeleteEvent(w http.ResponseWriter, r *http.Request, id string) {
 	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	if err := st.DeleteEvent(r.Context(), id); err != nil {
-		writeStoreError(w, err, "event not found", "failed to delete event")
+	if err := st.DeleteEvent(r.Context(), id, mayEditAssemblies(r)); err != nil {
+		writeAssemblyError(w, err, "event not found", "failed to delete event")
 		return
 	}
 	st.Audit(r.Context(), "DELETE", "Event", id, currentUserID(r))
@@ -237,9 +239,9 @@ func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id strin
 		badRequest(w, "date (YYYY-MM-DD) is required")
 		return
 	}
-	e, err := st.SetEventException(r.Context(), id, req.Date.Time, true)
+	e, err := st.SetEventException(r.Context(), id, req.Date.Time, true, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to exclude occurrence")
+		writeAssemblyError(w, err, "event not found", "failed to exclude occurrence")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))
@@ -252,9 +254,9 @@ func (a *API) RemoveEventException(w http.ResponseWriter, r *http.Request, id st
 	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	e, err := st.SetEventException(r.Context(), id, date.Time, false)
+	e, err := st.SetEventException(r.Context(), id, date.Time, false, mayEditAssemblies(r))
 	if err != nil {
-		writeStoreError(w, err, "event not found", "failed to restore occurrence")
+		writeAssemblyError(w, err, "event not found", "failed to restore occurrence")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Event", id, currentUserID(r))
@@ -323,11 +325,11 @@ func defaultExportRange(now time.Time) (time.Time, time.Time) {
 // categoryNames are the CATEGORIES written to .ics files, by language.
 var categoryNames = map[string]map[string]string{
 	"de": {store.EventTraining: "Training", store.EventFestival: "Fest", store.EventMeeting: "Versammlung",
-		store.EventCompetition: "Wettkampf", store.EventOther: "Sonstiges"},
+		store.EventCompetition: "Wettkampf", store.EventAssembly: "Mitgliederversammlung", store.EventOther: "Sonstiges"},
 	"fr": {store.EventTraining: "Entraînement", store.EventFestival: "Fête", store.EventMeeting: "Assemblée",
-		store.EventCompetition: "Compétition", store.EventOther: "Autre"},
+		store.EventCompetition: "Compétition", store.EventAssembly: "Assemblée générale", store.EventOther: "Autre"},
 	"en": {store.EventTraining: "Training", store.EventFestival: "Festival", store.EventMeeting: "Meeting",
-		store.EventCompetition: "Competition", store.EventOther: "Other"},
+		store.EventCompetition: "Competition", store.EventAssembly: "General meeting", store.EventOther: "Other"},
 }
 
 func writeICS(w http.ResponseWriter, r *http.Request, filename, name string, occ []store.Occurrence) {

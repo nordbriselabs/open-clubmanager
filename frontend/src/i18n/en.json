@@ -1121,6 +1121,7 @@
         "households": "Families & households",
         "events": "Events",
         "attendance": "Attendance",
+        "assemblies": "General meeting",
         "reports": "Reports"
     },
     "honors": {
@@ -1400,6 +1401,7 @@
             "festival": "Festival",
             "meeting": "Meeting",
             "competition": "Competition",
+            "assembly": "General meeting",
             "other": "Other"
         },
         "recurrence": {
@@ -1414,7 +1416,38 @@
         },
         "attendance": "Attendance",
         "tasks": "Tasks to prepare",
-        "tasksEmpty": "No tasks are linked to this event."
+        "tasksEmpty": "No tasks are linked to this event.",
+        "agenda": "Agenda",
+        "assemblyNoRecurrence": "A general meeting does not repeat."
+    },
+    "assemblies": {
+        "title": "General meeting",
+        "subtitle": "Period of notice and agenda of the general meetings.",
+        "select": "Meeting",
+        "empty": "No general meeting yet. Create an event of the category \"General meeting\" under Events.",
+        "toEvents": "Go to events",
+        "forbidden": "Your role on this device may not see the general meetings.",
+        "noticeDays": "Period of notice (days)",
+        "noticeHelp": "The invitation must go out this many days before.",
+        "noticeInvalid": "0 to 365 days",
+        "agenda": "Agenda",
+        "agendaEmpty": "No agenda items yet.",
+        "addItem": "Add item",
+        "newItem": "New agenda item",
+        "editItem": "Edit agenda item",
+        "deleteItem": "Delete agenda item",
+        "confirmDelete": "Delete the agenda item \"{{title}}\"?",
+        "moveUp": "Move up",
+        "moveDown": "Move down",
+        "itemNumber": "Item {{number}}",
+        "readOnly": "Only administrators and secretaries can change the agenda.",
+        "loadFailed": "General meetings could not be loaded.",
+        "saveFailed": "Saving failed.",
+        "agendaChanged": "The agenda was changed in the meantime and has been reloaded.",
+        "fields": {
+            "title": "Title",
+            "description": "Explanation"
+        }
     },
     "attendance": {
         "title": "Attendance",

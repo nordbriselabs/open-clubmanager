@@ -13,11 +13,11 @@ Es gilt immer die strengere der beiden Regeln.
 |---|---|
 | **Administrator** | alles, inklusive Benutzerverwaltung |
 | **Kassenwart** | Vereinsdaten bearbeiten, Finanzen sehen und bearbeiten |
-| **Schriftführer** | Vereinsdaten bearbeiten, Qualifikationen sehen und pflegen; keine Finanzen |
+| **Schriftführer** | Vereinsdaten bearbeiten, Qualifikationen sehen und pflegen, [Mitgliederversammlungen](../funktionen/mitgliederversammlung.md) mit Tagesordnung pflegen; keine Finanzen |
 | **Trainer** | alles ansehen wie „Nur lesen“; zusätzlich Anwesenheit für die eigenen Gruppen und Abteilungen erfassen |
 | **Nur lesen** | Daten ansehen, nichts ändern; keine Finanzen |
 
-„Vereinsdaten“ sind Mitglieder, Vereinsstruktur, Inventar, Termine, Haushalte und Aufgaben.
+„Vereinsdaten“ sind Mitglieder, Vereinsstruktur, Inventar, Termine, Haushalte und Aufgaben. Mitgliederversammlungen und ihre Tagesordnung ändern nur **Administrator** und **Schriftführer**.
 
 „Keine Finanzen“ heißt: kein Kassenbuch, keine Beiträge und Beitragsmodelle, keine Lastschriften, kein Zahlungsabgleich, keine Zuwendungsbestätigungen, kein [Kassenbericht](../funktionen/berichte.md) – und im [Verlauf](../funktionen/verlauf.md) keine Einträge dazu.
 
