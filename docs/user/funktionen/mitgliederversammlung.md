@@ -5,7 +5,7 @@ routes:
 
 # Mitgliederversammlung
 
-Bereite die Mitgliederversammlung vor: Termin, Ladungsfrist, Tagesordnung und Stimmliste an einem Ort.
+Bereite die Mitgliederversammlung vor: Termin, Ladungsfrist, Tagesordnung, Einladung und Stimmliste an einem Ort.
 
 ![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -25,8 +25,12 @@ Die Versammlung erscheint im Kalender wie jeder andere Termin. Im Termin führt 
 
 Die **Ladungsfrist** gibt an, wie viele Tage vor der Versammlung die Einladung bei den Mitgliedern sein muss. Neue Versammlungen haben 14 Tage. Trage den Wert aus eurer Satzung ein (0 bis 365 Tage); er wird gespeichert, sobald du das Feld verlässt.
 
+Unter Titel und Datum steht, bis wann die Einladung spätestens raus muss: der Versammlungstag minus die Ladungsfrist. Gezählt werden Kalendertage in der Zeitzone des Termins; eine Umstellung auf Sommer- oder Winterzeit ändert daran nichts.
+
+Bleiben bis zum Versammlungstag weniger Tage als die Ladungsfrist, warnt die App: oben auf der Seite **Mitgliederversammlung** und auf der **Übersicht**. Ein Klick auf die Warnung in der Übersicht öffnet die Versammlung. Ist die Versammlung vorbei, verschwindet die Warnung.
+
 !!! note "Satzung beachten"
-    Open ClubManager prüft die Frist nach dem eingetragenen Wert, nicht nach eurer Satzung.
+    Open ClubManager prüft die Frist nach dem eingetragenen Wert, nicht nach eurer Satzung. Ob z. B. der Tag des Versands oder der Zugang bei den Mitgliedern zählt, regelt eure Satzung; plane im Zweifel ein paar Tage Puffer ein.
 
 ## Tagesordnung
 
@@ -35,6 +39,16 @@ Die **Ladungsfrist** gibt an, wie viele Tage vor der Versammlung die Einladung b
 - Über den Stift bearbeitest du einen Punkt, über den Papierkorb löschst du ihn.
 
 Hat jemand auf einem anderen Gerät die Tagesordnung gerade geändert, lädt die Seite sie neu, statt eine veraltete Reihenfolge zu speichern. Prüfe dann die Reihenfolge und verschiebe noch einmal.
+
+## Einladung als PDF
+
+**Einladung als PDF** erstellt die Einladung direkt auf deinem Rechner: mit Vereinsname, Titel, Datum, Uhrzeit (nicht bei ganztägigen Versammlungen), Ort und der durchnummerierten Tagesordnung samt Erläuterungen. Der Vereinsname steht oben auf jeder Seite. Ist noch keine Tagesordnung angelegt, steht dort „Die Tagesordnung folgt.“ Die Einladung entsteht in der Sprache der App (Deutsch, Englisch oder Französisch).
+
+Für die Einladung braucht die App den **Vereinsnamen für Ausdrucke**. Fehlt er, meldet sie das; ein Administrator trägt ihn unter **Einstellungen › Ausdrucke** ein. Der Name gilt nur auf dem jeweiligen Gerät.
+
+Open ClubManager verschickt die Einladung nicht. Drucke sie aus oder hänge das PDF in deinem eigenen Mailprogramm an.
+
+Die Einladung dürfen alle Rollen erstellen, die die Versammlung sehen dürfen.
 
 ## Stimmrecht und Stimmliste
 
@@ -56,7 +70,7 @@ Mit **PDF** und **CSV** lädst du die Stimmliste herunter. Sie enthält Mitglied
 
 ## Wer darf was?
 
-| Rolle | Versammlung, Tagesordnung und Mindestalter | Stimmliste |
+| Rolle | Versammlung, Tagesordnung und Mindestalter | Einladung und Stimmliste |
 |---|---|---|
 | **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen |
 | **Kassenwart**, **Trainer**, **Nur lesen** | ansehen | ansehen, herunterladen |

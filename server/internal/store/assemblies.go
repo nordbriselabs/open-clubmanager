@@ -21,6 +21,13 @@ const DefaultNoticeDays = 14
 // years on the day of the meeting.
 const DefaultVotingMinAge = 16
 
+// MaxNoticeDays and MaxVotingMinAge are the largest valid period of notice
+// and minimum voting age. A stored value outside 0..max reads as the default.
+const (
+	MaxNoticeDays   = 365
+	MaxVotingMinAge = 100
+)
+
 // ErrAgendaChanged is returned when a reorder does not name every live agenda
 // item of the assembly exactly once, for example because an item was added or
 // deleted in the meantime (also on another device).
@@ -102,6 +109,33 @@ func newAssembly(e Event) Assembly {
 	return Assembly{Event: e, NoticeDays: DefaultNoticeDays, VotingMinAge: DefaultVotingMinAge, Agenda: []AgendaItem{}}
 }
 
+// Notice is the state of an assembly's period of notice on one day.
+type Notice struct {
+	// Deadline is the last local date (DateLayout) on which the invitation
+	// keeps the period of notice: the meeting day minus NoticeDays.
+	Deadline string
+	// DaysLeft counts the calendar days from today to the meeting day;
+	// negative once the meeting day has passed.
+	DaysLeft int
+	// Short reports that fewer than NoticeDays days are left until the
+	// meeting day, so the period of notice can no longer be kept. A past
+	// meeting is never short.
+	Short bool
+}
+
+// Notice returns the state of the period of notice at now. Days are calendar
+// days in the time zone of the event (an unknown zone counts as UTC), so a
+// switch to or from summer time changes nothing.
+func (a Assembly) Notice(now time.Time) Notice {
+	meeting := a.Day()
+	left := daysBetween(now.In(eventLocation(&a.Event)), meeting)
+	return Notice{
+		Deadline: meeting.AddDate(0, 0, -a.NoticeDays).Format(DateLayout),
+		DaysLeft: left,
+		Short:    left >= 0 && left < a.NoticeDays,
+	}
+}
+
 // ListAssemblies returns every live event of category assembly, ordered by
 // start, with details and agenda.
 func (s *Store) ListAssemblies(ctx context.Context) ([]Assembly, error) {
@@ -159,13 +193,14 @@ func (s *Store) loadAssemblyDetails(ctx context.Context, eventID string, list []
 	}
 	for rows.Next() {
 		var id string
-		var days, age int
+		var days, age any
 		if err := rows.Scan(&id, &days, &age); err != nil {
 			rows.Close()
 			return err
 		}
 		if i, ok := index[id]; ok {
-			list[i].NoticeDays, list[i].VotingMinAge = days, age
+			list[i].NoticeDays = detailInt(days, MaxNoticeDays, DefaultNoticeDays)
+			list[i].VotingMinAge = detailInt(age, MaxVotingMinAge, DefaultVotingMinAge)
 		}
 	}
 	rows.Close()
@@ -190,6 +225,18 @@ func (s *Store) loadAssemblyDetails(ctx context.Context, eventID string, list []
 		}
 	}
 	return rows.Err()
+}
+
+// detailInt returns v, a value read from an assembly row, as an int when it
+// is an integer from 0 to hi, and def otherwise. Rows also arrive through
+// sync from other devices, so a value out of range or of another type must
+// not break reading the assemblies.
+func detailInt(v any, hi, def int) int {
+	n, ok := v.(int64)
+	if !ok || n < 0 || n > int64(hi) {
+		return def
+	}
+	return int(n)
 }
 
 func scanAgendaItem(sc interface{ Scan(...any) error }, eventID *string) (AgendaItem, error) {

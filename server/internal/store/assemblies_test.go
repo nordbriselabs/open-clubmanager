@@ -347,6 +347,11 @@ func TestAssemblyDay(t *testing.T) {
 		if got.Format(DateLayout) != c.want || got.Location() != time.UTC || got.Hour() != 0 {
 			t.Errorf("%v in %s: day %v, want %s", c.start, c.zone, got, c.want)
 		}
+		// The period of notice counts back from the same day.
+		a.NoticeDays = DefaultNoticeDays
+		if n := a.Notice(c.start); n.Deadline != got.AddDate(0, 0, -DefaultNoticeDays).Format(DateLayout) || n.DaysLeft != 0 {
+			t.Errorf("%v in %s: notice %+v does not match day %s", c.start, c.zone, n, c.want)
+		}
 	}
 }
 
@@ -422,6 +427,45 @@ func TestAssemblyWithoutRow(t *testing.T) {
 	var deleted sql.NullString
 	if err := conn.QueryRow(`SELECT deleted_at FROM assemblies WHERE event_id = ?`, ev.ID).Scan(&deleted); err != nil || deleted.Valid {
 		t.Errorf("assembly row not revived: %v %v", deleted, err)
+	}
+}
+
+// Details written by a sync apply from another device skip the store's
+// checks. A value out of range or not an integer reads as the default, and
+// listing and reading the assemblies still work.
+func TestAssemblyDetailsFromSync(t *testing.T) {
+	s, conn := newTestStore(t)
+	ctx := context.Background()
+	ev, err := s.CreateEvent(ctx, assemblyInput("Versammlung"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		days, age         any
+		wantDays, wantAge int
+	}{
+		{30, 18, 30, 18},
+		{0, 0, 0, 0},
+		{365, 100, 365, 100},
+		{366, 101, DefaultNoticeDays, DefaultVotingMinAge},
+		{-1, -5, DefaultNoticeDays, DefaultVotingMinAge},
+		{"vierzehn", "x", DefaultNoticeDays, DefaultVotingMinAge},
+		{14.5, 17.5, DefaultNoticeDays, DefaultVotingMinAge},
+		{int64(1) << 40, int64(1) << 40, DefaultNoticeDays, DefaultVotingMinAge},
+		{[]byte{0x01}, []byte{0x02}, DefaultNoticeDays, DefaultVotingMinAge},
+	}
+	for _, c := range cases {
+		if _, err := conn.Exec(`UPDATE assemblies SET notice_days = ?, voting_min_age = ? WHERE event_id = ?`, c.days, c.age, ev.ID); err != nil {
+			t.Fatal(err)
+		}
+		a, err := s.GetAssembly(ctx, ev.ID)
+		if err != nil || a.NoticeDays != c.wantDays || a.VotingMinAge != c.wantAge {
+			t.Errorf("get with %v/%v: %d/%d, %v; want %d/%d", c.days, c.age, a.NoticeDays, a.VotingMinAge, err, c.wantDays, c.wantAge)
+		}
+		list, err := s.ListAssemblies(ctx)
+		if err != nil || len(list) != 1 || list[0].NoticeDays != c.wantDays || list[0].VotingMinAge != c.wantAge {
+			t.Errorf("list with %v/%v: %+v, %v", c.days, c.age, list, err)
+		}
 	}
 }
 

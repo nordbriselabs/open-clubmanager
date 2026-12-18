@@ -430,7 +430,7 @@
         },
         "print": {
             "title": "Impressions",
-            "description": "Le nom de l’association figure en haut de chaque page des rapports PDF (liste des membres, rapport de caisse). Il s’applique uniquement à cet appareil et n’est pas synchronisé.",
+            "description": "Le nom de l’association figure en haut de chaque page des rapports PDF (liste des membres, rapport de caisse) et de la convocation à l’assemblée générale ; la convocation ne peut pas être créée sans lui. Il s’applique uniquement à cet appareil et n’est pas synchronisé.",
             "clubName": "Nom de l’association pour les impressions",
             "clubNameHelp": "Laissez vide si les PDF ne doivent pas avoir d’en-tête.",
             "adminOnly": "Seuls les administrateurs peuvent modifier le nom de l’association pour les impressions.",
@@ -1087,6 +1087,15 @@
         "withoutBirthday": "Sans date de naissance – vérifier le droit de vote ({{count}})",
         "withoutBirthdayHint": "Aucune date de naissance valide n'est enregistrée pour ces membres. Ils figurent à part sur la liste ; saisissez la date de naissance ou vérifiez l'âge sur place.",
         "votingRollFailed": "La liste des votants n'a pas pu être chargée.",
+        "invitation": "Convocation en PDF",
+        "invitationFailed": "La convocation n'a pas pu être créée.",
+        "clubNameMissing": "La convocation nécessite le nom de l’association. Un administrateur le saisit sous Paramètres › Impressions.",
+        "deadline": "Envoyer la convocation au plus tard le {{deadline}}.",
+        "noticeShort_one": "Le délai de convocation de {{count}} jour ne peut plus être respecté : la convocation aurait dû partir au plus tard le {{deadline}}.",
+        "noticeShort_other": "Le délai de convocation de {{count}} jours ne peut plus être respecté : la convocation aurait dû partir au plus tard le {{deadline}}.",
+        "dashboard": {
+            "title": "Délai de convocation de l'assemblée générale"
+        },
         "fields": {
             "title": "Titre",
             "description": "Explication"

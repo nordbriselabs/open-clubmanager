@@ -1,6 +1,6 @@
 // Package report builds the printable reports of the club (member list, cash
-// report, outstanding fees, inventory list, membership census, voting roll) from store
-// data and renders them as PDF (via
+// report, outstanding fees, inventory list, membership census, invitation to
+// the general meeting, voting roll) from store data and renders them as PDF (via
 // pdfdoc) or CSV. It does no access checks: the caller passes only data the
 // login may see and asks only for columns its role may read (see
 // Column.Scope).
@@ -95,6 +95,13 @@ var texts = map[string]Text{
 		"voting.none":           "Keine stimmberechtigten Mitglieder.", "voting.col.number": "Nr.", "voting.col.lastName": "Name",
 		"voting.col.firstName": "Vorname", "voting.col.name": "Name", "voting.col.right": "Stimmrecht",
 		"voting.col.signature": "Unterschrift", "voting.right.yes": "ja", "voting.right.check": "prüfen: kein Geburtstag",
+		"assembly.title": "Einladung zur Mitgliederversammlung", "assembly.date": "Datum:", "assembly.time": "Uhrzeit:",
+		"assembly.timeSuffix": " Uhr", "assembly.place": "Ort:", "assembly.weekdaySep": ", ",
+		"assembly.intro":  "Hiermit laden wir alle Mitglieder herzlich zur Mitgliederversammlung ein.",
+		"assembly.agenda": "Tagesordnung", "assembly.agendaFollows": "Die Tagesordnung folgt.", "assembly.item": "TOP {n}",
+		"assembly.signature": "Der Vorstand",
+		"weekday.0":          "Sonntag", "weekday.1": "Montag", "weekday.2": "Dienstag", "weekday.3": "Mittwoch",
+		"weekday.4": "Donnerstag", "weekday.5": "Freitag", "weekday.6": "Samstag",
 	}},
 	"en": {Lang: "en", DateLayout: "2006-01-02", decimal: ".", thousands: ",", t: map[string]string{
 		"inventory.title": "Inventory list", "inventory.asOf": "As of", "inventory.none": "No inventory items.",
@@ -129,6 +136,13 @@ var texts = map[string]Text{
 		"voting.none":           "No members entitled to vote.", "voting.col.number": "No.", "voting.col.lastName": "Last name",
 		"voting.col.firstName": "First name", "voting.col.name": "Name", "voting.col.right": "Right to vote",
 		"voting.col.signature": "Signature", "voting.right.yes": "yes", "voting.right.check": "check: no birthday",
+		"assembly.title": "Invitation to the general meeting", "assembly.date": "Date:", "assembly.time": "Time:",
+		"assembly.timeSuffix": "", "assembly.place": "Venue:", "assembly.weekdaySep": ", ",
+		"assembly.intro":  "We cordially invite all members to the general meeting.",
+		"assembly.agenda": "Agenda", "assembly.agendaFollows": "The agenda will follow.", "assembly.item": "Item {n}",
+		"assembly.signature": "The board",
+		"weekday.0":          "Sunday", "weekday.1": "Monday", "weekday.2": "Tuesday", "weekday.3": "Wednesday",
+		"weekday.4": "Thursday", "weekday.5": "Friday", "weekday.6": "Saturday",
 	}},
 	"fr": {Lang: "fr", DateLayout: "02/01/2006", decimal: ",", thousands: " ", t: map[string]string{
 		"inventory.title": "Liste d'inventaire", "inventory.asOf": "État au", "inventory.none": "Aucun objet dans l'inventaire.",
@@ -164,6 +178,13 @@ var texts = map[string]Text{
 		"voting.none":           "Aucun membre n'a le droit de vote.", "voting.col.number": "N°", "voting.col.lastName": "Nom",
 		"voting.col.firstName": "Prénom", "voting.col.name": "Nom", "voting.col.right": "Droit de vote",
 		"voting.col.signature": "Signature", "voting.right.yes": "oui", "voting.right.check": "à vérifier : pas de date de naissance",
+		"assembly.title": "Convocation à l'assemblée générale", "assembly.date": "Date :", "assembly.time": "Heure :",
+		"assembly.timeSuffix": "", "assembly.place": "Lieu :", "assembly.weekdaySep": " ",
+		"assembly.intro":  "Nous invitons cordialement tous les membres à l'assemblée générale.",
+		"assembly.agenda": "Ordre du jour", "assembly.agendaFollows": "L'ordre du jour suivra.", "assembly.item": "Point {n}",
+		"assembly.signature": "Le comité directeur",
+		"weekday.0":          "dimanche", "weekday.1": "lundi", "weekday.2": "mardi", "weekday.3": "mercredi",
+		"weekday.4": "jeudi", "weekday.5": "vendredi", "weekday.6": "samedi",
 	}},
 }
 

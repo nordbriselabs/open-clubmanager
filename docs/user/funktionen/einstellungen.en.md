@@ -22,7 +22,7 @@ German, English or French. The setting applies to this device.
 Under **Club name for printouts** you enter the name that appears at the top of every page of the [report PDFs](berichte.md), e.g. `TV Musterstadt 1880 e.V.`. This lets you use the member list and the cash report as they are for the general meeting, the audit or the federation.
 
 - The name applies **to this device only** and is not passed on to other devices in the [collaboration](../zusammenarbeit/index.md). Each board member enters it on their own device.
-- If you leave the field empty, the PDFs have no header, as before.
+- If you leave the field empty, the PDFs have no header, as before. The [invitation to the general meeting](mitgliederversammlung.md#invitation-as-pdf) cannot be created then.
 - The name may be at most 120 characters long and must not contain a line break. Spaces at the start and end are removed.
 - Only **administrators** may change it, because it applies to all printouts on this device; the other roles only see it.
 

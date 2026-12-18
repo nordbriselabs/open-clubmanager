@@ -5,7 +5,7 @@ routes:
 
 # General meeting
 
-Prepare the general meeting: date, period of notice, agenda and voting roll in one place.
+Prepare the general meeting: date, period of notice, agenda, invitation and voting roll in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -25,8 +25,12 @@ The meeting shows in the calendar like any other event. In the event, **Agenda**
 
 The **period of notice** says how many days before the meeting the invitation must reach the members. New meetings have 14 days. Enter the value from your statutes (0 to 365 days); it is saved as soon as you leave the field.
 
+Below title and date the page shows by when the invitation must go out at the latest: the meeting day minus the period of notice. It counts calendar days in the time zone of the event; a switch to or from summer time changes nothing.
+
+If fewer days than the period of notice are left until the meeting day, the app warns you: at the top of the **General meeting** page and on the **Overview**. Clicking the warning on the Overview opens the meeting. Once the meeting is over, the warning disappears.
+
 !!! note "Mind your statutes"
-    Open ClubManager checks the period against the value you entered, not against your statutes.
+    Open ClubManager checks the period against the value you entered, not against your statutes. Whether, for example, the day of sending or the day of receipt counts is up to your statutes; if in doubt, allow a few days of buffer.
 
 ## Agenda
 
@@ -35,6 +39,16 @@ The **period of notice** says how many days before the meeting the invitation mu
 - The pencil edits an item, the bin deletes it.
 
 If someone has just changed the agenda on another device, the page reloads it instead of saving an outdated order. Check the order and move the item again.
+
+## Invitation as PDF
+
+**Invitation as PDF** creates the invitation right on your computer: with club name, title, date, time (not for all-day meetings), venue and the numbered agenda with its explanations. The club name heads every page. If there is no agenda yet, the invitation says "The agenda will follow." It is written in the language of the app (German, English or French).
+
+The invitation needs the **club name for printouts**. If it is missing, the app tells you; an administrator enters it under **Settings › Printouts**. The name applies to that device only.
+
+Open ClubManager does not send the invitation. Print it or attach the PDF in your own mail program.
+
+Every role that may see the meeting may create the invitation.
 
 ## Voting rights and voting roll
 
@@ -56,7 +70,7 @@ The day of the meeting is the date of the event in its time zone. Under **Voting
 
 ## Who may do what?
 
-| Role | Meeting, agenda and minimum age | Voting roll |
+| Role | Meeting, agenda and minimum age | Invitation and voting roll |
 |---|---|---|
 | **Administrator**, **Secretary** | create, change, delete | view, download |
 | **Treasurer**, **Trainer**, **Read Only** | view | view, download |

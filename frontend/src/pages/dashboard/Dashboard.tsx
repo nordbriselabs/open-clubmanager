@@ -17,6 +17,7 @@ import UpcomingEvents from '../../components/dashboard/UpcomingEvents';
 import UpcomingJubilees from '../../components/dashboard/UpcomingJubilees';
 import QualificationAlerts from '../../components/dashboard/QualificationAlerts';
 import QualificationRuleAlerts from '../../components/dashboard/QualificationRuleAlerts';
+import AssemblyNoticeAlerts from '../../components/dashboard/AssemblyNoticeAlerts';
 import MaintenanceAlerts from '../../components/dashboard/MaintenanceAlerts';
 import HouseholdAlerts from '../../components/dashboard/HouseholdAlerts';
 import MembersBySectionChart from '../../components/dashboard/MembersBySectionChart';
@@ -225,6 +226,7 @@ export default function Dashboard() {
             )}
 
             <UpcomingEvents />
+            <AssemblyNoticeAlerts />
             <MyTasks />
             <UpcomingJubilees />
             <QualificationRuleAlerts />

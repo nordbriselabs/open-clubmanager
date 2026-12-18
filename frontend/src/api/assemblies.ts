@@ -23,6 +23,10 @@ export interface Assembly {
     noticeDays: number;
     /** Age in full years on the day of the meeting a member needs to vote. */
     votingMinAge: number;
+    /** Last day (YYYY-MM-DD, time zone of the event) on which the invitation keeps the period of notice. */
+    invitationDeadline: string;
+    /** As of today, fewer than noticeDays days are left until the meeting; never true for a past meeting. */
+    noticeShort: boolean;
     /** Ordered by position. */
     agenda: AgendaItem[];
 }
@@ -93,6 +97,37 @@ export async function updateAgendaItem(eventId: string, itemId: string, data: Ag
 
 export async function deleteAgendaItem(eventId: string, itemId: string): Promise<void> {
     await api.delete(`${base(eventId)}/agenda-items/${encodeURIComponent(itemId)}`);
+}
+
+/**
+ * Downloads the invitation as PDF in the app's language. The server answers 409
+ * when no club name for printouts is set on this device.
+ */
+export async function downloadInvitation(assembly: Assembly, lang: string): Promise<void> {
+    const res = await api.get(`${base(assembly.eventId)}/invitation`, { responseType: 'blob', headers: { 'Accept-Language': lang } });
+    const href = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = `invitation-${meetingDay(assembly)}.pdf`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(href);
+}
+
+/** The invitation deadline as a local date in the given language, e.g. "6. März 2027". */
+export function formatDeadline(a: Assembly, lang: string): string {
+    const [y, m, d] = a.invitationDeadline.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** The local date (YYYY-MM-DD) of the meeting in the event's time zone. */
+function meetingDay(a: Assembly): string {
+    try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: a.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(a.start));
+    } catch {
+        return a.start.slice(0, 10);
+    }
 }
 
 /** Puts the agenda into the given order; itemIds must list every item once (409 otherwise). */
