@@ -424,13 +424,15 @@
             "dbPath": "Datenbankpfad",
             "save": "Speichern",
             "saveSuccess": "Einstellungen erfolgreich gespeichert!",
-            "saveFails": "Fehler beim Speichern der Einstellungen!"
+            "saveFails": "Fehler beim Speichern der Einstellungen!",
+            "saveSyncBusy": "Die Synchronisierung läuft noch, daher wurde die Datenbank nicht gewechselt. Die bisherige Datenbank bleibt aktiv. Bitte versuchen Sie es später erneut."
         },
         "print": {
             "title": "Ausdrucke",
             "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht). Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
             "clubName": "Vereinsname für Ausdrucke",
             "clubNameHelp": "Leer lassen, wenn die PDFs keinen Kopf haben sollen.",
+            "adminOnly": "Nur Administratoren können den Vereinsnamen für Ausdrucke ändern.",
             "saved": "Vereinsname für Ausdrucke gespeichert.",
             "saveFailed": "Der Vereinsname konnte nicht gespeichert werden. {{reason}}",
             "loadFailed": "Der Vereinsname für Ausdrucke konnte nicht geladen werden."
@@ -454,7 +456,8 @@
                 "BACKUP_TOO_NEW": "Die Sicherung stammt aus einer neueren Version von Open ClubManager. Bitte aktualisieren Sie zuerst die App. Die aktuellen Daten bleiben unverändert.",
                 "RESTORE_COPY_FAILED": "Die aktuelle Datenbank konnte nicht gesichert werden, daher wurde nichts eingespielt. Bitte prüfen Sie den freien Speicherplatz.",
                 "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv.",
-                "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut."
+                "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut.",
+                "RESTORE_DATABASE_SWITCHED": "Während des Einspielens wurde die Datenbank gewechselt, daher wurde nichts eingespielt. Keine Datenbank wurde verändert. Bitte spielen Sie die Sicherung erneut ein."
             },
             "preRestoreCopy": {
                 "notice": "Eine Kopie der bisherigen Datenbank liegt hier. Sie ist nicht verschlüsselt und enthält alle Mitglieder- und Bankdaten:",

@@ -140,7 +140,9 @@ func backupTooLarge() *restoreFailure {
 // restored club is blocked (club.CarryOverSyncState). Sync runs and admin
 // actions of the collaboration service are paused meanwhile. If a check, the
 // copy, the switch or the carry-over fails, the previous database stays
-// active and unchanged. Backups taken before the UUID schema are migrated on open.
+// active and unchanged. If the database was switched while the upload was
+// checked, it answers 409 RESTORE_DATABASE_SWITCHED and changes neither file.
+// Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
@@ -186,6 +188,9 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// a.dbMu, the order sync runs use.
 	// A sync hanging on an unreachable folder must not hang the restore, which
 	// could then finish unnoticed much later: it gives up before any copy.
+	if beforeRestorePause != nil {
+		beforeRestorePause()
+	}
 	pauseCtx, cancel := context.WithTimeout(ctx, restorePauseTimeout)
 	resume, err := a.collab.Pause(pauseCtx)
 	cancel()
@@ -198,6 +203,18 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	defer resume()
 	a.dbMu.Lock()
 	defer a.dbMu.Unlock()
+
+	// The upload was checked against the path read at the start. A database
+	// switch in between (it holds the same pause, so it is either done or
+	// not started) would make the restore overwrite and reactivate the old
+	// file while config.json names the new one. Nothing is changed then; the
+	// deferred cleanup removes the staging files.
+	if current := a.databasePath(); current != configured {
+		log.Printf("restore: the database was switched during the restore, nothing was changed")
+		(&restoreFailure{http.StatusConflict, "RESTORE_DATABASE_SWITCHED",
+			"the database was switched while the backup was being checked, nothing was changed; restore the backup again"}).write(w)
+		return
+	}
 
 	// While sync of the current database is blocked, an older copy may be
 	// the only one whose marks lift the block: none is deleted then.
@@ -730,6 +747,15 @@ var readPreviousSyncState = club.ReadPreviousSyncState
 // restorePauseTimeout is how long RestoreDatabase waits for running sync runs
 // and admin actions to end; a variable so tests can shorten it.
 var restorePauseTimeout = 30 * time.Second
+
+// switchPauseTimeout is how long a database switch waits for running sync
+// runs and admin actions to end; a variable so tests can shorten it.
+var switchPauseTimeout = 30 * time.Second
+
+// beforeRestorePause is called by RestoreDatabase after the upload was
+// checked, right before it pauses the collaboration service; tests use it to
+// switch the database in that window. nil outside tests.
+var beforeRestorePause func()
 
 // beforeSwap is called by RestoreDatabase right before the switch, after the
 // copy of the current database was made; tests use it to write to the current

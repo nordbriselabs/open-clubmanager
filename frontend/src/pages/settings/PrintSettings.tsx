@@ -3,19 +3,20 @@ import { Button, Paper, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import { getPrintClubName, PRINT_CLUB_NAME_MAX_LENGTH, savePrintClubName } from '../../api/settings';
-import { canEditData } from '../../api/types';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 
 /**
  * Settings card for printouts: the club name that report PDFs print at the
  * top of each page. It is stored on this device only and not synchronised.
+ * It applies to everyone who prints on this device, so only administrators
+ * may change it (the server checks this too); other roles see it read-only.
  */
 export function PrintSettingsCard() {
     const { t } = useTranslation();
     const { addNotification } = useNotification();
     const { appRole } = useAuth();
-    const editable = canEditData(appRole);
+    const editable = appRole === 'ADMIN';
     const [clubName, setClubName] = useState('');
     const [saving, setSaving] = useState(false);
 
@@ -53,7 +54,7 @@ export function PrintSettingsCard() {
                     value={clubName}
                     onChange={(e) => setClubName(e.target.value)}
                     disabled={!editable}
-                    helperText={t('settings.print.clubNameHelp')}
+                    helperText={editable ? t('settings.print.clubNameHelp') : t('settings.print.adminOnly')}
                     slotProps={{ htmlInput: { maxLength: PRINT_CLUB_NAME_MAX_LENGTH } }}
                 />
                 {editable && (

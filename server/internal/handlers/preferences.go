@@ -145,13 +145,21 @@ func (a *API) printClubName() string {
 	return strings.TrimSpace(name)
 }
 
-// checkAppPreference validates and normalises the value of the app
-// preferences the server itself uses. It returns the value to store, or an
-// error message for the client.
-func checkAppPreference(key string, value interface{}) (interface{}, string) {
-	if key != PrintClubNameKey {
-		return value, ""
-	}
+// appPreferenceCheck validates and normalises the value of one app
+// preference. It returns the value to store, or an error message for the
+// client.
+type appPreferenceCheck func(value interface{}) (interface{}, string)
+
+// appPreferenceKeys lists the app preferences that may be written, each with
+// the check of its value. Keys come with the feature that uses them; nothing
+// else reaches the config file. Keys already in a config file stay readable.
+var appPreferenceKeys = map[string]appPreferenceCheck{
+	PrintClubNameKey: checkPrintClubName,
+}
+
+// checkPrintClubName checks the club name for printouts: a single line of
+// text with at most maxPrintClubNameLen characters, stored trimmed.
+func checkPrintClubName(value interface{}) (interface{}, string) {
 	name, ok := value.(string)
 	if !ok {
 		return nil, "the club name must be text"
@@ -186,26 +194,34 @@ func (a *API) GetAppPreferenceByKey(w http.ResponseWriter, _ *http.Request, key 
 }
 
 // UpdateAppPreferenceByKey sets a single app preference and persists the
-// config. If the config cannot be saved, the old value stays in effect.
+// config. Only ADMIN may write, since the settings apply to everyone who
+// prints on this device, and only the keys in appPreferenceKeys are
+// accepted. If the config cannot be saved, the old value stays in effect.
 func (a *API) UpdateAppPreferenceByKey(w http.ResponseWriter, r *http.Request, key string) {
-	var req openapi.UpdateAppPreferenceRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok || claims.AppRole != openapi.ADMIN {
+		code := "FORBIDDEN"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "only administrators may change app settings"})
 		return
 	}
-	if key == PrintClubNameKey {
-		// The header of the club's printouts is club data, not a personal
-		// setting: only the roles that edit club data may change it.
-		claims, ok := auth.ClaimsFromContext(r.Context())
-		if !ok || !canEditData(claims.AppRole) {
-			code := "FORBIDDEN"
-			writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change this setting"})
-			return
-		}
+	check, known := appPreferenceKeys[key]
+	if !known {
+		code := "UNKNOWN_PREFERENCE"
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code, Error: "unknown app setting"})
+		return
 	}
-	value, msg := checkAppPreference(key, req.Value)
+	invalid := func(msg string) {
+		code := "INVALID_PREFERENCE_VALUE"
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code, Error: msg})
+	}
+	var req openapi.UpdateAppPreferenceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		invalid("invalid request payload")
+		return
+	}
+	value, msg := check(req.Value)
 	if msg != "" {
-		badRequest(w, msg)
+		invalid(msg)
 		return
 	}
 

@@ -11,6 +11,8 @@ routes:
 
 Zeigt, welche Datenbankdatei Open ClubManager verwendet. Du kannst hier auf eine andere Datei umstellen, z. B. nach einem [Umzug auf einen neuen Computer](../migration/neuer-computer.md). Open ClubManager prüft, ob der Pfad eine gültige Datenbank ist oder dort eine angelegt werden kann.
 
+Läuft gerade ein Abgleich der [Zusammenarbeit](../zusammenarbeit/index.md), wartet der Wechsel, bis er fertig ist. Endet der Abgleich nicht innerhalb von 30 Sekunden (etwa weil der gemeinsame Ordner nicht erreichbar ist), wird die Datenbank nicht gewechselt und die bisherige bleibt aktiv; versuche es dann später erneut.
+
 ## Sprache
 
 Deutsch, Englisch oder Französisch. Die Einstellung gilt für dieses Gerät.
@@ -22,7 +24,7 @@ Unter **Vereinsname für Ausdrucke** trägst du den Namen ein, der oben auf jede
 - Der Name gilt **nur auf diesem Gerät** und wird bei der [Zusammenarbeit](../zusammenarbeit/index.md) nicht an andere Geräte weitergegeben. Jedes Vorstandsmitglied trägt ihn auf seinem Gerät selbst ein.
 - Lässt du das Feld leer, haben die PDFs keinen Kopf, wie bisher.
 - Der Name darf höchstens 120 Zeichen lang sein und keinen Zeilenumbruch enthalten. Leerzeichen am Anfang und Ende werden entfernt.
-- Ändern dürfen ihn **Administrator**, **Kassenwart** und **Schriftführer**; die anderen Rollen sehen ihn nur.
+- Ändern darf ihn nur der **Administrator**, weil er für alle Ausdrucke auf diesem Gerät gilt; die anderen Rollen sehen ihn nur.
 
 ## SEPA-Lastschrift
 
@@ -99,6 +101,7 @@ Das Einspielen **überschreibt** die aktuellen Daten vollständig. Damit dabei n
     - Gelöscht werden nur Dateien, deren Name genau einem der Muster unter [Automatisch angelegte Kopien](#automatisch-angelegte-kopien) entspricht (mit ihren `-wal`-, `-shm`- und `-journal`-Dateien), und nur im Ordner der Datenbank. Deine Datenbank selbst, deine `.zip`-Sicherungen, die Kopien vor Updates (`.pre-migration-`) und andere Dateien bleiben unberührt.
     - Willst du den alten Stand länger aufheben, erstelle vor dem Einspielen eine Sicherung über **Jetzt sichern** oder kopiere die Datei an einen sicheren Ort. Brauchst du die Kopie nicht mehr, kannst du sie auch selbst früher löschen.
 - Schlägt das Einspielen fehl, bleibt die bisherige Datenbank aktiv.
+- Wird während des Einspielens der **Datenbankpfad** geändert, wird nichts eingespielt und keine der beiden Datenbanken verändert. Open ClubManager verwendet dann die neu gewählte Datenbank; spiele die Sicherung erneut ein, wenn du sie dort haben willst.
 - **Bei der [Zusammenarbeit](../zusammenarbeit/index.md)** dreht das Einspielen den Abgleich nicht zurück: Den Stand von Rollen und Geräten, die Zahl deiner bereits geteilten Änderungen, benutzte Einladungen und die Schlüssel übernimmt Open ClubManager aus der bisherigen Datenbank in die eingespielte. Die Daten selbst (Mitglieder, Beiträge …) haben danach den Stand der Sicherung. Lässt sich die Sicherung nicht sicher abgleichen – etwa weil sie zu einem anderen Verein oder einem anderen Gerät gehört, oder weil sich der Sync-Stand der bisherigen Datenbank nicht lesen ließ –, bleibt die **Synchronisierung gesperrt**, und oben erscheint ein Hinweis. Du kannst lokal weiterarbeiten, aber nichts wird geteilt. Die Sperre hebst du auf, indem du die Kopie von vor dem Einspielen wieder einspielst. Wartet das Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten. Einen anderen Weg, die Sperre aufzuheben, gibt es derzeit nicht; bewahre die Kopie deshalb auf, bis der Abgleich wieder läuft. Hast du während der Sperre weitere Sicherungen eingespielt, nimm dafür die Kopie, die beim Einspielen entstanden ist, das die Sperre ausgelöst hat – nicht die neueste. Open ClubManager löscht keine Kopie, solange die Sperre besteht. Läuft gerade ein Abgleich, der nicht innerhalb von 30 Sekunden endet (etwa weil der gemeinsame Ordner nicht erreichbar ist), wird nichts eingespielt und deine Daten bleiben unverändert; versuche es dann später erneut.
 - Bricht das Einspielen mittendrin ab, etwa durch einen Absturz oder Stromausfall, startet Open ClubManager beim nächsten Mal in der Regel mit der bisherigen oder schon mit der eingespielten Datenbank; die Kopie vor dem Einspielen bleibt erhalten (bis sie wie oben beschrieben gelöscht wird). Prüfe dann den Stand und spiele die Sicherung bei Bedarf erneut ein.
 - Nach einem abgebrochenen Einspielen können im selben Ordner weitere Dateien liegen, deren Name `.restore-old` oder `.restore-failed` enthält, nach einem fehlgeschlagenen auch `.discarded-restore`. Nach dem Einspielen einer Sicherung aus einer älteren Version kann außerdem eine Datei mit `.pre-uuid-` oder `.pre-migration-` im Namen entstehen (siehe [Automatische Sicherung bei Updates](#automatische-sicherung-bei-updates)). Sie enthalten Mitglieder- und Bankdaten. Sobald das Einspielen geklappt hat und deine Daten stimmen, kannst du sie löschen. Was Open ClubManager selbst wann löscht, steht im nächsten Abschnitt.

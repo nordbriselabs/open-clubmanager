@@ -37,8 +37,20 @@ const LAST_BACKUP_KEY = 'lastBackupDate';
 /** Error codes of the restore endpoint that have their own message. */
 const RESTORE_ERROR_CODES = [
     'BACKUP_INVALID', 'BACKUP_TOO_LARGE', 'BACKUP_NOT_SQLITE', 'BACKUP_CORRUPT', 'BACKUP_TOO_NEW',
-    'RESTORE_COPY_FAILED', 'RESTORE_FAILED', 'RESTORE_SYNC_BUSY',
+    'RESTORE_COPY_FAILED', 'RESTORE_FAILED', 'RESTORE_SYNC_BUSY', 'RESTORE_DATABASE_SWITCHED',
 ];
+
+/** A sync run did not end in time, so the database was not switched. */
+const DATABASE_SWITCH_SYNC_BUSY = 'DATABASE_SWITCH_SYNC_BUSY';
+
+/** The message for a failed save of the database settings. */
+function saveErrorKey(error: unknown): string {
+    if (isDatabaseTooNew(error)) return "databaseTooNew.switch";
+    if (isAxiosError(error) && error.response?.data?.code === DATABASE_SWITCH_SYNC_BUSY) {
+        return "settings.labels.saveSyncBusy";
+    }
+    return "settings.labels.saveFails";
+}
 
 export function Settings() {
     const {t, i18n} = useTranslation();
@@ -100,7 +112,7 @@ export function Settings() {
         }, (error: unknown) => {
             setSnackBarState({
                 open: true,
-                message: isDatabaseTooNew(error) ? t("databaseTooNew.switch") : t("settings.labels.saveFails")
+                message: t(saveErrorKey(error))
             })
         });
 

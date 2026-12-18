@@ -11,6 +11,8 @@ routes:
 
 Shows which database file Open ClubManager uses. You can switch to another file here, e.g. after [moving to a new computer](../migration/neuer-computer.md). Open ClubManager checks whether the path is a valid database or whether one can be created there.
 
+While a sync of the [collaboration](../zusammenarbeit/index.md) is running, the switch waits until it is done. If the sync does not end within 30 seconds (for example because the shared folder is not reachable), the database is not switched and the previous one stays active; try again later.
+
 ## Language
 
 German, English or French. The setting applies to this device.
@@ -22,7 +24,7 @@ Under **Club name for printouts** you enter the name that appears at the top of 
 - The name applies **to this device only** and is not passed on to other devices in the [collaboration](../zusammenarbeit/index.md). Each board member enters it on their own device.
 - If you leave the field empty, the PDFs have no header, as before.
 - The name may be at most 120 characters long and must not contain a line break. Spaces at the start and end are removed.
-- **Administrators**, **treasurers** and **secretaries** may change it; the other roles only see it.
+- Only **administrators** may change it, because it applies to all printouts on this device; the other roles only see it.
 
 ## SEPA direct debit
 
@@ -99,6 +101,7 @@ Restoring **overwrites** the current data completely. So that nothing gets lost:
     - Only files whose name matches exactly one of the patterns under [Copies made automatically](#copies-made-automatically) are deleted (with their `-wal`, `-shm` and `-journal` files), and only in the folder of the database. Your database itself, your `.zip` backups, the copies made before updates (`.pre-migration-`) and other files are left alone.
     - To keep the old state for longer, create a backup with **Back up now** before restoring, or copy the file to a safe place. If you no longer need the copy, you can also delete it yourself earlier.
 - If restoring fails, the previous database stays active.
+- If the **database path** is changed while a backup is being restored, nothing is restored and neither database is changed. Open ClubManager then uses the newly chosen database; restore the backup again if you want it in that database.
 - **With [collaboration](../zusammenarbeit/index.md)**, restoring does not turn the sync back: Open ClubManager carries the state of roles and devices, the number of changes you already shared, used invites and the keys over from the previous database into the restored one. The data itself (members, fees …) is then at the state of the backup. If the backup cannot be matched safely – for example because it belongs to another club or another device, or because the sync state of the previous database could not be read – **sync stays blocked** and a notice appears at the top. You can keep working locally, but nothing is shared. To lift the block, restore the copy made before restoring. If the device is still waiting for its join to be approved, you can also cancel the join and join again with a new invite. There is currently no other way to lift the block, so keep the copy until sync works again. If you restored further backups while blocked, use the copy made by the restore that caused the block, not the newest one. Open ClubManager deletes no copy while the block lasts. If a sync is running that does not finish within 30 seconds (for example because the shared folder cannot be reached), nothing is restored and your data stays unchanged; try again later.
 - If restoring is cut off half-way, for example by a crash or power loss, Open ClubManager usually starts next time with either the previous or the restored database; the copy made before restoring is kept (until it is deleted as described above). Check which state you see and restore the backup again if needed.
 - After a restore that was cut off, there may be further files in the same folder whose name contains `.restore-old` or `.restore-failed`, after a failed one also `.discarded-restore`. Restoring a backup from an older version can also create a file with `.pre-uuid-` or `.pre-migration-` in its name (see [Automatic backup on updates](#automatic-backup-on-updates)). They contain member and bank data. Once the restore has worked and your data is correct, you can delete them. What Open ClubManager deletes itself, and when, is in the next section.

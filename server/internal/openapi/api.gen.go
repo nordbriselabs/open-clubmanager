@@ -1248,12 +1248,6 @@ type ListMembersParams struct {
 	Search   *string `form:"search,omitempty" json:"search,omitempty"`
 }
 
-// UpdateAppPreferenceByKey200JSONResponseBody defines parameters for UpdateAppPreferenceByKey.
-type UpdateAppPreferenceByKey200JSONResponseBody struct {
-	Message              *string                `json:"message,omitempty"`
-	AdditionalProperties map[string]interface{} `json:"-"`
-}
-
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordRequest
 
@@ -1460,74 +1454,6 @@ func (a NamedEntity) MarshalJSON() ([]byte, error) {
 	object["name"], err = json.Marshal(a.Name)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'name': %w", err)
-	}
-
-	for fieldName, field := range a.AdditionalProperties {
-		object[fieldName], err = json.Marshal(field)
-		if err != nil {
-			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
-		}
-	}
-	return json.Marshal(object)
-}
-
-// Getter for additional properties for UpdateAppPreferenceByKey200JSONResponseBody. Returns the specified
-// element and whether it was found
-func (a UpdateAppPreferenceByKey200JSONResponseBody) Get(fieldName string) (value interface{}, found bool) {
-	if a.AdditionalProperties != nil {
-		value, found = a.AdditionalProperties[fieldName]
-	}
-	return
-}
-
-// Setter for additional properties for UpdateAppPreferenceByKey200JSONResponseBody
-func (a *UpdateAppPreferenceByKey200JSONResponseBody) Set(fieldName string, value interface{}) {
-	if a.AdditionalProperties == nil {
-		a.AdditionalProperties = make(map[string]interface{})
-	}
-	a.AdditionalProperties[fieldName] = value
-}
-
-// Override default JSON handling for UpdateAppPreferenceByKey200JSONResponseBody to handle AdditionalProperties
-func (a *UpdateAppPreferenceByKey200JSONResponseBody) UnmarshalJSON(b []byte) error {
-	object := make(map[string]json.RawMessage)
-	err := json.Unmarshal(b, &object)
-	if err != nil {
-		return err
-	}
-
-	if raw, found := object["message"]; found {
-		err = json.Unmarshal(raw, &a.Message)
-		if err != nil {
-			return fmt.Errorf("error reading 'message': %w", err)
-		}
-		delete(object, "message")
-	}
-
-	if len(object) != 0 {
-		a.AdditionalProperties = make(map[string]interface{})
-		for fieldName, fieldBuf := range object {
-			var fieldVal interface{}
-			err := json.Unmarshal(fieldBuf, &fieldVal)
-			if err != nil {
-				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
-			}
-			a.AdditionalProperties[fieldName] = fieldVal
-		}
-	}
-	return nil
-}
-
-// Override default JSON handling for UpdateAppPreferenceByKey200JSONResponseBody to handle AdditionalProperties
-func (a UpdateAppPreferenceByKey200JSONResponseBody) MarshalJSON() ([]byte, error) {
-	var err error
-	object := make(map[string]json.RawMessage)
-
-	if a.Message != nil {
-		object["message"], err = json.Marshal(a.Message)
-		if err != nil {
-			return nil, fmt.Errorf("error marshaling 'message': %w", err)
-		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -9756,7 +9682,7 @@ type UpdateAppPreferenceByKeyResponseObject interface {
 	VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error
 }
 
-type UpdateAppPreferenceByKey200JSONResponse = UpdateAppPreferenceByKey200JSONResponseBody
+type UpdateAppPreferenceByKey200JSONResponse map[string]interface{}
 
 func (response UpdateAppPreferenceByKey200JSONResponse) VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error {
 
@@ -9770,16 +9696,44 @@ func (response UpdateAppPreferenceByKey200JSONResponse) VisitUpdateAppPreference
 	return err
 }
 
-type UpdateAppPreferenceByKey404JSONResponse struct{ NotFoundJSONResponse }
+type UpdateAppPreferenceByKey400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response UpdateAppPreferenceByKey404JSONResponse) VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error {
+func (response UpdateAppPreferenceByKey400JSONResponse) VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAppPreferenceByKey403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateAppPreferenceByKey403JSONResponse) VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAppPreferenceByKey500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateAppPreferenceByKey500JSONResponse) VisitUpdateAppPreferenceByKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
