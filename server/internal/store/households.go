@@ -276,17 +276,20 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 	err := w.QueryRowContext(w.ctx, `SELECT h.id, h.share_address, h.share_bank FROM household_members hm
 		JOIN households h ON h.id = hm.household_id AND h.deleted_at IS NULL
 		WHERE hm.member_id = ? AND hm.deleted_at IS NULL`, source).Scan(&hid, &addr, &bank)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if !writable(db.ScopeMembersContact) {
 		addr = 0
 	}
 	if !writable(db.ScopeMembersBank) {
 		bank = 0
 	}
-	if err == sql.ErrNoRows || (err == nil && addr == 0 && bank == 0) {
+	if addr == 0 && bank == 0 {
 		return nil
-	}
-	if err != nil {
-		return err
 	}
 	others, err := w.QueryContext(w.ctx, `SELECT hm.member_id FROM household_members hm
 		JOIN members m ON m.id = hm.member_id AND m.deleted_at IS NULL

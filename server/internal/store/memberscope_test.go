@@ -98,6 +98,48 @@ func TestUpdateMemberKeepsReadOnlyCore(t *testing.T) {
 	}
 }
 
+// A live link to a deleted role, as left by a sync race between deleting the
+// role and assigning it, is not shown by GetMember. Saving the links that
+// GetMember returned is no change to members.core and must not be refused.
+func TestUpdateMemberReadOnlyCoreIgnoresLinksToDeletedEntities(t *testing.T) {
+	ctx := context.Background()
+	s, conn := newTestStore(t)
+	m, in := scopedMember(t, s, conn)
+	gone, err := s.CreateNamed(ctx, Roles, "Kassenwart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleIDs := append(*in.RoleIDs, gone.ID)
+	in.RoleIDs = &roleIDs
+	if _, err := s.UpdateMember(ctx, m.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	// The role is tombstoned while the link stays live.
+	if _, err := conn.Exec(`UPDATE roles SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = ?`, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	clearOutbox(t, conn)
+
+	shown, err := s.GetMember(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, r := range shown.Roles {
+		ids = append(ids, r.ID)
+	}
+	in.RoleIDs = &ids
+	in.Contact.City = ptr("Lübeck")
+	if _, err := s.UpdateMember(ctx, m.ID, in, db.ScopeMembersCore); err != nil {
+		t.Fatalf("UpdateMember: %v", err)
+	}
+	for _, e := range readOutbox(t, conn) {
+		if e.scope == string(db.ScopeMembersCore) {
+			t.Errorf("members.core op %+v recorded without write permission", e.op)
+		}
+	}
+}
+
 // Input that would change a scope the device may not write is refused with
 // ErrReadOnlyScope, and nothing of the save is written: no column, no field
 // clock, no op, also not for the scopes the device may write.

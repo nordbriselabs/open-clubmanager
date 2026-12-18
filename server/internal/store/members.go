@@ -376,10 +376,13 @@ func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable fu
 }
 
 // linksDiffer reports whether the live links of kind of member id differ from
-// ids.
+// ids. Like loadMemberLinks it sees only links to live entities, so a live link
+// to a deleted role (left by a sync race) does not count as a change.
 func linksDiffer(w *writer, kind NamedKind, id string, ids []string) (bool, error) {
 	rows, err := w.QueryContext(w.ctx,
-		`SELECT `+kind.linkCol+` FROM `+kind.linkTable+` WHERE member_id = ? AND deleted_at IS NULL`, id)
+		`SELECT l.`+kind.linkCol+` FROM `+kind.linkTable+` l
+		 JOIN `+kind.table+` e ON e.id = l.`+kind.linkCol+` AND e.deleted_at IS NULL
+		 WHERE l.member_id = ? AND l.deleted_at IS NULL`, id)
 	if err != nil {
 		return false, err
 	}
