@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -79,19 +80,17 @@ func (a *API) CreateQualificationRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.Audit(r.Context(), "CREATE", "QualificationRule", id, currentUserID(r))
-	list, err := st.QualificationRules(r.Context(), time.Now())
+	rule, err := st.QualificationRule(r.Context(), id, time.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		// The group or type was deleted in between, which also deleted the
+		// rule: answer as if it had been deleted before (400, see openapi.yaml).
+		err = store.ErrInvalidReference
+	}
 	if err != nil {
-		writeStoreError(w, err, "", "failed to list qualification rules")
+		writeStoreError(w, err, "", "failed to load qualification rule")
 		return
 	}
-	for _, rule := range list {
-		if rule.ID == id {
-			writeJSON(w, http.StatusCreated, toQualRuleJSON(rule))
-			return
-		}
-	}
-	// The group or type was deleted in between; the rule is not shown.
-	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+	writeJSON(w, http.StatusCreated, toQualRuleJSON(rule))
 }
 
 // DeleteQualificationRule: DELETE /api/v2/qualification-rules/{id}.

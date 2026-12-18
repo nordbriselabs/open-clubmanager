@@ -37,7 +37,25 @@ type QualificationRule struct {
 // QualificationRules returns the live rules of live groups and types with
 // their status as of now: unmet rules first, then by group and type name.
 func (s *Store) QualificationRules(ctx context.Context, now time.Time) ([]QualificationRule, error) {
-	rules, err := s.listQualificationRules(ctx)
+	return s.qualificationRules(ctx, now, "")
+}
+
+// QualificationRule returns one live rule of a live group and type with its
+// status as of now, or ErrNotFound.
+func (s *Store) QualificationRule(ctx context.Context, id string, now time.Time) (QualificationRule, error) {
+	rules, err := s.qualificationRules(ctx, now, id)
+	if err != nil {
+		return QualificationRule{}, err
+	}
+	if len(rules) == 0 {
+		return QualificationRule{}, ErrNotFound
+	}
+	return rules[0], nil
+}
+
+// qualificationRules evaluates all rules, or only the rule id if it is set.
+func (s *Store) qualificationRules(ctx context.Context, now time.Time, id string) ([]QualificationRule, error) {
+	rules, err := s.listQualificationRules(ctx, id)
 	if err != nil || len(rules) == 0 {
 		return rules, err
 	}
@@ -52,12 +70,12 @@ func (s *Store) QualificationRules(ctx context.Context, now time.Time) ([]Qualif
 	return evaluateQualificationRules(rules, members, quals), nil
 }
 
-func (s *Store) listQualificationRules(ctx context.Context) ([]QualificationRule, error) {
+func (s *Store) listQualificationRules(ctx context.Context, id string) ([]QualificationRule, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.id, g.id, g.name, t.id, t.name, t.validity_months, t.inspection_only
 		FROM group_qualification_rules r
 		JOIN groups g ON g.id = r.group_id AND g.deleted_at IS NULL
 		JOIN qualification_types t ON t.id = r.type_id AND t.deleted_at IS NULL
-		WHERE r.deleted_at IS NULL`)
+		WHERE r.deleted_at IS NULL AND (? = '' OR r.id = ?)`, id, id)
 	if err != nil {
 		return nil, err
 	}

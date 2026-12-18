@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -93,10 +95,25 @@ func TestQualificationRules(t *testing.T) {
 	}
 
 	rec = call(openapi.SECRETARY, http.MethodPost, "/api/v2/qualification-rules", ruleBody)
-	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status":"missing"`) {
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("create rule: %d %s", rec.Code, rec.Body)
 	}
-	ruleID := between(rec.Body.String(), `"id":"`, `"`)
+	// The answer is the created rule, shaped as in the list.
+	var created qualificationRuleJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.Group.ID != group.Id || created.Group.Name != "Jugend" ||
+		created.Type.ID != typeID || created.Type.Name != "Trainerlizenz" ||
+		created.Status != "missing" || created.Holders != 0 {
+		t.Errorf("created rule: %s", rec.Body)
+	}
+	ruleID := created.ID
+	rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/qualification-rules", "")
+	var listed []qualificationRuleJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed) != 1 || !reflect.DeepEqual(listed[0], created) {
+		t.Errorf("list after create: %s, want only %+v (%v)", rec.Body, created, err)
+	}
 	if rec := call(openapi.SECRETARY, http.MethodPost, "/api/v2/qualification-rules", ruleBody); rec.Code != http.StatusConflict {
 		t.Errorf("duplicate rule: %d, want 409", rec.Code)
 	}

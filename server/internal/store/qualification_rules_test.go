@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -208,6 +209,51 @@ func TestQualificationRuleWrites(t *testing.T) {
 	// Rules for a deleted group or type cannot be created.
 	if _, err := f.s.CreateQualificationRule(ctx, f.group.ID, f.aid.ID); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("deleted group: %v, want ErrInvalidReference", err)
+	}
+}
+
+// QualificationRule loads one rule with its status, like QualificationRules
+// lists it, and reports deleted rules and rules of deleted types as missing.
+func TestQualificationRuleByID(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	f := newRuleFixture(t)
+	f.qualify(t, f.anna, f.licence, now.AddDate(-1, 0, 0))
+	met, err := f.s.CreateQualificationRule(ctx, f.group.ID, f.licence.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := f.s.CreateQualificationRule(ctx, f.group.ID, f.aid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{met, missing} {
+		got, err := f.s.QualificationRule(ctx, id, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := f.rule(t, now, id); !reflect.DeepEqual(got, want) {
+			t.Errorf("rule %s = %+v, want %+v", id, got, want)
+		}
+	}
+	if got, _ := f.s.QualificationRule(ctx, met, now); got.Status != RuleMet || got.Holders != 1 || got.Group.Name != "Jugend" {
+		t.Errorf("met rule: %+v", got)
+	}
+
+	if _, err := f.s.QualificationRule(ctx, "no-such-rule", now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown rule: %v, want ErrNotFound", err)
+	}
+	if err := f.s.DeleteQualificationRule(ctx, missing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.QualificationRule(ctx, missing, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted rule: %v, want ErrNotFound", err)
+	}
+	if err := f.s.DeleteQualificationType(ctx, f.licence.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.QualificationRule(ctx, met, now); !errors.Is(err, ErrNotFound) {
+		t.Errorf("rule of a deleted type: %v, want ErrNotFound", err)
 	}
 }
 
