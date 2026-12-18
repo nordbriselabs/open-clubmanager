@@ -77,6 +77,35 @@ type Assembly struct {
 	Agenda []AgendaItem
 }
 
+// Notice is the state of an assembly's period of notice on one day.
+type Notice struct {
+	// Deadline is the last local date (DateLayout) on which the invitation
+	// keeps the period of notice: the meeting day minus NoticeDays.
+	Deadline string
+	// DaysLeft counts the calendar days from today to the meeting day;
+	// negative once the meeting day has passed.
+	DaysLeft int
+	// Short reports that fewer than NoticeDays days are left until the
+	// meeting day, so the period of notice can no longer be kept. A past
+	// meeting is never short.
+	Short bool
+}
+
+// Notice returns the state of the period of notice at now. Days are calendar
+// days in the time zone of the event (an unknown zone counts as UTC), so a
+// switch to or from summer time changes nothing.
+func (a Assembly) Notice(now time.Time) Notice {
+	loc := eventLocation(&a.Event)
+	start, today := a.Event.Start.In(loc), now.In(loc)
+	meeting := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+	left := daysBetween(today, start)
+	return Notice{
+		Deadline: meeting.AddDate(0, 0, -a.NoticeDays).Format(DateLayout),
+		DaysLeft: left,
+		Short:    left >= 0 && left < a.NoticeDays,
+	}
+}
+
 // ListAssemblies returns every live event of category assembly, ordered by
 // start, with details and agenda.
 func (s *Store) ListAssemblies(ctx context.Context) ([]Assembly, error) {

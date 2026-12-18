@@ -430,7 +430,7 @@
         },
         "print": {
             "title": "Printouts",
-            "description": "The club name appears at the top of every page of the report PDFs (member list, cash report). It applies to this device only and is not synchronised.",
+            "description": "The club name appears at the top of every page of the report PDFs (member list, cash report) and of the invitation to the general meeting, which cannot be created without it. It applies to this device only and is not synchronised.",
             "clubName": "Club name for printouts",
             "clubNameHelp": "Leave empty if the PDFs should have no header.",
             "adminOnly": "Only administrators can change the club name for printouts.",
@@ -1444,6 +1444,15 @@
         "loadFailed": "General meetings could not be loaded.",
         "saveFailed": "Saving failed.",
         "agendaChanged": "The agenda was changed in the meantime and has been reloaded.",
+        "invitation": "Invitation as PDF",
+        "invitationFailed": "The invitation could not be created.",
+        "clubNameMissing": "The invitation needs the club name. An administrator enters it under Settings › Printouts.",
+        "deadline": "Send the invitation by {{deadline}} at the latest.",
+        "noticeShort_one": "The period of notice of {{count}} day can no longer be kept: the invitation should have gone out by {{deadline}}.",
+        "noticeShort_other": "The period of notice of {{count}} days can no longer be kept: the invitation should have gone out by {{deadline}}.",
+        "dashboard": {
+            "title": "Period of notice of the general meeting"
+        },
         "fields": {
             "title": "Title",
             "description": "Explanation"

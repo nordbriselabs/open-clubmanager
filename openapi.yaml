@@ -1659,11 +1659,23 @@ components:
         noticeDays:
           type: integer
           description: Period of notice in days the invitation is sent before the meeting (default 14).
+        invitationDeadline:
+          type: string
+          format: date
+          description: >-
+            The last day on which the invitation keeps the period of notice:
+            the meeting day minus `noticeDays`, in the time zone of the event.
+        noticeShort:
+          type: boolean
+          description: >-
+            True when, as of today, fewer than `noticeDays` calendar days are
+            left until the meeting day (both in the time zone of the event,
+            so summer time changes nothing). A past meeting is never short.
         agenda:
           type: array
           description: Ordered by position, then id.
           items: { $ref: '#/components/schemas/AgendaItem' }
-      required: [eventId, title, location, start, end, allDay, timeZone, noticeDays, agenda]
+      required: [eventId, title, location, start, end, allDay, timeZone, noticeDays, invitationDeadline, noticeShort, agenda]
     AssemblyInput:
       type: object
       properties:
@@ -4479,6 +4491,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/invitation:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the invitation to a general meeting (PDF)
+      description: |
+        The invitation as PDF on A4: title, date, time (not for all-day
+        meetings) and place in the time zone of the event, and the agenda
+        numbered by its order. The club name for printouts (app preference
+        `printClubName`) heads every page; without it the server answers 409
+        with code `CLUB_NAME_MISSING`. It is built locally in the language of
+        `Accept-Language` (de, en, fr; others fall back to English) and is
+        never sent by the app. Same rights as reading the assembly: every app
+        role on a device that may read `members.core`, otherwise 403. 404 when
+        the event does not exist, is deleted or is not of category `assembly`.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadAssemblyInvitation
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The PDF as a download (`Content-Disposition` attachment `invitation-<meeting day>.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /assemblies/{eventId}/agenda-items:
     parameters:
       - { name: eventId, in: path, required: true, schema: { type: string } }

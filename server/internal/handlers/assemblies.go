@@ -15,6 +15,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/report"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -37,15 +38,21 @@ type agendaItemJSON struct {
 }
 
 type assemblyJSON struct {
-	EventID    string           `json:"eventId"`
-	Title      string           `json:"title"`
-	Location   *string          `json:"location"`
-	Start      time.Time        `json:"start"`
-	End        time.Time        `json:"end"`
-	AllDay     bool             `json:"allDay"`
-	TimeZone   string           `json:"timeZone"`
-	NoticeDays int              `json:"noticeDays"`
-	Agenda     []agendaItemJSON `json:"agenda"`
+	EventID    string    `json:"eventId"`
+	Title      string    `json:"title"`
+	Location   *string   `json:"location"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	AllDay     bool      `json:"allDay"`
+	TimeZone   string    `json:"timeZone"`
+	NoticeDays int       `json:"noticeDays"`
+	// InvitationDeadline is the last local date (YYYY-MM-DD) on which the
+	// invitation keeps the period of notice.
+	InvitationDeadline string `json:"invitationDeadline"`
+	// NoticeShort is true when, as of today, fewer than NoticeDays days are
+	// left until the meeting day (store.Assembly.Notice).
+	NoticeShort bool             `json:"noticeShort"`
+	Agenda      []agendaItemJSON `json:"agenda"`
 }
 
 type agendaItemRequest struct {
@@ -66,8 +73,10 @@ func toAgendaItemJSON(it store.AgendaItem) agendaItemJSON {
 }
 
 func toAssemblyJSON(a store.Assembly) assemblyJSON {
+	notice := a.Notice(time.Now())
 	out := assemblyJSON{EventID: a.Event.ID, Title: a.Event.Title, Location: a.Event.Location, Start: a.Event.Start,
 		End: a.Event.End, AllDay: a.Event.AllDay, TimeZone: a.Event.TimeZone, NoticeDays: a.NoticeDays,
+		InvitationDeadline: notice.Deadline, NoticeShort: notice.Short,
 		Agenda: make([]agendaItemJSON, 0, len(a.Agenda))}
 	for _, it := range a.Agenda {
 		out.Agenda = append(out.Agenda, toAgendaItemJSON(it))
@@ -189,6 +198,36 @@ func (a *API) GetAssembly(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toAssemblyJSON(as))
+}
+
+// AssemblyInvitation downloads the invitation to an assembly as PDF, in the
+// language of Accept-Language and headed by the club name for printouts:
+// GET /api/v2/assemblies/{eventId}/invitation. It needs the same rights as
+// reading the assembly. Without a club name for printouts it answers 409
+// CLUB_NAME_MISSING, since an invitation must name the club.
+func (a *API) AssemblyInvitation(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, false) {
+		return
+	}
+	as, err := st.GetAssembly(r.Context(), chi.URLParam(r, "eventId"))
+	if err != nil {
+		writeStoreError(w, err, "assembly not found", "failed to load assembly")
+		return
+	}
+	club := a.printClubName()
+	if club == "" {
+		code := "CLUB_NAME_MISSING"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+			Error: "set the club name for printouts before creating the invitation"})
+		return
+	}
+	loc, err := time.LoadLocation(as.Event.TimeZone)
+	if err != nil {
+		loc = time.UTC
+	}
+	name := "invitation-" + as.Event.Start.In(loc).Format(dateLayout)
+	writeReport(w, name, "pdf", report.Invitation(as, report.Labels(requestLanguage(r)), club))
 }
 
 // UpdateAssembly sets the details of an assembly: PUT /api/v2/assemblies/{eventId}.
