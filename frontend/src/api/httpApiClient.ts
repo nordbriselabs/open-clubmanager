@@ -1,5 +1,5 @@
 import api from './api';
-import { Member, Role, Group, ClubSection, knownGenderOrNull } from './types';
+import { Member, Role, Group, ClubSection } from './types';
 import { DataClient } from './dataClient';
 
 export const httpApiClient: DataClient = {
@@ -19,11 +19,13 @@ export const httpApiClient: DataClient = {
         },
         update: async (data: Member): Promise<Member> => {
             const { versionToken, ...memberData } = data;
+            // The gender is sent as stored, also a value this version does not
+            // know (synced from a newer one): the server accepts it unchanged,
+            // so a device without write permission on master data can still
+            // save contact or bank data. Only the edit dialog replaces it, when
+            // the user may change master data.
             const res = await api.put<Member>(`/members/${data.id}`, {
                 ...memberData,
-                // Every update path goes through here, so an unknown gender
-                // from sync is dropped centrally instead of failing the save.
-                gender: knownGenderOrNull(memberData.gender),
                 expectedVersionToken: versionToken,
             });
             return res.data;

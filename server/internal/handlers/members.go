@@ -74,7 +74,11 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 	in.GroupIDs = collectIDs(req.GroupIds, req.Groups)
 	in.SectionIDs = collectIDs(req.SectionIds, req.Sections)
 
-	member, err := st.CreateMember(r.Context(), in)
+	readOnly, ok := a.readOnlyMemberScopes(w, r)
+	if !ok {
+		return
+	}
+	member, err := st.CreateMember(r.Context(), in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "", "failed to create member")
 		return
@@ -132,15 +136,16 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // readOnlyMemberScopes returns the member scopes this device may not write.
-// ScopeGuard lets a member save through when any of them is writable, so the
-// store must leave the others alone. If the permissions cannot be read it
-// answers 503 and returns false: fail closed, like ScopeGuard.
+// ScopeGuard lets a member create or save through when any of them is
+// writable, so the store must leave the others alone. If the permissions
+// cannot be read it answers 503 and returns false: fail closed, like
+// ScopeGuard.
 func (a *API) readOnlyMemberScopes(w http.ResponseWriter, r *http.Request) ([]db.Scope, bool) {
 	var readOnly []db.Scope
 	for _, sc := range []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact, db.ScopeMembersBank} {
 		ok, err := a.collab.WriteAccess(r.Context(), sc)
 		if err != nil {
-			log.Printf("update member: collaboration status: %v", err)
+			log.Printf("%s %s: collaboration status: %v", r.Method, r.URL.Path, err)
 			code := "COLLAB_STATUS_UNAVAILABLE"
 			writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
 				Error: "the permissions of this device could not be determined; nothing was changed"})

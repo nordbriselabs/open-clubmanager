@@ -907,7 +907,7 @@ type Member struct {
 	VersionToken    *string              `json:"versionToken,omitempty"`
 }
 
-// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`).
+// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version).
 type MemberCreateRequest struct {
 	AccountHolder   *string                 `json:"accountHolder,omitempty"`
 	BankName        *string                 `json:"bankName,omitempty"`
