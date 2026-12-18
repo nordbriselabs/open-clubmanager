@@ -68,7 +68,8 @@ func (s *Store) RenameNamed(ctx context.Context, k NamedKind, id, name string) (
 	return NamedEntity{ID: id, Name: name}, err
 }
 
-// DeleteNamed tombstones an entity with its member links and event audiences.
+// DeleteNamed tombstones an entity with its member links and event audiences,
+// and a group with its qualification rules.
 func (s *Store) DeleteNamed(ctx context.Context, k NamedKind, id string) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
 		tombstone := row{"deleted_at": db.Now()}
@@ -77,6 +78,11 @@ func (s *Store) DeleteNamed(ctx context.Context, k NamedKind, id string) error {
 		}
 		if _, err := w.update(k.linkTable, k.linkCol+` = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
 			return err
+		}
+		if k == Groups {
+			if _, err := w.update("group_qualification_rules", `group_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
+				return err
+			}
 		}
 		_, err := w.update("event_audiences", `kind = ? AND target_id = ? AND deleted_at IS NULL`, []any{k.audience, id}, tombstone)
 		return err

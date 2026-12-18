@@ -48,6 +48,14 @@ A member without contact data or bank details has no row in the respective
 table; clearing all fields of a part tombstones its row. This keeps scopes the
 user has no data for empty.
 
+`group_qualification_rules` (migration 21, scope `members.core`) holds the
+minimum qualification of a group: "group `group_id` needs at least one member
+with a valid qualification of type `type_id`". A group has at most one live
+rule per type; the store checks this before local writes, there is no
+`UNIQUE` index. Deleting a group or a qualification type tombstones its rules.
+Whether a rule is met is computed when reading and never stored. Adding the
+table raised the sync schema version to 2 (`docs/sync-protocol.md` §16).
+
 ### Field mapping of the former `Member` model
 
 | Former field | New location | Scope |

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+    Alert,
     Autocomplete,
     Box,
     Button,
@@ -24,14 +25,20 @@ import PageHeader from '../../components/common/PageHeader';
 import { useNotification } from '../../context/NotificationContext';
 import { fetchMembers } from '../../api/members';
 import { isoDate } from '../../api/honors';
-import { Member } from '../../api/types';
+import { Group, Member } from '../../api/types';
+import { fetchGroups } from '../../api/groups';
 import {
     createQualification,
+    createQualificationRule,
     deleteQualification,
+    deleteQualificationRule,
     deleteQualificationType,
+    fetchQualificationRules,
     fetchQualifications,
     fetchQualificationTypes,
     Qualification,
+    QualificationRule,
+    QualificationRuleStatus,
     QualificationStatus,
     QualificationType,
     saveQualificationType,
@@ -39,6 +46,10 @@ import {
 
 const STATUS_COLOR: Record<QualificationStatus, 'success' | 'warning' | 'error'> = {
     valid: 'success', expiring: 'warning', expired: 'error',
+};
+
+const RULE_COLOR: Record<QualificationRuleStatus, 'success' | 'error'> = {
+    met: 'success', expired: 'error', missing: 'error',
 };
 
 export default function Qualifications() {
@@ -50,12 +61,15 @@ export default function Qualifications() {
     const [forbidden, setForbidden] = useState(false);
     const [addOpen, setAddOpen] = useState(false);
     const [editType, setEditType] = useState<Partial<QualificationType> | null>(null);
+    const [rules, setRules] = useState<QualificationRule[]>([]);
+    const [ruleOpen, setRuleOpen] = useState(false);
 
     const reload = useCallback(async () => {
         try {
-            const [q, ty] = await Promise.all([fetchQualifications(), fetchQualificationTypes()]);
+            const [q, ty, ru] = await Promise.all([fetchQualifications(), fetchQualificationTypes(), fetchQualificationRules()]);
             setList(q);
             setTypes(ty);
+            setRules(ru);
             setForbidden(false);
         } catch (e) {
             if ((e as { response?: { status?: number } }).response?.status === 403) setForbidden(true);
@@ -122,6 +136,37 @@ export default function Qualifications() {
         },
     ];
 
+    const ruleCols: GridColDef<QualificationRule>[] = [
+        {
+            field: 'status', headerName: t('qualifications.columns.status'), width: 150,
+            renderCell: ({ row }) => <Chip size="small" color={RULE_COLOR[row.status]} label={t(`qualifications.rules.status.${row.status}`)} />,
+        },
+        { field: 'group', headerName: t('qualifications.rules.group'), flex: 1, minWidth: 160, valueGetter: (_v, r) => r.group.name },
+        { field: 'type', headerName: t('qualifications.columns.type'), flex: 1, minWidth: 160, valueGetter: (_v, r) => r.type.name },
+        { field: 'holders', headerName: t('qualifications.rules.holders'), width: 260, type: 'number' },
+        {
+            field: 'actions', headerName: '', width: 70, sortable: false, filterable: false,
+            renderCell: ({ row }) => (
+                <IconButton aria-label={t('qualifications.rules.delete')} onClick={() => {
+                    if (window.confirm(t('qualifications.rules.confirmDelete'))) void run(() => deleteQualificationRule(row.id));
+                }}><Delete /></IconButton>
+            ),
+        },
+    ];
+
+    const unmet = rules.filter((r) => r.status !== 'met');
+
+    const saveRule = async (groupId: string, typeId: string) => {
+        setRuleOpen(false);
+        try {
+            await createQualificationRule(groupId, typeId);
+            await reload();
+        } catch (e) {
+            if ((e as { response?: { status?: number } }).response?.status === 409) addNotification(t('qualifications.rules.exists'));
+            else addNotification(t('qualifications.saveFailed'));
+        }
+    };
+
     return (
         <Box p={3}>
             <PageHeader
@@ -143,16 +188,42 @@ export default function Qualifications() {
                 <Typography>{t('qualifications.forbidden')}</Typography>
             ) : (
                 <>
+                    {unmet.length > 0 && (
+                        <Alert severity="warning" sx={{ mb: 2 }}>
+                            {t('qualifications.rules.warning', { count: unmet.length })}
+                            <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                                {unmet.map((r) => (
+                                    <li key={r.id}>{t(`qualifications.rules.unmet.${r.status}`, { group: r.group.name, type: r.type.name })}</li>
+                                ))}
+                            </Box>
+                        </Alert>
+                    )}
                     <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 2 }}>
                         <Tab label={`${t('qualifications.tabs.overview')} (${list.length})`} />
                         <Tab label={`${t('qualifications.tabs.types')} (${types.length})`} />
+                        <Tab label={`${t('qualifications.rules.tab')} (${rules.length})`} />
                     </Tabs>
-                    {tab === 0 ? (
+                    {tab === 0 && (
                         <DataGrid rows={list} columns={cols} autoHeight disableRowSelectionOnClick
                                   localeText={{ noRowsLabel: t('qualifications.empty') }} />
-                    ) : (
+                    )}
+                    {tab === 1 && (
                         <DataGrid rows={types} columns={typeCols} autoHeight disableRowSelectionOnClick
                                   localeText={{ noRowsLabel: t('qualifications.emptyTypes') }} />
+                    )}
+                    {tab === 2 && (
+                        <>
+                            <Box display="flex" alignItems="center" gap={2} mb={2} flexWrap="wrap">
+                                <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 240 }}>
+                                    {t('qualifications.rules.hint')}
+                                </Typography>
+                                <Button variant="outlined" startIcon={<Add />} onClick={() => setRuleOpen(true)} disabled={types.length === 0}>
+                                    {t('qualifications.rules.add')}
+                                </Button>
+                            </Box>
+                            <DataGrid rows={rules} columns={ruleCols} autoHeight disableRowSelectionOnClick
+                                      localeText={{ noRowsLabel: t('qualifications.rules.empty') }} />
+                        </>
                     )}
                 </>
             )}
@@ -168,7 +239,43 @@ export default function Qualifications() {
                     await run(() => saveQualificationType(ty));
                 }} />
             )}
+            {ruleOpen && <RuleDialog types={types} onClose={() => setRuleOpen(false)} onSave={saveRule} />}
         </Box>
+    );
+}
+
+function RuleDialog({ types, onClose, onSave }: {
+    types: QualificationType[];
+    onClose: () => void;
+    onSave: (groupId: string, typeId: string) => Promise<void>;
+}) {
+    const { t } = useTranslation();
+    const [groups, setGroups] = useState<Group[] | null>(null);
+    const [group, setGroup] = useState<Group | null>(null);
+    const [type, setType] = useState<QualificationType | null>(null);
+
+    useEffect(() => { fetchGroups().then(setGroups).catch(() => setGroups([])); }, []);
+
+    return (
+        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+            <DialogTitle>{t('qualifications.rules.add')}</DialogTitle>
+            <DialogContent>
+                <Box display="flex" flexDirection="column" gap={2} mt={1}>
+                    {groups?.length === 0 && <Alert severity="info">{t('qualifications.rules.noGroups')}</Alert>}
+                    <Autocomplete options={groups ?? []} value={group} onChange={(_e, v) => setGroup(v)} getOptionLabel={(g) => g.name}
+                                  renderInput={(p) => <TextField {...p} label={t('qualifications.rules.group')} autoFocus />} />
+                    <Autocomplete options={types} value={type} onChange={(_e, v) => setType(v)} getOptionLabel={(ty) => ty.name}
+                                  renderInput={(p) => <TextField {...p} label={t('qualifications.columns.type')} />} />
+                </Box>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>{t('buttons.abort')}</Button>
+                <Button variant="contained" disabled={!group || !type}
+                        onClick={() => group && type && onSave(group.id, type.id)}>
+                    {t('buttons.save')}
+                </Button>
+            </DialogActions>
+        </Dialog>
     );
 }
 

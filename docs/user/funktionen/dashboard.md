@@ -17,6 +17,7 @@ Die Übersicht ist deine Startseite nach dem Anmelden.
 - **Hinweiskarten**, sobald es etwas zu tun gibt:
     - Meine Aufgaben (offen und überfällig) – siehe [Aufgaben](aufgaben.md)
     - Anstehende Jubiläen – siehe [Jubiläen & Ehrungen](ehrungen.md)
+    - Fehlende Qualifikationen in Gruppen – siehe [Mindestqualifikation je Gruppe](qualifikationen.md#mindestqualifikation-je-gruppe)
     - Ablaufende Qualifikationen – siehe [Qualifikationen](qualifikationen.md)
     - Fällige Prüfungen & Wartungen – siehe [Inventar](inventar.md)
     - Haushalte ohne Hauptzahler – siehe [Familien & Haushalte](haushalte.md)

@@ -4,6 +4,32 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – minimum qualification per group, update all devices
+
+**Affects:** collaboration only (several devices)
+**Effort:** about 5 minutes per device
+
+### What changes?
+
+For each group you can now require at least one person with a valid qualification (see [Qualifications](../funktionen/qualifikationen.md#minimum-qualification-per-group)). For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. Update all other devices of the club as well, preferably on the same day.
+
+### Collaboration
+
+The devices don't have to be updated at the same time, and no changes are lost. A device with the old version keeps working with its data, and its changes reach the updated devices. It holds back the changes of the updated devices, though, until it is updated itself; after that it takes them over automatically at the next sync.
+
+### Back to the old version
+
+Install the older version and restore the backup made before the update.
+Changes made since the update are lost.
+
 ## Next version – copies made before restoring are cleaned up
 
 **Affects:** everyone who has restored a backup before or took over a database from a very old version

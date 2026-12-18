@@ -109,6 +109,9 @@ func main() {
 	router.Get("/api/v2/qualifications", bearerAuthRequired(jwtAuth, api.ListQualifications))
 	router.Delete("/api/v2/qualifications/{id}", bearerAuthRequired(jwtAuth, api.DeleteQualification))
 	router.Post("/api/v2/members/{id}/qualifications", bearerAuthRequired(jwtAuth, api.CreateQualification))
+	router.Get("/api/v2/qualification-rules", bearerAuthRequired(jwtAuth, api.ListQualificationRules))
+	router.Post("/api/v2/qualification-rules", bearerAuthRequired(jwtAuth, api.CreateQualificationRule))
+	router.Delete("/api/v2/qualification-rules/{id}", bearerAuthRequired(jwtAuth, api.DeleteQualificationRule))
 
 	// Tasks for the board and roles.
 	router.Get("/api/v2/tasks", bearerAuthRequired(jwtAuth, api.ListTasks))

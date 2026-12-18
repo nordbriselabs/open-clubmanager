@@ -17,6 +17,7 @@ The overview is your start page after logging in.
 - **Notice cards** whenever there is something to do:
     - My tasks (open and overdue): see [Tasks](aufgaben.md)
     - Upcoming anniversaries: see [Anniversaries & honors](ehrungen.md)
+    - Missing qualifications in groups: see [Minimum qualification per group](qualifikationen.md#minimum-qualification-per-group)
     - Expiring qualifications: see [Qualifications](qualifikationen.md)
     - Inspections & maintenance due: see [Inventory](inventar.md)
     - Households without a main payer: see [Families & households](haushalte.md)

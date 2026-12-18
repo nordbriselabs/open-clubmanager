@@ -4,6 +4,32 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – Mindestqualifikation je Gruppe, alle Geräte aktualisieren
+
+**Betrifft:** nur Zusammenarbeit (mehrere Geräte)
+**Aufwand:** ca. 5 Minuten pro Gerät
+
+### Was ändert sich?
+
+Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)). Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+
+### Nach dem Update
+
+1. Alle anderen Geräte des Vereins ebenfalls aktualisieren, am besten am selben Tag.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden, und es gehen keine Änderungen verloren. Ein Gerät mit der alten Version arbeitet mit seinen Daten weiter, und seine Änderungen kommen bei den aktualisierten Geräten an. Die Änderungen der aktualisierten Geräte hält es aber zurück, bis es selbst aktualisiert ist; danach übernimmt es sie beim nächsten Abgleich automatisch.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren.
+
 ## Nächste Version – Kopien vor dem Einspielen werden aufgeräumt
 
 **Betrifft:** alle, die schon einmal eine Sicherung eingespielt oder eine Datenbank aus einer sehr alten Version übernommen haben

@@ -1203,7 +1203,31 @@
         },
         "dashboard": {
             "title": "Ablaufende Qualifikationen",
-            "all": "Alle {{count}} anzeigen"
+            "all": "Alle {{count}} anzeigen",
+            "rulesTitle": "Fehlende Qualifikationen in Gruppen"
+        },
+        "rules": {
+            "tab": "Gruppenregeln",
+            "add": "Regel anlegen",
+            "delete": "Regel löschen",
+            "confirmDelete": "Diese Regel löschen?",
+            "hint": "Lege fest, dass in einer Gruppe mindestens eine Person mit gültiger Qualifikation sein muss. Fehlt sie, warnt die App hier und auf der Übersicht.",
+            "group": "Gruppe",
+            "holders": "Personen mit gültiger Qualifikation",
+            "empty": "Noch keine Regeln angelegt.",
+            "exists": "Für diese Gruppe gibt es schon eine Regel zu dieser Qualifikation.",
+            "noGroups": "Lege zuerst unter Vereinsstruktur eine Gruppe an.",
+            "warning_one": "Eine Gruppenregel ist nicht erfüllt.",
+            "warning_other": "{{count}} Gruppenregeln sind nicht erfüllt.",
+            "status": {
+                "met": "Erfüllt",
+                "expired": "Nur abgelaufen",
+                "missing": "Fehlt"
+            },
+            "unmet": {
+                "expired": "{{group}}: „{{type}}“ ist bei allen abgelaufen",
+                "missing": "{{group}}: niemand hat „{{type}}“"
+            }
         }
     },
     "tasks": {

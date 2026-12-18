@@ -28,6 +28,20 @@ Click **Record qualification**, choose the member and type and enter the issue d
 
 The **status** shows **Valid**, **Expires soon** or **Expired**. Qualifications that expire soon also appear on the [overview](dashboard.md).
 
+## Minimum qualification per group
+
+In the **Group rules** tab you require at least one person with a valid qualification in a group, for example "the group *Youth* needs at least one person with a valid *first-aid course*". Click **Add rule** and choose the group and the qualification. Groups are created under [Club structure](vereinsstruktur.md).
+
+Only current members of the group (who have not left the club) count. The status of a rule shows:
+
+| Status | Meaning |
+|---|---|
+| **Met** | At least one person in the group holds the qualification, and it has not expired. A qualification that expires soon still counts. |
+| **Expired only** | People in the group hold the qualification, but it has expired for all of them. |
+| **Missing** | Nobody in the group holds the qualification. |
+
+If a rule is not met, the app warns at the top of this page and on the [overview](dashboard.md). Deleting a group or a qualification type also deletes its rules.
+
 ## Police clearance certificates (§ 72a SGB VIII)
 
 In Germany, clubs working with children and young people must inspect enhanced police clearance certificates but may not store their content. So enable **Store inspection date only** for that type. Then only the fact **that** and **when** the certificate was inspected is recorded. Notes are disabled for this type.

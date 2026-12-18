@@ -49,3 +49,28 @@ export async function createQualification(
 export async function deleteQualification(id: string): Promise<void> {
     await api.delete(`/qualifications/${encodeURIComponent(id)}`);
 }
+
+/** met: someone in the group holds it; expired: only expired ones; missing: nobody. */
+export type QualificationRuleStatus = 'met' | 'expired' | 'missing';
+
+/** A group needs at least one member with a valid qualification of a type. */
+export interface QualificationRule {
+    id: string;
+    group: { id: string; name: string };
+    type: QualificationType;
+    status: QualificationRuleStatus;
+    /** Members of the group whose qualification has not expired. */
+    holders: number;
+}
+
+export async function fetchQualificationRules(): Promise<QualificationRule[]> {
+    return (await api.get<QualificationRule[]>('/qualification-rules')).data;
+}
+
+export async function createQualificationRule(groupId: string, typeId: string): Promise<QualificationRule> {
+    return (await api.post<QualificationRule>('/qualification-rules', { groupId, typeId })).data;
+}
+
+export async function deleteQualificationRule(id: string): Promise<void> {
+    await api.delete(`/qualification-rules/${encodeURIComponent(id)}`);
+}
