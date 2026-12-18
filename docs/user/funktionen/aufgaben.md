@@ -18,6 +18,13 @@ Klicke auf **Aufgabe anlegen** und gib an:
 - **Zuständig** – niemand, ein **Mitglied** oder eine **Rolle** (z. B. „Kassenwart“). Bei einer Rolle sind alle zuständig, die diese Rolle haben.
 - **Wiederholung** – einmalig, wöchentlich, monatlich oder jährlich. Wiederkehrende Aufgaben brauchen ein Fälligkeitsdatum. Wird eine wiederkehrende Aufgabe erledigt, entsteht automatisch die nächste.
 - **Verknüpftes Mitglied** (optional) – z. B. „Ehrennadel für Anna besorgen“
+- **Verknüpfter Termin** (optional) – der [Termin](termine.md), den die Aufgabe vorbereitet, z. B. „Zelt für das Sommerfest bestellen“. Zur Auswahl stehen die Termine vom letzten Monat bis ein Jahr im Voraus; bei einer Serie wird die ganze Serie verknüpft.
+
+## Aufgaben zu einem Termin
+
+Die Spalte **Termin** zeigt, zu welchem Termin eine Aufgabe gehört. Klickst du im [Kalender](termine.md) auf einen Termin, siehst du unter **Aufgaben zur Vorbereitung** alle verknüpften Aufgaben mit Fälligkeit und Status – so ist die Vorbereitung an einer Stelle sichtbar.
+
+Wird der Termin gelöscht, bleibt die Aufgabe erhalten. Die Verknüpfung wird dann nur noch als **Termin entfernt** angezeigt, ohne Titel und Datum des gelöschten Termins. Um sie zu lösen, öffne die Aufgabe mit **Aufgabe bearbeiten**, leere das Feld **Verknüpfter Termin** und speichere.
 
 ## Status und Filter
 

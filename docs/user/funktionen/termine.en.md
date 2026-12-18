@@ -30,6 +30,8 @@ Click **Add event** and fill in:
 
 The audience also decides who is expected as a participant in [attendance](anwesenheit.md).
 
+When you click an event, **Tasks to prepare** shows the [tasks](aufgaben.md) linked to it. If the event is deleted, these tasks are kept.
+
 ## Editing recurring events
 
 For recurring events you can choose:
