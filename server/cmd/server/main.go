@@ -113,6 +113,16 @@ func main() {
 	router.Post("/api/v2/qualification-rules", bearerAuthRequired(jwtAuth, api.CreateQualificationRule))
 	router.Delete("/api/v2/qualification-rules/{id}", bearerAuthRequired(jwtAuth, api.DeleteQualificationRule))
 
+	// General meetings (Mitgliederversammlungen): details and agenda of
+	// events of category assembly.
+	router.Get("/api/v2/assemblies", bearerAuthRequired(jwtAuth, api.ListAssemblies))
+	router.Get("/api/v2/assemblies/{eventId}", bearerAuthRequired(jwtAuth, api.GetAssembly))
+	router.Put("/api/v2/assemblies/{eventId}", bearerAuthRequired(jwtAuth, api.UpdateAssembly))
+	router.Post("/api/v2/assemblies/{eventId}/agenda-items", bearerAuthRequired(jwtAuth, api.CreateAgendaItem))
+	router.Put("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", bearerAuthRequired(jwtAuth, api.UpdateAgendaItem))
+	router.Delete("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", bearerAuthRequired(jwtAuth, api.DeleteAgendaItem))
+	router.Put("/api/v2/assemblies/{eventId}/agenda-order", bearerAuthRequired(jwtAuth, api.ReorderAgenda))
+
 	// Tasks for the board and roles.
 	router.Get("/api/v2/tasks", bearerAuthRequired(jwtAuth, api.ListTasks))
 	router.Post("/api/v2/tasks", bearerAuthRequired(jwtAuth, api.CreateTask))

@@ -366,5 +366,7 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // it and add an upcaster (package engine).
 //
 // History: 1 first version; 2 adds members.gender (#292); 3 adds
-// tasks.linked_event_id (#294); 4 adds group_qualification_rules (#295).
-const SchemaVersion = 4
+// tasks.linked_event_id (#294); 4 adds group_qualification_rules (#295);
+// 5 adds the event category assembly with the tables assemblies and
+// assembly_agenda_items (#318).
+const SchemaVersion = 5

@@ -11,6 +11,10 @@ import (
 // table group_qualification_rules (#295).
 const groupQualificationRulesSchema = 4
 
+// assembliesSchema is the schema version that adds the event category
+// assembly and the synced tables assemblies and assembly_agenda_items (#318).
+const assembliesSchema = 5
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
@@ -18,6 +22,47 @@ var upcasters = map[int]func([]op.Op) ([]op.Op, error){
 	1:                                 upcastAddedColumns(map[string][]string{"members": {"gender"}}),
 	2:                                 upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
 	groupQualificationRulesSchema - 1: upcastAddedTables("group_qualification_rules"),
+	assembliesSchema - 1: upcastAll(
+		upcastAddedTables("assemblies", "assembly_agenda_items"),
+		upcastAddedValues("events", "category", "assembly"),
+	),
+}
+
+// upcastAll chains upcasters of one version.
+func upcastAll(steps ...func([]op.Op) ([]op.Op, error)) func([]op.Op) ([]op.Op, error) {
+	return func(ops []op.Op) ([]op.Op, error) {
+		for _, step := range steps {
+			var err error
+			if ops, err = step(ops); err != nil {
+				return nil, err
+			}
+		}
+		return ops, nil
+	}
+}
+
+// upcastAddedValues returns the upcaster of a version that only allows new
+// values in an existing column: ops of the previous version stay as they
+// are. An op of the previous version that sets one of the new values cannot
+// come from an app of that version, whose store refuses them, and is refused.
+func upcastAddedValues(table, column string, added ...string) func([]op.Op) ([]op.Op, error) {
+	return func(ops []op.Op) ([]op.Op, error) {
+		for _, o := range ops {
+			if o.T != table {
+				continue
+			}
+			v, ok := o.Set[column].(string)
+			if !ok {
+				continue
+			}
+			for _, a := range added {
+				if v == a {
+					return nil, fmt.Errorf("%s.%s = %s did not exist in the schema of this segment", table, column, a)
+				}
+			}
+		}
+		return ops, nil
+	}
 }
 
 // upcastAddedColumns returns the upcaster of a version that only adds

@@ -14,6 +14,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 - A member's gender can now be recorded (female, male, diverse or "Not stated"). Existing members have "Not stated".
 - A task can now be linked to the event it prepares (see [Tasks](../funktionen/aufgaben.md#tasks-for-an-event)). Existing tasks have no linked event.
 - For each group you can now require at least one person with a valid qualification (see [Qualifications](../funktionen/qualifikationen.md#minimum-qualification-per-group)).
+- New event category "General meeting" with period of notice and agenda (see [General meeting](../funktionen/mitgliederversammlung.md)). A device with the old version only sees such events after its update.
 
 For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself.
 

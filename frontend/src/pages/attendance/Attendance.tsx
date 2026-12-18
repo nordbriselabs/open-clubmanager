@@ -25,7 +25,7 @@ import { useNotification } from '../../context/NotificationContext';
 import { fetchGroups } from '../../api/groups';
 import { fetchSections } from '../../api/sections';
 import { canEditData } from '../../api/types';
-import { addDays, CATEGORY_COLOR, NamedRef, ymd } from '../../api/events';
+import { addDays, categoryColor, knownCategory, NamedRef, ymd } from '../../api/events';
 import {
     AttendanceFilter,
     AttendanceOccurrence,
@@ -141,7 +141,7 @@ function OccurrencePicker({ onOpen }: { onOpen: (o: AttendanceOccurrence) => voi
                             </Typography>
                             <Typography fontWeight={600} noWrap>{o.title}</Typography>
                             <Box display="flex" gap={0.5} mt={1} flexWrap="wrap">
-                                <Chip size="small" color={CATEGORY_COLOR[o.category]} label={t(`events.category.${o.category}`)} />
+                                <Chip size="small" color={categoryColor(o.category)} label={t(`events.category.${knownCategory(o.category)}`)} />
                                 {recorded > 0
                                     ? <Chip size="small" variant="outlined" color="success" label={t('attendance.recorded', { present: o.present, count: recorded })} />
                                     : <Chip size="small" variant="outlined" label={t('attendance.notRecorded')} />}

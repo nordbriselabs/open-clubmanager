@@ -17,9 +17,10 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ChevronLeft, ChevronRight, Download, EventOutlined, FactCheckOutlined, PlaceOutlined, Repeat, TaskAltOutlined } from '@mui/icons-material';
+import { Add, ChevronLeft, ChevronRight, Download, EventOutlined, FactCheckOutlined, GavelOutlined, PlaceOutlined, Repeat, TaskAltOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { canEditData } from '../../api/types';
+import { canEditAssemblies } from '../../api/assemblies';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
@@ -31,7 +32,7 @@ import { fetchSections } from '../../api/sections';
 import {
     addDays,
     AudienceFilter,
-    CATEGORY_COLOR,
+    categoryColor,
     ClubEvent,
     coversDay,
     createEvent,
@@ -43,6 +44,7 @@ import {
     excludeOccurrence,
     fetchEvent,
     fetchOccurrences,
+    knownCategory,
     NamedRef,
     startOfWeek,
     updateEvent,
@@ -150,8 +152,8 @@ export default function Events() {
     const today = ymd(new Date());
 
     const chip = (o: EventOccurrence, dense = false) => (
-        <Chip key={`${o.eventId}-${o.occurrenceDate}`} size="small" color={CATEGORY_COLOR[o.category]} clickable
-              variant={o.category === 'other' ? 'outlined' : 'filled'}
+        <Chip key={`${o.eventId}-${o.occurrenceDate}`} size="small" color={categoryColor(o.category)} clickable
+              variant={knownCategory(o.category) === 'other' ? 'outlined' : 'filled'}
               label={dense && !o.allDay ? `${time(o)} ${o.title}` : o.title}
               onClick={() => setSelected(o)}
               sx={{ maxWidth: '100%', justifyContent: 'flex-start', '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }} />
@@ -253,7 +255,7 @@ export default function Events() {
                                             {o.location && <Typography variant="body2" color="text.secondary" noWrap>{o.location}</Typography>}
                                         </Box>
                                         {o.recurring && <Repeat fontSize="small" color="action" aria-label={t('events.recurring')} />}
-                                        <Chip size="small" color={CATEGORY_COLOR[o.category]} label={t(`events.category.${o.category}`)} />
+                                        <Chip size="small" color={categoryColor(o.category)} label={t(`events.category.${knownCategory(o.category)}`)} />
                                     </Box>
                                 ))}
                             </Paper>
@@ -263,7 +265,9 @@ export default function Events() {
             )}
 
             {selected && (
-                <OccurrenceDialog occurrence={selected} canEdit={canEdit} onClose={() => setSelected(null)}
+                <OccurrenceDialog occurrence={selected} onClose={() => setSelected(null)}
+                                  canEdit={canEdit && (selected.category !== 'assembly' || canEditAssemblies(appRole))}
+                                  onAgenda={() => navigate(`/assemblies?event=${encodeURIComponent(selected.eventId)}`)}
                                   onEdit={async () => {
                                       try {
                                           const ev = await fetchEvent(selected.eventId);
@@ -299,10 +303,11 @@ export default function Events() {
     );
 }
 
-function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, onDelete, onDownload, onAttendance }: {
+function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, onDelete, onDownload, onAttendance, onAgenda }: {
     occurrence: EventOccurrence;
     canEdit: boolean;
     onClose: () => void;
+    onAgenda: () => void;
     onEdit: () => void;
     onExclude: () => void;
     onDelete: () => void;
@@ -348,7 +353,7 @@ function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, 
                         <Typography display="flex" alignItems="center" gap={0.5}><PlaceOutlined fontSize="small" />{o.location}</Typography>
                     )}
                     <Box display="flex" flexWrap="wrap" gap={0.5}>
-                        <Chip size="small" color={CATEGORY_COLOR[o.category]} label={t(`events.category.${o.category}`)} />
+                        <Chip size="small" color={categoryColor(o.category)} label={t(`events.category.${knownCategory(o.category)}`)} />
                         {audience.length === 0
                             ? <Chip size="small" variant="outlined" label={t('events.wholeClub')} />
                             : audience.map((a) => <Chip key={a.id} size="small" variant="outlined" label={a.name} />)}
@@ -381,6 +386,7 @@ function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, 
             <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
                 <Button startIcon={<Download />} onClick={onDownload}>{t('events.downloadIcs')}</Button>
                 <Button startIcon={<FactCheckOutlined />} onClick={onAttendance}>{t('events.attendance')}</Button>
+                {o.category === 'assembly' && <Button startIcon={<GavelOutlined />} onClick={onAgenda}>{t('events.agenda')}</Button>}
                 <Box flexGrow={1} />
                 {canEdit && <>
                     {o.recurring && <Button color="warning" onClick={onExclude}>{t('events.excludeOccurrence')}</Button>}

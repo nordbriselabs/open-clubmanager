@@ -8,6 +8,7 @@ import { createInventoryItem, createInventoryLoan } from './inventory';
 import { recordMaintenance, setItemStatus } from './maintenance';
 import { addDays, createEvent, localTimeZone, ymd } from './events';
 import { saveAttendance } from './attendance';
+import { createAgendaItem } from './assemblies';
 import { saveSepaCreditor, saveSepaMandate } from './sepa';
 import { createHousehold } from './households';
 import { assignDonation, createDonor, saveDonationSettings } from './donations';
@@ -454,8 +455,13 @@ export async function seedSetupDemoData(): Promise<SetupDemoDataResult> {
             start: at(nextWeekday(5) + 21, 16, 0), minutes: 360, recurrence: 'none' as const,
             description: 'Grillen, Musik und Siegerehrung der Vereinsmeisterschaft. Familien willkommen!',
         },
+        {
+            title: 'Jahreshauptversammlung', category: 'assembly' as const, location: 'Vereinsheim',
+            start: at(nextWeekday(5) + 28, 19, 0), minutes: 150, recurrence: 'none' as const,
+        },
     ];
     let youthTrainingId: string | undefined;
+    let assemblyId: string | undefined;
     for (const e of events) {
         const allDay = e.allDayUntil !== undefined;
         const end = allDay
@@ -467,6 +473,21 @@ export async function seedSetupDemoData(): Promise<SetupDemoDataResult> {
             groupIds: e.groupIds ?? [], sectionIds: e.sectionIds ?? [], roleIds: e.roleIds ?? [],
         });
         if (e.title === 'Jugendtraining Twintip') youthTrainingId = created.id;
+        if (e.category === 'assembly') assemblyId = created.id;
+    }
+
+    // Agenda of the general meeting.
+    if (assemblyId) {
+        for (const item of [
+            { title: 'Begrüßung und Feststellung der Beschlussfähigkeit' },
+            { title: 'Bericht des Vorstands', description: 'Rückblick auf die Saison und Ausblick' },
+            { title: 'Kassenbericht und Bericht der Kassenprüfer' },
+            { title: 'Entlastung des Vorstands' },
+            { title: 'Wahlen', description: 'Kassenwart und ein Kassenprüfer' },
+            { title: 'Verschiedenes' },
+        ]) {
+            await createAgendaItem(assemblyId, item);
+        }
     }
 
     // Attendance of the two past youth trainings: most were there, one was

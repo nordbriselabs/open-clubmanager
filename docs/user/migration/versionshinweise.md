@@ -14,6 +14,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 - Am Mitglied kann jetzt das Geschlecht erfasst werden (weiblich, männlich, divers oder „Keine Angabe“). Bestehende Mitglieder haben „Keine Angabe“.
 - Eine Aufgabe lässt sich jetzt mit dem Termin verknüpfen, den sie vorbereitet (siehe [Aufgaben](../funktionen/aufgaben.md#aufgaben-zu-einem-termin)). Bestehende Aufgaben haben keinen verknüpften Termin.
 - Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)).
+- Neue Terminart „Mitgliederversammlung“ mit Ladungsfrist und Tagesordnung (siehe [Mitgliederversammlung](../funktionen/mitgliederversammlung.md)). Ein Gerät mit der alten Version sieht solche Termine erst nach seinem Update.
 
 Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
 

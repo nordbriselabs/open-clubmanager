@@ -60,6 +60,8 @@ var SyncedTables = []Table{
 	{Name: "event_audiences", Scope: ScopeMembersCore, PK: []string{"event_id", "kind", "target_id"}},
 	{Name: "event_exceptions", Scope: ScopeMembersCore, PK: []string{"event_id", "occurrence_date"}},
 	{Name: "event_attendance", Scope: ScopeMembersCore, PK: []string{"event_id", "occurrence_date", "member_id"}},
+	{Name: "assemblies", Scope: ScopeMembersCore, PK: []string{"event_id"}},
+	{Name: "assembly_agenda_items", Scope: ScopeMembersCore, PK: idPK},
 
 	{Name: "member_contacts", Scope: ScopeMembersContact, PK: []string{"member_id"}},
 	{Name: "member_guardians", Scope: ScopeMembersContact, PK: idPK},

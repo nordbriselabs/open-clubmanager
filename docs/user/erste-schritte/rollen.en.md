@@ -13,11 +13,11 @@ The stricter of the two always wins.
 |---|---|
 | **Administrator** | do everything, including user management |
 | **Treasurer** | edit club data, see and edit finances |
-| **Secretary** | edit club data, see and maintain qualifications; no finances |
+| **Secretary** | edit club data, see and maintain qualifications, maintain [general meetings](../funktionen/mitgliederversammlung.md) with their agenda; no finances |
 | **Trainer** | view everything like "Read Only"; additionally record attendance for their own groups and sections |
 | **Read Only** | view data, change nothing; no finances |
 
-"Club data" means members, club structure, inventory, events, households and tasks.
+"Club data" means members, club structure, inventory, events, households and tasks. Only **Administrator** and **Secretary** change general meetings and their agenda.
 
 "No finances" means: no cash book, no fees or fee models, no direct debits, no payment reconciliation, no donation receipts, no [cash report](../funktionen/berichte.md) – and no entries about them in the [history](../funktionen/verlauf.md).
 

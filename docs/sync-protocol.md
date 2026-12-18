@@ -804,6 +804,7 @@ Schema versions:
 | 2 | Optional column `members.gender` (`female`, `male`, `diverse`; NULL: no statement) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 1 that names `members.gender` is rejected. Snapshots of version 1 are loaded as they are; their members have no gender. |
 | 3 | Optional column `tasks.linked_event_id` (id of an event; NULL: no link; no foreign key) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 2 or older that names `tasks.linked_event_id` is rejected. Snapshots of older versions are loaded as they are; their tasks have no link. |
 | 4 | New table `group_qualification_rules` in `members.core` (minimum qualification per group) | Ops of version 3 stay unchanged. An op of version 3 (or older) that targets `group_qualification_rules` is rejected. Snapshots of version 3 (or older) are loaded as they are; they have no rules. |
+| 5 | New event category `assembly` and new tables `assemblies` (key `event_id`) and `assembly_agenda_items` in `members.core` (general meetings) | Ops of version 4 stay unchanged. An op of version 4 (or older) that targets `assemblies` or `assembly_agenda_items`, or sets `events.category` to `assembly`, is rejected (the store of those versions refuses the category). Snapshots of version 4 (or older) are loaded as they are; they have no assemblies. An app of version 4 or older waits at segments of version 5, so it never reads the unknown category. |
 
 ## 17. Device lifecycle
 

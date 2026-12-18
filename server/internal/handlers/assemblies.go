@@ -1,0 +1,289 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+)
+
+const (
+	maxAgendaTitle       = 200
+	maxAgendaDescription = 5000
+	maxNoticeDays        = 365
+)
+
+// assemblyEditors may write assemblies: the event of category assembly, its
+// details and its agenda (#318). The device must also be allowed to write
+// members.core.
+var assemblyEditors = []openapi.AppRole{openapi.ADMIN, openapi.SECRETARY}
+
+type agendaItemJSON struct {
+	ID          string  `json:"id"`
+	Position    int     `json:"position"`
+	Title       string  `json:"title"`
+	Description *string `json:"description"`
+}
+
+type assemblyJSON struct {
+	EventID    string           `json:"eventId"`
+	Title      string           `json:"title"`
+	Location   *string          `json:"location"`
+	Start      time.Time        `json:"start"`
+	End        time.Time        `json:"end"`
+	AllDay     bool             `json:"allDay"`
+	TimeZone   string           `json:"timeZone"`
+	NoticeDays int              `json:"noticeDays"`
+	Agenda     []agendaItemJSON `json:"agenda"`
+}
+
+type agendaItemRequest struct {
+	Title       string  `json:"title"`
+	Description *string `json:"description"`
+}
+
+type assemblyRequest struct {
+	NoticeDays *int `json:"noticeDays"`
+}
+
+type agendaOrderRequest struct {
+	ItemIDs []string `json:"itemIds"`
+}
+
+func toAgendaItemJSON(it store.AgendaItem) agendaItemJSON {
+	return agendaItemJSON{ID: it.ID, Position: it.Position, Title: it.Title, Description: it.Description}
+}
+
+func toAssemblyJSON(a store.Assembly) assemblyJSON {
+	out := assemblyJSON{EventID: a.Event.ID, Title: a.Event.Title, Location: a.Event.Location, Start: a.Event.Start,
+		End: a.Event.End, AllDay: a.Event.AllDay, TimeZone: a.Event.TimeZone, NoticeDays: a.NoticeDays,
+		Agenda: make([]agendaItemJSON, 0, len(a.Agenda))}
+	for _, it := range a.Agenda {
+		out.Agenda = append(out.Agenda, toAgendaItemJSON(it))
+	}
+	return out
+}
+
+// mayEditAssemblies reports whether the login behind r may write assemblies
+// (app role only; the device scope is checked separately).
+func mayEditAssemblies(r *http.Request) bool {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	return ok && slices.Contains(assemblyEditors, claims.AppRole)
+}
+
+// assemblyAccess checks access to assemblies: every login may read when the
+// device may read members.core; writing needs an assembly editor and write
+// permission on members.core.
+func (a *API) assemblyAccess(w http.ResponseWriter, r *http.Request, write bool) bool {
+	if !write {
+		return a.scopeAccess(w, r, false, "assemblies", db.ScopeMembersCore)
+	}
+	if !mayEditAssemblies(r) {
+		code := "FORBIDDEN"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change assemblies"})
+		return false
+	}
+	return a.scopeAccess(w, r, true, "assemblies", db.ScopeMembersCore)
+}
+
+// assemblyEventAccess refuses writes to an event that is or becomes an
+// assembly unless the login may edit assemblies. newCategory is the category
+// the request sets ("" when it sets none); the stored event is looked up by
+// id ("" for a new event). An unknown event is left to the handler (404).
+func assemblyEventAccess(w http.ResponseWriter, r *http.Request, st *store.Store, id, newCategory string) bool {
+	assembly := newCategory == store.EventAssembly
+	if !assembly && id != "" {
+		e, err := st.GetEvent(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeStoreError(w, err, "", "failed to load event")
+			return false
+		}
+		assembly = err == nil && e.Category == store.EventAssembly
+	}
+	if assembly && !mayEditAssemblies(r) {
+		code := "FORBIDDEN"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change assemblies"})
+		return false
+	}
+	return true
+}
+
+func writeAssemblyError(w http.ResponseWriter, err error, notFound, failure string) {
+	if errors.Is(err, store.ErrAgendaChanged) {
+		code := "AGENDA_CHANGED"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+			Error: "the agenda has changed; itemIds must list every agenda item once"})
+		return
+	}
+	writeStoreError(w, err, notFound, failure)
+}
+
+// decodeStrict reads a JSON body of at most limit bytes and refuses unknown
+// fields.
+func decodeStrict(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		badRequest(w, "invalid request body")
+		return false
+	}
+	return true
+}
+
+func decodeAgendaItem(w http.ResponseWriter, r *http.Request) (store.AgendaItemInput, bool) {
+	var req agendaItemRequest
+	if !decodeStrict(w, r, 1<<16, &req) {
+		return store.AgendaItemInput{}, false
+	}
+	in := store.AgendaItemInput{Title: strings.TrimSpace(req.Title)}
+	if in.Title == "" || len(in.Title) > maxAgendaTitle {
+		badRequest(w, "title is required (at most 200 characters)")
+		return in, false
+	}
+	var valid bool
+	if in.Description, valid = trimmed(req.Description, maxAgendaDescription); !valid {
+		badRequest(w, "description is too long")
+		return in, false
+	}
+	return in, true
+}
+
+// ListAssemblies: GET /api/v2/assemblies.
+func (a *API) ListAssemblies(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, false) {
+		return
+	}
+	list, err := st.ListAssemblies(r.Context())
+	if err != nil {
+		writeStoreError(w, err, "", "failed to list assemblies")
+		return
+	}
+	out := make([]assemblyJSON, 0, len(list))
+	for _, as := range list {
+		out = append(out, toAssemblyJSON(as))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// GetAssembly: GET /api/v2/assemblies/{eventId}.
+func (a *API) GetAssembly(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, false) {
+		return
+	}
+	as, err := st.GetAssembly(r.Context(), chi.URLParam(r, "eventId"))
+	if err != nil {
+		writeStoreError(w, err, "assembly not found", "failed to load assembly")
+		return
+	}
+	writeJSON(w, http.StatusOK, toAssemblyJSON(as))
+}
+
+// UpdateAssembly sets the details of an assembly: PUT /api/v2/assemblies/{eventId}.
+func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	var req assemblyRequest
+	if !decodeStrict(w, r, 1<<12, &req) {
+		return
+	}
+	if req.NoticeDays == nil || *req.NoticeDays < 0 || *req.NoticeDays > maxNoticeDays {
+		badRequest(w, "noticeDays must be between 0 and 365")
+		return
+	}
+	id := chi.URLParam(r, "eventId")
+	as, err := st.SetAssemblyNoticeDays(r.Context(), id, *req.NoticeDays)
+	if err != nil {
+		writeStoreError(w, err, "assembly not found", "failed to update assembly")
+		return
+	}
+	st.Audit(r.Context(), "UPDATE", "Assembly", id, currentUserID(r))
+	writeJSON(w, http.StatusOK, toAssemblyJSON(as))
+}
+
+// CreateAgendaItem adds an item at the end of the agenda:
+// POST /api/v2/assemblies/{eventId}/agenda-items.
+func (a *API) CreateAgendaItem(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	in, ok := decodeAgendaItem(w, r)
+	if !ok {
+		return
+	}
+	it, err := st.CreateAgendaItem(r.Context(), chi.URLParam(r, "eventId"), in)
+	if err != nil {
+		writeStoreError(w, err, "assembly not found", "failed to create agenda item")
+		return
+	}
+	st.Audit(r.Context(), "CREATE", "AgendaItem", it.ID, currentUserID(r))
+	writeJSON(w, http.StatusCreated, toAgendaItemJSON(it))
+}
+
+// UpdateAgendaItem: PUT /api/v2/assemblies/{eventId}/agenda-items/{itemId}.
+func (a *API) UpdateAgendaItem(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	in, ok := decodeAgendaItem(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "itemId")
+	it, err := st.UpdateAgendaItem(r.Context(), chi.URLParam(r, "eventId"), id, in)
+	if err != nil {
+		writeStoreError(w, err, "agenda item not found", "failed to update agenda item")
+		return
+	}
+	st.Audit(r.Context(), "UPDATE", "AgendaItem", id, currentUserID(r))
+	writeJSON(w, http.StatusOK, toAgendaItemJSON(it))
+}
+
+// DeleteAgendaItem: DELETE /api/v2/assemblies/{eventId}/agenda-items/{itemId}.
+func (a *API) DeleteAgendaItem(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	id := chi.URLParam(r, "itemId")
+	if err := st.DeleteAgendaItem(r.Context(), chi.URLParam(r, "eventId"), id); err != nil {
+		writeStoreError(w, err, "agenda item not found", "failed to delete agenda item")
+		return
+	}
+	st.Audit(r.Context(), "DELETE", "AgendaItem", id, currentUserID(r))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReorderAgenda: PUT /api/v2/assemblies/{eventId}/agenda-order.
+func (a *API) ReorderAgenda(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	var req agendaOrderRequest
+	if !decodeStrict(w, r, 1<<16, &req) {
+		return
+	}
+	id := chi.URLParam(r, "eventId")
+	as, err := st.ReorderAgenda(r.Context(), id, req.ItemIDs)
+	if err != nil {
+		writeAssemblyError(w, err, "assembly not found", "failed to reorder agenda")
+		return
+	}
+	st.Audit(r.Context(), "UPDATE", "Assembly", id, currentUserID(r))
+	writeJSON(w, http.StatusOK, toAssemblyJSON(as))
+}

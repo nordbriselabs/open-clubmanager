@@ -1,18 +1,33 @@
 import api from './api';
 
-export type EventCategory = 'training' | 'festival' | 'meeting' | 'competition' | 'other';
+export type EventCategory = 'training' | 'festival' | 'meeting' | 'competition' | 'assembly' | 'other';
 export type EventRecurrence = 'none' | 'weekly' | 'biweekly' | 'monthly';
 
-export const EVENT_CATEGORIES: EventCategory[] = ['training', 'festival', 'meeting', 'competition', 'other'];
+export const EVENT_CATEGORIES: EventCategory[] = ['training', 'festival', 'meeting', 'competition', 'assembly', 'other'];
 export const EVENT_RECURRENCES: EventRecurrence[] = ['none', 'weekly', 'biweekly', 'monthly'];
 
-export const CATEGORY_COLOR: Record<EventCategory, 'primary' | 'secondary' | 'info' | 'warning' | 'default'> = {
+type CategoryColor = 'primary' | 'secondary' | 'info' | 'warning' | 'success' | 'default';
+
+const CATEGORY_COLOR: Record<EventCategory, CategoryColor> = {
     training: 'primary',
     festival: 'secondary',
     meeting: 'info',
     competition: 'warning',
+    assembly: 'success',
     other: 'default',
 };
+
+/**
+ * The category as known to this app: a category from a newer version (synced
+ * from another device) is shown as `other`.
+ */
+export function knownCategory(category: string): EventCategory {
+    return (EVENT_CATEGORIES as string[]).includes(category) ? category as EventCategory : 'other';
+}
+
+export function categoryColor(category: string): CategoryColor {
+    return CATEGORY_COLOR[knownCategory(category)];
+}
 
 export interface NamedRef {
     id: string;

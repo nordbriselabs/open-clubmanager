@@ -1121,6 +1121,7 @@
         "households": "Familien & Haushalte",
         "events": "Termine",
         "attendance": "Anwesenheit",
+        "assemblies": "Mitgliederversammlung",
         "reports": "Berichte"
     },
     "honors": {
@@ -1400,6 +1401,7 @@
             "festival": "Fest",
             "meeting": "Versammlung",
             "competition": "Wettkampf",
+            "assembly": "Mitgliederversammlung",
             "other": "Sonstiges"
         },
         "recurrence": {
@@ -1414,7 +1416,38 @@
         },
         "attendance": "Anwesenheit",
         "tasks": "Aufgaben zur Vorbereitung",
-        "tasksEmpty": "Keine Aufgaben mit diesem Termin verknüpft."
+        "tasksEmpty": "Keine Aufgaben mit diesem Termin verknüpft.",
+        "agenda": "Tagesordnung",
+        "assemblyNoRecurrence": "Eine Mitgliederversammlung wird nicht wiederholt."
+    },
+    "assemblies": {
+        "title": "Mitgliederversammlung",
+        "subtitle": "Ladungsfrist und Tagesordnung der Mitgliederversammlungen.",
+        "select": "Versammlung",
+        "empty": "Noch keine Mitgliederversammlung. Lege unter Termine einen Termin der Kategorie „Mitgliederversammlung“ an.",
+        "toEvents": "Zu den Terminen",
+        "forbidden": "Deine Rolle auf diesem Gerät darf die Mitgliederversammlungen nicht sehen.",
+        "noticeDays": "Ladungsfrist (Tage)",
+        "noticeHelp": "So viele Tage vorher muss die Einladung raus.",
+        "noticeInvalid": "0 bis 365 Tage",
+        "agenda": "Tagesordnung",
+        "agendaEmpty": "Noch keine Tagesordnungspunkte.",
+        "addItem": "Punkt hinzufügen",
+        "newItem": "Neuer Tagesordnungspunkt",
+        "editItem": "Tagesordnungspunkt bearbeiten",
+        "deleteItem": "Tagesordnungspunkt löschen",
+        "confirmDelete": "Tagesordnungspunkt „{{title}}“ löschen?",
+        "moveUp": "Nach oben",
+        "moveDown": "Nach unten",
+        "itemNumber": "TOP {{number}}",
+        "readOnly": "Nur Administrator und Schriftführer können die Tagesordnung ändern.",
+        "loadFailed": "Mitgliederversammlungen konnten nicht geladen werden.",
+        "saveFailed": "Speichern fehlgeschlagen.",
+        "agendaChanged": "Die Tagesordnung wurde inzwischen geändert und neu geladen.",
+        "fields": {
+            "title": "Titel",
+            "description": "Erläuterung"
+        }
     },
     "attendance": {
         "title": "Anwesenheit",

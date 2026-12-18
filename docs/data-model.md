@@ -63,6 +63,34 @@ rule per type; the store checks this before local writes, there is no
 Whether a rule is met is computed when reading and never stored. Adding the
 table raised the sync schema version to 4 (`docs/sync-protocol.md` §16).
 
+### General meetings
+
+A general meeting (Mitgliederversammlung, migration 24, scope
+`members.core`) is an event of category `assembly`. It never recurs; the API
+refuses other recurrences for it. Its details are in `assemblies`, keyed by
+`event_id` (one row per event; `notice_days` is the period of notice in days,
+default 14). Later details of an assembly (voting rights, quorum) are added
+as columns to this table. Its agenda is in `assembly_agenda_items` (`id`,
+`event_id` referencing `assemblies`, `position`, `title`, `description`),
+read in the order `position`, then `id`. Positions need not be consecutive:
+deleting an item tombstones it and leaves the others alone, a reorder writes
+1..n and only the positions that change. Two devices reordering at the same
+time may leave equal positions; the id then decides, the same on every
+device.
+
+Writing an event with category `assembly` creates its `assemblies` row (with
+`notice_days` in the insert op) or revives a tombstoned one. Changing the
+category to another one keeps the row and the agenda; they show again when
+the category is set back. Deleting the event tombstones both. Reads treat an
+assembly without live row (e.g. its row has not arrived yet) as having the
+default period of notice, and tolerate a recurring assembly that results from
+concurrent edits on two devices. Writing requires the app role ADMIN or
+SECRETARY and write permission on `members.core`.
+
+Adding the tables and the category raised the sync schema version to 5
+(`docs/sync-protocol.md` §16). Devices with an older app wait at segments of
+version 5 (they never see the new category) until they are updated.
+
 ### Field mapping of the former `Member` model
 
 | Former field | New location | Scope |

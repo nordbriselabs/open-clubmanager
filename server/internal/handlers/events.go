@@ -99,9 +99,11 @@ func decodeEvent(w http.ResponseWriter, r *http.Request) (store.EventInput, bool
 	case in.Title == "" || len(in.Title) > 200:
 		badRequest(w, "title is required (at most 200 characters)")
 	case !store.ValidEventCategory(in.Category):
-		badRequest(w, "category must be training, festival, meeting, competition or other")
+		badRequest(w, "category must be training, festival, meeting, competition, assembly or other")
 	case !store.ValidEventRecurrence(in.Recurrence):
 		badRequest(w, "recurrence must be none, weekly, biweekly or monthly")
+	case in.Category == store.EventAssembly && in.Recurrence != store.RecurNone:
+		badRequest(w, "an assembly does not recur (recurrence must be none)")
 	case in.Start.IsZero() || in.End.Before(in.Start):
 		badRequest(w, "end must not be before start")
 	case in.End.Sub(in.Start) > 366*24*time.Hour:
@@ -167,7 +169,7 @@ func (a *API) CreateEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in, ok := decodeEvent(w, r)
-	if !ok {
+	if !ok || !assemblyEventAccess(w, r, st, "", in.Category) {
 		return
 	}
 	e, err := st.CreateEvent(r.Context(), in)
@@ -200,7 +202,7 @@ func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	in, ok := decodeEvent(w, r)
-	if !ok {
+	if !ok || !assemblyEventAccess(w, r, st, id, in.Category) {
 		return
 	}
 	e, err := st.UpdateEvent(r.Context(), id, in)
@@ -215,7 +217,7 @@ func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 // DeleteEvent: DELETE /api/v2/events/{id}.
 func (a *API) DeleteEvent(w http.ResponseWriter, r *http.Request, id string) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
 		return
 	}
 	if err := st.DeleteEvent(r.Context(), id); err != nil {
@@ -229,7 +231,7 @@ func (a *API) DeleteEvent(w http.ResponseWriter, r *http.Request, id string) {
 // AddEventException: POST /api/v2/events/{id}/exceptions.
 func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id string) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
 		return
 	}
 	var req openapi.EventExceptionRequest
@@ -249,7 +251,7 @@ func (a *API) AddEventException(w http.ResponseWriter, r *http.Request, id strin
 // RemoveEventException: DELETE /api/v2/events/{id}/exceptions/{date}.
 func (a *API) RemoveEventException(w http.ResponseWriter, r *http.Request, id string, date openapi_types.Date) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
+	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) || !assemblyEventAccess(w, r, st, id, "") {
 		return
 	}
 	e, err := st.SetEventException(r.Context(), id, date.Time, false)
@@ -323,11 +325,11 @@ func defaultExportRange(now time.Time) (time.Time, time.Time) {
 // categoryNames are the CATEGORIES written to .ics files, by language.
 var categoryNames = map[string]map[string]string{
 	"de": {store.EventTraining: "Training", store.EventFestival: "Fest", store.EventMeeting: "Versammlung",
-		store.EventCompetition: "Wettkampf", store.EventOther: "Sonstiges"},
+		store.EventCompetition: "Wettkampf", store.EventAssembly: "Mitgliederversammlung", store.EventOther: "Sonstiges"},
 	"fr": {store.EventTraining: "Entraînement", store.EventFestival: "Fête", store.EventMeeting: "Assemblée",
-		store.EventCompetition: "Compétition", store.EventOther: "Autre"},
+		store.EventCompetition: "Compétition", store.EventAssembly: "Assemblée générale", store.EventOther: "Autre"},
 	"en": {store.EventTraining: "Training", store.EventFestival: "Festival", store.EventMeeting: "Meeting",
-		store.EventCompetition: "Competition", store.EventOther: "Other"},
+		store.EventCompetition: "Competition", store.EventAssembly: "General meeting", store.EventOther: "Other"},
 }
 
 func writeICS(w http.ResponseWriter, r *http.Request, filename, name string, occ []store.Occurrence) {

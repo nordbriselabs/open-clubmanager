@@ -161,6 +161,7 @@ func (e DatabaseMode) Valid() bool {
 
 // Defines values for EventCategory.
 const (
+	Assembly    EventCategory = "assembly"
 	Competition EventCategory = "competition"
 	Festival    EventCategory = "festival"
 	Meeting     EventCategory = "meeting"
@@ -171,6 +172,8 @@ const (
 // Valid indicates whether the value is a known member of the EventCategory enum.
 func (e EventCategory) Valid() bool {
 	switch e {
+	case Assembly:
+		return true
 	case Competition:
 		return true
 	case Festival:
