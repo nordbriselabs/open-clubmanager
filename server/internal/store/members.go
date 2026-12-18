@@ -292,7 +292,9 @@ func allScopes(db.Scope) bool { return true }
 // UpdateMember replaces the writable fields of a live member. The number is
 // only checked for uniqueness when it changes, so a member that is part of an
 // open sync conflict can still be edited as long as its number stays. Like
-// CreateMember it returns a *ValidationError for invalid input.
+// CreateMember it returns a *ValidationError for invalid input; unlike
+// CreateMember it accepts an unknown gender that equals the stored one
+// (validateMemberUpdate).
 //
 // readOnly lists the member scopes this device may not write
 // (docs/sync-protocol.md §4).
@@ -300,11 +302,12 @@ func allScopes(db.Scope) bool { return true }
 // stored data of such a scope is ignored, input that differs from it fails
 // with ErrReadOnlyScope before anything is written.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
-	if err := prepareMemberInput(&in); err != nil {
-		return Member{}, err
-	}
+	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if err := validateMemberUpdate(w, id, in); err != nil {
+			return err
+		}
 		if err := checkReadOnlyMemberScopes(w, id, in, writable); err != nil {
 			return err
 		}
