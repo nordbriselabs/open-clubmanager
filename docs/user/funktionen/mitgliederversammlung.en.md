@@ -7,6 +7,8 @@ routes:
 
 Prepare the general meeting: date, period of notice and agenda in one place.
 
+![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
+
 ## Creating a meeting
 
 A general meeting is an [event](termine.md) of the category **General meeting**:

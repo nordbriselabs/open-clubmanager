@@ -7,6 +7,7 @@
 # once per documentation language (DOCS_LANGUAGES, default "de en").
 #
 #   scripts/docs-screenshots/run.sh        (or: npm run docs:screenshots)
+#   scripts/docs-screenshots/run.sh --chromium /path/to/chrome   (use an installed Chromium)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,7 +58,7 @@ for LANG_CODE in $LANGUAGES; do
     DOCS_BASE_URL="http://localhost:$UI_PORT" \
     DOCS_API_URL="http://localhost:$API_PORT/api/v2" \
     DOCS_DB_PATH="$DATA_DIR/clubmanager.db" \
-    node capture.mjs)
+    node capture.mjs "$@")
 
   kill "$SERVER_PID"
   wait "$SERVER_PID" 2>/dev/null || true

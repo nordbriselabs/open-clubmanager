@@ -7,6 +7,8 @@ routes:
 
 Bereite die Mitgliederversammlung vor: Termin, Ladungsfrist und Tagesordnung an einem Ort.
 
+![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
+
 ## Versammlung anlegen
 
 Eine Mitgliederversammlung ist ein [Termin](termine.md) der Kategorie **Mitgliederversammlung**:
