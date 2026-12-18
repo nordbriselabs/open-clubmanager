@@ -2,6 +2,7 @@ package store
 
 import (
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,7 +16,7 @@ const (
 	CodeRequired      = "required"     // empty or whitespace only
 	CodeTooLong       = "too_long"     // longer than FieldError.Limit characters
 	CodeNotPositive   = "not_positive" // member number below 1
-	CodeInvalid       = "invalid"      // malformed (e-mail, IBAN country/length/characters, BIC)
+	CodeInvalid       = "invalid"      // malformed (e-mail, IBAN country/length/characters, BIC) or unknown gender
 	CodeChecksum      = "checksum"     // IBAN check digits are wrong
 	CodeBeforeEntry   = "before_entry" // exit date before entry date
 	CodeInFuture      = "in_future"    // birthday after today
@@ -27,6 +28,17 @@ const (
 	maxMemberNumber   = 999_999_999
 	calendarDayLayout = "2006-01-02"
 )
+
+// Values of Member.Gender (column members.gender). No value (nil) means the
+// gender is not stated.
+const (
+	GenderFemale  = "female"
+	GenderMale    = "male"
+	GenderDiverse = "diverse"
+)
+
+// Genders lists the allowed values of Member.Gender.
+var Genders = []string{GenderFemale, GenderMale, GenderDiverse}
 
 // FieldError is one problem with one field of a member. Field uses the JSON
 // names of the API (firstName, iban, …).
@@ -66,7 +78,7 @@ func NormalizeMemberInput(in *MemberInput) {
 		}
 		*p = &v
 	}
-	for _, p := range []**string{&in.Comment, &in.Contact.Email, &in.Contact.Phone, &in.Contact.PhoneMobile,
+	for _, p := range []**string{&in.Comment, &in.Gender, &in.Contact.Email, &in.Contact.Phone, &in.Contact.PhoneMobile,
 		&in.Contact.Street, &in.Contact.PostalCode, &in.Contact.City, &in.Contact.State,
 		&in.Bank.AccountHolder, &in.Bank.BankName} {
 		trim(p, strings.TrimSpace)
@@ -113,6 +125,9 @@ func ValidateMemberInput(in MemberInput, today time.Time) error {
 
 	if in.Birthday != nil && calendarDay(*in.Birthday) > latestToday(today) {
 		add("birthday", CodeInFuture, 0)
+	}
+	if in.Gender != nil && !slices.Contains(Genders, *in.Gender) {
+		add("gender", CodeInvalid, 0)
 	}
 	if in.EntryDate != nil && in.ExitDate != nil && calendarDay(*in.ExitDate) < calendarDay(*in.EntryDate) {
 		add("exitDate", CodeBeforeEntry, 0)

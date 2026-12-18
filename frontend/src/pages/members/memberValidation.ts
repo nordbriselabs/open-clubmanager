@@ -1,5 +1,5 @@
 import {isAxiosError} from "axios";
-import {Member} from "../../api/types";
+import {Gender, Member} from "../../api/types";
 
 /**
  * Checks of the member dialog. They mirror the server's rules
@@ -103,6 +103,26 @@ export function validateMember(member: Member, fields: { core: boolean; contact:
         text("bankName");
     }
     return problems;
+}
+
+// Spellings of the gender in an imported file: the German letters w/m/d, the
+// English f/m/d, the words and the values of the API. Case is ignored.
+const importGenders: Record<string, Gender> = {
+    w: "female", weiblich: "female", f: "female", female: "female",
+    m: "male", "männlich": "male", maennlich: "male", male: "male",
+    d: "diverse", divers: "diverse", diverse: "diverse",
+};
+
+/**
+ * The gender of an imported cell: null for an empty cell (no statement), the
+ * value for a known spelling and undefined for anything else, which the
+ * import reports as an error of the row.
+ */
+export function importGender(value: unknown): Gender | null | undefined {
+    if (value === undefined || value === null) return null;
+    const text = String(value).trim().toLowerCase();
+    if (text === "") return null;
+    return Object.hasOwn(importGenders, text) ? importGenders[text] : undefined;
 }
 
 type Translate = (key: string | string[], options?: Record<string, unknown>) => string;

@@ -9,13 +9,14 @@ import {
     DialogContent,
     DialogTitle,
     Grid,
+    MenuItem,
     TextField,
     Typography,
 } from "@mui/material";
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useTranslation} from "react-i18next";
 import React, {useEffect, useState} from "react";
-import {Member, Role, Group, ClubSection, canEditData, canEditFinance} from "../../api/types";
+import {Member, Role, Group, ClubSection, Gender, genders, isGender, canEditData, canEditFinance} from "../../api/types";
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
 import {fetchSections} from "../../api/sections";
@@ -68,6 +69,11 @@ type Props = {
 export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}: Props) {
     const {t, i18n} = useTranslation();
     const language = pickerLanguage(i18n.language);
+    // A gender synced from another device may be a value this version does not
+    // know. The server would reject it, so saving sends "not stated" instead
+    // (httpApiClient members.update); the field shows "not stated" and, if the
+    // device may change master data, a hint tells the user.
+    const unknownGender = member.gender != null && !isGender(member.gender);
     const [formData, setFormData] = useState<Member>({...member});
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
@@ -251,6 +257,17 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                                                 disabled={coreRO}
                                     />
                                 </Grid>
+                                <Grid size={{xs: 12, sm: 6}}><TextField fullWidth select
+                                                                        label={t("members.table.header.gender")}
+                                                                        value={isGender(formData.gender) ? formData.gender : ''}
+                                                                        {...check("gender")}
+                                                                        {...(unknownGender && !coreRO && !problemOf("gender") && !isGender(formData.gender)
+                                                                            ? {helperText: t("members.gender.unknownHint")} : {})}
+                                                                        onChange={(e) => handleChange("gender", e.target.value === '' ? null : e.target.value as Gender)}
+                                                                        disabled={coreRO}>
+                                    <MenuItem value="">{t("members.gender.none")}</MenuItem>
+                                    {genders.map((g) => <MenuItem key={g} value={g}>{t(`members.gender.${g}`)}</MenuItem>)}
+                                </TextField></Grid>
                                 <Grid size={{xs: 12, sm: 6}}><TextField fullWidth
                                                                         label={t("members.table.header.comment")}
                                                                         value={formData.comment ?? ''}

@@ -34,7 +34,7 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 
 | Abschnitt | Inhalt |
 |---|---|
-| **Persönliche Informationen** | Mitgliedsnummer, E-Mail (Pflichtfeld), Vor- und Nachname, Geburtstag, Telefon, Mobil, Kommentar |
+| **Persönliche Informationen** | Mitgliedsnummer, E-Mail (Pflichtfeld), Vor- und Nachname, Geburtstag, Geschlecht (weiblich, männlich, divers oder „Keine Angabe“), Telefon, Mobil, Kommentar |
 | **Adresse** | Straße, PLZ, Stadt, Bundesland |
 | **Bankinformationen** | Kontoinhaber, IBAN, BIC, Bank, Datum des SEPA-Mandats, Mandatsreferenz (für die [Lastschrift](finanzen.md#lastschrift-sepa), bis 35 Zeichen ohne Leerzeichen, eindeutig) |
 | **Mitgliedschaft** | Eintritts- und Austrittsdatum; bei bestehenden Mitgliedern das [Beitragsmodell](finanzen.md#welches-mitglied-zahlt-welches-modell) (automatisch nach Alter, ein bestimmtes Modell oder beitragsfrei – ändern dürfen es nur Administratoren und Kassenwarte) |
@@ -57,7 +57,7 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 Mit dem Import übernimmst du vorhandene Mitgliederlisten. Ausführlich beschrieben unter [Von Excel umsteigen](../migration/von-excel.md).
 
 1. **Excel-Datei auswählen** (`.xlsx`).
-2. **Spalten zuordnen:** Ordne jeder Spalte deiner Datei ein Feld in Open ClubManager zu oder wähle „Ignorieren“. Lege fest, ob bestehende Mitglieder über **E-Mail** oder **Mitgliedsnummer** erkannt und aktualisiert werden.
+2. **Spalten zuordnen:** Ordne jeder Spalte deiner Datei ein Feld in Open ClubManager zu oder wähle „Ignorieren“. Lege fest, ob bestehende Mitglieder über **E-Mail** oder **Mitgliedsnummer** erkannt und aktualisiert werden. Das Geschlecht darf als `w`/`m`/`d` (oder englisch `f`/`m`/`d`) in der Datei stehen; unbekannte Werte meldet der Import als Fehler der Zeile.
 3. **Vorschau prüfen:** Doppelte Werte werden markiert. Danach importieren.
 
 ## Excel-Export

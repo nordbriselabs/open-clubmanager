@@ -796,6 +796,13 @@ snapshots, so joining devices always find one.
 - `min_schema` in the ACL lets admins force old apps to update. Devices below
   it stop writing and show an update notice.
 
+Schema versions:
+
+| Version | Change | Upcaster from the previous version |
+|---|---|---|
+| 1 | First version | – |
+| 2 | Optional column `members.gender` (`female`, `male`, `diverse`; NULL: no statement) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 1 that names `members.gender` is rejected. Snapshots of version 1 are loaded as they are; their members have no gender. |
+
 ## 17. Device lifecycle
 
 ### 17.1 Creating a club

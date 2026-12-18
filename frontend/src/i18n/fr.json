@@ -342,6 +342,7 @@
                 "id": "ID",
                 "number": "Numéro de membre",
                 "birthday": "Date de naissance",
+                "gender": "Genre",
                 "phone": "Téléphone",
                 "phoneMobile": "Portable",
                 "comment": "Commentaire",
@@ -387,7 +388,15 @@
             "iban_checksum": "La clé de contrôle de l'IBAN est incorrecte – vérifiez les fautes de frappe",
             "bic_invalid": "BIC invalide (8 ou 11 caractères, p. ex. COBADEFFXXX)",
             "exitDate_before_entry": "La date de sortie ne peut pas précéder la date d'entrée",
-            "birthday_in_future": "La date de naissance ne peut pas être dans le futur"
+            "birthday_in_future": "La date de naissance ne peut pas être dans le futur",
+            "gender_invalid": "Genre inconnu – valeurs admises : f, m, d ou une cellule vide"
+        },
+        "gender": {
+            "none": "Non renseigné",
+            "female": "féminin",
+            "male": "masculin",
+            "diverse": "divers",
+            "unknownHint": "La valeur enregistrée n’est pas valide. L’enregistrement la remplace par « Non renseigné »."
         }
     },
     "settings": {

@@ -13,6 +13,7 @@ Open ClubManager liest `.xlsx`-Dateien. Die **erste Zeile** muss die Spaltenübe
 | E-Mail (`email`) – **Pflichtfeld** | E-Mail |
 | Telefon (`phone`), Mobil (`phoneMobile`) | Tel., Handy |
 | Geburtstag (`birthday`) | Geb.-Datum |
+| Geschlecht (`gender`) | Geschlecht, w/m/d |
 | Straße (`street`), PLZ (`postalCode`), Stadt (`city`), Bundesland (`state`) | Anschrift |
 | Eintrittsdatum (`entryDate`), Austrittsdatum (`exitDate`) | Eintritt, Austritt |
 | Kontoinhaber (`accountHolder`), IBAN (`iban`), BIC (`bic`), Bank (`bankName`) | Bankverbindung |
@@ -23,6 +24,7 @@ Tipps:
 
 - **Eine Spalte pro Feld.** Steht „Straße, PLZ Ort“ in einer Zelle, teile sie vorher in Excel auf (Daten → Text in Spalten).
 - **Datumswerte** als echtes Excel-Datum formatieren, nicht als Text.
+- **Geschlecht:** `w`, `m` oder `d` (auch `weiblich`, `männlich`, `divers` oder englisch `f`, `female`, `male`, `diverse`; Groß- und Kleinschreibung ist egal). Eine leere Zelle heißt „Keine Angabe“. Andere Werte werden als Fehler der Zeile gemeldet.
 - **E-Mail ist Pflicht.** Mitglieder ohne E-Mail-Adresse bekommen einen eindeutigen Platzhalter (z. B. `mitglied-1042@verein.invalid`), den du später ersetzt.
 - **Mitgliedsnummern und E-Mail-Adressen müssen eindeutig sein.** Doppelte Werte werden in der Vorschau markiert.
 - Heißen deine Spalten genauso wie die englischen Feldnamen in Klammern, ordnet Open ClubManager sie automatisch zu.

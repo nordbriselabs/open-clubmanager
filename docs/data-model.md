@@ -36,7 +36,7 @@ fails if a table is missing from it or lacks the sync columns.
 
 | Scope | Tables | Contains |
 | --- | --- | --- |
-| `members.core` | `members`, `roles`, `groups`, `sections`, `member_roles`, `member_groups`, `member_sections` | Who is a member (number, name, birthday, entry/exit date, comment) and club structure |
+| `members.core` | `members`, `roles`, `groups`, `sections`, `member_roles`, `member_groups`, `member_sections` | Who is a member (number, name, birthday, gender, entry/exit date, comment) and club structure |
 | `members.contact` | `member_contacts` (1:1 with `members`) | E-mail, phone, mobile, street, postal code, city, state |
 | `members.bank` | `member_bank_details`, `member_sepa_mandates` (1:1 with `members`), `sepa_creditor`, `sepa_runs`, `sepa_run_items`, `finance_transaction_bank` (1:1 with `finance_transactions`) | Account holder, IBAN, BIC, bank name, SEPA mandate date and reference; the club's creditor data and the exported direct debit runs; payer name, IBAN and references of imported bank transactions, return flag and review state |
 | `finance` | `finance_transactions`, `member_fees`, `fee_models`, `member_fee_models` (1:1 with `members`), `fee_runs`, `fee_charges` (1:1 with `member_fees`), `member_fee_payments`, `donation_settings`, `donors`, `finance_transaction_donations` (1:1 with `finance_transactions`), `donation_receipts`, `donation_receipt_items` | Cash book and membership fees; fee models, the model assigned to a member (no row: by age; `fee_model_id` NULL: exempt) and the billing runs with the period each created fee charges; the confirmed assignments of transactions to fees (positive for payments, negative for returned debits); donation receipts: the club's tax exemption data, external donors with address, the member or donor of a donation and the issued receipts with their items (the log; issuer and recipient data copied, duplicates and voided receipts kept) |
@@ -47,6 +47,13 @@ fails if a table is missing from it or lacks the sync columns.
 A member without contact data or bank details has no row in the respective
 table; clearing all fields of a part tombstones its row. This keeps scopes the
 user has no data for empty.
+
+`members.gender` (migration 21) is optional: `female`, `male`, `diverse`, or
+`NULL` for no statement; members from before the migration have `NULL`. The
+store accepts only these values on local writes (`store.ValidateMemberInput`);
+there is no `CHECK` constraint, because changes from other devices are applied
+without the store's checks. Adding the column raised the sync schema version
+to 2 (`docs/sync-protocol.md` §16).
 
 ### Field mapping of the former `Member` model
 
@@ -339,3 +346,7 @@ See `server/internal/handlers/prerestore.go`.
    fails while a migration has no entry, a table has no row or a column is
    `NULL` in every row. A migration that drops rows on purpose (only rows that
    cannot hold user data) lists the table in `upgradeDroppedTables`.
+5. A migration that changes a synced table raises `segment.SchemaVersion` and
+   adds an upcaster in `server/internal/sync/engine/upcast.go`
+   (`docs/sync-protocol.md` §16), and gets an update note, since devices must
+   all be updated to keep receiving each other's changes.

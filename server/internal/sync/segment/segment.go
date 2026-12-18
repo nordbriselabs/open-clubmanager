@@ -364,4 +364,6 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // every segment and snapshot header; files with a higher version wait until
 // the app is updated. Every migration that changes a synced table must raise
 // it and add an upcaster (package engine).
-const SchemaVersion = 1
+//
+// History: 1 first version; 2 adds members.gender (#292).
+const SchemaVersion = 2
