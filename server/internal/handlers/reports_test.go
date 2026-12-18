@@ -39,6 +39,7 @@ func TestReports(t *testing.T) {
 	router.Get("/api/v2/reports/cash", wrap(api.CashReport))
 	router.Get("/api/v2/reports/outstanding-fees", wrap(api.OutstandingFeesReport))
 	router.Get("/api/v2/reports/inventory", wrap(api.InventoryReport))
+	router.Get("/api/v2/reports/census", wrap(api.CensusReport))
 
 	call := func(role openapi.AppRole, method, path, body string) *httptest.ResponseRecorder {
 		token, err := auth.NewToken(strings.ToLower(string(role))+"@example.org", role, secret)
@@ -150,6 +151,7 @@ func TestReports(t *testing.T) {
 			"/api/v2/reports/cash?" + period + "&format=pdf",
 			"/api/v2/reports/outstanding-fees?" + period + "&format=pdf",
 			"/api/v2/reports/inventory?format=pdf",
+			"/api/v2/reports/census?year=2027&format=pdf",
 		}
 		const header = "(TV Musterstadt e.V.) Tj"
 		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":"TV Musterstadt e.V."}`)
@@ -241,6 +243,64 @@ func TestReports(t *testing.T) {
 		}
 	})
 
+	t.Run("census", func(t *testing.T) {
+		var section struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(admin(http.MethodPost, "/api/v2/sections", `{"name":"Surfen"}`)), &section)
+		admin(http.MethodPost, "/api/v2/members", `{"number":3,"firstName":"Kim","lastName":"Wave","birthday":"2015-01-01T00:00:00Z",`+
+			`"gender":"diverse","entryDate":"2026-12-01T00:00:00Z","sectionIds":["`+section.ID+`"]}`)
+		admin(http.MethodPost, "/api/v2/members", `{"number":4,"firstName":"Late","lastName":"Joiner","entryDate":"2027-01-02T00:00:00Z"}`)
+
+		rec := call(openapi.SECRETARY, http.MethodGet, "/api/v2/reports/census?year=2027&format=csv", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		body := rec.Body.String()
+		// Ida (no birthday, no gender) and Kim (12, diverse) are members on
+		// 2027-01-01; Old left in 2019 and Late joins on 2027-01-02.
+		for _, want := range []string{
+			"Bereich,Altersgruppe,weiblich,männlich,divers,ohne Angabe,gesamt\n",
+			"Gesamt,7–14,0,0,1,0,1\n", "Gesamt,ohne Geburtstag,0,0,0,1,1\n", "Gesamt,Summe,0,0,1,1,2\n",
+			"Surfen,7–14,0,0,1,0,1\n", "Surfen,Summe,0,0,1,0,1\n", "ohne Abteilung,Summe,0,0,0,1,1\n",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("csv lacks %q:\n%s", want, body)
+			}
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(rec.Header().Get("Content-Disposition"), "census-2027.csv") {
+			t.Fatalf("headers = %v", rec.Header())
+		}
+		rec = call(openapi.TRAINER, http.MethodGet, "/api/v2/reports/census?year=2027&format=pdf", "")
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" ||
+			!strings.Contains(rec.Body.String(), "Bestandserhebung 2027") {
+			t.Fatalf("pdf: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if body := rec.Body.String(); strings.Contains(body, "Kite") || strings.Contains(body, "DE02") {
+			t.Fatal("census PDF names a member or bank data")
+		}
+	})
+
+	t.Run("bad census requests", func(t *testing.T) {
+		for _, q := range []string{"year=2027&format=xlsx", "format=csv", "year=27&format=csv", "year=abc&format=csv", "year=3001&format=csv"} {
+			if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?"+q, ""); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: %d", q, rec.Code)
+			}
+		}
+	})
+
+	t.Run("census fails on a store error", func(t *testing.T) {
+		if _, err := conn.Exec(`ALTER TABLE member_sections RENAME TO member_sections_gone`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = conn.Exec(`ALTER TABLE member_sections_gone RENAME TO member_sections`) })
+		rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?year=2027&format=csv", "")
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "Gesamt") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	})
+
 	t.Run("outstanding fees fail on a store error", func(t *testing.T) {
 		if _, err := conn.Exec(`ALTER TABLE member_fee_payments RENAME TO member_fee_payments_gone`); err != nil {
 			t.Fatal(err)
@@ -261,6 +321,11 @@ func TestReports(t *testing.T) {
 		rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
 		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		// The census needs the member scope like the member list.
+		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?year=2027&format=csv", "")
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Gesamt") {
+			t.Fatalf("census: %d %s", rec.Code, rec.Body)
 		}
 	})
 }

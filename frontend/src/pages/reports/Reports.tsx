@@ -23,6 +23,7 @@ import { useNotification } from '../../context/NotificationContext';
 import { fetchGroups } from '../../api/groups';
 import { fetchSections } from '../../api/sections';
 import { NamedRef } from '../../api/events';
+import CensusReportCard from './CensusReportCard';
 import InventoryReportCard from './InventoryReportCard';
 import {
     downloadCashReport,
@@ -84,6 +85,9 @@ export default function Reports() {
                 <MemberListCard from={from} to={to} valid={valid} />
                 {canViewFinance && <CashReportCard from={from} to={to} valid={valid} />}
                 {canViewFinance && <OutstandingFeesCard from={from} to={to} valid={valid} />}
+            </Box>
+            <Box mt={2}>
+                <CensusReportCard />
             </Box>
             {canViewInventory && (
                 <Box mt={2}>

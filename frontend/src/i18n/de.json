@@ -1913,6 +1913,13 @@
         "outstanding": {
             "title": "Offene Beiträge",
             "description": "Mitglieder, deren Beiträge mit Fälligkeit im Zeitraum noch nicht vollständig bezahlt sind, mit Forderung, bezahltem und offenem Betrag und einer Summenzeile. Ohne Bankdaten."
+        },
+        "census": {
+            "title": "Bestandserhebung",
+            "description": "Mitglieder zum Stichtag 1. Januar nach Altersgruppen (DOSB) und Geschlecht, gesamt und je Abteilung, z. B. für Landessportbund und Verband. Ohne Namen.",
+            "year": "Jahr",
+            "invalidYear": "Bitte ein Jahr zwischen 1900 und 2999 eingeben.",
+            "referenceDate": "Stichtag: {{date}}"
         }
     }
 }

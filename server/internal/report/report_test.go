@@ -301,6 +301,14 @@ func TestReportPDFsCarryClubName(t *testing.T) {
 			items, conditions, loans, names := inventoryFixture()
 			return Inventory(items, conditions, loans, names).PDF(Labels("de"), club)
 		},
+		"census": func(club string) []byte {
+			var inSections []store.Member
+			for i := 1; i <= 20; i++ {
+				section := store.NamedEntity{ID: strconv.Itoa(i), Name: "Abteilung " + strconv.Itoa(i)}
+				inSections = append(inSections, store.Member{ID: strconv.Itoa(i), Sections: []store.NamedEntity{section}})
+			}
+			return Census(inSections, 2027).PDF(Labels("de"), club)
+		},
 	}
 	for name, render := range reports {
 		pdf := render("TV Musterstadt e.V.")

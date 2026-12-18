@@ -1547,6 +1547,13 @@
         "outstanding": {
             "title": "Cotisations impayées",
             "description": "Membres dont les cotisations échues pendant la période ne sont pas encore entièrement payées, avec montant dû, payé et restant dû et une ligne de total. Sans données bancaires."
+        },
+        "census": {
+            "title": "Recensement des membres",
+            "description": "Membres à la date de référence du 1er janvier par tranche d'âge (DOSB) et par sexe, pour l'ensemble du club et par section, p. ex. pour les fédérations sportives. Sans noms.",
+            "year": "Année",
+            "invalidYear": "Veuillez saisir une année entre 1900 et 2999.",
+            "referenceDate": "Date de référence : {{date}}"
         }
     },
     "collaboration": {

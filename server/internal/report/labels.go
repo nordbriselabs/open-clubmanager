@@ -1,5 +1,6 @@
 // Package report builds the printable reports of the club (member list, cash
-// report, outstanding fees) from store data and renders them as PDF (via
+// report, outstanding fees, inventory list, membership census) from store
+// data and renders them as PDF (via
 // pdfdoc) or CSV. It does no access checks: the caller passes only data the
 // login may see and asks only for columns its role may read (see
 // Column.Scope).
@@ -81,6 +82,12 @@ var texts = map[string]Text{
 		"expense": "Ausgaben", "result": "Ergebnis des Zeitraums", "total": "Summe", "uncategorized": "ohne Kategorie",
 		"noBookings": "Keine Buchungen im Zeitraum.", "outstanding.title": "Offene Beiträge",
 		"outstanding.none": "Keine offenen Beiträge im Zeitraum.", "col.claim": "Forderung", "col.paid": "bezahlt", "col.open": "offen",
+		"census.title": "Bestandserhebung", "census.date": "Stichtag", "census.total": "Gesamt", "census.noSection": "ohne Abteilung",
+		"census.noBirthday": "ohne Geburtstag", "census.col.area": "Bereich", "census.col.ageGroup": "Altersgruppe",
+		"census.col.female": "weiblich", "census.col.male": "männlich", "census.col.diverse": "divers",
+		"census.col.unknown": "ohne Angabe", "census.col.total": "gesamt",
+		"census.band.0": "bis 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
+		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "ab 61",
 	}},
 	"en": {Lang: "en", DateLayout: "2006-01-02", decimal: ".", thousands: ",", t: map[string]string{
 		"inventory.title": "Inventory list", "inventory.asOf": "As of", "inventory.none": "No inventory items.",
@@ -102,6 +109,12 @@ var texts = map[string]Text{
 		"expense": "Expenses", "result": "Result of the period", "total": "Total", "uncategorized": "uncategorised",
 		"noBookings": "No bookings in the period.", "outstanding.title": "Outstanding fees",
 		"outstanding.none": "No outstanding fees in the period.", "col.claim": "Amount due", "col.paid": "Paid", "col.open": "Outstanding",
+		"census.title": "Membership census", "census.date": "Reference date", "census.total": "Whole club",
+		"census.noSection": "without section", "census.noBirthday": "without birthday", "census.col.area": "Area",
+		"census.col.ageGroup": "Age group", "census.col.female": "female", "census.col.male": "male",
+		"census.col.diverse": "diverse", "census.col.unknown": "not stated", "census.col.total": "total",
+		"census.band.0": "up to 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
+		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 and over",
 	}},
 	"fr": {Lang: "fr", DateLayout: "02/01/2006", decimal: ",", thousands: " ", t: map[string]string{
 		"inventory.title": "Liste d'inventaire", "inventory.asOf": "État au", "inventory.none": "Aucun objet dans l'inventaire.",
@@ -123,7 +136,13 @@ var texts = map[string]Text{
 		"expense": "Dépenses", "result": "Résultat de la période", "total": "Total", "uncategorized": "sans catégorie",
 		"noBookings": "Aucune écriture pendant la période.", "outstanding.title": "Cotisations impayées",
 		"outstanding.none": "Aucune cotisation impayée pendant la période.", "col.claim": "Montant dû", "col.paid": "Payé",
-		"col.open": "Restant dû",
+		"col.open":     "Restant dû",
+		"census.title": "Recensement des membres", "census.date": "Date de référence", "census.total": "Ensemble du club",
+		"census.noSection": "sans section", "census.noBirthday": "sans date de naissance", "census.col.area": "Périmètre",
+		"census.col.ageGroup": "Tranche d'âge", "census.col.female": "féminin", "census.col.male": "masculin",
+		"census.col.diverse": "divers", "census.col.unknown": "non précisé", "census.col.total": "total",
+		"census.band.0": "jusqu'à 6", "census.band.1": "7–14", "census.band.2": "15–18", "census.band.3": "19–26",
+		"census.band.4": "27–40", "census.band.5": "41–60", "census.band.6": "61 et plus",
 	}},
 }
 

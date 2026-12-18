@@ -1913,6 +1913,13 @@
         "outstanding": {
             "title": "Outstanding fees",
             "description": "Members whose fees due in the period are not yet paid in full, with amount due, paid and outstanding and a total row. No bank data."
+        },
+        "census": {
+            "title": "Membership census",
+            "description": "Members on the reference date 1 January by age group (DOSB) and gender, for the whole club and per section, e.g. for the sports federations. No names.",
+            "year": "Year",
+            "invalidYear": "Please enter a year between 1900 and 2999.",
+            "referenceDate": "Reference date: {{date}}"
         }
     }
 }
