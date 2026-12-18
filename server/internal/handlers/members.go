@@ -3,11 +3,13 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -116,13 +118,39 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 	in.GroupIDs = collectIDs(req.GroupIds, req.Groups)
 	in.SectionIDs = collectIDs(req.SectionIds, req.Sections)
 
-	member, err := st.UpdateMember(r.Context(), id, in)
+	readOnly, ok := a.readOnlyMemberScopes(w, r)
+	if !ok {
+		return
+	}
+	member, err := st.UpdateMember(r.Context(), id, in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to update member")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Member", id, currentUserID(r))
 	writeJSON(w, http.StatusOK, toAPIMember(member))
+}
+
+// readOnlyMemberScopes returns the member scopes this device may not write.
+// ScopeGuard lets a member save through when any of them is writable, so the
+// store must leave the others alone. If the permissions cannot be read it
+// answers 503 and returns false: fail closed, like ScopeGuard.
+func (a *API) readOnlyMemberScopes(w http.ResponseWriter, r *http.Request) ([]db.Scope, bool) {
+	var readOnly []db.Scope
+	for _, sc := range []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact, db.ScopeMembersBank} {
+		ok, err := a.collab.WriteAccess(r.Context(), sc)
+		if err != nil {
+			log.Printf("update member: collaboration status: %v", err)
+			code := "COLLAB_STATUS_UNAVAILABLE"
+			writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
+				Error: "the permissions of this device could not be determined; nothing was changed"})
+			return nil, false
+		}
+		if !ok {
+			readOnly = append(readOnly, sc)
+		}
+	}
+	return readOnly, true
 }
 
 // ── DeleteMember ─────────────────────────────────────────────────────────────

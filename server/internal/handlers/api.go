@@ -165,6 +165,9 @@ func writeStoreError(w http.ResponseWriter, err error, notFound, failure string)
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "a record with the same unique value already exists"})
 	case errors.Is(err, store.ErrInvalidReference):
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "referenced record does not exist"})
+	case errors.Is(err, store.ErrReadOnlyScope):
+		code := "READ_ONLY_AREA"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not change this data"})
 	default:
 		log.Printf("%s: %v", failure, err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: failure})

@@ -163,44 +163,10 @@ func (w *writer) insert(table string, values row) error {
 // updated_at.
 func (w *writer) update(table, where string, whereArgs []any, set row) (int, error) {
 	t := syncedTable(table)
-	cols := sortedKeys(set)
-	selectCols := append(slices.Clone(t.PK), cols...)
-	rows, err := w.QueryContext(w.ctx,
-		`SELECT `+strings.Join(selectCols, ", ")+` FROM `+table+` WHERE `+where, whereArgs...)
+	matches, err := w.diff(t, where, whereArgs, set)
 	if err != nil {
 		return 0, err
 	}
-	type match struct {
-		pk      row
-		changed row
-	}
-	var matches []match
-	for rows.Next() {
-		vals := make([]any, len(selectCols))
-		ptrs := make([]any, len(selectCols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		m := match{pk: row{}, changed: row{}}
-		for i, c := range t.PK {
-			m.pk[c] = op.Normalize(vals[i])
-		}
-		for i, c := range cols {
-			if nv := op.Normalize(set[c]); op.Normalize(vals[len(t.PK)+i]) != nv {
-				m.changed[c] = nv
-			}
-		}
-		matches = append(matches, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-
 	for _, m := range matches {
 		if len(m.changed) == 0 {
 			continue
@@ -225,6 +191,66 @@ func (w *writer) update(table, where string, whereArgs []any, set row) (int, err
 		}
 	}
 	return len(matches), nil
+}
+
+// wouldChange reports how many rows match where and whether update with set
+// would change any of them, without writing anything.
+func (w *writer) wouldChange(table, where string, whereArgs []any, set row) (int, bool, error) {
+	matches, err := w.diff(syncedTable(table), where, whereArgs, set)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, m := range matches {
+		if len(m.changed) > 0 {
+			return len(matches), true, nil
+		}
+	}
+	return len(matches), false, nil
+}
+
+// rowDiff is a row selected by diff with the columns of set whose value
+// differs.
+type rowDiff struct {
+	pk      row
+	changed row
+}
+
+// diff selects the rows of t matching where and compares them with set.
+func (w *writer) diff(t db.Table, where string, whereArgs []any, set row) ([]rowDiff, error) {
+	cols := sortedKeys(set)
+	selectCols := append(slices.Clone(t.PK), cols...)
+	rows, err := w.QueryContext(w.ctx,
+		`SELECT `+strings.Join(selectCols, ", ")+` FROM `+t.Name+` WHERE `+where, whereArgs...)
+	if err != nil {
+		return nil, err
+	}
+	var matches []rowDiff
+	for rows.Next() {
+		vals := make([]any, len(selectCols))
+		ptrs := make([]any, len(selectCols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		m := rowDiff{pk: row{}, changed: row{}}
+		for i, c := range t.PK {
+			m.pk[c] = op.Normalize(vals[i])
+		}
+		for i, c := range cols {
+			if nv := op.Normalize(set[c]); op.Normalize(vals[len(t.PK)+i]) != nv {
+				m.changed[c] = nv
+			}
+		}
+		matches = append(matches, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return matches, nil
 }
 
 // upsert updates the row with the given primary key, live or tombstoned, or
