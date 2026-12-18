@@ -35,8 +35,21 @@ type Task struct {
 	AssigneeMember *MemberRef
 	AssigneeRole   *NamedEntity
 	LinkedMember   *MemberRef
+	LinkedEvent    *EventLink
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+// EventLink is the event a task is linked to. Removed is set when the event
+// was deleted (the task keeps the link) or is not on this device; Title,
+// StartsAt and AllDay are then those of the deleted event, or empty when the
+// event is unknown.
+type EventLink struct {
+	ID       string
+	Title    string
+	StartsAt *time.Time
+	AllDay   bool
+	Removed  bool
 }
 
 // TaskInput is the writable part of a task.
@@ -49,6 +62,7 @@ type TaskInput struct {
 	AssigneeMemberID *string
 	AssigneeRoleID   *string
 	LinkedMemberID   *string
+	LinkedEventID    *string
 }
 
 // Task list filters.
@@ -60,12 +74,16 @@ const (
 )
 
 const taskSelect = `SELECT t.id, t.title, t.description, t.due_date, t.status, t.recurrence, t.created_at, t.updated_at,
-       am.id, am.number, am.first_name, am.last_name, r.id, r.name, lm.id, lm.number, lm.first_name, lm.last_name
+       am.id, am.number, am.first_name, am.last_name, r.id, r.name, lm.id, lm.number, lm.first_name, lm.last_name,
+       t.linked_event_id, e.id, e.title, e.starts_at, e.all_day, e.deleted_at
 FROM tasks t
 LEFT JOIN members am ON am.id = t.assignee_member_id AND am.deleted_at IS NULL
 LEFT JOIN roles r ON r.id = t.assignee_role_id AND r.deleted_at IS NULL
 LEFT JOIN members lm ON lm.id = t.linked_member_id AND lm.deleted_at IS NULL
+LEFT JOIN events e ON e.id = t.linked_event_id
 WHERE t.deleted_at IS NULL`
+
+const taskOrder = ` ORDER BY (t.status = 'done'), t.due_date IS NULL, t.due_date, t.title`
 
 func scanTask(r scanner) (Task, error) {
 	var t Task
@@ -74,10 +92,19 @@ func scanTask(r scanner) (Task, error) {
 	var amID, lmID, roleID, roleName sql.NullString
 	var amNum, lmNum sql.NullInt64
 	var amFirst, amLast, lmFirst, lmLast sql.NullString
+	var linkedEvent, evID, evTitle, evStart, evDeleted sql.NullString
+	var evAllDay sql.NullBool
 	err := r.Scan(&t.ID, &t.Title, &desc, &due, &t.Status, &t.Recurrence, &created, &updated,
-		&amID, &amNum, &amFirst, &amLast, &roleID, &roleName, &lmID, &lmNum, &lmFirst, &lmLast)
+		&amID, &amNum, &amFirst, &amLast, &roleID, &roleName, &lmID, &lmNum, &lmFirst, &lmLast,
+		&linkedEvent, &evID, &evTitle, &evStart, &evAllDay, &evDeleted)
 	if err != nil {
 		return t, mapErr(err)
+	}
+	if linkedEvent.Valid && linkedEvent.String != "" {
+		t.LinkedEvent = &EventLink{
+			ID: linkedEvent.String, Title: evTitle.String, StartsAt: nullTime(evStart), AllDay: evAllDay.Bool,
+			Removed: !evID.Valid || evDeleted.Valid,
+		}
 	}
 	t.Description, t.DueDate = nullStr(desc), nullTime(due)
 	t.CreatedAt, t.UpdatedAt = parseTime(created), parseTime(updated)
@@ -103,21 +130,8 @@ func (s *Store) GetTask(ctx context.Context, id string) (Task, error) {
 // "overdue" are open tasks due before today; "done" are finished ones.
 // Open tasks come first, ordered by due date (undated last).
 func (s *Store) ListTasks(ctx context.Context, filter, email string, now time.Time) ([]Task, error) {
-	rows, err := s.db.QueryContext(ctx, taskSelect+` ORDER BY (t.status = 'done'), t.due_date IS NULL, t.due_date, t.title`)
+	all, err := s.queryTasks(ctx, taskSelect+taskOrder)
 	if err != nil {
-		return nil, err
-	}
-	var all []Task
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, t)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -147,6 +161,29 @@ func (s *Store) ListTasks(ctx context.Context, filter, email string, now time.Ti
 	return filterTasks(all, filter, myMember, myRoles, now), nil
 }
 
+// ListEventTasks returns the live tasks linked to the event with the given
+// id, finished ones included, in the order of ListTasks.
+func (s *Store) ListEventTasks(ctx context.Context, eventID string) ([]Task, error) {
+	return s.queryTasks(ctx, taskSelect+` AND t.linked_event_id = ?`+taskOrder, eventID)
+}
+
+func (s *Store) queryTasks(ctx context.Context, query string, args ...any) ([]Task, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := []Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, t)
+	}
+	return all, rows.Err()
+}
+
 func filterTasks(all []Task, filter, myMember string, myRoles map[string]bool, now time.Time) []Task {
 	today := dateOnly(now)
 	result := []Task{}
@@ -173,16 +210,30 @@ func taskColumns(in TaskInput) row {
 		"title": in.Title, "description": strArg(in.Description), "due_date": timeArg(in.DueDate),
 		"status": in.Status, "recurrence": in.Recurrence,
 		"assignee_member_id": strArg(in.AssigneeMemberID), "assignee_role_id": strArg(in.AssigneeRoleID),
-		"linked_member_id": strArg(in.LinkedMemberID),
+		"linked_member_id": strArg(in.LinkedMemberID), "linked_event_id": strArg(in.LinkedEventID),
 	}
 }
 
-func requireRefs(ctx context.Context, w *writer, in TaskInput) error {
+// requireRefs checks the references of a task. currentEvent is the event the
+// task is linked to now ("" for a new task): keeping that link is allowed
+// even when the event has been deleted since, so the task stays editable; a
+// new link must name a live event.
+func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent string) error {
 	for _, id := range []*string{in.AssigneeMemberID, in.LinkedMemberID} {
 		if id != nil {
 			if err := requireLiveMember(ctx, w.Tx, *id); err != nil {
 				return err
 			}
+		}
+	}
+	if in.LinkedEventID != nil && *in.LinkedEventID != currentEvent {
+		var one int
+		err := w.QueryRowContext(ctx, `SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL`, *in.LinkedEventID).Scan(&one)
+		if err == sql.ErrNoRows {
+			return ErrInvalidReference
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if in.AssigneeRoleID != nil {
@@ -200,7 +251,7 @@ func requireRefs(ctx context.Context, w *writer, in TaskInput) error {
 func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		if err := requireRefs(ctx, w, in); err != nil {
+		if err := requireRefs(ctx, w, in, ""); err != nil {
 			return err
 		}
 		values := taskColumns(in)
@@ -220,14 +271,15 @@ func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		var prev string
-		err := w.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).Scan(&prev)
+		var prevEvent sql.NullString
+		err := w.QueryRowContext(ctx, `SELECT status, linked_event_id FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).Scan(&prev, &prevEvent)
 		if err == sql.ErrNoRows {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if err := requireRefs(ctx, w, in); err != nil {
+		if err := requireRefs(ctx, w, in, prevEvent.String); err != nil {
 			return err
 		}
 		if err := affected(w.update("tasks", `id = ? AND deleted_at IS NULL`, []any{id}, taskColumns(in))); err != nil {

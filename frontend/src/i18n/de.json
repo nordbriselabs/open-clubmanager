@@ -1221,6 +1221,9 @@
         "assignMember": "Mitglied",
         "assignRole": "Rolle",
         "linkedMember": "Verknüpftes Mitglied (optional)",
+        "linkedEvent": "Verknüpfter Termin (optional)",
+        "eventRemoved": "Termin entfernt",
+        "eventRemovedHelp": "Der verknüpfte Termin wurde gelöscht. Leeren Sie das Feld, um die Verknüpfung zu lösen.",
         "recurrenceNeedsDue": "Wiederkehrende Aufgaben brauchen eine Fälligkeit.",
         "loadFailed": "Aufgaben konnten nicht geladen werden.",
         "saveFailed": "Die Änderung konnte nicht gespeichert werden.",
@@ -1229,7 +1232,8 @@
             "status": "Status",
             "due": "Fällig",
             "assignee": "Zuständig",
-            "recurrence": "Wiederholung"
+            "recurrence": "Wiederholung",
+            "event": "Termin"
         },
         "status": {
             "open": "Offen",
@@ -1375,7 +1379,9 @@
             "title": "Nächste Termine",
             "all": "Zum Kalender"
         },
-        "attendance": "Anwesenheit"
+        "attendance": "Anwesenheit",
+        "tasks": "Aufgaben zur Vorbereitung",
+        "tasksEmpty": "Keine Aufgaben mit diesem Termin verknüpft."
     },
     "attendance": {
         "title": "Anwesenheit",

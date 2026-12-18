@@ -236,6 +236,9 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"restore_blocked": "other_club"}},
 		{table: "sync_restore_marks", set: map[string]any{"id": 1, "marks": `{"acl_version":1}`, "created_at": tsMar}},
 	},
+	21: {
+		{table: "tasks", where: map[string]any{"id": uid(56)}, set: map[string]any{"linked_event_id": eventTraining}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

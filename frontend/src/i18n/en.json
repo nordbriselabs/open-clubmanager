@@ -1221,6 +1221,9 @@
         "assignMember": "Member",
         "assignRole": "Role",
         "linkedMember": "Linked member (optional)",
+        "linkedEvent": "Linked event (optional)",
+        "eventRemoved": "Event removed",
+        "eventRemovedHelp": "The linked event was deleted. Clear the field to remove the link.",
         "recurrenceNeedsDue": "Recurring tasks need a due date.",
         "loadFailed": "Tasks could not be loaded.",
         "saveFailed": "The change could not be saved.",
@@ -1229,7 +1232,8 @@
             "status": "Status",
             "due": "Due",
             "assignee": "Assignee",
-            "recurrence": "Repeats"
+            "recurrence": "Repeats",
+            "event": "Event"
         },
         "status": {
             "open": "Open",
@@ -1375,7 +1379,9 @@
             "title": "Upcoming events",
             "all": "Open calendar"
         },
-        "attendance": "Attendance"
+        "attendance": "Attendance",
+        "tasks": "Tasks to prepare",
+        "tasksEmpty": "No tasks are linked to this event."
     },
     "attendance": {
         "title": "Attendance",

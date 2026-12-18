@@ -5,6 +5,20 @@ export type TaskStatus = 'open' | 'in_progress' | 'done';
 export type TaskRecurrence = 'none' | 'weekly' | 'monthly' | 'yearly';
 export type TaskFilter = 'all' | 'mine' | 'overdue' | 'done';
 
+/**
+ * The event a task is linked to. `removed`: the event was deleted (title and
+ * start are still those of the deleted event) or is not on this device (no
+ * title and start); the task keeps the link until it is released.
+ */
+export interface TaskEventLink {
+    id: string;
+    title?: string;
+    /** ISO date-time of the (first) start. */
+    startsAt?: string;
+    allDay: boolean;
+    removed: boolean;
+}
+
 export interface Task {
     id: string;
     title: string;
@@ -15,6 +29,7 @@ export interface Task {
     assigneeMember?: HonorMember;
     assigneeRole?: { id: string; name: string };
     linkedMember?: HonorMember;
+    linkedEvent?: TaskEventLink;
     overdue: boolean;
 }
 
@@ -27,10 +42,16 @@ export interface TaskInput {
     assigneeMemberId?: string;
     assigneeRoleId?: string;
     linkedMemberId?: string;
+    linkedEventId?: string;
 }
 
 export async function fetchTasks(filter: TaskFilter = 'all'): Promise<Task[]> {
     return (await api.get<Task[]>('/tasks', { params: { filter } })).data;
+}
+
+/** All tasks linked to the event (series), finished ones included. */
+export async function fetchEventTasks(eventId: string): Promise<Task[]> {
+    return (await api.get<Task[]>('/tasks', { params: { eventId } })).data;
 }
 
 export async function createTask(data: TaskInput): Promise<Task> {
@@ -50,5 +71,15 @@ export function taskToInput(t: Task): TaskInput {
     return {
         title: t.title, description: t.description, dueDate: t.dueDate, status: t.status, recurrence: t.recurrence,
         assigneeMemberId: t.assigneeMember?.id, assigneeRoleId: t.assigneeRole?.id, linkedMemberId: t.linkedMember?.id,
+        // A removed event stays linked until the user releases it.
+        linkedEventId: t.linkedEvent?.id,
     };
+}
+
+/** Label of a linked event: title and start date, or "removed" for a deleted event. */
+export function eventLinkLabel(link: TaskEventLink, removedLabel: string, language: string): string {
+    const date = link.startsAt ? new Date(link.startsAt).toLocaleDateString(language) : '';
+    const name = [link.title, date].filter(Boolean).join(', ');
+    if (link.removed) return name ? `${name} (${removedLabel})` : removedLabel;
+    return name;
 }

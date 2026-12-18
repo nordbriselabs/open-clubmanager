@@ -10,7 +10,28 @@ import (
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
-var upcasters = map[int]func([]op.Op) ([]op.Op, error){}
+var upcasters = map[int]func([]op.Op) ([]op.Op, error){
+	1: upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
+}
+
+// upcastAddedColumns returns the upcaster of a version that only adds
+// optional columns (NULL means "not given"): ops of the previous version
+// stay as they are, since a missing column keeps its value or, on insert,
+// its NULL default. An op of the previous version that names an added column
+// cannot come from an app of that version (§16: columns are never reused) and
+// is refused.
+func upcastAddedColumns(added map[string][]string) func([]op.Op) ([]op.Op, error) {
+	return func(ops []op.Op) ([]op.Op, error) {
+		for _, o := range ops {
+			for _, c := range added[o.T] {
+				if _, ok := o.Set[c]; ok {
+					return nil, fmt.Errorf("%s.%s did not exist in the schema of this segment", o.T, c)
+				}
+			}
+		}
+		return ops, nil
+	}
+}
 
 // upcastOps converts ops written with schema version from to the local
 // version (§13.3 step 1). Callers have rejected versions above the local one.

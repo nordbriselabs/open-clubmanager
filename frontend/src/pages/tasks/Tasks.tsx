@@ -25,11 +25,14 @@ import { useNotification } from '../../context/NotificationContext';
 import { fetchMembers } from '../../api/members';
 import { fetchRoles } from '../../api/roles';
 import { Member, Role, canEditData } from '../../api/types';
+import { addDays, fetchOccurrences, ymd } from '../../api/events';
 import {
     createTask,
     deleteTask,
+    eventLinkLabel,
     fetchTasks,
     Task,
+    TaskEventLink,
     TaskFilter,
     TaskInput,
     TaskRecurrence,
@@ -41,6 +44,21 @@ import {
 const STATUSES: TaskStatus[] = ['open', 'in_progress', 'done'];
 const RECURRENCES: TaskRecurrence[] = ['none', 'weekly', 'monthly', 'yearly'];
 const FILTERS: TaskFilter[] = ['all', 'mine', 'overdue', 'done'];
+// Events offered for a link: from a month ago to a year ahead (the API
+// expands at most 400 days).
+const EVENT_PAST_DAYS = 30;
+const EVENT_FUTURE_DAYS = 365;
+
+/** Events that can be linked, one entry per event (series), by next start. */
+async function fetchLinkableEvents(): Promise<TaskEventLink[]> {
+    const today = new Date();
+    const occurrences = await fetchOccurrences(ymd(addDays(today, -EVENT_PAST_DAYS)), ymd(addDays(today, EVENT_FUTURE_DAYS)));
+    const seen = new Map<string, TaskEventLink>();
+    for (const o of occurrences) {
+        if (!seen.has(o.eventId)) seen.set(o.eventId, { id: o.eventId, title: o.title, startsAt: o.start, allDay: o.allDay, removed: false });
+    }
+    return [...seen.values()];
+}
 
 export default function Tasks() {
     const { t, i18n } = useTranslation();
@@ -106,6 +124,14 @@ export default function Tasks() {
             field: 'recurrence', headerName: t('tasks.columns.recurrence'), width: 130,
             valueGetter: (_v, r) => r.recurrence === 'none' ? '' : t(`tasks.recurrence.${r.recurrence}`),
         },
+        {
+            field: 'event', headerName: t('tasks.columns.event'), flex: 1, minWidth: 170,
+            valueGetter: (_v, r) => r.linkedEvent ? eventLinkLabel(r.linkedEvent, t('tasks.eventRemoved'), i18n.language) : '',
+            renderCell: ({ row }) => row.linkedEvent?.removed
+                ? <Chip size="small" variant="outlined" color="warning"
+                        label={eventLinkLabel(row.linkedEvent, t('tasks.eventRemoved'), i18n.language)} />
+                : (row.linkedEvent ? eventLinkLabel(row.linkedEvent, t('tasks.eventRemoved'), i18n.language) : ''),
+        },
         ...(canEdit ? [{
             field: 'actions', headerName: '', width: 110, sortable: false, filterable: false,
             renderCell: ({ row }) => (
@@ -149,9 +175,11 @@ export default function Tasks() {
 }
 
 function TaskDialog({ task, onClose, onSave }: { task: Partial<Task>; onClose: () => void; onSave: (t: TaskInput) => Promise<void> }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [members, setMembers] = useState<Member[]>([]);
     const [roles, setRoles] = useState<Role[]>([]);
+    const [events, setEvents] = useState<TaskEventLink[]>([]);
+    const [eventId, setEventId] = useState(task.linkedEvent?.id ?? '');
     const [title, setTitle] = useState(task.title ?? '');
     const [description, setDescription] = useState(task.description ?? '');
     const [due, setDue] = useState(task.dueDate ?? '');
@@ -166,10 +194,17 @@ function TaskDialog({ task, onClose, onSave }: { task: Partial<Task>; onClose: (
     useEffect(() => {
         fetchMembers().then(setMembers).catch(() => undefined);
         fetchRoles().then(setRoles).catch(() => undefined);
+        fetchLinkableEvents().then(setEvents).catch(() => undefined);
     }, []);
 
     const memberLabel = (m: Member) => `${m.firstName} ${m.lastName} (${m.number})`;
     const recurrenceNeedsDue = recurrence !== 'none' && !due;
+    // The current link stays selectable even when its event was deleted or
+    // lies outside the offered range.
+    const current = task.linkedEvent;
+    const eventOptions = current && !events.some((e) => e.id === current.id) ? [current, ...events] : events;
+    const selectedEvent = eventOptions.find((e) => e.id === eventId) ?? null;
+    const eventLabel = (e: TaskEventLink) => eventLinkLabel(e, t('tasks.eventRemoved'), i18n.language);
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -208,6 +243,15 @@ function TaskDialog({ task, onClose, onSave }: { task: Partial<Task>; onClose: (
                     <Autocomplete options={members} value={members.find((m) => m.id === linkedId) ?? null}
                                   onChange={(_e, v) => setLinkedId(v?.id ?? '')} getOptionLabel={memberLabel}
                                   renderInput={(p) => <TextField {...p} label={t('tasks.linkedMember')} />} />
+                    <Autocomplete options={eventOptions} value={selectedEvent} getOptionLabel={eventLabel}
+                                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                                  getOptionDisabled={(e) => e.removed}
+                                  onChange={(_e, v) => setEventId(v?.id ?? '')}
+                                  renderInput={(p) => (
+                                      <TextField {...p} label={t('tasks.linkedEvent')}
+                                                 error={selectedEvent?.removed}
+                                                 helperText={selectedEvent?.removed ? t('tasks.eventRemovedHelp') : undefined} />
+                                  )} />
                 </Box>
             </DialogContent>
             <DialogActions>
@@ -219,6 +263,7 @@ function TaskDialog({ task, onClose, onSave }: { task: Partial<Task>; onClose: (
                             assigneeMemberId: assigneeType === 'member' ? memberId : undefined,
                             assigneeRoleId: assigneeType === 'role' ? roleId : undefined,
                             linkedMemberId: linkedId || undefined,
+                            linkedEventId: eventId || undefined,
                         })}>
                     {t('buttons.save')}
                 </Button>
