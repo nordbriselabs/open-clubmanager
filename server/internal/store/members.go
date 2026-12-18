@@ -251,9 +251,21 @@ func (s *Store) loadMemberLinks(ctx context.Context, members []Member) error {
 // CreateMember inserts a member with its contact data, bank details and links.
 // It returns a *ValidationError when the input breaks a rule of
 // ValidateMemberInput.
-func (s *Store) CreateMember(ctx context.Context, in MemberInput) (Member, error) {
+//
+// readOnly lists the member scopes this device may not write
+// (docs/sync-protocol.md §4). Without members.core no member is created;
+// non-empty contact or bank data of a read-only scope is refused. Both fail
+// with ErrReadOnlyScope before anything is written. An empty part of a
+// read-only scope is left out.
+func (s *Store) CreateMember(ctx context.Context, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	if err := prepareMemberInput(&in); err != nil {
 		return Member{}, err
+	}
+	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
+	if !writable(db.ScopeMembersCore) ||
+		(!writable(db.ScopeMembersContact) && !in.Contact.empty()) ||
+		(!writable(db.ScopeMembersBank) && !in.Bank.empty()) {
+		return Member{}, ErrReadOnlyScope
 	}
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
@@ -266,7 +278,7 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput) (Member, error
 		if err := w.insert("members", values); err != nil {
 			return err
 		}
-		return writeMemberParts(w, id, in, now, allScopes)
+		return writeMemberParts(w, id, in, now, writable)
 	})
 	if err != nil {
 		return Member{}, err
