@@ -98,7 +98,8 @@ func TestTaskLinkedEventInvalid(t *testing.T) {
 	}
 }
 
-// Deleting the event keeps the task and its link, shown as removed; the task
+// Deleting the event keeps the task and its link, shown as removed without the
+// title and start of the deleted event; the task
 // can still be edited without losing the link, and the link can be released.
 func TestTaskLinkedEventDeleted(t *testing.T) {
 	ctx := context.Background()
@@ -117,8 +118,17 @@ func TestTaskLinkedEventDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("task gone with its event: %v", err)
 	}
-	if l := got.LinkedEvent; l == nil || l.ID != fest.ID || !l.Removed || l.Title != "Sommerfest" {
+	// Deleted content does not reappear: only the id and the removed mark
+	// are left, no title and no start.
+	if l := got.LinkedEvent; l == nil || l.ID != fest.ID || !l.Removed || l.Title != "" || l.StartsAt != nil || l.AllDay {
 		t.Fatalf("link to deleted event: %+v", l)
+	}
+	list, err := s.ListTasks(ctx, TaskFilterAll, "", time.Now())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("task list: %+v, %v", list, err)
+	}
+	if l := list[0].LinkedEvent; l == nil || !l.Removed || l.Title != "" || l.StartsAt != nil {
+		t.Fatalf("task list shows the deleted event: %+v", l)
 	}
 
 	// Changing the status keeps the (removed) link as it is.
@@ -155,5 +165,39 @@ func TestTaskLinkedEventUnknown(t *testing.T) {
 	}
 	if l := got.LinkedEvent; l == nil || l.ID != "elsewhere" || !l.Removed || l.Title != "" || l.StartsAt != nil {
 		t.Errorf("link to unknown event: %+v", l)
+	}
+}
+
+// Finishing a recurring linked task creates the follow-up task with the same
+// event link.
+func TestTaskLinkedEventRecurring(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	training := newLinkTestEvent(t, s, "Training")
+	due := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	in := TaskInput{Title: "Halle buchen", Status: TaskOpen, Recurrence: RecurWeekly, DueDate: &due, LinkedEventID: &training.ID}
+	task, err := s.CreateTask(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Status = TaskDone
+	if _, err := s.UpdateTask(ctx, task.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListEventTasks(ctx, training.ID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("tasks of the event after finishing: %+v, %v", list, err)
+	}
+	var next *Task
+	for i := range list {
+		if list[i].ID != task.ID {
+			next = &list[i]
+		}
+	}
+	if next == nil || next.Status != TaskOpen || next.DueDate == nil || !next.DueDate.Equal(due.AddDate(0, 0, 7)) {
+		t.Fatalf("follow-up task: %+v", next)
+	}
+	if l := next.LinkedEvent; l == nil || l.ID != training.ID || l.Removed {
+		t.Errorf("follow-up link: %+v", l)
 	}
 }

@@ -42,8 +42,7 @@ type Task struct {
 
 // EventLink is the event a task is linked to. Removed is set when the event
 // was deleted (the task keeps the link) or is not on this device; Title,
-// StartsAt and AllDay are then those of the deleted event, or empty when the
-// event is unknown.
+// StartsAt and AllDay are then empty, so deleted content does not reappear.
 type EventLink struct {
 	ID       string
 	Title    string
@@ -75,12 +74,12 @@ const (
 
 const taskSelect = `SELECT t.id, t.title, t.description, t.due_date, t.status, t.recurrence, t.created_at, t.updated_at,
        am.id, am.number, am.first_name, am.last_name, r.id, r.name, lm.id, lm.number, lm.first_name, lm.last_name,
-       t.linked_event_id, e.id, e.title, e.starts_at, e.all_day, e.deleted_at
+       t.linked_event_id, e.id, e.title, e.starts_at, e.all_day
 FROM tasks t
 LEFT JOIN members am ON am.id = t.assignee_member_id AND am.deleted_at IS NULL
 LEFT JOIN roles r ON r.id = t.assignee_role_id AND r.deleted_at IS NULL
 LEFT JOIN members lm ON lm.id = t.linked_member_id AND lm.deleted_at IS NULL
-LEFT JOIN events e ON e.id = t.linked_event_id
+LEFT JOIN events e ON e.id = t.linked_event_id AND e.deleted_at IS NULL
 WHERE t.deleted_at IS NULL`
 
 const taskOrder = ` ORDER BY (t.status = 'done'), t.due_date IS NULL, t.due_date, t.title`
@@ -92,18 +91,18 @@ func scanTask(r scanner) (Task, error) {
 	var amID, lmID, roleID, roleName sql.NullString
 	var amNum, lmNum sql.NullInt64
 	var amFirst, amLast, lmFirst, lmLast sql.NullString
-	var linkedEvent, evID, evTitle, evStart, evDeleted sql.NullString
+	var linkedEvent, evID, evTitle, evStart sql.NullString
 	var evAllDay sql.NullBool
 	err := r.Scan(&t.ID, &t.Title, &desc, &due, &t.Status, &t.Recurrence, &created, &updated,
 		&amID, &amNum, &amFirst, &amLast, &roleID, &roleName, &lmID, &lmNum, &lmFirst, &lmLast,
-		&linkedEvent, &evID, &evTitle, &evStart, &evAllDay, &evDeleted)
+		&linkedEvent, &evID, &evTitle, &evStart, &evAllDay)
 	if err != nil {
 		return t, mapErr(err)
 	}
 	if linkedEvent.Valid && linkedEvent.String != "" {
 		t.LinkedEvent = &EventLink{
 			ID: linkedEvent.String, Title: evTitle.String, StartsAt: nullTime(evStart), AllDay: evAllDay.Bool,
-			Removed: !evID.Valid || evDeleted.Valid,
+			Removed: !evID.Valid,
 		}
 	}
 	t.Description, t.DueDate = nullStr(desc), nullTime(due)

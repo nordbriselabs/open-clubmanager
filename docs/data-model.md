@@ -73,9 +73,9 @@ without the store's checks, and a link to an event that has not arrived yet must
 stream. The store checks on every local write that a new link names a live
 event; a link that is kept unchanged may point to an event deleted since.
 Deleting an event does not touch its tasks: the task keeps
-`linked_event_id`, and the API returns the link with `removed: true` (with the
-deleted event's title and start, or without them when the event is not on
-this device) until the user releases it. Segments of schema version 1 are
+`linked_event_id`, and the API returns the link with `removed: true` and
+without title and start (deleted content does not reappear; the same holds
+when the event is not on this device) until the user releases it. Segments of schema version 1 are
 applied unchanged (their tasks have no link); a schema 1 op that names the
 column is refused.
 

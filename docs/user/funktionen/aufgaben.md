@@ -24,7 +24,7 @@ Klicke auf **Aufgabe anlegen** und gib an:
 
 Die Spalte **Termin** zeigt, zu welchem Termin eine Aufgabe gehört. Klickst du im [Kalender](termine.md) auf einen Termin, siehst du unter **Aufgaben zur Vorbereitung** alle verknüpften Aufgaben mit Fälligkeit und Status – so ist die Vorbereitung an einer Stelle sichtbar.
 
-Wird der Termin gelöscht, bleibt die Aufgabe erhalten. Die Verknüpfung wird dann als **Termin entfernt** angezeigt. Um sie zu lösen, öffne die Aufgabe mit **Aufgabe bearbeiten**, leere das Feld **Verknüpfter Termin** und speichere.
+Wird der Termin gelöscht, bleibt die Aufgabe erhalten. Die Verknüpfung wird dann nur noch als **Termin entfernt** angezeigt, ohne Titel und Datum des gelöschten Termins. Um sie zu lösen, öffne die Aufgabe mit **Aufgabe bearbeiten**, leere das Feld **Verknüpfter Termin** und speichere.
 
 ## Status und Filter
 

@@ -29,8 +29,7 @@ type taskJSON struct {
 }
 
 // taskEventJSON is the event a task is linked to. removed: the event was
-// deleted (title and start are still shown) or is not on this device (no
-// title and start).
+// deleted or is not on this device; title and start are then left out.
 type taskEventJSON struct {
 	ID       string  `json:"id"`
 	Title    string  `json:"title,omitempty"`

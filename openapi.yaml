@@ -1579,10 +1579,10 @@ components:
       type: object
       description: >-
         The event (series) a task is linked to. `removed` is true when the
-        event was deleted; the task keeps the link until it is released, and
-        `title` and `startsAt` are those of the deleted event. When the event
-        is not on this device (for example because sync has not delivered it
-        yet), `removed` is true and `title` and `startsAt` are missing.
+        event was deleted or is not on this device (for example because sync
+        has not delivered it yet); `title` and `startsAt` are then missing, so
+        deleted content does not reappear. The task keeps the link until it
+        is released.
       properties:
         id: { type: string }
         title: { type: string }

@@ -24,7 +24,7 @@ Click **Add task** and enter:
 
 The **Event** column shows which event a task belongs to. When you click an event in the [calendar](termine.md), **Tasks to prepare** lists all linked tasks with due date and status, so the preparation is visible in one place.
 
-If the event is deleted, the task is kept. Its link is then shown as **Event removed**. To remove the link, open the task with **Edit task**, clear the **Linked event** field and save.
+If the event is deleted, the task is kept. Its link is then shown only as **Event removed**, without the title and date of the deleted event. To remove the link, open the task with **Edit task**, clear the **Linked event** field and save.
 
 ## Status and filters
 

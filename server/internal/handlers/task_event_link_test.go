@@ -109,8 +109,9 @@ func TestTaskEventLink(t *testing.T) {
 		t.Errorf("eventId with filter: %d, want 400", rec.Code)
 	}
 
-	// Deleting the event keeps the task; the link is shown as removed and
-	// an edit that keeps it is accepted.
+	// Deleting the event keeps the task; the link is shown as removed,
+	// without the deleted event's title and start, and an edit that keeps
+	// it is accepted.
 	if rec := call(http.MethodDelete, "/api/v2/events/"+ev.Id, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete event: %d %s", rec.Code, rec.Body)
 	}
@@ -122,8 +123,9 @@ func TestTaskEventLink(t *testing.T) {
 			kept = &all[i]
 		}
 	}
-	if kept == nil || kept.LinkedEvent == nil || !kept.LinkedEvent.Removed || kept.LinkedEvent.ID != ev.Id {
-		t.Fatalf("task after its event was deleted: %+v", kept)
+	if kept == nil || kept.LinkedEvent == nil || !kept.LinkedEvent.Removed || kept.LinkedEvent.ID != ev.Id ||
+		kept.LinkedEvent.Title != "" || kept.LinkedEvent.StartsAt != nil {
+		t.Fatalf("task after its event was deleted (no title or start of the deleted event): %+v", kept)
 	}
 	rec = call(http.MethodPut, "/api/v2/tasks/"+created.ID, `{"title":"Zelt bestellen","status":"done","linkedEventId":"`+ev.Id+`"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"removed":true`) {

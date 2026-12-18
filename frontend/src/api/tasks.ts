@@ -6,9 +6,9 @@ export type TaskRecurrence = 'none' | 'weekly' | 'monthly' | 'yearly';
 export type TaskFilter = 'all' | 'mine' | 'overdue' | 'done';
 
 /**
- * The event a task is linked to. `removed`: the event was deleted (title and
- * start are still those of the deleted event) or is not on this device (no
- * title and start); the task keeps the link until it is released.
+ * The event a task is linked to. `removed`: the event was deleted or is not on
+ * this device; title and start are then missing. The task keeps the link
+ * until it is released.
  */
 export interface TaskEventLink {
     id: string;
@@ -76,7 +76,7 @@ export function taskToInput(t: Task): TaskInput {
     };
 }
 
-/** Label of a linked event: title and start date, or "removed" for a deleted event. */
+/** Label of a linked event: title and start date, or "removed" for a deleted or unknown event. */
 export function eventLinkLabel(link: TaskEventLink, removedLabel: string, language: string): string {
     const date = link.startsAt ? new Date(link.startsAt).toLocaleDateString(language) : '';
     const name = [link.title, date].filter(Boolean).join(', ');
