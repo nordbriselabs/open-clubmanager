@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -265,7 +266,7 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput) (Member, error
 		if err := w.insert("members", values); err != nil {
 			return err
 		}
-		return writeMemberParts(w, id, in, now)
+		return writeMemberParts(w, id, in, now, allScopes)
 	})
 	if err != nil {
 		return Member{}, err
@@ -273,37 +274,141 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput) (Member, error
 	return s.GetMember(ctx, id)
 }
 
+// allScopes is the scope filter that lets every scope be written.
+func allScopes(db.Scope) bool { return true }
+
 // UpdateMember replaces the writable fields of a live member. The number is
 // only checked for uniqueness when it changes, so a member that is part of an
 // open sync conflict can still be edited as long as its number stays. Like
 // CreateMember it returns a *ValidationError for invalid input.
-func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput) (Member, error) {
+//
+// readOnly lists the member scopes this device may not write
+// (docs/sync-protocol.md §4).
+// Their columns, rows and links are not written: input that matches the
+// stored data of such a scope is ignored, input that differs from it fails
+// with ErrReadOnlyScope before anything is written.
+func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	if err := prepareMemberInput(&in); err != nil {
 		return Member{}, err
 	}
+	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		unchanged, err := w.holds("members", "number", in.Number, "id", id)
-		if err != nil {
+		if err := checkReadOnlyMemberScopes(w, id, in, writable); err != nil {
 			return err
 		}
-		if err := affected(w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, memberCore(in))); err != nil {
-			return err
-		}
-		if !unchanged {
-			if err := w.requireUnique("members", "number", in.Number, "id", id); err != nil {
+		if writable(db.ScopeMembersCore) {
+			unchanged, err := w.holds("members", "number", in.Number, "id", id)
+			if err != nil {
 				return err
+			}
+			if err := affected(w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, memberCore(in))); err != nil {
+				return err
+			}
+			if !unchanged {
+				if err := w.requireUnique("members", "number", in.Number, "id", id); err != nil {
+					return err
+				}
 			}
 		}
 		now := db.Now()
-		if err := writeMemberParts(w, id, in, now); err != nil {
+		if err := writeMemberParts(w, id, in, now, writable); err != nil {
 			return err
 		}
-		return shareHouseholdData(w, id, now)
+		return shareHouseholdData(w, id, now, writable)
 	})
 	if err != nil {
 		return Member{}, err
 	}
 	return s.GetMember(ctx, id)
+}
+
+// checkReadOnlyMemberScopes returns ErrNotFound when the member is not live,
+// and ErrReadOnlyScope when in would change data of a scope that is not
+// writable. It writes nothing.
+func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable func(db.Scope) bool) error {
+	n, changed, err := w.wouldChange("members", `id = ? AND deleted_at IS NULL`, []any{id}, memberCore(in))
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	if !writable(db.ScopeMembersCore) {
+		if changed {
+			return ErrReadOnlyScope
+		}
+		for _, l := range memberLinks(in) {
+			if l.ids == nil {
+				continue
+			}
+			differ, err := linksDiffer(w, l.kind, id, *l.ids)
+			if err != nil {
+				return err
+			}
+			if differ {
+				return ErrReadOnlyScope
+			}
+		}
+	}
+	for _, p := range []struct {
+		scope db.Scope
+		table string
+		empty bool
+		set   row
+	}{
+		{db.ScopeMembersContact, "member_contacts", in.Contact.empty(), contactRow(in.Contact)},
+		{db.ScopeMembersBank, "member_bank_details", in.Bank.empty(), bankRow(in.Bank)},
+	} {
+		if writable(p.scope) {
+			continue
+		}
+		// An empty part would tombstone the live row, any other part would
+		// create or change it.
+		n, changed, err := w.wouldChange(p.table, `member_id = ? AND deleted_at IS NULL`, []any{id}, p.set)
+		if err != nil {
+			return err
+		}
+		if (p.empty && n > 0) || (!p.empty && (n == 0 || changed)) {
+			return ErrReadOnlyScope
+		}
+	}
+	return nil
+}
+
+// linksDiffer reports whether the live links of kind of member id differ from
+// ids.
+func linksDiffer(w *writer, kind NamedKind, id string, ids []string) (bool, error) {
+	rows, err := w.QueryContext(w.ctx,
+		`SELECT `+kind.linkCol+` FROM `+kind.linkTable+` WHERE member_id = ? AND deleted_at IS NULL`, id)
+	if err != nil {
+		return false, err
+	}
+	stored := map[string]bool{}
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			rows.Close()
+			return false, err
+		}
+		stored[other] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	wanted := map[string]bool{}
+	for _, other := range ids {
+		wanted[other] = true
+	}
+	if len(wanted) != len(stored) {
+		return true, nil
+	}
+	for other := range wanted {
+		if !stored[other] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // memberCore returns the members.core columns of in.
@@ -315,19 +420,50 @@ func memberCore(in MemberInput) row {
 	}
 }
 
-// writeMemberParts stores the contact/bank rows and links of a member. An
-// empty contact or bank part tombstones an existing row instead of keeping a
-// row full of NULLs, so scopes without data stay empty.
-func writeMemberParts(w *writer, id string, in MemberInput, now string) error {
+// contactRow returns the member_contacts columns of c.
+func contactRow(c MemberContact) row {
+	return row{
+		"email": strArg(c.Email), "phone": strArg(c.Phone), "phone_mobile": strArg(c.PhoneMobile),
+		"street": strArg(c.Street), "postal_code": strArg(c.PostalCode), "city": strArg(c.City),
+		"state": strArg(c.State),
+	}
+}
+
+// bankRow returns the member_bank_details columns of b.
+func bankRow(b MemberBank) row {
+	return row{
+		"account_holder": strArg(b.AccountHolder), "iban": strArg(b.IBAN), "bic": strArg(b.BIC),
+		"bank_name": strArg(b.BankName), "sepa_mandate_date": timeArg(b.SEPAMandateDate),
+	}
+}
+
+// memberLink is one kind of link of a member input; nil ids leave the links
+// unchanged.
+type memberLink struct {
+	kind NamedKind
+	ids  *[]string
+}
+
+func memberLinks(in MemberInput) []memberLink {
+	return []memberLink{{Roles, in.RoleIDs}, {Groups, in.GroupIDs}, {Sections, in.SectionIDs}}
+}
+
+// writeMemberParts stores the contact/bank rows and links of a member, as far
+// as their scope is writable. An empty contact or bank part tombstones an
+// existing row instead of keeping a row full of NULLs, so scopes without data
+// stay empty.
+func writeMemberParts(w *writer, id string, in MemberInput, now string, writable func(db.Scope) bool) error {
 	tombstone := row{"deleted_at": now}
 	live := []any{id}
 
 	c := in.Contact
-	if c.empty() {
+	switch {
+	case !writable(db.ScopeMembersContact):
+	case c.empty():
 		if _, err := w.update("member_contacts", `member_id = ? AND deleted_at IS NULL`, live, tombstone); err != nil {
 			return err
 		}
-	} else {
+	default:
 		email := strArg(c.Email)
 		unchanged, err := w.holds("member_contacts", "email", email, "member_id", id)
 		if err != nil {
@@ -338,35 +474,32 @@ func writeMemberParts(w *writer, id string, in MemberInput, now string) error {
 				return err
 			}
 		}
-		err = w.upsert("member_contacts", row{"member_id": id}, row{
-			"email": strArg(c.Email), "phone": strArg(c.Phone), "phone_mobile": strArg(c.PhoneMobile),
-			"street": strArg(c.Street), "postal_code": strArg(c.PostalCode), "city": strArg(c.City),
-			"state": strArg(c.State), "deleted_at": nil,
-		})
-		if err != nil {
+		set := contactRow(c)
+		set["deleted_at"] = nil
+		if err := w.upsert("member_contacts", row{"member_id": id}, set); err != nil {
 			return err
 		}
 	}
 
 	b := in.Bank
-	if b.empty() {
+	switch {
+	case !writable(db.ScopeMembersBank):
+	case b.empty():
 		if _, err := w.update("member_bank_details", `member_id = ? AND deleted_at IS NULL`, live, tombstone); err != nil {
 			return err
 		}
-	} else {
-		err := w.upsert("member_bank_details", row{"member_id": id}, row{
-			"account_holder": strArg(b.AccountHolder), "iban": strArg(b.IBAN), "bic": strArg(b.BIC),
-			"bank_name": strArg(b.BankName), "sepa_mandate_date": timeArg(b.SEPAMandateDate), "deleted_at": nil,
-		})
-		if err != nil {
+	default:
+		set := bankRow(b)
+		set["deleted_at"] = nil
+		if err := w.upsert("member_bank_details", row{"member_id": id}, set); err != nil {
 			return err
 		}
 	}
 
-	for _, l := range []struct {
-		kind NamedKind
-		ids  *[]string
-	}{{Roles, in.RoleIDs}, {Groups, in.GroupIDs}, {Sections, in.SectionIDs}} {
+	if !writable(db.ScopeMembersCore) {
+		return nil
+	}
+	for _, l := range memberLinks(in) {
 		if l.ids == nil {
 			continue
 		}

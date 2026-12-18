@@ -232,7 +232,7 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput) error {
 	if in.PayerID != nil {
 		source = *in.PayerID
 	}
-	return shareHouseholdData(w, source, now)
+	return shareHouseholdData(w, source, now, allScopes)
 }
 
 // DeleteHousehold tombstones a household and its memberships; the members
@@ -268,13 +268,20 @@ func (s *Store) HouseholdPayer(ctx context.Context, memberID string) (*MemberRef
 }
 
 // shareHouseholdData copies the address and/or bank details of source to the
-// other members of its household, as far as the household shares them.
-func shareHouseholdData(w *writer, source, now string) error {
+// other members of its household, as far as the household shares them and
+// their scope is writable.
+func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool) error {
 	var hid string
 	var addr, bank int
 	err := w.QueryRowContext(w.ctx, `SELECT h.id, h.share_address, h.share_bank FROM household_members hm
 		JOIN households h ON h.id = hm.household_id AND h.deleted_at IS NULL
 		WHERE hm.member_id = ? AND hm.deleted_at IS NULL`, source).Scan(&hid, &addr, &bank)
+	if !writable(db.ScopeMembersContact) {
+		addr = 0
+	}
+	if !writable(db.ScopeMembersBank) {
+		bank = 0
+	}
 	if err == sql.ErrNoRows || (err == nil && addr == 0 && bank == 0) {
 		return nil
 	}

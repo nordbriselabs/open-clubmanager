@@ -30,6 +30,9 @@ var (
 	// ErrInvalidReference is returned when a write references a row that does
 	// not exist.
 	ErrInvalidReference = errors.New("invalid reference")
+	// ErrReadOnlyScope is returned when a write would change data of a scope
+	// this device may not write.
+	ErrReadOnlyScope = errors.New("read-only scope")
 )
 
 // Store provides typed access to the database.
