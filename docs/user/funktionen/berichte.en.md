@@ -55,6 +55,8 @@ You can also see which fees are open right now in the [Open items](finanzen.md#o
 
 ## Membership census
 
+![The membership census card on the reports page](../assets/screenshots/reports-census.png){ .screenshot }
+
 The **membership census** counts the members for the yearly return to the regional sports federation (Landessportbund) and the governing bodies. It has its own **Year** field; the period at the top does not apply to it. The current year is preset. Members are counted on the **reference date 1 January** of the chosen year:
 
 - A member counts who **joined on or before** the reference date and **did not leave before** it. Someone who joins exactly on 1 January counts; someone who left on 31 December before does not. The exit date is the last day of membership. Members without an entry date count.

@@ -257,6 +257,15 @@ func TestReports(t *testing.T) {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
 		body := rec.Body.String()
+		noNames := func(t *testing.T, what, body string) {
+			t.Helper()
+			for _, name := range []string{"Ida", "Kite", "Kim", "Wave", "Late", "Joiner", "DE02"} {
+				if strings.Contains(body, name) {
+					t.Errorf("census %s names a member or bank data (%q)", what, name)
+				}
+			}
+		}
+		noNames(t, "CSV", body)
 		// Ida (no birthday, no gender) and Kim (12, diverse) are members on
 		// 2027-01-01; Old left in 2019 and Late joins on 2027-01-02.
 		for _, want := range []string{
@@ -277,9 +286,7 @@ func TestReports(t *testing.T) {
 			!strings.Contains(rec.Body.String(), "Bestandserhebung 2027") {
 			t.Fatalf("pdf: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 		}
-		if body := rec.Body.String(); strings.Contains(body, "Kite") || strings.Contains(body, "DE02") {
-			t.Fatal("census PDF names a member or bank data")
-		}
+		noNames(t, "PDF", rec.Body.String())
 	})
 
 	t.Run("bad census requests", func(t *testing.T) {

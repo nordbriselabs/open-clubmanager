@@ -2,22 +2,13 @@ import { useState } from 'react';
 import { Box, Button, Paper, TextField, Typography } from '@mui/material';
 import { Download } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
-import { isAxiosError } from 'axios';
 import { useNotification } from '../../context/NotificationContext';
 import { downloadCensusReport, ReportFormat } from '../../api/reports';
+import { reportErrorKey } from './reportErrorKey';
 
 // Same limits as the server (minCensusYear, maxCensusYear).
 const MIN_YEAR = 1900;
 const MAX_YEAR = 2999;
-
-function errorKey(e: unknown): string {
-    const status = isAxiosError(e) ? e.response?.status : undefined;
-    switch (status) {
-        case 403: return 'reports.forbidden';
-        case 400: return 'reports.badRequest';
-        default: return 'reports.exportFailed';
-    }
-}
 
 /** The membership census: members on 1 January of a year, independent of the period above. */
 export default function CensusReportCard() {
@@ -30,7 +21,7 @@ export default function CensusReportCard() {
         ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.UTC(parsed, 0, 1))
         : '';
     const download = (format: ReportFormat) =>
-        downloadCensusReport(parsed, format, i18n.language).catch((e: unknown) => addNotification(t(errorKey(e))));
+        downloadCensusReport(parsed, format, i18n.language).catch((e: unknown) => addNotification(t(reportErrorKey(e))));
     return (
         <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="h6">{t('reports.census.title')}</Typography>

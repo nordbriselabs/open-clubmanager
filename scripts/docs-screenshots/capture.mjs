@@ -124,6 +124,11 @@ const SHOTS = [
     ['honors', '/honors'],
     ['qualifications', '/qualifications'],
     ['tasks', '/tasks'],
+    // The census card sits below the period-based reports.
+    ['reports-census', '/reports', async (page) => {
+        await page.getByRole('heading', { name: t('reports.census.title') })
+            .evaluate((heading) => heading.scrollIntoView({ block: 'center' }));
+    }],
     ['entities', '/entities'],
     ['history', '/history'],
     ['users', '/users'],

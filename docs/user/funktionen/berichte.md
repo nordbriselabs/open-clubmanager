@@ -55,6 +55,8 @@ Welche Beiträge im Moment offen sind, siehst du auch im Reiter [Offene Posten](
 
 ## Bestandserhebung
 
+![Die Karte Bestandserhebung auf der Seite Berichte](../assets/screenshots/reports-census.png){ .screenshot }
+
 Die **Bestandserhebung** zählt die Mitglieder für die jährliche Meldung an Landessportbund und Fachverband. Sie hat ein eigenes Feld **Jahr**; der Zeitraum oben spielt für sie keine Rolle. Voreingestellt ist das laufende Jahr. Gezählt wird zum **Stichtag 1. Januar** des gewählten Jahres:
 
 - Mitglied ist, wer **am Stichtag oder vorher eingetreten** ist und **nicht vor dem Stichtag ausgetreten** ist. Wer genau am 1. Januar eintritt, zählt mit; wer am 31. Dezember davor ausgetreten ist, nicht. Das Austrittsdatum ist der letzte Tag der Mitgliedschaft. Fehlt das Eintrittsdatum, zählt das Mitglied mit.
