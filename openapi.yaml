@@ -2679,7 +2679,9 @@ paths:
               $ref: '#/components/schemas/UpdateAppPreferenceRequest'
       responses:
         '200':
-          description: The saved preference as `{key: value}`, with the value as stored (e.g. trimmed).
+          description: >-
+            The saved preference as `{key: value}`, with the value as stored
+            (e.g. trimmed).
           content:
             application/json:
               schema:

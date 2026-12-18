@@ -32,6 +32,10 @@ const FILE_SUFFIX = LANG === 'de' ? '' : `.${LANG}`;
 const SHOWN_DB_PATH = LANG === 'de'
     ? 'C:\\Users\\Vorstand\\Documents\\clubmanager.db'
     : 'C:\\Users\\Board\\Documents\\clubmanager.db';
+// An installed Chromium to use instead of Playwright's own download:
+// `--chromium <path>` (run.sh passes its arguments on) or DOCS_CHROMIUM_PATH.
+const chromiumArg = process.argv.indexOf('--chromium');
+const CHROMIUM_PATH = (chromiumArg >= 0 ? process.argv[chromiumArg + 1] : process.env.DOCS_CHROMIUM_PATH) || undefined;
 const BROWSER_LOCALE = { de: 'de-DE', en: 'en-GB', fr: 'fr-FR' }[LANG];
 
 // Buttons and fields are found by their label in the app's own translations,
@@ -136,6 +140,10 @@ const SHOTS = [
     ['collaboration-create', '/collaboration/create'],
     ['collaboration-join', '/collaboration/join'],
     ['settings', '/settings'],
+    // Own profile with the form to change the password (Erste Schritte → Anmelden).
+    ['profile', '/profile', async (page) => {
+        await page.getByRole('heading', { name: t('profile.changePassword.title') }).waitFor();
+    }],
 ];
 
 /** Replaces the displayed database path; only the DOM changes, not the app state. */
@@ -232,7 +240,7 @@ async function login(page) {
 
 async function main() {
     await mkdir(OUT_DIR, { recursive: true });
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({ executablePath: CHROMIUM_PATH });
     const context = await browser.newContext({
         viewport: { width: 1440, height: 900 },
         locale: BROWSER_LOCALE,
