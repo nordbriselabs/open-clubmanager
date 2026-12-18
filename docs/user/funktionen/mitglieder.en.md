@@ -34,7 +34,7 @@ The details are grouped into collapsible sections:
 
 | Section | Content |
 |---|---|
-| **Personal Information** | membership number, email (required), first and last name, birthday, phone, mobile, comment |
+| **Personal Information** | membership number, email (required), first and last name, birthday, gender (female, male, diverse or "Not stated"), phone, mobile, comment |
 | **Address** | street, postal code, city, state |
 | **Bank Details** | account holder, IBAN, BIC, bank, date of the SEPA mandate, mandate reference (for [direct debit](finanzen.md#direct-debit-sepa), up to 35 characters without spaces, unique) |
 | **Membership** | entry and exit date; for existing members the [fee model](finanzen.md#which-member-pays-which-model) (automatic by age, a specific model or exempt; only administrators and treasurers may change it) |
@@ -57,7 +57,7 @@ The details are grouped into collapsible sections:
 The import brings in existing member lists. Described in detail under [Switching from Excel](../migration/von-excel.md).
 
 1. **Select the Excel file** (`.xlsx`).
-2. **Assign columns:** map each column of your file to a field in Open ClubManager or choose "Ignore". Choose whether existing members are recognised and updated by **email** or **membership number**.
+2. **Assign columns:** map each column of your file to a field in Open ClubManager or choose "Ignore". Choose whether existing members are recognised and updated by **email** or **membership number**. The gender may be written as `f`/`m`/`d` (or German `w`/`m`/`d`) in the file; the import reports unknown values as an error of the row.
 3. **Check the preview:** duplicate values are highlighted. Then import.
 
 ## Excel export

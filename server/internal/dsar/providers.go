@@ -47,6 +47,7 @@ func collectMaster(ctx context.Context, st *store.Store, id string) ([]Record, e
 		{"firstName", "First name", m.FirstName},
 		{"lastName", "Last name", m.LastName},
 		{"birthday", "Birthday", date(m.Birthday)},
+		{"gender", "Gender", m.Gender},
 		{"entryDate", "Entry date", date(m.EntryDate)},
 		{"exitDate", "Exit date", date(m.ExitDate)},
 		{"comment", "Comment", m.Comment},

@@ -10,7 +10,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// TestTaskLinkedEventMigration checks migration 21: existing tasks, live and
+// TestTaskLinkedEventMigration checks migration 22: existing tasks, live and
 // tombstoned, keep all their values and get no linked event; the column then
 // takes an event id, and the down migration keeps the tasks as they were.
 func TestTaskLinkedEventMigration(t *testing.T) {
@@ -26,7 +26,7 @@ func TestTaskLinkedEventMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, 20); err != nil {
+	if _, err := provider.UpTo(ctx, 21); err != nil {
 		t.Fatal(err)
 	}
 	mustExec := func(q string, args ...any) {
@@ -63,7 +63,7 @@ func TestTaskLinkedEventMigration(t *testing.T) {
 	}
 	before := read()
 
-	if _, err := provider.UpTo(ctx, 21); err != nil {
+	if _, err := provider.UpTo(ctx, 22); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestTaskLinkedEventMigration(t *testing.T) {
 	// may arrive later through sync) is stored as it is.
 	mustExec(`UPDATE tasks SET linked_event_id = 'unknown' WHERE id = 't2'`)
 
-	if _, err := provider.DownTo(ctx, 20); err != nil {
+	if _, err := provider.DownTo(ctx, 21); err != nil {
 		t.Fatalf("migrate down: %v", err)
 	}
 	if got := read(); len(got) != 2 || got[0] != before[0] || got[1] != before[1] {

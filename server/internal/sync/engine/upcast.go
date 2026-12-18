@@ -11,7 +11,8 @@ import (
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
 var upcasters = map[int]func([]op.Op) ([]op.Op, error){
-	1: upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
+	1: upcastAddedColumns(map[string][]string{"members": {"gender"}}),
+	2: upcastAddedColumns(map[string][]string{"tasks": {"linked_event_id"}}),
 }
 
 // upcastAddedColumns returns the upcaster of a version that only adds

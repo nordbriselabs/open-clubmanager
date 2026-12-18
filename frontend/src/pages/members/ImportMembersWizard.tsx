@@ -30,6 +30,7 @@ const memberFields: (keyof Member)[] = [
     "phone",
     "phoneMobile",
     "birthday",
+    "gender",
     "street",
     "postalCode",
     "city",

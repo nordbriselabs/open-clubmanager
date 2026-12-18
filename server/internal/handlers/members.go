@@ -65,7 +65,7 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in := memberInput(req.Number, req.FirstName, req.LastName, req.Email, req.Birthday, req.EntryDate, req.ExitDate,
+	in := memberInput(req.Number, req.FirstName, req.LastName, req.Email, req.Birthday, req.Gender, req.EntryDate, req.ExitDate,
 		req.Comment, req.Phone, req.PhoneMobile, req.Street, req.PostalCode, req.City, req.State,
 		req.AccountHolder, req.Iban, req.Bic, req.BankName, req.SepaMandateDate)
 	in.RoleIDs = collectIDs(req.RoleIds, req.Roles)
@@ -109,7 +109,7 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
-	in := memberInput(req.Number, req.FirstName, req.LastName, req.Email, req.Birthday, req.EntryDate, req.ExitDate,
+	in := memberInput(req.Number, req.FirstName, req.LastName, req.Email, req.Birthday, req.Gender, req.EntryDate, req.ExitDate,
 		req.Comment, req.Phone, req.PhoneMobile, req.Street, req.PostalCode, req.City, req.State,
 		req.AccountHolder, req.Iban, req.Bic, req.BankName, req.SepaMandateDate)
 	in.RoleIDs = collectIDs(req.RoleIds, req.Roles)
@@ -169,7 +169,7 @@ func writeMemberDecodeError(w http.ResponseWriter, err error) {
 // memberInput builds the store input from the (identical) fields of the create
 // and update requests.
 func memberInput(number int, firstName, lastName string, email openapi_types.Email,
-	birthday, entryDate, exitDate *time.Time, comment *string,
+	birthday *time.Time, gender *openapi.Gender, entryDate, exitDate *time.Time, comment *string,
 	phone, phoneMobile, street, postalCode, city, state *string,
 	accountHolder, iban, bic, bankName *string, sepaMandateDate *time.Time,
 ) store.MemberInput {
@@ -178,9 +178,15 @@ func memberInput(number int, firstName, lastName string, email openapi_types.Ema
 		e := string(email)
 		emailPtr = &e
 	}
+	// The value is checked by the store (unknown values: field error).
+	var genderPtr *string
+	if gender != nil {
+		g := string(*gender)
+		genderPtr = &g
+	}
 	return store.MemberInput{
 		Number: number, FirstName: firstName, LastName: lastName,
-		Birthday: birthday, EntryDate: entryDate, ExitDate: exitDate, Comment: comment,
+		Birthday: birthday, Gender: genderPtr, EntryDate: entryDate, ExitDate: exitDate, Comment: comment,
 		Contact: store.MemberContact{
 			Email: emailPtr, Phone: phone, PhoneMobile: phoneMobile,
 			Street: street, PostalCode: postalCode, City: city, State: state,
@@ -206,6 +212,10 @@ func toAPIMember(m store.Member) openapi.Member {
 	if m.Contact.Email != nil && *m.Contact.Email != "" {
 		email := openapi_types.Email(*m.Contact.Email)
 		out.Email = &email
+	}
+	if m.Gender != nil {
+		gender := openapi.Gender(*m.Gender)
+		out.Gender = &gender
 	}
 	return out
 }

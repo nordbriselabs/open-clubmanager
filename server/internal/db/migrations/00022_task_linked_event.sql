@@ -9,8 +9,8 @@
 -- device does not have (yet) must not stop the whole stream. The store checks
 -- on every local write that a new link names a live event. A task linked to
 -- an event that was deleted later keeps the link; the app shows it as removed.
--- Adding the column raised the sync schema version (segment.SchemaVersion,
--- upcaster in package engine).
+-- Adding the column raised the sync schema version to 3 (segment.SchemaVersion,
+-- upcaster in package engine); schema 2 ops naming the column are rejected.
 ALTER TABLE tasks ADD COLUMN linked_event_id TEXT;
 CREATE INDEX tasks_linked_event ON tasks (linked_event_id);
 

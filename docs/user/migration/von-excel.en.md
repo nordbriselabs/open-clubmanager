@@ -13,6 +13,7 @@ Open ClubManager reads `.xlsx` files. The **first row** must contain the column 
 | Email (`email`) – **required** | Email |
 | Phone (`phone`), mobile (`phoneMobile`) | Phone, Mobile |
 | Birthday (`birthday`) | Date of birth |
+| Gender (`gender`) | Gender, f/m/d |
 | Street (`street`), postal code (`postalCode`), city (`city`), state (`state`) | Address |
 | Entry date (`entryDate`), exit date (`exitDate`) | Joined, Left |
 | Account holder (`accountHolder`), IBAN (`iban`), BIC (`bic`), bank (`bankName`) | Bank details |
@@ -23,6 +24,7 @@ Tips:
 
 - **One column per field.** If "street, postal code city" is in one cell, split it first in your spreadsheet (Data → Text to columns).
 - Format **dates** as real spreadsheet dates, not as text.
+- **Gender:** `f`, `m` or `d` (also `female`, `male`, `diverse` or German `w`, `weiblich`, `männlich`, `divers`; case doesn't matter). An empty cell means "Not stated". Other values are reported as an error of the row.
 - **Email is required.** Members without an email address get a unique placeholder (e.g. `member-1042@club.invalid`) that you replace later.
 - **Membership numbers and email addresses must be unique.** Duplicates are highlighted in the preview.
 - If your columns are named exactly like the field names in brackets, Open ClubManager maps them automatically.

@@ -58,8 +58,15 @@ func TestValidateMemberInput(t *testing.T) {
 		{"long texts", func(in *MemberInput) {
 			in.Comment, in.Contact.Phone, in.Contact.Street, in.Bank.BankName = long(2001), long(51), long(201), long(201)
 		}, []FieldError{{"comment", CodeTooLong, 2000}, {"phone", CodeTooLong, 50}, {"street", CodeTooLong, 200}, {"bankName", CodeTooLong, 200}}},
+		{"gender female", func(in *MemberInput) { in.Gender = ptr(GenderFemale) }, nil},
+		{"gender male", func(in *MemberInput) { in.Gender = ptr(GenderMale) }, nil},
+		{"gender diverse", func(in *MemberInput) { in.Gender = ptr(GenderDiverse) }, nil},
+		{"gender with spaces", func(in *MemberInput) { in.Gender = ptr(" female ") }, nil},
+		{"unknown gender", func(in *MemberInput) { in.Gender = ptr("w") }, []FieldError{{"gender", CodeInvalid, 0}}},
+		{"gender in upper case", func(in *MemberInput) { in.Gender = ptr("Female") }, []FieldError{{"gender", CodeInvalid, 0}}},
 		{"empty optional fields are dropped", func(in *MemberInput) {
 			in.Contact.Email, in.Bank.IBAN, in.Bank.BIC = ptr(" "), ptr(""), ptr("  ")
+			in.Gender = ptr(" ")
 		}, nil},
 	}
 	for _, tt := range tests {
@@ -118,5 +125,38 @@ func TestStoreRejectsInvalidMembers(t *testing.T) {
 	}
 	if got, _ := s.GetMember(ctx, m.ID); *got.Bank.IBAN != "DE89370400440532013000" {
 		t.Errorf("rejected update changed the IBAN to %s", *got.Bank.IBAN)
+	}
+}
+
+// The gender is stored, read back and cleared like the other optional fields;
+// an unknown value is refused and leaves the stored one alone.
+func TestMemberGender(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	m, err := s.CreateMember(ctx, MemberInput{Number: 1, FirstName: "Ada", LastName: "Lovelace", Gender: ptr(" female")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Gender == nil || *m.Gender != GenderFemale {
+		t.Fatalf("created gender %v", m.Gender)
+	}
+	var ve *ValidationError
+	if _, err := s.UpdateMember(ctx, m.ID, MemberInput{Number: 1, FirstName: "Ada", LastName: "Lovelace", Gender: ptr("x")}); !errors.As(err, &ve) ||
+		len(ve.Fields) != 1 || ve.Fields[0] != (FieldError{Field: "gender", Code: CodeInvalid}) {
+		t.Fatalf("update with unknown gender: %v", err)
+	}
+	if got, _ := s.GetMember(ctx, m.ID); got.Gender == nil || *got.Gender != GenderFemale {
+		t.Errorf("rejected update changed the gender to %v", got.Gender)
+	}
+	got, err := s.UpdateMember(ctx, m.ID, MemberInput{Number: 1, FirstName: "Ada", LastName: "Lovelace", Gender: ptr(GenderDiverse)})
+	if err != nil || got.Gender == nil || *got.Gender != GenderDiverse {
+		t.Fatalf("update to diverse: %v, %v", got.Gender, err)
+	}
+	if got, err = s.UpdateMember(ctx, m.ID, MemberInput{Number: 1, FirstName: "Ada", LastName: "Lovelace"}); err != nil || got.Gender != nil {
+		t.Fatalf("clear gender: %v, %v", got.Gender, err)
+	}
+	list, _, err := s.ListMembers(ctx, MemberFilter{})
+	if err != nil || len(list) != 1 || list[0].Gender != nil {
+		t.Errorf("list: %+v, %v", list, err)
 	}
 }
