@@ -14,7 +14,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ArrowDownward, ArrowUpward, Delete, Edit, GavelOutlined, PlaceOutlined } from '@mui/icons-material';
+import { Add, ArrowDownward, ArrowUpward, Delete, Download, Edit, GavelOutlined, PlaceOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
@@ -28,12 +28,24 @@ import {
     createAgendaItem,
     deleteAgendaItem,
     fetchAssemblies,
+    fetchVotingRoll,
     reorderAgenda,
     updateAgendaItem,
-    updateNoticeDays,
+    updateAssembly,
+    VotingRoll,
 } from '../../api/assemblies';
+import { downloadVotingRoll, ReportFormat } from '../../api/reports';
+import { reportErrorKey } from '../reports/reportErrorKey';
 
+// Same limits as the server (maxNoticeDays, maxVotingMinAge).
 const MAX_NOTICE_DAYS = 365;
+const MAX_VOTING_MIN_AGE = 100;
+
+/** Whether text is a whole number from 0 to max. */
+const inRange = (text: string, max: number) => {
+    const n = Number(text);
+    return text.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= max;
+};
 
 /** The status code of a failed API call, if any. */
 const statusOf = (e: unknown) => (e as { response?: { status?: number } }).response?.status;
@@ -51,6 +63,8 @@ export default function Assemblies() {
     const [forbidden, setForbidden] = useState(false);
     const [editing, setEditing] = useState<AgendaItem | 'new' | null>(null);
     const [notice, setNotice] = useState('');
+    const [minAge, setMinAge] = useState('');
+    const [roll, setRoll] = useState<VotingRoll | null>(null);
 
     const reload = useCallback(async () => {
         try {
@@ -73,7 +87,21 @@ export default function Assemblies() {
         return list.find((a) => new Date(a.end).getTime() >= now) ?? list[list.length - 1];
     }, [list, params]);
 
-    useEffect(() => { setNotice(selected ? String(selected.noticeDays) : ''); }, [selected]);
+    useEffect(() => {
+        setNotice(selected ? String(selected.noticeDays) : '');
+        setMinAge(selected ? String(selected.votingMinAge) : '');
+    }, [selected]);
+
+    // The voting roll follows the selected assembly and is reloaded with it,
+    // so a changed minimum age shows at once.
+    useEffect(() => {
+        if (!selected) return;
+        let current = true;
+        fetchVotingRoll(selected.eventId)
+            .then((r) => { if (current) setRoll(r); })
+            .catch(() => { if (current) { setRoll(null); addNotification(t('assemblies.votingRollFailed')); } });
+        return () => { current = false; };
+    }, [selected, addNotification, t]);
 
     const select = (eventId: string) => setParams({ event: eventId }, { replace: true });
 
@@ -87,12 +115,25 @@ export default function Assemblies() {
         await reload();
     };
 
-    const noticeValue = Number(notice);
-    const noticeValid = notice.trim() !== '' && Number.isInteger(noticeValue) && noticeValue >= 0 && noticeValue <= MAX_NOTICE_DAYS;
+    const noticeValid = inRange(notice, MAX_NOTICE_DAYS);
     const saveNotice = () => {
-        if (!selected || !noticeValid || noticeValue === selected.noticeDays) return;
-        void run(() => updateNoticeDays(selected.eventId, noticeValue));
+        if (!selected || !noticeValid || Number(notice) === selected.noticeDays) return;
+        void run(() => updateAssembly(selected.eventId, { noticeDays: Number(notice) }));
     };
+    const minAgeValid = inRange(minAge, MAX_VOTING_MIN_AGE);
+    const saveMinAge = () => {
+        if (!selected || !minAgeValid || Number(minAge) === selected.votingMinAge) return;
+        void run(() => updateAssembly(selected.eventId, { votingMinAge: Number(minAge) }));
+    };
+    const download = (format: ReportFormat) => {
+        if (!roll) return;
+        downloadVotingRoll(roll.eventId, roll.date, format, i18n.language)
+            .catch((e: unknown) => addNotification(t(reportErrorKey(e))));
+    };
+    // The day of the meeting is a plain date; format it without shifting the time zone.
+    const rollDate = roll
+        ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${roll.date}T00:00:00Z`))
+        : '';
 
     const move = (index: number, dir: -1 | 1) => {
         if (!selected) return;
@@ -137,6 +178,11 @@ export default function Assemblies() {
                                    onChange={(e) => setNotice(e.target.value)} onBlur={saveNotice}
                                    onKeyDown={(e) => { if (e.key === 'Enter') saveNotice(); }}
                                    slotProps={{ htmlInput: { min: 0, max: MAX_NOTICE_DAYS } }} sx={{ width: 220 }} />
+                        <TextField size="small" type="number" label={t('assemblies.votingMinAge')} value={minAge} disabled={!canEdit}
+                                   error={!minAgeValid} helperText={minAgeValid ? t('assemblies.votingMinAgeHelp') : t('assemblies.votingMinAgeInvalid')}
+                                   onChange={(e) => setMinAge(e.target.value)} onBlur={saveMinAge}
+                                   onKeyDown={(e) => { if (e.key === 'Enter') saveMinAge(); }}
+                                   slotProps={{ htmlInput: { min: 0, max: MAX_VOTING_MIN_AGE } }} sx={{ width: 220 }} />
                     </Box>
 
                     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -194,6 +240,31 @@ export default function Assemblies() {
                             </Box>
                         ))}
                     </Paper>
+
+                    <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
+                        <Typography variant="h6" component="h2" flexGrow={1}>{t('assemblies.votingRoll')}</Typography>
+                        <Button variant="outlined" startIcon={<Download />} disabled={roll?.eventId !== selected.eventId}
+                                onClick={() => download('pdf')}>PDF</Button>
+                        <Button variant="outlined" startIcon={<Download />} disabled={roll?.eventId !== selected.eventId}
+                                onClick={() => download('csv')}>CSV</Button>
+                    </Box>
+                    <Typography variant="body2" color="text.secondary">{t('assemblies.votingRollHint')}</Typography>
+                    {roll && roll.eventId === selected.eventId && (
+                        <Paper variant="outlined" sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                            <Typography>
+                                {t('assemblies.votingRollSummary', { date: rollDate, eligible: roll.eligible.length, underage: roll.underage })}
+                            </Typography>
+                            {roll.withoutBirthday.length > 0 && (
+                                <Alert severity="warning">
+                                    <Typography fontWeight={600}>{t('assemblies.withoutBirthday', { count: roll.withoutBirthday.length })}</Typography>
+                                    <Typography variant="body2" mb={0.5}>{t('assemblies.withoutBirthdayHint')}</Typography>
+                                    <Typography variant="body2">
+                                        {roll.withoutBirthday.map((m) => `${m.lastName}, ${m.firstName} (${m.number})`).join(' · ')}
+                                    </Typography>
+                                </Alert>
+                            )}
+                        </Paper>
+                    )}
                 </Box>
             )}
 

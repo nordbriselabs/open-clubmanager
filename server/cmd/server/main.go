@@ -122,6 +122,8 @@ func main() {
 	router.Put("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", bearerAuthRequired(jwtAuth, api.UpdateAgendaItem))
 	router.Delete("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", bearerAuthRequired(jwtAuth, api.DeleteAgendaItem))
 	router.Put("/api/v2/assemblies/{eventId}/agenda-order", bearerAuthRequired(jwtAuth, api.ReorderAgenda))
+	router.Get("/api/v2/assemblies/{eventId}/voting-roll", bearerAuthRequired(jwtAuth, api.GetVotingRoll))
+	router.Get("/api/v2/assemblies/{eventId}/voting-roll/download", bearerAuthRequired(jwtAuth, api.DownloadVotingRoll))
 
 	// Tasks for the board and roles.
 	router.Get("/api/v2/tasks", bearerAuthRequired(jwtAuth, api.ListTasks))

@@ -1056,7 +1056,7 @@
     },
     "assemblies": {
         "title": "Assemblée générale",
-        "subtitle": "Délai de convocation et ordre du jour des assemblées générales.",
+        "subtitle": "Délai de convocation, ordre du jour et liste des votants des assemblées générales.",
         "select": "Assemblée",
         "empty": "Pas encore d'assemblée générale. Crée sous Événements un événement de la catégorie « Assemblée générale ».",
         "toEvents": "Vers les événements",
@@ -1078,6 +1078,15 @@
         "loadFailed": "Les assemblées générales n'ont pas pu être chargées.",
         "saveFailed": "L'enregistrement a échoué.",
         "agendaChanged": "L'ordre du jour a été modifié entre-temps et a été rechargé.",
+        "votingMinAge": "Âge minimum pour voter",
+        "votingMinAgeHelp": "Années le jour de l'assemblée",
+        "votingMinAgeInvalid": "0 à 100 ans",
+        "votingRoll": "Liste d'émargement des votants",
+        "votingRollHint": "Peut voter quiconque est membre le jour de l'assemblée et a l'âge minimum. La liste ne contient que le numéro et le nom, aucune coordonnée ni donnée bancaire.",
+        "votingRollSummary": "Ayant le droit de vote le {{date}} : {{eligible}} · en dessous de l'âge minimum : {{underage}}",
+        "withoutBirthday": "Sans date de naissance – vérifier le droit de vote ({{count}})",
+        "withoutBirthdayHint": "Aucune date de naissance valide n'est enregistrée pour ces membres. Ils figurent à part sur la liste ; saisissez la date de naissance ou vérifiez l'âge sur place.",
+        "votingRollFailed": "La liste des votants n'a pas pu être chargée.",
         "fields": {
             "title": "Titre",
             "description": "Explication"

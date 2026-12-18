@@ -17,6 +17,10 @@ const EventAssembly = "assembly"
 // DefaultNoticeDays is the period of notice of a new assembly, in days.
 const DefaultNoticeDays = 14
 
+// DefaultVotingMinAge is the minimum voting age of a new assembly, in full
+// years on the day of the meeting.
+const DefaultVotingMinAge = 16
+
 // ErrAgendaChanged is returned when a reorder does not name every live agenda
 // item of the assembly exactly once, for example because an item was added or
 // deleted in the meantime (also on another device).
@@ -73,8 +77,29 @@ type AgendaItemInput struct {
 type Assembly struct {
 	Event      Event
 	NoticeDays int
+	// VotingMinAge is the age in full years on the day of the meeting a
+	// member needs to vote.
+	VotingMinAge int
 	// Agenda is ordered by position, then id.
 	Agenda []AgendaItem
+}
+
+// AssemblyUpdate holds the details of an assembly to change; nil leaves a
+// detail as it is.
+type AssemblyUpdate struct {
+	NoticeDays   *int
+	VotingMinAge *int
+}
+
+// Day returns the day of the meeting: the local date of the start in the
+// event's time zone (UTC when the zone is unknown), as midnight UTC.
+func (a Assembly) Day() time.Time {
+	start := a.Event.Start.In(eventLocation(&a.Event))
+	return time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func newAssembly(e Event) Assembly {
+	return Assembly{Event: e, NoticeDays: DefaultNoticeDays, VotingMinAge: DefaultVotingMinAge, Agenda: []AgendaItem{}}
 }
 
 // ListAssemblies returns every live event of category assembly, ordered by
@@ -91,7 +116,7 @@ func (s *Store) ListAssemblies(ctx context.Context) ([]Assembly, error) {
 			continue
 		}
 		index[e.ID] = len(result)
-		result = append(result, Assembly{Event: e, NoticeDays: DefaultNoticeDays, Agenda: []AgendaItem{}})
+		result = append(result, newAssembly(e))
 	}
 	if len(result) == 0 {
 		return result, nil
@@ -112,34 +137,35 @@ func (s *Store) GetAssembly(ctx context.Context, eventID string) (Assembly, erro
 	if e.Category != EventAssembly {
 		return Assembly{}, ErrNotFound
 	}
-	list := []Assembly{{Event: e, NoticeDays: DefaultNoticeDays, Agenda: []AgendaItem{}}}
+	list := []Assembly{newAssembly(e)}
 	if err := s.loadAssemblyDetails(ctx, eventID, list, map[string]int{eventID: 0}); err != nil {
 		return Assembly{}, err
 	}
 	return list[0], nil
 }
 
-// loadAssemblyDetails fills period of notice and agenda of the assemblies in
-// list (index maps event id to position), for one event or, with eventID
-// empty, for all. An assembly without live row keeps the defaults.
+// loadAssemblyDetails fills period of notice, minimum voting age and agenda
+// of the assemblies in list (index maps event id to position), for one event
+// or, with eventID empty, for all. An assembly without live row keeps the
+// defaults.
 func (s *Store) loadAssemblyDetails(ctx context.Context, eventID string, list []Assembly, index map[string]int) error {
 	filter, args := "", []any(nil)
 	if eventID != "" {
 		filter, args = ` AND event_id = ?`, []any{eventID}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT event_id, notice_days FROM assemblies WHERE deleted_at IS NULL`+filter, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT event_id, notice_days, voting_min_age FROM assemblies WHERE deleted_at IS NULL`+filter, args...)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id string
-		var days int
-		if err := rows.Scan(&id, &days); err != nil {
+		var days, age int
+		if err := rows.Scan(&id, &days, &age); err != nil {
 			rows.Close()
 			return err
 		}
 		if i, ok := index[id]; ok {
-			list[i].NoticeDays = days
+			list[i].NoticeDays, list[i].VotingMinAge = days, age
 		}
 	}
 	rows.Close()
@@ -196,16 +222,33 @@ func ensureAssembly(w *writer, eventID string) error {
 	if err != nil || n > 0 {
 		return err
 	}
-	return w.insert("assemblies", row{"event_id": eventID, "notice_days": DefaultNoticeDays, "created_at": db.Now()})
+	return w.insert("assemblies", row{"event_id": eventID, "notice_days": DefaultNoticeDays,
+		"voting_min_age": DefaultVotingMinAge, "created_at": db.Now()})
 }
 
 // SetAssemblyNoticeDays sets the period of notice of an assembly in days.
 func (s *Store) SetAssemblyNoticeDays(ctx context.Context, eventID string, days int) (Assembly, error) {
+	return s.UpdateAssembly(ctx, eventID, AssemblyUpdate{NoticeDays: &days})
+}
+
+// UpdateAssembly changes the given details of an assembly in one
+// transaction. The caller checks the ranges.
+func (s *Store) UpdateAssembly(ctx context.Context, eventID string, u AssemblyUpdate) (Assembly, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := ensureAssembly(w, eventID); err != nil {
 			return err
 		}
-		_, err := w.update("assemblies", `event_id = ?`, []any{eventID}, row{"notice_days": days})
+		set := row{}
+		if u.NoticeDays != nil {
+			set["notice_days"] = *u.NoticeDays
+		}
+		if u.VotingMinAge != nil {
+			set["voting_min_age"] = *u.VotingMinAge
+		}
+		if len(set) == 0 {
+			return nil
+		}
+		_, err := w.update("assemblies", `event_id = ?`, []any{eventID}, set)
 		return err
 	})
 	if err != nil {

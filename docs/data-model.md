@@ -69,8 +69,9 @@ A general meeting (Mitgliederversammlung, migration 24, scope
 `members.core`) is an event of category `assembly`. It never recurs; the API
 refuses other recurrences for it. Its details are in `assemblies`, keyed by
 `event_id` (one row per event; `notice_days` is the period of notice in days,
-default 14). Later details of an assembly (voting rights, quorum) are added
-as columns to this table. Its agenda is in `assembly_agenda_items` (`id`,
+default 14; `voting_min_age`, migration 25, is the age in full years on the
+day of the meeting a member needs to vote, default 16). Later details of an
+assembly (quorum) are added as columns to this table. Its agenda is in `assembly_agenda_items` (`id`,
 `event_id` referencing `assemblies`, `position`, `title`, `description`),
 read in the order `position`, then `id`. Positions need not be consecutive:
 deleting an item tombstones it and leaves the others alone, a reorder writes
@@ -79,17 +80,27 @@ time may leave equal positions; the id then decides, the same on every
 device.
 
 Writing an event with category `assembly` creates its `assemblies` row (with
-`notice_days` in the insert op) or revives a tombstoned one. Changing the
+`notice_days` and `voting_min_age` in the insert op) or revives a tombstoned
+one. Changing the
 category to another one keeps the row and the agenda; they show again when
 the category is set back. Deleting the event tombstones both. Reads treat an
 assembly without live row (e.g. its row has not arrived yet) as having the
-default period of notice, and tolerate a recurring assembly that results from
-concurrent edits on two devices. Writing requires the app role ADMIN or
-SECRETARY and write permission on `members.core`.
+default period of notice and minimum voting age, and tolerate a recurring
+assembly that results from concurrent edits on two devices. Writing requires
+the app role ADMIN or SECRETARY and write permission on `members.core`.
+
+The voting roll is computed when reading and never stored: a member may vote
+when the entry date is on or before the day of the meeting (or not set), the
+exit date on or after it (or not set), and the age in full years that day is
+at least `voting_min_age` (as in the census, `report.ageOn`). The day of the
+meeting is the local date of the event's start in its time zone. Members
+without a valid birthday are listed apart.
 
 Adding the tables and the category raised the sync schema version to 5
 (`docs/sync-protocol.md` §16). Devices with an older app wait at segments of
-version 5 (they never see the new category) until they are updated.
+version 5 (they never see the new category) until they are updated. Adding
+`voting_min_age` raised it to 6; ops of version 5 without the column keep
+the default 16 on insert.
 
 ### Field mapping of the former `Member` model
 

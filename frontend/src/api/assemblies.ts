@@ -21,8 +21,38 @@ export interface Assembly {
     timeZone: string;
     /** Days before the meeting the invitation must be sent. */
     noticeDays: number;
+    /** Age in full years on the day of the meeting a member needs to vote. */
+    votingMinAge: number;
     /** Ordered by position. */
     agenda: AgendaItem[];
+}
+
+/** A member on the voting roll: number and name only. */
+export interface VotingRollEntry {
+    memberId: string;
+    number: number;
+    firstName: string;
+    lastName: string;
+}
+
+/** Who may vote at an assembly. */
+export interface VotingRoll {
+    eventId: string;
+    /** The day of the meeting (YYYY-MM-DD). */
+    date: string;
+    minAge: number;
+    /** Members on the day with the minimum age, sorted by name. */
+    eligible: VotingRollEntry[];
+    /** Members on the day without a valid birthday; check their right to vote by hand. */
+    withoutBirthday: VotingRollEntry[];
+    /** Number of members on the day below the minimum age. */
+    underage: number;
+}
+
+/** The details of an assembly to change; at least one. */
+export interface AssemblyDetails {
+    noticeDays?: number;
+    votingMinAge?: number;
 }
 
 export interface AgendaItemInput {
@@ -45,8 +75,12 @@ export async function fetchAssembly(eventId: string): Promise<Assembly> {
     return (await api.get<Assembly>(base(eventId))).data;
 }
 
-export async function updateNoticeDays(eventId: string, noticeDays: number): Promise<Assembly> {
-    return (await api.put<Assembly>(base(eventId), { noticeDays })).data;
+export async function updateAssembly(eventId: string, details: AssemblyDetails): Promise<Assembly> {
+    return (await api.put<Assembly>(base(eventId), details)).data;
+}
+
+export async function fetchVotingRoll(eventId: string): Promise<VotingRoll> {
+    return (await api.get<VotingRoll>(`${base(eventId)}/voting-roll`)).data;
 }
 
 export async function createAgendaItem(eventId: string, data: AgendaItemInput): Promise<AgendaItem> {

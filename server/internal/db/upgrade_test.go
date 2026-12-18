@@ -254,6 +254,9 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "assembly_agenda_items", set: map[string]any{"id": uid(130), "event_id": eventAssembly, "position": 1, "title": "Bericht des Vorstands", "description": "Rückblick auf das Jahr", "created_at": tsMar, "updated_at": tsMar}},
 		{table: "assembly_agenda_items", set: map[string]any{"id": uid(131), "event_id": eventOld, "position": 2, "title": "Alt", "updated_at": tsDel, "deleted_at": tsDel}},
 	},
+	25: {
+		{table: "assemblies", where: map[string]any{"event_id": eventAssembly}, set: map[string]any{"voting_min_age": 18}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

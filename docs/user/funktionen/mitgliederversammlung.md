@@ -5,7 +5,7 @@ routes:
 
 # Mitgliederversammlung
 
-Bereite die Mitgliederversammlung vor: Termin, Ladungsfrist und Tagesordnung an einem Ort.
+Bereite die Mitgliederversammlung vor: Termin, Ladungsfrist, Tagesordnung und Stimmliste an einem Ort.
 
 ![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -36,13 +36,31 @@ Die **Ladungsfrist** gibt an, wie viele Tage vor der Versammlung die Einladung b
 
 Hat jemand auf einem anderen Gerät die Tagesordnung gerade geändert, lädt die Seite sie neu, statt eine veraltete Reihenfolge zu speichern. Prüfe dann die Reihenfolge und verschiebe noch einmal.
 
+## Stimmrecht und Stimmliste
+
+Das **Mindestalter Stimmrecht** gibt an, wie alt ein Mitglied am Versammlungstag mindestens sein muss, um abzustimmen. Neue Versammlungen haben 16 Jahre. Trage den Wert aus eurer Satzung ein (0 bis 100 Jahre); er wird gespeichert, sobald du das Feld verlässt.
+
+Stimmberechtigt ist, wer am Versammlungstag
+
+- Mitglied ist: Eintrittsdatum leer oder am Versammlungstag oder davor, Austrittsdatum leer oder am Versammlungstag oder danach (der Austrittstag ist der letzte Tag der Mitgliedschaft), und
+- das Mindestalter hat: Wer am Versammlungstag 16 wird, darf bei einem Mindestalter von 16 schon abstimmen. Wer am 29. Februar geboren ist, wird in Jahren ohne 29. Februar am 1. März ein Jahr älter.
+
+Der Versammlungstag ist das Datum des Termins in seiner Zeitzone. Unter **Stimmliste** siehst du, wie viele Mitglieder stimmberechtigt sind und wie viele das Mindestalter noch nicht haben.
+
+**Mitglieder ohne Geburtstag** (oder mit einem Geburtstag nach dem Versammlungstag) lässt Open ClubManager nicht stillschweigend weg: Sie werden gesondert angezeigt und stehen auf der Stimmliste in einem eigenen Abschnitt „Ohne Geburtstag – Stimmrecht prüfen“. Trage den Geburtstag beim Mitglied nach oder prüfe das Alter vor Ort.
+
+Mit **PDF** und **CSV** lädst du die Stimmliste herunter. Sie enthält Mitgliedsnummer, Name und eine Spalte zum Unterschreiben, aber keine Geburtstage, Kontakt- oder Bankdaten. In der CSV-Datei werden Zellen, die eine Tabellenkalkulation als Formel ausführen würde, mit einem Apostroph entschärft.
+
+!!! note "Satzung beachten"
+    Open ClubManager prüft nur Mitgliedschaft und Alter. Weitere Regeln eurer Satzung (z. B. kein Stimmrecht für Fördermitglieder oder bei Beitragsrückstand) musst du selbst auf der Liste berücksichtigen.
+
 ## Wer darf was?
 
-| Rolle | Versammlung und Tagesordnung |
-|---|---|
-| **Administrator**, **Schriftführer** | anlegen, ändern, löschen |
-| **Kassenwart**, **Trainer**, **Nur lesen** | ansehen |
+| Rolle | Versammlung, Tagesordnung und Mindestalter | Stimmliste |
+|---|---|---|
+| **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen |
+| **Kassenwart**, **Trainer**, **Nur lesen** | ansehen | ansehen, herunterladen |
 
-Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen und Tagesordnung werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
+Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung und Mindestalter werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
 
 Wird der Termin gelöscht, verschwinden auch Ladungsfrist und Tagesordnung. Änderst du die Kategorie in eine andere, bleibt die Tagesordnung erhalten und erscheint wieder, wenn du die Kategorie zurückstellst.

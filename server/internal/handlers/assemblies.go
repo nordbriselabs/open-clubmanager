@@ -22,6 +22,7 @@ const (
 	maxAgendaTitle       = 200
 	maxAgendaDescription = 5000
 	maxNoticeDays        = 365
+	maxVotingMinAge      = 100
 )
 
 // assemblyEditors may write assemblies: the event of category assembly, its
@@ -37,15 +38,16 @@ type agendaItemJSON struct {
 }
 
 type assemblyJSON struct {
-	EventID    string           `json:"eventId"`
-	Title      string           `json:"title"`
-	Location   *string          `json:"location"`
-	Start      time.Time        `json:"start"`
-	End        time.Time        `json:"end"`
-	AllDay     bool             `json:"allDay"`
-	TimeZone   string           `json:"timeZone"`
-	NoticeDays int              `json:"noticeDays"`
-	Agenda     []agendaItemJSON `json:"agenda"`
+	EventID      string           `json:"eventId"`
+	Title        string           `json:"title"`
+	Location     *string          `json:"location"`
+	Start        time.Time        `json:"start"`
+	End          time.Time        `json:"end"`
+	AllDay       bool             `json:"allDay"`
+	TimeZone     string           `json:"timeZone"`
+	NoticeDays   int              `json:"noticeDays"`
+	VotingMinAge int              `json:"votingMinAge"`
+	Agenda       []agendaItemJSON `json:"agenda"`
 }
 
 type agendaItemRequest struct {
@@ -54,7 +56,8 @@ type agendaItemRequest struct {
 }
 
 type assemblyRequest struct {
-	NoticeDays *int `json:"noticeDays"`
+	NoticeDays   *int `json:"noticeDays"`
+	VotingMinAge *int `json:"votingMinAge"`
 }
 
 type agendaOrderRequest struct {
@@ -68,7 +71,7 @@ func toAgendaItemJSON(it store.AgendaItem) agendaItemJSON {
 func toAssemblyJSON(a store.Assembly) assemblyJSON {
 	out := assemblyJSON{EventID: a.Event.ID, Title: a.Event.Title, Location: a.Event.Location, Start: a.Event.Start,
 		End: a.Event.End, AllDay: a.Event.AllDay, TimeZone: a.Event.TimeZone, NoticeDays: a.NoticeDays,
-		Agenda: make([]agendaItemJSON, 0, len(a.Agenda))}
+		VotingMinAge: a.VotingMinAge, Agenda: make([]agendaItemJSON, 0, len(a.Agenda))}
 	for _, it := range a.Agenda {
 		out.Agenda = append(out.Agenda, toAgendaItemJSON(it))
 	}
@@ -191,7 +194,8 @@ func (a *API) GetAssembly(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toAssemblyJSON(as))
 }
 
-// UpdateAssembly sets the details of an assembly: PUT /api/v2/assemblies/{eventId}.
+// UpdateAssembly sets the details of an assembly that the request names
+// (period of notice, minimum voting age): PUT /api/v2/assemblies/{eventId}.
 func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.assemblyAccess(w, r, true) {
@@ -201,12 +205,20 @@ func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, 1<<12, &req) {
 		return
 	}
-	if req.NoticeDays == nil || *req.NoticeDays < 0 || *req.NoticeDays > maxNoticeDays {
+	if req.NoticeDays == nil && req.VotingMinAge == nil {
+		badRequest(w, "noticeDays or votingMinAge is required")
+		return
+	}
+	if req.NoticeDays != nil && (*req.NoticeDays < 0 || *req.NoticeDays > maxNoticeDays) {
 		badRequest(w, "noticeDays must be between 0 and 365")
 		return
 	}
+	if req.VotingMinAge != nil && (*req.VotingMinAge < 0 || *req.VotingMinAge > maxVotingMinAge) {
+		badRequest(w, "votingMinAge must be between 0 and 100")
+		return
+	}
 	id := chi.URLParam(r, "eventId")
-	as, err := st.SetAssemblyNoticeDays(r.Context(), id, *req.NoticeDays)
+	as, err := st.UpdateAssembly(r.Context(), id, store.AssemblyUpdate{NoticeDays: req.NoticeDays, VotingMinAge: req.VotingMinAge})
 	if err != nil {
 		writeStoreError(w, err, "assembly not found", "failed to update assembly")
 		return

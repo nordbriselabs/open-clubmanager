@@ -52,6 +52,8 @@ func newAssemblyTest(t *testing.T) *assemblyTest {
 	router.Put("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", wrap(api.UpdateAgendaItem))
 	router.Delete("/api/v2/assemblies/{eventId}/agenda-items/{itemId}", wrap(api.DeleteAgendaItem))
 	router.Put("/api/v2/assemblies/{eventId}/agenda-order", wrap(api.ReorderAgenda))
+	router.Get("/api/v2/assemblies/{eventId}/voting-roll", wrap(api.GetVotingRoll))
+	router.Get("/api/v2/assemblies/{eventId}/voting-roll/download", wrap(api.DownloadVotingRoll))
 	return &assemblyTest{t: t, conn: conn, router: router}
 }
 

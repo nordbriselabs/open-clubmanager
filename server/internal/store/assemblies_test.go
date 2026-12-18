@@ -274,6 +274,82 @@ func TestAssemblyNoticeDays(t *testing.T) {
 	}
 }
 
+// A new assembly has the default minimum voting age, also in its insert op.
+// UpdateAssembly changes only the given details.
+func TestAssemblyVotingMinAge(t *testing.T) {
+	s, conn := newTestStore(t)
+	ctx := context.Background()
+	ev, err := s.CreateEvent(ctx, assemblyInput("Versammlung"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.GetAssembly(ctx, ev.ID)
+	if err != nil || a.VotingMinAge != DefaultVotingMinAge || DefaultVotingMinAge != 16 {
+		t.Fatalf("new assembly = %+v, %v", a, err)
+	}
+	var ageInOp sql.NullInt64
+	if err := conn.QueryRow(`SELECT json_extract(op, '$.set.voting_min_age') FROM sync_outbox WHERE json_extract(op, '$.t') = 'assemblies'`).Scan(&ageInOp); err != nil {
+		t.Fatal(err)
+	}
+	if ageInOp.Int64 != DefaultVotingMinAge {
+		t.Errorf("insert op carries voting_min_age %v, want %d", ageInOp, DefaultVotingMinAge)
+	}
+
+	age, days := 18, 21
+	if a, err = s.UpdateAssembly(ctx, ev.ID, AssemblyUpdate{VotingMinAge: &age}); err != nil {
+		t.Fatal(err)
+	}
+	if a.VotingMinAge != 18 || a.NoticeDays != DefaultNoticeDays {
+		t.Errorf("after setting the age: %+v", a)
+	}
+	if a, err = s.UpdateAssembly(ctx, ev.ID, AssemblyUpdate{NoticeDays: &days}); err != nil {
+		t.Fatal(err)
+	}
+	if a.VotingMinAge != 18 || a.NoticeDays != 21 {
+		t.Errorf("after setting the notice: %+v", a)
+	}
+	list, err := s.ListAssemblies(ctx)
+	if err != nil || len(list) != 1 || list[0].VotingMinAge != 18 {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+
+	in := assemblyInput("Sitzung")
+	in.Category = EventMeeting
+	meeting, err := s.CreateEvent(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{meeting.ID, "missing"} {
+		if _, err := s.UpdateAssembly(ctx, id, AssemblyUpdate{VotingMinAge: &age}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("UpdateAssembly(%s) = %v, want ErrNotFound", id, err)
+		}
+	}
+}
+
+// The day of an assembly is the local date of its start in the event's time
+// zone, also when that differs from the date in UTC.
+func TestAssemblyDay(t *testing.T) {
+	cases := []struct {
+		start time.Time
+		zone  string
+		want  string
+	}{
+		{time.Date(2026, 3, 20, 18, 0, 0, 0, time.UTC), "Europe/Berlin", "2026-03-20"},
+		// 23:30 UTC on 20 March is already 21 March in Berlin.
+		{time.Date(2026, 3, 20, 23, 30, 0, 0, time.UTC), "Europe/Berlin", "2026-03-21"},
+		// 03:00 UTC on 21 March is still 20 March in New York.
+		{time.Date(2026, 3, 21, 3, 0, 0, 0, time.UTC), "America/New_York", "2026-03-20"},
+		{time.Date(2026, 3, 20, 23, 30, 0, 0, time.UTC), "not/a-zone", "2026-03-20"},
+	}
+	for _, c := range cases {
+		a := Assembly{Event: Event{Start: c.start, TimeZone: c.zone}}
+		got := a.Day()
+		if got.Format(DateLayout) != c.want || got.Location() != time.UTC || got.Hour() != 0 {
+			t.Errorf("%v in %s: day %v, want %s", c.start, c.zone, got, c.want)
+		}
+	}
+}
+
 // Deleting the event tombstones its assembly and agenda; changing the
 // category keeps them, so switching back shows the agenda again.
 func TestAssemblyFollowsEvent(t *testing.T) {

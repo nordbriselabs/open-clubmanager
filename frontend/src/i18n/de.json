@@ -1422,7 +1422,7 @@
     },
     "assemblies": {
         "title": "Mitgliederversammlung",
-        "subtitle": "Ladungsfrist und Tagesordnung der Mitgliederversammlungen.",
+        "subtitle": "Ladungsfrist, Tagesordnung und Stimmliste der Mitgliederversammlungen.",
         "select": "Versammlung",
         "empty": "Noch keine Mitgliederversammlung. Lege unter Termine einen Termin der Kategorie „Mitgliederversammlung“ an.",
         "toEvents": "Zu den Terminen",
@@ -1444,6 +1444,15 @@
         "loadFailed": "Mitgliederversammlungen konnten nicht geladen werden.",
         "saveFailed": "Speichern fehlgeschlagen.",
         "agendaChanged": "Die Tagesordnung wurde inzwischen geändert und neu geladen.",
+        "votingMinAge": "Mindestalter Stimmrecht",
+        "votingMinAgeHelp": "Jahre am Versammlungstag",
+        "votingMinAgeInvalid": "0 bis 100 Jahre",
+        "votingRoll": "Stimmliste",
+        "votingRollHint": "Stimmberechtigt ist, wer am Versammlungstag Mitglied ist und das Mindestalter hat. Die Stimmliste enthält nur Nummer und Name, keine Kontakt- oder Bankdaten.",
+        "votingRollSummary": "Stimmberechtigt am {{date}}: {{eligible}} · unter dem Mindestalter: {{underage}}",
+        "withoutBirthday": "Ohne Geburtstag – Stimmrecht prüfen ({{count}})",
+        "withoutBirthdayHint": "Für diese Mitglieder ist kein gültiger Geburtstag eingetragen. Sie stehen gesondert auf der Stimmliste; trage den Geburtstag nach oder prüfe das Alter vor Ort.",
+        "votingRollFailed": "Die Stimmliste konnte nicht geladen werden.",
         "fields": {
             "title": "Titel",
             "description": "Erläuterung"
