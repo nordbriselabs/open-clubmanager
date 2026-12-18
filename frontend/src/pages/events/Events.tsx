@@ -17,7 +17,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ChevronLeft, ChevronRight, Download, EventOutlined, FactCheckOutlined, PlaceOutlined, Repeat } from '@mui/icons-material';
+import { Add, ChevronLeft, ChevronRight, Download, EventOutlined, FactCheckOutlined, PlaceOutlined, Repeat, TaskAltOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { canEditData } from '../../api/types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -48,6 +48,7 @@ import {
     updateEvent,
     ymd,
 } from '../../api/events';
+import { fetchEventTasks, Task } from '../../api/tasks';
 import EventDialog from './EventDialog';
 
 type View = 'month' | 'week' | 'list';
@@ -325,6 +326,14 @@ function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, 
             : `${start.toLocaleDateString(i18n.language, dateFmt)}, ${start.toLocaleTimeString(i18n.language, tf)} – ${end.toLocaleTimeString(i18n.language, tf)}`;
     }
     const audience = [...o.groups, ...o.sections, ...o.roles];
+    // Tasks linked to the event (series); null while loading or when they
+    // could not be loaded.
+    const [tasks, setTasks] = useState<Task[] | null>(null);
+    useEffect(() => {
+        let active = true;
+        fetchEventTasks(o.eventId).then((list) => { if (active) setTasks(list); }).catch(() => undefined);
+        return () => { active = false; };
+    }, [o.eventId]);
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -345,6 +354,28 @@ function OccurrenceDialog({ occurrence: o, canEdit, onClose, onEdit, onExclude, 
                             : audience.map((a) => <Chip key={a.id} size="small" variant="outlined" label={a.name} />)}
                     </Box>
                     {o.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{o.description}</Typography>}
+                    {tasks && (
+                        <Box>
+                            <Typography variant="subtitle2" display="flex" alignItems="center" gap={0.5} sx={{ mb: 0.5 }}>
+                                <TaskAltOutlined fontSize="small" />{t('events.tasks')}
+                            </Typography>
+                            {tasks.length === 0
+                                ? <Typography variant="body2" color="text.secondary">{t('events.tasksEmpty')}</Typography>
+                                : tasks.map((task) => (
+                                    <Box key={task.id} display="flex" alignItems="center" gap={1} sx={{ py: 0.25 }}>
+                                        <Typography variant="body2" sx={{ flexGrow: 1, minWidth: 0, textDecoration: task.status === 'done' ? 'line-through' : 'none' }} noWrap>
+                                            {task.title}
+                                        </Typography>
+                                        {task.dueDate && (
+                                            <Typography variant="body2" color={task.overdue ? 'error' : 'text.secondary'}>
+                                                {new Date(`${task.dueDate}T00:00:00`).toLocaleDateString(i18n.language)}
+                                            </Typography>
+                                        )}
+                                        <Chip size="small" variant="outlined" label={t(`tasks.status.${task.status}`)} />
+                                    </Box>
+                                ))}
+                        </Box>
+                    )}
                 </Box>
             </DialogContent>
             <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>

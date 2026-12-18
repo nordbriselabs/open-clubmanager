@@ -40,6 +40,7 @@ tags:
   - name: finance
   - name: inventory
   - name: events
+  - name: tasks
   - name: history
   - name: collaboration
   - name: reports
@@ -1572,6 +1573,79 @@ components:
           format: date
       required: [date]
       additionalProperties: false
+    TaskStatus:
+      type: string
+      enum: [open, in_progress, done]
+    TaskRecurrence:
+      type: string
+      enum: [none, weekly, monthly, yearly]
+      description: Finishing a recurring task that has a due date creates the next one.
+    TaskMemberRef:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        firstName: { type: string }
+        lastName: { type: string }
+      required: [id, number, firstName, lastName]
+    TaskEventLink:
+      type: object
+      description: >-
+        The event (series) a task is linked to. `removed` is true when the
+        event was deleted or is not on this device (for example because sync
+        has not delivered it yet); `title` and `startsAt` are then missing, so
+        deleted content does not reappear. The task keeps the link until it
+        is released.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        startsAt:
+          type: string
+          format: date-time
+          description: Start of the event (of the first occurrence of a series).
+        allDay: { type: boolean }
+        removed: { type: boolean }
+      required: [id, allDay, removed]
+    Task:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        dueDate: { type: string, format: date }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        recurrence: { $ref: '#/components/schemas/TaskRecurrence' }
+        assigneeMember: { $ref: '#/components/schemas/TaskMemberRef' }
+        assigneeRole: { $ref: '#/components/schemas/NamedEntity' }
+        linkedMember: { $ref: '#/components/schemas/TaskMemberRef' }
+        linkedEvent: { $ref: '#/components/schemas/TaskEventLink' }
+        overdue:
+          type: boolean
+          description: Not done and due before today.
+      required: [id, title, status, recurrence, overdue]
+    TaskInput:
+      type: object
+      description: >-
+        Writable fields of a task. Empty ids mean "none". The server answers
+        400 when the title is empty or longer than 200 characters, the
+        description is longer than 4000 characters, both a member and a role
+        are assigned, a recurring task has no due date, or a referenced
+        member, role or event does not exist or is deleted. A link to an
+        event that was deleted after it was set may be kept unchanged, so
+        the task stays editable; it cannot be set anew.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: ['string', 'null'], maxLength: 4000 }
+        dueDate: { type: ['string', 'null'], format: date }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        recurrence: { $ref: '#/components/schemas/TaskRecurrence' }
+        assigneeMemberId: { type: ['string', 'null'] }
+        assigneeRoleId: { type: ['string', 'null'] }
+        linkedMemberId: { type: ['string', 'null'] }
+        linkedEventId:
+          type: ['string', 'null']
+          description: Event (series) whose preparation the task belongs to.
+      required: [title]
   responses:
     NoContent:
       description: Request completed successfully. No response body is returned.
@@ -3981,6 +4055,96 @@ paths:
           content:
             text/calendar:
               schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /tasks:
+    get:
+      tags: [tasks]
+      summary: List tasks
+      description: >-
+        Open tasks first, ordered by due date (undated last). Needs read access
+        to the scope `members.core`. With `eventId` the list holds all tasks
+        linked to that event (series), finished ones included; `eventId`
+        cannot be combined with a `filter` other than `all`.
+      operationId: listTasks
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: filter
+          in: query
+          required: false
+          description: >-
+            `mine`: open tasks assigned to the member with the user's e-mail
+            or to one of that member's roles; `overdue`: open tasks due before
+            today; `done`: finished tasks.
+          schema: { type: string, enum: [all, mine, overdue, done], default: all }
+        - { name: eventId, in: query, required: false, description: Only tasks linked to this event., schema: { type: string } }
+      responses:
+        '200':
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [tasks]
+      summary: Create a task
+      description: Only data editors on a device that may write `members.core`.
+      operationId: createTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskInput' }
+      responses:
+        '201':
+          description: Task created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /tasks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [tasks]
+      summary: Replace a task
+      description: Only data editors on a device that may write `members.core`. Omitting `linkedEventId` releases the link.
+      operationId: updateTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskInput' }
+      responses:
+        '200':
+          description: Task updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [tasks]
+      summary: Delete a task
+      operationId: deleteTask
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

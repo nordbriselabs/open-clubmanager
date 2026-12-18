@@ -802,6 +802,7 @@ Schema versions:
 |---|---|---|
 | 1 | First version | – |
 | 2 | Optional column `members.gender` (`female`, `male`, `diverse`; NULL: no statement) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 1 that names `members.gender` is rejected. Snapshots of version 1 are loaded as they are; their members have no gender. |
+| 3 | Optional column `tasks.linked_event_id` (id of an event; NULL: no link; no foreign key) | Ops stay unchanged (a missing column keeps its value, on insert NULL). An op of version 2 or older that names `tasks.linked_event_id` is rejected. Snapshots of older versions are loaded as they are; their tasks have no link. |
 
 ## 17. Device lifecycle
 

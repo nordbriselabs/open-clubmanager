@@ -30,6 +30,8 @@ Klicke auf **Termin anlegen** und fülle aus:
 
 Die Zielgruppe bestimmt auch, wer bei der [Anwesenheit](anwesenheit.md) als Teilnehmer erwartet wird.
 
+Klickst du auf einen Termin, zeigt er unter **Aufgaben zur Vorbereitung** die [Aufgaben](aufgaben.md), die mit ihm verknüpft sind. Wird der Termin gelöscht, bleiben diese Aufgaben erhalten.
+
 ## Serien bearbeiten
 
 Bei wiederkehrenden Terminen hast du die Wahl:
