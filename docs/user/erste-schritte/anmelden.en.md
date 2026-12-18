@@ -18,6 +18,8 @@ You stay logged in while the program is open, also when the page is reloaded. If
 
 You change your own password on your profile page:
 
+![Profile page with the form to change the password](../assets/screenshots/profile.png){ .screenshot }
+
 1. Click your account at the bottom left of the sidebar → **Profile**.
 2. Under **Change Password**, enter your **current password**. This applies to every role, administrators included.
 3. Enter the **new password** twice and click **Change Password**.

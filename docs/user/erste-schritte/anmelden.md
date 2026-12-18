@@ -18,6 +18,8 @@ Die Anmeldung gilt, solange das Programm geöffnet ist – auch über ein Neulad
 
 Dein eigenes Passwort änderst du auf deiner Profilseite:
 
+![Profilseite mit dem Formular zum Passwortändern](../assets/screenshots/profile.png){ .screenshot }
+
 1. Klicke unten links in der Seitenleiste auf dein Konto → **Profil**.
 2. Gib unter **Passwort ändern** dein **aktuelles Passwort** ein – das gilt für alle Rollen, auch für Administratoren.
 3. Gib das **neue Passwort** zweimal ein und klicke auf **Passwort ändern**.
