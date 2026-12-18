@@ -24,7 +24,18 @@ type taskJSON struct {
 	AssigneeMember *honorMemberJSON `json:"assigneeMember,omitempty"`
 	AssigneeRole   *taskRoleJSON    `json:"assigneeRole,omitempty"`
 	LinkedMember   *honorMemberJSON `json:"linkedMember,omitempty"`
+	LinkedEvent    *taskEventJSON   `json:"linkedEvent,omitempty"`
 	Overdue        bool             `json:"overdue"`
+}
+
+// taskEventJSON is the event a task is linked to. removed: the event was
+// deleted or is not on this device; title and start are then left out.
+type taskEventJSON struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title,omitempty"`
+	StartsAt *string `json:"startsAt,omitempty"`
+	AllDay   bool    `json:"allDay"`
+	Removed  bool    `json:"removed"`
 }
 
 type taskRoleJSON struct {
@@ -41,6 +52,7 @@ type taskRequest struct {
 	AssigneeMemberID *string `json:"assigneeMemberId"`
 	AssigneeRoleID   *string `json:"assigneeRoleId"`
 	LinkedMemberID   *string `json:"linkedMemberId"`
+	LinkedEventID    *string `json:"linkedEventId"`
 }
 
 func toTaskJSON(t store.Task, now time.Time) taskJSON {
@@ -62,6 +74,13 @@ func toTaskJSON(t store.Task, now time.Time) taskJSON {
 		m := memberRefJSON(*t.LinkedMember)
 		j.LinkedMember = &m
 	}
+	if e := t.LinkedEvent; e != nil {
+		j.LinkedEvent = &taskEventJSON{ID: e.ID, Title: e.Title, AllDay: e.AllDay, Removed: e.Removed}
+		if e.StartsAt != nil {
+			s := e.StartsAt.UTC().Format(time.RFC3339)
+			j.LinkedEvent.StartsAt = &s
+		}
+	}
 	return j
 }
 
@@ -82,7 +101,8 @@ func (a *API) taskAccess(w http.ResponseWriter, r *http.Request, write bool) boo
 	return allowed
 }
 
-// ListTasks: GET /api/v2/tasks?filter=all|mine|overdue|done.
+// ListTasks: GET /api/v2/tasks?filter=all|mine|overdue|done, or
+// GET /api/v2/tasks?eventId=… for all tasks linked to an event.
 func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.taskAccess(w, r, false) {
@@ -97,9 +117,20 @@ func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "filter must be all, mine, overdue or done")
 		return
 	}
+	eventID := r.URL.Query().Get("eventId")
+	if eventID != "" && filter != store.TaskFilterAll {
+		badRequest(w, "eventId cannot be combined with a filter")
+		return
+	}
 	now := time.Now().UTC()
 	claims, _ := auth.ClaimsFromContext(r.Context())
-	list, err := st.ListTasks(r.Context(), filter, claims.Email, now)
+	var list []store.Task
+	var err error
+	if eventID != "" {
+		list, err = st.ListEventTasks(r.Context(), eventID)
+	} else {
+		list, err = st.ListTasks(r.Context(), filter, claims.Email, now)
+	}
 	if err != nil {
 		writeStoreError(w, err, "", "failed to list tasks")
 		return
@@ -132,10 +163,12 @@ func decodeTask(w http.ResponseWriter, r *http.Request) (store.TaskInput, bool) 
 	empty(&req.AssigneeMemberID)
 	empty(&req.AssigneeRoleID)
 	empty(&req.LinkedMemberID)
+	empty(&req.LinkedEventID)
 	empty(&req.DueDate)
 	in := store.TaskInput{
 		Title: req.Title, Description: req.Description, Status: req.Status, Recurrence: req.Recurrence,
 		AssigneeMemberID: req.AssigneeMemberID, AssigneeRoleID: req.AssigneeRoleID, LinkedMemberID: req.LinkedMemberID,
+		LinkedEventID: req.LinkedEventID,
 	}
 	switch {
 	case req.Title == "" || len(req.Title) > 200:

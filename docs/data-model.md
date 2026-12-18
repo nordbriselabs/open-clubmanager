@@ -55,13 +55,13 @@ there is no `CHECK` constraint, because changes from other devices are applied
 without the store's checks. Adding the column raised the sync schema version
 to 2 (`docs/sync-protocol.md` §16).
 
-`group_qualification_rules` (migration 22, scope `members.core`) holds the
+`group_qualification_rules` (migration 23, scope `members.core`) holds the
 minimum qualification of a group: "group `group_id` needs at least one member
 with a valid qualification of type `type_id`". A group has at most one live
 rule per type; the store checks this before local writes, there is no
 `UNIQUE` index. Deleting a group or a qualification type tombstones its rules.
 Whether a rule is met is computed when reading and never stored. Adding the
-table raised the sync schema version to 3 (`docs/sync-protocol.md` §16).
+table raised the sync schema version to 4 (`docs/sync-protocol.md` §16).
 
 ### Field mapping of the former `Member` model
 
@@ -77,6 +77,22 @@ Note that `member_fees` (scope `finance`) and `inventory_loans`
 (`inventory`) reference `members.id`; a device holding `finance` or
 `inventory` therefore also needs `members.core` to show whom a fee or loan
 belongs to.
+
+### Tasks linked to an event
+
+`tasks.linked_event_id` (migration 22, sync schema version 3) optionally links
+a task to an event (series) whose preparation it belongs to. Both tables are in
+`members.core`. NULL means no link; tasks from before the migration keep NULL.
+The column has no foreign key: changes from other devices are applied
+without the store's checks, and a link to an event that has not arrived yet must not stop the
+stream. The store checks on every local write that a new link names a live
+event; a link that is kept unchanged may point to an event deleted since.
+Deleting an event does not touch its tasks: the task keeps
+`linked_event_id`, and the API returns the link with `removed: true` and
+without title and start (deleted content does not reappear; the same holds
+when the event is not on this device) until the user releases it. Segments of schema version 2
+(and older) are applied unchanged (their tasks have no link); a schema 2 (or
+older) op that names the column is refused (`docs/sync-protocol.md` §16).
 
 ## Sync bookkeeping
 
