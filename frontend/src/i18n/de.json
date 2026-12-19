@@ -1422,7 +1422,7 @@
     },
     "assemblies": {
         "title": "Mitgliederversammlung",
-        "subtitle": "Ladungsfrist, Tagesordnung und Stimmliste der Mitgliederversammlungen.",
+        "subtitle": "Ladungsfrist, Tagesordnung, Stimmliste und Beschlüsse der Mitgliederversammlungen.",
         "select": "Versammlung",
         "empty": "Noch keine Mitgliederversammlung. Lege unter Termine einen Termin der Kategorie „Mitgliederversammlung“ an.",
         "toEvents": "Zu den Terminen",
@@ -1461,6 +1461,27 @@
         "noticeShort_other": "Die Ladungsfrist von {{count}} Tagen ist nicht mehr einzuhalten: Die Einladung hätte bis zum {{deadline}} verschickt werden müssen.",
         "dashboard": {
             "title": "Ladungsfrist der Mitgliederversammlung"
+        },
+        "resolutions": {
+            "add": "Beschluss erfassen",
+            "new": "Neuer Beschluss",
+            "edit": "Beschluss bearbeiten",
+            "delete": "Beschluss löschen",
+            "confirmDelete": "Beschluss „{{text}}“ löschen?",
+            "text": "Beschluss (Wortlaut)",
+            "yes": "Ja",
+            "no": "Nein",
+            "abstain": "Enthaltungen",
+            "votesInvalid": "Ganze Zahl ab 0",
+            "outcome": "Ergebnis",
+            "adopted": "Angenommen",
+            "rejected": "Abgelehnt",
+            "suggestion": "Vorschlag nach einfacher Mehrheit (Enthaltungen zählen nicht): {{outcome}}",
+            "overridden": "Abweichend vom Vorschlag nach einfacher Mehrheit ({{outcome}}), z. B. wegen einer anderen Mehrheit laut Satzung.",
+            "votes": "Ja {{yes}} · Nein {{no}} · Enthaltungen {{abstain}}",
+            "exceedsPresent": "Mehr Stimmen ({{votes}}) als anwesende Mitglieder ({{present}}) – bitte Auszählung prüfen.",
+            "noAttendance": "Ohne erfasste Anwesenheit am Versammlungstag kann die Stimmenzahl nicht mit den Anwesenden verglichen werden.",
+            "loadFailed": "Die Beschlüsse konnten nicht geladen werden."
         },
         "fields": {
             "title": "Titel",

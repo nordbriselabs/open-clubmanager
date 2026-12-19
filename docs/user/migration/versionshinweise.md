@@ -16,6 +16,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 - Für jede Gruppe lässt sich jetzt festlegen, dass mindestens eine Person mit gültiger Qualifikation dabei sein muss (siehe [Qualifikationen](../funktionen/qualifikationen.md#mindestqualifikation-je-gruppe)).
 - Neue Terminart „Mitgliederversammlung“ mit Ladungsfrist und Tagesordnung (siehe [Mitgliederversammlung](../funktionen/mitgliederversammlung.md)). Ein Gerät mit der alten Version sieht solche Termine erst nach seinem Update.
 - Jede Mitgliederversammlung hat jetzt ein Mindestalter für das Stimmrecht und eine Stimmliste zum Unterschreiben (siehe [Mitgliederversammlung](../funktionen/mitgliederversammlung.md#stimmrecht-und-stimmliste)). Bestehende Versammlungen haben das Mindestalter 16.
+- Zu jedem Tagesordnungspunkt lassen sich jetzt Beschlüsse mit Ja-, Nein- und Enthaltungsstimmen erfassen (siehe [Mitgliederversammlung](../funktionen/mitgliederversammlung.md#beschlusse-und-abstimmungsergebnisse)). Ein Gerät mit der alten Version sieht sie erst nach seinem Update.
 
 Dafür hat sich das Format der Änderungsdateien geändert: Ein Gerät mit der alten Version kann Änderungen von bereits aktualisierten Geräten nicht mehr übernehmen, bis es selbst aktualisiert ist.
 

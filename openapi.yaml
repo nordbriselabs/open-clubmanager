@@ -1734,6 +1734,62 @@ components:
           items: { type: string }
       required: [itemIds]
       additionalProperties: false
+    ResolutionOutcome:
+      type: string
+      enum: [adopted, rejected]
+    Resolution:
+      type: object
+      description: >-
+        A resolution on an agenda item with its counted votes. Only counted
+        results are recorded, never single votes.
+      properties:
+        id: { type: string }
+        agendaItemId: { type: string }
+        text: { type: string }
+        votesYes: { type: integer, minimum: 0 }
+        votesNo: { type: integer, minimum: 0 }
+        votesAbstain: { type: integer, minimum: 0 }
+        outcome:
+          allOf: [{ $ref: '#/components/schemas/ResolutionOutcome' }]
+          description: The outcome the user confirmed; it may differ from `suggestedOutcome`.
+        suggestedOutcome:
+          allOf: [{ $ref: '#/components/schemas/ResolutionOutcome' }]
+          description: >-
+            The outcome by simple majority: `adopted` when there are more yes
+            than no votes. Abstentions do not count; a tie is `rejected`.
+        exceedsPresent:
+          type: boolean
+          description: >-
+            True when more votes (yes, no and abstentions) are recorded than
+            members are recorded present at the meeting. Never true while no
+            one is recorded present. A warning only; the votes are saved.
+      required: [id, agendaItemId, text, votesYes, votesNo, votesAbstain, outcome, suggestedOutcome, exceedsPresent]
+    ResolutionList:
+      type: object
+      properties:
+        eventId: { type: string }
+        presentCount:
+          type: integer
+          nullable: true
+          description: >-
+            Live members recorded `present` for the assembly on its day
+            (attendance of the event); null when no one is recorded present.
+        resolutions:
+          type: array
+          description: Ordered like the agenda, then in the order they were recorded.
+          items: { $ref: '#/components/schemas/Resolution' }
+      required: [eventId, presentCount, resolutions]
+    ResolutionInput:
+      type: object
+      description: The server trims the text. All fields are required.
+      properties:
+        text: { type: string, minLength: 1, maxLength: 5000 }
+        votesYes: { type: integer, minimum: 0, maximum: 1000000 }
+        votesNo: { type: integer, minimum: 0, maximum: 1000000 }
+        votesAbstain: { type: integer, minimum: 0, maximum: 1000000 }
+        outcome: { $ref: '#/components/schemas/ResolutionOutcome' }
+      required: [text, votesYes, votesNo, votesAbstain, outcome]
+      additionalProperties: false
     TaskStatus:
       type: string
       enum: [open, in_progress, done]
@@ -4667,6 +4723,104 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /assemblies/{eventId}/resolutions:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: List the resolutions of a general meeting
+      description: >-
+        The resolutions of the live agenda items with their votes, the
+        suggested outcome and the warning `exceedsPresent`. Every app role on
+        a device that may read `members.core`, as for the assembly itself. 404
+        when the event does not exist, is deleted or is not of category
+        `assembly`.
+      operationId: listResolutions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The resolutions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResolutionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/agenda-items/{itemId}/resolutions:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [assemblies]
+      summary: Record a resolution on an agenda item
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. 400 when a vote count is negative, not a whole number
+        or above 1000000, or the outcome is unknown. More votes than members
+        present are saved and flagged with `exceedsPresent`. 404 when the
+        item is not a live agenda item of the assembly.
+      operationId: createResolution
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolutionInput' }
+      responses:
+        '201':
+          description: Resolution recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Resolution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/resolutions/{resolutionId}:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: resolutionId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [assemblies]
+      summary: Change a resolution
+      description: >-
+        Text, votes and outcome; same rules as recording one. Only the app
+        roles ADMIN and SECRETARY on a device that may write `members.core`.
+      operationId: updateResolution
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolutionInput' }
+      responses:
+        '200':
+          description: The changed resolution.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Resolution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [assemblies]
+      summary: Delete a resolution
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The resolution is tombstoned. Deleting the agenda
+        item or the assembly deletes its resolutions too.
+      operationId: deleteResolution
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /assemblies/{eventId}/voting-roll:
     parameters:
       - { name: eventId, in: path, required: true, schema: { type: string } }

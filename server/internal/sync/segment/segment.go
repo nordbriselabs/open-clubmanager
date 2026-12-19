@@ -368,5 +368,6 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // History: 1 first version; 2 adds members.gender (#292); 3 adds
 // tasks.linked_event_id (#294); 4 adds group_qualification_rules (#295);
 // 5 adds the event category assembly with the tables assemblies and
-// assembly_agenda_items (#318); 6 adds assemblies.voting_min_age (#320).
-const SchemaVersion = 6
+// assembly_agenda_items (#318); 6 adds assemblies.voting_min_age (#320);
+// 7 adds assembly_resolutions (#322).
+const SchemaVersion = 7

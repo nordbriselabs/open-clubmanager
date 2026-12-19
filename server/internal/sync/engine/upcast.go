@@ -19,6 +19,10 @@ const assembliesSchema = 5
 // assemblies.voting_min_age (#320).
 const votingMinAgeSchema = 6
 
+// resolutionsSchema is the schema version that adds the synced table
+// assembly_resolutions (#322).
+const resolutionsSchema = 7
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
@@ -32,6 +36,7 @@ var upcasters = map[int]func([]op.Op) ([]op.Op, error){
 	),
 	// The column has the default 16, which a missing value keeps on insert.
 	votingMinAgeSchema - 1: upcastAddedColumns(map[string][]string{"assemblies": {"voting_min_age"}}),
+	resolutionsSchema - 1:  upcastAddedTables("assembly_resolutions"),
 }
 
 // upcastAll chains upcasters of one version.

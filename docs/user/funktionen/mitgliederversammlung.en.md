@@ -5,7 +5,7 @@ routes:
 
 # General meeting
 
-Prepare the general meeting: date, period of notice, agenda, invitation and voting roll in one place.
+Prepare the general meeting and record its results: date, period of notice, agenda, invitation, voting roll and resolutions in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -40,6 +40,22 @@ If fewer days than the period of notice are left until the meeting day, the app 
 
 If someone has just changed the agenda on another device, the page reloads it instead of saving an outdated order. Check the order and move the item again.
 
+## Resolutions and voting results
+
+For each agenda item you record, during or after the meeting, what was resolved:
+
+1. Click **Record resolution** on the agenda item.
+2. Enter the wording of the resolution (e.g. "The board is discharged.") and the counted votes: **Yes**, **No** and **Abstentions**.
+3. Check the **Result** and save.
+
+The app suggests the result by **simple majority**: adopted when there are more yes than no votes. Abstentions do not count; a tie means the motion is rejected. If your statutes require a different majority (e.g. two thirds for a change of the statutes), change the result by hand. What is saved is always the result you confirmed.
+
+You can record several resolutions for one agenda item. The pencil changes a resolution, the bin deletes it. Deleting an agenda item also removes its resolutions.
+
+Vote counts are whole numbers from 0. Once the attendance of the meeting is recorded (in the [attendance](anwesenheit.md) of the meeting event on the day of the meeting), the app warns you when more votes are recorded than members were present. The resolution is saved anyway; check the count then. Without recorded attendance there is no such check.
+
+Only counted results are recorded, no single votes. Open ClubManager offers no secret or electronic voting.
+
 ## Invitation as PDF
 
 **Invitation as PDF** creates the invitation right on your computer: with club name, title, date, time (not for all-day meetings), venue and the numbered agenda with its explanations. The club name heads every page. If there is no agenda yet, the invitation says "The agenda will follow." It is written in the language of the app (German, English or French).
@@ -70,11 +86,11 @@ The day of the meeting is the date of the event in its time zone. Under **Voting
 
 ## Who may do what?
 
-| Role | Meeting, agenda and minimum age | Invitation and voting roll |
+| Role | Meeting, agenda, resolutions and minimum age | Invitation and voting roll |
 |---|---|---|
 | **Administrator**, **Secretary** | create, change, delete | view, download |
 | **Treasurer**, **Trainer**, **Read Only** | view | view, download |
 
-With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda and minimum age are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
+With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda, resolutions and minimum age are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
 
-Deleting the event also removes period of notice and agenda. If you change the category to another one, the agenda is kept and shows again when you set the category back.
+Deleting the event also removes period of notice, agenda and resolutions. If you change the category to another one, the agenda is kept and shows again when you set the category back.
