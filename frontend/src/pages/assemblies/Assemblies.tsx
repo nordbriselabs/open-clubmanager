@@ -15,7 +15,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ArrowDownward, ArrowUpward, Delete, Download, Edit, GavelOutlined, PictureAsPdfOutlined, PlaceOutlined } from '@mui/icons-material';
+import { Add, ArrowDownward, ArrowUpward, Delete, Download, Edit, GavelOutlined, HowToVoteOutlined, PictureAsPdfOutlined, PlaceOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
@@ -28,24 +28,31 @@ import {
     AssemblyQuorum,
     canEditAssemblies,
     createAgendaItem,
+    createResolution,
     deleteAgendaItem,
+    deleteResolution,
     downloadInvitation,
     fetchAssemblies,
     fetchQuorum,
+    fetchResolutions,
     fetchVotingRoll,
     formatDeadline,
     MAX_QUORUM_VALUE,
     QUORUM_KINDS,
     QuorumKind,
     reorderAgenda,
+    Resolution,
+    Resolutions,
     updateAgendaItem,
     updateAssembly,
+    updateResolution,
     VotingRoll,
 } from '../../api/assemblies';
 import { downloadVotingRoll, ReportFormat } from '../../api/reports';
 import { canEditData } from '../../api/types';
 import { reportErrorKey } from '../reports/reportErrorKey';
 import AttendanceSheetView from '../attendance/AttendanceSheetView';
+import { ResolutionDialog, ResolutionItems } from './Resolutions';
 
 // Same limits as the server (maxNoticeDays, maxVotingMinAge).
 const MAX_NOTICE_DAYS = 365;
@@ -79,6 +86,9 @@ export default function Assemblies() {
     const [notice, setNotice] = useState('');
     const [minAge, setMinAge] = useState('');
     const [roll, setRoll] = useState<VotingRoll | null>(null);
+    const [resolutions, setResolutions] = useState<Resolutions | null>(null);
+    // The agenda item whose resolution is being recorded, with the resolution when it is changed.
+    const [resolving, setResolving] = useState<{ item: AgendaItem; resolution?: Resolution } | null>(null);
     const [quorumKind, setQuorumKind] = useState<QuorumKind>('none');
     const [quorumValue, setQuorumValue] = useState('');
     const [quorum, setQuorum] = useState<AssemblyQuorum | null>(null);
@@ -136,6 +146,25 @@ export default function Assemblies() {
             .catch(() => { if (current) { setRoll(null); addNotification(t('assemblies.votingRollFailed')); } });
         return () => { current = false; };
     }, [selected, addNotification, t]);
+
+    // The resolutions follow the selected assembly and are reloaded with it
+    // after every change, and after attendance is recorded, since their
+    // warning compares the votes with the voters present.
+    const resolutionsRequest = useRef(0);
+    const refreshResolutions = useCallback(() => {
+        if (!selectedId) return;
+        const request = ++resolutionsRequest.current;
+        fetchResolutions(selectedId)
+            .then((r) => { if (request === resolutionsRequest.current) setResolutions(r); })
+            .catch(() => {
+                if (request === resolutionsRequest.current) {
+                    setResolutions(null);
+                    addNotification(t('assemblies.resolutions.loadFailed'));
+                }
+            });
+    }, [selectedId, addNotification, t]);
+    useEffect(() => { refreshResolutions(); }, [selected, refreshResolutions]);
+    const shownResolutions = selected && resolutions?.eventId === selected.eventId ? resolutions : null;
 
     const select = (eventId: string) => setParams({ event: eventId }, { replace: true });
 
@@ -301,9 +330,22 @@ export default function Assemblies() {
                                     {item.description && (
                                         <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{item.description}</Typography>
                                     )}
+                                    {shownResolutions && (
+                                        <ResolutionItems resolutions={shownResolutions.resolutions.filter((r) => r.agendaItemId === item.id)}
+                                                         presentCount={shownResolutions.presentCount} canEdit={canEdit}
+                                                         onEdit={(resolution) => setResolving({ item, resolution })}
+                                                         onDelete={(resolution) => {
+                                                             if (window.confirm(t('assemblies.resolutions.confirmDelete', { text: resolution.text }))) {
+                                                                 void run(() => deleteResolution(selected.eventId, resolution.id));
+                                                             }
+                                                         }} />
+                                    )}
                                 </Box>
                                 {canEdit && (
                                     <Box display="flex" flexShrink={0}>
+                                        <Tooltip title={t('assemblies.resolutions.add')}>
+                                            <IconButton size="small" aria-label={t('assemblies.resolutions.add')} onClick={() => setResolving({ item })}><HowToVoteOutlined fontSize="small" /></IconButton>
+                                        </Tooltip>
                                         <Tooltip title={t('assemblies.moveUp')}><span>
                                             <IconButton size="small" aria-label={t('assemblies.moveUp')} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUpward fontSize="small" /></IconButton>
                                         </span></Tooltip>
@@ -403,7 +445,8 @@ export default function Assemblies() {
                             {sheetOpen && (
                                 <Box mt={2}>
                                     <AttendanceSheetView key={`${quorum.eventId}|${quorum.date}`} eventId={quorum.eventId} date={quorum.date}
-                                                         canEdit={canRecord} onSaved={refreshQuorum} />
+                                                         canEdit={canRecord}
+                                                         onSaved={() => { refreshQuorum(); refreshResolutions(); }} />
                                 </Box>
                             )}
                         </Box>
@@ -418,6 +461,19 @@ export default function Assemblies() {
                                       await run(() => (editing === 'new'
                                           ? createAgendaItem(selected.eventId, input)
                                           : updateAgendaItem(selected.eventId, editing.id, input)));
+                                  }} />
+            )}
+
+            {resolving && selected && (
+                <ResolutionDialog resolution={resolving.resolution} itemTitle={resolving.item.title}
+                                  presentCount={shownResolutions?.presentCount ?? null}
+                                  onClose={() => setResolving(null)}
+                                  onSave={async (input) => {
+                                      const { item, resolution } = resolving;
+                                      setResolving(null);
+                                      await run(() => (resolution
+                                          ? updateResolution(selected.eventId, resolution.id, input)
+                                          : createResolution(selected.eventId, item.id, input)));
                                   }} />
             )}
         </Box>

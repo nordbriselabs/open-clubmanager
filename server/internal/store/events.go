@@ -361,7 +361,7 @@ func ensureAssemblyOf(w *writer, id string, in EventInput) error {
 }
 
 // DeleteEvent tombstones an event with its audiences, exceptions, attendance
-// and, for an assembly, its details and agenda. Without mayEditAssemblies an
+// and, for an assembly, its details, agenda and resolutions. Without mayEditAssemblies an
 // assembly is not deleted (ErrAssemblyForbidden).
 func (s *Store) DeleteEvent(ctx context.Context, id string, mayEditAssemblies bool) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
@@ -370,6 +370,9 @@ func (s *Store) DeleteEvent(ctx context.Context, id string, mayEditAssemblies bo
 		}
 		tombstone := row{"deleted_at": db.Now()}
 		if err := affected(w.update("events", `id = ? AND deleted_at IS NULL`, []any{id}, tombstone)); err != nil {
+			return err
+		}
+		if err := tombstoneResolutions(w, `event_id = ?`, id); err != nil {
 			return err
 		}
 		for _, table := range []string{"event_audiences", "event_exceptions", "event_attendance", "assemblies", "assembly_agenda_items"} {

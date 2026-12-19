@@ -5,7 +5,7 @@ routes:
 
 # Mitgliederversammlung
 
-Bereite die Mitgliederversammlung vor und leite sie: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste und Beschlussfähigkeit an einem Ort.
+Bereite die Mitgliederversammlung vor, leite sie und halte ihre Ergebnisse fest: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste, Beschlussfähigkeit und Beschlüsse an einem Ort.
 
 ![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -39,6 +39,22 @@ Bleiben bis zum Versammlungstag weniger Tage als die Ladungsfrist, warnt die App
 - Über den Stift bearbeitest du einen Punkt, über den Papierkorb löschst du ihn.
 
 Hat jemand auf einem anderen Gerät die Tagesordnung gerade geändert, lädt die Seite sie neu, statt eine veraltete Reihenfolge zu speichern. Prüfe dann die Reihenfolge und verschiebe noch einmal.
+
+## Beschlüsse und Abstimmungsergebnisse
+
+Zu jedem Tagesordnungspunkt hältst du während oder nach der Versammlung fest, was beschlossen wurde:
+
+1. Klicke beim Tagesordnungspunkt auf **Beschluss erfassen**.
+2. Trage den Wortlaut des Beschlusses ein (z. B. „Der Vorstand wird entlastet.“) und die ausgezählten Stimmen: **Ja**, **Nein** und **Enthaltungen**.
+3. Prüfe das **Ergebnis** und speichere.
+
+Die App schlägt das Ergebnis nach **einfacher Mehrheit** vor: angenommen, wenn es mehr Ja- als Nein-Stimmen gibt. Enthaltungen zählen nicht mit; bei Stimmengleichheit ist der Antrag abgelehnt. Verlangt eure Satzung eine andere Mehrheit (z. B. zwei Drittel für eine Satzungsänderung), stellst du das Ergebnis von Hand um. Gespeichert wird immer das Ergebnis, das du bestätigt hast.
+
+Zu einem Tagesordnungspunkt kannst du mehrere Beschlüsse erfassen. Über den Stift änderst du einen Beschluss, über den Papierkorb löschst du ihn. Wird ein Tagesordnungspunkt gelöscht, verschwinden auch seine Beschlüsse.
+
+Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (siehe [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit)), warnt die App, wenn mehr Stimmen erfasst sind als **stimmberechtigte Mitglieder anwesend** waren. Gezählt wird wie bei der Beschlussfähigkeit: Anwesende ohne Stimmrecht, Gäste und Anwesende ohne Geburtstag zählen nicht mit. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
+
+Erfasst werden nur die ausgezählten Ergebnisse, keine einzelnen Stimmen. Geheime oder elektronische Abstimmungen bietet Open ClubManager nicht an.
 
 ## Einladung als PDF
 
@@ -102,13 +118,13 @@ Wer „entschuldigt“ oder „unentschuldigt“ ist, zählt nicht als anwesend.
 
 ## Wer darf was?
 
-| Rolle | Versammlung, Tagesordnung, Mindestalter und Quorum | Einladung und Stimmliste | Anwesenheit der Versammlung |
+| Rolle | Versammlung, Tagesordnung, Beschlüsse, Mindestalter und Quorum | Einladung und Stimmliste | Anwesenheit der Versammlung |
 |---|---|---|---|
 | **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen | erfassen |
 | **Kassenwart** | ansehen | ansehen, herunterladen | erfassen |
 | **Nur lesen** | ansehen | ansehen, herunterladen | ansehen |
 | **Trainer** | ansehen | ansehen, herunterladen | nur die Beschlussfähigkeit sehen |
 
-Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung, Mindestalter, Quorum und Anwesenheit werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
+Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung, Beschlüsse, Mindestalter, Quorum und Anwesenheit werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
 
-Wird der Termin gelöscht, verschwinden auch Ladungsfrist und Tagesordnung. Änderst du die Kategorie in eine andere, bleibt die Tagesordnung erhalten und erscheint wieder, wenn du die Kategorie zurückstellst.
+Wird der Termin gelöscht, verschwinden auch Ladungsfrist, Tagesordnung und Beschlüsse. Änderst du die Kategorie in eine andere, bleibt die Tagesordnung erhalten und erscheint wieder, wenn du die Kategorie zurückstellst.

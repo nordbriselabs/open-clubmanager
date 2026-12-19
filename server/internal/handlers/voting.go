@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -53,12 +54,34 @@ func (a *API) votingRoll(w http.ResponseWriter, r *http.Request, check func() bo
 		writeStoreError(w, err, "assembly not found", "failed to load assembly")
 		return fail()
 	}
-	members, _, err := st.ListMembers(r.Context(), store.MemberFilter{})
+	roll, err := votingRollOf(r.Context(), st, as)
 	if err != nil {
 		writeStoreError(w, err, "", "failed to load members")
 		return fail()
 	}
-	return st, as, report.VotingRoll(members, as.Event.Title, as.Day(), as.VotingMinAge), true
+	return st, as, roll, true
+}
+
+// votingRollOf builds the voting roll of a loaded assembly from the live
+// members.
+func votingRollOf(ctx context.Context, st *store.Store, as store.Assembly) (report.VotingRollReport, error) {
+	members, _, err := st.ListMembers(ctx, store.MemberFilter{})
+	if err != nil {
+		return report.VotingRollReport{}, err
+	}
+	return report.VotingRoll(members, as.Event.Title, as.Day(), as.VotingMinAge), nil
+}
+
+// presentOnRoll counts the members recorded present at a loaded assembly
+// against its voting roll (report.AssemblyQuorum). The quorum (#321) and the
+// vote check of resolutions (#322) both count this way, so they always agree
+// on who is a present voter.
+func presentOnRoll(ctx context.Context, st *store.Store, as store.Assembly, roll report.VotingRollReport) (report.QuorumReport, error) {
+	present, err := st.PresentMembers(ctx, as)
+	if err != nil {
+		return report.QuorumReport{}, err
+	}
+	return report.AssemblyQuorum(roll, present, as.Quorum), nil
 }
 
 // GetVotingRoll returns who may vote at an assembly: the members on the day
@@ -97,12 +120,11 @@ func (a *API) GetQuorum(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	present, err := st.PresentMembers(r.Context(), as)
+	q, err := presentOnRoll(r.Context(), st, as, roll)
 	if err != nil {
 		writeStoreError(w, err, "", "failed to load attendance")
 		return
 	}
-	q := report.AssemblyQuorum(roll, present, as.Quorum)
 	writeJSON(w, http.StatusOK, quorumJSON{EventID: as.Event.ID, Date: q.Date.Format(dateLayout), QuorumKind: q.Quorum.Kind,
 		QuorumValue: q.Quorum.Value, Eligible: q.Eligible, PresentEligible: q.PresentEligible,
 		PresentWithoutBirthday: q.PresentWithoutBirthday, PresentWithoutVote: q.PresentWithoutVote,

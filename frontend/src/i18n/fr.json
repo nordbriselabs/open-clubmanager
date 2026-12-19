@@ -1056,7 +1056,7 @@
     },
     "assemblies": {
         "title": "Assemblée générale",
-        "subtitle": "Délai de convocation, ordre du jour, liste des votants et quorum des assemblées générales.",
+        "subtitle": "Délai de convocation, ordre du jour, liste des votants, quorum et résolutions des assemblées générales.",
         "select": "Assemblée",
         "empty": "Pas encore d'assemblée générale. Crée sous Événements un événement de la catégorie « Assemblée générale ».",
         "toEvents": "Vers les événements",
@@ -1122,6 +1122,27 @@
         "quorumFailed": "Le quorum n'a pas pu être chargé.",
         "dashboard": {
             "title": "Délai de convocation de l'assemblée générale"
+        },
+        "resolutions": {
+            "add": "Saisir une résolution",
+            "new": "Nouvelle résolution",
+            "edit": "Modifier la résolution",
+            "delete": "Supprimer la résolution",
+            "confirmDelete": "Supprimer la résolution « {{text}} » ?",
+            "text": "Résolution (libellé)",
+            "yes": "Pour",
+            "no": "Contre",
+            "abstain": "Abstentions",
+            "votesInvalid": "Nombre entier à partir de 0",
+            "outcome": "Résultat",
+            "adopted": "Adoptée",
+            "rejected": "Rejetée",
+            "suggestion": "Proposition à la majorité simple (les abstentions ne comptent pas) : {{outcome}}",
+            "overridden": "Diffère de la majorité simple ({{outcome}}), par ex. parce que vos statuts exigent une autre majorité.",
+            "votes": "Pour {{yes}} · Contre {{no}} · Abstentions {{abstain}}",
+            "exceedsPresent": "Plus de voix ({{votes}}) que de votants présents ({{present}}) – veuillez vérifier le décompte.",
+            "noAttendance": "Sans présences saisies le jour de l'assemblée, les voix ne peuvent pas être comparées aux votants présents.",
+            "loadFailed": "Les résolutions n'ont pas pu être chargées."
         },
         "fields": {
             "title": "Titre",

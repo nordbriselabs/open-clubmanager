@@ -1422,7 +1422,7 @@
     },
     "assemblies": {
         "title": "General meeting",
-        "subtitle": "Period of notice, agenda, voting roll and quorum of the general meetings.",
+        "subtitle": "Period of notice, agenda, voting roll, quorum and resolutions of the general meetings.",
         "select": "Meeting",
         "empty": "No general meeting yet. Create an event of the category \"General meeting\" under Events.",
         "toEvents": "Go to events",
@@ -1488,6 +1488,27 @@
         "quorumFailed": "The quorum could not be loaded.",
         "dashboard": {
             "title": "Period of notice of the general meeting"
+        },
+        "resolutions": {
+            "add": "Record resolution",
+            "new": "New resolution",
+            "edit": "Edit resolution",
+            "delete": "Delete resolution",
+            "confirmDelete": "Delete resolution \"{{text}}\"?",
+            "text": "Resolution (wording)",
+            "yes": "Yes",
+            "no": "No",
+            "abstain": "Abstentions",
+            "votesInvalid": "Whole number from 0",
+            "outcome": "Result",
+            "adopted": "Adopted",
+            "rejected": "Rejected",
+            "suggestion": "Suggested by simple majority (abstentions do not count): {{outcome}}",
+            "overridden": "Differs from the simple majority ({{outcome}}), e.g. because your statutes require another majority.",
+            "votes": "Yes {{yes}} · No {{no}} · Abstentions {{abstain}}",
+            "exceedsPresent": "More votes ({{votes}}) than voters present ({{present}}) – please check the count.",
+            "noAttendance": "Without attendance recorded on the day of the meeting, the votes cannot be compared with the voters present.",
+            "loadFailed": "The resolutions could not be loaded."
         },
         "fields": {
             "title": "Title",

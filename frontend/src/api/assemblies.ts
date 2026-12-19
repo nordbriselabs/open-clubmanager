@@ -169,6 +169,67 @@ function meetingDay(a: Assembly): string {
     }
 }
 
+/** The confirmed or suggested result of a resolution. */
+export type ResolutionOutcome = 'adopted' | 'rejected';
+
+/** A resolution on an agenda item with its counted votes. */
+export interface Resolution {
+    id: string;
+    agendaItemId: string;
+    text: string;
+    votesYes: number;
+    votesNo: number;
+    votesAbstain: number;
+    /** The result the user confirmed. */
+    outcome: ResolutionOutcome;
+    /** The result by simple majority (see suggestOutcome). */
+    suggestedOutcome: ResolutionOutcome;
+    /** More votes recorded than members entitled to vote recorded present; never true without attendance. */
+    exceedsPresent: boolean;
+}
+
+/** The resolutions of an assembly. */
+export interface Resolutions {
+    eventId: string;
+    /** Members entitled to vote recorded present on the day of the meeting (as presentEligible of the quorum); null when no one is recorded. */
+    presentCount: number | null;
+    /** Ordered like the agenda. */
+    resolutions: Resolution[];
+}
+
+export interface ResolutionInput {
+    text: string;
+    votesYes: number;
+    votesNo: number;
+    votesAbstain: number;
+    outcome: ResolutionOutcome;
+}
+
+/** Same limits as the server (maxResolutionText, store.MaxVotes). */
+export const MAX_RESOLUTION_TEXT = 5000;
+export const MAX_VOTES = 1_000_000;
+
+/** Simple majority, as the server suggests it: more yes than no votes; abstentions do not count, a tie is rejected. */
+export function suggestOutcome(yes: number, no: number): ResolutionOutcome {
+    return yes > no ? 'adopted' : 'rejected';
+}
+
+export async function fetchResolutions(eventId: string): Promise<Resolutions> {
+    return (await api.get<Resolutions>(`${base(eventId)}/resolutions`)).data;
+}
+
+export async function createResolution(eventId: string, itemId: string, data: ResolutionInput): Promise<Resolution> {
+    return (await api.post<Resolution>(`${base(eventId)}/agenda-items/${encodeURIComponent(itemId)}/resolutions`, data)).data;
+}
+
+export async function updateResolution(eventId: string, resolutionId: string, data: ResolutionInput): Promise<Resolution> {
+    return (await api.put<Resolution>(`${base(eventId)}/resolutions/${encodeURIComponent(resolutionId)}`, data)).data;
+}
+
+export async function deleteResolution(eventId: string, resolutionId: string): Promise<void> {
+    await api.delete(`${base(eventId)}/resolutions/${encodeURIComponent(resolutionId)}`);
+}
+
 /** Puts the agenda into the given order; itemIds must list every item once (409 otherwise). */
 export async function reorderAgenda(eventId: string, itemIds: string[]): Promise<Assembly> {
     return (await api.put<Assembly>(`${base(eventId)}/agenda-order`, { itemIds })).data;

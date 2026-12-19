@@ -355,15 +355,18 @@ func (s *Store) UpdateAgendaItem(ctx context.Context, eventID, id string, in Age
 	return s.getAgendaItem(ctx, eventID, id)
 }
 
-// DeleteAgendaItem tombstones a live agenda item. The positions of the
-// others stay; they only order.
+// DeleteAgendaItem tombstones a live agenda item with its resolutions. The
+// positions of the others stay; they only order.
 func (s *Store) DeleteAgendaItem(ctx context.Context, eventID, id string) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
 		if err := liveAssembly(w, eventID); err != nil {
 			return err
 		}
-		return affected(w.update("assembly_agenda_items", `id = ? AND event_id = ? AND deleted_at IS NULL`, []any{id, eventID},
-			row{"deleted_at": db.Now()}))
+		if err := affected(w.update("assembly_agenda_items", `id = ? AND event_id = ? AND deleted_at IS NULL`, []any{id, eventID},
+			row{"deleted_at": db.Now()})); err != nil {
+			return err
+		}
+		return tombstoneResolutions(w, `id = ? AND event_id = ?`, id, eventID)
 	})
 }
 

@@ -5,7 +5,7 @@ routes:
 
 # General meeting
 
-Prepare and run the general meeting: date, period of notice, agenda, invitation, voting roll and quorum in one place.
+Prepare and run the general meeting and record its results: date, period of notice, agenda, invitation, voting roll, quorum and resolutions in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -39,6 +39,22 @@ If fewer days than the period of notice are left until the meeting day, the app 
 - The pencil edits an item, the bin deletes it.
 
 If someone has just changed the agenda on another device, the page reloads it instead of saving an outdated order. Check the order and move the item again.
+
+## Resolutions and voting results
+
+For each agenda item you record, during or after the meeting, what was resolved:
+
+1. Click **Record resolution** on the agenda item.
+2. Enter the wording of the resolution (e.g. "The board is discharged.") and the counted votes: **Yes**, **No** and **Abstentions**.
+3. Check the **Result** and save.
+
+The app suggests the result by **simple majority**: adopted when there are more yes than no votes. Abstentions do not count; a tie means the motion is rejected. If your statutes require a different majority (e.g. two thirds for a change of the statutes), change the result by hand. What is saved is always the result you confirmed.
+
+You can record several resolutions for one agenda item. The pencil changes a resolution, the bin deletes it. Deleting an agenda item also removes its resolutions.
+
+Vote counts are whole numbers from 0. Once the attendance of the meeting is recorded (see [Attendance and quorum](#attendance-and-quorum)), the app warns you when more votes are recorded than **members entitled to vote were present**. It counts as for the quorum: people present without a vote, guests and people present without birthday do not count. The resolution is saved anyway; check the count then. Without recorded attendance there is no such check.
+
+Only counted results are recorded, no single votes. Open ClubManager offers no secret or electronic voting.
 
 ## Invitation as PDF
 
@@ -102,13 +118,13 @@ Members recorded as "excused" or "unexcused" do not count as present.
 
 ## Who may do what?
 
-| Role | Meeting, agenda, minimum age and quorum | Invitation and voting roll | Attendance at the meeting |
+| Role | Meeting, agenda, resolutions, minimum age and quorum | Invitation and voting roll | Attendance at the meeting |
 |---|---|---|---|
 | **Administrator**, **Secretary** | create, change, delete | view, download | record |
 | **Treasurer** | view | view, download | record |
 | **Read Only** | view | view, download | view |
 | **Trainer** | view | view, download | see the quorum only |
 
-With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda, minimum age, quorum and attendance are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
+With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda, resolutions, minimum age, quorum and attendance are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
 
-Deleting the event also removes period of notice and agenda. If you change the category to another one, the agenda is kept and shows again when you set the category back.
+Deleting the event also removes period of notice, agenda and resolutions. If you change the category to another one, the agenda is kept and shows again when you set the category back.
