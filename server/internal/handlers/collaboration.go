@@ -160,7 +160,7 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 		for _, m := range e.Members {
 			members = append(members, openapi.PurgeListMember{Id: m.ID, Known: m.Known})
 		}
-		out = append(out, openapi.PurgeListEntry{
+		entry := openapi.PurgeListEntry{
 			Source:         openapi.PurgeListEntrySource(e.Source),
 			Table:          e.Table,
 			Scope:          openapi.PurgeListEntryScope(e.Scope),
@@ -171,7 +171,13 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 			RowKnown:       e.RowKnown,
 			Members:        members,
 			Warning:        e.Warning,
-		})
+			NotReceived:    e.NotReceived,
+		}
+		if e.NotReceived && e.ClockVsVerified != "" {
+			order := e.ClockVsVerified
+			entry.ClockVsLastVerified = &order
+		}
+		out = append(out, entry)
 	}
 	return out
 }

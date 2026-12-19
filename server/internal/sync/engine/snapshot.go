@@ -300,6 +300,15 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 // then replayed by the following pull from the snapshot frontiers.
 func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
 	self := e.self()
+	// Before anything is reset: the copy of this device's purge marks and its
+	// last verified state of each scope, which the snapshot's marks are
+	// compared with below (ADR 0004 section 2.1, "Rebuild and return"). If it
+	// cannot be written, the transaction fails and nothing is reset.
+	for _, s := range scopes {
+		if err := replica.SaveRebuildCopy(ctx, tx, s); err != nil {
+			return err
+		}
+	}
 	var tables []string
 	for _, t := range db.SyncedTables {
 		for _, s := range scopes {
@@ -336,6 +345,15 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bas
 	}
 	for _, s := range scopes {
 		if err := e.loadBase(ctx, tx, s, bases[s]); err != nil {
+			return err
+		}
+	}
+	// Every purge of the snapshots is listed and compared with the copy, not
+	// with the state just loaded; admin devices warn about each one this
+	// device did not hold. members.core is loaded by now, so the members of
+	// the other scopes resolve against the snapshot's state, as on joining.
+	for _, s := range scopes {
+		if err := replica.CompareRebuildMarks(ctx, tx, s, bases[s].hdr.DeviceID, bases[s].state); err != nil {
 			return err
 		}
 	}

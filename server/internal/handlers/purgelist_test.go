@@ -45,4 +45,24 @@ func TestStatusPurgeList(t *testing.T) {
 	if !out.Purges[0].Source.Valid() || !out.Purges[0].Scope.Valid() {
 		t.Errorf("source or scope outside the enum: %+v", out.Purges[0])
 	}
+	if !strings.Contains(string(got), `"notReceived":false`) || strings.Contains(string(got), "clockVsLastVerified") {
+		t.Errorf("entry outside a rebuild: %s", got)
+	}
+}
+
+// An entry of a snapshot taken over by a rebuild says that this device did
+// not receive the purge and how its clock compares with the last verified
+// state.
+func TestStatusPurgeListRebuild(t *testing.T) {
+	out := toStatus(&collab.Status{Mode: "member", Purges: []engine.PurgeEntry{{
+		PurgeEntry: replica.PurgeEntry{Source: replica.PurgeSourceSnapshot, Table: "members", PK: `{"id":"m1"}`,
+			Scope: dbpkg.ScopeMembersCore, Author: "dev-a", HLC: "01a28ed96b65-0001", PurgeDevice: "dev-x", RowKnown: true,
+			Members: []replica.PurgeMember{{ID: "m1", Known: true}}, Suspicious: true, NotReceived: true, ClockVsVerified: replica.ClockOlder},
+		Warning: true,
+	}}})
+	got, _ := json.Marshal(out.Purges[0])
+	if !strings.Contains(string(got), `"notReceived":true`) || !strings.Contains(string(got), `"clockVsLastVerified":"older"`) ||
+		!strings.Contains(string(got), `"authorDeviceId":"dev-a"`) || !strings.Contains(string(got), `"purgeDeviceId":"dev-x"`) {
+		t.Errorf("rebuild entry %s", got)
+	}
 }

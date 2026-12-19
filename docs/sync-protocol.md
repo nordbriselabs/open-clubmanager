@@ -847,8 +847,24 @@ prevents duplicates whenever it can see them.
   compared no later than the device's present: the mark's clock is only
   the snapshot author's claim, and a clock in the future must not make a
   planned exit date count as left. The device id of the mark's clock is
-  likewise only claimed by the snapshot author. The comparison after a
-  rebuild or return is not implemented yet (#373).
+  likewise only claimed by the snapshot author.
+  Implemented for the rebuild after a revocation ([§17.4](#174-revoking-a-device)):
+  in the transaction of the rebuild, before it resets anything, the device
+  writes per scope the copy `sync_rebuild_marks`: its `["*"]` marks of the
+  scope (table, key and clock, never a value) and the clock epoch and HLC of
+  the newest op of the scope in `sync_history` as its last verified state.
+  If the copy cannot be written, the rebuild stops and nothing is reset. A
+  copy that is already there is kept (it was written before its rebuild
+  reset anything). After all snapshots are loaded, every mark and every
+  purge of the pending part is listed as on joining, and compared with the
+  copy by table, key and clock (epoch, HLC and device id): an entry not in
+  the copy gets `not_received` and `clock_vs_verified` (`newer`, `older`,
+  or `unknown` without a last verified state) and is marked for a warning;
+  a mark the device held is not. A missing or unreadable copy makes every
+  entry not received with `unknown` (fail closed). An entry already listed
+  for the same snapshot takes the warning of the rebuild; a warning is never
+  taken away. The copy is removed after the comparison. The comparison
+  for a device returning after compaction follows with #341.
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
 - **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
@@ -1070,7 +1086,7 @@ pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
 warning of rule 2 (issues #371 to #374; the list and warning for purge ops
 and for the marks and pending purges of a snapshot taken over on joining
-are in place, #371, #372). The removal of traces in
+or by a rebuild are in place, #371, #372, #373). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 
@@ -1478,7 +1494,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
-| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; ids and clocks only |
+| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
+| `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
