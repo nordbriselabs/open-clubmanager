@@ -839,7 +839,8 @@ prevents duplicates whenever it can see them.
   `sync_pending` for a missing reference counts as unknown, so admin
   devices warn. A purge in the snapshot's pending part (a waiting change,
   which the retry may apply) is listed the same way, with the clock of the
-  change and the member from its key or values; its row counts as known
+  change and the member from the row in its table, or from the change's
+  key or values when the row is not there; its row counts as known
   only if it is in its table and the purge no longer waits. Such an entry
   is always marked for a warning, because an honest snapshot carries an
   applied purge as the mark of its row (fail closed). A mark's date is

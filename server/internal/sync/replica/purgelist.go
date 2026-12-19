@@ -132,8 +132,9 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 // transaction that loads the snapshot, after the load and its retry, so that
 // members are resolved against the local members state after the takeover:
 // a purge on members names the row itself, a purge on another table the
-// member in the row's member columns, taken from the marked row of the
-// snapshot or from the key and values of the pending purge.
+// member in the row's member columns, read from the row in its table, or,
+// when the row is not there, taken from the key and values of the marked
+// row or of the pending purge.
 //
 // An entry is suspicious when none of its members is known locally with an
 // exit date on or before the purge's date or a tombstone (also when the row
@@ -184,14 +185,35 @@ func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for _, c := range PurgeMemberColumns(table) {
+	cols := PurgeMemberColumns(table)
+	for _, c := range cols {
 		if _, ok := m.columns[c]; !ok {
 			return fmt.Errorf("replica: purge list: %s has no member column %s", table, c)
 		}
-		id, ok := pk[c].(string)
-		if !ok {
-			id, _ = vals[c].(string)
+	}
+	// The row is known when the load placed it in its table; a row whose
+	// references are missing waits in sync_pending instead. A row in its
+	// table names its members in its member columns, also when only the key
+	// and the tombstone of its pending purge came with the snapshot.
+	where, args := pkWhere(m.Table, pk)
+	stored := make([]sql.NullString, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range stored {
+		ptrs[i] = &stored[i]
+	}
+	err = tx.QueryRowContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM `+table+` WHERE `+where, args...).Scan(ptrs...)
+	rowKnown := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var ids []string
+	for i, c := range cols {
+		id := stored[i].String
+		if !rowKnown {
+			var ok bool
+			if id, ok = pk[c].(string); !ok {
+				id, _ = vals[c].(string)
+			}
 		}
 		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
@@ -205,15 +227,6 @@ func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 	}
 	members, left, err := purgeMembers(ctx, tx, ids, at)
 	if err != nil {
-		return err
-	}
-	// The row is known when the load placed it in its table; a row whose
-	// references are missing waits in sync_pending instead.
-	where, args := pkWhere(m.Table, pk)
-	var one int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE `+where, args...).Scan(&one)
-	rowKnown := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if rowKnown && pending {
