@@ -1,4 +1,5 @@
 import {isAxiosError} from "axios";
+import type {TFunction} from "i18next";
 import {Gender, Member} from "../../api/types";
 
 /**
@@ -125,10 +126,8 @@ export function importGender(value: unknown): Gender | null | undefined {
     return Object.hasOwn(importGenders, text) ? importGenders[text] : undefined;
 }
 
-type Translate = (key: string | string[], options?: Record<string, unknown>) => string;
-
 /** The message for a field problem (members.validation.*). */
-export const problemText = (t: Translate, field: string, problem: FieldProblem) =>
+export const problemText = (t: TFunction, field: string, problem: FieldProblem) =>
     t([`members.validation.${field}_${problem.code}`, `members.validation.${problem.code}`, "members.validation.invalid"],
         {limit: problem.limit});
 
