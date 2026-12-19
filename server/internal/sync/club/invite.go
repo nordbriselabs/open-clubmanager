@@ -425,9 +425,6 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	if err := deleteOwnJoinFiles(ctx, tr, dev.ID); err != nil {
 		return nil, fmt.Errorf("club: remove earlier join request: %w", err)
 	}
-	if err := forgetRestoreMarks(ctx, conn); err != nil {
-		return nil, err
-	}
 	// n_N and the request hash are stored before the request is written
 	// (ADR 0006, section 4); n_N leaves the device only in the reveal.
 	if _, err := conn.ExecContext(ctx,
@@ -437,14 +434,20 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining, req.InviteID, hash[:], nN); err != nil {
 		return nil, err
 	}
+	// A failed write undoes only the row above: the device is back where it
+	// was, including the marks of an earlier restore.
 	path := layout.RequestPath(dev.ID)
 	if err := tr.Create(ctx, layout.SigPath(path), wire.Sign(dev.Sign, raw)); err != nil {
-		_ = AbandonJoin(ctx, conn)
+		_ = undoJoinStart(ctx, conn)
 		return nil, fmt.Errorf("club: write join request: %w", err)
 	}
 	if err := tr.Create(ctx, path, raw); err != nil {
-		_ = AbandonJoin(ctx, conn)
+		_ = undoJoinStart(ctx, conn)
 		return nil, fmt.Errorf("club: write join request: %w", err)
+	}
+	// The request is out: the marks of the club before are no longer needed.
+	if err := forgetRestoreMarks(ctx, conn); err != nil {
+		return nil, err
 	}
 	return &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, Now: time.Now}, nil
 }
@@ -459,6 +462,14 @@ func deleteOwnJoinFiles(ctx context.Context, tr transport.Transport, deviceID st
 		}
 	}
 	return nil
+}
+
+// undoJoinStart removes the sync_club row join wrote before its request
+// failed to reach the storage. Nothing else was written yet, so unlike
+// AbandonJoin it leaves the other tables, such as sync_restore_marks, alone.
+func undoJoinStart(ctx context.Context, conn *sql.DB) error {
+	_, err := conn.ExecContext(ctx, `DELETE FROM sync_club WHERE id = 1 AND status = ?`, StatusJoining)
+	return err
 }
 
 func fetchGenesis(ctx context.Context, tr transport.Transport) (*acl.Genesis, []byte, []byte, error) {
@@ -592,7 +603,7 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 		out.Err = ErrOutdatedRequest
 		return out
 	}
-	commit, err := wire.DecodeB64(req.Commit)
+	commit, err := decodeCanonicalB64(req.Commit)
 	if err != nil || len(commit) != nonceSize {
 		out.Err = ErrBadRequest
 		return out

@@ -852,7 +852,7 @@
             "codeLong": "Der Code ist zu lang. Er hat 26 Zeichen – wurde er doppelt eingefügt?",
             "cancel": "Beitritt abbrechen",
             "cancelHint": "Falscher Code oder falscher Ordner? Brich den Beitritt ab und versuch es noch einmal.",
-            "cancelled": "Die Beitrittsanfrage wurde zurückgezogen. Du kannst es jetzt mit einem anderen Code erneut versuchen.",
+            "cancelled": "Die Beitrittsanfrage wurde zurückgezogen. Du kannst es noch einmal versuchen; mit demselben Code kann es klappen. Meldet der Vorstand „Mehrere Anfragen“, braucht ihr eine neue Einladung.",
             "notAdmitted": "Dieses Gerät wurde nicht in den Verein aufgenommen. Bitte wende dich an den Vorstand.",
             "retry": "Erneut versuchen",
             "errors": {

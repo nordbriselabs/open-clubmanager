@@ -83,11 +83,30 @@ func (c *Club) readHandFile(raw []byte, typ, deviceID string, requestHash [32]by
 		f.DeviceID != deviceID || f.RequestHash != wire.FormatHash(requestHash) {
 		return nil, false
 	}
-	n, err := wire.DecodeB64(f.Nonce)
+	n, err := decodeCanonicalB64(f.Nonce)
 	if err != nil || len(n) != nonceSize {
 		return nil, false
 	}
 	return n, true
+}
+
+// errNotCanonical reports a b64 field that decodes but is not the one
+// encoding of its bytes.
+var errNotCanonical = errors.New("club: b64 value is not canonical")
+
+// decodeCanonicalB64 decodes s and accepts it only if it is exactly the
+// encoding of the result (ADR 0006, section 2). The decoder alone skips
+// embedded line breaks even in strict mode, so a field with a "\n" would
+// otherwise stand for the same bytes as the honest one.
+func decodeCanonicalB64(s string) ([]byte, error) {
+	b, err := wire.DecodeB64(s)
+	if err != nil {
+		return nil, err
+	}
+	if wire.EncodeB64(b) != s {
+		return nil, errNotCanonical
+	}
+	return b, nil
 }
 
 // incomplete reports whether raw is not even well-formed JSON yet: a file a

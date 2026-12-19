@@ -852,7 +852,7 @@
             "codeLong": "The code is too long. It has 26 characters – was it pasted twice?",
             "cancel": "Cancel joining",
             "cancelHint": "Wrong code or wrong folder? Cancel joining and try again.",
-            "cancelled": "Your join request was withdrawn. You can now try again with another code.",
+            "cancelled": "Your join request was withdrawn. You can try again; the same code may still work. If the board sees “Several requests”, you need a new invitation.",
             "notAdmitted": "This device was not admitted to the club. Please contact the board.",
             "retry": "Try again",
             "errors": {

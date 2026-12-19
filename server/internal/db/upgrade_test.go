@@ -271,7 +271,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	29: {
 		{table: "sync_purge_list", set: map[string]any{"id": 1, "source": "op", "tbl": "members", "pk": `{"id":"` + memberMax + `"}`, "scope": "members.core", "author": uid(203), "hlc": "0194a1b2c3d4-0003", "row_known": 1, "members": `[{"id":"` + memberMax + `","known":true}]`, "suspicious": 0, "recorded_at": tsMar}},
 	},
-	30: {
+	31: {
 		{table: "sync_invites", where: map[string]any{"invite_id": uid(202)}, set: map[string]any{"version": 2, "challenge_issued": 1, "contested": 1, "withdrawn": 1}},
 		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_request_hash": []byte("request-hash"), "join_nonce": []byte("nonce"), "join_challenge": []byte(`{"type":"ocm.join.challenge"}`), "join_reveal_written": 1, "join_discarded": 1}},
 		{table: "sync_join_pins", set: map[string]any{"invite_id": uid(204), "device_id": uid(203), "request": []byte(`{"type":"ocm.join.v2"}`), "request_hash": []byte("request-hash"), "challenge": []byte("n_A"), "reveal": []byte("n_N"), "wrong_codes": 1, "failed": "bad_reveal", "created_at": tsMar}},

@@ -39,7 +39,7 @@ Then you see a **6-digit safety code**. Tell it to the person who invited you �
 
 You can close Open ClubManager in the meantime. As soon as you are approved, you see "Welcome! You're in" and your role.
 
-Wrong folder? **Cancel joining** withdraws your request – on this screen or under *Collaboration*. As long as no safety code is shown yet, you can then try again with the same code. Once the code is shown, a new attempt needs a **new invite**.
+Wrong folder? **Cancel joining** withdraws your request – on this screen or under *Collaboration*. As long as no safety code is shown yet, trying again with the same code may still work. If the board sees "Several requests used the same invite code", you need a **new invite** – this can happen when their device had already seen your first request. Once the safety code is shown, a new attempt always needs a **new invite**.
 
 !!! info "Why a safety code?"
     The code makes sure that it really is **you** who used the invite, and not someone who overheard the invite code and has access to the shared folder. It is made from random values of both devices that are revealed one after the other, so nobody can produce a matching code in advance. If the code does not match, the board rejects the request.

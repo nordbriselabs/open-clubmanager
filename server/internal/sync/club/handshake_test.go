@@ -235,14 +235,21 @@ func TestRejectedDeviceRemovesReveal(t *testing.T) {
 // dev, with the given commitment. Used for attackers and malformed requests.
 func putRequest(t *testing.T, mem *transport.Memory, g *acl.Genesis, n *node, code string, commit []byte) []byte {
 	t.Helper()
+	return putRequestAs(t, mem, g, n, code, commit, wire.EncodeB64(commit), "Person b")
+}
+
+// putRequestAs is putRequest with the commit field written as commitField
+// (for encodings of commit other than the canonical one) and the person.
+func putRequestAs(t *testing.T, mem *transport.Memory, g *acl.Genesis, n *node, code string, commit []byte, commitField, person string) []byte {
+	t.Helper()
 	id, secret, err := ParseInviteCode(code)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.MarshalIndent(joinRequest{
 		Type: joinType, ClubID: g.ClubID, InviteID: wire.EncodeB64(id), DeviceID: n.dev.ID,
-		SignPub: n.dev.SignPubB64(), AgeRecipient: n.dev.AgeRecipient(), Person: "Person b", DeviceName: "Laptop",
-		Commit: wire.EncodeB64(commit), Proof: wire.EncodeB64(Proof(secret, id, n.dev.SignPub(), commit, n.dev.AgeRecipient())),
+		SignPub: n.dev.SignPubB64(), AgeRecipient: n.dev.AgeRecipient(), Person: person, DeviceName: "Laptop",
+		Commit: commitField, Proof: wire.EncodeB64(Proof(secret, id, n.dev.SignPub(), commit, n.dev.AgeRecipient())),
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +284,22 @@ func nonCanonical(enc string) string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 	i := strings.IndexByte(alphabet, enc[len(enc)-1])
 	return enc[:len(enc)-1] + string(alphabet[i|1])
+}
+
+// joinNonce returns the secret n_N the joining node n stored.
+func joinNonce(t *testing.T, n *node) []byte {
+	t.Helper()
+	var nN []byte
+	if err := n.conn.QueryRow(`SELECT join_nonce FROM sync_club WHERE id = 1`).Scan(&nN); err != nil || len(nN) != nonceSize {
+		t.Fatalf("join nonce: %x, %v", nN, err)
+	}
+	return nN
+}
+
+// withNewline returns enc with a line break in the middle: the b64 decoder
+// skips it, but it is not the canonical encoding.
+func withNewline(enc string) string {
+	return enc[:len(enc)/2] + "\n" + enc[len(enc)/2:]
 }
 
 // Attacker m holds the invite code and the folder: it replaces the honest
@@ -330,6 +353,35 @@ func TestReplacedRequestGivesOtherCode(t *testing.T) {
 	}
 	if _, err := a.club.Approve(ctx, m.dev.ID, shown); !errors.Is(err, ErrWrongSafetyCode) {
 		t.Fatalf("approve m with b's code: %v", err)
+	}
+}
+
+// After pinning, the pinned request of b in the folder is replaced by
+// another version signed with b's key, for the same device_id and invite
+// (another person and commitment). Approval with the code of the pinned
+// request fails and nothing enters the ACL (ADR 0006, section 3).
+func TestPinnedRequestReplacedBySameDevice(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b := newNode(t, "a", mem), newNode(t, "b", mem)
+	a.create("TSV").Wipe()
+	code := a.invite(acl.RoleCoach)
+	b.join(code)
+	shown := a.exchange(b)
+	if shown == "" {
+		t.Fatal("no code after the exchange")
+	}
+	version := a.club.Head().ACL.Version
+
+	putRequestAs(t, mem, a.club.Genesis(), b, code, seqBytes(32, 5), wire.EncodeB64(seqBytes(32, 5)), "Person x")
+	// A second request for the pinned invite: contested (ADR 0006, §4).
+	if r := a.request(b); !errors.Is(r.Err, ErrContested) || r.Ready {
+		t.Fatalf("admin accepts the replaced request: %+v", r)
+	}
+	if _, err := a.club.Approve(ctx, b.dev.ID, shown); !errors.Is(err, ErrContested) {
+		t.Fatalf("approve the replaced request: %v", err)
+	}
+	if a.club.Head().Device(b.dev.ID) != nil || a.club.Head().ACL.Version != version {
+		t.Fatal("replaced request entered the ACL")
 	}
 }
 
@@ -402,6 +454,7 @@ func TestForgedChallenge(t *testing.T) {
 		for _, nonce := range []string{
 			wire.EncodeB64(seqBytes(31, 7)), wire.EncodeB64(seqBytes(33, 7)),
 			wire.EncodeB64(seqBytes(32, 7)) + "=", nonCanonical(wire.EncodeB64(seqBytes(32, 7))), "",
+			withNewline(wire.EncodeB64(seqBytes(32, 7))), wire.EncodeB64(seqBytes(32, 7)) + "\r\n",
 		} {
 			mem := transport.NewMemory()
 			a, b := newNode(t, "a", mem), newNode(t, "b", mem)
@@ -440,6 +493,11 @@ func TestBadReveal(t *testing.T) {
 		},
 		"nonce of 31 bytes": func(t *testing.T, mem *transport.Memory, a, b *node) []byte {
 			return handFor(t, mem, a.club, revealType, b, wire.EncodeB64(seqBytes(31, 7)))
+		},
+		// The true n_N, but with a line break: not canonical, so refused
+		// although it would pass the commitment.
+		"true nonce with embedded newline": func(t *testing.T, mem *transport.Memory, a, b *node) []byte {
+			return handFor(t, mem, a.club, revealType, b, withNewline(wire.EncodeB64(joinNonce(t, b))))
 		},
 		"wrong type": func(t *testing.T, mem *transport.Memory, a, b *node) []byte {
 			return handFor(t, mem, a.club, challengeType, b, wire.EncodeB64(seqBytes(32, 7)))
@@ -484,6 +542,21 @@ func TestMalformedCommitmentIsNotPinned(t *testing.T) {
 		}
 		if exists(t, mem, layout.ChallengePath(b.dev.ID)) {
 			t.Fatalf("commit of %d bytes was pinned", len(commit))
+		}
+	}
+	// 32 bytes and a valid proof, but the field is not the canonical
+	// encoding: a line break or a trailing CRLF.
+	commit := seqBytes(32, 1)
+	for _, field := range []string{withNewline(wire.EncodeB64(commit)), wire.EncodeB64(commit) + "\r\n"} {
+		mem := transport.NewMemory()
+		a, b := newNode(t, "a", mem), newNode(t, "b", mem)
+		a.create("TSV").Wipe()
+		putRequestAs(t, mem, a.club.Genesis(), b, a.invite(acl.RoleCoach), commit, field, "Person b")
+		if r := a.request(b); !errors.Is(r.Err, ErrBadRequest) {
+			t.Fatalf("commit field %q: %+v", field, r)
+		}
+		if exists(t, mem, layout.ChallengePath(b.dev.ID)) {
+			t.Fatalf("commit field %q was pinned", field)
 		}
 	}
 }
@@ -838,14 +911,27 @@ func TestJoinWriteErrors(t *testing.T) {
 	a.create("TSV").Wipe()
 	code := a.invite(acl.RoleCoach)
 	b := newNode(t, "b", mem)
-	ft := &failingCreate{Transport: mem, path: layout.RequestPath(b.dev.ID), fails: 1}
-	if _, err := Join(ctx, b.conn, b.dev, ft, code, "B", "PC"); err == nil {
-		t.Fatal("failed request write not reported")
+	// b remembers the marks of a restore; a failed join must keep them.
+	if _, err := b.conn.Exec(`INSERT INTO sync_restore_marks (id, marks) VALUES (1, '{}')`); err != nil {
+		t.Fatal(err)
 	}
-	if b.inClub() {
-		t.Fatal("failed join kept club state")
+	ft := &failingCreate{Transport: mem}
+	for _, p := range []string{layout.SigPath(layout.RequestPath(b.dev.ID)), layout.RequestPath(b.dev.ID)} {
+		ft.path, ft.fails = p, 1
+		if _, err := Join(ctx, b.conn, b.dev, ft, code, "B", "PC"); err == nil {
+			t.Fatalf("failed write of %s not reported", p)
+		}
+		if b.inClub() {
+			t.Fatalf("failed write of %s kept club state", p)
+		}
+		if n := queryInt(t, b.conn, `SELECT COUNT(*) FROM sync_restore_marks`); n != 1 {
+			t.Fatalf("failed write of %s removed the restore marks", p)
+		}
 	}
 	b.join(code)
+	if n := queryInt(t, b.conn, `SELECT COUNT(*) FROM sync_restore_marks`); n != 0 {
+		t.Fatal("restore marks kept after the request was written")
+	}
 
 	// A failing reveal write is reported and retried on the next refresh.
 	a.requests()

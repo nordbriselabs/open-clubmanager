@@ -1675,6 +1675,7 @@
             "outdatedRequest": "Cette demande d'adhésion provient d'une ancienne version de l'application ou n'est plus valable après la restauration d'une sauvegarde. Annulez l'adhésion et recommencez avec une nouvelle invitation.",
             "foreignFile": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouve dans le dossier partagé. Comparez le code de sécurité avec une attention particulière. S'il ne correspond pas, annulez et demandez une nouvelle invitation.",
             "cancelHintNewInvite": "Mauvais dossier ou le code ne correspond pas ? Annulez l'adhésion. Pour la prochaine tentative, il vous faudra une nouvelle invitation.",
+            "cancelled": "La demande d'adhésion a été retirée. Vous pouvez réessayer ; le même code peut encore fonctionner. Si le bureau voit « Plusieurs demandes », il vous faut une nouvelle invitation.",
             "cancelledNewInvite": "La demande d'adhésion a été retirée. Pour une nouvelle tentative, il vous faut une nouvelle invitation.",
             "failed": {
                 "foreign_challenge": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouvait dans le dossier partagé. L'adhésion a été interrompue. Veuillez demander une nouvelle invitation.",
