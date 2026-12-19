@@ -1113,11 +1113,28 @@ type PurgeListEntry struct {
 	// AuthorDeviceId Device that wrote the purge op or the snapshot.
 	AuthorDeviceId string `json:"authorDeviceId"`
 
+	// ClockVsLastVerified Only for a snapshot purge taken over by a rebuild: with
+	// `notReceived`, whether the purge's clock is `newer` or `older`
+	// than this device's last verified state of the scope (the newest
+	// change of other devices' segments it verified and applied, not
+	// beyond the cutoff of a revoked device), or `unknown` when that
+	// state is not known; without `notReceived`, `unknown` when that
+	// state is not known, absent otherwise. It judges neither way: an
+	// older clock does not prove a forgery, a newer one does not prove
+	// honesty.
+	ClockVsLastVerified *string `json:"clockVsLastVerified,omitempty"`
+
 	// Hlc Clock of the purge (for a snapshot mark the clock the mark asserts).
 	Hlc string `json:"hlc"`
 
 	// Members Members the row belonged to (two for a guardian who is a member), for a purge op as the row was just before the purge, for a snapshot mark resolved after the snapshot was taken over.
 	Members []PurgeListMember `json:"members"`
+
+	// NotReceived A rebuild took over this snapshot purge, and it was not among the
+	// purge marks this device held before the rebuild (or that record
+	// was missing or unreadable): this device did not receive this
+	// purge. False for every other entry.
+	NotReceived bool `json:"notReceived"`
 
 	// PurgeDeviceId Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device).
 	PurgeDeviceId string `json:"purgeDeviceId"`
@@ -1140,8 +1157,11 @@ type PurgeListEntry struct {
 	// Warning Security warning (admin devices only): the row was unknown, or
 	// none of its members had an exit date on or before the purge's
 	// date or was deleted just before the purge (for a snapshot mark
-	// after the snapshot was taken over). It never changes what was
-	// applied.
+	// after the snapshot was taken over). For a snapshot taken over by
+	// a rebuild instead of the exit date: the purge was not received
+	// (`notReceived`), this device had no last verified state of the
+	// scope, the row or a member was unknown, or it came from the
+	// snapshot's pending part. It never changes what was applied.
 	Warning bool `json:"warning"`
 }
 

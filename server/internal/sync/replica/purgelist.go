@@ -50,8 +50,22 @@ type PurgeEntry struct {
 	// Suspicious is true when the row was unknown or none of Members had
 	// left the club (exit date on or before the purge's date, or a
 	// tombstone): for a purge op just before the purge, for a snapshot mark
-	// after the snapshot was taken over. Admin devices warn about it.
+	// after the snapshot was taken over. For a snapshot taken over by a
+	// rebuild it is true when the purge was not received (NotReceived), the
+	// device had no last verified state of the scope, the purge came from
+	// the snapshot's pending part, or the row or a member is unknown (or no
+	// member is named): ADR 0004 section 2.1 asks this of every takeover of a
+	// snapshot; only the exit-date criterion is left to joining. Admin
+	// devices warn about it.
 	Suspicious bool
+	// NotReceived is true when a rebuild took over the snapshot mark and it
+	// was not among the marks this device held before the rebuild (or that
+	// copy was missing or unreadable). ClockVsVerified then says whether the
+	// mark's clock is newer or older than the device's last verified state of
+	// the scope (ClockNewer, ClockOlder, ClockUnknown). It is ClockUnknown
+	// also for a held mark when that state is not known, empty otherwise.
+	NotReceived     bool
+	ClockVsVerified string
 }
 
 // PurgeMemberColumns returns the columns that name the member of a row of
@@ -156,7 +170,7 @@ func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 		for c, cell := range r.Cells {
 			vals[c] = cell.V
 		}
-		if err := recordSnapshotPurge(ctx, tx, scope, author, r.T, r.PK, vals, clk, false); err != nil {
+		if err := recordSnapshotPurge(ctx, tx, scope, author, r.T, r.PK, vals, clk, false, nil); err != nil {
 			return err
 		}
 	}
@@ -165,7 +179,7 @@ func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 		if ch.Purge == nil {
 			continue
 		}
-		if err := recordSnapshotPurge(ctx, tx, scope, author, ch.T, ch.PK, ch.Set, ch.Clock, true); err != nil {
+		if err := recordSnapshotPurge(ctx, tx, scope, author, ch.T, ch.PK, ch.Set, ch.Clock, true, nil); err != nil {
 			return err
 		}
 	}
@@ -174,9 +188,12 @@ func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 
 // recordSnapshotPurge lists one purge of a snapshot: the row table/pk with
 // the values vals, purged with clock clk. pending marks a purge of the
-// snapshot's pending part.
+// snapshot's pending part. rebuild is nil on joining; for a rebuild it is the
+// comparison with the copy, which adds to the warning. An unknown row or
+// member warns on every takeover of a snapshot, a rebuild too; only the
+// exit-date criterion is left to joining (ADR 0004 section 2.1).
 func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author, table string,
-	pk, vals map[string]any, clk Clock, pending bool) error {
+	pk, vals map[string]any, clk Clock, pending bool, rebuild *rebuildVerdict) error {
 	m, err := meta(ctx, tx, table)
 	if err != nil {
 		return err
@@ -237,11 +254,28 @@ func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 		}
 		rowKnown = !waiting
 	}
-	return insertPurgeEntry(ctx, tx, PurgeEntry{
+	e := PurgeEntry{
 		Source: PurgeSourceSnapshot, Table: table, PK: op.EncodePK(pk), Scope: scope,
 		Author: author, HLC: clk.HLC, PurgeDevice: clk.Device,
 		RowKnown: rowKnown, Members: members, Suspicious: pending || !rowKnown || !left,
-	})
+	}
+	if rebuild == nil {
+		return insertPurgeEntry(ctx, tx, e)
+	}
+	e.Suspicious = pending || rebuild.notReceived || rebuild.clock == ClockUnknown || !rowKnown || !allKnown(members)
+	e.NotReceived, e.ClockVsVerified = rebuild.notReceived, rebuild.clock
+	return raisePurgeEntry(ctx, tx, e)
+}
+
+// allKnown reports whether members names at least one member and every one
+// of them is in the local members table.
+func allKnown(members []PurgeMember) bool {
+	for _, m := range members {
+		if !m.Known {
+			return false
+		}
+	}
+	return len(members) > 0
 }
 
 // purgeWaits reports whether a purge of table/pk with clock clk still waits
@@ -312,10 +346,42 @@ func insertPurgeEntry(ctx context.Context, tx *sql.Tx, e PurgeEntry) error {
 	return nil
 }
 
+// raisePurgeEntry stores e, an entry of a snapshot taken over by a rebuild.
+// An entry that is already there (the same snapshot taken over before, or a
+// mark with the same HLC by another device) keeps its values but takes the
+// warning and the comparison of e; a warning is never taken away. When e
+// raises the entry to not received, it also takes e's purge device, so the
+// device shown with that warning is the one of the mark not received.
+func raisePurgeEntry(ctx context.Context, tx *sql.Tx, e PurgeEntry) error {
+	data, err := json.Marshal(e.Members)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO sync_purge_list (source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious,
+		   not_received, clock_vs_verified)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (source, tbl, pk, author, hlc) DO UPDATE SET
+		   suspicious = MAX(suspicious, excluded.suspicious),
+		   not_received = MAX(not_received, excluded.not_received),
+		   purge_device = CASE WHEN not_received = 0 AND excluded.not_received = 1
+		     THEN excluded.purge_device ELSE purge_device END,
+		   clock_vs_verified = CASE
+		     WHEN not_received = 1 THEN clock_vs_verified
+		     WHEN excluded.not_received = 1 THEN excluded.clock_vs_verified
+		     ELSE COALESCE(NULLIF(excluded.clock_vs_verified, ''), clock_vs_verified) END`,
+		e.Source, e.Table, e.PK, e.Scope, e.Author, e.HLC, e.PurgeDevice, e.RowKnown, string(data), e.Suspicious,
+		e.NotReceived, e.ClockVsVerified)
+	if err != nil {
+		return fmt.Errorf("replica: purge list: %w", err)
+	}
+	return nil
+}
+
 // ReadPurgeList returns the purge list, newest purge first.
 func ReadPurgeList(ctx context.Context, q Queryer) ([]PurgeEntry, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious
+		`SELECT source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious, not_received, clock_vs_verified
 		 FROM sync_purge_list ORDER BY hlc DESC, id DESC`)
 	if err != nil {
 		return nil, err
@@ -325,7 +391,8 @@ func ReadPurgeList(ctx context.Context, q Queryer) ([]PurgeEntry, error) {
 	for rows.Next() {
 		var e PurgeEntry
 		var members string
-		if err := rows.Scan(&e.Source, &e.Table, &e.PK, &e.Scope, &e.Author, &e.HLC, &e.PurgeDevice, &e.RowKnown, &members, &e.Suspicious); err != nil {
+		if err := rows.Scan(&e.Source, &e.Table, &e.PK, &e.Scope, &e.Author, &e.HLC, &e.PurgeDevice, &e.RowKnown, &members, &e.Suspicious,
+			&e.NotReceived, &e.ClockVsVerified); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(members), &e.Members); err != nil {
