@@ -747,13 +747,23 @@ prevents duplicates whenever it can see them.
   revocation or after compaction, returning after a long time) MUST list
   every purge mark of the snapshot in the sync status: table, snapshot
   author, the mark's clock (HLC and device id) and the member of the row.
-  An admin device that held data of the scope before adopting it MUST show a
-  security warning naming the snapshot author for every mark it did not hold
-  itself, in particular for one whose clock is newer than its last verified
-  state of the scope (the newest HLC of the scope's segments it had verified
-  and applied). A joining admin device warns about a mark whose member, as
-  the snapshot asserts it, has neither an exit date on or before the mark's
-  date nor a tombstone. The warning never changes what is applied. Details:
+  For a mark on a table other than `members` (for example
+  `member_bank_details`), the member is resolved from the device's local
+  `members.core` state after adoption; a member not known there is listed as
+  such and warned about on admin devices.
+  An admin device that held data of the scope before adopting it MUST record
+  its own set of purge marks of the scope and its last verified state of the
+  scope (the newest HLC of the scope's segments it had verified and applied)
+  before the rebuild resets anything, in the same transaction or earlier,
+  and compare the snapshot's marks with that copy. It MUST show a security
+  warning naming the snapshot author for every mark not in that copy,
+  whatever its clock; the text says neutrally that this device did not
+  receive this purge and whether its clock is newer or older than the last
+  verified state. If it cannot determine the copy, it treats every mark as
+  new and warns about each (fail closed). A joining admin device warns about
+  a mark whose member, resolved as above, has neither an exit date on or
+  before the mark's date nor a tombstone. The warning never changes what is
+  applied. Details:
   [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 2.1.
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
@@ -831,7 +841,11 @@ it stops and deletes nothing.
    in-memory scratch database with foreign key enforcement off, C by loading
    its rows and then applying its `pending` ops by the field rules, the
    replay by doing the same with S0 and then applying the segments; the two
-   databases are compared, `pending` is not compared on its own.
+   databases are compared, `pending` is not compared on its own. The scratch
+   databases hold decrypted data: they are opened only as `:memory:`, never
+   with a file path, with `PRAGMA temp_store = MEMORY`, are closed right
+   after the comparison (also when it fails), and neither their contents nor
+   the values of a difference are logged.
 2. Every valid snapshot of the scope newer than C can be verified (none waits
    for a key, an ACL version or an app update).
 3. C's frontiers do not exceed any revoked device's cutoff, and C names an
@@ -840,8 +854,9 @@ it stops and deletes nothing.
 **Kept snapshots** are C, every valid snapshot newer than C, and for every
 active admin device other than C's author its newest valid snapshot of the
 scope (a fallback base if C's author is revoked later). If a snapshot is
-kept only by this last rule and its HLC is older than the newest purge in
-the scope, it keeps segments with erased values in the folder; the sync
+kept only by this last rule and its HLC is older than the newest purge that
+C covers (the newest purge mark in C), it keeps segments with erased values
+in the folder; the sync
 status on admin devices then names its author device with the snapshot's
 date and recommends syncing or revoking that device, until a compaction no
 longer keeps such a snapshot. It then deletes:
@@ -1290,7 +1305,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
 | Admin-signed snapshot | May contain incorrect state even though its signature is valid | New devices trust the authorized signer unless they can replay retained segments; a signature is not proof of correct derivation ([§15.1](#151-snapshots)). |
-| Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, and its purge marks are bound to the same allowlist as purge ops ([§15.3](#153-erasure-gdpr)), so it gains no write or erase power it does not already have. A device adopting a snapshot without full replay lists all its purge marks in the sync status, and admin devices that held data of the scope warn about marks they did not hold, in particular those newer than their last verified state ([§15.1](#151-snapshots)). Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
+| Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, and its purge marks are bound to the same allowlist as purge ops ([§15.3](#153-erasure-gdpr)), so it gains no write or erase power it does not already have. A device adopting a snapshot without full replay lists all its purge marks in the sync status, and admin devices that held data of the scope warn about every mark they did not hold before the rebuild, whatever its clock, and about every mark if they cannot tell ([§15.1](#151-snapshots)). Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
 | Authorized writer or compromised device writes purge ops | Irreversible loss of member data on every updated device, also across a backup restore (purges are carried over) | Receiver-side rules: only `["*"]` purges on tables of the fixed allowlist of the schema version (never finance or SEPA records, `finance_transaction_bank`, `donors`), author needs `rw` on `admin`, invalid purge ops quarantine the stream ([§13.2](#132-verification)). Honest apps require the app role ADMIN and a confirmed precondition. Every purge is attributed by the signed segment, listed in the sync status, and admin devices warn about every purge, on any allowlisted table, of a row whose member had not left. The user guide tells clubs to grant admin rights to few, trusted devices. The values remain only in backup files outside the app. |
 | Erased values in the folder and on old devices | Segments still hold erased values until compaction; devices with an old app or offline for good keep them | Compaction after the retention period ([§15.2](#152-compaction)); an admin device whose old snapshot keeps erased values in the folder is named in the sync status with a recommendation to sync or revoke it; purge ops are absorbing on every updated device ([§15.3](#153-erasure-gdpr)). Copies outside the protocol are named in the user documentation. |
 | Lost recovery kit + all admin devices lost | Club data can no longer be administered | The kit is printed. The UI reminds users to keep it safe. |
