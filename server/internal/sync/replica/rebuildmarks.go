@@ -43,16 +43,21 @@ type rebuildCopy struct {
 
 // SaveRebuildCopy records, before a rebuild of scope resets anything, this
 // device's own ["*"] purge marks of the scope and its last verified state:
-// the clock (epoch and HLC) of the newest op of the scope in sync_history,
-// the ops of the segments it verified and applied (ADR 0004 section 2.1,
-// "Rebuild and return"). The copy holds tables, keys and clocks only. It must
-// run in the transaction that starts the rebuild, before the reset; an error
-// fails that transaction, so nothing is reset without the copy.
+// the clock (epoch and HLC) of the newest op of the scope in sync_history
+// among the ops of segments of other devices it verified and applied (ADR
+// 0004 section 2.1, "Rebuild and return"). Not counted are the ops of this
+// device (self), which it wrote and never verified, and the ops of revoked
+// devices beyond their cutoff: revokedUpTo maps every revoked device to the
+// highest seq of the scope still taken as verified (0 for none). A revoked,
+// possibly compromised device cannot move the state with a clock in the
+// future. The copy holds tables, keys and clocks only. It must run in the
+// transaction that starts the rebuild, before the reset; an error fails that
+// transaction, so nothing is reset without the copy.
 //
 // A copy that is already there is kept: its rebuild has not compared yet, so
 // it was written before that rebuild reset anything, and the state now may
 // already be a rebuilt one.
-func SaveRebuildCopy(ctx context.Context, tx *sql.Tx, scope db.Scope) error {
+func SaveRebuildCopy(ctx context.Context, tx *sql.Tx, scope db.Scope, self string, revokedUpTo map[string]uint64) error {
 	marks := []rebuildMark{}
 	for _, t := range db.SyncedTables {
 		if t.Scope != scope {
@@ -81,12 +86,8 @@ func SaveRebuildCopy(ctx context.Context, tx *sql.Tx, scope db.Scope) error {
 	if err != nil {
 		return err
 	}
-	var epoch sql.NullInt64
-	var newest sql.NullString
-	err = tx.QueryRowContext(ctx,
-		`SELECT clock_epoch, hlc FROM sync_history WHERE scope = ? ORDER BY clock_epoch DESC, hlc DESC LIMIT 1`, scope).
-		Scan(&epoch, &newest)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	epoch, newest, err := lastVerified(ctx, tx, scope, self, revokedUpTo)
+	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
@@ -96,6 +97,37 @@ func SaveRebuildCopy(ctx context.Context, tx *sql.Tx, scope db.Scope) error {
 		return fmt.Errorf("replica: rebuild copy: %w", err)
 	}
 	return nil
+}
+
+// lastVerified returns the clock of the newest op of scope in sync_history
+// that counts as verified (see SaveRebuildCopy), or two invalid values when
+// there is none.
+func lastVerified(ctx context.Context, tx *sql.Tx, scope db.Scope, self string, revokedUpTo map[string]uint64) (sql.NullInt64, sql.NullString, error) {
+	var epoch sql.NullInt64
+	var newest sql.NullString
+	rows, err := tx.QueryContext(ctx,
+		`SELECT device_id, seq, clock_epoch, hlc FROM sync_history WHERE scope = ? AND device_id != ?
+		 ORDER BY clock_epoch DESC, hlc DESC`, scope, self)
+	if err != nil {
+		return epoch, newest, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var dev string
+		var seq uint64
+		var e int64
+		var h string
+		if err := rows.Scan(&dev, &seq, &e, &h); err != nil {
+			return epoch, newest, err
+		}
+		if limit, revoked := revokedUpTo[dev]; revoked && seq > limit {
+			continue
+		}
+		epoch = sql.NullInt64{Int64: e, Valid: true}
+		newest = sql.NullString{String: h, Valid: true}
+		break
+	}
+	return epoch, newest, rows.Err()
 }
 
 // readRebuildCopy returns the copy of scope, or nil when it is missing or
@@ -144,12 +176,17 @@ type rebuildVerdict struct {
 }
 
 // verdict compares the purge of table/pk with clock clk with the copy c; a
-// nil copy makes every purge count as not received (fail closed).
+// nil copy makes every purge count as not received (fail closed). Without a
+// last verified state a held mark gets ClockUnknown, which warns as well:
+// the device cannot place it against a state it verified (fail closed).
 func (c *rebuildCopy) verdict(table string, pk map[string]any, clk Clock) rebuildVerdict {
 	if c == nil {
 		return rebuildVerdict{notReceived: true, clock: ClockUnknown}
 	}
 	if c.marks[rebuildMark{T: table, PK: op.EncodePK(pk), Clock: clk}.key()] {
+		if c.verified == nil {
+			return rebuildVerdict{clock: ClockUnknown}
+		}
 		return rebuildVerdict{}
 	}
 	v := rebuildVerdict{notReceived: true, clock: ClockUnknown}
@@ -170,9 +207,11 @@ func (c *rebuildCopy) verdict(table string, pk map[string]any, clk Clock) rebuil
 // wrote before the rebuild, never with the rebuilt state: a purge that is
 // not among this device's marks in the copy, whatever its clock, counts as
 // not received and is suspicious, with whether its clock is newer or older
-// than the last verified state; a mark the device held is not. A purge of
-// the pending part is always suspicious, as on joining. If the copy is
-// missing or unreadable, every purge counts as not received (fail closed).
+// than the last verified state; a mark the device held is not, unless the
+// device had no last verified state of the scope (fail closed). As on every
+// takeover of a snapshot, a purge of the pending part and a purge whose row
+// or member is unknown are suspicious too. If the copy is missing or
+// unreadable, every purge counts as not received (fail closed).
 //
 // It runs in the rebuild's transaction after the snapshot was loaded, and
 // removes the copy afterwards. The entries never change what is loaded; an

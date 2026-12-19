@@ -286,7 +286,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 		return err
 	}
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
-		return e.rebuild(ctx, tx, scopes, bases, outbox)
+		return e.rebuild(ctx, tx, head, scopes, bases, outbox)
 	})
 	if err != nil {
 		return err
@@ -295,17 +295,52 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 	return nil
 }
 
+// revokedUpTo maps every device revoked in head to the highest seq of its
+// stream of scope that still counts as verified for the last verified state
+// of a rebuild: its cutoff, one less when this device's stream stands at the
+// cutoff with another segment than the cutoff's, and 0 without a cutoff for
+// the scope. Ops beyond it are not taken as verified (§17.4).
+func revokedUpTo(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	for _, d := range head.Devices {
+		if d.Active() {
+			continue
+		}
+		c, ok := d.Cutoff[s]
+		if !ok || c.Seq == 0 {
+			out[d.DeviceID] = 0
+			continue
+		}
+		out[d.DeviceID] = c.Seq
+		var seq uint64
+		var hash string
+		err := tx.QueryRowContext(ctx, `SELECT seq, COALESCE(hash, '') FROM sync_streams WHERE device_id = ? AND scope = ?`,
+			d.DeviceID, s).Scan(&seq, &hash)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && seq == c.Seq && (c.Hash == nil || *c.Hash != hash) {
+			out[d.DeviceID] = c.Seq - 1
+		}
+	}
+	return out, nil
+}
+
 // rebuild resets the derived state of scopes and rebuilds it from their
 // snapshots and this device's own changes; the streams of other devices are
 // then replayed by the following pull from the snapshot frontiers.
-func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
+func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
 	self := e.self()
 	// Before anything is reset: the copy of this device's purge marks and its
 	// last verified state of each scope, which the snapshot's marks are
 	// compared with below (ADR 0004 section 2.1, "Rebuild and return"). If it
 	// cannot be written, the transaction fails and nothing is reset.
 	for _, s := range scopes {
-		if err := replica.SaveRebuildCopy(ctx, tx, s); err != nil {
+		upTo, err := revokedUpTo(ctx, tx, head, s)
+		if err != nil {
+			return err
+		}
+		if err := replica.SaveRebuildCopy(ctx, tx, s, self, upTo); err != nil {
 			return err
 		}
 	}

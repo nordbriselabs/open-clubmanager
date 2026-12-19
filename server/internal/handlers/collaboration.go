@@ -173,7 +173,7 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 			Warning:        e.Warning,
 			NotReceived:    e.NotReceived,
 		}
-		if e.NotReceived && e.ClockVsVerified != "" {
+		if e.ClockVsVerified != "" {
 			order := e.ClockVsVerified
 			entry.ClockVsLastVerified = &order
 		}

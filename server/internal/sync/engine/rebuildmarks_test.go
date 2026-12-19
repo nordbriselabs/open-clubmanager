@@ -56,8 +56,19 @@ func newRebuildCase(t *testing.T) *rebuildCase {
 		t.Fatalf("c holds %d purge marks before the rebuild, want 1", n)
 	}
 
-	// c verifies and applies a segment of b (its last verified state) that a
-	// never sees; a then revokes b with a cutoff before it.
+	// c verifies and applies a segment of a: its last verified state, between
+	// the two other marks.
+	a.member(11, "Verifiziert", "Stand")
+	a.sync()
+	c.sync()
+	// c writes a change of its own and applies a segment of b that a never
+	// sees; a then revokes b with a cutoff before it. Both carry a clock
+	// beyond every mark, b's as a compromised device would set it: neither
+	// counts as verified, or every mark not received would look older.
+	c.setHLC(futureMS(3*time.Hour), 0)
+	c.member(12, "Eigene", "Aenderung")
+	c.sync()
+	b.setHLC(futureMS(3*time.Hour), 0)
 	b.member(10, "Nach", "Stichtag")
 	b.sync()
 	c.sync()

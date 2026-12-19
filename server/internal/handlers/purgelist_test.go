@@ -65,4 +65,15 @@ func TestStatusPurgeListRebuild(t *testing.T) {
 		!strings.Contains(string(got), `"authorDeviceId":"dev-a"`) || !strings.Contains(string(got), `"purgeDeviceId":"dev-x"`) {
 		t.Errorf("rebuild entry %s", got)
 	}
+	// A held mark without a last verified state warns and says why.
+	out = toStatus(&collab.Status{Mode: "member", Purges: []engine.PurgeEntry{{
+		PurgeEntry: replica.PurgeEntry{Source: replica.PurgeSourceSnapshot, Table: "members", PK: `{"id":"m1"}`,
+			Scope: dbpkg.ScopeMembersCore, Author: "dev-a", HLC: "01a28ed96b65-0001", PurgeDevice: "dev-x", RowKnown: true,
+			Members: []replica.PurgeMember{{ID: "m1", Known: true}}, Suspicious: true, ClockVsVerified: replica.ClockUnknown},
+		Warning: true,
+	}}})
+	got, _ = json.Marshal(out.Purges[0])
+	if !strings.Contains(string(got), `"notReceived":false`) || !strings.Contains(string(got), `"clockVsLastVerified":"unknown"`) {
+		t.Errorf("held entry without verified state %s", got)
+	}
 }

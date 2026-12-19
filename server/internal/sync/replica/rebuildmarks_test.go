@@ -2,6 +2,7 @@ package replica
 
 import (
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -16,6 +17,10 @@ const (
 	rbOlder    = "0000019a1b2c-0004"
 	rbVerified = "0000019a1b2c-0005"
 	rbNewer    = "0000019a1b2c-0006"
+	rbFuture   = "0000019a1b2d-0000"
+	// rbSelf is the device the rebuild runs on.
+	rbSelf = "ssssssssssssssssssssssssss"
+	devC   = "cccccccccccccccccccccccccc"
 )
 
 // rebuildFixture holds members m1 to m3 with a value that must never reach
@@ -74,7 +79,7 @@ func inTx(t *testing.T, conn *sql.DB, fn func(tx *sql.Tx) error) error {
 func rebuildWith(t *testing.T, conn *sql.DB, s *Snapshot, prepare func(tx *sql.Tx)) map[string]PurgeEntry {
 	t.Helper()
 	err := inTx(t, conn, func(tx *sql.Tx) error {
-		if err := SaveRebuildCopy(ctx, tx, db.ScopeMembersCore); err != nil {
+		if err := SaveRebuildCopy(ctx, tx, db.ScopeMembersCore, rbSelf, nil); err != nil {
 			return err
 		}
 		if prepare != nil {
@@ -131,7 +136,7 @@ func copyRows(t *testing.T, conn *sql.DB) int {
 // verified state: tables, keys and clocks only, never a value.
 func TestSaveRebuildCopy(t *testing.T) {
 	conn := rebuildFixture(t, true)
-	if err := inTx(t, conn, func(tx *sql.Tx) error { return SaveRebuildCopy(ctx, tx, db.ScopeMembersCore) }); err != nil {
+	if err := inTx(t, conn, func(tx *sql.Tx) error { return SaveRebuildCopy(ctx, tx, db.ScopeMembersCore, rbSelf, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	var epoch int
@@ -153,7 +158,7 @@ func TestSaveRebuildCopy(t *testing.T) {
 	// A copy that is already there (its rebuild has not compared yet) is
 	// kept: it was written before anything was reset.
 	apply(t, conn, purgeChange("m2", rbNewer, devB, tombstone))
-	if err := inTx(t, conn, func(tx *sql.Tx) error { return SaveRebuildCopy(ctx, tx, db.ScopeMembersCore) }); err != nil {
+	if err := inTx(t, conn, func(tx *sql.Tx) error { return SaveRebuildCopy(ctx, tx, db.ScopeMembersCore, rbSelf, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	var again string
@@ -188,15 +193,157 @@ func TestCompareRebuildMarksOtherClock(t *testing.T) {
 	checkRebuildEntry(t, got, "m1", true, ClockNewer)
 }
 
-// Without a last verified state (no op of the scope was applied) the marks
-// this device held still do not warn; the others warn with an unknown
-// comparison.
+// Without a last verified state (no op of another device of the scope was
+// applied) every mark warns (fail closed): the marks this device held count
+// as received but cannot be placed against a verified state, the others
+// count as not received; all with an unknown comparison.
 func TestCompareRebuildMarksWithoutVerifiedState(t *testing.T) {
 	conn := rebuildFixture(t, false)
 	got := rebuildWith(t, conn, rebuildSnapshot(), nil)
-	checkRebuildEntry(t, got, "m1", false, "")
+	if e := got["m1"]; e.NotReceived || e.ClockVsVerified != ClockUnknown || !e.Suspicious {
+		t.Errorf("m1: %+v", e)
+	}
 	checkRebuildEntry(t, got, "m2", true, ClockUnknown)
 	checkRebuildEntry(t, got, "m3", true, ClockUnknown)
+}
+
+// The last verified state counts only ops of other devices' segments this
+// device verified: not its own ops, and not the ops of a revoked device
+// beyond its cutoff, which a compromised device may have given a clock in
+// the future to make every mark it did not send look older.
+func TestSaveRebuildCopyVerifiedState(t *testing.T) {
+	history := []struct {
+		dev string
+		seq int
+		hlc string
+	}{
+		{devA, 1, rbVerified},          // 0: active device
+		{rbSelf, 1, rbFuture},          // 1: own op
+		{devB, 1, rbOlder},             // 2: revoked device, up to its cutoff
+		{devB, 2, rbFuture},            // 3: revoked device, beyond its cutoff
+		{devC, 1, "0000019a1b2c-0003"}, // 4: revoked device without cutoff
+	}
+	revoked := map[string]uint64{devB: 1, devC: 0}
+	for _, tc := range []struct {
+		name string
+		rows []int
+		self string
+		upTo map[string]uint64
+		want string
+	}{
+		{"cutoff", []int{0, 1, 2, 3, 4}, rbSelf, revoked, rbVerified},
+		{"only up to the cutoff", []int{1, 2, 3, 4}, rbSelf, revoked, rbOlder},
+		{"only own and beyond cutoffs", []int{1, 3, 4}, rbSelf, revoked, ""},
+		{"nothing excluded", []int{0, 1, 2, 3, 4}, "nobody", nil, rbFuture},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := open(t)
+			for _, i := range tc.rows {
+				h := history[i]
+				if _, err := conn.Exec(`INSERT INTO sync_history (scope, device_id, seq, tbl, pk, clock_epoch, hlc, op)
+					VALUES ('members.core', ?, ?, 'members', '{"id":"x"}', 1, ?, '{}')`, h.dev, h.seq, h.hlc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := inTx(t, conn, func(tx *sql.Tx) error {
+				return SaveRebuildCopy(ctx, tx, db.ScopeMembersCore, tc.self, tc.upTo)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var got sql.NullString
+			if err := conn.QueryRow(`SELECT verified_hlc FROM sync_rebuild_marks`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got.String != tc.want {
+				t.Errorf("verified %q, want %q", got.String, tc.want)
+			}
+		})
+	}
+}
+
+// An unknown row or member warns on a rebuild as on joining (ADR 0004
+// section 2.1, first point), also for a mark this device held: here bank
+// details whose member is missing from members.core, once waiting outside
+// its table (ghost1) and once in it (ghost2).
+func TestCompareRebuildMarksUnknownMember(t *testing.T) {
+	conn := rebuildFixture(t, true)
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO member_bank_details (member_id, deleted_at) VALUES ('ghost2', ?)`, tombstone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO sync_history (scope, device_id, seq, tbl, pk, clock_epoch, hlc, op)
+		VALUES ('members.bank', ?, 1, 'member_bank_details', '{"member_id":"other"}', 1, ?, '{}')`, devA, rbVerified); err != nil {
+		t.Fatal(err)
+	}
+	bank := func(id string) Row {
+		return Row{T: "member_bank_details", PK: map[string]any{"member_id": id}, Purge: []string{PurgeAll},
+			Cells: map[string]Cell{"member_id": {V: id}, "deleted_at": {V: tombstone, Clock: Clock{Epoch: 1, HLC: rbHeld, Device: devB}}}}
+	}
+	var marks []rebuildMark
+	for _, id := range []string{"ghost1", "ghost2"} {
+		marks = append(marks, rebuildMark{T: "member_bank_details", PK: op.EncodePK(map[string]any{"member_id": id}),
+			Clock: Clock{Epoch: 1, HLC: rbHeld, Device: devB}})
+	}
+	data, err := json.Marshal(marks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = inTx(t, conn, func(tx *sql.Tx) error {
+		if err := SaveRebuildCopy(ctx, tx, db.ScopeMembersBank, rbSelf, nil); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_rebuild_marks SET marks = ?`, string(data)); err != nil {
+			return err
+		}
+		return CompareRebuildMarks(ctx, tx, db.ScopeMembersBank, devA, &Snapshot{Rows: []Row{bank("ghost1"), bank("ghost2")}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := ReadPurgeList(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("entries: %+v", list)
+	}
+	for _, e := range list {
+		if e.NotReceived || e.ClockVsVerified != "" || !e.Suspicious || len(e.Members) != 1 || e.Members[0].Known {
+			t.Errorf("%s: %+v", e.PK, e)
+		}
+		if wantKnown := strings.Contains(e.PK, "ghost2"); e.RowKnown != wantKnown {
+			t.Errorf("%s: row known %v", e.PK, e.RowKnown)
+		}
+	}
+}
+
+// When a rebuild raises an entry to not received, the entry takes the purge
+// device of the mark not received: a mark with the same HLC by another
+// device hits the same entry.
+func TestCompareRebuildMarksTakesDeviceNotReceived(t *testing.T) {
+	conn := rebuildFixture(t, true)
+	err := inTx(t, conn, func(tx *sql.Tx) error {
+		return RecordSnapshotMarks(ctx, tx, db.ScopeMembersCore, devA, &Snapshot{Rows: []Row{markRow("m2", rbNewer)}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := markRow("m2", rbNewer)
+	c := other.Cells["deleted_at"]
+	c.Clock.Device = devC
+	other.Cells["deleted_at"] = c
+	got := rebuildWith(t, conn, &Snapshot{Rows: []Row{other}}, nil)
+	if e := got["m2"]; e.PurgeDevice != devC || !e.NotReceived || e.ClockVsVerified != ClockNewer || !e.Suspicious {
+		t.Errorf("m2: %+v", e)
+	}
+	// A held mark never replaces the device of a warning.
+	got = rebuildWith(t, conn, &Snapshot{Rows: []Row{markRow("m1", rbHeld), markRow("m2", rbNewer)}}, nil)
+	if e := got["m2"]; e.PurgeDevice != devC {
+		t.Errorf("m2 after a second rebuild: %+v", e)
+	}
 }
 
 // Fail closed: if the copy is missing or unreadable, every mark of the

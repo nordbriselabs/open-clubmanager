@@ -1113,10 +1113,13 @@ type PurgeListEntry struct {
 	// AuthorDeviceId Device that wrote the purge op or the snapshot.
 	AuthorDeviceId string `json:"authorDeviceId"`
 
-	// ClockVsLastVerified Only with `notReceived`: whether the purge's clock is `newer` or
-	// `older` than this device's last verified state of the scope (the
-	// newest change of the segments it verified and applied), or
-	// `unknown` when that state is not known. It judges neither way: an
+	// ClockVsLastVerified Only for a snapshot purge taken over by a rebuild: with
+	// `notReceived`, whether the purge's clock is `newer` or `older`
+	// than this device's last verified state of the scope (the newest
+	// change of other devices' segments it verified and applied, not
+	// beyond the cutoff of a revoked device), or `unknown` when that
+	// state is not known; without `notReceived`, `unknown` when that
+	// state is not known, absent otherwise. It judges neither way: an
 	// older clock does not prove a forgery, a newer one does not prove
 	// honesty.
 	ClockVsLastVerified *string `json:"clockVsLastVerified,omitempty"`
@@ -1155,9 +1158,10 @@ type PurgeListEntry struct {
 	// none of its members had an exit date on or before the purge's
 	// date or was deleted just before the purge (for a snapshot mark
 	// after the snapshot was taken over). For a snapshot taken over by
-	// a rebuild instead: the purge was not received (`notReceived`), or
-	// it came from the snapshot's pending part. It never changes what
-	// was applied.
+	// a rebuild instead of the exit date: the purge was not received
+	// (`notReceived`), this device had no last verified state of the
+	// scope, the row or a member was unknown, or it came from the
+	// snapshot's pending part. It never changes what was applied.
 	Warning bool `json:"warning"`
 }
 

@@ -6,7 +6,8 @@
 -- rebuild resets anything: its own ["*"] purge marks of the scope (JSON list
 -- of {"t", "pk", "e", "h", "d"}: table, primary key and the mark's clock) and
 -- its last verified state (clock epoch and HLC of the newest op of the scope
--- in sync_history; NULL when there is none). After taking over the snapshot
+-- in sync_history that it verified, see docs/sync-protocol.md §15.1; NULL
+-- when there is none). After taking over the snapshot
 -- the device compares the snapshot's marks with this copy, never with the
 -- rebuilt state, and removes the copy. Tables, keys and clocks only, never an
 -- erased value. Never synced.

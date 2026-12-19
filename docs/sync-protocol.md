@@ -852,19 +852,32 @@ prevents duplicates whenever it can see them.
   in the transaction of the rebuild, before it resets anything, the device
   writes per scope the copy `sync_rebuild_marks`: its `["*"]` marks of the
   scope (table, key and clock, never a value) and the clock epoch and HLC of
-  the newest op of the scope in `sync_history` as its last verified state.
-  If the copy cannot be written, the rebuild stops and nothing is reset. A
-  copy that is already there is kept (it was written before its rebuild
-  reset anything). After all snapshots are loaded, every mark and every
-  purge of the pending part is listed as on joining, and compared with the
-  copy by table, key and clock (epoch, HLC and device id): an entry not in
-  the copy gets `not_received` and `clock_vs_verified` (`newer`, `older`,
-  or `unknown` without a last verified state) and is marked for a warning;
-  a mark the device held is not. A missing or unreadable copy makes every
-  entry not received with `unknown` (fail closed). An entry already listed
-  for the same snapshot takes the warning of the rebuild; a warning is never
-  taken away. The copy is removed after the comparison. The comparison
-  for a device returning after compaction follows with #341.
+  the newest op of the scope in `sync_history` it verified as its last
+  verified state. Only ops of other devices' segments count: not the
+  device's own ops (it wrote them, it never verified them), and not the ops
+  of a device revoked in the current ACL beyond its cutoff for the scope
+  (none at all without a cutoff, and not the segment at the cutoff when the
+  device's stream stands there with another hash than the cutoff's). A
+  revoked, possibly compromised device thus cannot move the last verified
+  state with a clock in the future and make the marks it did not send look
+  older. If the copy cannot be written, the rebuild stops and nothing is
+  reset. A copy that is already there is kept (it was written before its
+  rebuild reset anything). After all snapshots are loaded, every mark and
+  every purge of the pending part is listed as on joining, and compared
+  with the copy by table, key and clock (epoch, HLC and device id): an
+  entry not in the copy gets `not_received` and `clock_vs_verified`
+  (`newer`, `older`, or `unknown` without a last verified state) and is
+  marked for a warning. A mark the device held is marked for a warning only
+  if the device had no last verified state (`clock_vs_verified` `unknown`,
+  fail closed), or for the reasons that hold on every takeover of a
+  snapshot: its row or a member is unknown (or no member is named), or it
+  comes from the pending part. Only the exit-date criterion is left to
+  joining. A missing or unreadable copy makes every entry not received with
+  `unknown` (fail closed). An entry already listed (the same snapshot, or a
+  mark with the same HLC by another device) takes the warning of the
+  rebuild, and on becoming not received also that mark's device id; a
+  warning is never taken away. The copy is removed after the comparison.
+  The comparison for a device returning after compaction follows with #341.
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
 - **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
