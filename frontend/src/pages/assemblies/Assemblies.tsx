@@ -38,6 +38,7 @@ import {
     fetchVotingRoll,
     formatDeadline,
     MAX_QUORUM_VALUE,
+    meetingDay,
     QUORUM_KINDS,
     QuorumKind,
     reorderAgenda,
@@ -92,6 +93,8 @@ export default function Assemblies() {
     const [quorumKind, setQuorumKind] = useState<QuorumKind>('none');
     const [quorumValue, setQuorumValue] = useState('');
     const [quorum, setQuorum] = useState<AssemblyQuorum | null>(null);
+    // The assembly whose quorum failed to load, so the error stays on screen.
+    const [quorumFailedFor, setQuorumFailedFor] = useState<string | null>(null);
     const [sheetOpen, setSheetOpen] = useState(false);
 
     const reload = useCallback(async () => {
@@ -130,8 +133,13 @@ export default function Assemblies() {
         if (!selectedId) return;
         const request = ++quorumRequest.current;
         fetchQuorum(selectedId)
-            .then((q) => { if (request === quorumRequest.current) setQuorum(q); })
-            .catch(() => { if (request === quorumRequest.current) { setQuorum(null); addNotification(t('assemblies.quorumFailed')); } });
+            .then((q) => { if (request === quorumRequest.current) { setQuorum(q); setQuorumFailedFor(null); } })
+            .catch(() => {
+                if (request !== quorumRequest.current) return;
+                setQuorum(null);
+                setQuorumFailedFor(selectedId);
+                addNotification(t('assemblies.quorumFailed'));
+            });
     }, [selectedId, addNotification, t]);
     // Reloaded with the assembly, so a changed quorum or minimum age shows at once.
     useEffect(() => { refreshQuorum(); }, [selected, refreshQuorum]);
@@ -219,6 +227,9 @@ export default function Assemblies() {
     const rollDate = roll
         ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${roll.date}T00:00:00Z`))
         : '';
+    // The day the attendance is recorded for: the server's answer, else the
+    // assembly's own date, so the list opens even when the quorum failed.
+    const sheetDate = !selected ? '' : quorum && quorum.eventId === selected.eventId ? quorum.date : meetingDay(selected);
 
     const move = (index: number, dir: -1 | 1) => {
         if (!selected) return;
@@ -437,14 +448,21 @@ export default function Assemblies() {
                             )}
                         </Paper>
                     )}
-                    {showSheet && quorum && quorum.eventId === selected.eventId && (
+                    {quorumFailedFor === selected.eventId && (
+                        <Alert severity="error" action={<Button color="inherit" size="small" onClick={refreshQuorum}>{t('assemblies.quorumRetry')}</Button>}>
+                            {t('assemblies.quorumFailed')}
+                        </Alert>
+                    )}
+                    {/* Stays usable when the quorum fails to load: the day of the
+                        meeting then comes from the assembly itself. */}
+                    {showSheet && (
                         <Box>
                             <Button variant="outlined" onClick={() => setSheetOpen((o) => !o)}>
                                 {t(sheetOpen ? 'assemblies.hideAttendance' : 'assemblies.showAttendance')}
                             </Button>
                             {sheetOpen && (
                                 <Box mt={2}>
-                                    <AttendanceSheetView key={`${quorum.eventId}|${quorum.date}`} eventId={quorum.eventId} date={quorum.date}
+                                    <AttendanceSheetView key={`${selected.eventId}|${sheetDate}`} eventId={selected.eventId} date={sheetDate}
                                                          canEdit={canRecord}
                                                          onSaved={() => { refreshQuorum(); refreshResolutions(); }} />
                                 </Box>

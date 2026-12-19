@@ -1115,11 +1115,12 @@
         "quorumNone": "Aucun quorum saisi : l'assemblée peut délibérer quel que soit le nombre de présents.",
         "presentWithoutBirthday_one": "{{count}} membre présent sans date de naissance n'est pas compté. Vérifiez son droit de vote sur place.",
         "presentWithoutBirthday_other": "{{count}} membres présents sans date de naissance ne sont pas comptés. Vérifiez leur droit de vote sur place.",
-        "presentWithoutVote_one": "{{count}} personne présente sans droit de vote (p. ex. sous l'âge minimum, ou invitée) n'est pas comptée.",
-        "presentWithoutVote_other": "{{count}} personnes présentes sans droit de vote (p. ex. sous l'âge minimum, ou invitées) ne sont pas comptées.",
+        "presentWithoutVote_one": "{{count}} personne présente sans droit de vote (p. ex. sous l'âge minimum, ou non membre le jour de l'assemblée) n'est pas comptée.",
+        "presentWithoutVote_other": "{{count}} personnes présentes sans droit de vote (p. ex. sous l'âge minimum, ou non membres le jour de l'assemblée) ne sont pas comptées.",
         "showAttendance": "Saisir la présence",
         "hideAttendance": "Masquer la liste de présence",
         "quorumFailed": "Le quorum n'a pas pu être chargé.",
+        "quorumRetry": "Recharger",
         "dashboard": {
             "title": "Délai de convocation de l'assemblée générale"
         },

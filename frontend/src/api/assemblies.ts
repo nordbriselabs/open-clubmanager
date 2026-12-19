@@ -33,7 +33,7 @@ export interface AssemblyQuorum {
     presentEligible: number;
     /** Present members without birthday; not counted, check by hand. */
     presentWithoutBirthday: number;
-    /** Other present members without the right to vote (under age, no members that day, guests). */
+    /** Other present members without the right to vote (under age, no members that day). */
     presentWithoutVote: number;
     /** Present members entitled to vote the quorum needs. */
     required: number;
@@ -161,7 +161,7 @@ export function formatDeadline(a: Assembly, lang: string): string {
 }
 
 /** The local date (YYYY-MM-DD) of the meeting in the event's time zone. */
-function meetingDay(a: Assembly): string {
+export function meetingDay(a: Assembly): string {
     try {
         return new Intl.DateTimeFormat('en-CA', { timeZone: a.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(a.start));
     } catch {
