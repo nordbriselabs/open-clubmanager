@@ -962,6 +962,18 @@ rationale and the list of tables and columns erased for a member:
 7. Purges are carried over to a restored database
    ([§8.4](#84-rollback-protection)).
 
+**Implementation status: application is gated.** The current version
+checks purge ops and snapshot purge marks as described above (an invalid
+one quarantines the stream), stores marks it holds and refuses local writes
+to erased values, but it does not apply purges yet: a segment with a valid
+purge op waits like a segment of a newer schema ("please update the app",
+[§13.2](#132-verification) rule 10), and a snapshot with purge marks or
+pending purges is not used. Application is switched on (one switch in the
+sync engine) only together with the list of applied purges and the admin
+warning of rule 2 (issues #371 to #374). The removal of traces in
+`audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
+restored database (rule 7, #376) land before or with it.
+
 Erasing a member requires that the member has left (exit date on or before
 today) or is already deleted, the app role ADMIN on a device with `rw` on
 `admin`, and an explicit confirmation; the app never erases by itself. A
@@ -1033,7 +1045,7 @@ Schema versions:
 | 6 | Column `assemblies.voting_min_age` (minimum voting age in full years, `NOT NULL DEFAULT 16`) | Ops of version 5 stay unchanged (a missing column keeps its value, on insert the default 16). An op of version 5 (or older) that names `assemblies.voting_min_age` is rejected. Snapshots of version 5 (or older) are loaded as they are; their assemblies have the minimum age 16. |
 | 7 | Columns `assemblies.quorum_kind` (`none`, `percent` or `count`, `NOT NULL DEFAULT 'none'`) and `assemblies.quorum_value` (`NOT NULL DEFAULT 0`), the quorum of a general meeting | Ops of version 6 stay unchanged (a missing column keeps its value, on insert the defaults `none` and 0). An op of version 6 (or older) that names one of the two columns is rejected. Snapshots of version 6 (or older) are loaded as they are; their assemblies have no quorum. A pair that does not fit (unknown kind, value out of range) reads as `none`. |
 | 8 | New table `assembly_resolutions` in `members.core` (resolutions with counted votes per agenda item) | Ops of version 7 stay unchanged. An op of version 7 (or older) that targets `assembly_resolutions` is rejected. Snapshots of version 7 (or older) are loaded as they are; they have no resolutions. |
-| 9 | Purge ops ([§15.3](#153-erasure-gdpr)) and purge marks in snapshot rows ([§15.1](#151-snapshots)); only `["*"]` on the allowlist of [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 3 | Ops of version 8 stay unchanged. An op of version 8 (or older) that carries `purge` is rejected. Snapshots of version 8 (or older) are loaded as they are; a purge mark in one makes it invalid. An app of version 8 or older waits at segments of version 9 and asks for an update; it keeps erased values until it is updated. |
+| 9 | Purge ops ([§15.3](#153-erasure-gdpr)) and purge marks in snapshot rows ([§15.1](#151-snapshots)); only `["*"]` on the allowlist of [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 3 | Ops of version 8 stay unchanged. An op of version 8 (or older) that carries `purge` is rejected. Snapshots of version 8 (or older) are loaded as they are; a purge mark in one makes it invalid. An app of version 8 or older waits at segments of version 9 and asks for an update; it keeps erased values until it is updated. Until the purge list and admin warning ship, an app of version 9 checks purges but does not apply them: a valid purge op waits, a snapshot with purge marks is not used ([§15.3](#153-erasure-gdpr), implementation status). |
 
 ## 17. Device lifecycle
 

@@ -91,28 +91,35 @@ func pkArgs(t db.Table, pk row) []any {
 	return args
 }
 
+// PurgeMarks returns the purge marks of a row (docs/sync-protocol.md §15.3,
+// §20 sync_field_clock): its purged columns, and "*" for a row purged with
+// ["*"]. The sync layer (replica) reads the marks through it as well.
+func PurgeMarks(ctx context.Context, tx *sql.Tx, table, pkText string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT col FROM sync_field_clock WHERE tbl = ? AND pk = ? AND purged = 1`, table, pkText)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marks := map[string]bool{}
+	for rows.Next() {
+		var col string
+		if err := rows.Scan(&col); err != nil {
+			return nil, err
+		}
+		marks[col] = true
+	}
+	return marks, rows.Err()
+}
+
 // refuseErased refuses a local write that would set a value a purge erased
 // (docs/sync-protocol.md §15.3): a purged column, or on a row purged with
 // ["*"] any column except the primary key, foreign keys and created_at
 // (deleted_at included, the row cannot be restored). Every other device
 // ignores such a write, so it would only bring the value back here.
 func (w *writer) refuseErased(t db.Table, pkText string, set row) error {
-	rows, err := w.QueryContext(w.ctx,
-		`SELECT col FROM sync_field_clock WHERE tbl = ? AND pk = ? AND purged = 1`, t.Name, pkText)
-	if err != nil {
-		return err
-	}
-	marks := map[string]bool{}
-	for rows.Next() {
-		var col string
-		if err := rows.Scan(&col); err != nil {
-			rows.Close()
-			return err
-		}
-		marks[col] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil || len(marks) == 0 {
+	marks, err := PurgeMarks(w.ctx, w.Tx, t.Name, pkText)
+	if err != nil || len(marks) == 0 {
 		return err
 	}
 	keep := map[string]bool{"created_at": true}

@@ -48,11 +48,30 @@ func TestUpcastPurge(t *testing.T) {
 	}
 }
 
-// A purge reaches every device, erases the member's values there and stays
-// absorbing: an edit made offline before the purge was known, and an older
-// one, do not bring values back, whatever the order of arrival. Every device
-// ends in the same state, and the store refuses new local edits of the row.
+// openPurgeGate turns application of purges on for one test: the behaviour
+// the PR for #371–#374 enables. Production code keeps it off.
+func openPurgeGate(t *testing.T) {
+	t.Helper()
+	prev := applyPurges
+	applyPurges = true
+	t.Cleanup(func() { applyPurges = prev })
+}
+
+// The gate is closed in this version: purges are not applied until they are
+// visible on every device (#371–#374).
+func TestPurgeGateClosed(t *testing.T) {
+	if applyPurges {
+		t.Fatal("purges are applied, but the purge list and admin warning (#371–#374) have not shipped")
+	}
+}
+
+// With the gate open, a purge reaches every device, erases the member's
+// values there and stays absorbing: an edit made offline before the purge
+// was known, and an older one, do not bring values back, whatever the order
+// of arrival. Every device ends in the same state, and the store refuses new
+// local edits of the row.
 func TestPurgeSync(t *testing.T) {
+	openPurgeGate(t)
 	mem := transport.NewMemory()
 	a, w, r, x := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem), newNode(t, "x", mem)
 	a.create()
@@ -109,11 +128,12 @@ func ptrTo[T any](v T) *T { return &v }
 // on a table outside the allowlist of the segment's schema version, with a
 // list of columns, in a segment of a schema before purges, or by a device
 // without rw on admin makes the segment invalid: the stream is quarantined
-// and nothing of the segment is applied.
+// and nothing of the segment is applied. A valid purge waits while the gate
+// is closed: neither applied nor quarantined.
 func TestPurgeRule11(t *testing.T) {
 	ts := "0000019a1b2c-0001"
 	id := map[string]any{"id": "x"}
-	cases := []struct {
+	type purgeCase struct {
 		name   string
 		role   string
 		scope  db.Scope
@@ -121,10 +141,17 @@ func TestPurgeRule11(t *testing.T) {
 		ops    []op.Op
 		want   string
 		reason string
-	}{
-		{name: "valid purge of a member", scope: db.ScopeMembersCore, ops: []op.Op{purgeOp("members", id, ts)}, want: StatusOK},
+		open   bool // run with the purge gate open
+	}
+	cases := []purgeCase{
+		{name: "valid purge of a member", scope: db.ScopeMembersCore, ops: []op.Op{purgeOp("members", id, ts)},
+			want: StatusWaiting, reason: "please update the app"},
 		{name: "valid purge of bank details", scope: db.ScopeMembersBank,
-			ops: []op.Op{purgeOp("member_bank_details", map[string]any{"member_id": "x"}, ts)}, want: StatusOK},
+			ops: []op.Op{purgeOp("member_bank_details", map[string]any{"member_id": "x"}, ts)}, want: StatusWaiting, reason: "please update the app"},
+		{name: "valid purge after a plain op", scope: db.ScopeMembersCore,
+			ops: []op.Op{memberOp("y", ts, 9), purgeOp("members", id, "0000019a1b2c-0002")}, want: StatusWaiting, reason: "please update the app"},
+		{name: "valid purge before an invalid one", scope: db.ScopeMembersCore,
+			ops: []op.Op{purgeOp("members", id, ts), purgeOp("households", id, "0000019a1b2c-0002")}, want: StatusQuarantined, reason: "allowlist"},
 		{name: "list of columns", scope: db.ScopeMembersCore, ops: []op.Op{{T: "members", PK: id, HLC: ts,
 			Set: map[string]any{"deleted_at": "2027-03-01T10:00:00.000Z"}, Purge: []string{"first_name"}}}, want: StatusQuarantined, reason: "only"},
 		{name: "no rw on admin", role: acl.RoleSecretary, scope: db.ScopeMembersCore, ops: []op.Op{purgeOp("members", id, ts)},
@@ -140,18 +167,20 @@ func TestPurgeRule11(t *testing.T) {
 		for _, c := range st.PK {
 			pk[c] = "x"
 		}
-		cases = append(cases, struct {
-			name   string
-			role   string
-			scope  db.Scope
-			schema int
-			ops    []op.Op
-			want   string
-			reason string
-		}{name: "not on the allowlist: " + tbl, scope: st.Scope, ops: []op.Op{purgeOp(tbl, pk, ts)}, want: StatusQuarantined, reason: "allowlist"})
+		cases = append(cases, purgeCase{name: "not on the allowlist: " + tbl, scope: st.Scope, ops: []op.Op{purgeOp(tbl, pk, ts)}, want: StatusQuarantined, reason: "allowlist"})
+	}
+	// Every valid case is also run with the gate open: it is then applied.
+	for _, tc := range cases {
+		if tc.want == StatusWaiting {
+			tc.name, tc.want, tc.reason, tc.open = tc.name+" (gate open)", StatusOK, "", true
+			cases = append(cases, tc)
+		}
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.open {
+				openPurgeGate(t)
+			}
 			mem := transport.NewMemory()
 			a, w, r := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem)
 			a.create()
@@ -181,6 +210,9 @@ func TestPurgeRule11(t *testing.T) {
 				if n := r.count(`SELECT COUNT(*) FROM sync_field_clock WHERE purged = 1`); n != 0 {
 					t.Errorf("%d purge marks applied", n)
 				}
+				if n := r.count(`SELECT COUNT(*) FROM members WHERE id = 'y'`); n != 0 {
+					t.Errorf("an op of the segment was applied")
+				}
 			}
 		})
 	}
@@ -208,5 +240,132 @@ func TestOlderAppWaitsAtPurgeSchema(t *testing.T) {
 	r.conn.QueryRow(`SELECT detail FROM sync_streams WHERE device_id = ? AND scope = ?`, w.dev.ID, db.ScopeMembersCore).Scan(&detail)
 	if st != StatusWaiting || !strings.Contains(detail, "please update the app") {
 		t.Errorf("status %s (%s)", st, detail)
+	}
+}
+
+// While the gate is closed, a valid purge of a real member waits on every
+// receiver: the member keeps its values, no purge mark is written, and
+// nothing of the segment lands in the history. Once the gate opens (the app
+// with #371–#374), the stream resumes and the purge is applied.
+func TestValidPurgeWaitsWhileGated(t *testing.T) {
+	mem := transport.NewMemory()
+	a, w, r := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem)
+	a.create()
+	a.admit(w, acl.RoleBoard)
+	a.admit(r, acl.RoleBoard)
+	syncAll(a, w, r)
+	erika := a.member(1, "Erika", "Musterfrau")
+	syncAll(a, w, r)
+
+	ts := hlcAt(time.Now().Add(-time.Minute), 0)
+	mem.Put(layout.SegmentPath(w.dev.ID, db.ScopeMembersCore, 1),
+		w.craft(craft{scope: db.ScopeMembersCore, seq: 1, ops: []op.Op{purgeOp("members", map[string]any{"id": erika.ID}, ts)}}))
+	for range DefaultMaxAttempts + 1 {
+		r.sync()
+	}
+	if st, seq := r.stream(w.dev.ID, db.ScopeMembersCore); st != StatusWaiting || seq != 0 {
+		t.Errorf("purge stream %s at %d, want waiting at 0", st, seq)
+	}
+	if got, err := r.store.GetMember(ctx, erika.ID); err != nil || got.LastName != "Musterfrau" {
+		t.Errorf("member after a gated purge: %+v, %v", got, err)
+	}
+	if n := r.count(`SELECT COUNT(*) FROM sync_field_clock WHERE purged = 1`); n != 0 {
+		t.Errorf("%d purge marks written", n)
+	}
+	if n := r.count(`SELECT COUNT(*) FROM sync_history WHERE device_id = ?`, w.dev.ID); n != 0 {
+		t.Errorf("%d ops of the waiting segment in the history", n)
+	}
+
+	openPurgeGate(t)
+	r.sync()
+	if st, seq := r.stream(w.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 1 {
+		t.Errorf("after the gate opened: stream %s at %d", st, seq)
+	}
+	if row := r.rows(`SELECT first_name, last_name FROM members WHERE id = ?`, erika.ID); row != "first_name= last_name= \n" {
+		t.Errorf("after the gate opened: member %s", row)
+	}
+}
+
+// While the gate is closed, a snapshot that holds purge marks is not used:
+// a joining device starts from an older snapshot without them. With the gate
+// open, the same snapshot is used and its marks are loaded.
+func TestSnapshotWithPurgesNotUsedWhileGated(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gate open %v", open), func(t *testing.T) {
+			if open {
+				openPurgeGate(t)
+			}
+			mem := transport.NewMemory()
+			a, r, scratch := newNode(t, "a", mem), newNode(t, "r", mem), newNode(t, "s", mem)
+			a.create()
+
+			// The state of a purged member, built on a database outside the
+			// club with the real applier and read back as a snapshot.
+			tx, err := scratch.conn.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ap := replica.NewApplier(ctx, tx)
+			pk := map[string]any{"id": "0190f0a0-0000-7000-8000-000000000001"}
+			clk := func(c int) replica.Clock {
+				return replica.Clock{Epoch: 1, HLC: fmt.Sprintf("000000000002-%04x", c), Device: a.dev.ID}
+			}
+			for _, ch := range []replica.Change{
+				{T: "members", PK: pk, Clock: clk(1), Set: map[string]any{"id": pk["id"], "number": int64(1), "first_name": "Erika",
+					"last_name": "Musterfrau", "created_at": "2026-01-01T00:00:00.000Z"}},
+				{T: "members", PK: pk, Clock: clk(2), Set: map[string]any{"deleted_at": "2027-03-01T10:00:00.000Z"}, Purge: []string{replica.PurgeAll}},
+			} {
+				if _, err := ap.Apply(ch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ap.Finish(); err != nil {
+				t.Fatal(err)
+			}
+			state, err := replica.ReadState(ctx, tx, db.ScopeMembersCore)
+			tx.Rollback()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !state.HasPurges() {
+				t.Fatal("snapshot without purge marks")
+			}
+			plain, err := state.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Sealed by the admin device a, older than its initial snapshot,
+			// so that a joining device would pick it first.
+			key, err := a.club.ScopeKey(ctx, db.ScopeMembersCore, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nonce, _ := segment.NewNonce()
+			hdr := segment.SnapshotHeader{Type: segment.SnapshotType, ClubID: a.club.Genesis().ClubID, DeviceID: a.dev.ID,
+				Scope: db.ScopeMembersCore, Streams: map[string]segment.Frontier{}, Epoch: 1, ACLVersion: 1,
+				Schema: segment.SchemaVersion, Nonce: nonce, HLC: "000000000001-0000"}
+			data, err := segment.Seal(hdr, nonce, plain, key, a.dev.Sign)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := layout.SnapshotPath(db.ScopeMembersCore, 1, hdr.HLC, a.dev.ID)
+			mem.Put(path, data)
+
+			a.admit(r, acl.RoleBoard)
+			r.sync()
+			var base string
+			r.conn.QueryRow(`SELECT snapshot FROM sync_scopes WHERE scope = ?`, db.ScopeMembersCore).Scan(&base)
+			marks := r.count(`SELECT COUNT(*) FROM sync_field_clock WHERE purged = 1`)
+			if open {
+				if base != path || marks == 0 {
+					t.Errorf("gate open: base %q, %d purge marks", base, marks)
+				}
+				return
+			}
+			if base == "" || base == path || marks != 0 {
+				t.Errorf("gate closed: base %q (snapshot with purges %q), %d purge marks", base, path, marks)
+			}
+		})
 	}
 }

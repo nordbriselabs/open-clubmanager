@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
@@ -115,15 +116,6 @@ func (m *tableMeta) purgeable() []string {
 	return out
 }
 
-// PurgeableColumns returns the columns a ["*"] purge erases in table.
-func PurgeableColumns(ctx context.Context, tx Queryer, table string) ([]string, error) {
-	m, err := meta(ctx, tx, table)
-	if err != nil {
-		return nil, err
-	}
-	return m.purgeable(), nil
-}
-
 // erased returns the erased value of a column (§15.3 rule 3): NULL if the
 // column is nullable, otherwise its constant SQL default, otherwise ” for
 // text and 0 for numbers. It depends only on the schema, so every device of
@@ -171,26 +163,6 @@ func constantDefault(s string) (any, bool) {
 	return nil, false
 }
 
-// purgeMarks returns the purge marks of a row: purged columns, and "*" for
-// a row purged with ["*"].
-func purgeMarks(ctx context.Context, tx *sql.Tx, table, pkText string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT col FROM sync_field_clock WHERE tbl = ? AND pk = ? AND purged = 1`, table, pkText)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var col string
-		if err := rows.Scan(&col); err != nil {
-			return nil, err
-		}
-		out[col] = true
-	}
-	return out, rows.Err()
-}
-
 // ScrubOp replaces the values of purged columns in o with their erased
 // values, so that a local copy of an op (sync_history) never stores a value
 // a purge erased (§15.3 rule 5). Other columns are left as they are.
@@ -198,7 +170,7 @@ func ScrubOp(ctx context.Context, tx *sql.Tx, o *op.Op) error {
 	if _, ok := db.SyncedTable(o.T); !ok {
 		return nil
 	}
-	marks, err := purgeMarks(ctx, tx, o.T, op.EncodePK(o.PK))
+	marks, err := store.PurgeMarks(ctx, tx, o.T, op.EncodePK(o.PK))
 	if err != nil || len(marks) == 0 {
 		return err
 	}
@@ -238,8 +210,15 @@ func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 // scrubTraces removes the values of a purged row from the local tables that
 // copy synced values: sync_history, sync_outbox and sync_pending (§15.3
 // rule 5). It runs in the transaction that applies the purge.
+//
+// Only entries of the purged row are read and decoded: sync_history is
+// filtered by its tbl and pk columns, sync_outbox and sync_pending by the
+// table in the stored JSON and then by the primary key. An entry of another
+// row that cannot be decoded is skipped; it does not hold values of this
+// row and must not block the purge. An entry of this row that cannot be
+// decoded fails the transaction, because its values could not be erased.
 func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
-	marks, err := purgeMarks(a.ctx, a.tx, m.Name, pkText)
+	marks, err := store.PurgeMarks(a.ctx, a.tx, m.Name, pkText)
 	if err != nil {
 		return err
 	}
@@ -263,24 +242,31 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		}
 		return out, rows.Err()
 	}
+	// The table named in a stored op or change; NULL for malformed JSON
+	// (CASE keeps json_extract from failing on it).
+	const ofTable = ` WHERE CASE WHEN json_valid(op) THEN json_extract(op, '$.t') END = ?`
 	// Ops in sync_history and sync_outbox.
 	for _, q := range []struct {
 		sel, upd string
 		args     []any
+		filtered bool // the query already selects only this row
 	}{
-		{`SELECT id, op FROM sync_history WHERE tbl = ? AND pk = ?`, `UPDATE sync_history SET op = ? WHERE id = ?`, []any{m.Name, pkText}},
-		{`SELECT seq, op FROM sync_outbox`, `UPDATE sync_outbox SET op = ? WHERE seq = ?`, nil},
+		{`SELECT id, op FROM sync_history WHERE tbl = ? AND pk = ?`, `UPDATE sync_history SET op = ? WHERE id = ?`, []any{m.Name, pkText}, true},
+		{`SELECT seq, op FROM sync_outbox` + ofTable, `UPDATE sync_outbox SET op = ? WHERE seq = ?`, []any{m.Name}, false},
 	} {
 		entries, err := read(q.sel, q.args...)
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
+			if !q.filtered && !storedRowIs(e.raw, m.Name, pkText) {
+				continue
+			}
 			o, err := decodeOp(e.raw)
 			if err != nil {
-				return err
+				return fmt.Errorf("replica: erase %s %s in a stored op: %w", m.Name, pkText, err)
 			}
-			if o.T != m.Name || op.EncodePK(o.PK) != pkText || !scrubSet(m, marks, o.Set) {
+			if !scrubSet(m, marks, o.Set) {
 				continue
 			}
 			data, err := json.Marshal(o)
@@ -293,16 +279,19 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		}
 	}
 	// Changes in sync_pending.
-	entries, err := read(`SELECT id, op FROM sync_pending`)
+	entries, err := read(`SELECT id, op FROM sync_pending`+ofTable, m.Name)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
+		if !storedRowIs(e.raw, m.Name, pkText) {
+			continue
+		}
 		var ch Change
 		if err := decodeChange(e.raw, &ch); err != nil {
-			return err
+			return fmt.Errorf("replica: erase %s %s in a pending change: %w", m.Name, pkText, err)
 		}
-		if ch.T != m.Name || op.EncodePK(ch.PK) != pkText || !scrubSet(m, marks, ch.Set) {
+		if !scrubSet(m, marks, ch.Set) {
 			continue
 		}
 		data, err := json.Marshal(ch)
@@ -314,6 +303,21 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		}
 	}
 	return nil
+}
+
+// storedRowIs reports whether a stored op or change (JSON with "t" and
+// "pk") belongs to the row table/pkText. Anything that cannot be read that
+// far is not that row: its primary key would not encode to pkText.
+func storedRowIs(raw, table, pkText string) bool {
+	var r struct {
+		T  string          `json:"t"`
+		PK json.RawMessage `json:"pk"`
+	}
+	if err := json.Unmarshal([]byte(raw), &r); err != nil || r.T != table {
+		return false
+	}
+	pk, err := op.DecodePK(string(r.PK))
+	return err == nil && op.EncodePK(pk) == pkText
 }
 
 // decodeOp parses a stored op with integral numbers as int64.

@@ -55,6 +55,22 @@ type Snapshot struct {
 	Pending []Change `json:"pending"`
 }
 
+// HasPurges reports whether the snapshot holds a purge: a row with a purge
+// mark or a pending change with purge.
+func (s *Snapshot) HasPurges() bool {
+	for i := range s.Rows {
+		if s.Rows[i].Purge != nil {
+			return true
+		}
+	}
+	for i := range s.Pending {
+		if s.Pending[i].Purge != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadState returns the state of a scope. Columns that have a field clock
 // carry it; non-NULL columns without one (data from before sync, which
 // club creation normally backfills) carry the zero clock, which is older

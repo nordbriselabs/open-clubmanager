@@ -116,11 +116,11 @@ func TestPurgeableColumnsMatchADR(t *testing.T) {
 		"inventory_loans":       {"due_date", "loaned_at", "notes", "returned_at"},
 	}
 	for table := range PurgeAllowlist(PurgeSchema) {
-		got, err := PurgeableColumns(ctx, conn, table)
+		m, err := meta(ctx, conn, table)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, want[table]) {
+		if got := m.purgeable(); !slices.Equal(got, want[table]) {
 			t.Errorf("%s: purge clears %v, want %v", table, got, want[table])
 		}
 	}
@@ -349,8 +349,22 @@ func TestPurgeScrubsLocalTraces(t *testing.T) {
 	insert(`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES ('members.core', ?, ?, 1)`, other.HLC, raw(other))
 	pendingCh, _ := json.Marshal(Change{T: "members", PK: edit.PK, Set: edit.Set, Clock: Clock{Epoch: 1, HLC: edit.HLC, Device: devB}})
 	insert(`INSERT INTO sync_pending (scope, device_id, clock_epoch, hlc, op, reason) VALUES ('members.core', ?, 1, ?, ?, 'test')`, devB, edit.HLC, string(pendingCh))
+	// Outbox entries of other rows that cannot be decoded are skipped; they
+	// do not block the purge. (sync_pending is decoded as a whole by every
+	// retry round, so it cannot hold such entries.)
+	broken := []string{`not json`, `{"t":"members","pk":"n"}`, `{"t":"members","pk":{"id":"n"},"set":[1]}`, `{"t":"member_contacts","pk":{"member_id":"m"},"set":[1]}`}
+	for _, b := range broken {
+		insert(`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES ('members.core', ?, ?, 1)`, other.HLC, b)
+	}
 
 	apply(t, conn, purgeChange("m", "0000019a1b2c-0002", devA, tombstone))
+	for _, b := range broken {
+		var n int
+		conn.QueryRow(`SELECT COUNT(*) FROM sync_outbox WHERE op = ?`, b).Scan(&n)
+		if n != 1 {
+			t.Errorf("outbox entry %s of another row changed: %d copies left", b, n)
+		}
+	}
 
 	var dump string
 	if err := conn.QueryRow(`SELECT (SELECT group_concat(op, '|') FROM sync_history) || '#' || (SELECT group_concat(op, '|') FROM sync_outbox) || '#' ||
@@ -379,6 +393,33 @@ func TestPurgeScrubsLocalTraces(t *testing.T) {
 	}
 	if late.Set["last_name"] != "" || late.Set["created_at"] != "x" {
 		t.Errorf("scrubbed op %v", late.Set)
+	}
+}
+
+// A stored entry of the purged row that cannot be decoded fails the purge:
+// its values could not be erased, so nothing of the purge is written.
+func TestPurgeFailsOnUndecodableTraceOfItsRow(t *testing.T) {
+	for _, tbl := range []string{"sync_outbox", "sync_pending"} {
+		t.Run(tbl, func(t *testing.T) {
+			conn := open(t)
+			apply(t, conn, member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1), "first_name": "Erika", "last_name": "Muster"}))
+			bad := `{"t":"members","pk":{"id":"m"},"set":[1]}`
+			q := `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES ('members.core', '0000019a1b2c-0003', ?, 1)`
+			if tbl == "sync_pending" {
+				q = `INSERT INTO sync_pending (scope, device_id, clock_epoch, hlc, op, reason) VALUES ('members.core', '` + devB + `', 1, '0000019a1b2c-0003', ?, 'test')`
+			}
+			if _, err := conn.Exec(q, bad); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := NewApplier(ctx, tx).Apply(purgeChange("m", "0000019a1b2c-0002", devA, tombstone)); err == nil || !strings.Contains(err.Error(), "erase members") {
+				t.Errorf("purge applied although a stored entry of its row could not be erased: %v", err)
+			}
+		})
 	}
 }
 
