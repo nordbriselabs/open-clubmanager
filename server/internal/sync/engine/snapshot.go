@@ -195,7 +195,7 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 	if err != nil {
 		return nil, nil
 	}
-	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Scope, plain)
+	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
 	if err != nil {
 		return nil, nil
 	}

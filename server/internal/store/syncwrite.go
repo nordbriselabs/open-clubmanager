@@ -91,6 +91,60 @@ func pkArgs(t db.Table, pk row) []any {
 	return args
 }
 
+// refuseErased refuses a local write that would set a value a purge erased
+// (docs/sync-protocol.md §15.3): a purged column, or on a row purged with
+// ["*"] any column except the primary key, foreign keys and created_at
+// (deleted_at included, the row cannot be restored). Every other device
+// ignores such a write, so it would only bring the value back here.
+func (w *writer) refuseErased(t db.Table, pkText string, set row) error {
+	rows, err := w.QueryContext(w.ctx,
+		`SELECT col FROM sync_field_clock WHERE tbl = ? AND pk = ? AND purged = 1`, t.Name, pkText)
+	if err != nil {
+		return err
+	}
+	marks := map[string]bool{}
+	for rows.Next() {
+		var col string
+		if err := rows.Scan(&col); err != nil {
+			rows.Close()
+			return err
+		}
+		marks[col] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(marks) == 0 {
+		return err
+	}
+	keep := map[string]bool{"created_at": true}
+	for _, c := range t.PK {
+		keep[c] = true
+	}
+	if marks["*"] {
+		fks, err := w.QueryContext(w.ctx, `SELECT "from" FROM pragma_foreign_key_list(?)`, t.Name)
+		if err != nil {
+			return err
+		}
+		for fks.Next() {
+			var c string
+			if err := fks.Scan(&c); err != nil {
+				fks.Close()
+				return err
+			}
+			keep[c] = true
+		}
+		fks.Close()
+		if err := fks.Err(); err != nil {
+			return err
+		}
+	}
+	for col := range set {
+		if marks[col] || (marks["*"] && !keep[col]) {
+			return fmt.Errorf("%w: %s %s was erased", ErrNotFound, t.Name, pkText)
+		}
+	}
+	return nil
+}
+
 // record writes the field clocks and the outbox entry of one op and returns
 // the updated_at value for the row.
 func (w *writer) record(t db.Table, pk row, set row) (string, error) {
@@ -99,6 +153,9 @@ func (w *writer) record(t db.Table, pk row, set row) (string, error) {
 	w.touched[t.Name] = true
 
 	pkText := op.EncodePK(pk)
+	if err := w.refuseErased(t, pkText, set); err != nil {
+		return "", err
+	}
 	var epoch int64
 	if err := w.QueryRowContext(w.ctx,
 		`SELECT COALESCE((SELECT clock_epoch FROM sync_clock_epochs WHERE scope = ?), 1)`, t.Scope).Scan(&epoch); err != nil {

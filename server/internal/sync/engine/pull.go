@@ -359,11 +359,18 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		return no(reject, "%v", err)
 	}
 	for i := range ops {
-		if err := replica.Validate(ctx, e.DB, s, &ops[i]); err != nil {
-			if errors.Is(err, replica.ErrUnsupported) {
-				return no(wait, "%v: please update the app", err)
+		// Rule 11: the allowlist and admitted forms of purges are those of
+		// the segment's schema version, not of this app's.
+		if err := replica.Validate(ctx, e.DB, h.Schema, s, &ops[i]); err != nil {
+			if errors.Is(err, replica.ErrInvalidPurge) {
+				return no(fatal, "%v", err)
 			}
 			return no(reject, "%v", err)
+		}
+		// Rule 11: a purge also needs rw on admin in the segment's ACL
+		// version, besides rw on the scope (rule 5).
+		if ops[i].Purge != nil && !v.Perm(device, db.ScopeAdmin).CanWrite() {
+			return no(fatal, "purge on %s: device has no rw on admin in ACL version %d", ops[i].T, h.ACLVersion)
 		}
 	}
 	// Rule 8, HLC range; and §12: ops ordered by ascending HLC.

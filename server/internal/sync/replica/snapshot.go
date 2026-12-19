@@ -25,10 +25,25 @@ type Cell struct {
 }
 
 // Row is the full state of one row in a snapshot, tombstones included.
+//
+// From PurgeSchema on, Purge holds the purges applied to the row (only
+// ["*"] so far, §15.1, §15.3). The cells of a purged row hold erased values
+// only; the clock of its ["*"] mark is the clock of its deleted_at cell,
+// which a ["*"] purge sets and freezes.
 type Row struct {
 	T     string          `json:"t"`
 	PK    map[string]any  `json:"pk"`
 	Cells map[string]Cell `json:"cells"`
+	Purge []string        `json:"purge,omitempty"`
+}
+
+// PurgeMark is the clock of a row's ["*"] purge as a snapshot asserts it.
+func (r *Row) PurgeMark() (Clock, bool) {
+	if !IsPurgeAll(r.Purge) {
+		return Clock{}, false
+	}
+	c, ok := r.Cells["deleted_at"]
+	return c.Clock, ok
 }
 
 // Snapshot is the plaintext of a snapshot file (§15.1): the full state of
@@ -87,9 +102,12 @@ func ReadState(ctx context.Context, tx *sql.Tx, scope db.Scope) (*Snapshot, erro
 			return nil, err
 		}
 		for i := range batch {
-			clocks, err := fieldClocks(ctx, tx, t.Name, op.EncodePK(batch[i].PK))
+			clocks, marks, err := fieldClocks(ctx, tx, t.Name, op.EncodePK(batch[i].PK))
 			if err != nil {
 				return nil, err
+			}
+			if marks[PurgeAll] {
+				batch[i].Purge = []string{PurgeAll}
 			}
 			for c, cell := range batch[i].Cells {
 				if clk, ok := clocks[c]; ok {
@@ -137,8 +155,11 @@ func (s *Snapshot) Encode() ([]byte, error) { return json.Marshal(s) }
 
 // DecodeSnapshot parses a snapshot plaintext strictly and checks it against
 // the local schema: every row and pending change belongs to scope, has the
-// table's primary key and names only known columns.
-func DecodeSnapshot(ctx context.Context, tx Queryer, scope db.Scope, plain []byte) (*Snapshot, error) {
+// table's primary key and names only known columns. Purge marks and purge
+// changes must meet the rules of §15.3 for the snapshot's schema version
+// (allowlist and admitted form; ErrInvalidPurge), and a purged row carries
+// its tombstone with the clock of the purge.
+func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope, plain []byte) (*Snapshot, error) {
 	var s Snapshot
 	if err := wire.DecodeStrict(plain, &s); err != nil {
 		return nil, fmt.Errorf("%w: snapshot: %v", ErrInvalidOp, err)
@@ -156,16 +177,25 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, scope db.Scope, plain []byt
 			set[c] = cell.V
 		}
 		o := op.Op{T: r.T, PK: r.PK, HLC: "000000000000-0000", Set: set}
-		if err := Validate(ctx, tx, scope, &o); err != nil {
+		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
+		}
+		if r.Purge != nil {
+			if err := checkPurge(schema, scope, r.T, r.Purge); err != nil {
+				return nil, err
+			}
+			clk, ok := r.PurgeMark()
+			if v, isText := r.Cells["deleted_at"].V.(string); !ok || !isText || v == "" || checkClock(clk, false) != nil {
+				return nil, fmt.Errorf("%w: snapshot %s: purged row without tombstone and clock", ErrInvalidPurge, r.T)
+			}
 		}
 	}
 	for i := range s.Pending {
 		ch := &s.Pending[i]
 		normalize(ch.PK)
 		normalize(ch.Set)
-		o := op.Op{T: ch.T, PK: ch.PK, HLC: ch.Clock.HLC, Set: ch.Set}
-		if err := Validate(ctx, tx, scope, &o); err != nil {
+		o := op.Op{T: ch.T, PK: ch.PK, HLC: ch.Clock.HLC, Set: ch.Set, Purge: ch.Purge}
+		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
 		}
 		for _, clk := range append(slices.Collect(maps.Values(ch.Clocks)), ch.Clock) {
@@ -208,6 +238,11 @@ func (a *Applier) Load(scope db.Scope, s *Snapshot) error {
 			if ch.Clock.Less(cell.Clock) {
 				ch.Clock = cell.Clock
 			}
+		}
+		// A purged row is applied as its purge (absorbing, §15.3): the
+		// cells of its purgeable columns are replaced with erased values.
+		if clk, ok := r.PurgeMark(); ok {
+			ch.Purge, ch.Clock = r.Purge, clk
 		}
 		res, err := a.Apply(ch)
 		if err != nil {

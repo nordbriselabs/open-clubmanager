@@ -894,7 +894,14 @@ rationale and the list of tables and columns erased for a member:
    that covers it. A row purged with `["*"]` keeps `deleted_at` from its
    newest `["*"]` purge op and cannot be restored. The result does not depend
    on arrival order. The marks are field clock rows with `purged = 1`, plus a
-   row with column `*` for a `["*"]` purge ([§20](#20-local-state)).
+   row with column `*` for a `["*"]` purge ([§20](#20-local-state)). On a
+   row marked with `["*"]`, the columns a purge never erases (primary key,
+   foreign keys, `created_at`) keep the normal field rule of
+   [§14.1](#141-fields), so that an edit of a foreign key ends the same
+   whether it arrives before or after the purge. A purge op on a row that
+   does not exist yet waits in `sync_pending` until the row arrives; it never
+   creates the row. In a snapshot, the clock of a row's `["*"]` mark is the
+   clock of its `deleted_at` cell.
 5. In the same transaction the device removes the purged values from every
    local table that copies synced values: it replaces them with the erased
    value in `sync_history`, `sync_outbox` and `sync_pending` (and records
@@ -985,16 +992,7 @@ Schema versions:
 | 6 | Column `assemblies.voting_min_age` (minimum voting age in full years, `NOT NULL DEFAULT 16`) | Ops of version 5 stay unchanged (a missing column keeps its value, on insert the default 16). An op of version 5 (or older) that names `assemblies.voting_min_age` is rejected. Snapshots of version 5 (or older) are loaded as they are; their assemblies have the minimum age 16. |
 | 7 | Columns `assemblies.quorum_kind` (`none`, `percent` or `count`, `NOT NULL DEFAULT 'none'`) and `assemblies.quorum_value` (`NOT NULL DEFAULT 0`), the quorum of a general meeting | Ops of version 6 stay unchanged (a missing column keeps its value, on insert the defaults `none` and 0). An op of version 6 (or older) that names one of the two columns is rejected. Snapshots of version 6 (or older) are loaded as they are; their assemblies have no quorum. A pair that does not fit (unknown kind, value out of range) reads as `none`. |
 | 8 | New table `assembly_resolutions` in `members.core` (resolutions with counted votes per agenda item) | Ops of version 7 stay unchanged. An op of version 7 (or older) that targets `assembly_resolutions` is rejected. Snapshots of version 7 (or older) are loaded as they are; they have no resolutions. |
-
-**Planned:** purge ops ([§15.3](#153-erasure-gdpr)) and purges recorded in
-snapshot rows ([§15.1](#151-snapshots)) raise the version to the next free
-number (9 at the time of [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md))
-with the first change that writes or applies them; the row is added to the
-table then. Upcaster: ops of the previous version stay unchanged; an op of
-the previous version (or older) that carries `purge` is rejected; snapshots
-of older versions are loaded as they are (they contain no purges). An app of
-an older version waits at segments of the new version and asks for an
-update; it keeps erased values until it is updated.
+| 9 | Purge ops ([§15.3](#153-erasure-gdpr)) and purge marks in snapshot rows ([§15.1](#151-snapshots)); only `["*"]` on the allowlist of [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 3 | Ops of version 8 stay unchanged. An op of version 8 (or older) that carries `purge` is rejected. Snapshots of version 8 (or older) are loaded as they are; a purge mark in one makes it invalid. An app of version 8 or older waits at segments of version 9 and asks for an update; it keeps erased values until it is updated. |
 
 ## 17. Device lifecycle
 
@@ -1237,7 +1235,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint, highest accepted ACL version and hash |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
-| `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`; planned with purges ([§15.3](#153-erasure-gdpr)): a flag `purged` on purged columns and a row with column `*` for rows purged with `["*"]` |
+| `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
