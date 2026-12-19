@@ -3,7 +3,8 @@
 - **Status:** Draft. Needs review by someone with cryptography experience
   before implementation is used with real data.
 - **Protocol version:** 1
-- **Based on:** [ADR 0001](adr/0001-collaboration-and-sync-architecture.md)
+- **Based on:** [ADR 0001](adr/0001-collaboration-and-sync-architecture.md),
+  partly superseded by [ADR 0003](adr/0003-no-server-mode-or-browser-access.md)
 - **Data model:** [data-model.md](data-model.md)
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
@@ -28,7 +29,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 16. [Schema evolution](#16-schema-evolution)
 17. [Device lifecycle](#17-device-lifecycle)
 18. [Transports](#18-transports)
-19. [Server mode](#19-server-mode)
+19. [Server mode (removed)](#19-server-mode-removed)
 20. [Local state](#20-local-state)
 21. [Security considerations](#21-security-considerations)
 22. [Required changes to the current data layer](#22-required-changes-to-the-current-data-layer)
@@ -54,7 +55,9 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 - Real-time collaboration (seconds of latency are fine, minutes are acceptable).
 - Hiding metadata: the number of devices, scope names, timing and size of
   changes are visible to the storage provider (see [§21](#21-security-considerations)).
-- Per-group visibility in folder mode (only in server mode, see [§19](#19-server-mode)).
+- Per-group visibility (e.g. a coach sees only their group). It would need
+  per-group keys and re-keying; there is no server that could provide it
+  ([ADR 0003](adr/0003-no-server-mode-or-browser-access.md)).
 - Merging text edits within a field. Field values are replaced as a whole.
 
 ## 2. Terms
@@ -956,8 +959,8 @@ Steps:
    - The code does not contain the club id or the storage location, so it
      stays short enough to type. The joining device learns the club from
      `club.json` in the storage location the person selects.
-   - For WebDAV and server storage, the app additionally offers a QR code or
-     link that contains the storage URL together with the code.
+   - For WebDAV storage, the app additionally offers a QR code or link that
+     contains the storage URL together with the code.
    - 80 bits are enough because the secret is only used for the HMAC proof,
      invites expire after 7 days, and the safety code check follows.
 2. **Access to storage:** the person must get access to the shared folder or
@@ -1144,39 +1147,18 @@ Because files are immutable, transports do not need locking.
   and MUST NOT forward credentials to another origin or follow redirects that
   downgrade to HTTP. The password is stored in the OS keychain.
 
-### 18.4 ServerTransport
+### 18.4 ServerTransport (removed)
 
-HTTP API of the Open ClubManager server ([§19](#19-server-mode)). Same
-operations, plus server-side checks.
+Removed by [ADR 0003](adr/0003-no-server-mode-or-browser-access.md). There
+is no transport to an Open ClubManager server. The section number is kept so
+that references stay stable.
 
-## 19. Server mode
+## 19. Server mode (removed)
 
-The server is the same Go binary started with `--serve`.
-
-Deployments accessed over a network MUST provide HTTPS. Clients MUST validate
-the server certificate; credentials and JWTs MUST NOT be sent over plaintext.
-A deployment behind a reverse proxy is responsible for TLS termination.
-
-**As a transport:**
-- Devices authenticate with a challenge signed by their device key.
-- `List` and `Get` return only scopes the device may read, according to the
-  current ACL.
-- `Create` checks the signature, the `rw` permission and `seq`/`prev`
-  continuity before storing a segment.
-- This adds enforcement on top of the cryptography and stops invalid data
-  from reaching other devices.
-
-**For browser access:**
-- The server MAY be added to the ACL as a device (role `board` or a custom
-  role). It then decrypts and maintains its own SQLite and serves the web UI.
-- Browser users log in with username and password (JWT, as today). The
-  server checks their rights per request. This is the only place where
-  **per-group visibility** (e.g. a coach only sees their group) is possible.
-- Changes made through the browser are written by the server device. The
-  local audit trail records the browser user.
-
-A server that is an ACL device can read everything its role allows. A club
-that does not want this uses the server only as a transport.
+Removed by [ADR 0003](adr/0003-no-server-mode-or-browser-access.md). The Go
+backend listens only on `127.0.0.1` for the desktop UI. It has no `--serve`
+mode, serves no web frontend to the network and offers no remote login. The
+section number is kept so that references stay stable.
 
 ## 20. Local state
 
@@ -1204,7 +1186,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Storage provider or person with folder access but no keys | Sees metadata: device ids, scopes, number and size of segments, times, names in the ACL | Content is encrypted. Names in the ACL are a known leak and could be encrypted in the `admin` scope in a later version. |
 | Person with folder read access | Join requests expose the invitee's name, device id, and public keys; a malicious transport can also withhold newer files | Treat requests and ACL metadata as visible to folder readers. Do not put sensitive information in the request name; remove request files after approval. Enrollment pins an authenticated checkpoint, but folder-only sync cannot prove that later files are not being withheld. |
 | Same, with write access | Can delete files, block a stream by pre-creating an invalid file at its next immutable path, or corrupt/withhold data | Signatures and hash chains detect altered files. Missing sequence numbers are detected when a later sequence or checkpoint exists; deletion of a stream's last file cannot be detected from the share alone. A blocked stream requires device replacement and recovery of unsent local operations ([§17.4](#174-revoking-a-device)). Devices keep local copies only of scopes they can read; keep independent backups. |
-| Network attacker on WebDAV or remote server mode | Could steal credentials or impersonate the server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport), [§19](#19-server-mode)). |
+| Network attacker on WebDAV | Could steal credentials or impersonate the WebDAV server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport)). |
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
@@ -1228,7 +1210,7 @@ sync core:
    `docs/data-model.md`.
 2. **`users` becomes local.** Identity for sync is the device ([§5](#5-identities-and-keys)).
    - Password hashes MUST NOT be synced.
-   - `users` stays as the login table for local and browser access.
+   - `users` stays as the local login table of the desktop app.
 3. **`audit_log` becomes local.** The signed segments already are the audit
    trail. The history view reads `sync_history` and local entries.
    - Today every write of every device would need `rw` on `admin` to sync
@@ -1280,3 +1262,9 @@ cryptographic review before using this draft with real member or banking data.
    ([§18.2](#182-localfoldertransport)) stay. In addition, the UI MUST offer a
    "Sync now" button that flushes the outbox and lists immediately.
    Real-time sync is not a goal.
+9. **No server mode and no browser access**
+   ([ADR 0003](adr/0003-no-server-mode-or-browser-access.md)). Devices sync
+   only through storage the club already has
+   ([§18.2](#182-localfoldertransport), [§18.3](#183-webdavtransport)).
+   §18.4 and §19 are removed. Per-group visibility is therefore not available
+   ([§1](#1-goals-and-non-goals)).

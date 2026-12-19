@@ -63,7 +63,7 @@ UI texts are given in German, the primary language of the app. They go into
 |---|---|---|
 | Club with sync | **Zusammenarbeit** / „Verein gemeinsam verwalten“ | |
 | Local mode | „Nur auf diesem Gerät“ | |
-| Transport / sync root | **Speicherort** | „Gemeinsamer Ordner“ or „Server“ |
+| Transport / sync root | **Speicherort** | „Gemeinsamer Ordner“ or „Nextcloud direkt“ (WebDAV) |
 | Device | **Gerät** | Always with person and device name: „Erika – Laptop“ |
 | Role | **Rolle** | Vorstand, Kassierer, Schriftführer, Übungsleiter, Gerätewart |
 | Scope | **Bereich** | Only in role descriptions: „Mitglieder“, „Kontaktdaten“, „Bankdaten“, „Finanzen“, „Inventar“, „Verwaltung“ |
@@ -156,9 +156,6 @@ Wo sollen die gemeinsamen Daten liegen?
 ( ) Nextcloud direkt (ohne Sync-Programm)
     Adresse: [https://cloud.beispiel.de/remote.php/dav/files/…]
     Benutzer: [        ]  App-Passwort: [        ]  [Wie geht das?]
-
-( ) Eigener Server
-    Adresse: [https://verein.beispiel.de]
 ```
 
 - **Folder suggestions:** the app looks for typical sync folders
@@ -272,7 +269,6 @@ Das geht nicht über Open ClubManager, sondern bei eurem Anbieter.
   provider's own help page. Screenshots go out of date with every provider
   UI change and nobody can maintain them reliably.
 - The guide shows the folder name to share.
-- For „Eigener Server“ this step is skipped.
 
 ### Step 3 – Einladungscode
 
@@ -309,8 +305,8 @@ From [F1](#f1-first-start) → „Ich habe eine Einladung“.
    saved in that case, so the person can simply correct the code.
 2. **Speicherort:**
    - The code only identifies the invite. The app asks where the club's data
-     is: „Gemeinsamer Ordner“, „Nextcloud direkt“ or „Server“. A QR code or
-     link for WebDAV/server already contains the address.
+     is: „Gemeinsamer Ordner“ or „Nextcloud direkt“ (WebDAV). A QR code or
+     link for WebDAV already contains the address.
    - For a folder: „Wähle den Ordner aus, den <Einladende Person> mit dir
      geteilt hat.“ The app offers detected folders that contain a club, and
      „Anderen Ordner angeben …“ with a path field and „Durchsuchen …“, as in
@@ -390,7 +386,7 @@ Settings → Zusammenarbeit → Personen & Geräte:
 ```
 Erika Mustermann           Kassierer         [Rolle ändern] [⋯]
    Laptop                  zuletzt aktiv: heute 14:02
-   Handy                   zuletzt aktiv: vor 3 Tagen
+   Vereins-PC              zuletzt aktiv: vor 3 Tagen
 Max Muster                 Übungsleiter      [Rolle ändern] [⋯]
    PC                      zuletzt aktiv: vor 2 Wochen
 ```
@@ -610,15 +606,16 @@ Decided after the first draft:
 
 1. **Short invite code.** The code contains only the invite id and secret
    (24 characters, e.g. `7K2P-QX3M-4TFA-W3RB-NC5H-Y6LD`). The club is found
-   through the storage location; for WebDAV and server a QR code or link
-   carries the address. Spec §17.2 is updated accordingly.
+   through the storage location; for WebDAV a QR code or link carries the
+   address. Spec §17.2 is updated accordingly.
 2. **One club per device in v1.** If a device that already belongs to a club
    uses an invite, the app explains: „Auf diesem Gerät ist schon ein Verein
    eingerichtet. Mehrere Vereine werden noch nicht unterstützt.“
 3. **Only the five default roles in v1.** The ACL format already supports
    custom roles; the editor comes later. The Rollen tab is read-only.
-4. **Desktop only in v1.** Mobile access comes later via the browser in
-   server mode. Cloud-folder sync on phones is not reliable enough.
+4. **Desktop only.** There is no mobile access and no browser access
+   ([ADR 0003](../adr/0003-no-server-mode-or-browser-access.md)).
+   Cloud-folder sync on phones is not reliable enough.
 5. **Provider guides as text without screenshots**, with a link to the
    provider's help (see [F3](#f3-inviting-a-person)).
 6. **No leave request.** [F13](#f13-leaving-collaboration) asks the person
