@@ -1264,9 +1264,11 @@ Steps:
    finds, shows the receipt, accepts the code only then, compares it in
    constant time (three attempts; the join fails after the third wrong one),
    verifies the checkpoint, finds itself in the ACL, pins the checkpoint,
-   writes a completion note signed with its own device key (it means
-   "checkpoint accepted", not "scopes complete"), and only then unwraps the
-   keys and syncs.
+   makes the first attempt to write a completion note signed with its own
+   device key (it means "checkpoint accepted", not "scopes complete"), and
+   only then unwraps the keys and syncs. Unwrapping waits only for pinning
+   and that first write attempt; only deleting the checkpoint file waits
+   until the note is recorded (read back).
    If no checkpoint it can fix arrives within 14 days after it first sees
    itself `active` in an ACL version, or no matching code is typed within
    14 days after fixing, the join fails; a failed join needs a revocation of

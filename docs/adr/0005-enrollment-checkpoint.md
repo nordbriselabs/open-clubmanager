@@ -145,11 +145,14 @@ trailing data reject it):
     again from the folder), names in `prev` another hash than the header.
     Then **approval fails** before the ACL version is written, with a
     security warning that names the scope and the snapshot author. If that
-    segment is not available (withheld or still syncing; compaction cannot
-    have removed it: it deletes a stream's segments only up to `L[d]`, the
-    minimum of that stream's frontier over all kept snapshots, ADR 0004
-    section 8, and the pinned snapshot is kept, so `L[d]` is at most its
-    header `seq`), the header is
+    segment is not available (withheld or still syncing; compaction has
+    normally not removed it: it deletes a stream's segments only up to
+    `L[d]`, the minimum of that stream's frontier over all kept snapshots,
+    ADR 0004 section 8, and the pinned snapshot is normally kept, so `L[d]`
+    is at most its header `seq`; for the edge case in which compaction
+    deletes the pinned snapshot see "Which snapshot is pinned" below and
+    ADR 0004 section 7, and the row "Pinned snapshot missing" of section 7),
+    the header is
     trusted as §15.1 says and approval goes on. The floor is then the
     admin's higher own position, and the new device detects the fork
     itself: the segment at `seq + 1` it applies after the snapshot names in
@@ -281,8 +284,11 @@ is shown on the new device only.
 **Writing the note.** The new device builds the note once, stores its exact
 bytes in `sync_club` and writes them to the path. The `.done` path is
 predictable (the `.ckp` name is visible in the folder), so a folder writer
-may occupy it first. The device therefore reads the file at the path: if it
-is missing, it creates it; if it is not byte-identical to its own note, it
+may occupy it first. The device therefore checks the file at the path: if
+it is missing, it creates it; if its size before download differs from the
+length of its own note (at most 2,048 bytes), it treats it as foreign
+without downloading it, deletes it and creates its own; otherwise it reads
+it, and if it is not byte-identical to its own note, it
 deletes it and creates its own (added to the deletions of §6). It records in
 `sync_club` that the note was written only after it read back exactly its
 own bytes from the path; until then it repeats this on every sync. The note
@@ -456,11 +462,14 @@ section 7. Exactly one: it checks, stopping at the first failure:
 
 Then it **pins** the checkpoint in `sync_club` (§20: "enrollment
 checkpoint", together with the ACL version and hash as the highest accepted
-ones), leaves the status "joining", writes the completion note (section 3)
-and, once the note is recorded, deletes the checkpoint file. Only
-after pinning does it unwrap keys or read segments and snapshots. After the
-join it no longer reads `checkpoints/<own device_id>/`; a file that appears
-there later is ignored.
+ones), leaves the status "joining", makes the first attempt to write the
+completion note (section 3) and then unwraps keys and reads segments and
+snapshots; never before pinning. Unwrapping waits only for pinning and that
+first write attempt, not for the note to be recorded. Only deleting the
+checkpoint file waits until the note is recorded (read back, section 3).
+After the join it no longer reads `checkpoints/<own device_id>/`, except
+its own completion note and the fixed checkpoint file until the note is
+recorded; any other file that appears there is ignored.
 
 ### 6. Starting the scopes
 
@@ -559,6 +568,7 @@ For each scope of the checkpoint:
 | The checkpoint is valid but the folder later offers a lower or different ACL chain | §8.4: refused; only a root-signed fork resolution (§8.3) may select another branch. If the selected branch does not admit the device, it is not a member and is told so. |
 | Pinned snapshot missing | The scope stays incomplete (the file may still be syncing). Fallback only as ADR 0004 section 7 says: to a valid, usable snapshot that passes the acceptance rules of section 6 (`kind: "streams"`), whose ACL version extends `acl` and whose stream frontiers are at or beyond the checkpoint's `frontiers`; the sync status names the replacement. Never an older snapshot. Without such a snapshot the scope stays incomplete and the device asks for a new invitation, as §15.1 and ADR 0004 section 7 say. Here "the checkpoint's frontiers" means the floors (section 2). This is stricter than §15.1 and ADR 0004 section 7, which compare with the frontiers a checkpoint names (by §8.4 literally, the snapshot's): the device never saw the missing snapshot, so it does not know its header frontiers, and the floors are the only frontiers it can compare with. The floors of the fallback count as reached by rule 2 of section 6 (or rule 1 where a frontier equals the floor). |
 | A file at the pinned snapshot path with another hash, a pinned snapshot that fails §15.1, or one whose header frontier exceeds a floor | Not used; security warning; the scope stays incomplete and falls back only as in the previous row. |
+| After pinning, a scope key cannot be unwrapped: the wrapped key is missing, does not decrypt with the device's own key, or was replaced | The scope stays incomplete; security warning. The message explicitly asks the person to inform the admin device. |
 | Segments up to a floor are missing (withheld or still syncing) and no base reaches the floor | The stream waits (§13.1); the scope stays incomplete and is not reported converged. |
 | A segment at a floor `seq` has another hash | The stream is quarantined from that `seq` (§13.2 handling of rejected segments) with a security warning. |
 | The segment right after the pinned snapshot's frontier names in `prev` another hash than the header (the admin was beyond the header, section 2) | The snapshot and the admin's position belong to different forks: the stream is quarantined from that `seq` (§13.2) with a security warning naming the snapshot author; the scope stays incomplete. |
@@ -575,9 +585,9 @@ nobody tells the admin about such a failure, the admin device's check at
 the deadline of section 3 finds no completion note, shows "Beitritt nicht
 abgeschlossen" and offers the revocation; so does a receipt that does not
 match (section 4). Problems found after pinning (rows of this table about
-snapshots, segments, floors and the ACL chain) leave a scope incomplete on
-the new device; the note was already written, so the admin device does not
-see them and learns of them only from the person. The messages are
+scope keys, snapshots, segments, floors and the ACL chain) leave a scope
+incomplete on the new device; the note was already written, so the admin
+device does not see them and learns of them only from the person. The messages are
 written for club officials: they say what to do, not which check failed in
 which byte.
 
@@ -616,7 +626,9 @@ which byte.
   device's message says to revoke this device and invite it again; after its
   14 days the join fails as in section 7. A device that an old app approved
   and that already joined with an old app stays as it is (as every device
-  that joined before this ADR).
+  that joined before this ADR). Under "Release coupling" below this case
+  practically no longer occurs: a new device sends only v2 requests, which
+  an old admin app does not approve.
 - **Release coupling.** A new device whose app does not handle checkpoints
   would ignore the checkpoint, show no receipt and write no completion
   note; it would join by trust on first use, and after the deadline the
@@ -735,8 +747,12 @@ Release coupling of section 9: #380 is merged first, #394 only after #380,
    note (written before the checkpoint file is deleted, recorded only after
    reading back its own bytes, written again after a crash only while the
    checkpoint file is still there), restore carry-over. Go tests for an
-   **occupied `.done` path** (a foreign file there is replaced, the note is
-   recorded only after its own bytes read back), a crash before the record
+   **occupied `.done` path** (a foreign file there is replaced, a file whose
+   size differs from the own note is replaced without being downloaded, the
+   note is recorded only after its own bytes read back), a scope key that
+   cannot be unwrapped after pinning (missing, not decryptable with the own
+   key, or replaced: scope incomplete, security warning asking the person
+   to inform the admin device), a crash before the record
    with and without the checkpoint file in the folder, and for withheld, older and
    manipulated files: a forged checkpoint with a wrong code, two files,
    ignored names (conflict copy, temporary file, `.DS_Store`) next to the one checkpoint file, a second
