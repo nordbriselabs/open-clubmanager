@@ -5,7 +5,7 @@ routes:
 
 # General meeting
 
-Prepare the general meeting: date, period of notice, agenda, invitation and voting roll in one place.
+Prepare and run the general meeting: date, period of notice, agenda, invitation, voting roll and quorum in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -68,13 +68,47 @@ The day of the meeting is the date of the event in its time zone. Under **Voting
 !!! note "Mind your statutes"
     Open ClubManager only checks membership and age. Further rules of your statutes (e.g. no vote for supporting members or members in arrears) you have to apply to the list yourself.
 
+## Attendance and quorum
+
+Under **Attendance and quorum** you see at a glance during the meeting:
+
+- **Voters present**: how many members entitled to vote are recorded as present,
+- **Voters in total**: how many members may vote according to the voting roll,
+- **Quorum reached**: yes or no.
+
+The figures update with every entry.
+
+**When the meeting has a quorum** is set under **Quorum**. Enter the value from your statutes:
+
+| Setting | Quorum reached when … |
+|---|---|
+| **No quorum** (default) | always, however many are present |
+| **Percent of voters** (1 to 100) | at least that percentage of the voters is present. Open ClubManager rounds **up** to whole people: 50 % of 9 voters is 4.5, so 5 are needed. |
+| **Number of voters** (1 to 100,000) | at least that many voters are present |
+
+The setting is saved as soon as you leave the field.
+
+**Record attendance:** **Record attendance** opens the attendance list of the day of the meeting right on the page. Tap "present", "excused" or "unexcused" for each member; "All present" marks every member not yet recorded at once. It is the same attendance as under [Attendance](anwesenheit.md), so you can also record it there.
+
+Only **present members entitled to vote** count. Not counted are:
+
+- people present below the minimum age, people who are no members on the day of the meeting, and guests,
+- present members **without birthday**: Open ClubManager points them out separately. Check their right to vote on site and add the birthday; then they count.
+
+Members recorded as "excused" or "unexcused" do not count as present.
+
+!!! note "Only a calculator"
+    Open ClubManager only computes with the values entered and does not check them against your statutes. Whether the meeting really has a quorum is for the chair to determine.
+
 ## Who may do what?
 
-| Role | Meeting, agenda and minimum age | Invitation and voting roll |
-|---|---|---|
-| **Administrator**, **Secretary** | create, change, delete | view, download |
-| **Treasurer**, **Trainer**, **Read Only** | view | view, download |
+| Role | Meeting, agenda, minimum age and quorum | Invitation and voting roll | Attendance at the meeting |
+|---|---|---|---|
+| **Administrator**, **Secretary** | create, change, delete | view, download | record |
+| **Treasurer** | view | view, download | record |
+| **Read Only** | view | view, download | view |
+| **Trainer** | view | view, download | see the quorum only |
 
-With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda and minimum age are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
+With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda, minimum age, quorum and attendance are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
 
 Deleting the event also removes period of notice and agenda. If you change the category to another one, the agenda is kept and shows again when you set the category back.
