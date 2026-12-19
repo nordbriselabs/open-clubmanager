@@ -8,6 +8,8 @@
 //   issue-close <n>                             issues only, state=closed             "closed #N"
 //   pr-create --title T --body-file F           head = current claude/… branch        "created #N"
 //   pr-close <n> | pr-update-branch <n>         open bot PRs on claude/… branches     "closed #N" / "updated #N"
+//   dependabot-rebase <n>                       fixed "@dependabot rebase" on an open, unqueued
+//                                               Dependabot PR, at most once a day     "rebase requested #N"
 //   milestone-create --title T | milestone-close <number>
 // Every write goes to origin, except harness-issue (fixed target). There is no kind that removes
 // labels, edits bodies or titles, deletes, merges or posts reviews. JSON goes to gh on stdin
@@ -27,6 +29,10 @@ const STATUS_TITLE = 'Autopilot';
 /** The founder's control labels: an issue carrying one is closed only by the founder. */
 const FOUNDER_LABELS = ['on-hold', 'autopilot-stop'];
 const SYNC_PREFIX = 'claude/harness-sync-';
+const DEPENDABOT = 'dependabot[bot]';
+/** The only Dependabot command agents send; any other one (merge, ignore …) bypasses the gate. */
+const REBASE_COMMAND = '@dependabot rebase';
+const REBASE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CLAUDE_BRANCH = /^claude\/[\w./-]+$/;
 const NUMBER = /^[1-9]\d*$/;
 const LABEL = /^[A-Za-z0-9:._ -]{1,50}$/;
@@ -37,7 +43,7 @@ const MAX_BODY = 65536;
 const USAGE = `usage: gh-write.mjs <kind> [args]
   issue-create --title T --label L [--label L2 …] [--milestone <title>] --body-file F
   harness-issue --title T --body-file F | comment <n> --body-file F | issue-close <n>
-  pr-create --title T --body-file F | pr-close <n> | pr-update-branch <n>
+  pr-create --title T --body-file F | pr-close <n> | pr-update-branch <n> | dependabot-rebase <n>
   milestone-create --title T | milestone-close <number>`;
 
 /**
@@ -52,6 +58,7 @@ const KINDS = {
   'pr-create': { num: false, opts: { '--title': { required: true }, '--body-file': { required: true } } },
   'pr-close': { num: true, opts: {} },
   'pr-update-branch': { num: true, opts: {} },
+  'dependabot-rebase': { num: true, opts: {} },
   'milestone-create': { num: false, opts: { '--title': { required: true } } },
   'milestone-close': { num: true, opts: {} },
 };
@@ -186,7 +193,7 @@ function numberOf(created, what) {
 
 /**
  * @typedef {{ghJson: (e: string) => any, ghSend: (m: string, e: string, p: object) => any,
- *   remote: () => string | null, branch: () => string, readBody: (f: string) => string}} Deps
+ *   remote: () => string | null, branch: () => string, readBody: (f: string) => string, now: () => number}} Deps
  */
 
 /**
@@ -208,6 +215,37 @@ async function ownPullHead(base, repo, n, d) {
   }
   if (!/^[0-9a-f]{40}$/.test(pr.head.sha)) throw new Error('unexpected head SHA');
   return /** @type {string} */ (pr.head.sha);
+}
+
+/**
+ * Asks Dependabot to rebuild PR n on the latest default branch. Only for an open Dependabot PR on
+ * a dependabot/ branch in this repo that is not queued: a rebase changes the head, and a queued
+ * PR would then merge a head nobody reviewed. At most one request per PR within 24 hours.
+ * @param {string} base @param {string} repo @param {number} n @param {Deps} d
+ */
+async function requestDependabotRebase(base, repo, n, d) {
+  const pr = await d.ghJson(`${base}/pulls/${n}`);
+  if (!isObject(pr) || !isObject(pr.user) || typeof pr.user.login !== 'string' || !isObject(pr.head)
+    || typeof pr.head.ref !== 'string' || typeof pr.state !== 'string') {
+    throw new Error('unexpected pull request shape');
+  }
+  if (pr.state !== 'open') throw new Error(`refused: #${n} is not open`);
+  if (!same(pr.user.login, DEPENDABOT) || !pr.head.ref.startsWith('dependabot/')) throw new Error(`refused: #${n} is not a Dependabot PR`);
+  if (!isObject(pr.head.repo) || typeof pr.head.repo.full_name !== 'string' || !same(pr.head.repo.full_name, repo)) {
+    throw new Error(`refused: the head of #${n} is not in ${repo}`);
+  }
+  if (pr.auto_merge !== null) throw new Error(`refused: #${n} is queued; a rebase would merge an unreviewed head`);
+  const comments = await fetchAll(`${base}/issues/${n}/comments`, { ghJson: d.ghJson });
+  const now = d.now();
+  for (const c of comments) {
+    if (!isObject(c) || !isObject(c.user) || typeof c.user.login !== 'string') throw new Error('unexpected comment entry');
+    if (!same(c.user.login, BOT) || typeof c.body !== 'string' || c.body.trim() !== REBASE_COMMAND) continue;
+    const at = Date.parse(typeof c.created_at === 'string' ? c.created_at : '');
+    if (Number.isNaN(at)) throw new Error('unexpected comment entry');
+    if (now - at < REBASE_INTERVAL_MS) throw new Error(`refused: a rebase of #${n} was requested less than 24 hours ago`);
+  }
+  const created = await d.ghSend('POST', `${base}/issues/${n}/comments`, { body: REBASE_COMMAND });
+  if (!isObject(created)) throw new Error('unexpected response when commenting');
 }
 
 /**
@@ -238,6 +276,8 @@ async function run(kind, n, opts, repo, d) {
       return `created ${HARNESS_REPO}#${numberOf(created, 'issue')}`;
     }
     case 'comment': {
+      // Dependabot obeys commands from anyone with write access, "@dependabot merge" included.
+      if (/@dependabot\b/i.test(body)) throw new Error('refused: the body addresses Dependabot; use dependabot-rebase');
       const created = await d.ghSend('POST', `${base}/issues/${n}/comments`, { body });
       if (!isObject(created)) throw new Error('unexpected response when commenting');
       return `commented #${n}`;
@@ -278,6 +318,9 @@ async function run(kind, n, opts, repo, d) {
       await d.ghSend('PUT', `${base}/pulls/${n}/update-branch`, { expected_head_sha: sha });
       return `updated #${n}`;
     }
+    case 'dependabot-rebase':
+      await requestDependabotRebase(base, repo, /** @type {number} */ (n), d);
+      return `rebase requested #${n}`;
     case 'milestone-create': {
       const all = await fetchAll(`${base}/milestones?state=all`, { ghJson: d.ghJson });
       if (all.some((m) => !isObject(m) || m.title === title)) throw new Error('refused: a milestone with that title exists');
@@ -307,6 +350,7 @@ export async function main(argv, deps = {}) {
     remote: deps.remote ?? originRepo,
     branch: deps.branch ?? currentBranch,
     readBody: deps.readBody ?? readBodyFile,
+    now: deps.now ?? Date.now,
   };
   const repo = d.remote();
   if (!repo) return { code: 1, stdout: '', stderr: `gh-write ${kind}: cannot determine repo from git remote origin\n` };
