@@ -193,7 +193,7 @@ clears its flag.
 | Local table | Content |
 | --- | --- |
 | `sync_device` | One row: own `device_id`, public keys, local HLC |
-| `sync_field_clock` | Last writer per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id` |
+| `sync_field_clock` | Last writer per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`; `purged = 1` marks a column erased by a purge, and a row with column `*` a row purged with `["*"]` ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md)) |
 | `sync_outbox` | Local ops not yet written to a segment, in order, with scope and clock epoch |
 | `sync_conflicts` | Rows flagged as duplicate of a unique value, with the row that keeps it |
 | `sync_club`, `sync_acl`, `sync_keys`, `sync_key_drafts`, `sync_invites` | Identity layer: pinned club, accepted ACL chain, wrapped scope keys, invites |

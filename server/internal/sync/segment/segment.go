@@ -370,5 +370,6 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // 5 adds the event category assembly with the tables assemblies and
 // assembly_agenda_items (#318); 6 adds assemblies.voting_min_age (#320);
 // 7 adds assemblies.quorum_kind and quorum_value (#321); 8 adds
-// assembly_resolutions (#322).
-const SchemaVersion = 8
+// assembly_resolutions (#322); 9 adds purge ops and purge marks in
+// snapshots (#337, ADR 0004; replica.PurgeSchema).
+const SchemaVersion = 9

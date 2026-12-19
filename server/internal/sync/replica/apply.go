@@ -42,12 +42,16 @@ func (c Clock) Less(o Clock) bool {
 
 // Change writes columns of one row. Every column carries Clock unless
 // Clocks names its own (snapshots keep one clock per field).
+//
+// A change with Purge (only ["*"] so far, §15.3) erases the row: Clock is
+// the clock of the purge, and Set carries its tombstone (deleted_at).
 type Change struct {
 	T      string           `json:"t"`
 	PK     map[string]any   `json:"pk"`
 	Set    map[string]any   `json:"set"`
 	Clock  Clock            `json:"clock"`
 	Clocks map[string]Clock `json:"clocks,omitempty"`
+	Purge  []string         `json:"purge,omitempty"`
 }
 
 func (ch *Change) clockOf(col string) Clock {
@@ -59,7 +63,7 @@ func (ch *Change) clockOf(col string) Clock {
 
 // FromOp turns a verified op into a change with the clock of its segment.
 func FromOp(o op.Op, clockEpoch uint64, device string) Change {
-	return Change{T: o.T, PK: o.PK, Set: o.Set, Clock: Clock{Epoch: clockEpoch, HLC: o.HLC, Device: device}}
+	return Change{T: o.T, PK: o.PK, Set: o.Set, Purge: o.Purge, Clock: Clock{Epoch: clockEpoch, HLC: o.HLC, Device: device}}
 }
 
 // Queryer is a *sql.DB or *sql.Tx. The database has a single connection, so
@@ -71,8 +75,10 @@ type Queryer interface {
 // column describes one column of a synced table.
 type column struct {
 	name       string
+	typ        string
 	notNull    bool
 	hasDefault bool
+	dflt       sql.NullString
 	pk         bool
 }
 
@@ -106,17 +112,18 @@ func meta(ctx context.Context, tx Queryer, table string) (*tableMeta, error) {
 		return nil, fmt.Errorf("replica: %s is not a synced table", table)
 	}
 	m := &tableMeta{Table: t, columns: map[string]column{}}
-	rows, err := tx.QueryContext(ctx, `SELECT name, "notnull", dflt_value IS NOT NULL, pk FROM pragma_table_info(?)`, table)
+	rows, err := tx.QueryContext(ctx, `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(?)`, table)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var c column
 		var pk int
-		if err := rows.Scan(&c.name, &c.notNull, &c.hasDefault, &pk); err != nil {
+		if err := rows.Scan(&c.name, &c.typ, &c.notNull, &c.dflt, &pk); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		c.hasDefault = c.dflt.Valid
 		c.pk = pk > 0
 		m.columns[c.name] = c
 	}
@@ -148,14 +155,14 @@ func meta(ctx context.Context, tx Queryer, table string) (*tableMeta, error) {
 // §10 or targets a table outside its segment's scope (§13.2 rule 9).
 var ErrInvalidOp = errors.New("replica: invalid op")
 
-// ErrUnsupported is returned by Validate for valid ops this version cannot
-// apply yet (erasure, §15.3). The stream waits, as for a newer schema.
-var ErrUnsupported = errors.New("replica: op not supported by this version")
-
 // Validate checks an op against the local schema: the table belongs to
 // scope, the primary key has exactly the table's key columns, and set names
-// only known columns (never updated_at) with scalar values.
-func Validate(ctx context.Context, tx Queryer, scope db.Scope, o *op.Op) error {
+// only known columns (never updated_at) with scalar values. An op with
+// purge must also meet the rules of §15.3 for the schema version of its
+// segment (allowlist, form, set; ErrInvalidPurge). The ACL rule for purges
+// (rw on admin) is checked by the caller, which knows the segment's ACL
+// version.
+func Validate(ctx context.Context, tx Queryer, schema int, scope db.Scope, o *op.Op) error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrInvalidOp}, args...)...)
 	}
@@ -199,8 +206,8 @@ func Validate(ctx context.Context, tx Queryer, scope db.Scope, o *op.Op) error {
 			return bad("%s.%s: primary key column set to null", o.T, c)
 		}
 	}
-	if len(o.Purge) > 0 {
-		return fmt.Errorf("%w: purge (§15.3)", ErrUnsupported)
+	if o.Purge != nil {
+		return validatePurgeOp(schema, scope, o)
 	}
 	return nil
 }
@@ -249,20 +256,60 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 		return Result{}, err
 	}
 
-	stored, err := fieldClocks(a.ctx, a.tx, ch.T, pkText)
+	stored, marks, err := fieldClocks(a.ctx, a.tx, ch.T, pkText)
 	if err != nil {
 		return Result{}, err
 	}
+
+	// §15.3 rule 4, a purge is absorbing. A ["*"] purge newer than the
+	// row's newest one (or the first) erases every purgeable column with
+	// its own clock and sets the tombstone it carries. Once a row is marked,
+	// no op sets a purgeable column or deleted_at again, whatever its clock;
+	// key, foreign key and created_at columns keep the normal field rule,
+	// so the result does not depend on arrival order.
+	star, starred := stored[PurgeAll]
+	starred = starred && marks[PurgeAll]
+	newStar := false
+	if IsPurgeAll(ch.Purge) && (!starred || star.Less(ch.Clock)) {
+		newStar, starred, star = true, true, ch.Clock
+	}
+	purgeable := map[string]bool{}
+	if starred {
+		for _, c := range m.purgeable() {
+			purgeable[c] = true
+		}
+	}
 	win := map[string]any{}
+	winClock := map[string]Clock{}
+	purged := map[string]bool{}
 	for col, v := range ch.Set {
 		c := ch.clockOf(col)
+		switch {
+		case marks[col] || purgeable[col]:
+			continue
+		case starred && col == "deleted_at":
+			if newStar {
+				win[col], winClock[col] = v, star
+			}
+			continue
+		}
 		if cur, ok := stored[col]; ok && !cur.Less(c) {
 			continue
 		}
-		win[col] = v
+		win[col], winClock[col] = v, c
+	}
+	if newStar {
+		for c := range purgeable {
+			win[c], winClock[c], purged[c] = m.columns[c].erased(), star, true
+		}
 	}
 
 	if !exists {
+		// A purge op never creates its row: it waits until the row arrives
+		// (a snapshot row with its purge mark carries every cell and does).
+		if ch.Purge != nil && ch.Clocks == nil {
+			return Result{Pending: fmt.Sprintf("row %s %s missing", ch.T, pkText)}, nil
+		}
 		for name, col := range m.columns {
 			if col.pk || !col.notNull || col.hasDefault {
 				continue
@@ -288,7 +335,7 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if len(win) == 0 {
+	if len(win) == 0 && !newStar {
 		return Result{}, nil
 	}
 
@@ -327,13 +374,24 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 			return Result{}, fmt.Errorf("replica: insert %s %s: %w", ch.T, pkText, err)
 		}
 	}
-	for _, c := range cols {
-		clk := ch.clockOf(c)
-		if _, err := a.tx.ExecContext(a.ctx,
-			`INSERT INTO sync_field_clock (tbl, pk, col, hlc, device_id, clock_epoch) VALUES (?, ?, ?, ?, ?, ?)
+	setClock := func(col string, clk Clock, purged bool) error {
+		_, err := a.tx.ExecContext(a.ctx,
+			`INSERT INTO sync_field_clock (tbl, pk, col, hlc, device_id, clock_epoch, purged) VALUES (?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (tbl, pk, col) DO UPDATE SET hlc = excluded.hlc, device_id = excluded.device_id,
-			   clock_epoch = excluded.clock_epoch`,
-			ch.T, pkText, c, clk.HLC, clk.Device, clk.Epoch); err != nil {
+			   clock_epoch = excluded.clock_epoch, purged = excluded.purged`,
+			ch.T, pkText, col, clk.HLC, clk.Device, clk.Epoch, purged)
+		return err
+	}
+	for _, c := range cols {
+		if err := setClock(c, winClock[c], purged[c]); err != nil {
+			return Result{}, err
+		}
+	}
+	if newStar {
+		if err := setClock(PurgeAll, star, true); err != nil {
+			return Result{}, err
+		}
+		if err := a.scrubTraces(m, pkText); err != nil {
 			return Result{}, err
 		}
 	}
@@ -362,27 +420,33 @@ func (a *Applier) Finish() error {
 	return nil
 }
 
-// fieldClocks returns the stored clocks of a row by column. A clock written
-// before the device identity existed has no device id; it belongs to this
-// device.
-func fieldClocks(ctx context.Context, tx *sql.Tx, table, pkText string) (map[string]Clock, error) {
+// fieldClocks returns the stored clocks of a row by column, and its purge
+// marks (purged columns, and PurgeAll for a row purged with ["*"]). A clock
+// written before the device identity existed has no device id; it belongs
+// to this device.
+func fieldClocks(ctx context.Context, tx *sql.Tx, table, pkText string) (map[string]Clock, map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT col, clock_epoch, hlc, COALESCE(device_id, (SELECT device_id FROM sync_device WHERE id = 1), '')
+		`SELECT col, clock_epoch, hlc, COALESCE(device_id, (SELECT device_id FROM sync_device WHERE id = 1), ''), purged
 		 FROM sync_field_clock WHERE tbl = ? AND pk = ?`, table, pkText)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := map[string]Clock{}
+	marks := map[string]bool{}
 	for rows.Next() {
 		var col string
 		var c Clock
-		if err := rows.Scan(&col, &c.Epoch, &c.HLC, &c.Device); err != nil {
-			return nil, err
+		var purged bool
+		if err := rows.Scan(&col, &c.Epoch, &c.HLC, &c.Device, &purged); err != nil {
+			return nil, nil, err
 		}
 		out[col] = c
+		if purged {
+			marks[col] = true
+		}
 	}
-	return out, rows.Err()
+	return out, marks, rows.Err()
 }
 
 // setUpdatedAt derives updated_at from the newest HLC among the row's field

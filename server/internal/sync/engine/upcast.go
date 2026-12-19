@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
@@ -27,6 +28,10 @@ const quorumSchema = 7
 // assembly_resolutions (#322).
 const resolutionsSchema = 8
 
+// purgeSchema is the schema version that adds purge ops and purge marks in
+// snapshots (#337, ADR 0004).
+const purgeSchema = replica.PurgeSchema
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
@@ -44,6 +49,20 @@ var upcasters = map[int]func([]op.Op) ([]op.Op, error){
 	// on insert.
 	quorumSchema - 1:      upcastAddedColumns(map[string][]string{"assemblies": {"quorum_kind", "quorum_value"}}),
 	resolutionsSchema - 1: upcastAddedTables("assembly_resolutions"),
+	purgeSchema - 1:       upcastNoPurge,
+}
+
+// upcastNoPurge is the upcaster to the version that introduces purges: ops
+// of the previous version stay as they are. An op of the previous version
+// that carries purge cannot come from an app of that version, which refuses
+// purges, and is refused (§16).
+func upcastNoPurge(ops []op.Op) ([]op.Op, error) {
+	for _, o := range ops {
+		if o.Purge != nil {
+			return nil, fmt.Errorf("purge on %s did not exist in the schema of this segment", o.T)
+		}
+	}
+	return ops, nil
 }
 
 // upcastAll chains upcasters of one version.

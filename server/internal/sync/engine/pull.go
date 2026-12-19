@@ -358,12 +358,23 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if err != nil {
 		return no(reject, "%v", err)
 	}
+	purge := ""
 	for i := range ops {
-		if err := replica.Validate(ctx, e.DB, s, &ops[i]); err != nil {
-			if errors.Is(err, replica.ErrUnsupported) {
-				return no(wait, "%v: please update the app", err)
+		// Rule 11: the allowlist and admitted forms of purges are those of
+		// the segment's schema version, not of this app's.
+		if err := replica.Validate(ctx, e.DB, h.Schema, s, &ops[i]); err != nil {
+			if errors.Is(err, replica.ErrInvalidPurge) {
+				return no(fatal, "%v", err)
 			}
 			return no(reject, "%v", err)
+		}
+		// Rule 11: a purge also needs rw on admin in the segment's ACL
+		// version, besides rw on the scope (rule 5).
+		if ops[i].Purge != nil && !v.Perm(device, db.ScopeAdmin).CanWrite() {
+			return no(fatal, "purge on %s: device has no rw on admin in ACL version %d", ops[i].T, h.ACLVersion)
+		}
+		if ops[i].Purge != nil && purge == "" {
+			purge = ops[i].T
 		}
 	}
 	// Rule 8, HLC range; and §12: ops ordered by ascending HLC.
@@ -374,6 +385,11 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		if ops[i].HLC <= ops[i-1].HLC {
 			return no(reject, "ops are not in ascending HLC order")
 		}
+	}
+	// A valid purge waits while application is gated (applyPurges): only
+	// after every other check, so that an invalid segment is still refused.
+	if purge != "" && !applyPurges {
+		return no(wait, "purge on %s: this version does not apply purges yet: please update the app", purge)
 	}
 	return &checked{verdict: accept, hdr: h, hash: f.Hash(), ops: ops, clockEpoch: v.ClockEpochs[s]}, nil
 }

@@ -264,9 +264,9 @@ func TestVerificationRules(t *testing.T) {
 		{name: "rule 10: newer schema waits", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.schema = segment.SchemaVersion + 1
 		}, want: StatusWaiting, reason: "update"},
-		{name: "purge waits", scope: db.ScopeMembersCore, c: func(c *craft) {
+		{name: "rule 11: purge that sets values", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.ops[0].Purge = []string{"*"}
-		}, want: StatusWaiting, reason: "update"},
+		}, want: StatusQuarantined, reason: "purge"},
 		{name: "rule 8: hlc range", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.ops = append(c.ops, memberOp("m2", "0000019a1b2c-0000", 2))
 		}, want: StatusQuarantined, reason: "hlc"},

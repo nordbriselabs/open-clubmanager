@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -235,8 +236,13 @@ func setPosition(ctx context.Context, tx *sql.Tx, device string, s db.Scope, seq
 	return err
 }
 
-// addHistory records an op of an accepted segment (§20 sync_history).
+// addHistory records an op of an accepted segment (§20 sync_history). Values
+// of columns a purge erased are recorded as erased values (§15.3 rule 5).
 func addHistory(ctx context.Context, tx *sql.Tx, s db.Scope, device string, seq, clockEpoch uint64, o op.Op) error {
+	o.Set = maps.Clone(o.Set)
+	if err := replica.ScrubOp(ctx, tx, &o); err != nil {
+		return err
+	}
 	data, err := json.Marshal(o)
 	if err != nil {
 		return err

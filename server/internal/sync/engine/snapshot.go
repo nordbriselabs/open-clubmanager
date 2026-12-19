@@ -131,7 +131,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 
 // verifySnapshot checks a snapshot as §15.1 requires and returns nil if it
 // cannot be used (invalid, or waiting for a key, an ACL version or an app
-// update).
+// update, or holding purges while their application is gated).
 func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, error) {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
@@ -195,8 +195,15 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 	if err != nil {
 		return nil, nil
 	}
-	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Scope, plain)
+	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
 	if err != nil {
+		return nil, nil
+	}
+	// While application of purges is gated (applyPurges, #371–#374), a
+	// snapshot with purge marks or pending purges is not used: loading it
+	// would apply them silently. An older snapshot without them is taken
+	// instead, and the purges then wait in their segments.
+	if !applyPurges && state.HasPurges() {
 		return nil, nil
 	}
 	return &base{hash: f.Hash(), hdr: h, state: state}, nil

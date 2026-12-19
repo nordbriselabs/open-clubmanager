@@ -264,6 +264,10 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "assembly_resolutions", set: map[string]any{"id": uid(140), "agenda_item_id": uid(130), "text": "Der Vorstand wird entlastet.", "votes_yes": 42, "votes_no": 3, "votes_abstain": 5, "outcome": "adopted", "created_at": tsMar, "updated_at": tsMar}},
 		{table: "assembly_resolutions", set: map[string]any{"id": uid(141), "agenda_item_id": uid(131), "text": "Alt", "votes_yes": 1, "votes_no": 2, "votes_abstain": 0, "outcome": "rejected", "updated_at": tsDel, "deleted_at": tsDel}},
 	},
+	28: {
+		{table: "sync_field_clock", set: map[string]any{"tbl": "members", "pk": `{"id":"` + memberMax + `"}`, "col": "*", "hlc": "0194a1b2c3d4-0003", "device_id": uid(203), "clock_epoch": 2, "purged": 1}},
+		{table: "sync_field_clock", set: map[string]any{"tbl": "members", "pk": `{"id":"` + memberMax + `"}`, "col": "first_name", "hlc": "0194a1b2c3d4-0003", "device_id": uid(203), "clock_epoch": 2, "purged": 1}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
