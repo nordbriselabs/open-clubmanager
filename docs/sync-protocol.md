@@ -203,6 +203,7 @@ requests/<device_id>.rejected.json            rejection notice (§17.2)
 requests/<device_id>.rejected.json.sig        admin signature over the notice
 invites/<marker>.json                         invite marker (§17.2)
 checkpoints/<device_id>/<checkpoint_id>.ckp   enrollment checkpoint (§8.4)
+checkpoints/<device_id>/<checkpoint_id>.done  new device's completion note
 segments/<device_id>/<scope>/<seq>.seg        change segments
 snapshots/<scope>/<epoch>/<hlc>-<device_id>.snap
 ```
@@ -225,11 +226,14 @@ rejection, and its request, challenge and reveal after a restore
 rejection notices, invite
 markers, which the admin device that owns the invite replaces (open → used)
 and removes (withdrawn or expired), and enrollment checkpoints, which the
-joining device deletes after accepting its own and the writing admin device
-deletes 28 days after writing
+joining device deletes after accepting its own and writing its signed
+completion note, and the writing admin device deletes together with that
+note once it verified the note, or at its deadline (14 days after releasing
+the code, 28 days after writing without a release) when no valid note came
 ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 3). Only names of exactly
-32 lowercase hex characters plus `.ckp` are checkpoint files; conflict copies,
-temporary files and the like are ignored as below.
+32 lowercase hex characters plus `.ckp` are checkpoint files and only such
+names plus `.done` are completion notes; conflict copies, temporary files
+and the like are ignored as below.
 
 Readers MUST ignore any file whose name does not match the patterns above
 exactly. This covers temporary files, `.tmp-*` files and conflict copies made
@@ -1255,13 +1259,18 @@ Steps:
    finds, shows the receipt, accepts the code only then, compares it in
    constant time (three attempts; the join fails after the third wrong one),
    verifies and pins the checkpoint, finds itself in the ACL, unwraps the
-   keys and syncs. If no checkpoint it can fix arrives within 14 days after
-   it first sees itself `active` in an ACL version, or no matching code is
-   typed within 14 days after fixing, the join fails; a failed join needs a
-   revocation of that device id and a new invitation with new device keys.
-   An admin device that finds 28 days after writing that the join did not
-   finish warns ("Beitritt nicht abgeschlossen") and offers the revocation
-   ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 3 to 7).
+   keys, writes a completion note signed with its own device key and syncs.
+   If no checkpoint it can fix arrives within 14 days after it first sees
+   itself `active` in an ACL version, or no matching code is typed within
+   14 days after fixing, the join fails; a failed join needs a revocation of
+   that device id and a new invitation with new device keys. The admin
+   device treats only a valid completion note naming the file it wrote as a
+   finished join, never a checkpoint file that is gone. Without one by its
+   deadline (14 days after it released the code, or 28 days after writing
+   if it never did) it releases no code any more, warns ("Beitritt nicht
+   abgeschlossen"), keeps the record until the device is revoked and offers
+   the revocation ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections
+   3 to 7).
 
 **Invite markers.** So that a mistyped code is reported at once instead of
 leaving the new device waiting, the admin device writes
@@ -1432,7 +1441,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | Table | Content |
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
-| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and whether the code was released (28 days); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
+| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning whether the completion note was written ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |

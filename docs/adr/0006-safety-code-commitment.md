@@ -320,7 +320,7 @@ comes from the order of commitments and from the human comparison of the
 result, not from secrecy or authenticity of the nonces. Sending `n_A` over
 the channel instead (the admin reads out a number, the member types it)
 would be safe as well, but adds a code to read out and type in each
-direction on top of ADR 0005's confirmation code. The folder costs only
+direction on top of ADR 0005's receipt and confirmation code. The folder costs only
 waiting time, and that usually passes before the call.
 
 **What stays out of scope.** M can always make a join fail (delete or
@@ -516,7 +516,7 @@ the update note of section 6.
 |---|---|
 | Keep the code, make it longer (for example 12 digits) | A code that depends only on public keys can always be ground offline; 40 bits are within reach of rented hardware, and a length out of reach (80 bits or more) is too long to read out reliably. |
 | Code from the keys plus an admin random value, sent through the folder, without commitment | The attacker sees the admin's value and N's keys and grinds the value he shows N until N's code matches the admin's: 10⁶ tries, seconds. |
-| Admin random value read out over the channel, typed into the new device | Safe, because both keys are fixed before the value exists, but it adds a code in the other direction; with ADR 0005 the member would type two codes and read one. The folder gives the same strength without it (section 5). |
+| Admin random value read out over the channel, typed into the new device | Safe, because both keys are fixed before the value exists, but it adds a code in the other direction; with ADR 0005 the member already reads two codes (safety code and receipt) and types one, and would then type two. The folder gives the same strength without it (section 5). |
 | Commitment by the admin instead of the new device | The order then has to start at the admin before a request exists, or the new device has to wait for a commitment before it can send its request; the chosen order fits the existing flow. |
 | Sign challenge and reveal | The new device cannot check an admin signature before the join (TOFU on `club.json`), and the commitment already authenticates the reveal; signatures would add files without adding safety. |
 | Let the admin issue a new challenge for every new request of an invite | An attacker who already knows N's code could resubmit requests until the admin's code matches; one challenge per invite bounds it to one try. |
