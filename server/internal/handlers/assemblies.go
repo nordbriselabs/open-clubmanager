@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -48,6 +49,8 @@ type assemblyJSON struct {
 	TimeZone     string    `json:"timeZone"`
 	NoticeDays   int       `json:"noticeDays"`
 	VotingMinAge int       `json:"votingMinAge"`
+	QuorumKind   string    `json:"quorumKind"`
+	QuorumValue  int       `json:"quorumValue"`
 	// InvitationDeadline is the last local date (YYYY-MM-DD) on which the
 	// invitation keeps the period of notice.
 	InvitationDeadline string `json:"invitationDeadline"`
@@ -63,8 +66,26 @@ type agendaItemRequest struct {
 }
 
 type assemblyRequest struct {
-	NoticeDays   *int `json:"noticeDays"`
-	VotingMinAge *int `json:"votingMinAge"`
+	NoticeDays   *int    `json:"noticeDays"`
+	VotingMinAge *int    `json:"votingMinAge"`
+	QuorumKind   *string `json:"quorumKind"`
+	QuorumValue  *int    `json:"quorumValue"`
+}
+
+// quorum returns the quorum the request sets (nil for none) and whether it
+// is valid: quorumValue needs quorumKind, and may be left out only for kind
+// none.
+func (req assemblyRequest) quorum() (*store.Quorum, bool) {
+	if req.QuorumKind == nil {
+		return nil, req.QuorumValue == nil
+	}
+	q := store.Quorum{Kind: *req.QuorumKind}
+	if req.QuorumValue != nil {
+		q.Value = *req.QuorumValue
+	} else if q.Kind != store.QuorumNone {
+		return nil, false
+	}
+	return &q, q.Valid()
 }
 
 type agendaOrderRequest struct {
@@ -79,7 +100,7 @@ func toAssemblyJSON(a store.Assembly) assemblyJSON {
 	notice := a.Notice(time.Now())
 	out := assemblyJSON{EventID: a.Event.ID, Title: a.Event.Title, Location: a.Event.Location, Start: a.Event.Start,
 		End: a.Event.End, AllDay: a.Event.AllDay, TimeZone: a.Event.TimeZone, NoticeDays: a.NoticeDays,
-		VotingMinAge: a.VotingMinAge, InvitationDeadline: notice.Deadline, NoticeShort: notice.Short,
+		VotingMinAge: a.VotingMinAge, QuorumKind: a.Quorum.Kind, QuorumValue: a.Quorum.Value, InvitationDeadline: notice.Deadline, NoticeShort: notice.Short,
 		Agenda: make([]agendaItemJSON, 0, len(a.Agenda))}
 	for _, it := range a.Agenda {
 		out.Agenda = append(out.Agenda, toAgendaItemJSON(it))
@@ -230,7 +251,8 @@ func (a *API) AssemblyInvitation(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdateAssembly sets the details of an assembly that the request names
-// (period of notice, minimum voting age): PUT /api/v2/assemblies/{eventId}.
+// (period of notice, minimum voting age, quorum):
+// PUT /api/v2/assemblies/{eventId}.
 func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.assemblyAccess(w, r, true) {
@@ -240,8 +262,14 @@ func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, 1<<12, &req) {
 		return
 	}
-	if req.NoticeDays == nil && req.VotingMinAge == nil {
-		badRequest(w, "noticeDays or votingMinAge is required")
+	if req.NoticeDays == nil && req.VotingMinAge == nil && req.QuorumKind == nil && req.QuorumValue == nil {
+		badRequest(w, "noticeDays, votingMinAge or quorumKind is required")
+		return
+	}
+	quorum, ok := req.quorum()
+	if !ok {
+		badRequest(w, fmt.Sprintf("quorumKind must be none (quorumValue 0 or left out), percent (quorumValue 1 to 100) "+
+			"or count (quorumValue 1 to %d)", store.MaxQuorumCount))
 		return
 	}
 	if req.NoticeDays != nil && (*req.NoticeDays < 0 || *req.NoticeDays > maxNoticeDays) {
@@ -253,7 +281,8 @@ func (a *API) UpdateAssembly(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "eventId")
-	as, err := st.UpdateAssembly(r.Context(), id, store.AssemblyUpdate{NoticeDays: req.NoticeDays, VotingMinAge: req.VotingMinAge})
+	as, err := st.UpdateAssembly(r.Context(), id, store.AssemblyUpdate{NoticeDays: req.NoticeDays, VotingMinAge: req.VotingMinAge,
+		Quorum: quorum})
 	if err != nil {
 		writeStoreError(w, err, "assembly not found", "failed to update assembly")
 		return

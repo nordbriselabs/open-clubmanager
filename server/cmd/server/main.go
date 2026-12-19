@@ -125,6 +125,7 @@ func main() {
 	router.Get("/api/v2/assemblies/{eventId}/voting-roll", bearerAuthRequired(jwtAuth, api.GetVotingRoll))
 	router.Get("/api/v2/assemblies/{eventId}/voting-roll/download", bearerAuthRequired(jwtAuth, api.DownloadVotingRoll))
 	router.Get("/api/v2/assemblies/{eventId}/invitation", bearerAuthRequired(jwtAuth, api.AssemblyInvitation))
+	router.Get("/api/v2/assemblies/{eventId}/quorum", bearerAuthRequired(jwtAuth, api.GetQuorum))
 
 	// Tasks for the board and roles.
 	router.Get("/api/v2/tasks", bearerAuthRequired(jwtAuth, api.ListTasks))

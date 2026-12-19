@@ -87,6 +87,8 @@ type Assembly struct {
 	// VotingMinAge is the age in full years on the day of the meeting a
 	// member needs to vote.
 	VotingMinAge int
+	// Quorum is always Valid; without one its kind is QuorumNone.
+	Quorum Quorum
 	// Agenda is ordered by position, then id.
 	Agenda []AgendaItem
 }
@@ -96,6 +98,8 @@ type Assembly struct {
 type AssemblyUpdate struct {
 	NoticeDays   *int
 	VotingMinAge *int
+	// Quorum sets kind and value together; it must be Valid.
+	Quorum *Quorum
 }
 
 // Day returns the day of the meeting: the local date of the start in the
@@ -106,7 +110,8 @@ func (a Assembly) Day() time.Time {
 }
 
 func newAssembly(e Event) Assembly {
-	return Assembly{Event: e, NoticeDays: DefaultNoticeDays, VotingMinAge: DefaultVotingMinAge, Agenda: []AgendaItem{}}
+	return Assembly{Event: e, NoticeDays: DefaultNoticeDays, VotingMinAge: DefaultVotingMinAge,
+		Quorum: Quorum{Kind: QuorumNone}, Agenda: []AgendaItem{}}
 }
 
 // Notice is the state of an assembly's period of notice on one day.
@@ -178,29 +183,31 @@ func (s *Store) GetAssembly(ctx context.Context, eventID string) (Assembly, erro
 	return list[0], nil
 }
 
-// loadAssemblyDetails fills period of notice, minimum voting age and agenda
-// of the assemblies in list (index maps event id to position), for one event
-// or, with eventID empty, for all. An assembly without live row keeps the
-// defaults.
+// loadAssemblyDetails fills period of notice, minimum voting age, quorum and
+// agenda of the assemblies in list (index maps event id to position), for one
+// event or, with eventID empty, for all. An assembly without live row keeps
+// the defaults.
 func (s *Store) loadAssemblyDetails(ctx context.Context, eventID string, list []Assembly, index map[string]int) error {
 	filter, args := "", []any(nil)
 	if eventID != "" {
 		filter, args = ` AND event_id = ?`, []any{eventID}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT event_id, notice_days, voting_min_age FROM assemblies WHERE deleted_at IS NULL`+filter, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT event_id, notice_days, voting_min_age, quorum_kind, quorum_value
+		FROM assemblies WHERE deleted_at IS NULL`+filter, args...)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id string
-		var days, age any
-		if err := rows.Scan(&id, &days, &age); err != nil {
+		var days, age, kind, value any
+		if err := rows.Scan(&id, &days, &age, &kind, &value); err != nil {
 			rows.Close()
 			return err
 		}
 		if i, ok := index[id]; ok {
 			list[i].NoticeDays = detailInt(days, MaxNoticeDays, DefaultNoticeDays)
 			list[i].VotingMinAge = detailInt(age, MaxVotingMinAge, DefaultVotingMinAge)
+			list[i].Quorum = readQuorum(kind, value)
 		}
 	}
 	rows.Close()
@@ -270,7 +277,7 @@ func ensureAssembly(w *writer, eventID string) error {
 		return err
 	}
 	return w.insert("assemblies", row{"event_id": eventID, "notice_days": DefaultNoticeDays,
-		"voting_min_age": DefaultVotingMinAge, "created_at": db.Now()})
+		"voting_min_age": DefaultVotingMinAge, "quorum_kind": QuorumNone, "quorum_value": 0, "created_at": db.Now()})
 }
 
 // SetAssemblyNoticeDays sets the period of notice of an assembly in days.
@@ -279,8 +286,12 @@ func (s *Store) SetAssemblyNoticeDays(ctx context.Context, eventID string, days 
 }
 
 // UpdateAssembly changes the given details of an assembly in one
-// transaction. The caller checks the ranges.
+// transaction. The caller checks the ranges of notice days and minimum age;
+// a quorum that is not Valid gives ErrInvalidQuorum and changes nothing.
 func (s *Store) UpdateAssembly(ctx context.Context, eventID string, u AssemblyUpdate) (Assembly, error) {
+	if u.Quorum != nil && !u.Quorum.Valid() {
+		return Assembly{}, ErrInvalidQuorum
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := ensureAssembly(w, eventID); err != nil {
 			return err
@@ -291,6 +302,10 @@ func (s *Store) UpdateAssembly(ctx context.Context, eventID string, u AssemblyUp
 		}
 		if u.VotingMinAge != nil {
 			set["voting_min_age"] = *u.VotingMinAge
+		}
+		if u.Quorum != nil {
+			set["quorum_kind"] = u.Quorum.Kind
+			set["quorum_value"] = u.Quorum.Value
 		}
 		if len(set) == 0 {
 			return nil

@@ -38,23 +38,27 @@ func toVotingRollEntries(list []report.VotingRollEntry) []votingRollEntryJSON {
 
 // votingRoll checks access, runs check (when set) and then loads the
 // assembly of the request and builds its voting roll. It answers the request
-// itself and returns false on an error.
-func (a *API) votingRoll(w http.ResponseWriter, r *http.Request, check func() bool) (store.Assembly, report.VotingRollReport, bool) {
+// itself and returns false on an error. It also returns the store it read
+// from, for further reads of the same request.
+func (a *API) votingRoll(w http.ResponseWriter, r *http.Request, check func() bool) (*store.Store, store.Assembly, report.VotingRollReport, bool) {
+	fail := func() (*store.Store, store.Assembly, report.VotingRollReport, bool) {
+		return nil, store.Assembly{}, report.VotingRollReport{}, false
+	}
 	st, ok := a.requireStore(w)
 	if !ok || !a.assemblyAccess(w, r, false) || (check != nil && !check()) {
-		return store.Assembly{}, report.VotingRollReport{}, false
+		return fail()
 	}
 	as, err := st.GetAssembly(r.Context(), chi.URLParam(r, "eventId"))
 	if err != nil {
 		writeStoreError(w, err, "assembly not found", "failed to load assembly")
-		return store.Assembly{}, report.VotingRollReport{}, false
+		return fail()
 	}
 	members, _, err := st.ListMembers(r.Context(), store.MemberFilter{})
 	if err != nil {
 		writeStoreError(w, err, "", "failed to load members")
-		return store.Assembly{}, report.VotingRollReport{}, false
+		return fail()
 	}
-	return as, report.VotingRoll(members, as.Event.Title, as.Day(), as.VotingMinAge), true
+	return st, as, report.VotingRoll(members, as.Event.Title, as.Day(), as.VotingMinAge), true
 }
 
 // GetVotingRoll returns who may vote at an assembly: the members on the day
@@ -62,7 +66,7 @@ func (a *API) votingRoll(w http.ResponseWriter, r *http.Request, check func() bo
 // without birthday: GET /api/v2/assemblies/{eventId}/voting-roll. Every login
 // that may read assemblies gets it.
 func (a *API) GetVotingRoll(w http.ResponseWriter, r *http.Request) {
-	as, roll, ok := a.votingRoll(w, r, nil)
+	_, as, roll, ok := a.votingRoll(w, r, nil)
 	if !ok {
 		return
 	}
@@ -70,12 +74,47 @@ func (a *API) GetVotingRoll(w http.ResponseWriter, r *http.Request) {
 		Eligible: toVotingRollEntries(roll.Eligible), WithoutBirthday: toVotingRollEntries(roll.NoBirthday), Underage: roll.Underage})
 }
 
+// quorumJSON says whether an assembly has a quorum: counts only, no names.
+type quorumJSON struct {
+	EventID                string `json:"eventId"`
+	Date                   string `json:"date"`
+	QuorumKind             string `json:"quorumKind"`
+	QuorumValue            int    `json:"quorumValue"`
+	Eligible               int    `json:"eligible"`
+	PresentEligible        int    `json:"presentEligible"`
+	PresentWithoutBirthday int    `json:"presentWithoutBirthday"`
+	PresentWithoutVote     int    `json:"presentWithoutVote"`
+	Required               int    `json:"required"`
+	Quorate                bool   `json:"quorate"`
+}
+
+// GetQuorum returns whether an assembly has a quorum: the members of the
+// voting roll recorded present at the occurrence on the day of the meeting
+// (event_attendance) against the assembly's quorum:
+// GET /api/v2/assemblies/{eventId}/quorum. Same rights as the voting roll.
+func (a *API) GetQuorum(w http.ResponseWriter, r *http.Request) {
+	st, as, roll, ok := a.votingRoll(w, r, nil)
+	if !ok {
+		return
+	}
+	present, err := st.PresentMembers(r.Context(), as)
+	if err != nil {
+		writeStoreError(w, err, "", "failed to load attendance")
+		return
+	}
+	q := report.AssemblyQuorum(roll, present, as.Quorum)
+	writeJSON(w, http.StatusOK, quorumJSON{EventID: as.Event.ID, Date: q.Date.Format(dateLayout), QuorumKind: q.Quorum.Kind,
+		QuorumValue: q.Quorum.Value, Eligible: q.Eligible, PresentEligible: q.PresentEligible,
+		PresentWithoutBirthday: q.PresentWithoutBirthday, PresentWithoutVote: q.PresentWithoutVote,
+		Required: q.Required, Quorate: q.Quorate})
+}
+
 // DownloadVotingRoll downloads the voting roll with a signature column as
 // CSV or PDF: GET /api/v2/assemblies/{eventId}/voting-roll/download?format=csv|pdf.
 // It holds no contact or bank data.
 func (a *API) DownloadVotingRoll(w http.ResponseWriter, r *http.Request) {
 	var format string
-	_, roll, ok := a.votingRoll(w, r, func() bool {
+	_, _, roll, ok := a.votingRoll(w, r, func() bool {
 		var ok bool
 		format, ok = reportFormat(w, r)
 		return ok
