@@ -128,6 +128,7 @@ plugins:
             Einem Verein beitreten: Join a club
             Personen & Geräte: People & devices
             Klärungsbedarf (Konflikte): Needs attention (conflicts)
+            Endgültige Löschungen: Final erasures
             Notfallschlüssel: Emergency key
             Datenschutz: Data protection
             Umstieg & Migration: Switching & migration
@@ -184,6 +185,7 @@ nav:
       - Einem Verein beitreten: zusammenarbeit/beitreten.md
       - Personen & Geräte: zusammenarbeit/personen-geraete.md
       - Klärungsbedarf (Konflikte): zusammenarbeit/konflikte.md
+      - Endgültige Löschungen: zusammenarbeit/loeschungen.md
       - Notfallschlüssel: zusammenarbeit/notfallschluessel.md
   - Datenschutz: datenschutz.md
   - Umstieg & Migration:

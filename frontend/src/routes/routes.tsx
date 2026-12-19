@@ -30,6 +30,7 @@ import CreateClubWizard from "../pages/collaboration/CreateClubWizard";
 import JoinClubWizard from "../pages/collaboration/JoinClubWizard";
 import RecoverWizard from "../pages/collaboration/RecoverWizard";
 import Conflicts from "../pages/collaboration/Conflicts";
+import Purges from "../pages/collaboration/Purges";
 
 export const router = createBrowserRouter([
     {
@@ -241,6 +242,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Conflicts />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "collaboration/purges",
+        element: (
+          <RequireAuth>
+            <Purges />
           </RequireAuth>
         ),
             },
