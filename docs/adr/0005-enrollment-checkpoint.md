@@ -51,10 +51,13 @@ as in the sync protocol; § numbers refer to it.
 The admin device writes the checkpoint as a file into the folder, **encrypted
 to the new device's age key and signed by the admin device**. The admin
 screen shows a short **confirmation code** (German UI: "Bestätigungscode")
-derived from the encrypted content. The new member types this code into the
-new device, over the same channel and in the same conversation in which they
-read out the safety code of §17.2. The new device accepts the checkpoint only
-if the code matches.
+derived from the encrypted content. The new device first fixes the one
+checkpoint file it received and reports "Datei empfangen"; only then does
+the admin read the code out, over the same channel and in the same
+conversation in which the safety code of §17.2 was compared, and the new
+member types it into the new device. The new device accepts the checkpoint
+only if the code matches the file it fixed before the code was spoken
+(section 4).
 
 The two codes run in opposite directions:
 
@@ -112,10 +115,9 @@ trailing data reject it):
   the scope from (path, which MUST parse as a snapshot of that scope under §6,
   and complete-file hash). The snapshot's own stream frontiers are in its
   header, which the file hash covers.
-- **`kind: "streams"`**: `snapshot` is `null`. Used only when the admin knows
-  no valid snapshot of the scope that its own app accepts as a base (for
-  example right after the only snapshot author was revoked and before a
-  replacement exists, ADR 0004 section 7).
+- **`kind: "streams"`**: `snapshot` is `null`. Used only when the folder holds
+  no valid snapshot of the scope (for example right after the only snapshot
+  author was revoked and before a replacement exists, ADR 0004 section 7).
 - **`frontiers`** is in both cases the admin's own verified position of every
   stream of the scope at approval time: the last applied `seq` and the
   complete-file hash at that `seq` from its `sync_streams` (§20), or for its
@@ -132,13 +134,22 @@ scope as complete. That protects the new device against a folder that
 withholds what the admin already had, in both cases.
 
 **Which snapshot is pinned.** The newest valid snapshot of the scope in the
-folder that the admin's own app accepts as a base: all checks of §15.1
-including the author rule of ADR 0004 section 6, and, while the application
-of purges is still gated (§15.3, implementation status), no purge marks.
+folder: all checks of §15.1 including the author rule of ADR 0004 section 6.
 Newest, as §8.4 says, and not the oldest that the engine uses today, because
 compaction never deletes it: it is either the compaction base C or newer than
 C, and both are kept (ADR 0004 section 8). An older snapshot could be deleted
 by a compaction during the days between approval and the first sync.
+
+The admin never skips the newest valid snapshot for an older one. If its own
+app cannot use the newest one as a base, in particular while the application
+of purges is still gated (§15.3, implementation status) and that snapshot
+carries purge marks or pending purges, **approval fails** before the ACL
+version is written and names the scope ("the newest snapshot contains
+erasures this app version cannot apply yet; update the app"). Pinning an
+older snapshot instead was rejected: it is neither C nor newer than C, so a
+compaction may delete it, and the only fallback (section 7) would be the
+skipped snapshot, which the new device, gated the same way, cannot use
+either. The joining device would wait without end.
 
 **Admin preconditions.** The admin device writes a checkpoint only if it has
 the starting state of every scope it names (`sync_scopes`), the keys the new
@@ -173,6 +184,8 @@ not to other devices; nobody else needs it.
 - **Why encrypted:** the confirmation code is derived from the plaintext
   (section 4). Only the new device can read it, so nobody with folder access
   can compute the code or search for a forged checkpoint with the same code.
+  Once the code is spoken it is no longer secret; from then on the fixed
+  order of section 4 protects the join.
 - **Why signed:** the signature names the admin device that vouches for the
   checkpoint and lets the new device check, once it has the ACL chain, that
   the author is an active admin device in `acl.version` (section 5). The code
@@ -189,12 +202,14 @@ version, it stores the planned checkpoint id locally; once the ACL version
 is written it builds the plaintext, encrypts it, stores the encrypted file
 and the code locally and creates the file. A retry after a crash creates the
 same file with identical bytes, never a second checkpoint for the device. The
-admin keeps the code locally for 7 days (the invite lifetime, §17.2), so it
-can show it again if the conversation was interrupted, and then forgets it.
+admin keeps the code locally for 14 days, the waiting limit of the new device
+(section 7), so it can show it again if the conversation was interrupted, and
+then forgets it. "Show again" always shows the code of this one file; there
+is no way to write a second checkpoint for the same device.
 
 **Removal** (added to the deletions of §6): the new device deletes its
-checkpoint file after pinning it. The admin device that wrote it deletes it
-14 days after writing, if it is still there.
+checkpoint file after accepting it (section 5). The admin device that wrote
+it deletes it 14 days after writing, if it is still there.
 
 ### 4. Confirmation code
 
@@ -206,24 +221,51 @@ code = u32be(SHA-256("ocm.checkpoint-code.v1\0" || plaintext)[0:4]) mod 100,000,
 signature. The code is shown as eight digits in two groups,
 e.g. `0731-4402`. The new device compares in constant time.
 
-- **Order on the admin device:** after the new member reads out the safety
-  code and the admin types it (§17.2 step 4), the admin approves (step 5);
-  the approval dialog then shows the confirmation code with the request to
-  read it out to the new member in the same conversation. The channel
-  requirements of §17.2 apply unchanged: in person or by calling a number the
-  admin already knows; the shared folder is not an authenticated channel.
-- **New device:** while it waits for approval it shows an input field for
-  the code. A code typed before the checkpoint file arrives is kept locally
-  and checked when the file arrives.
-- **Strength:** the plaintext, and with it the code, contains 32 secret random
-  bytes that only the admin device and the new device know. A forged file,
-  encrypted to the new device by someone else, yields a code that matches the
-  one on the admin screen with probability 10⁻⁸. Each comparison counts as one
-  attempt; after **3 wrong attempts** the join fails (section 7), so a forger
-  succeeds with probability at most 3 × 10⁻⁸ per join. Eight digits instead of
-  the six of the safety code because a forger here does not need to defeat a
-  second check.
-- **Mistyping** costs one attempt; the device says how many remain.
+**File first, code second.** §17.2 asks for an authenticated channel, not a
+confidential one: a phone call or a conversation in a club room may be
+overheard. Someone who hears the code and can write to the folder must not
+be able to use it. Without a fixed order they could, during the join, replace
+`club.json` with their own genesis, delete the honest checkpoint and search
+about 10⁸ plaintexts under their own root key until one yields the overheard
+code, then encrypt it to the new device's public `age_recipient` (the request
+is readable in the folder). The order below rules this out:
+
+1. **New device:** it accepts no code while it has not received a
+   checkpoint. When exactly one checkpoint file is in
+   `checkpoints/<own device_id>/` and it passes checks 1 and 2 of section 5,
+   the device **fixes** it: it stores the SHA-256 of the file's exact
+   ciphertext and the decrypted plaintext locally, in one transaction. From
+   then on it accepts no other checkpoint for this join (section 7). Only
+   then does it show the input field with "Datei empfangen, bitte Code
+   vorlesen lassen" (translated with the UI).
+2. **Admin device:** after the new member reads out the safety code and the
+   admin types it (§17.2 step 4), the admin approves (step 5). The approval
+   dialog then says to read the code out only after the new device shows
+   "Datei empfangen"; the code itself is shown only after the admin confirms
+   that with a button. The channel requirements of §17.2 apply unchanged: in
+   person or by calling a number the admin already knows; the shared folder
+   is not an authenticated channel.
+3. **New member:** types the code; the new device compares it in constant
+   time with the code of the fixed file.
+
+- **Strength.** *Assumption:* the file is fixed on the new device before
+  anyone but the admin device knows the code. The plaintext, and with it the
+  code, contains 32 random bytes that only the admin device and the new
+  device know. A file forged by someone else and fixed in place of the honest
+  one yields the code on the admin screen with probability 10⁻⁸, and because
+  exactly one file is fixed per join, a forger gets one chance per join,
+  however many attempts the person makes. Hearing the code later does not
+  help: the fixed file can no longer be swapped. Eight digits instead of the
+  six of the safety code because a forger here does not need to defeat a
+  second check. *Limit:* this holds only if the keys the admin approved are
+  the real new device's. A forger whose own keys were approved can read the
+  checkpoint and its code (see Consequences: the safety code is hardened by
+  #393 and #394).
+- **Attempts.** After **3 wrong attempts** the join fails (section 7). The
+  limit bounds mistyping and guessing at the new device; it is not what
+  bounds a forger, the fixing is.
+- **Mistyping** costs one attempt; the device says how many remain. The
+  admin may show the code again; it is always the code of the same file.
 
 ### 5. Checks on the new device
 
@@ -237,6 +279,10 @@ first failure:
 2. `device_id` is its own, and `request_hash` equals the SHA-256 of the exact
    request bytes it wrote (the device stores them, or their hash, when it
    writes the request).
+
+   After checks 1 and 2 pass, the device **fixes** the file (section 4) and
+   asks for the code. Every later check uses the fixed plaintext, not the
+   folder.
 3. The confirmation code (section 4). Only this check consumes an attempt.
 4. `club_id` and `root_sign_pub` equal the genesis it pinned at
    `club.Join`. The pin from the folder is thereby confirmed; a mismatch
@@ -253,7 +299,9 @@ first failure:
 Then it **pins** the checkpoint in `sync_club` (§20: "enrollment
 checkpoint", together with the ACL version and hash as the highest accepted
 ones), leaves the status "joining" and deletes the checkpoint file. Only
-after pinning does it unwrap keys or read segments and snapshots.
+after pinning does it unwrap keys or read segments and snapshots. After the
+join it no longer reads `checkpoints/<own device_id>/`; a file that appears
+there later is ignored.
 
 ### 6. Starting the scopes
 
@@ -274,16 +322,43 @@ For each scope of the checkpoint:
 - **`kind: "streams"`:** a scope always needs a base, because the initial
   snapshot (§15.4) holds data that no segment has. The device therefore takes
   the base §15.1 chooses without a pinned snapshot (the oldest valid usable
-  snapshot). This corrects the wording of §8.4 and §13.1 ("replay each stream
-  from sequence 1"), which would skip the initial snapshot's data.
+  snapshot), which appears once an admin writes the replacement snapshot of
+  ADR 0004 section 7. It applies the same acceptance rules as to a pinned
+  snapshot: every check of §15.1 including the author rule of ADR 0004
+  section 6, the purge gate (§15.3, implementation status), the replay
+  comparison above where the covered segments are retained, and the base's
+  ACL version MUST lie on the pinned chain: at or before `acl.version`, or a
+  later version that extends it. Without such a base the device waits as
+  ADR 0004 section 7, "No usable valid snapshot", says. This corrects the
+  wording of §8.4 and §13.1 ("replay each stream from sequence 1"), which
+  would skip the initial snapshot's data.
 - **In both cases** it applies segments after the base's frontiers as usual
   (§13), and treats `frontiers` as a floor: the scope is reported complete,
-  and counts as converged, only when every stream named there has reached at
-  least the pinned `seq`, and the segment at that `seq` that the device
-  verified has the pinned hash. For a device revoked in the latest
+  and counts as converged, only when the floor of every stream named there
+  is **reached**. The floor `{seq, hash}` of a stream counts as reached when
+  one of these holds:
+  1. the base's frontier for the stream is exactly `seq` and the base
+     header's hash for it equals the pinned `hash` (both `0` and `null` at
+     sequence 0);
+  2. the base's frontier for the stream is beyond `seq`. This happens only
+     with a base that is not the pinned snapshot (a fallback snapshot, or the
+     base of `kind: "streams"`); such a base is trusted as §15.1 and ADR 0004
+     section 10 say. If the segment at `seq` is still in the folder, the
+     device verifies that its complete-file hash equals the pinned `hash`;
+  3. the device verified and applied the segment at `seq`, and its
+     complete-file hash equals the pinned `hash`.
+
+  A hash that differs at the floor's `seq` (in the base header or in a
+  segment) is a security warning (section 7). Rule 1 is what makes joining
+  work after compaction: ADR 0004 section 8 may delete every segment up to
+  `L[d]`, which is often exactly the pinned snapshot's frontier. The pinned
+  snapshot's header frontier never exceeds the floor (section 2); if it
+  does, the checkpoint contradicts itself and the snapshot is treated as one
+  that fails §15.1 (section 7). For a device revoked in the latest
   unambiguous ACL, the floor of its stream is the lower of the pinned `seq`
-  and its cutoff (another admin may have revoked it at a lower position).
-  Until then the scope shows "unvollständig: der Ordner enthält noch nicht
+  and its cutoff, with the cutoff's hash when the cutoff is lower (another
+  admin may have revoked it at a lower position). Until every floor is
+  reached the scope shows "unvollständig: der Ordner enthält noch nicht
   alles, was das freigebende Admin-Gerät hatte" (translated with the UI); the
   device shows the data it has and may write, as any device that is behind.
 - **Purge marks.** If the pinned snapshot carries purge marks (ADR 0004,
@@ -311,18 +386,21 @@ For each scope of the checkpoint:
 
 | Situation | Behaviour |
 |---|---|
-| No checkpoint file yet | Wait; the device shows "waiting for the admin's confirmation". No time limit beyond the invite's. |
-| More than one file in `checkpoints/<device_id>/` | Never compare a code (that would give a forger more attempts). Security warning: the folder holds files that no honest admin writes. The join fails. |
-| Size, decryption, framing, JSON, `type`, `v`, `device_id` or `request_hash` fails (checks 1–2) | Security warning, no attempt consumed, the join fails. An honest admin never writes such a file for this request. |
-| Code does not match (check 3) | "Code passt nicht" with the remaining attempts. After 3: security warning, the join fails. |
+| No checkpoint file yet | Wait; the device shows "waiting for the admin's confirmation" and accepts no code. Before an ACL version lists the device as `active`, the wait is the ordinary wait for approval (§17.2). Once the device first sees such a version, it waits at most **14 days** for a checkpoint it can fix; then the join fails. |
+| More than one file in `checkpoints/<device_id>/` before a file is fixed | Fix none and accept no code. Security warning: the folder holds files that no honest admin writes. The join fails. |
+| Size, decryption or framing fails (check 1), no file fixed yet | The file may still be syncing: read the same path again after 1, 2, 4, 8 and 16 minutes, no attempt consumed, "Datei wird noch übertragen". If it still fails: security warning, the join fails. |
+| JSON, `type`, `v`, `device_id` or `request_hash` fails (checks 1–2) | A complete, decryptable file that an honest admin never writes for this request: security warning, no attempt consumed, the join fails. |
+| A file is fixed, and the folder later shows another file name, a second file, or other bytes at the fixed path | The fixed file stays the only candidate; no other file is ever checked or compared. Security warning, the join fails. A fixed file that only disappears from the folder changes nothing: the device works from its local copy. |
+| Code does not match (check 3) | "Code passt nicht" with the remaining attempts. The admin may show the code again; it is the code of the same file, never of a new one. After 3 wrong attempts: security warning, the join fails. |
 | `club_id` or `root_sign_pub` differ from the pinned genesis (check 4) | Security warning: the folder showed another club. The join fails. |
 | `acl.version` not in the folder yet | Wait, as for any missing file. |
 | A different file at `acl.version`, a chain that does not verify, or the device, author or scopes do not match (checks 5–6) | Security warning, the join fails. |
 | The checkpoint is valid but the folder later offers a lower or different ACL chain | §8.4: refused; only a root-signed fork resolution (§8.3) may select another branch. If the selected branch does not admit the device, it is not a member and is told so. |
-| Pinned snapshot missing | Wait. Fallback only as ADR 0004 section 7 says: to a valid, usable snapshot whose ACL version extends `acl` and whose stream frontiers are at or beyond the checkpoint's `frontiers`; the sync status names the replacement. Never an older snapshot. |
-| A file at the pinned snapshot path with another hash, or a pinned snapshot that fails §15.1 | Not used; security warning; the scope stays incomplete and falls back only as in the previous row. |
-| Segments up to a floor are missing (withheld or still syncing) | The stream waits (§13.1); the scope stays incomplete and is not reported converged. |
+| Pinned snapshot missing | Wait. Fallback only as ADR 0004 section 7 says: to a valid, usable snapshot that passes the acceptance rules of section 6 (`kind: "streams"`), whose ACL version extends `acl` and whose stream frontiers are at or beyond the checkpoint's `frontiers`; the sync status names the replacement. Never an older snapshot. Here "the checkpoint's frontiers" means the floors, the admin's own positions at approval (section 2). This is stricter than §15.1 and ADR 0004 section 7, which compare with the frontiers a checkpoint names (by §8.4 literally, the snapshot's): the device never saw the missing snapshot, so it does not know its header frontiers, and the floors are the only frontiers it can compare with. The floors of the fallback count as reached by rule 2 of section 6 (or rule 1 where a frontier equals the floor). |
+| A file at the pinned snapshot path with another hash, a pinned snapshot that fails §15.1, or one whose header frontier exceeds a floor | Not used; security warning; the scope stays incomplete and falls back only as in the previous row. |
+| Segments up to a floor are missing (withheld or still syncing) and no base reaches the floor | The stream waits (§13.1); the scope stays incomplete and is not reported converged. |
 | A segment at a floor `seq` has another hash | The stream is quarantined from that `seq` (§13.2 handling of rejected segments) with a security warning. |
+| The base header's hash at a floor `seq` differs from the pinned hash | The base contradicts the admin's verified state: not used, security warning, the scope stays incomplete; fallback only as in the row "Pinned snapshot missing". |
 | Newer files withheld beyond the checkpoint | Not detectable from a folder (§8.4, §21); the checkpoint guarantees only "not older than the admin at approval". |
 
 **"The join fails"** means: the new device shows the reason, deletes its
@@ -336,12 +414,13 @@ check failed in which byte.
 ### 8. Local state and restore
 
 - `sync_club` (§20) holds the pinned checkpoint (the decrypted body and the
-  author), which floors are reached, the hash of the own join request while
-  joining, the code a person typed before the file arrived, and the attempt
-  counter.
+  author), which floors are reached, and while joining: the hash of the own
+  join request, the fixed file (path, SHA-256 of its ciphertext and its
+  decrypted plaintext, section 4), the time the device first saw itself
+  `active` in an ACL version (for the 14-day limit) and the attempt counter.
 - The admin device keeps per written checkpoint: device id, checkpoint id,
-  encrypted file, code and time written, for the retry, the "show again" and
-  the removal of section 3.
+  encrypted file, code and time written, for the retry, the "show again"
+  (14 days) and the removal of section 3.
 - **Restore** (§8.4): a floor not yet reached is high-water state; it is
   carried over from the replaced database like the other marks (the higher
   value wins), so a backup from before the join does not lift it.
@@ -360,12 +439,13 @@ check failed in which byte.
 
 ## Changes to other documents
 
-`docs/sync-protocol.md` is changed with the first implementation issue
-(#379), before or with the code: §6 (path and deletions), §8.4 (content,
-floor semantics, newest snapshot), §13.1 and §15.1 (start in the `streams`
-case, floor before "complete"), §17.2 steps 5 and 6 (confirmation code,
-order, attempts), §20 (local state of section 8), §21 (threat "new device
-shown an old or foreign folder state") and §23.1 item 5.
+`docs/sync-protocol.md` is changed in the same pull request as this ADR:
+§6 (path and deletions), §8.4 (content, floor semantics, newest snapshot),
+§13.1 and §15.1 (start in the `streams` case, floor before "complete"),
+§17.2 steps 5 and 6 (confirmation code, order, attempts), §20 (local state
+of section 8), §21 (threats "new device shown an old or foreign folder
+state" and "confirmation code overheard") and §23.1 item 5. The details stay
+in this ADR; the specification states the rules and points here.
 
 ## Consequences
 
@@ -379,9 +459,14 @@ shown an old or foreign folder state") and §23.1 item 5.
   out an eight-digit code.
 
 **Negative / risks**
-- The joining person types a second code; a mistyped or lost code costs a
+- The joining person types a second code, and only after the new device
+  shows "Datei empfangen", so the admin may have to wait a moment in the
+  conversation while the cloud folder syncs. A mistyped or lost code costs a
   new invitation after three attempts. The admin can show the code again for
-  7 days.
+  14 days.
+- Approval fails while the newest valid snapshot of a readable scope holds
+  purges the admin's app cannot apply yet (section 2); the admin has to
+  update the app first.
 - Folder writers can make a join fail (extra or broken checkpoint files).
   They can already delete requests and files (§21); availability against
   folder writers is not a goal.
@@ -392,10 +477,14 @@ shown an old or foreign folder state") and §23.1 item 5.
   knows the invite secret (an intercepted invite code, which §17.2 names as a
   threat) and can replace a request in the folder can search for key pairs
   with the same six digits in seconds before the admin looks. This weakness
-  exists today and is not changed by this ADR; a follow-up issue hardens the
-  safety code (for example a commitment, or an admin-chosen random value that
-  enters the code only after the request is pinned). The new code of this ADR
-  is built so that it cannot be found that way (section 4).
+  exists today and is not changed by this ADR. #393 (ADR) and #394
+  (implementation) harden the safety code, for example with a commitment or
+  an admin-chosen random value that enters the code only after the request
+  is pinned. They are a **prerequisite**: #380 may implement the new device
+  before them, but the threat "new device shown an old or foreign folder
+  state" of §21 counts as closed only once #394 is merged. The confirmation
+  code of this ADR cannot be found that way (section 4), but it guards
+  nothing if the approved keys are an attacker's.
 - A replay comparison on join (section 6) costs time and memory when long
   segment histories are retained; it runs in memory and only when an older
   usable snapshot exists.
@@ -406,21 +495,32 @@ shown an old or foreign folder state") and §23.1 item 5.
 
 1. **Admin device (#379):** checkpoint content from verified local state,
    preconditions, encoding, signature, encryption, crash-safe write, code,
-   local record, removal after 14 days, spec changes. Go tests including
-   scopes without a usable snapshot (`kind: "streams"`), a revoked stream with
-   its cutoff, a checkpoint for a role that reads only some scopes, and a
-   retry that writes identical bytes.
-2. **New device (#380):** listing, checks of section 5 in order, code with
-   attempts and constant-time compare, pinning, start of section 6 including
-   floors, fallback and the replay comparison (shared with compaction, #341,
-   whichever lands first provides it), the deviations of section 7, restore
-   carry-over. Go tests for withheld, older and manipulated files: a forged
-   checkpoint with a wrong code, two files, a foreign `club.json`, an ACL file
-   swapped at the pinned version, a swapped pinned snapshot, a withheld
+   local record, code kept and file removed after 14 days. Go tests including
+   scopes without a valid snapshot (`kind: "streams"`), approval refused when
+   the newest valid snapshot holds purges the app cannot apply, a revoked
+   stream with its cutoff, a checkpoint for a role that reads only some
+   scopes, and a retry that writes identical bytes.
+2. **New device (#380):** listing, checks of section 5 in order, fixing the
+   file before any code is accepted, re-reads of an incomplete file, code
+   with attempts and constant-time compare, pinning, start of section 6
+   including the base rules of `kind: "streams"`, floors with their three
+   rules, fallback and the replay comparison (shared with compaction, #341,
+   whichever lands first provides it), the deviations of section 7, the
+   14-day waiting limit, restore carry-over. Go tests for withheld, older and
+   manipulated files: a forged checkpoint with a wrong code, two files, a
+   second or swapped file after a file was fixed (also with the correct code
+   of the forged file), no code accepted before a file is fixed, an
+   incomplete file that completes on a re-read, a foreign `club.json`, an
+   ACL file swapped at the pinned version, a swapped pinned snapshot, a
+   floor equal to the pinned snapshot's frontier after compaction deleted
+   the segment at that `seq` (reached by rule 1), a base header hash that
+   differs at a floor, a fallback snapshot beyond the floors, a withheld
    segment below a floor, a segment with another hash at a floor, and three
-   wrong codes.
-3. **UI and user guide (#381):** code on the admin's approval dialog and its
-   "show again", input on the new device, messages of section 7, texts in
+   wrong codes. #380 does not declare the §21 threat closed before #394 is
+   merged (Consequences).
+3. **UI and user guide (#381):** code on the admin's approval dialog behind
+   the "Datei empfangen" confirmation and its "show again", input on the new
+   device only after a file is fixed, messages of section 7, texts in
    DE/EN/FR, user guide "Zusammenarbeit" (DE/EN) with a screenshot entry.
 
 ## Alternatives considered
@@ -435,6 +535,8 @@ shown an old or foreign folder state") and §23.1 item 5.
 | Use the invite secret to authenticate the checkpoint | §17.2 treats an intercepted invite code as a threat; it authenticates nothing on its own. |
 | Fixed path `checkpoints/<device_id>.ckp` | A folder writer could create it first and block the honest admin's write. |
 | Compare the code against every file in the folder | Each extra file would give a forger another attempt. |
+| Accept a code typed before the checkpoint file arrives | Someone who overhears the code and can write to the folder could then search for a forged file with that code and place it before the honest one is seen; the file must be fixed before the code is spoken. |
+| Pin an older snapshot when the newest one holds purges the app cannot apply yet | Compaction may delete the older one, and the only fallback is the skipped snapshot, which the new device cannot use either; refusing approval until the app is updated is clearer. |
 | Pin the oldest usable snapshot (as the engine does today) | Compaction may delete it between approval and the first sync; then every such join would need a new invitation. |
 | Pin only the snapshot's frontiers (§8.4 literally) | A folder could withhold everything after the snapshot and the device would call the scope complete; the admin's current positions cost nothing more. |
 | Name blobs in the checkpoint | Rows already commit to them through `blob_hash`; listing them would make the checkpoint large and add no check. |
