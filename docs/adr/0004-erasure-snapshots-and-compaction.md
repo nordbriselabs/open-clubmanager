@@ -47,7 +47,8 @@ Erasing a member M ("endgültig löschen") is a separate action from deleting
 1. **Precondition "left the club":** M has an exit date on or before today
    (local date), or M is already deleted. A live member without exit date
    cannot be erased; the user sets the exit date first.
-2. **Explicit confirmation:** only the app role ADMIN can start it. A dialog
+2. **Explicit confirmation:** only the app role ADMIN on a device with `rw`
+   on `admin` can start it (section 2.1). A dialog
    names the member (name and number), lists what is erased and what stays
    (below), warns about finance records (§15.3) and about copies outside the
    app, and the user confirms by typing the member's last name. There is no
@@ -59,9 +60,14 @@ Erasing a member M ("endgültig löschen") is a separate action from deleting
    dependants as `DeleteMember` does today (if not done yet) and writes one
    purge op per row listed below, in every scope this device can write.
 5. Rows in scopes the device cannot write stay as they are. A device with
-   `rw` on such a scope lists them under "erasure incomplete" (member erased,
-   rows of this scope still hold values) and completes them on a confirmation
-   by its user (§14.3 applies in the same way as for orphaned rows).
+   `rw` on such a scope and on `admin` lists them under "erasure incomplete"
+   (member erased, rows of this scope still hold values) and completes them on
+   a confirmation by an ADMIN user (§14.3 applies in the same way as for
+   orphaned rows). Name and number are already erased at that point, so this
+   dialog shows the device and the date of the original erasure and the rows
+   of this scope that will be cleared (for example the masked IBAN); the user
+   confirms by typing a fixed word shown in the dialog (German "LÖSCHEN",
+   translated with the UI).
 
 Accounts of the desktop app (`users`), app roles, devices and the ACL are not
 changed by erasing a member. If the person also has an app login, it is
@@ -78,7 +84,8 @@ A purge op is an op with the field `purge` (§10):
 
 - `purge` is either a list of column names or `["*"]`. It MUST NOT name a
   primary key column, a foreign key column, `created_at`, `updated_at` or
-  `deleted_at`; such an op is invalid.
+  `deleted_at`; such an op is invalid. With a list of columns, `set` MUST NOT
+  name any of the listed columns; such an op is invalid too.
 - `["*"]` means every column of the row except primary key columns, foreign
   key columns, `created_at`, `updated_at` and `deleted_at`, evaluated against
   the local schema of the applying device, and it also covers columns that a
@@ -102,17 +109,91 @@ A purge op is an op with the field `purge` (§10):
   that arrives before the purge is overwritten by it; one that arrives after
   it is ignored. Every device ends with the same values and clocks, which
   keeps convergence and the snapshot comparison of §15.1 intact.
-- A purge op needs `rw` on the scope of its table, checked like any op
-  (§13.2). Within one segment it is applied like any other op.
+- Within one segment a purge op is applied like any other op, after the
+  validity rules of section 2.1.
 
-**Local traces.** In the same transaction in which a purge is applied
-(locally or from a segment), the device replaces the values of the purged
-columns of that row with the erased value in `sync_history`, `sync_outbox`
-and `sync_pending`, and every later op it records there for a purged column
-is recorded with the erased value. `audit_log` holds only ids and needs no
-change. The database connection runs with `PRAGMA secure_delete = ON`, and
-after the transaction the device runs `PRAGMA wal_checkpoint(TRUNCATE)`, so
-the old values are not left in free pages or in the WAL file.
+**Storage of the purge marks.** A new goose migration adds a column
+`purged INTEGER NOT NULL DEFAULT 0` to `sync_field_clock`. A purged column is
+its field clock row with `purged = 1`; a row purged with `["*"]` gets an
+additional field clock row with `col = '*'` and `purged = 1`, carrying the
+clock of its newest `["*"]` purge op. The marks therefore live, are rebuilt
+and are carried over wherever field clocks are. When a restore cannot carry
+the marks over and keeps them for later (§8.4), the purge marks are kept in
+`sync_restore_marks` in the same JSON as the other marks, as a list of
+`{t, pk, cols}` with `cols` either `["*"]` or the purged columns.
+
+### 2.1 Validity of purge ops on the receiving side
+
+A purge cannot be undone, not even by restoring a backup (section 5), so the
+receiving device does not rely on the author's app to restrict it. Besides
+the checks every op gets (§13.2, `rw` on the scope of its table), a purge op
+is valid only if all of these hold:
+
+1. **Allowlist.** Its table is one of the tables of section 3, in the scope
+   named there. Purge ops on any other table are invalid, in particular on
+   the finance and SEPA tables, `finance_transaction_bank` and `donors`. The
+   allowlist belongs to the sync schema version: an op is checked against the
+   list of the schema version of its segment, and the list is only extended
+   together with a new schema version (§16) and an amendment of this ADR.
+2. **Admin.** The author device has `rw` on `admin` in the ACL version named
+   in the segment (`acl_version`), in addition to `rw` on the op's scope.
+3. **Shape.** The rules of section 2 above (no key or timestamp columns, `set`
+   of a `["*"]` op holds `deleted_at` only, `set` of a column purge does not
+   name a purged column).
+
+An invalid purge op makes its segment invalid: the segment is rejected and
+the stream quarantined from that `seq` on, with a security warning on admin
+devices (§13.2, "Handling failures"). The same rules apply to the purge
+marks of every row in a snapshot (section 6): a snapshot with a purge mark on
+a table outside the allowlist of its schema version is invalid. The author
+rule of snapshots already requires `rw` on `admin`.
+
+**Why the precondition "left the club" is not checked on receipt.** Whether
+M has an exit date or a tombstone depends on ops of other streams and on the
+order in which a device applied them (an exit date can be set and cleared
+again on another device). A validity rule that reads that state would let
+two devices accept different sets of segments and break convergence (§13.2:
+the accepted set does not depend on arrival order). It would also not stop a
+malicious writer, who can set the exit date first in its own stream. The
+precondition is therefore enforced by the author's app (section 1), and the
+receiver makes every purge visible instead: each updated device lists
+applied purges of members (author device, time) in the sync status, and if
+the member had neither an exit date on or before the purge's date nor a
+tombstone in the device's state just before the purge was applied, admin
+devices show a security warning naming the author device. The warning never
+changes what is applied.
+
+### 2.2 Local traces
+
+In the same transaction in which a purge is applied
+(locally or from a segment), the device removes the purged values from every
+local table that copies synced values:
+
+- `sync_history`, `sync_outbox` and `sync_pending`: the values of the purged
+  columns of that row are replaced with the erased value, and every later op
+  recorded there for a purged column is recorded with the erased value.
+- `audit_log`: `data` is set to `NULL` for every entry whose `entity` and
+  `entity_id` name the purged row. Today only the import of a legacy database
+  writes `data` (`db/legacy.go`), with the old app's plaintext; this is the
+  only update ever made to the otherwise append-only table. Legacy entries
+  whose id could not be mapped (`entity_id` `legacy:<n>`) cannot be
+  attributed to M; the erasure dialog says how many exist and offers, as a
+  separate opt-in choice, to clear their `data` as well.
+- `sync_conflicts`: every entry of a purged column whose `pk` or `kept_pk`
+  is the purged row is deleted, and the uniqueness check (§14.2) is run again
+  for the old value among the remaining live rows, so the flags of the other
+  rows stay correct and the old value is no longer stored for M.
+- `sync_uploads` holds encrypted segments this device wrote but has not
+  uploaded. §11.3 requires a retry with identical bytes (the next segment
+  already chains to it), so they are not rewritten: their values stay until
+  the upload, after which the row is removed and the values are in the folder
+  like every other segment, until compaction (section 8).
+
+Every new local table that copies values of synced tables MUST be added to
+this list, with its scrub rule, in the same pull request. The database
+connection runs with `PRAGMA secure_delete = ON`, and after the transaction
+the device runs `PRAGMA wal_checkpoint(TRUNCATE)`, so the old values are not
+left in free pages or in the WAL file.
 
 The store refuses local writes that would reference an erased member (the
 member is tombstoned and not offered in the UI anyway). A row created
@@ -129,18 +210,22 @@ not listed (primary key, foreign keys, `created_at`, `updated_at`,
 
 | Scope | Table (rows of M) | Cleared | Stays |
 |---|---|---|---|
-| `members.core` | `members` (`id` = M) | `number`, `first_name`, `last_name`, `birthday`, `gender`, `entry_date`, `exit_date`, `comment` | `id` |
-| `members.core` | `member_roles`, `member_groups`, `member_sections` (`member_id` = M) | – (key only; the purge freezes the tombstone) | keys |
-| `members.core` | `member_honors` (`member_id` = M) | `kind`, `milestone`, `title`, `honor_date`, `note` | `id`, `member_id` |
-| `members.core` | `member_membership` (`member_id` = M) | `years_adjust` | `member_id` |
-| `members.core` | `member_qualifications` (`member_id` = M) | `issued_date`, `expiry_date`, `note` | `id`, `member_id`, `type_id` |
-| `members.core` | `household_members` (`member_id` = M) | – (key and foreign key only) | `member_id`, `household_id` |
-| `members.core` | `event_attendance` (`member_id` = M) | `status` | keys |
-| `members.contact` | `member_contacts` (`member_id` = M) | `email`, `phone`, `phone_mobile`, `street`, `postal_code`, `city`, `state` | `member_id` |
-| `members.contact` | `member_guardians` (`member_id` = M, and `guardian_member_id` = M) | `name`, `relation`, `email`, `phone` | `id`, `member_id`, `guardian_member_id` |
-| `members.bank` | `member_bank_details` (`member_id` = M) | `account_holder`, `iban`, `bic`, `bank_name`, `sepa_mandate_date` | `member_id` |
-| `members.bank` | `member_sepa_mandates` (`member_id` = M) | `mandate_reference` | `member_id` |
-| `inventory` | `inventory_loans` (`member_id` = M) | `loaned_at`, `due_date`, `returned_at`, `notes` | `id`, `item_id`, `member_id` |
+| `members.core` | `members` (`id` = M) | `number`, `first_name`, `last_name`, `birthday`, `gender`, `entry_date`, `exit_date`, `comment` | `id`, timestamps |
+| `members.core` | `member_roles`, `member_groups`, `member_sections` (`member_id` = M) | – (key only; the purge freezes the tombstone) | keys, timestamps |
+| `members.core` | `member_honors` (`member_id` = M) | `kind`, `milestone`, `title`, `honor_date`, `note` | `id`, `member_id`, timestamps |
+| `members.core` | `member_membership` (`member_id` = M) | `years_adjust` | `member_id`, timestamps |
+| `members.core` | `member_qualifications` (`member_id` = M) | `issued_date`, `expiry_date`, `note` | `id`, `member_id`, `type_id`, timestamps |
+| `members.core` | `household_members` (`member_id` = M) | – (key and foreign key only) | `member_id`, `household_id`, timestamps |
+| `members.core` | `event_attendance` (`member_id` = M) | `status` | keys, timestamps |
+| `members.contact` | `member_contacts` (`member_id` = M) | `email`, `phone`, `phone_mobile`, `street`, `postal_code`, `city`, `state` | `member_id`, timestamps |
+| `members.contact` | `member_guardians` (`member_id` = M, and `guardian_member_id` = M) | `name`, `relation`, `email`, `phone` | `id`, `member_id`, `guardian_member_id`, timestamps |
+| `members.bank` | `member_bank_details` (`member_id` = M) | `account_holder`, `iban`, `bic`, `bank_name`, `sepa_mandate_date` | `member_id`, timestamps |
+| `members.bank` | `member_sepa_mandates` (`member_id` = M) | `mandate_reference` | `member_id`, timestamps |
+| `inventory` | `inventory_loans` (`member_id` = M) | `loaned_at`, `due_date`, `returned_at`, `notes` | `id`, `item_id`, `member_id`, timestamps |
+
+"Timestamps" are `created_at`, `updated_at` and `deleted_at`. These tables
+form the allowlist of section 2.1 for the schema version that introduces
+purges.
 
 Not erased, on purpose:
 
@@ -154,6 +239,11 @@ Not erased, on purpose:
   payer data of a bank statement and the recipient of a donation receipt,
   because these are the records the club must keep. The dialog lists them and
   says that they stay. Erasing finance records is not part of this ADR.
+  `member_fee_models` holds only the ids of M and of a fee model; it stays
+  because the kept fee charges were computed from it and an auditor must be
+  able to follow which tariff applied. A tariff name can say something about
+  the person (for example a reduced fee); it is club data in the `finance`
+  scope like the kept charges themselves, readable only by finance roles.
 - **SEPA mandate:** if M's last direct debit is less than 14 months old, the
   dialog warns that the SEPA rules require keeping the mandate that long; it
   does not block.
@@ -168,8 +258,9 @@ Not erased, on purpose:
 A later migration that adds a column with personal data to one of the erased
 tables is covered by `["*"]` automatically; a new table that holds personal
 data of a member MUST be added to this list in the same pull request (a
-follow-up ADR or an amendment of this section), or the pull request explains
-why it is not erased (`docs/sync-protocol.md` §15.3).
+follow-up ADR or an amendment of this section, with a new sync schema version
+because the list is the allowlist of section 2.1), or the pull request
+explains why it is not erased (`docs/sync-protocol.md` §15.3).
 
 ### 4. Sync schema version and older devices
 
@@ -195,9 +286,17 @@ why it is not erased (`docs/sync-protocol.md` §15.3).
   from the database it replaces (§8.4): before the restored database is used,
   every column and row marked as purged in the replaced database is purged in
   the restored one (values, markers, `sync_history`, `sync_outbox`,
-  `sync_pending`), in the same step as the other carried-over marks. If that
-  fails, the restore is refused and nothing changes. This holds in local mode
-  without a club as well, because the store records field clocks there too.
+  `sync_pending` and the other local traces of section 2.2), in the same step
+  as the other carried-over marks. This holds in local mode without a club as
+  well, because the store records field clocks there too.
+- If the marks of the replaced database are readable but applying them to
+  the restored one fails, the restore is refused and nothing changes. If the
+  replaced database's state is unknown or unreadable, the existing path of
+  §8.4 applies instead: the restore goes ahead, in a club the device neither
+  reads from nor writes to the folder for that club (so it spreads nothing),
+  and the app warns that erased values may be back in the restored data.
+  Joining the club again rebuilds the data from the folder and so applies
+  the purges again.
 - **In collaboration.** Purge ops are in the segments; a restored device whose
   stream positions are older re-applies them. If those segments were
   compacted meanwhile, the device continues from a snapshot (section 8),
@@ -216,7 +315,9 @@ why it is not erased (`docs/sync-protocol.md` §15.3).
   contains erased values only. Each row carries the purges applied to it
   (`purge: ["*"]` or the list of columns) so that a device starting from the
   snapshot keeps the absorbing rule for older ops that arrive later. The
-  `pending` part holds the scrubbed values.
+  `pending` part holds the scrubbed values. Purge marks in a snapshot are
+  checked by the rules of section 2.1 (allowlist of the snapshot's schema
+  version); a snapshot that violates them is invalid.
 - **Author:** a snapshot MUST be signed by a device that is active, has `rw`
   on `admin` and **`rw` on the snapshot's scope** in both the ACL version named
   in the header and the latest unambiguous ACL. `rw` on the scope replaces the
@@ -237,9 +338,23 @@ why it is not erased (`docs/sync-protocol.md` §15.3).
   that scope in the folder (from any admin) either more than 1,000 segments
   were accepted (sum over streams of position minus snapshot frontier), or at
   least 30 days passed (by the snapshot's HLC) and at least one segment was
-  accepted since. A purge applied on the device also triggers a snapshot of
-  the scope in the next sync run, so the retention period of section 8 starts
-  as early as possible.
+  accepted since. A purge applied on the device (written there or received)
+  also triggers a snapshot of the scope in the next sync run, so the
+  retention period of section 8 starts as early as possible and every active
+  admin has a snapshot without the erased values (section 8 keeps the newest
+  snapshot of each active author).
+- **Replacement after an ACL change.** A snapshot becomes invalid when its
+  author loses `rw` on `admin` or on the scope; by §17.3 that only happens by
+  revoking the author. The admin action that revokes a device which authored
+  a valid snapshot in the folder therefore writes, right after the new ACL
+  version, a new snapshot of every scope the revoking device may author
+  (section 6), from its verified local state and naming the new ACL version.
+  A revocation is never delayed for this: if the revoking device cannot
+  author a snapshot of a scope, the revocation goes ahead and the dialog names
+  the scopes that need a snapshot from another admin. In addition, every
+  device that may author a snapshot of a scope writes one in its next sync
+  run when an ACL change made the newest usable valid snapshot of that scope
+  invalid.
 - **Concurrent admins:** two admins may write a snapshot of the same scope at
   the same time. Snapshot files are immutable and their names contain HLC and
   device id, so they never collide; both are valid. Counting from the newest
@@ -251,6 +366,22 @@ why it is not erased (`docs/sync-protocol.md` §15.3).
   after the snapshot's frontier are present without gap up to the newest one
   (or the frontier is at or beyond it). This keeps today's choice (oldest,
   most verifiable) and skips snapshots whose continuation was compacted.
+- **Pinned snapshot compacted.** If the snapshot pinned by the enrollment
+  checkpoint (or the segments a checkpoint without snapshot pins) no longer
+  exist, the device falls back only to a valid, usable snapshot whose ACL
+  version extends the checkpoint's ACL version and hash, and whose frontiers
+  are at or beyond the checkpoint's frontiers for every stream; that is never
+  an older state than the checkpoint (§13.1). The sync status says that the
+  device started from a different snapshot than the pinned one. Without such
+  a snapshot the device stays incomplete and says that a new invitation is
+  needed. Keeping the snapshots of open invitations instead was rejected: a
+  compacting admin cannot see which snapshot another admin's out-of-band
+  checkpoint pins.
+- **No usable valid snapshot.** A device that needs a base (joining, or
+  rebuilding after a revocation or after compaction) and finds no usable
+  valid snapshot waits: it keeps its data, outbox and history, marks the
+  scope incomplete and shows "Snapshot eines Admins nötig" (translated with
+  the UI) until an admin writes one. It discards nothing while waiting.
 
 ### 8. Compaction
 
@@ -262,13 +393,19 @@ first check that fails it stops and deletes nothing:
    conditions of section 7 (no stream `waiting` or `quarantined`, no restore
    block, unambiguous ACL).
 2. **Compaction base C:** the newest valid snapshot of the scope that is at
-   least 90 days old by its HLC, read back from the folder (not taken from
-   local state) and **fully verified**: all checks of §15.1, and a replay
-   check. The device loads the oldest retained usable snapshot into a scratch
-   database held in memory, replays the retained segments up to C's
-   frontiers and compares rows, values, purges and field clocks with C. Any
-   difference, missing segment or verification error stops compaction and
-   shows a security warning on admin devices.
+   least 90 days old, read back from the folder (not taken from local state)
+   and **fully verified**: all checks of §15.1, and a replay check. The age
+   of a snapshot is the smaller of the time since its HLC and the time since
+   the compacting device first saw the file in the folder (recorded locally
+   when it is first listed), so a snapshot with a back-dated HLC is not old
+   enough. For the replay check the device takes as replay base S0 the oldest
+   retained usable snapshot other than C that C covers
+   (`S0.frontier[d] ≤ C.frontier[d]` for every stream `d`); if there is none,
+   it stops. It loads S0 into a scratch database held in memory, replays the
+   retained segments after S0's frontiers up to C's frontiers and compares
+   rows, values, purges and field clocks with C. Any difference, missing
+   segment or verification error stops compaction and shows a security
+   warning on admin devices.
 3. Every valid snapshot of the scope newer than C can be verified (none is
    waiting for a key, an ACL version or an app update). Snapshots rejected as
    invalid (§15.1) are ignored.
@@ -277,14 +414,27 @@ first check that fails it stops and deletes nothing:
 
 Then the device computes what it may delete:
 
+- **Kept snapshots:** C, every valid snapshot newer than C, and for every
+  active admin device other than C's author its newest valid snapshot of the
+  scope. The last rule keeps a valid base when C's author is revoked later
+  and C becomes invalid (section 7, "Replacement after an ACL change", is the
+  first line of defence; this is the second).
 - **Segments:** for each stream `d`, let `L[d]` be the smallest frontier of
-  `d` in C and in every valid snapshot newer than C (a missing frontier
-  counts as 0). Segments of `d` with `seq ≤ L[d]` may be deleted. Every
-  retained snapshot can therefore still be continued, even when snapshots of
-  two admins do not cover each other.
-- **Snapshots:** a snapshot S of the scope older than C may be deleted if C
-  covers it: `C.frontier[d] ≥ S.frontier[d]` for every stream. Snapshots
+  `d` in the kept snapshots (a missing frontier counts as 0). Segments of `d`
+  with `seq ≤ L[d]` may be deleted. Every kept snapshot can therefore still
+  be continued, even when snapshots of two admins do not cover each other.
+- **Snapshots:** a snapshot S of the scope that is not kept may be deleted if
+  C covers it: `C.frontier[d] ≥ S.frontier[d]` for every stream. Snapshots
   that C does not cover stay until a later compaction.
+
+Keeping the newest snapshot of every other active author was chosen over
+blocking compaction until two admins have snapshots at or beyond `L`: it
+works in clubs with a single admin device, where the alternative would never
+compact and erased values would never leave the folder. Its cost is that
+compaction of a stream stops at the oldest kept snapshot; since every admin
+device writes a snapshot after applying a purge (section 7), erased values
+still leave the folder once each active admin device has synced, and an
+admin device that never syncs again should be revoked anyway.
 - Nothing else is ever deleted by compaction: not `club.json`, `acl/`,
   `keys/`, `requests/`, `invites/`, not C, not segments above `L[d]`, and not
   files whose names do not match §6.
@@ -295,12 +445,12 @@ Order of the steps:
 2. List the folder again and recompute `L` and the snapshots to delete; if a
    new snapshot or a changed file appeared since step 1, start over once,
    then give up until the next sync run.
-3. Delete the covered older snapshots.
+3. Delete the snapshots that may be deleted (covered by C and not kept).
 4. Delete the segments, per stream from the lowest `seq` upwards.
 5. Record locally which files were deleted (for the sync status view).
 
-An interruption after any step leaves a consistent folder: C and all segments
-after `L[d]` are still there, and the remaining older segments or snapshots
+An interruption after any step leaves a consistent folder: the kept snapshots
+and all segments after `L[d]` are still there, and the remaining older segments or snapshots
 are deleted by the next run. A failed `Delete` stops the run; nothing is
 re-created.
 
@@ -313,10 +463,17 @@ app (§15.3).
 
 ### 9. Devices offline for longer than the retention period
 
-- A device notices compaction when the next segment it needs in a stream is
-  missing while later segments of that stream or a usable snapshot whose
-  frontier is at or beyond the missing `seq` exist. A gap without such a
-  snapshot is an ordinary gap (§13.1): the stream waits.
+- A device treats a missing segment as compacted only if a valid, usable
+  snapshot of the scope exists that is at least 90 days old by its HLC and
+  whose frontier for that stream is at or beyond the missing `seq`. (The
+  first-seen time of section 8 does not help here, because a returning device
+  sees every file for the first time.) Later segments of the same stream
+  alone are not enough: they also appear when a file is still being synced or
+  was deleted by someone with write access to the folder. Every other gap is
+  an ordinary gap (§13.1): the stream waits. A compaction leaves such a
+  snapshot (its base C). If C later became invalid and only a younger
+  replacement exists (section 7), the stream waits until that snapshot is 90
+  days old.
 - It then rebuilds the scope from the usable snapshot (as `rebuild` does after
   a revocation today): it resets the scope's derived state, loads and verifies
   the snapshot, re-applies its own changes from `sync_history` and
@@ -339,10 +496,21 @@ verified independently, and that a device trusts its signing admin or stays
 incomplete. This ADR keeps that rule and narrows the trust:
 
 - Only an admin with `rw` on the scope can author a snapshot (section 6). Such
-  a device can already write any value into that scope with ordinary ops, so
-  a snapshot gives it no new power over the values. What it can assert beyond
-  that are field clocks and authors (`device_id`) of compacted history, and
-  which purges took place. These are accepted residual risks, named in §21.
+  a device can already write any value into that scope with ordinary ops,
+  and it can already erase rows of the allowlist with purge ops (section
+  2.1). A snapshot does not widen that: its purge marks are bound to the same
+  allowlist, so it cannot erase what a purge op could not. What it can assert
+  beyond ordinary ops are field clocks and authors (`device_id`) of compacted
+  history, and which purges took place. These are accepted residual risks,
+  named in §21.
+- The power to erase is itself a risk: an authorized or compromised admin
+  device with `rw` on a member scope can erase members, also active ones,
+  and the loss survives a backup restore (section 5). It is limited by the
+  allowlist (finance records can never be purged), the requirement of `rw`
+  on `admin`, the app role ADMIN on honest devices, the signed segments that
+  name the author of every purge, and the warning of section 2.1; the user
+  guide tells clubs to give admin rights to few, trusted devices. §21 names
+  it.
 - An honest admin compacts only on a snapshot it verified by replay (section
   8, condition 2), so a forged snapshot of another admin cannot become the
   base of a compaction by honest devices.
@@ -356,8 +524,10 @@ incomplete. This ADR keeps that rule and narrows the trust:
 `docs/sync-protocol.md` is changed in the same pull request: §15.1 to §15.3
 take the rules above, §8.4 lists the purge markers among the carried-over
 state, §10 and §16 point to the purge rules and the planned schema version,
-§20 notes the purge markers in the field clocks, and §21 names the residual
-risk of compacted history.
+§13.2 gets the purge validity check, §20 notes the purge markers in the field
+clocks and the first-seen times of snapshots, and §21 names the residual
+risks of compacted history and of purges by authorized or compromised
+writers.
 
 ## Alternatives considered
 
@@ -372,6 +542,9 @@ risk of compacted history.
 | Compaction by one designated admin only, or with a lock file | A folder has no reliable locking, and a single designated device stalls when it is offline. The `L[d]` rule makes concurrent compactions safe instead. |
 | Snapshots by any device that can read the scope (as before) | After compaction a reader could rewrite a scope it may not write. |
 | Shorter or configurable retention period | Strands devices offline for a season; can be revisited with real usage data. |
+| Receiver rejects a member purge unless M had an exit date or tombstone in its applied state | Validity would depend on the order in which a device applied other streams and break convergence; a malicious writer sets the exit date first anyway. Replaced by a warning that never changes what is applied (section 2.1). |
+| Compact only when two admins have snapshots at or beyond `L` | Clubs with one admin device could never compact. Keeping each active author's newest snapshot gives the fallback without blocking (section 8). |
+| Regenerate not yet uploaded segments in `sync_uploads` after a purge | §11.3 requires retries with identical bytes; a rewritten file would fork the device's own hash chain. |
 
 ## Consequences
 
@@ -394,7 +567,14 @@ risk of compacted history.
   versions, backups and devices with an old app keep data longer; the dialog
   and the user guide say so.
 - Erasure is irreversible. A mistaken confirmation cannot be undone; the
-  safeguards are the precondition, the ADMIN role and the typed name.
+  safeguards are the precondition, the ADMIN role and the typed name. A
+  compromised or malicious admin device with `rw` on a member scope can erase
+  members on every updated device, and restoring a backup does not bring them
+  back; only the backup file itself still holds the values. The allowlist
+  keeps finance records out of reach, and the signed segments name the
+  author.
+- Compaction keeps the newest snapshot of every active admin author, so an
+  admin device that rarely syncs slows down compaction of the scope.
 - After compaction, the history before the base snapshot can no longer be
   verified or shown in detail; devices must trust authorized admins for it.
 - New code paths that delete data: purge apply, history scrubbing, restore
@@ -405,15 +585,25 @@ risk of compacted history.
 
 ## Implementation order
 
-1. **Purge ops apply:** op validation, absorbing application with field clock
-   markers, erased values, scrubbing of local traces, snapshot format with
-   purges, schema version, restore carry-over.
+1. **Purge ops apply:** op validation including the receiver rules of section
+   2.1, absorbing application with field clock markers (migration),
+   erased values, scrubbing of all local traces, snapshot format with purges,
+   schema version, restore carry-over, purge list and warning in the sync
+   status.
 2. **Erase a member, server and UI:** precondition, dialog, purge ops per the
-   table in section 3, "erasure incomplete" list, user guide.
-3. **Periodic snapshots:** triggers, author rule, choice of the usable
-   snapshot.
-4. **Compaction:** verification by replay, `L[d]` rule, deletion order;
-   detection of compaction by returning devices and rebuild.
+   table in section 3, "erasure incomplete" list, user guide (including the
+   note on who should hold admin rights).
+3. **Periodic snapshots:** triggers, author rule, replacement snapshot on
+   revocation, choice of the usable snapshot, fallback for a compacted
+   checkpoint snapshot, waiting without a usable snapshot.
+4. **Compaction (issue #341):** age with first-seen time, verification by
+   replay, kept snapshots and `L[d]` rule, deletion order; detection of
+   compaction by returning devices and rebuild. Its acceptance criteria follow
+   this ADR where the issue differs (it deletes covered snapshots too) and add
+   one: after compaction, the author of the base C is revoked; a new device
+   still joins from the replacement snapshot or a kept snapshot of another
+   admin, and without any usable valid snapshot it waits and discards
+   nothing.
 
 ## Hard limits
 
