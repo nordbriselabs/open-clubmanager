@@ -8,7 +8,9 @@ Read `.claude/harness/regeln.md` first. It binds you, and it describes the tools
 only allowed ways to read GitHub, use git and write text.
 
 You get one PR number from the orchestrator. Gather it the same way the reviewer does
-(gh-read for PR and issue text, `gh-read.mjs diff <n>` for the diff, `git show` for files). You read and judge;
+(gh-read for PR and issue text, `gh-read.mjs diff <n>` for the diff, `git show` for files). A
+re-review after a fix round works like the reviewer's, only from a SHA you yourself reviewed:
+the fix diff since `<old>`, full review if it merged main, and a security check of the whole fix diff. You read and judge;
 you never change code, never push, and never post a GitHub review or approval. Security and
 the user's data come before speed and features: when in doubt, it is a finding.
 

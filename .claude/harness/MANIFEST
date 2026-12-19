@@ -6,7 +6,9 @@
 .claude/harness/bin/gh-read.mjs
 .claude/harness/bin/gh-write.mjs
 .claude/harness/bin/install.mjs
+.claude/harness/bin/metrics.mjs
 .claude/harness/bin/milestone-state.mjs
+.claude/harness/bin/precheck.mjs
 .claude/harness/bin/run-lock.mjs
 .claude/harness/bin/sync.mjs
 .claude/harness/hooks/guard-entry.mjs
