@@ -218,8 +218,10 @@ snapshots/<scope>/<epoch>/<hlc>-<device_id>.snap
 **Every file is created once and never modified.** The only deletions are
 compaction ([§15](#15-snapshots-compaction-and-erasure)), removal of
 handled or cancelled join requests with their challenge and reveal files,
-stale challenges of the admin device that wrote them
-([ADR 0006](adr/0006-safety-code-commitment.md), section 4), and their
+stale challenges of the admin device that wrote them, the joining device's
+own reveal and leftover request after it accepted its admission or a valid
+rejection, and its request, challenge and reveal after a restore
+([ADR 0006](adr/0006-safety-code-commitment.md), sections 4 and 7), and their
 rejection notices, invite
 markers, which the admin device that owns the invite replaces (open → used)
 and removes (withdrawn or expired), and enrollment checkpoints, which the
@@ -425,7 +427,10 @@ backup are never trusted. Starting, joining, recovering or leaving a club
 forgets kept marks. After a restore, an admin device treats every invite
 that is open in the restored database as withdrawn (marker removed) and
 discards pinned join requests, and a joining device discards its joining
-state, because a backup may predate an issued or fixed challenge
+state and, once it may write to the transport, deletes its request,
+challenge and reveal as when cancelling
+([§17.2](#172-inviting-a-device)), because a backup may predate an issued
+or fixed challenge
 ([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
 behaviour only; files and formats do not change.
 
@@ -1260,7 +1265,11 @@ invite_secret_raw_10)` (`0x02` is the invite version byte; older apps used
 - The marker names neither `invite_id` nor `invite_secret`; recovering a code
   from it is a 120-bit preimage search. Markers are unsigned hints only: a
   forged marker at most lets a request through that step 4 refuses anyway,
-  and someone who can delete markers can also delete requests.
+  and someone who can delete markers can also delete requests. A v2 marker
+  does not show that a code came from an updated admin app: anyone who can
+  write to the folder can write one for a code they made up
+  ([ADR 0006](adr/0006-safety-code-commitment.md), section 5, residual
+  risk).
 
 **Rejection.** Rejecting a request (also after three wrong safety codes)
 writes `requests/<device_id>.rejected.json` before deleting the request with
@@ -1274,16 +1283,22 @@ its challenge and reveal:
 exact bytes. A joining device accepts the notice only if `by` is an active
 admin in its accepted ACL, the signature verifies with that device's key, and
 `club_id`, `device_id` and `invite_id` match its own pending request. It then
-deletes the notice and its local club state and tells the person that it was
-not admitted. The absence of the request file alone is never read as a
-rejection: an approval also deletes it, and the ACL file may arrive later.
+deletes the notice, its own reveal and its request if still there, and its
+local club state, and tells the person that it was not admitted. Likewise,
+once it finds itself `active` in an accepted ACL version (step 6), it stops
+republishing its reveal and deletes the reveal and its request if still
+there ([ADR 0006](adr/0006-safety-code-commitment.md), section 4). The
+absence of the request file alone is never read as a rejection: an approval
+also deletes it, and the ACL file may arrive later.
 
 **Cancelling.** While waiting, the new device may withdraw its request: it
 deletes its request, challenge and reveal (and any rejection notice) and its
 local club state.
 A new join of the same device first removes leftover files of an earlier
-request. Once a challenge was fixed, a new join needs a new invite, and the
-device says so when the person cancels.
+request. Once the admin device has issued a challenge for the invite, a new
+join needs a new invite (the admin issues one challenge per invite and sees
+any other request as contesting it). The new device knows this only once it
+has fixed a challenge, and then says so when the person cancels.
 
 ### 17.3 Changing a role
 
@@ -1425,7 +1440,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash ([§8](#8-access-control-list-acl)). |
-| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code. Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
+| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). Update all admin devices first and pass the invite code over a channel that cannot be altered. Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; a listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
