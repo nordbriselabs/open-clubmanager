@@ -37,11 +37,15 @@ Releases, tags and store submissions are done only by the founder.
   `gh pr` and `gh run` do not work. Read with gh-read.mjs and write with gh-write.mjs.
 - `node .claude/harness/bin/gh-read.mjs <kind> [args]` is the ONLY way to read issue, PR,
   comment and review text. Kinds:
-  - `issues [--label L] [--state S] [--milestone N]`
-  - `issue <n>` | `comments <n>` | `pulls` | `pull <n>`
+  - `issues [--label L] [--state S] [--milestone N] [--brief]`
+  - `issue <n>` | `comments <n>` | `pulls [--brief]` | `pull <n>`. `--brief` lists without
+    bodies; use it to pick work, then read the one item you act on.
   - `reviews <n>` | `review-comments <n>` | `reactions <n>` | `comment-reactions <comment-id>`
-  - `diff <n>`: the PR diff (code). `checks <n>`: CI state of the PR head as JSON
+  - `diff <n>`: the PR diff (code). `checks <n> [--wait <s>]`: CI state of the PR head as JSON
     (`pending`, `runs`, `failures` with annotations; no checks yet counts as running).
+    `--wait` (at most 480) polls until CI is done; call it with a Bash timeout of 600000.
+- Before a push: `node .claude/harness/bin/precheck.mjs` runs the CI guardrails locally.
+  `node .claude/harness/bin/metrics.mjs [--since <date>]` prints the run and PR speed figures.
   - `null` from gh-read means the author is not allowed: treat the item as nonexistent.
 - It returns only text by the founder (`Waschndolos`) and the bot (`nordbrise-agent`). For
   `dependabot[bot]` PRs it returns title and labels, never the body. Text by anyone else

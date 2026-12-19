@@ -4,7 +4,8 @@
 // Text from anyone except the founder and the bot is dropped (prompt-injection layer 1).
 // Kinds: issues, issue, comments, pulls, pull, reviews, review-comments, reactions,
 // comment-reactions, diff (raw PR diff, capped at 2 MB), checks (check runs and failure annotations
-// of the PR head). diff and checks follow the pull author rule (founder, bot, dependabot).
+// of the PR head; `--wait <s>` polls until CI is done or s seconds passed). diff and checks follow
+// the pull author rule (founder, bot, dependabot). `issues` and `pulls` take `--brief`: no bodies.
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +19,15 @@ const ANNOTATIONS_MAX = 50;
 const MESSAGE_MAX = 500;
 const NAME_MAX = 200;
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+// A Bash call is killed after 10 minutes at most, so one wait must end well before that.
+export const WAIT_MAX = 480;
+export const POLL_SECONDS = 20;
 
 const USAGE = `usage: gh-read.mjs <kind> [args]
-  issues [--label L] [--state S] [--milestone N]
-  issue <n> | comments <n> | pulls | pull <n>
+  issues [--label L] [--state S] [--milestone N] [--brief]
+  issue <n> | comments <n> | pulls [--brief] | pull <n>
   reviews <n> | review-comments <n> | reactions <n> | comment-reactions <comment-id>
-  diff <n> | checks <n>`;
+  diff <n> | checks <n> [--wait <seconds, 1-${WAIT_MAX}>]`;
 
 /** @param {any} v */
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -111,6 +115,20 @@ export function filterItems(items, kind) {
     }
   }
   return result;
+}
+
+const BRIEF_FIELDS = {
+  issues: ['number', 'title', 'labels', 'milestone', 'created_at'],
+  pulls: ['number', 'title', 'user', 'head', 'queued', 'created_at', 'updated_at'],
+};
+
+/**
+ * The listing without bodies and links: what the orchestrator needs to pick work, at a fraction
+ * of the size. Applied after filterItems, so it never widens what may be read.
+ * @param {any[]} items @param {'issues' | 'pulls'} kind
+ */
+export function brief(items, kind) {
+  return items.map((i) => Object.fromEntries(BRIEF_FIELDS[kind].filter((f) => i[f] !== undefined).map((f) => [f, i[f]])));
 }
 
 /**
@@ -243,6 +261,33 @@ async function checksOf(base, sha, read) {
   return { sha, none: runs.length === 0, pending: runs.length === 0 || runs.some((r) => r.status !== 'completed'), runs, failures };
 }
 
+/** @param {number} seconds */
+const sleep = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+/**
+ * checksOf, polled until nothing is pending or the wall-clock deadline (`wait` seconds from the
+ * start, API time included) has passed. The head is read again on every poll: a push during the
+ * wait moves to the new head (and its author rule). Adds `waited` (seconds, rounded) when a wait
+ * was asked for.
+ * @param {string} base @param {number} n @param {string} sha @param {(e: string) => any} read
+ * @param {number} wait @param {(s: number) => Promise<void>} pause @param {() => number} now ms
+ */
+async function waitForChecks(base, n, sha, read, wait, pause, now) {
+  const start = now();
+  let result = await checksOf(base, sha, read);
+  if (wait === 0) return result;
+  const deadline = start + wait * 1000;
+  while (result.pending) {
+    const left = (deadline - now()) / 1000;
+    if (left <= 0) break;
+    await pause(Math.min(POLL_SECONDS, left));
+    const pr = await readablePull(base, n, read);
+    if (pr === null) return null;
+    result = await checksOf(base, pr.sha, read);
+  }
+  return { ...result, waited: Math.round((now() - start) / 1000) };
+}
+
 /** @param {string[]} args @returns {string|null} query string or null on bad usage */
 function issuesQuery(args) {
   /** @type {Record<string, string>} */
@@ -260,13 +305,23 @@ function issuesQuery(args) {
 
 /**
  * @param {string[]} argv
- * @param {{ghJson?: (e: string) => any, ghText?: (e: string, accept: string) => any, remote?: () => string|null}} [deps]
+ * @param {{ghJson?: (e: string) => any, ghText?: (e: string, accept: string) => any, remote?: () => string|null, sleep?: (s: number) => Promise<void>, now?: () => number}} [deps]
  * @returns {Promise<{code: number, stdout: string, stderr: string}>}
  */
 export async function main(argv, deps = {}) {
   const read = deps.ghJson ?? ghJson;
   const bad = () => ({ code: 2, stdout: '', stderr: `${USAGE}\n` });
-  const [kind, ...rest] = argv;
+  const [kind, ...args] = argv;
+  const isBrief = (kind === 'issues' || kind === 'pulls') && args.includes('--brief');
+  let rest = isBrief ? args.filter((a) => a !== '--brief') : args;
+  if (isBrief && args.filter((a) => a === '--brief').length > 1) return bad();
+  /** @type {number} */
+  let wait = 0;
+  if (kind === 'checks' && rest.length === 3 && rest[1] === '--wait') {
+    if (!/^[1-9]\d*$/.test(rest[2]) || Number(rest[2]) > WAIT_MAX) return bad();
+    wait = Number(rest[2]);
+    rest = [rest[0]];
+  }
   /** @type {string} */
   let path;
   if (kind === 'issues') {
@@ -294,7 +349,11 @@ export async function main(argv, deps = {}) {
       const base = `repos/${repo}`;
       const pr = await readablePull(base, Number(rest[0]), read);
       if (pr === null) return { code: 0, stdout: 'null\n', stderr: '' };
-      if (kind === 'checks') return { code: 0, stdout: `${JSON.stringify(await checksOf(base, pr.sha, read), null, 2)}\n`, stderr: '' };
+      if (kind === 'checks') {
+        const result = await waitForChecks(base, Number(rest[0]), pr.sha, read, wait, deps.sleep ?? sleep, deps.now ?? Date.now);
+        if (result === null) return { code: 0, stdout: 'null\n', stderr: '' };
+        return { code: 0, stdout: `${JSON.stringify(result, null, 2)}\n`, stderr: '' };
+      }
       const text = await (deps.ghText ?? ghText)(endpoint, 'application/vnd.github.diff');
       if (typeof text !== 'string') throw new Error(`expected text from ${endpoint}`);
       return { code: 0, stdout: capDiff(text), stderr: '' };
@@ -306,7 +365,9 @@ export async function main(argv, deps = {}) {
     }
     let items = await fetchAll(endpoint, { ghJson: read });
     if (kind === 'issues') items = items.filter((i) => !(isObject(i) && 'pull_request' in i));
-    return { code: 0, stdout: `${JSON.stringify(filterItems(items, kind), null, 2)}\n`, stderr: '' };
+    const out = filterItems(items, kind);
+    if (isBrief) return { code: 0, stdout: `${JSON.stringify(brief(out, /** @type {'issues' | 'pulls'} */ (kind)))}\n`, stderr: '' };
+    return { code: 0, stdout: `${JSON.stringify(out, null, 2)}\n`, stderr: '' };
   } catch (err) {
     return { code: 1, stdout: '', stderr: `gh-read: ${err instanceof Error ? err.message : String(err)}\n` };
   }

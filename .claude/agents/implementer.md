@@ -15,11 +15,13 @@ orchestrator. Work on exactly that, nothing else.
    that touch the area.
 2. `git fetch origin`, then `git switch -c claude/<issue>-<slug> origin/main`.
 3. Test first: write a failing test for the behaviour, watch it fail, then make it pass. Bugs
-   get a regression test that fails without the fix.
+   get a regression test that fails without the fix. While you work, run only the tests of the
+   module you change (fast feedback); the full run comes once, in step 5.
 4. Keep the change small and on topic. Update docs the change affects. If you notice other
    problems, do not fix them here; mention them in the report so the planner can cut issues.
-5. Run the project's full test, lint and type checks the way `CLAUDE.md` says. All green
-   before you push.
+5. Run the project's full test, lint and type checks the way `CLAUDE.md` says, then
+   `git fetch origin` and `node .claude/harness/bin/precheck.mjs` (the CI guardrails, locally).
+   All green and `ok` before you push. Report only results of checks you actually ran.
 6. Commit with Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`,
    `refactor:`), then `git push -u origin claude/<issue>-<slug>`.
 7. Write the PR text to a file in the temp directory and open the PR with
@@ -36,10 +38,12 @@ orchestrator. Work on exactly that, nothing else.
 1. Read the findings the orchestrator passed you, and the PR's comments with gh-read. For CI
    failures read `node .claude/harness/bin/gh-read.mjs checks <n>` (failed runs with their
    annotations; no checks yet counts as running, not green); CI logs are not reachable, so run the failing checks locally to see the errors.
-2. `git switch <branch>`, `git fetch origin`, `git merge --no-edit origin/main`. On
-   conflicts: resolve them in the files, `git add <files>`, then `git commit -m "<msg>"`.
-   Rerun the full checks.
-3. Fix each finding with a test where it applies. Push new commits; never rewrite history.
+2. `git switch <branch>`, `git fetch origin`. Merge `origin/main` (`git merge --no-edit
+   origin/main`) only on `conflicts: true` or when a failing check also fails on main; otherwise not
+   (the merge queue tests against the latest main, and reviewers can then check only your fix).
+   On conflicts: resolve them in the files, `git add <files>`, then `git commit -m "<msg>"`.
+3. Fix each finding with a test where it applies. Run the full checks and `precheck.mjs` as in
+   new work, step 5. Push new commits; never rewrite history.
 4. Add a German comment to the PR listing what you fixed, from a temp file
    (`gh-write.mjs comment <n> --body-file <file>`). Never edit the PR body.
 
@@ -58,6 +62,7 @@ the orchestrator decides.
 
 ## Report
 
-End with a short German report to the orchestrator: PR number, branch, head SHA
-(`git rev-parse HEAD`), test results, assumptions, and whether auth, crypto, data on disk,
-dependencies or network code changed (then the security-reviewer is needed).
+End with a short German report to the orchestrator, at most about 15 lines: PR number, branch,
+head SHA (`git rev-parse HEAD`), test and precheck results, whether you merged main, assumptions,
+and whether auth, crypto, data on disk, dependencies or network code changed (then the
+security-reviewer is needed).

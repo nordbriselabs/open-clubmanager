@@ -77,7 +77,7 @@ function addTree(root, rel, destRoot, out) {
 function collectSource(harnessDir) {
   /** @type {Map<string, string>} */
   const out = new Map();
-  for (const [dir, dest] of [['hooks', `${HARNESS_DIR}/hooks`], ['bin', `${HARNESS_DIR}/bin`]]) {
+  for (const [dir, dest] of [['hooks', `${HARNESS_DIR}/hooks`], ['bin', `${HARNESS_DIR}/bin`], ['scripts', `${HARNESS_DIR}/scripts`]]) {
     for (const e of listSource(harnessDir, dir)) {
       if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) out.set(`${dest}/${e.name}`, path.join(harnessDir, e.rel));
     }
