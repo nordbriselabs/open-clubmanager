@@ -219,8 +219,10 @@ handled or cancelled join requests and their rejection notices, invite
 markers, which the admin device that owns the invite replaces (open → used)
 and removes (withdrawn or expired), and enrollment checkpoints, which the
 joining device deletes after accepting its own and the writing admin device
-deletes 14 days after writing
-([ADR 0005](adr/0005-enrollment-checkpoint.md), section 3).
+deletes 28 days after writing
+([ADR 0005](adr/0005-enrollment-checkpoint.md), section 3). Only names that
+match `<checkpoint_id>.ckp` exactly are checkpoint files; conflict copies,
+temporary files and the like are ignored as below.
 
 Readers MUST ignore any file whose name does not match the patterns above
 exactly. This covers temporary files, `.tmp-*` files and conflict copies made
@@ -361,9 +363,13 @@ admin MUST provide an authenticated checkpoint containing `club_id`,
 plus for each scope the device can read either the path and complete-file
 SHA-256 hash of the newest valid snapshot of the scope (`kind: "snapshot"`)
 or, if the folder holds no valid snapshot of the scope, no snapshot
-(`kind: "streams"`). In both cases it names per stream the admin's own
-verified position at approval (`seq` and complete-file hash; sequence `0`
-has a `null` hash). These positions are a **floor**: the new device reports
+(`kind: "streams"`). In both cases it names per stream a position (`seq`
+and complete-file hash; sequence `0` has a `null` hash): the admin's own
+verified position at approval, or, with a pinned snapshot, the higher of
+that position and the snapshot's header frontier, because the snapshot may
+come from another admin device the approving admin is behind. If both name
+the same `seq` with different hashes, approval fails with a security
+warning. These positions are a **floor**: the new device reports
 a scope complete only when every floor is reached, and it MUST NOT infer the
 current state solely from the files returned by the transport. If the admin's
 app cannot use the newest valid snapshot as a base (for example while the
@@ -376,8 +382,10 @@ age to the joining device only and written to
 shows an eight-digit confirmation code derived from the plaintext. The new
 device first **fixes** the single checkpoint file it finds (after decryption,
 framing and the binding to its own request pass) and accepts no other file
-for this join; only then is the code read out over the authenticated channel
-of [§17.2](#172-inviting-a-device) and typed in. The new device then checks
+for this join. It then shows a four-digit receipt of the fixed ciphertext;
+the admin device releases the code only after the receipt typed in matches
+the file it wrote. Only then is the code read out over the authenticated
+channel of [§17.2](#172-inviting-a-device) and typed in. The new device then checks
 the code, the pinned genesis, the ACL chain up to the named version and the
 admin's signature and authorization, and pins the checkpoint. Floors,
 fallbacks, deviations and the exact formats:
@@ -805,7 +813,7 @@ prevents duplicates whenever it can see them.
   at or beyond it. If the snapshot pinned by the checkpoint is missing or
   unusable, the device falls back only to a valid, usable snapshot whose ACL
   version extends the checkpoint's and whose frontiers are at or beyond the
-  checkpoint's floors (the admin's positions at approval) for every stream,
+  checkpoint's floors for every stream,
   and says so in the sync status; otherwise it stays incomplete and asks for
   a new invitation. The floors are used because the device does not know the
   header frontiers of a snapshot it never received
@@ -1174,19 +1182,23 @@ Steps:
    is deleted. The invite is marked used. The admin device writes the
    enrollment checkpoint of [§8.4](#84-rollback-protection), encrypted to the
    pinned request's `age_recipient`, and shows an eight-digit confirmation
-   code. The admin reads the code out over the same authenticated
-   out-of-band channel used for the safety-code comparison, and only after
-   the new device reports that it has received and fixed the file
-   ("Datei empfangen"). The channel need not be confidential: the code is
+   code only after the new device has fixed the file and the four-digit
+   receipt it then shows ("Datei empfangen") has been read out and typed in
+   on the admin device and matches the file it wrote. The admin reads the
+   code out over the same authenticated out-of-band channel used for the
+   safety-code comparison. The channel need not be confidential: the code is
    useless to a listener once the file is fixed.
 6. **New device starts syncing:** it fixes the single checkpoint file it
-   finds, accepts the code only then, compares it in constant time (three
-   attempts; the join fails after the third wrong one), verifies and pins
-   the checkpoint, finds itself in the ACL, unwraps the keys and syncs. If
-   no checkpoint it can fix arrives within 14 days after it first sees
-   itself `active` in an ACL version, the join fails; a failed join needs a
-   revocation of that device id and a new invitation with new device keys
-   ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 4 to 7).
+   finds, shows the receipt, accepts the code only then, compares it in
+   constant time (three attempts; the join fails after the third wrong one),
+   verifies and pins the checkpoint, finds itself in the ACL, unwraps the
+   keys and syncs. If no checkpoint it can fix arrives within 14 days after
+   it first sees itself `active` in an ACL version, or no matching code is
+   typed within 14 days after fixing, the join fails; a failed join needs a
+   revocation of that device id and a new invitation with new device keys.
+   An admin device that finds 28 days after writing that the join did not
+   finish warns ("Beitritt nicht abgeschlossen") and offers the revocation
+   ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 3 to 7).
 
 **Invite markers.** So that a mistyped code is reported at once instead of
 leaving the new device waiting, the admin device writes
@@ -1343,7 +1355,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | Table | Content |
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
-| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active` and the code attempts ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code and time written (14 days) |
+| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and whether the code was released (28 days) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
@@ -1372,7 +1384,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash ([§8](#8-access-control-list-acl)). |
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The six-digit safety code depends only on the public keys and can be matched by trying key pairs; hardening is #393 (ADR) and #394. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
-| Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; a listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
+| Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; the admin device releases the code only after the receipt of the fixed file matches its own file. A listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
 | Admin-signed snapshot | May contain incorrect state even though its signature is valid | New devices trust the authorized signer unless they can replay retained segments; a signature is not proof of correct derivation ([§15.1](#151-snapshots)). |
 | Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, and its purge marks are bound to the same allowlist as purge ops ([§15.3](#153-erasure-gdpr)), so it gains no write or erase power it does not already have. A device adopting a snapshot without full replay lists all its purge marks in the sync status, and admin devices that held data of the scope warn about every mark they did not hold before the rebuild, whatever its clock, and about every mark if they cannot tell ([§15.1](#151-snapshots)). Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
