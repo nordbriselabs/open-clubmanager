@@ -5,7 +5,7 @@ routes:
 
 # Mitgliederversammlung
 
-Bereite die Mitgliederversammlung vor und halte ihre Ergebnisse fest: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste und Beschlüsse an einem Ort.
+Bereite die Mitgliederversammlung vor, leite sie und halte ihre Ergebnisse fest: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste, Beschlussfähigkeit und Beschlüsse an einem Ort.
 
 ![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
 
@@ -52,7 +52,7 @@ Die App schlägt das Ergebnis nach **einfacher Mehrheit** vor: angenommen, wenn 
 
 Zu einem Tagesordnungspunkt kannst du mehrere Beschlüsse erfassen. Über den Stift änderst du einen Beschluss, über den Papierkorb löschst du ihn. Wird ein Tagesordnungspunkt gelöscht, verschwinden auch seine Beschlüsse.
 
-Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (in der [Anwesenheit](anwesenheit.md) des Versammlungstermins am Versammlungstag), warnt die App, wenn mehr Stimmen erfasst sind als Mitglieder anwesend waren. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
+Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (siehe [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit)), warnt die App, wenn mehr Stimmen erfasst sind als **stimmberechtigte Mitglieder anwesend** waren. Gezählt wird wie bei der Beschlussfähigkeit: Anwesende ohne Stimmrecht, Gäste und Anwesende ohne Geburtstag zählen nicht mit. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
 
 Erfasst werden nur die ausgezählten Ergebnisse, keine einzelnen Stimmen. Geheime oder elektronische Abstimmungen bietet Open ClubManager nicht an.
 
@@ -84,13 +84,47 @@ Mit **PDF** und **CSV** lädst du die Stimmliste herunter. Sie enthält Mitglied
 !!! note "Satzung beachten"
     Open ClubManager prüft nur Mitgliedschaft und Alter. Weitere Regeln eurer Satzung (z. B. kein Stimmrecht für Fördermitglieder oder bei Beitragsrückstand) musst du selbst auf der Liste berücksichtigen.
 
+## Anwesenheit und Beschlussfähigkeit
+
+Unter **Anwesenheit und Beschlussfähigkeit** siehst du während der Versammlung auf einen Blick:
+
+- **Anwesend stimmberechtigt**: wie viele stimmberechtigte Mitglieder als anwesend erfasst sind,
+- **Stimmberechtigt gesamt**: wie viele Mitglieder laut Stimmliste stimmberechtigt sind,
+- **Beschlussfähig**: ja oder nein.
+
+Die Anzeige aktualisiert sich bei jeder Eingabe.
+
+**Wann die Versammlung beschlussfähig ist**, legst du unter **Beschlussfähig ab** fest. Trage den Wert aus eurer Satzung ein:
+
+| Einstellung | Beschlussfähig, wenn … |
+|---|---|
+| **Kein Quorum** (Voreinstellung) | immer, unabhängig davon, wie viele da sind |
+| **Prozent der Stimmberechtigten** (1 bis 100) | mindestens so viel Prozent der Stimmberechtigten anwesend sind. Open ClubManager rundet auf ganze Personen **auf**: 50 % von 9 Stimmberechtigten sind 4,5, also braucht es 5. |
+| **Anzahl Stimmberechtigter** (1 bis 100 000) | mindestens so viele Stimmberechtigte anwesend sind |
+
+Die Einstellung wird gespeichert, sobald du das Feld verlässt.
+
+**Anwesenheit erfassen:** Mit **Anwesenheit erfassen** öffnest du die Anwesenheitsliste des Versammlungstags direkt auf der Seite. Tippe bei jedem Mitglied auf „anwesend“, „entschuldigt“ oder „unentschuldigt“; mit „Alle anwesend“ markierst du alle noch offenen Mitglieder auf einmal. Es ist dieselbe Anwesenheit wie unter [Anwesenheit](anwesenheit.md); du kannst sie also auch dort erfassen.
+
+Mitgezählt werden nur **anwesende Mitglieder mit Stimmrecht**. Nicht mitgezählt werden:
+
+- Anwesende unter dem Mindestalter, Personen, die am Versammlungstag keine Mitglieder sind, und Gäste,
+- Anwesende **ohne Geburtstag**: Open ClubManager weist gesondert auf sie hin. Prüfe ihr Stimmrecht vor Ort und trage den Geburtstag nach; danach zählen sie mit.
+
+Wer „entschuldigt“ oder „unentschuldigt“ ist, zählt nicht als anwesend.
+
+!!! note "Nur eine Rechenhilfe"
+    Open ClubManager rechnet nur mit den eingetragenen Werten und prüft sie nicht gegen eure Satzung. Ob die Versammlung wirklich beschlussfähig ist, stellt die Versammlungsleitung fest.
+
 ## Wer darf was?
 
-| Rolle | Versammlung, Tagesordnung, Beschlüsse und Mindestalter | Einladung und Stimmliste |
-|---|---|---|
-| **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen |
-| **Kassenwart**, **Trainer**, **Nur lesen** | ansehen | ansehen, herunterladen |
+| Rolle | Versammlung, Tagesordnung, Beschlüsse, Mindestalter und Quorum | Einladung und Stimmliste | Anwesenheit der Versammlung |
+|---|---|---|---|
+| **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen | erfassen |
+| **Kassenwart** | ansehen | ansehen, herunterladen | erfassen |
+| **Nur lesen** | ansehen | ansehen, herunterladen | ansehen |
+| **Trainer** | ansehen | ansehen, herunterladen | nur die Beschlussfähigkeit sehen |
 
-Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung, Beschlüsse und Mindestalter werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
+Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung, Beschlüsse, Mindestalter, Quorum und Anwesenheit werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
 
 Wird der Termin gelöscht, verschwinden auch Ladungsfrist, Tagesordnung und Beschlüsse. Änderst du die Kategorie in eine andere, bleibt die Tagesordnung erhalten und erscheint wieder, wenn du die Kategorie zurückstellst.

@@ -70,8 +70,11 @@ A general meeting (Mitgliederversammlung, migration 24, scope
 refuses other recurrences for it. Its details are in `assemblies`, keyed by
 `event_id` (one row per event; `notice_days` is the period of notice in days,
 default 14; `voting_min_age`, migration 25, is the age in full years on the
-day of the meeting a member needs to vote, default 16). Later details of an
-assembly (quorum) are added as columns to this table. Its agenda is in `assembly_agenda_items` (`id`,
+day of the meeting a member needs to vote, default 16; `quorum_kind` and
+`quorum_value`, migration 26, are the quorum: `none` with 0, `percent` with 1
+to 100 or `count` with 1 to 100000, default `none` and 0; a pair that does
+not fit reads as `none`). Later details of an assembly are added as columns
+to this table. Its agenda is in `assembly_agenda_items` (`id`,
 `event_id` referencing `assemblies`, `position`, `title`, `description`),
 read in the order `position`, then `id`. Positions need not be consecutive:
 deleting an item tombstones it and leaves the others alone, a reorder writes
@@ -80,8 +83,8 @@ time may leave equal positions; the id then decides, the same on every
 device.
 
 Writing an event with category `assembly` creates its `assemblies` row (with
-`notice_days` and `voting_min_age` in the insert op) or revives a tombstoned
-one. Changing the
+`notice_days`, `voting_min_age`, `quorum_kind` and `quorum_value` in the
+insert op) or revives a tombstoned one. Changing the
 category to another one keeps the row and the agenda; they show again when
 the category is set back. Deleting the event tombstones both. Reads treat an
 assembly without live row (e.g. its row has not arrived yet) as having the
@@ -111,11 +114,21 @@ at least `voting_min_age` (as in the census, `report.ageOn`). The day of the
 meeting is the local date of the event's start in its time zone. Members
 without a valid birthday are listed apart.
 
+Attendance at a general meeting is the `event_attendance` of the event on
+the day of the meeting; there is no table of its own. Whether the meeting
+has a quorum is computed when reading and never stored: only members on the
+voting roll recorded `present` count (present members without the right to
+vote or without birthday are counted apart). `percent` needs
+`ceil(eligible × quorum_value / 100)` of them, `count` needs `quorum_value`,
+`none` needs nobody.
+
 Adding the tables and the category raised the sync schema version to 5
 (`docs/sync-protocol.md` §16). Devices with an older app wait at segments of
 version 5 (they never see the new category) until they are updated. Adding
 `voting_min_age` raised it to 6; ops of version 5 without the column keep
-the default 16 on insert. Adding `assembly_resolutions` raised it to 7.
+the default 16 on insert. Adding `quorum_kind` and `quorum_value` raised it
+to 7; ops of version 6 without the columns keep `none` and 0 on insert.
+Adding `assembly_resolutions` raised it to 8.
 
 ### Field mapping of the former `Member` model
 

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Box,
     Button,
+    Chip,
     Dialog,
     DialogActions,
     DialogContent,
@@ -24,6 +25,7 @@ import { useNotification } from '../../context/NotificationContext';
 import {
     AgendaItem,
     Assembly,
+    AssemblyQuorum,
     canEditAssemblies,
     createAgendaItem,
     createResolution,
@@ -31,9 +33,13 @@ import {
     deleteResolution,
     downloadInvitation,
     fetchAssemblies,
+    fetchQuorum,
     fetchResolutions,
     fetchVotingRoll,
     formatDeadline,
+    MAX_QUORUM_VALUE,
+    QUORUM_KINDS,
+    QuorumKind,
     reorderAgenda,
     Resolution,
     Resolutions,
@@ -43,17 +49,19 @@ import {
     VotingRoll,
 } from '../../api/assemblies';
 import { downloadVotingRoll, ReportFormat } from '../../api/reports';
+import { canEditData } from '../../api/types';
 import { reportErrorKey } from '../reports/reportErrorKey';
+import AttendanceSheetView from '../attendance/AttendanceSheetView';
 import { ResolutionDialog, ResolutionItems } from './Resolutions';
 
 // Same limits as the server (maxNoticeDays, maxVotingMinAge).
 const MAX_NOTICE_DAYS = 365;
 const MAX_VOTING_MIN_AGE = 100;
 
-/** Whether text is a whole number from 0 to max. */
-const inRange = (text: string, max: number) => {
+/** Whether text is a whole number from min (default 0) to max. */
+const inRange = (text: string, max: number, min = 0) => {
     const n = Number(text);
-    return text.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= max;
+    return text.trim() !== '' && Number.isInteger(n) && n >= min && n <= max;
 };
 
 /** The status code of a failed API call, if any. */
@@ -64,6 +72,10 @@ export default function Assemblies() {
     const { appRole } = useAuth();
     const area = usePermission('membersCore');
     const canEdit = area === 'write' && canEditAssemblies(appRole);
+    // Same rule as the attendance page. Trainers record only their own groups,
+    // never a club-wide assembly, so they see the quorum without the list.
+    const canRecord = area === 'write' && canEditData(appRole);
+    const showSheet = appRole !== 'TRAINER';
     const { addNotification } = useNotification();
     const navigate = useNavigate();
     const [params, setParams] = useSearchParams();
@@ -77,6 +89,10 @@ export default function Assemblies() {
     const [resolutions, setResolutions] = useState<Resolutions | null>(null);
     // The agenda item whose resolution is being recorded, with the resolution when it is changed.
     const [resolving, setResolving] = useState<{ item: AgendaItem; resolution?: Resolution } | null>(null);
+    const [quorumKind, setQuorumKind] = useState<QuorumKind>('none');
+    const [quorumValue, setQuorumValue] = useState('');
+    const [quorum, setQuorum] = useState<AssemblyQuorum | null>(null);
+    const [sheetOpen, setSheetOpen] = useState(false);
 
     const reload = useCallback(async () => {
         try {
@@ -102,7 +118,23 @@ export default function Assemblies() {
     useEffect(() => {
         setNotice(selected ? String(selected.noticeDays) : '');
         setMinAge(selected ? String(selected.votingMinAge) : '');
+        setQuorumKind(selected ? selected.quorumKind : 'none');
+        setQuorumValue(selected && selected.quorumKind !== 'none' ? String(selected.quorumValue) : '');
     }, [selected]);
+
+    // Only the answer to the latest request is shown, so quick taps on the
+    // attendance list cannot leave an older count on screen.
+    const quorumRequest = useRef(0);
+    const selectedId = selected?.eventId;
+    const refreshQuorum = useCallback(() => {
+        if (!selectedId) return;
+        const request = ++quorumRequest.current;
+        fetchQuorum(selectedId)
+            .then((q) => { if (request === quorumRequest.current) setQuorum(q); })
+            .catch(() => { if (request === quorumRequest.current) { setQuorum(null); addNotification(t('assemblies.quorumFailed')); } });
+    }, [selectedId, addNotification, t]);
+    // Reloaded with the assembly, so a changed quorum or minimum age shows at once.
+    useEffect(() => { refreshQuorum(); }, [selected, refreshQuorum]);
 
     // The voting roll follows the selected assembly and is reloaded with it,
     // so a changed minimum age shows at once.
@@ -148,6 +180,28 @@ export default function Assemblies() {
         if (!selected || !minAgeValid || Number(minAge) === selected.votingMinAge) return;
         void run(() => updateAssembly(selected.eventId, { votingMinAge: Number(minAge) }));
     };
+    const maxQuorumValue = MAX_QUORUM_VALUE[quorumKind];
+    const quorumValueValid = quorumKind === 'none' || inRange(quorumValue, maxQuorumValue, 1);
+    /** Saves kind and value together once they fit; "none" needs no value. */
+    const saveQuorum = (kind: QuorumKind, valueText: string) => {
+        if (!selected) return;
+        if (kind === 'none') {
+            if (selected.quorumKind !== 'none') void run(() => updateAssembly(selected.eventId, { quorumKind: 'none' }));
+            return;
+        }
+        if (!inRange(valueText, MAX_QUORUM_VALUE[kind], 1)) return;
+        const value = Number(valueText);
+        if (kind === selected.quorumKind && value === selected.quorumValue) return;
+        void run(() => updateAssembly(selected.eventId, { quorumKind: kind, quorumValue: value }));
+    };
+    const changeQuorumKind = (kind: QuorumKind) => {
+        // Keep the stored value when switching back to the stored kind.
+        const value = kind === selected?.quorumKind && kind !== 'none' ? String(selected.quorumValue) : '';
+        setQuorumKind(kind);
+        setQuorumValue(value);
+        saveQuorum(kind, value);
+    };
+
     const download = (format: ReportFormat) => {
         if (!roll) return;
         downloadVotingRoll(roll.eventId, roll.date, format, i18n.language)
@@ -330,6 +384,64 @@ export default function Assemblies() {
                             )}
                         </Paper>
                     )}
+
+                    <Typography variant="h6" component="h2">{t('assemblies.quorum')}</Typography>
+                    <Typography variant="body2" color="text.secondary">{t('assemblies.quorumHint')}</Typography>
+                    <Box display="flex" flexWrap="wrap" gap={2} alignItems="flex-start">
+                        <TextField select size="small" label={t('assemblies.quorumKind')} value={quorumKind} disabled={!canEdit}
+                                   onChange={(e) => changeQuorumKind(e.target.value as QuorumKind)} sx={{ width: 280 }}>
+                            {QUORUM_KINDS.map((k) => <MenuItem key={k} value={k}>{t(`assemblies.quorumKinds.${k}`)}</MenuItem>)}
+                        </TextField>
+                        {quorumKind !== 'none' && (
+                            <TextField size="small" type="number" value={quorumValue} disabled={!canEdit}
+                                       label={t(quorumKind === 'percent' ? 'assemblies.quorumValuePercent' : 'assemblies.quorumValueCount')}
+                                       error={!quorumValueValid}
+                                       helperText={quorumValueValid ? t('assemblies.quorumValueHelp') : t('assemblies.quorumValueInvalid', { max: maxQuorumValue })}
+                                       onChange={(e) => setQuorumValue(e.target.value)} onBlur={() => saveQuorum(quorumKind, quorumValue)}
+                                       onKeyDown={(e) => { if (e.key === 'Enter') saveQuorum(quorumKind, quorumValue); }}
+                                       slotProps={{ htmlInput: { min: 1, max: maxQuorumValue } }} sx={{ width: 220 }} />
+                        )}
+                    </Box>
+                    {quorum && quorum.eventId === selected.eventId && (
+                        <Paper variant="outlined" sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }} aria-live="polite">
+                            <Box display="flex" flexWrap="wrap" gap={{ xs: 2, sm: 4 }} alignItems="center">
+                                <QuorumFigure label={t('assemblies.presentEligible')} value={quorum.presentEligible} />
+                                <QuorumFigure label={t('assemblies.eligibleTotal')} value={quorum.eligible} />
+                                <Box>
+                                    <Typography variant="body2" color="text.secondary">{t('assemblies.quorate')}</Typography>
+                                    <Chip color={quorum.quorate ? 'success' : 'error'} sx={{ mt: 0.5, fontWeight: 600 }}
+                                          label={t(quorum.quorate ? 'assemblies.quorateYes' : 'assemblies.quorateNo')} />
+                                </Box>
+                            </Box>
+                            <Typography variant="body2">
+                                {quorum.quorumKind === 'none'
+                                    ? t('assemblies.quorumNone')
+                                    : t(quorum.quorumKind === 'percent' ? 'assemblies.quorumRequiredPercent' : 'assemblies.quorumRequiredCount',
+                                        { required: quorum.required, value: quorum.quorumValue, eligible: quorum.eligible })}
+                            </Typography>
+                            {quorum.presentWithoutBirthday > 0 && (
+                                <Alert severity="warning">{t('assemblies.presentWithoutBirthday', { count: quorum.presentWithoutBirthday })}</Alert>
+                            )}
+                            {quorum.presentWithoutVote > 0 && (
+                                <Typography variant="body2" color="text.secondary">
+                                    {t('assemblies.presentWithoutVote', { count: quorum.presentWithoutVote })}
+                                </Typography>
+                            )}
+                        </Paper>
+                    )}
+                    {showSheet && quorum && quorum.eventId === selected.eventId && (
+                        <Box>
+                            <Button variant="outlined" onClick={() => setSheetOpen((o) => !o)}>
+                                {t(sheetOpen ? 'assemblies.hideAttendance' : 'assemblies.showAttendance')}
+                            </Button>
+                            {sheetOpen && (
+                                <Box mt={2}>
+                                    <AttendanceSheetView key={`${quorum.eventId}|${quorum.date}`} eventId={quorum.eventId} date={quorum.date}
+                                                         canEdit={canRecord} onSaved={refreshQuorum} />
+                                </Box>
+                            )}
+                        </Box>
+                    )}
                 </Box>
             )}
 
@@ -355,6 +467,15 @@ export default function Assemblies() {
                                           : createResolution(selected.eventId, item.id, input)));
                                   }} />
             )}
+        </Box>
+    );
+}
+
+function QuorumFigure({ label, value }: { label: string; value: number }) {
+    return (
+        <Box>
+            <Typography variant="body2" color="text.secondary">{label}</Typography>
+            <Typography variant="h4" component="p" fontWeight={600}>{value}</Typography>
         </Box>
     );
 }

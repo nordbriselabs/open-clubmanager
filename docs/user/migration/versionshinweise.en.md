@@ -16,9 +16,10 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 - For each group you can now require at least one person with a valid qualification (see [Qualifications](../funktionen/qualifikationen.md#minimum-qualification-per-group)).
 - New event category "General meeting" with period of notice and agenda (see [General meeting](../funktionen/mitgliederversammlung.md)). A device with the old version only sees such events after its update.
 - Every general meeting now has a minimum voting age and a voting roll to sign (see [General meeting](../funktionen/mitgliederversammlung.md#voting-rights-and-voting-roll)). Existing meetings have the minimum age 16.
+- The general meeting page now shows whether the meeting has a quorum and records attendance right there (see [General meeting](../funktionen/mitgliederversammlung.md#attendance-and-quorum)). Existing meetings have no quorum set.
 - Resolutions with yes, no and abstention votes can now be recorded for each agenda item (see [General meeting](../funktionen/mitgliederversammlung.md#resolutions-and-voting-results)). A device with the old version only sees them after its update.
 
-For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself.
+For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself. **For sync to keep working for everyone, all board devices must be updated.**
 
 ### Before the update
 

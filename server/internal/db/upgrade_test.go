@@ -258,6 +258,9 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "assemblies", where: map[string]any{"event_id": eventAssembly}, set: map[string]any{"voting_min_age": 18}},
 	},
 	26: {
+		{table: "assemblies", where: map[string]any{"event_id": eventAssembly}, set: map[string]any{"quorum_kind": "percent", "quorum_value": 10}},
+	},
+	27: {
 		{table: "assembly_resolutions", set: map[string]any{"id": uid(140), "agenda_item_id": uid(130), "text": "Der Vorstand wird entlastet.", "votes_yes": 42, "votes_no": 3, "votes_abstain": 5, "outcome": "adopted", "created_at": tsMar, "updated_at": tsMar}},
 		{table: "assembly_resolutions", set: map[string]any{"id": uid(141), "agenda_item_id": uid(131), "text": "Alt", "votes_yes": 1, "votes_no": 2, "votes_abstain": 0, "outcome": "rejected", "updated_at": tsDel, "deleted_at": tsDel}},
 	},

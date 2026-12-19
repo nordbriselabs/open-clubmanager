@@ -45,11 +45,14 @@ type Props = {
     eventId: string;
     date: string;
     canEdit: boolean;
-    onBack: () => void;
+    /** Shows a back button when set. */
+    onBack?: () => void;
+    /** Called after each save has reached the server or the offline queue, or failed. */
+    onSaved?: () => void;
 };
 
 /** Quick attendance capture for one occurrence: tap a state per member. */
-export default function AttendanceSheetView({ eventId, date, canEdit, onBack }: Props) {
+export default function AttendanceSheetView({ eventId, date, canEdit, onBack, onSaved }: Props) {
     const { t, i18n } = useTranslation();
     const { addNotification } = useNotification();
     const [sheet, setSheet] = useState<AttendanceSheet | null>(null);
@@ -93,6 +96,7 @@ export default function AttendanceSheetView({ eventId, date, canEdit, onBack }: 
                 addNotification(t('attendance.saveFailed'));
                 await load();
             }
+            onSaved?.();
         });
     };
 
@@ -122,7 +126,7 @@ export default function AttendanceSheetView({ eventId, date, canEdit, onBack }: 
     return (
         <Box>
             <Box display="flex" alignItems="center" gap={1} mb={2} flexWrap="wrap">
-                <IconButton aria-label={t('attendance.back')} onClick={onBack}><ArrowBack /></IconButton>
+                {onBack && <IconButton aria-label={t('attendance.back')} onClick={onBack}><ArrowBack /></IconButton>}
                 <Box flexGrow={1} minWidth={0}>
                     <Typography variant="h6" component="h2" noWrap>{o.title}</Typography>
                     <Typography variant="body2" color="text.secondary">

@@ -10,6 +10,36 @@ export interface AgendaItem {
     description?: string | null;
 }
 
+/**
+ * How the quorum is set: none (always a quorum), percent (at least quorumValue
+ * percent of the members entitled to vote, rounded up) or count (at least
+ * quorumValue of them).
+ */
+export type QuorumKind = 'none' | 'percent' | 'count';
+export const QUORUM_KINDS: QuorumKind[] = ['none', 'percent', 'count'];
+/** Largest quorumValue per kind; same limits as the server (store.Quorum.Valid). */
+export const MAX_QUORUM_VALUE: Record<QuorumKind, number> = { none: 0, percent: 100, count: 100000 };
+
+/** Whether an assembly has a quorum: counts only, no names. */
+export interface AssemblyQuorum {
+    eventId: string;
+    /** The day of the meeting (YYYY-MM-DD); attendance is recorded for this date. */
+    date: string;
+    quorumKind: QuorumKind;
+    quorumValue: number;
+    /** Members entitled to vote. */
+    eligible: number;
+    /** Of them, recorded present; only they count. */
+    presentEligible: number;
+    /** Present members without birthday; not counted, check by hand. */
+    presentWithoutBirthday: number;
+    /** Other present members without the right to vote (under age, no members that day, guests). */
+    presentWithoutVote: number;
+    /** Present members entitled to vote the quorum needs. */
+    required: number;
+    quorate: boolean;
+}
+
 /** A general meeting: an event of category `assembly` with period of notice and agenda. */
 export interface Assembly {
     eventId: string;
@@ -23,6 +53,9 @@ export interface Assembly {
     noticeDays: number;
     /** Age in full years on the day of the meeting a member needs to vote. */
     votingMinAge: number;
+    quorumKind: QuorumKind;
+    /** percent: 1 to 100; count: 1 to 100000; none: 0. */
+    quorumValue: number;
     /** Last day (YYYY-MM-DD, time zone of the event) on which the invitation keeps the period of notice. */
     invitationDeadline: string;
     /** As of today, fewer than noticeDays days are left until the meeting; never true for a past meeting. */
@@ -53,10 +86,12 @@ export interface VotingRoll {
     underage: number;
 }
 
-/** The details of an assembly to change; at least one. */
+/** The details of an assembly to change; at least one. The quorum is set as a pair. */
 export interface AssemblyDetails {
     noticeDays?: number;
     votingMinAge?: number;
+    quorumKind?: QuorumKind;
+    quorumValue?: number;
 }
 
 export interface AgendaItemInput {
@@ -85,6 +120,10 @@ export async function updateAssembly(eventId: string, details: AssemblyDetails):
 
 export async function fetchVotingRoll(eventId: string): Promise<VotingRoll> {
     return (await api.get<VotingRoll>(`${base(eventId)}/voting-roll`)).data;
+}
+
+export async function fetchQuorum(eventId: string): Promise<AssemblyQuorum> {
+    return (await api.get<AssemblyQuorum>(`${base(eventId)}/quorum`)).data;
 }
 
 export async function createAgendaItem(eventId: string, data: AgendaItemInput): Promise<AgendaItem> {

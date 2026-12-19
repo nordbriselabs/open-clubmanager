@@ -10,7 +10,7 @@
 -- constraints: the store checks every local write, and rows from other
 -- devices are applied without the store's checks, where a refused write would
 -- stop the whole stream; reads tolerate invalid values. Adding the table
--- raised the sync schema version to 7 (segment.SchemaVersion, upcaster in
+-- raised the sync schema version to 8 (segment.SchemaVersion, upcaster in
 -- package engine).
 CREATE TABLE assembly_resolutions (
     id              TEXT NOT NULL PRIMARY KEY,
