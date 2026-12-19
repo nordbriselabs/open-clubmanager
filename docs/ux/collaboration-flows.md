@@ -277,18 +277,28 @@ Einladung für Erika Mustermann (Kassierer)
 
   [QR-Code]     AK2P-QX3M-4TFA-W3RB-NC5H-Y6LD-QE     [Kopieren]
 
-Schicke Erika diesen Code, z. B. per E-Mail oder Messenger.
-Er ist 7 Tage gültig und kann nur einmal verwendet werden.
+Gib Erika diesen Code am besten persönlich oder lies ihn ihr am
+Telefon vor. Er ist 7 Tage gültig und kann nur einmal verwendet werden.
 
 Wichtig: Wenn Erika beitritt, nennt sie dir einen 6-stelligen
 Sicherheitscode – am besten am Telefon. Erst dann bekommt sie Zugriff.
 
-[Per E-Mail senden]  [Fertig]
+[Fertig]   (Weitere Wege: [Per E-Mail senden])
 ```
 
-- **„Per E-Mail senden“** opens the mail program (`mailto:`) with a prepared
-  text: what Open ClubManager is, a download link, the code, and „Ich rufe
-  dich an, um den Sicherheitscode abzugleichen.“
+- The code is passed **preferably in person or read out on the call** with
+  the member, over a channel an attacker cannot alter
+  ([ADR 0006](../adr/0006-safety-code-commitment.md), section 5, residual
+  risk). E-mail or messenger can be changed on the way.
+- **„Per E-Mail senden“** is only a secondary action, not the main way. As
+  long as not every admin device of the club runs the updated app, it is
+  not offered; the screen instead warns: „Nicht alle Admin-Geräte sind
+  aktualisiert. Gib den Code nur persönlich oder am Telefon weiter, nicht
+  per E-Mail oder Messenger.“ Once all admin devices are updated, it opens
+  the mail program (`mailto:`) with a prepared text: what Open ClubManager
+  is, a download link, the code, and „Ich rufe dich an, um den
+  Sicherheitscode abzugleichen.“ Even then a short note next to the button
+  recommends passing the code in person or by phone.
 - The open invite appears under Einladungen with its expiry date and
   „Zurückziehen“.
 - The screen notes that the new device needs the current app version;

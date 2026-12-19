@@ -509,7 +509,7 @@ code is no longer 24 characters long), plus the update note of section 6.
 | Commitment by the admin instead of the new device | The order then has to start at the admin before a request exists, or the new device has to wait for a commitment before it can send its request; the chosen order fits the existing flow. |
 | Sign challenge and reveal | The new device cannot check an admin signature before the join (TOFU on `club.json`), and the commitment already authenticates the reveal; signatures would add files without adding safety. |
 | Let the admin issue a new challenge for every new request of an invite | An attacker who already knows N's code could resubmit requests until the admin's code matches; one challenge per invite bounds it to one try. |
-| Mark v2 invitations by a flag in the invite marker instead of the code | The marker is unsigned; a folder writer could add the flag to the marker of an old admin app's invitation and so reopen the downgrade of section 5. The code comes from the admin over a channel the folder cannot touch. |
+| Mark v2 invitations by a flag in the invite marker instead of the code | The marker is unsigned; a folder writer could add the flag to the marker of an old admin app's invitation and so reopen the downgrade of section 5. The code comes from the admin over a channel the folder cannot touch, unless someone alters it on its way (section 5, residual risk). |
 | Accept v1 requests with a warning | That is the attack this ADR closes; security wins over convenience. |
 | Compare public-key fingerprints in full | 50 or more characters to read out; nobody does that reliably on the phone. |
 
