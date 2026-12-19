@@ -834,7 +834,7 @@
             },
             "codeLabel": "Einladungscode",
             "codeHelp": "Einfügen geht auch. Bindestriche, Leerzeichen und Kleinbuchstaben sind egal.",
-            "codeShort": "Der Code ist zu kurz. Er hat 24 Zeichen.",
+            "codeShort": "Der Code ist zu kurz. Er hat 26 Zeichen.",
             "codeInvalid": "Der Code darf nur Buchstaben und die Ziffern 2 bis 7 enthalten.",
             "storageQuestion": "Wo liegen die Daten deines Vereins?",
             "storageIntro": "Wähle den Ordner aus, der mit dir geteilt wurde.",
@@ -849,7 +849,7 @@
             "welcome": "Willkommen! Du bist jetzt dabei – deine Rolle: {{role}}.",
             "rejected": "Dieses Gerät wurde nicht in den Verein aufgenommen oder wieder entfernt. Bitte wende dich an den Vorstand.",
             "toApp": "Zur Übersicht",
-            "codeLong": "Der Code ist zu lang. Er hat 24 Zeichen – wurde er doppelt eingefügt?",
+            "codeLong": "Der Code ist zu lang. Er hat 26 Zeichen – wurde er doppelt eingefügt?",
             "cancel": "Beitritt abbrechen",
             "cancelHint": "Falscher Code oder falscher Ordner? Brich den Beitritt ab und versuch es noch einmal.",
             "cancelled": "Die Beitrittsanfrage wurde zurückgezogen. Du kannst es jetzt mit einem anderen Code erneut versuchen.",
@@ -858,7 +858,18 @@
             "errors": {
                 "INVITE_UNKNOWN": "Diesen Einladungscode kennen wir nicht. Prüfe ihn oder frag nach einer neuen Einladung. Wurde die Einladung gerade erst erstellt, warte, bis dein Sync-Programm den Ordner abgeglichen hat, und versuch es noch einmal.",
                 "INVITE_EXPIRED": "Die Einladung ist abgelaufen. Frag nach einer neuen Einladung.",
-                "INVITE_USED": "Die Einladung wurde schon verwendet. Frag nach einer neuen Einladung."
+                "INVITE_USED": "Die Einladung wurde schon verwendet. Frag nach einer neuen Einladung.",
+                "OUTDATED_INVITE_CODE": "Die Einladung stammt von einer älteren App-Version. Die Admin-App muss aktualisiert werden, dann bitte eine neue Einladung erstellen.",
+                "NEWER_INVITE_CODE": "Für diese Einladung ist eine neuere App-Version nötig. Bitte aktualisiere Open ClubManager."
+            },
+            "waitingForAdmin": "Warte auf das Admin-Gerät … Sobald es deine Anfrage gesehen hat, erscheint hier der Sicherheitscode. Du kannst die App solange schließen.",
+            "outdatedRequest": "Diese Beitrittsanfrage stammt von einer älteren App-Version oder wurde durch die Wiederherstellung einer Sicherung ungültig. Brich den Beitritt ab und starte ihn mit einer neuen Einladung neu.",
+            "foreignFile": "Sicherheitswarnung: Im gemeinsamen Ordner liegt eine fremde Datei zu deinem Beitritt. Vergleicht den Sicherheitscode besonders sorgfältig. Stimmt er nicht, brich ab und frag nach einer neuen Einladung.",
+            "cancelHintNewInvite": "Falscher Ordner oder stimmt der Code nicht? Brich den Beitritt ab. Für den nächsten Versuch brauchst du dann eine neue Einladung.",
+            "cancelledNewInvite": "Die Beitrittsanfrage wurde zurückgezogen. Für einen neuen Versuch brauchst du eine neue Einladung.",
+            "failed": {
+                "foreign_challenge": "Sicherheitswarnung: Im gemeinsamen Ordner lag eine fremde Datei zu deinem Beitritt. Der Beitritt wurde abgebrochen. Bitte frag nach einer neuen Einladung.",
+                "restored": "Nach der Wiederherstellung einer Sicherung wurde der Beitritt abgebrochen. Bitte frag nach einer neuen Einladung."
             }
         },
         "recover": {
@@ -949,15 +960,9 @@
             "otherProvider": "Anderes",
             "providerHelp": "Hilfe von {{provider}} öffnen",
             "codeTitle": "Einladung für {{name}} ({{role}})",
-            "copyCode": "Code kopieren",
-            "showMail": "E-Mail-Text anzeigen",
-            "hideMail": "E-Mail-Text ausblenden",
-            "copyMail": "E-Mail-Text kopieren",
-            "copied": "Kopiert",
             "copyFailed": "Kopieren nicht möglich – bitte markieren und kopieren.",
-            "codeHint": "Schicke {{name}} diesen Code, z. B. per E-Mail oder Messenger. Er ist 7 Tage gültig und kann nur einmal verwendet werden.",
+            "codeHint": "Gib {{name}} diesen Code nur persönlich oder lies ihn am Telefon vor – nicht per E-Mail, Messenger oder SMS. Er ist 7 Tage gültig und kann nur einmal verwendet werden.",
             "safetyHint": "Wichtig: Wenn {{name}} beitritt, wird dir ein 6-stelliger Sicherheitscode genannt – am besten am Telefon. Erst wenn du ihn eingibst, bekommt {{name}} Zugriff.",
-            "mail": "Hallo {{name}},\n\ndu bist jetzt {{role}} beim {{club}}. Wir verwalten den Verein mit Open ClubManager.\n\n1. Installiere Open ClubManager.\n2. Wähle beim Start „Gemeinsam mit anderen – ich habe eine Einladung“.\n3. Gib diesen Einladungscode ein: {{code}}\n\nDen gemeinsamen Ordner habe ich schon für dich freigegeben. Wenn du fertig bist, rufe ich dich kurz an, um den Sicherheitscode abzugleichen.\n\nViele Grüße\n{{sender}}",
             "validUntil": "Gültig bis",
             "status": "Status",
             "statusOpen": "offen",
@@ -965,7 +970,10 @@
             "statusExpired": "abgelaufen",
             "withdraw": "Zurückziehen",
             "withdrawn": "Einladung zurückgezogen",
-            "done": "Fertig"
+            "done": "Fertig",
+            "versionHint": "{{name}} braucht die aktuelle Version von Open ClubManager. Tipp: Aktualisiert zuerst die App auf allen Vorstandsgeräten.",
+            "statusOutdated": "veraltet",
+            "outdatedHint": "Einladungen, die mit einer älteren App-Version oder vor der Wiederherstellung einer Sicherung erstellt wurden, gelten nicht mehr. Erstelle bei Bedarf eine neue Einladung."
         },
         "request": {
             "title": "Beitrittsanfrage",
@@ -984,9 +992,13 @@
                 "INVITE_EXPIRED": "Die Einladung ist abgelaufen.",
                 "INVITE_USED": "Die Einladung wurde schon verwendet.",
                 "INVITE_UNKNOWN": "Zu dieser Anfrage gibt es keine Einladung von diesem Gerät.",
-                "INVITE_CONTESTED": "Mehrere Geräte haben denselben Einladungscode benutzt. Lehne alle ab und erstelle eine neue Einladung.",
-                "default": "Diese Anfrage kann nicht bestätigt werden."
-            }
+                "INVITE_CONTESTED": "Mehrere Anfragen haben denselben Einladungscode benutzt – jemand anderes kennt ihn. Lehne alle ab und erstelle eine neue Einladung.",
+                "default": "Diese Anfrage kann nicht bestätigt werden.",
+                "OUTDATED_REQUEST": "Diese Anfrage stammt von einer älteren App-Version. Bitte auf dem neuen Gerät die App aktualisieren und den Beitritt neu starten.",
+                "FOREIGN_FILE": "Sicherheitswarnung: Eine fremde Datei liegt im Ordner. Diese Anfrage kann nicht bestätigt werden. Lehne sie ab und erstelle eine neue Einladung."
+            },
+            "waitingForDevice": "Warte auf das neue Gerät … Sobald es geantwortet hat, kannst du hier den Sicherheitscode eingeben, den {{name}} dir nennt.",
+            "waitingChip": "wartet auf das neue Gerät"
         },
         "people": {
             "me": "(du)",
@@ -1044,7 +1056,7 @@
             "create": "Gemeinsam mit anderen – neuen Verein einrichten",
             "createDesc": "Du bist im Vorstand und richtest den Verein ein.",
             "join": "Gemeinsam mit anderen – ich habe eine Einladung",
-            "joinDesc": "Jemand aus dem Verein hat dir einen Einladungscode geschickt.",
+            "joinDesc": "Jemand aus dem Verein hat dir einen Einladungscode gegeben.",
             "recover": "Notfallschlüssel verwenden",
             "accountFirst": "Lege zuerst dein Benutzerkonto auf diesem Gerät an. Danach richtest du die Zusammenarbeit ein.",
             "demoOnlyLocal": "Beispieldaten gibt es nur für „Nur auf diesem Gerät“, damit keine erfundenen Mitglieder an alle verteilt werden.",
@@ -1072,7 +1084,12 @@
             "NETWORK": "Keine Verbindung zum Programm. Läuft Open ClubManager noch?",
             "DUPLICATE_VALUE": "Dieser Wert ist schon vergeben. Bitte wähle einen anderen.",
             "default": "Das hat nicht geklappt: {{message}}",
-            "NOT_JOINING": "Es wartet keine Beitrittsanfrage mehr. Vielleicht wurdest du gerade aufgenommen."
+            "NOT_JOINING": "Es wartet keine Beitrittsanfrage mehr. Vielleicht wurdest du gerade aufgenommen.",
+            "OUTDATED_INVITE_CODE": "Die Einladung stammt von einer älteren App-Version. Die Admin-App muss aktualisiert werden, dann bitte eine neue Einladung erstellen.",
+            "NEWER_INVITE_CODE": "Für diese Einladung ist eine neuere App-Version nötig. Bitte aktualisiere Open ClubManager.",
+            "REVEAL_PENDING": "Das neue Gerät hat noch nicht geantwortet. Warte einen Moment und versuch es dann noch einmal.",
+            "OUTDATED_REQUEST": "Diese Anfrage stammt von einer älteren App-Version. Bitte auf dem neuen Gerät die App aktualisieren und den Beitritt neu starten.",
+            "FOREIGN_FILE": "Sicherheitswarnung: Eine fremde Datei liegt im Ordner. Diese Anfrage kann nicht bestätigt werden."
         }
     },
     "auth": {

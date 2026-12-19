@@ -66,6 +66,9 @@ type Club struct {
 	// blocked is why sync is blocked after a restore, or "" (see
 	// CarryOverSyncState).
 	blocked string
+	// joinWarning is set by a refresh of a joining device that found a
+	// challenge or reveal with other bytes than its fixed ones (ADR 0006).
+	joinWarning bool
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
 }
@@ -455,6 +458,10 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			}
 			return nil, ErrJoinRejected
 		}
+		// Challenge and reveal of the safety code (ADR 0006, section 4).
+		if err := c.joinProgress(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	tx, err := c.db.BeginTx(ctx, nil)
@@ -485,6 +492,13 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	}
 	c.chain, c.status = chain, status
 
+	if status != StatusJoining {
+		// Admitted (and maybe revoked since): remove the reveal and a leftover request (ADR 0006,
+		// section 4, new device step 5).
+		if err := c.finishJoin(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if head != nil {
 		if err := c.syncKeys(ctx, head, res); err != nil {
 			return nil, err

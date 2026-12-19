@@ -4,6 +4,40 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – safer joining, update all board devices first
+
+**Affects:** collaboration only, and only while someone is invited or joining
+**Effort:** about 5 minutes
+
+### What changes?
+
+The safety code when joining is now computed from random values of both devices, so nobody with an intercepted invite code can produce a matching code (see [Joining a club](../zusammenarbeit/beitreten.md)). For this the invite code now has 26 instead of 24 characters, and before the safety code both devices exchange one small file each through the shared folder. Invites and join requests of the old version no longer work. You pass the invite code on only in person or on the phone; Open ClubManager no longer offers an e-mail text.
+
+Devices that have already joined are not affected: they keep syncing as before and do not have to join again.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+2. If possible: approve or reject open join requests first.
+
+### After the update
+
+1. **Update all devices with the board role first**, and only then invite new people.
+2. Open invites of the old version are shown as **outdated** in *Collaboration → Invites*. Create a new invite if needed.
+3. If a device was still waiting to be admitted during the update, it shows "This join request comes from an older app version …". **Cancel joining** there and join again with a new invite from an updated board device.
+4. An updated board device shows requests of old app versions with "This request comes from an older app version" and offers only to reject them. The person updates their app and joins again.
+
+### Collaboration
+
+Devices that have already joined keep working as before, whatever their version. For a join, both the inviting board device **and** the new device need the new version: a new device does not accept a 24-character code of an old board device, and an updated board device does not approve a request of an old app. As long as a board device still runs the old version, it creates invites with the old, weaker safety code – so update all board devices first.
+
+When a backup is restored, all open invites count as outdated afterwards, and a device that was joining stops its join. Create a new invite then.
+
+### Back to the old version
+
+Install the older version and restore the backup from before the update.
+Changes since the update are lost. Invites of the new version do not work with the old version.
+
 ## Next version – new fields for members, tasks and groups, update all devices
 
 **Affects:** collaboration only (several devices)

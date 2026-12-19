@@ -55,6 +55,26 @@ func (n *node) sync(t *testing.T) *Status {
 	return st
 }
 
+// exchange runs the safety code exchange of ADR 0006 through the service:
+// admin a pins and challenges on sync, joining b fixes the challenge and
+// reveals, a verifies the reveal. It returns the code b shows.
+func exchange(t *testing.T, a, b *node) string {
+	t.Helper()
+	ctx := context.Background()
+	st, err := b.svc.JoinState(ctx)
+	if err != nil || st.Code != "" || !st.Waiting {
+		t.Fatalf("b before the challenge: %+v, %v", st, err)
+	}
+	a.sync(t)
+	b.sync(t)
+	a.sync(t)
+	st, err = b.svc.JoinState(ctx)
+	if err != nil || len(st.Code) != 6 {
+		t.Fatalf("b after the challenge: %+v, %v", st, err)
+	}
+	return st.Code
+}
+
 func TestCreateInviteJoinApprove(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
@@ -92,22 +112,23 @@ func TestCreateInviteJoinApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, strings.ToLower(inv.Code), "Erika Mustermann", "Laptop", "pw-b", false)
+	js, err := b.svc.Join(ctx, shared, strings.ToLower(inv.Code), "Erika Mustermann", "Laptop", "pw-b", false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !js.Waiting || js.Code != "" {
+		t.Fatalf("join state = %+v", js)
 	}
 	if st := b.status(t); st.Mode != "joining" || st.Permissions[db.ScopeMembersCore] != PermNone {
 		t.Fatalf("joining status = %+v", st)
 	}
-	if got, _ := b.svc.SafetyCode(); got != safety {
-		t.Fatalf("SafetyCode = %q, want %q", got, safety)
-	}
+	safety := exchange(t, a, b)
 
 	if st := a.sync(t); st.PendingRequests != 1 {
 		t.Fatalf("pending requests = %d", st.PendingRequests)
 	}
 	reqs := a.svc.Requests()
-	if len(reqs) != 1 || reqs[0].SafetyCode != "" || reqs[0].Person != "Erika Mustermann" || reqs[0].DeviceName != "Laptop" || reqs[0].Role != acl.RoleTreasurer {
+	if len(reqs) != 1 || reqs[0].SafetyCode != "" || !reqs[0].Ready || reqs[0].Person != "Erika Mustermann" || reqs[0].DeviceName != "Laptop" || reqs[0].Role != acl.RoleTreasurer {
 		t.Fatalf("requests = %+v", reqs)
 	}
 	wrong := "000000"
@@ -160,11 +181,10 @@ func TestTooManyWrongCodesRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, inv.Code, "B", "PC", "pw", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "B", "PC", "pw", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	id := a.svc.Requests()[0].DeviceID
 	wrong := "123456"
 	if wrong == safety {
@@ -330,11 +350,10 @@ func TestSyncExchangesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	if err := a.svc.Approve(ctx, a.svc.Requests()[0].DeviceID, safety); err != nil {
 		t.Fatal(err)
 	}
@@ -379,11 +398,20 @@ func TestJoinOutcomes(t *testing.T) {
 	}
 
 	// Unknown code: refused at once, nothing to clean up.
-	if _, err := b.svc.Join(ctx, shared, "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF", "B", "PC", "pw-b", false); !errors.Is(err, club.ErrInviteUnknown) {
+	unknown := club.FormatInviteCode([]byte("12345"), []byte("0123456789"))
+	if _, err := b.svc.Join(ctx, shared, unknown, "B", "PC", "pw-b", false); !errors.Is(err, club.ErrInviteUnknown) {
 		t.Fatalf("unknown code: %v", err)
 	}
 	if st := b.status(t); st.Mode != "local" {
 		t.Fatalf("after unknown code: %+v", st)
+	}
+	// A 24-character code of an older admin app: refused with the update
+	// message before anything is written.
+	if _, err := b.svc.Join(ctx, shared, "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF", "B", "PC", "pw-b", false); !errors.Is(err, club.ErrOutdatedInviteCode) {
+		t.Fatalf("v1 code: %v", err)
+	}
+	if st := b.status(t); st.Mode != "local" {
+		t.Fatalf("after v1 code: %+v", st)
 	}
 
 	// Rejected: the device learns it with its next sync and is free again.
@@ -421,15 +449,29 @@ func TestJoinOutcomes(t *testing.T) {
 	if err := b.svc.CancelJoin(ctx); !errors.Is(err, club.ErrNotJoining) {
 		t.Fatalf("cancel without request: %v", err)
 	}
-	safety, err := b.svc.Join(ctx, shared, invite(), "B", "PC", "pw-b", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, invite(), "B", "PC", "pw-b", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	if err := a.svc.Approve(ctx, a.svc.Requests()[0].DeviceID, safety); err != nil {
 		t.Fatal(err)
 	}
 	if st := b.sync(t); st.Mode != "member" || st.Role != acl.RoleCoach {
 		t.Fatalf("after approval: %+v", st)
+	}
+
+	// A foreign challenge in the folder ends the join; the device is free
+	// again and says why.
+	c := newNode(t)
+	if _, err := c.svc.Join(ctx, shared, invite(), "C", "PC", "pw-c", false); err != nil {
+		t.Fatal(err)
+	}
+	cid := c.status(t).DeviceID
+	dir := filepath.Join(shared, ClubFolderName("Club"))
+	if err := os.WriteFile(filepath.Join(dir, "requests", cid+".challenge.json"), []byte(`{"type":"ocm.join.challenge"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.sync(t); st.Mode != "local" || st.JoinFailed != JoinFailedForeignChallenge || st.JoinRejected {
+		t.Fatalf("after a foreign challenge: %+v", st)
 	}
 }

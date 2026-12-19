@@ -196,7 +196,8 @@ clears its flag.
 | `sync_field_clock` | Last writer per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`; `purged = 1` marks a column erased by a purge, and a row with column `*` a row purged with `["*"]` ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md)) |
 | `sync_outbox` | Local ops not yet written to a segment, in order, with scope and clock epoch |
 | `sync_conflicts` | Rows flagged as duplicate of a unique value, with the row that keeps it |
-| `sync_club`, `sync_acl`, `sync_keys`, `sync_key_drafts`, `sync_invites` | Identity layer: pinned club, accepted ACL chain, wrapped scope keys, invites |
+| `sync_club`, `sync_acl`, `sync_keys`, `sync_key_drafts`, `sync_invites` | Identity layer: pinned club, accepted ACL chain, wrapped scope keys, invites (with code version, "challenge issued", contested and withdrawn flags). While joining, `sync_club` also holds the hash of the own join request, the secret nonce `n_N`, the fixed challenge and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md)) |
+| `sync_join_pins` | Admin device: per invite the pinned join request (exact bytes and hash), the challenge nonce `n_A`, the verified `n_N`, wrong safety codes and why the request was blocked (foreign challenge, bad reveal); kept until approval, rejection or the invite's expiry ([ADR 0006](adr/0006-safety-code-commitment.md) section 7) |
 | `sync_streams` | Per `(device_id, scope)`: last accepted `seq` and file hash, status (`ok`, `waiting`, `quarantined`), consecutive failures, reason. For this device's own streams: the last segment written (next seq = seq + 1) |
 | `sync_scopes` | Snapshot each readable scope's local state started from |
 | `sync_uploads` | Segment and snapshot files written but not yet uploaded; retried with identical bytes |

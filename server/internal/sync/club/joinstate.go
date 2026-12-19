@@ -56,12 +56,19 @@ type inviteMarker struct {
 	Used      bool   `json:"used,omitempty"`
 }
 
-// InviteMarker returns the name of the marker file of an invite: the
-// lowercase hex SHA-256 of "ocm.invite-marker.v1\0" || invite_id ||
-// invite_secret.
-func InviteMarker(id, secret []byte) string {
+// InviteMarker returns the name of the marker file of an invite of the
+// given code version: the lowercase hex SHA-256 of "ocm.invite-marker.v2\0"
+// || 0x02 || invite_id || invite_secret (ADR 0006, section 2), or for v1
+// invites of older app versions "ocm.invite-marker.v1\0" || invite_id ||
+// invite_secret (only needed to remove their markers).
+func InviteMarker(version int, id, secret []byte) string {
 	h := sha256.New()
-	h.Write([]byte("ocm.invite-marker.v1\x00"))
+	if version == 1 {
+		h.Write([]byte("ocm.invite-marker.v1\x00"))
+	} else {
+		h.Write([]byte("ocm.invite-marker.v2\x00"))
+		h.Write([]byte{byte(version)})
+	}
 	h.Write(id)
 	h.Write(secret)
 	return hex.EncodeToString(h.Sum(nil))
@@ -76,10 +83,11 @@ func (c *Club) markerBytes(inv *Invite) []byte {
 }
 
 // publishInviteMarker makes the marker of inv match the invite: present while
-// it is open or used but not expired, absent once it has expired.
+// it is open or used but not expired, absent once it has expired or is
+// outdated (a v1 invite of an older app version, or withdrawn by a restore).
 func (c *Club) publishInviteMarker(ctx context.Context, inv *Invite) error {
-	path := layout.InvitePath(InviteMarker(inv.ID, inv.Secret))
-	if !c.Now().Before(inv.ExpiresAt) {
+	path := layout.InvitePath(InviteMarker(inv.Version, inv.ID, inv.Secret))
+	if !c.Now().Before(inv.ExpiresAt) || inv.Outdated() {
 		return c.tr.Delete(ctx, path)
 	}
 	want := c.markerBytes(inv)
@@ -103,9 +111,7 @@ func (c *Club) publishInviteMarker(ctx context.Context, inv *Invite) error {
 
 // publishInviteMarkerByID updates the marker of the invite with the b64 id.
 func (c *Club) publishInviteMarkerByID(ctx context.Context, inviteID string) error {
-	inv, err := scanInvite(c.db.QueryRowContext(ctx,
-		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by FROM sync_invites WHERE invite_id = ?`,
-		inviteID))
+	inv, err := c.invite(ctx, inviteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -118,8 +124,7 @@ func (c *Club) publishInviteMarkerByID(ctx context.Context, inviteID string) err
 // syncInviteMarkers brings the markers of all invites of this device up to
 // date. It also publishes markers of invites created before markers existed.
 func (c *Club) syncInviteMarkers(ctx context.Context) error {
-	rows, err := c.db.QueryContext(ctx,
-		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by FROM sync_invites`)
+	rows, err := c.db.QueryContext(ctx, `SELECT `+inviteCols+` FROM sync_invites`)
 	if err != nil {
 		return err
 	}
@@ -147,7 +152,7 @@ func (c *Club) syncInviteMarkers(ctx context.Context) error {
 // checkInviteMarker is the joining device's check of an invite code against
 // the markers in the club's storage.
 func checkInviteMarker(ctx context.Context, tr transport.Transport, g *acl.Genesis, id, secret []byte, now time.Time) error {
-	raw, err := tr.Get(ctx, layout.InvitePath(InviteMarker(id, secret)))
+	raw, err := tr.Get(ctx, layout.InvitePath(InviteMarker(InviteVersion, id, secret)))
 	if errors.Is(err, transport.ErrNotExist) {
 		return ErrInviteUnknown
 	}
@@ -301,7 +306,7 @@ func AbandonJoin(ctx context.Context, conn *sql.DB) error {
 func (c *Club) leave(ctx context.Context) error {
 	// An unreachable storage must not keep the device stuck: the local state
 	// is removed anyway. A request file left behind can still be rejected
-	// by an admin.
+	// by an admin. The request goes together with its challenge and reveal.
 	_ = c.deleteRequest(ctx, c.dev.ID)
 	_ = c.deleteRejection(ctx, c.dev.ID)
 	if err := AbandonJoin(ctx, c.db); err != nil {
@@ -323,7 +328,8 @@ func (c *Club) CancelJoin(ctx context.Context) error {
 	}
 	// Pick up an approval that is already there. A storage that cannot be
 	// read does not prevent cancelling.
-	if _, err := c.refresh(ctx); errors.Is(err, ErrJoinRejected) {
+	if _, err := c.refresh(ctx); errors.Is(err, ErrJoinRejected) || errors.Is(err, ErrJoinForeignChallenge) ||
+		errors.Is(err, ErrJoinDiscarded) {
 		return nil
 	}
 	if c.status != StatusJoining {

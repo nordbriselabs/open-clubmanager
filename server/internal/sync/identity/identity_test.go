@@ -30,9 +30,33 @@ func TestDeviceIDVector(t *testing.T) {
 	if got := DeviceID(pub); got != "kzdvvj2umnduyauf35o36k6kw4" {
 		t.Errorf("DeviceID = %s", got)
 	}
-	// SHA-256(pub || "age1test")[:8] as big-endian integer mod 10^6.
-	if got := SafetyCode(pub, "age1test"); got != "994998" {
-		t.Errorf("SafetyCode = %s", got)
+}
+
+// seqBytes returns n bytes counting up from start.
+func seqBytes(n int, start byte) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = start + byte(i)
+	}
+	return b
+}
+
+// TestSafetyCodeVector checks the code of ADR 0006 section 3 against a value
+// computed independently (Node.js crypto): SHA-256("ocm.join-sas.v2\0" ||
+// 00..1f || 20..3f || 40..5f) = b5d1300a…, and 0xb5d1300a mod 10^6.
+func TestSafetyCodeVector(t *testing.T) {
+	var hash [32]byte
+	copy(hash[:], seqBytes(32, 0))
+	if got := SafetyCode(hash, seqBytes(32, 0x20), seqBytes(32, 0x40)); got != "385418" {
+		t.Errorf("SafetyCode = %s, want 385418", got)
+	}
+	// Every input changes the code.
+	other := hash
+	other[0] ^= 1
+	if SafetyCode(other, seqBytes(32, 0x20), seqBytes(32, 0x40)) == "385418" ||
+		SafetyCode(hash, seqBytes(32, 0x21), seqBytes(32, 0x40)) == "385418" ||
+		SafetyCode(hash, seqBytes(32, 0x20), seqBytes(32, 0x41)) == "385418" {
+		t.Error("an input does not enter the safety code")
 	}
 }
 
@@ -46,7 +70,9 @@ func TestDeviceIDFormat(t *testing.T) {
 		if id := DeviceID(k.SignPub()); !re.MatchString(id) {
 			t.Fatalf("device id %q", id)
 		}
-		if c := SafetyCode(k.SignPub(), k.AgeRecipient()); len(c) != 6 || strings.Trim(c, "0123456789") != "" {
+		var hash [32]byte
+		copy(hash[:], k.SignPub())
+		if c := SafetyCode(hash, k.SignPub(), []byte(k.AgeRecipient())); len(c) != 6 || strings.Trim(c, "0123456789") != "" {
 			t.Fatalf("safety code %q", c)
 		}
 	}

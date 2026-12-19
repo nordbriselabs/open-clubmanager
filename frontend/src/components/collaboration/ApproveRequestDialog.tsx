@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import React, { useEffect, useState } from 'react';
+import {
+    Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography,
+} from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { approveRequest, ClubJoinRequest, CollaborationError, rejectRequest } from '../../api/collaboration';
+import { approveRequest, ClubJoinRequest, CollaborationError, listRequests, rejectRequest, syncNow } from '../../api/collaboration';
 import { useErrorText, useRoleName } from './common';
 
 type Props = {
@@ -20,6 +22,29 @@ export default function ApproveRequestDialog({ request, onClose }: Props) {
     const [code, setCode] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    // The request as last listed: it changes from waiting to ready once the
+    // new device has answered the challenge (ADR 0006).
+    const [current, setCurrent] = useState<ClubJoinRequest | null>(request);
+
+    useEffect(() => setCurrent(request), [request]);
+
+    const deviceId = current?.deviceId;
+    const waiting = !!current?.waiting && !current.error;
+    useEffect(() => {
+        if (!deviceId || !waiting) return;
+        const poll = async () => {
+            try {
+                await syncNow();
+                const found = (await listRequests()).find((r) => r.deviceId === deviceId);
+                if (found) setCurrent(found);
+            } catch {
+                // try again
+            }
+        };
+        const id = window.setInterval(poll, 5000);
+        poll();
+        return () => window.clearInterval(id);
+    }, [deviceId, waiting]);
 
     const close = (result?: 'approved' | 'rejected') => {
         setCode('');
@@ -27,10 +52,10 @@ export default function ApproveRequestDialog({ request, onClose }: Props) {
         onClose(result);
     };
 
-    if (!request) return null;
-    const name = request.person;
+    if (!request || !current) return null;
+    const name = current.person;
     const digits = code.replace(/\D/g, '');
-    const invalid = request.error;
+    const invalid = current.error;
 
     const approve = async () => {
         setBusy(true);
@@ -42,6 +67,8 @@ export default function ApproveRequestDialog({ request, onClose }: Props) {
             if (e instanceof CollaborationError && e.code === 'WRONG_SAFETY_CODE') {
                 setError(t('collaboration.request.wrongCode'));
                 setCode('');
+            } else if (e instanceof CollaborationError && e.code === 'REVEAL_PENDING') {
+                setCurrent({ ...current, waiting: true });
             } else if (e instanceof CollaborationError && e.code === 'TOO_MANY_ATTEMPTS') {
                 setError(t('collaboration.request.tooMany'));
                 setTimeout(() => close('rejected'), 2500);
@@ -81,8 +108,12 @@ export default function ApproveRequestDialog({ request, onClose }: Props) {
                         )}
                     </div>
                     {invalid ? (
-                        <Alert severity="warning">
+                        <Alert severity={invalid === 'FOREIGN_FILE' || invalid === 'INVITE_CONTESTED' ? 'error' : 'warning'}>
                             {t(`collaboration.request.invalid.${invalid}`, { defaultValue: t('collaboration.request.invalid.default') })}
+                        </Alert>
+                    ) : waiting ? (
+                        <Alert severity="info" icon={<CircularProgress size={18} />}>
+                            {t('collaboration.request.waitingForDevice', { name })}
                         </Alert>
                     ) : (
                         <>
@@ -109,7 +140,7 @@ export default function ApproveRequestDialog({ request, onClose }: Props) {
             <DialogActions>
                 <Button color="error" onClick={reject} disabled={busy}>{t('collaboration.request.reject')}</Button>
                 <Button onClick={() => close()} disabled={busy}>{t('collaboration.request.later')}</Button>
-                {!invalid && (
+                {!invalid && !waiting && (
                     <Button variant="contained" onClick={approve} disabled={busy || digits.length !== 6}>
                         {t('collaboration.request.approve')}
                     </Button>

@@ -1661,7 +1661,47 @@
             "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
         "errors": {
-            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage."
+            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage.",
+            "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",
+            "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour.",
+            "REVEAL_PENDING": "Le nouvel appareil n'a pas encore répondu. Attendez un instant, puis réessayez.",
+            "OUTDATED_REQUEST": "Cette demande provient d'une ancienne version de l'application. Veuillez mettre l'application à jour sur le nouvel appareil et recommencer l'adhésion.",
+            "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée."
+        },
+        "join": {
+            "codeShort": "Le code est trop court. Il compte 26 caractères.",
+            "codeLong": "Le code est trop long. Il compte 26 caractères – a-t-il été collé deux fois ?",
+            "waitingForAdmin": "En attente de l'appareil administrateur … Dès qu'il aura vu votre demande, le code de sécurité s'affichera ici. Vous pouvez fermer l'application en attendant.",
+            "outdatedRequest": "Cette demande d'adhésion provient d'une ancienne version de l'application ou n'est plus valable après la restauration d'une sauvegarde. Annulez l'adhésion et recommencez avec une nouvelle invitation.",
+            "foreignFile": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouve dans le dossier partagé. Comparez le code de sécurité avec une attention particulière. S'il ne correspond pas, annulez et demandez une nouvelle invitation.",
+            "cancelHintNewInvite": "Mauvais dossier ou le code ne correspond pas ? Annulez l'adhésion. Pour la prochaine tentative, il vous faudra une nouvelle invitation.",
+            "cancelledNewInvite": "La demande d'adhésion a été retirée. Pour une nouvelle tentative, il vous faut une nouvelle invitation.",
+            "failed": {
+                "foreign_challenge": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouvait dans le dossier partagé. L'adhésion a été interrompue. Veuillez demander une nouvelle invitation.",
+                "restored": "L'adhésion a été interrompue après la restauration d'une sauvegarde. Veuillez demander une nouvelle invitation."
+            },
+            "errors": {
+                "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",
+                "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour."
+            }
+        },
+        "request": {
+            "waitingForDevice": "En attente du nouvel appareil … Dès qu'il aura répondu, vous pourrez saisir le code de sécurité que {{name}} vous lira.",
+            "waitingChip": "en attente du nouvel appareil",
+            "invalid": {
+                "INVITE_CONTESTED": "Plusieurs demandes ont utilisé le même code d'invitation – quelqu'un d'autre le connaît. Refusez-les toutes et créez une nouvelle invitation.",
+                "OUTDATED_REQUEST": "Cette demande provient d'une ancienne version de l'application. Veuillez mettre l'application à jour sur le nouvel appareil et recommencer l'adhésion.",
+                "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée. Refusez-la et créez une nouvelle invitation."
+            }
+        },
+        "invite": {
+            "codeHint": "Donnez ce code à {{name}} uniquement en personne ou lisez-le au téléphone – pas par e-mail, messagerie ou SMS. Il est valable 7 jours et ne peut être utilisé qu'une seule fois.",
+            "versionHint": "{{name}} a besoin de la version actuelle d'Open ClubManager. Conseil : mettez d'abord à jour l'application sur tous les appareils du comité.",
+            "statusOutdated": "obsolète",
+            "outdatedHint": "Les invitations créées avec une ancienne version de l'application ou avant la restauration d'une sauvegarde ne sont plus valables. Créez une nouvelle invitation si nécessaire."
+        },
+        "setup": {
+            "joinDesc": "Quelqu'un du club vous a donné un code d'invitation."
         }
     }
 }

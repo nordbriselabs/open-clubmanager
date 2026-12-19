@@ -39,7 +39,7 @@ func TestJoinChecksInviteMarker(t *testing.T) {
 
 	tryJoin := func(code string) error {
 		b := newNode(t, "b", mem)
-		_, _, err := Join(ctx, b.conn, b.dev, b.tr, code, "B", "Laptop")
+		_, err := Join(ctx, b.conn, b.dev, b.tr, code, "B", "Laptop")
 		if err != nil && (b.inClub() || exists(t, mem, layout.RequestPath(b.dev.ID))) {
 			t.Fatalf("refused join left state behind")
 		}
@@ -85,7 +85,7 @@ func TestJoinChecksInviteMarker(t *testing.T) {
 		code := a.invite(acl.RoleCoach)
 		b := newNode(t, "b", mem)
 		b.join(code)
-		if _, err := a.club.Approve(ctx, b.dev.ID); err != nil {
+		if _, err := a.approve(b); err != nil {
 			t.Fatal(err)
 		}
 		if err := tryJoin(code); !errors.Is(err, ErrInviteUsed) {
@@ -116,7 +116,7 @@ func TestJoinChecksInviteMarker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mem.Delete(ctx, layout.InvitePath(InviteMarker(inv.ID, inv.Secret)))
+		mem.Delete(ctx, layout.InvitePath(InviteMarker(InviteVersion, inv.ID, inv.Secret)))
 		if err := tryJoin(inv.Code); !errors.Is(err, ErrInviteUnknown) {
 			t.Fatalf("without marker: %v", err)
 		}
@@ -131,7 +131,7 @@ func TestJoinChecksInviteMarker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := layout.InvitePath(InviteMarker(inv.ID, inv.Secret))
+		path := layout.InvitePath(InviteMarker(InviteVersion, inv.ID, inv.Secret))
 		raw, err := mem.Get(ctx, path)
 		if err != nil {
 			t.Fatal(err)
@@ -242,7 +242,7 @@ func TestCancelJoin(t *testing.T) {
 	// An approval that arrived before the cancel wins.
 	c := newNode(t, "c", mem)
 	c.join(a.invite(acl.RoleCoach))
-	if _, err := a.club.Approve(ctx, c.dev.ID); err != nil {
+	if _, err := a.approve(c); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.club.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) || c.club.Status() != StatusMember {

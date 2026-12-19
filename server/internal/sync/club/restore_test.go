@@ -157,7 +157,7 @@ func TestRestoreOfOlderBackupKeepsHighWaterMarks(t *testing.T) {
 	// writes more segments, the last one not yet uploaded.
 	m := newNode(t, "m", tr)
 	m.join(used.Code)
-	if _, err := a.club.Approve(ctx, m.dev.ID); err != nil {
+	if _, err := a.approve(m); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.club.WithdrawInvite(ctx, wire.EncodeB64(withdrawn.ID)); err != nil {
@@ -634,7 +634,7 @@ func TestBlockedClubAdminActionsWriteNothing(t *testing.T) {
 	if err := c.WithdrawInvite(ctx, wire.EncodeB64(inv.ID)); !errors.Is(err, ErrSyncBlocked) {
 		t.Errorf("withdraw invite: %v", err)
 	}
-	if _, err := c.Approve(ctx, m.dev.ID); !errors.Is(err, ErrSyncBlocked) {
+	if _, err := c.Approve(ctx, m.dev.ID, "000000"); !errors.Is(err, ErrSyncBlocked) {
 		t.Errorf("approve: %v", err)
 	}
 	if err := c.RejectRequest(ctx, m.dev.ID); !errors.Is(err, ErrSyncBlocked) {

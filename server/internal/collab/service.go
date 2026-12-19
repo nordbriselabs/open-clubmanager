@@ -29,8 +29,19 @@ import (
 const RefreshInterval = 30 * time.Second
 
 // MaxApproveAttempts is the number of wrong safety codes after which a join
-// request is rejected (UX F5).
-const MaxApproveAttempts = 3
+// request is rejected (UX F5). The count is kept with the pinned request.
+const MaxApproveAttempts = club.MaxApproveAttempts
+
+// Why a pending join of this device ended without admission (Status.JoinFailed).
+const (
+	// JoinFailedForeignChallenge: a challenge an honest admin never writes
+	// was in the folder (ADR 0006); the person starts again with a new
+	// invitation.
+	JoinFailedForeignChallenge = "foreign_challenge"
+	// JoinFailedRestored: the database was restored from a backup and the
+	// pending join discarded; the person starts again with a new invitation.
+	JoinFailedRestored = "restored"
+)
 
 var (
 	// ErrLocked means the device keys exist but are not unlocked yet: the
@@ -39,10 +50,10 @@ var (
 	// ErrNoDatabase means no database is open.
 	ErrNoDatabase = errors.New("collab: no database")
 	// ErrWrongSafetyCode is returned by Approve for a code that does not match.
-	ErrWrongSafetyCode = errors.New("collab: safety code does not match")
+	ErrWrongSafetyCode = club.ErrWrongSafetyCode
 	// ErrTooManyAttempts is returned by Approve after MaxApproveAttempts
 	// wrong codes; the request has been rejected.
-	ErrTooManyAttempts = errors.New("collab: too many wrong safety codes, request rejected")
+	ErrTooManyAttempts = club.ErrTooManyAttempts
 	// ErrOwnDevice is returned when trying to revoke or demote this device.
 	ErrOwnDevice = errors.New("collab: this device cannot be changed here")
 	// ErrStorageMissing means the club's storage location is not reachable.
@@ -81,7 +92,6 @@ type Service struct {
 	requests []club.JoinRequest
 	lostOwn  int
 	badKeys  int
-	attempts map[string]int
 	syncing  bool
 	// busy counts sync runs and admin actions that use the club outside
 	// s.mu; paused is set while Pause waits for them to end. idle is
@@ -95,11 +105,14 @@ type Service struct {
 	// joinRejected is set when an admin rejected this device's join request
 	// and the device left the club; cleared by the next join attempt.
 	joinRejected bool
+	// joinFailed is why a pending join ended otherwise (JoinFailed*), or "";
+	// cleared by the next join attempt.
+	joinFailed string
 }
 
 // New returns a service. Call Run to start background refreshes.
 func New(dbFn func() *sql.DB, pathFn func() string) *Service {
-	s := &Service{DB: dbFn, DBPath: pathFn, Now: time.Now, attempts: map[string]int{}}
+	s := &Service{DB: dbFn, DBPath: pathFn, Now: time.Now}
 	s.idle = sync.NewCond(&s.mu)
 	return s
 }
@@ -224,8 +237,7 @@ func (s *Service) closeLocked() {
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
 	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
 	s.lastSync = time.Time{}
-	s.attempts = map[string]int{}
-	s.joinRejected = false
+	s.joinRejected, s.joinFailed = false, ""
 }
 
 // dropClubLocked forgets the open club after this device left it (join
@@ -421,9 +433,17 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	s.syncing = false
 	s.busy--
 	s.idle.Broadcast()
-	if s.club == c && errors.Is(err, club.ErrJoinRejected) {
+	if s.club == c && (errors.Is(err, club.ErrJoinRejected) || errors.Is(err, club.ErrJoinForeignChallenge) ||
+		errors.Is(err, club.ErrJoinDiscarded)) {
 		s.dropClubLocked()
-		s.joinRejected = true
+		switch {
+		case errors.Is(err, club.ErrJoinRejected):
+			s.joinRejected = true
+		case errors.Is(err, club.ErrJoinForeignChallenge):
+			s.joinFailed = JoinFailedForeignChallenge
+		default:
+			s.joinFailed = JoinFailedRestored
+		}
 		s.mu.Unlock()
 		return s.Status(ctx)
 	}
@@ -457,6 +477,9 @@ type Status struct {
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
 	JoinRejected bool
+	// JoinFailed is set in local mode when a pending join ended otherwise
+	// (JoinFailedForeignChallenge, JoinFailedRestored).
+	JoinFailed string
 	// SyncBlocked is why sync is blocked after restoring a backup whose sync
 	// state could not be checked (club.Block*), or "". Until a database the
 	// block can be checked against is restored, nothing is exchanged with
@@ -502,7 +525,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Status{Mode: "local", Permissions: map[db.Scope]string{}, JoinRejected: s.joinRejected}
+	st := &Status{Mode: "local", Permissions: map[db.Scope]string{}, JoinRejected: s.joinRejected, JoinFailed: s.joinFailed}
 	for _, sc := range db.Scopes {
 		st.Permissions[sc] = PermWrite
 	}

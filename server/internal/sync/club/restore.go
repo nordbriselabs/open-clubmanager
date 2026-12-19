@@ -95,6 +95,8 @@ type markInvite struct {
 	ExpiresAt string  `json:"expires_at,omitempty"`
 	UsedAt    *string `json:"used_at"`
 	UsedBy    *string `json:"used_by"`
+	// Version of the invite code; 0 in marks of older app versions (v1).
+	Version int `json:"version,omitempty"`
 }
 
 type markKey struct {
@@ -198,11 +200,11 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read pending uploads: %w", err)
 	}
 	if err := scanAll(ctx, q,
-		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by FROM sync_invites ORDER BY invite_id`,
+		`SELECT invite_id, secret, role, person, created_at, expires_at, used_at, used_by, version FROM sync_invites ORDER BY invite_id`,
 		func(r scanner) error {
 			var i markInvite
 			var usedAt, usedBy sql.NullString
-			if err := r.Scan(&i.InviteID, &i.Secret, &i.Role, &i.Person, &i.CreatedAt, &i.ExpiresAt, &usedAt, &usedBy); err != nil {
+			if err := r.Scan(&i.InviteID, &i.Secret, &i.Role, &i.Person, &i.CreatedAt, &i.ExpiresAt, &usedAt, &usedBy, &i.Version); err != nil {
 				return err
 			}
 			i.UsedAt, i.UsedBy = nullPtr(usedAt), nullPtr(usedBy)
@@ -310,9 +312,12 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET restore_blocked = ? WHERE id = 1`, reason); err != nil {
 			return "", err
 		}
-		return reason, nil
+		return reason, discardJoinState(ctx, tx)
 	}
 	if err := apply(ctx, tx, trusted, res); err != nil {
+		return "", err
+	}
+	if err := discardJoinState(ctx, tx); err != nil {
 		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET restore_blocked = NULL WHERE id = 1`); err != nil {
@@ -475,14 +480,15 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			}
 			continue
 		}
+		version := max(i.Version, 1)
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at, used_at, used_by)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at, used_at, used_by, version)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (invite_id) DO UPDATE SET secret = excluded.secret, role = excluded.role,
 			   person = excluded.person, created_at = excluded.created_at, expires_at = excluded.expires_at,
 			   used_at = COALESCE(excluded.used_at, sync_invites.used_at),
-			   used_by = COALESCE(excluded.used_by, sync_invites.used_by)`,
-			i.InviteID, i.Secret, i.Role, i.Person, i.CreatedAt, i.ExpiresAt, i.UsedAt, i.UsedBy); err != nil {
+			   used_by = COALESCE(excluded.used_by, sync_invites.used_by), version = excluded.version`,
+			i.InviteID, i.Secret, i.Role, i.Person, i.CreatedAt, i.ExpiresAt, i.UsedAt, i.UsedBy, version); err != nil {
 			return err
 		}
 	}
@@ -516,6 +522,28 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_clock_epochs (scope, clock_epoch) VALUES (?, ?)
 			 ON CONFLICT (scope) DO UPDATE SET clock_epoch = MAX(clock_epoch, excluded.clock_epoch)`, s, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// discardJoinState withdraws, after a restore, everything a backup could
+// hold in an older state than the safety code exchange already reached
+// (ADR 0006, section 7): every invite still open in the restored database is
+// withdrawn (its marker is removed on the next refresh, the admin creates a
+// new invitation), the pinned join requests are dropped, and a pending join
+// of this device is discarded (its files are removed on the next refresh).
+// Otherwise an invite record without the "challenge issued" flag could allow
+// a second challenge.
+func discardJoinState(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{
+		`UPDATE sync_invites SET withdrawn = 1 WHERE used_at IS NULL`,
+		`DELETE FROM sync_join_pins`,
+		`UPDATE sync_club SET join_discarded = 1, join_nonce = NULL, join_challenge = NULL, join_reveal_written = 0
+		 WHERE id = 1 AND status = 'joining'`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}

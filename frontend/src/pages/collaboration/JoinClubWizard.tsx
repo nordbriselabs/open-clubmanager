@@ -2,13 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { cancelJoin, CollaborationError, FolderInfo, getLocalData, getSafetyCode, joinClub, syncNow } from '../../api/collaboration';
+import {
+    cancelJoin, CollaborationError, FolderInfo, getJoinState, getLocalData, joinClub, JoinState, syncNow,
+} from '../../api/collaboration';
 import FolderPicker, { folderUsable, joinFolderClub } from '../../components/collaboration/FolderPicker';
 import { SafetyCodeDisplay, useErrorText, useRoleName } from '../../components/collaboration/common';
 import { useCollaboration } from '../../context/CollaborationContext';
 import WizardFrame from './WizardFrame';
 
 const CODE_CHARS = /^[A-Z2-7]*$/;
+/** Invite codes have 26 characters; 24 characters are codes of older admin apps (ADR 0006). */
+const CODE_LENGTH = 26;
+const OLD_CODE_LENGTH = 24;
 
 export function normalizeInviteCode(code: string): string {
     return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -38,8 +43,9 @@ export default function JoinClubWizard() {
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [safety, setSafety] = useState('');
-    const [result, setResult] = useState<'member' | 'revoked' | 'notAdmitted' | null>(null);
+    const [join, setJoin] = useState<JoinState | null>(null);
+    const [result, setResult] = useState<'member' | 'revoked' | 'notAdmitted' | 'failed' | null>(null);
+    const [failure, setFailure] = useState('');
     const [cancelling, setCancelling] = useState(false);
     const [notice, setNotice] = useState('');
     const [role, setRole] = useState('');
@@ -47,25 +53,27 @@ export default function JoinClubWizard() {
     const normalized = normalizeInviteCode(code);
     const codeError = !CODE_CHARS.test(normalized)
         ? t('collaboration.join.codeInvalid')
-        : normalized.length > 24 ? t('collaboration.join.codeLong')
-        : normalized.length > 0 && normalized.length < 24 ? t('collaboration.join.codeShort') : '';
+        : normalized.length === OLD_CODE_LENGTH ? t('collaboration.join.errors.OUTDATED_INVITE_CODE')
+        : normalized.length > CODE_LENGTH ? t('collaboration.join.codeLong')
+        : normalized.length > 0 && normalized.length < CODE_LENGTH ? t('collaboration.join.codeShort') : '';
 
     // Opened while a request is already pending: go straight to the waiting screen.
     useEffect(() => {
-        if (status?.mode === 'joining' && !safety) {
-            getSafetyCode().then((r) => {
-                setSafety(r.safetyCode);
+        if (status?.mode === 'joining' && !join) {
+            getJoinState().then((r) => {
+                setJoin(r);
                 setStep(3);
             }, () => {});
         }
-    }, [status?.mode, safety]);
+    }, [status?.mode, join]);
 
     useEffect(() => {
         getLocalData().then((r) => setHasLocalData(r.hasLocalData), () => {});
     }, []);
 
-    // Wait for approval: synchronize actively, so the approval shows up within
-    // seconds instead of at the next background refresh.
+    // Wait for the admin's challenge and then for approval: synchronize
+    // actively, so both show up within seconds instead of at the next
+    // background refresh.
     useEffect(() => {
         if (step !== 3 || result) return;
         const poll = async () => {
@@ -78,11 +86,16 @@ export default function JoinClubWizard() {
                 } else if (st.mode === 'revoked') {
                     setResult('revoked');
                 } else if (st.mode === 'local') {
-                    // Rejected by the board, or cancelled elsewhere.
-                    setSafety('');
+                    // Rejected by the board, failed, or cancelled elsewhere.
+                    setJoin(null);
                     if (st.joinRejected) setResult('notAdmitted');
-                    else setStep(0);
+                    else if (st.joinFailed) {
+                        setFailure(st.joinFailed);
+                        setResult('failed');
+                    } else setStep(0);
                     refresh();
+                } else {
+                    setJoin(await getJoinState());
                 }
             } catch {
                 // try again
@@ -104,7 +117,7 @@ export default function JoinClubWizard() {
                 replaceLocalData: hasLocalData && replaceLocal,
             });
             setPassword('');
-            setSafety(res.safetyCode);
+            setJoin(res);
             setStep(3);
             refresh();
         } catch (e) {
@@ -122,9 +135,10 @@ export default function JoinClubWizard() {
             // Update the shared status first, so the wizard does not jump
             // back to the waiting screen.
             await refresh();
-            setSafety('');
+            const needsNewInvite = !!join?.challengeFixed;
+            setJoin(null);
             setStep(0);
-            setNotice(t('collaboration.join.cancelled'));
+            setNotice(t(needsNewInvite ? 'collaboration.join.cancelledNewInvite' : 'collaboration.join.cancelled'));
         } catch (e) {
             setError(errorText(e));
             refresh();
@@ -135,9 +149,12 @@ export default function JoinClubWizard() {
 
     const retry = () => {
         setResult(null);
-        setSafety('');
+        setFailure('');
+        setJoin(null);
         setStep(0);
     };
+
+    const failedText = (reason?: string) => t(`collaboration.join.failed.${reason}`, { defaultValue: t('collaboration.join.notAdmitted') });
 
     const steps = ['code', 'storage', 'name', 'safety'].map((s) => t(`collaboration.join.steps.${s}`));
 
@@ -149,12 +166,15 @@ export default function JoinClubWizard() {
                     {!notice && status?.mode === 'local' && status.joinRejected && (
                         <Alert severity="error">{t('collaboration.join.notAdmitted')}</Alert>
                     )}
+                    {!notice && status?.mode === 'local' && status.joinFailed && (
+                        <Alert severity="error">{failedText(status.joinFailed)}</Alert>
+                    )}
                     <TextField
                         id="collab-invite-code"
                         label={t('collaboration.join.codeLabel')}
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
-                        placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                        placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX"
                         inputProps={{ autoComplete: 'off', style: { fontFamily: 'ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '0.06em' } }}
                         error={!!codeError}
                         helperText={codeError || t('collaboration.join.codeHelp')}
@@ -162,7 +182,7 @@ export default function JoinClubWizard() {
                     />
                     <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                         <Button onClick={() => navigate(-1)}>{t('buttons.abort')}</Button>
-                        <Button variant="contained" disabled={normalized.length !== 24 || !!codeError} onClick={() => setStep(1)}>
+                        <Button variant="contained" disabled={normalized.length !== CODE_LENGTH || !!codeError} onClick={() => setStep(1)}>
                             {t('collaboration.key.continue')}
                         </Button>
                     </Box>
@@ -216,12 +236,23 @@ export default function JoinClubWizard() {
             {step === 3 && !result && (
                 <Stack spacing={2}>
                     <Typography variant="h6">{t('collaboration.join.safetyTitle')}</Typography>
-                    <Typography>{t('collaboration.join.safetyText')}</Typography>
-                    {safety && <SafetyCodeDisplay code={safety} />}
-                    <Typography>{t('collaboration.join.safetyWait')}</Typography>
-                    <Alert severity="info" icon={<CircularProgress size={18} />}>{t('collaboration.join.waiting')}</Alert>
+                    {join?.state === 'outdated' ? (
+                        <Alert severity="warning">{t('collaboration.join.outdatedRequest')}</Alert>
+                    ) : join?.state === 'ready' ? (
+                        <>
+                            <Typography>{t('collaboration.join.safetyText')}</Typography>
+                            <SafetyCodeDisplay code={join.safetyCode} />
+                            <Typography>{t('collaboration.join.safetyWait')}</Typography>
+                            <Alert severity="info" icon={<CircularProgress size={18} />}>{t('collaboration.join.waiting')}</Alert>
+                        </>
+                    ) : (
+                        <Alert severity="info" icon={<CircularProgress size={18} />}>{t('collaboration.join.waitingForAdmin')}</Alert>
+                    )}
+                    {join?.warning && <Alert severity="error">{t('collaboration.join.foreignFile')}</Alert>}
                     {error && <Alert severity="error">{error}</Alert>}
-                    <Typography variant="body2" color="text.secondary">{t('collaboration.join.cancelHint')}</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        {t(join?.challengeFixed ? 'collaboration.join.cancelHintNewInvite' : 'collaboration.join.cancelHint')}
+                    </Typography>
                     <Box>
                         <Button id="collab-cancel-join" variant="outlined" color="inherit" onClick={cancel} disabled={cancelling}>
                             {cancelling ? <CircularProgress size={18} /> : t('collaboration.join.cancel')}
@@ -239,9 +270,9 @@ export default function JoinClubWizard() {
                 </Stack>
             )}
             {result === 'revoked' && <Alert severity="error">{t('collaboration.join.rejected')}</Alert>}
-            {result === 'notAdmitted' && (
+            {(result === 'notAdmitted' || result === 'failed') && (
                 <Stack spacing={2}>
-                    <Alert severity="error">{t('collaboration.join.notAdmitted')}</Alert>
+                    <Alert severity="error">{result === 'failed' ? failedText(failure) : t('collaboration.join.notAdmitted')}</Alert>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                         <Button onClick={() => navigate('/dashboard')}>{t('collaboration.join.toApp')}</Button>
                         <Button variant="contained" onClick={retry}>{t('collaboration.join.retry')}</Button>

@@ -196,6 +196,7 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
                             </Typography>
                             {r.role && <Chip size="small" label={roleName(r.role)} />}
                             {r.error && <Chip size="small" color="warning" label={t(`collaboration.request.invalid.${r.error}`, { defaultValue: t('collaboration.request.invalid.default') })} />}
+                            {!r.error && r.waiting && <Chip size="small" label={t('collaboration.request.waitingChip')} />}
                             <Button size="small" variant="contained" onClick={() => setApproving(r)}>{t('collaboration.popover.view')}</Button>
                         </Box>
                     ))}
@@ -320,7 +321,8 @@ function Invites({ roles, startNew }: { roles: ClubRole[]; startNew: boolean }) 
         );
     }
 
-    const state = (i: ClubInvite) => i.usedAt ? 'Used' : new Date(i.expiresAt) < new Date() ? 'Expired' : 'Open';
+    const state = (i: ClubInvite) => i.usedAt ? 'Used' : new Date(i.expiresAt) < new Date() ? 'Expired' : i.outdated ? 'Outdated' : 'Open';
+    const anyOutdated = (invites ?? []).some((i) => state(i) === 'Outdated');
 
     return (
         <Paper sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -329,6 +331,7 @@ function Invites({ roles, startNew }: { roles: ClubRole[]; startNew: boolean }) 
                 <Button variant="contained" onClick={() => setWizard(true)}>{t('collaboration.invite.new')}</Button>
             </Box>
             {error && <Alert severity="error">{error}</Alert>}
+            {anyOutdated && <Alert severity="warning">{t('collaboration.invite.outdatedHint')}</Alert>}
             {invites === null ? <CircularProgress size={24} /> : invites.length === 0 ? (
                 <Typography color="text.secondary">{t('collaboration.invite.none')}</Typography>
             ) : (
@@ -351,7 +354,7 @@ function Invites({ roles, startNew }: { roles: ClubRole[]; startNew: boolean }) 
                                     <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{new Date(i.expiresAt).toLocaleDateString()}</TableCell>
                                     <TableCell>{t(`collaboration.invite.status${state(i)}`)}</TableCell>
                                     <TableCell align="right">
-                                        {state(i) === 'Open' && (
+                                        {(state(i) === 'Open' || state(i) === 'Outdated') && (
                                             <Button size="small" onClick={async () => {
                                                 try {
                                                     await withdrawInvite(i.id);

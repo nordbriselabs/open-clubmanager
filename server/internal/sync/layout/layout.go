@@ -37,6 +37,12 @@ const (
 	// join request was rejected (requests/<device_id>.rejected.json).
 	KindRejection
 	KindRejectionSig
+	// KindChallenge is the admin device's challenge for a pinned join
+	// request (requests/<device_id>.challenge.json, ADR 0006).
+	KindChallenge
+	// KindReveal is the joining device's reveal of its committed nonce
+	// (requests/<device_id>.reveal.json, ADR 0006).
+	KindReveal
 )
 
 const (
@@ -86,6 +92,7 @@ var (
 	keyRe      = regexp.MustCompile(`^keys/([a-z.]+)/(` + epochPat + `)/(` + deviceIDPat + `|root)\.age$`)
 	requestRe  = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.json(\.sig)?$`)
 	rejectRe   = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.rejected\.json(\.sig)?$`)
+	handRe     = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.(challenge|reveal)\.json$`)
 	inviteRe   = regexp.MustCompile(`^invites/([0-9a-f]{64})\.json$`)
 	segmentRe  = regexp.MustCompile(`^segments/(` + deviceIDPat + `)/([a-z.]+)/([0-9]{12})\.seg$`)
 	snapshotRe = regexp.MustCompile(`^snapshots/([a-z.]+)/(` + epochPat + `)/(` + hlcPat + `)-(` + deviceIDPat + `)\.snap$`)
@@ -145,6 +152,13 @@ func Parse(path string) (Entry, bool) {
 		}
 		return Entry{Kind: k, DeviceID: m[1]}, true
 	}
+	if m := handRe.FindStringSubmatch(path); m != nil {
+		k := KindChallenge
+		if m[2] == "reveal" {
+			k = KindReveal
+		}
+		return Entry{Kind: k, DeviceID: m[1]}, true
+	}
 	if m := inviteRe.FindStringSubmatch(path); m != nil {
 		return Entry{Kind: KindInvite, Marker: m[1]}, true
 	}
@@ -189,6 +203,12 @@ func RequestPath(deviceID string) string { return RequestsDir + deviceID + ".jso
 
 // RejectionPath returns requests/<device_id>.rejected.json.
 func RejectionPath(deviceID string) string { return RequestsDir + deviceID + ".rejected.json" }
+
+// ChallengePath returns requests/<device_id>.challenge.json.
+func ChallengePath(deviceID string) string { return RequestsDir + deviceID + ".challenge.json" }
+
+// RevealPath returns requests/<device_id>.reveal.json.
+func RevealPath(deviceID string) string { return RequestsDir + deviceID + ".reveal.json" }
 
 // InvitePath returns invites/<marker>.json for a marker of 64 lowercase hex
 // characters.

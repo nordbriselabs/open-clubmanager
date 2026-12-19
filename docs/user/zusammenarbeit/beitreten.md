@@ -5,7 +5,7 @@ routes:
 
 # Einem Verein beitreten
 
-Du wurdest eingeladen und hast einen **Einladungscode** bekommen? So trittst du bei.
+Du wurdest eingeladen und hast einen **Einladungscode** bekommen – persönlich oder am Telefon? So trittst du bei.
 
 ![Einem Verein beitreten](../assets/screenshots/collaboration-join.png){ .screenshot }
 
@@ -16,7 +16,9 @@ Du wurdest eingeladen und hast einen **Einladungscode** bekommen? So trittst du 
 
 ## 1. Einladungscode
 
-Gib den 24-stelligen Code ein oder füge ihn ein. Bindestriche, Leerzeichen und Groß-/Kleinschreibung sind egal. Der Code ist 7 Tage gültig und funktioniert nur einmal.
+Gib den 26-stelligen Code ein. Bindestriche, Leerzeichen und Groß-/Kleinschreibung sind egal. Der Code ist 7 Tage gültig und funktioniert nur einmal.
+
+Hat der Code nur 24 Zeichen, stammt die Einladung von einer älteren App-Version. Dann muss die Person, die dich eingeladen hat, zuerst Open ClubManager aktualisieren und dir eine neue Einladung geben.
 
 ## 2. Speicherort
 
@@ -31,14 +33,16 @@ Dein Name und der Name dieses Geräts, damit die anderen dich erkennen. Dazu dei
 
 ## 4. Sicherheitscode
 
-Du siehst einen **6-stelligen Sicherheitscode**. Nenne ihn der Person, die dich eingeladen hat – am besten **am Telefon**. Erst wenn sie ihn bestätigt, bekommst du Zugriff.
+Zuerst siehst du **„Warte auf das Admin-Gerät“**. Das Gerät der Person, die dich eingeladen hat, muss deine Anfrage einmal gesehen haben; dafür tauschen beide Geräte über den gemeinsamen Ordner je eine kleine Datei aus. Je nach Sync-Programm dauert das einige Sekunden bis Minuten.
+
+Danach siehst du einen **6-stelligen Sicherheitscode**. Nenne ihn der Person, die dich eingeladen hat – persönlich oder **am Telefon**. Erst wenn sie ihn eingibt, bekommst du Zugriff.
 
 Du kannst Open ClubManager solange schließen. Sobald du bestätigt bist, siehst du „Willkommen! Du bist jetzt dabei“ und deine Rolle.
 
-Falscher Code oder falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – auf diesem Bildschirm oder unter *Zusammenarbeit*. Danach kannst du es sofort noch einmal versuchen.
+Falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – auf diesem Bildschirm oder unter *Zusammenarbeit*. Solange noch kein Sicherheitscode angezeigt wird, kannst du es danach mit demselben Code noch einmal versuchen. Wird der Code schon angezeigt, brauchst du für einen neuen Versuch eine **neue Einladung**.
 
 !!! info "Warum ein Sicherheitscode?"
-    Der Code stellt sicher, dass wirklich **du** die Einladung benutzt hast und nicht jemand, der die Einladungs-E-Mail abgefangen hat.
+    Der Code stellt sicher, dass wirklich **du** die Einladung benutzt hast und nicht jemand, der den Einladungscode mitbekommen hat und Zugriff auf den gemeinsamen Ordner hat. Er entsteht aus Zufallswerten beider Geräte, die erst nacheinander offengelegt werden. Deshalb kann niemand vorab einen passenden Code erzeugen. Stimmt der Code nicht, lehnt der Vorstand die Anfrage ab.
 
 ## Wenn es nicht klappt
 
@@ -48,3 +52,8 @@ Falscher Code oder falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine A
 | „In diesem Ordner ist kein Verein“ | Prüfen, ob du die Freigabe angenommen hast und dein Sync-Programm läuft |
 | „Die Einladung ist abgelaufen / wurde schon verwendet“ | Neue Einladung anfordern |
 | „Dieses Gerät wurde nicht in den Verein aufgenommen“ | Der Vorstand hat die Anfrage abgelehnt. An ihn wenden; mit „Erneut versuchen“ kannst du neu beitreten |
+| „Die Einladung stammt von einer älteren App-Version“ | Die einladende Person aktualisiert Open ClubManager und gibt dir eine neue Einladung |
+| „Für diese Einladung ist eine neuere App-Version nötig“ | Open ClubManager auf diesem Gerät aktualisieren. Tritt die Meldung trotzdem auf, den Code auf Tippfehler prüfen |
+| „Warte auf das Admin-Gerät“ bleibt lange stehen | Das Sync-Programm muss auf beiden Geräten laufen. Die einladende Person öffnet *Zusammenarbeit* oder klickt auf „Jetzt synchronisieren“ |
+| „Diese Beitrittsanfrage stammt von einer älteren App-Version …“ | Die Anfrage wurde vor einem Update oder vor der Wiederherstellung einer Sicherung gestellt. Beitritt abbrechen und mit einer neuen Einladung neu beitreten |
+| „Sicherheitswarnung: Im gemeinsamen Ordner liegt eine fremde Datei …“ | Jemand anderes hat im Ordner eine Datei zu deinem Beitritt abgelegt. Code besonders sorgfältig vergleichen; stimmt er nicht, abbrechen und eine neue Einladung anfordern. Dem Vorstand Bescheid geben |
