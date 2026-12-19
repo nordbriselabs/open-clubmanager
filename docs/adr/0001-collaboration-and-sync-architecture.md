@@ -1,6 +1,8 @@
 # ADR 0001: Collaboration and sync architecture
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by
+  [ADR 0003](0003-no-server-mode-or-browser-access.md) (server mode,
+  `ServerTransport`, browser access)
 - **Date:** 2026-10-11
 
 ## Context
