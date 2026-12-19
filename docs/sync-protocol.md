@@ -226,10 +226,15 @@ rejection, and its request, challenge and reveal after a restore
 rejection notices, invite
 markers, which the admin device that owns the invite replaces (open → used)
 and removes (withdrawn or expired), and enrollment checkpoints, which the
-joining device deletes after accepting its own and writing its signed
+joining device deletes after accepting its own and recording its signed
 completion note, and the writing admin device deletes together with that
-note once it verified the note, or at its deadline (14 days after releasing
-the code, 28 days after writing without a release) when no valid note came
+note once it verified the note, at once when a valid note names another
+file, at its deadline (14 days after releasing the code, 28 days after
+writing without a release) when no valid note came, and together with any
+file at the note path when the device is revoked. The joining device
+deletes a file at its own note path that is not byte-identical to its note
+and creates its own; after a crash it writes the note again only while the
+fixed checkpoint file is still in the folder
 ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 3). Only names of exactly
 32 lowercase hex characters plus `.ckp` are checkpoint files and only such
 names plus `.done` are completion notes; conflict copies, temporary files
@@ -1258,8 +1263,10 @@ Steps:
 6. **New device starts syncing:** it fixes the single checkpoint file it
    finds, shows the receipt, accepts the code only then, compares it in
    constant time (three attempts; the join fails after the third wrong one),
-   verifies and pins the checkpoint, finds itself in the ACL, unwraps the
-   keys, writes a completion note signed with its own device key and syncs.
+   verifies the checkpoint, finds itself in the ACL, pins the checkpoint,
+   writes a completion note signed with its own device key (it means
+   "checkpoint accepted", not "scopes complete"), and only then unwraps the
+   keys and syncs.
    If no checkpoint it can fix arrives within 14 days after it first sees
    itself `active` in an ACL version, or no matching code is typed within
    14 days after fixing, the join fails; a failed join needs a revocation of
@@ -1441,7 +1448,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | Table | Content |
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
-| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning whether the completion note was written ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
+| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |

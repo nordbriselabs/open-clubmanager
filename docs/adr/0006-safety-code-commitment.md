@@ -479,6 +479,12 @@ pinned v2 request bytes.
 
 ## Implementation (#394)
 
+Release coupling ([ADR 0005](0005-enrollment-checkpoint.md), section 9):
+#394 is merged only after #380, so no app version sends v2 requests without
+handling the enrollment checkpoint, and #379 (checkpoint writing) only after
+#394, so no app version writes checkpoints while it still approves v1
+requests. An app version is released only with all three.
+
 Go: invite code v2 with version byte and v2 marker, request v2 with
 commitment and proof, challenge and reveal with their checks and the fixed
 order of section 4, one challenge per invite and the extended

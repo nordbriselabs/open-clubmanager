@@ -146,8 +146,10 @@ trailing data reject it):
     Then **approval fails** before the ACL version is written, with a
     security warning that names the scope and the snapshot author. If that
     segment is not available (withheld or still syncing; compaction cannot
-    have removed it, because it deletes only up to the base C, which is at
-    most as new as the pinned snapshot, ADR 0004 section 8), the header is
+    have removed it: it deletes a stream's segments only up to `L[d]`, the
+    minimum of that stream's frontier over all kept snapshots, ADR 0004
+    section 8, and the pinned snapshot is kept, so `L[d]` is at most its
+    header `seq`), the header is
     trusted as §15.1 says and approval goes on. The floor is then the
     admin's higher own position, and the new device detects the fork
     itself: the segment at `seq + 1` it applies after the snapshot names in
@@ -270,15 +272,36 @@ sig      64 bytes  Ed25519 of the new device over (magic || body_len || body)
 is not encrypted; it holds nothing the path and the folder do not already
 show. It is the only sign of a finished join the admin device accepts: only
 the new device's own key can sign it, and `file_hash` names the file it
-accepted. The new device writes the note before it deletes the checkpoint
-file, records in `sync_club` that it was written and writes it again after a
-crash until it is recorded (section 8).
+accepted. **The note means "checkpoint accepted"** (fixed, code matched,
+checks of section 5 passed, pinned), nothing more: it does not say that the
+device has unwrapped its keys, that its scopes have reached their floors or
+that they converged (section 6). A scope that stays incomplete after pinning
+is shown on the new device only.
+
+**Writing the note.** The new device builds the note once, stores its exact
+bytes in `sync_club` and writes them to the path. The `.done` path is
+predictable (the `.ckp` name is visible in the folder), so a folder writer
+may occupy it first. The device therefore reads the file at the path: if it
+is missing, it creates it; if it is not byte-identical to its own note, it
+deletes it and creates its own (added to the deletions of §6). It records in
+`sync_club` that the note was written only after it read back exactly its
+own bytes from the path; until then it repeats this on every sync. The note
+is written before the checkpoint file is deleted, and the device deletes the
+checkpoint file only after the note is recorded. After a crash before the
+record, the device writes the note again only while the fixed checkpoint
+file is still in the folder; if that file is gone, it records the note as
+written and writes nothing, so it never leaves a note that no admin device
+removes (the admin device deletes the note together with the checkpoint
+file, below).
 
 **Removal and check** (added to the deletions of §6). The admin device that
-wrote the checkpoint looks for the note whenever it syncs. It checks the
-size before download (at most 2,048 bytes), the framing, the strict JSON
-decoder, `device_id` and `checkpoint_id` against its record and the
-signature against the `sign_pub` of that device in its own verified ACL.
+wrote the checkpoint looks for the note whenever it syncs. It checks, in
+order: the size before download (at most 2,048 bytes); the framing and
+exact length, magic `OCD1` and `body_len` at most 1,024; the strict JSON
+decoder; `type == "ocm.checkpoint-done"` and `v == 1`; `device_id` and
+`checkpoint_id` against its record; `file_hash` is exactly `sha256:`
+followed by canonical b64 of 32 bytes; and the signature against the
+`sign_pub` of that device in its own verified ACL.
 
 - **Valid note, `file_hash` equals the SHA-256 of the ciphertext it stored:**
   the join finished. The admin device deletes the note and the checkpoint
@@ -287,10 +310,15 @@ signature against the `sign_pub` of that device in its own verified ACL.
   differ); the warning below is then cleared.
 - **Valid note with another `file_hash`:** the new device accepted a file
   this device did not write. Security warning naming the device, with the
-  offer to revoke it (§17.4); the record is kept until the device is
-  revoked.
+  offer to revoke it (§17.4). The admin device deletes its own checkpoint
+  file at once and releases no code for it from then on; the record and the
+  note are kept until the device is revoked.
 - **A note that fails a check** is ignored and left in place: a folder
-  writer can write one, so it neither completes nor fails a join.
+  writer can write one, so it neither completes nor fails a join. The new
+  device replaces it (above).
+- **Revocation.** When the device is revoked, the admin device that holds
+  the record deletes its checkpoint file and the file at the note path, if
+  they are still there, and then forgets the record.
 - **No valid note by the deadline:** the join did not finish, yet the
   device stays `active` with wrapped scope keys. The admin device deletes
   the checkpoint file, releases no code for it from then on (also no "show
@@ -429,7 +457,7 @@ section 7. Exactly one: it checks, stopping at the first failure:
 Then it **pins** the checkpoint in `sync_club` (§20: "enrollment
 checkpoint", together with the ACL version and hash as the highest accepted
 ones), leaves the status "joining", writes the completion note (section 3)
-and then deletes the checkpoint file. Only
+and, once the note is recorded, deletes the checkpoint file. Only
 after pinning does it unwrap keys or read segments and snapshots. After the
 join it no longer reads `checkpoints/<own device_id>/`; a file that appears
 there later is ignored.
@@ -542,10 +570,14 @@ local club state as after a rejection (§17.2) and asks the person to tell
 the admin. Because the approval already put this device into the ACL, the
 admin MUST revoke that device id, and a new join uses a new invitation and
 **new device keys** (a revoked device is never reactivated, §8.2 rule 5).
-If nobody tells the admin, the admin device's check at the deadline of
-section 3 finds no completion note, shows "Beitritt nicht abgeschlossen"
-and offers the revocation;
-so does a receipt that does not match (section 4). The messages are
+A join fails only before pinning, so no completion note exists then. If
+nobody tells the admin about such a failure, the admin device's check at
+the deadline of section 3 finds no completion note, shows "Beitritt nicht
+abgeschlossen" and offers the revocation; so does a receipt that does not
+match (section 4). Problems found after pinning (rows of this table about
+snapshots, segments, floors and the ACL chain) leave a scope incomplete on
+the new device; the note was already written, so the admin device does not
+see them and learns of them only from the person. The messages are
 written for club officials: they say what to do, not which check failed in
 which byte.
 
@@ -557,14 +589,14 @@ which byte.
   decrypted plaintext, section 4), the time the device first saw itself
   `active` in an ACL version and the time it fixed the file (for the two
   14-day limits) and the attempt counter; after pinning, whether the
-  completion note was written (section 3).
+  completion note was written, with its exact bytes (section 3).
 - The admin device keeps per written checkpoint: device id, checkpoint id,
   encrypted file, code, time written, the receipt mismatches and the time
   the code was first released, for the retry, the "show again" and the
   check and removal of section 3. The record is forgotten on a valid
   completion note; the code is forgotten at the deadline at the latest. In
-  the warning cases of section 3 the record is kept beyond the 28 days,
-  until the device is revoked.
+  the warning cases of section 3 the record is kept beyond the deadline of
+  section 3, until the device is revoked.
 - **Restore** (§8.4): a floor not yet reached is high-water state; it is
   carried over from the replaced database like the other marks (the higher
   value wins), so a backup from before the join does not lift it.
@@ -584,11 +616,26 @@ which byte.
   device's message says to revoke this device and invite it again; after its
   14 days the join fails as in section 7. A device that an old app approved
   and that already joined with an old app stays as it is (as every device
-  that joined before this ADR). An old app on the new device would ignore
-  the checkpoint, show no receipt and write no completion note; with
-  [ADR 0006](0006-safety-code-commitment.md) this case no longer occurs,
-  because an updated admin device refuses its v1 request (ADR 0006,
-  section 6) and so never approves it or writes a checkpoint for it.
+  that joined before this ADR).
+- **Release coupling.** A new device whose app does not handle checkpoints
+  would ignore the checkpoint, show no receipt and write no completion
+  note; it would join by trust on first use, and after the deadline the
+  admin device would warn "Beitritt nicht abgeschlossen" about a working
+  device. Two rules rule this out:
+  1. An app version writes checkpoints (#379) only if it also contains #394,
+     so it refuses every v1 request (ADR 0006, section 6). An old app sends
+     only v1 requests, so such an admin device never approves it or writes
+     a checkpoint for it.
+  2. An app version sends v2 requests (#394) only if it also contains the
+     new device side (#380). Every device whose request an updated admin
+     device can approve therefore handles the checkpoint.
+
+  Merge order on `main`: #380 first, #394 only after #380, #379 only after
+  #394. An app version is released only with all three or none of them
+  (releases are the founder's step). With both rules,
+  [ADR 0006](0006-safety-code-commitment.md) makes the case "old app on the
+  new device" impossible: an admin device that writes checkpoints refuses
+  its request.
 
 ## Changes to other documents
 
@@ -637,8 +684,8 @@ in this ADR; the specification states the rules and points here.
   exists today and is not changed by this ADR. #393 (ADR) and #394
   (implementation) harden the safety code, for example with a commitment or
   an admin-chosen random value that enters the code only after the request
-  is pinned. They are a **prerequisite**: #380 may implement the new device
-  before them, but the threat "new device shown an old or foreign folder
+  is pinned. They are a **prerequisite**: #380 is merged before #394, and
+  #379 only after it (section 9), but the threat "new device shown an old or foreign folder
   state" of §21 counts as closed only once #394 is merged. The confirmation
   code of this ADR cannot be found that way (section 4), but it guards
   nothing if the approved keys are an attacker's.
@@ -650,7 +697,10 @@ in this ADR; the specification states the rules and points here.
 
 ## Implementation order
 
-1. **Admin device (#379):** checkpoint content from verified local state,
+Release coupling of section 9: #380 is merged first, #394 only after #380,
+#379 only after #394, and an app version is released only with all three.
+
+1. **Admin device (#379, merged only after #394):** checkpoint content from verified local state,
    preconditions, encoding, signature, encryption, crash-safe write, code,
    local record, receipt check before the code is released, code kept until
    the deadline, then the check of the completion note and the warning
@@ -668,20 +718,26 @@ in this ADR; the specification states the rules and points here.
    stored bytes), a matching and a mismatching receipt (no code after three
    mismatches), and the check of section 3: a valid completion note (silent
    removal, also after the deadline), a valid note with another
-   `file_hash` (security warning), an unsigned or wrongly signed note
-   (ignored), no note at the deadline with the checkpoint file gone or
+   `file_hash` (security warning, own checkpoint file deleted, no code
+   released), an unsigned or wrongly signed note, a note with a wrong
+   `type`, a wrong `v` or a malformed `file_hash` (each ignored), removal
+   of the checkpoint file and the note on revocation, no note at the deadline with the checkpoint file gone or
    still present (warning, record kept), the deadline 14 days after the
    release and 28 days after writing without a release, and no code
    released after the deadline.
-2. **New device (#380):** listing, checks of section 5 in order, fixing the
+2. **New device (#380, merged before #394):** listing, checks of section 5 in order, fixing the
    file before any code is accepted, re-reads of an incomplete file, code
    with attempts and constant-time compare, pinning, start of section 6
    including the base rules of `kind: "streams"`, floors with their three
    rules, fallback and the replay comparison (shared with compaction, #341,
    whichever lands first provides it), the deviations of section 7, the
    14-day limits for the file and for the code, the receipt, the completion
-   note (written before the checkpoint file is deleted, written again after
-   a crash), restore carry-over. Go tests for withheld, older and
+   note (written before the checkpoint file is deleted, recorded only after
+   reading back its own bytes, written again after a crash only while the
+   checkpoint file is still there), restore carry-over. Go tests for an
+   **occupied `.done` path** (a foreign file there is replaced, the note is
+   recorded only after its own bytes read back), a crash before the record
+   with and without the checkpoint file in the folder, and for withheld, older and
    manipulated files: a forged checkpoint with a wrong code, two files,
    ignored names (conflict copy, temporary file, `.DS_Store`) next to the one checkpoint file, a second
    or swapped file after a file was fixed (also with the correct code of
