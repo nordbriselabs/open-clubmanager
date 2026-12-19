@@ -38,15 +38,19 @@ type PurgeEntry struct {
 	Scope  db.Scope
 	// Author is the device that wrote the purge op (or the snapshot).
 	Author string
-	// HLC and Time are the clock of the purge.
-	HLC  string
-	Time time.Time
+	// HLC, PurgeDevice and Time are the clock of the purge. PurgeDevice is
+	// the device id in that clock: the author for a purge op, the device the
+	// snapshot names as writer of the purge for a snapshot mark.
+	HLC         string
+	PurgeDevice string
+	Time        time.Time
 	// RowKnown is false when this device did not hold the row.
 	RowKnown bool
 	Members  []PurgeMember
 	// Suspicious is true when the row was unknown or none of Members had
 	// left the club (exit date on or before the purge's date, or a
-	// tombstone) just before the purge. Admin devices warn about it.
+	// tombstone): for a purge op just before the purge, for a snapshot mark
+	// after the snapshot was taken over. Admin devices warn about it.
 	Suspicious bool
 }
 
@@ -108,6 +112,86 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 			ids = append(ids, id)
 		}
 	}
+	members, left, err := purgeMembers(ctx, tx, ids, ts)
+	if err != nil {
+		return err
+	}
+	return insertPurgeEntry(ctx, tx, PurgeEntry{
+		Source: PurgeSourceOp, Table: ch.T, PK: op.EncodePK(ch.PK), Scope: scope,
+		Author: ch.Clock.Device, HLC: ch.Clock.HLC, PurgeDevice: ch.Clock.Device,
+		RowKnown: rowKnown, Members: members, Suspicious: !rowKnown || !left,
+	})
+}
+
+// RecordSnapshotMarks adds every purge mark of a snapshot this device takes
+// over without replaying the history it covers (joining a scope it held no
+// data of) to the purge list (ADR 0004 section 2.1, "Purge marks taken over
+// from a snapshot"). author is the device that wrote the snapshot. It runs
+// in the transaction that loads the snapshot, after Load, so that members
+// are resolved against the local members state after the takeover: a mark
+// on members names the row itself, a mark on another table the member in
+// the row's member columns, taken from the marked row of the snapshot.
+//
+// An entry is suspicious when none of its members is known locally with an
+// exit date on or before the mark's date or a tombstone (also when the row
+// names no member), or when the row is not in its table after the load (it
+// waits for a missing reference). The entry never changes what is loaded;
+// an error fails the transaction, so the snapshot is not taken over without
+// its entries.
+func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author string, s *Snapshot) error {
+	for i := range s.Rows {
+		r := &s.Rows[i]
+		clk, ok := r.PurgeMark()
+		if !ok {
+			continue
+		}
+		ts, err := hlc.Parse(clk.HLC)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for _, c := range PurgeMemberColumns(r.T) {
+			id, ok := r.PK[c].(string)
+			if !ok {
+				id, _ = r.Cells[c].V.(string)
+			}
+			if id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		members, left, err := purgeMembers(ctx, tx, ids, ts)
+		if err != nil {
+			return err
+		}
+		// The row is known when the load placed it in its table; a row
+		// whose references are missing waits in sync_pending instead.
+		m, err := meta(ctx, tx, r.T)
+		if err != nil {
+			return err
+		}
+		where, args := pkWhere(m.Table, r.PK)
+		var one int
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+r.T+` WHERE `+where, args...).Scan(&one)
+		rowKnown := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		err = insertPurgeEntry(ctx, tx, PurgeEntry{
+			Source: PurgeSourceSnapshot, Table: r.T, PK: op.EncodePK(r.PK), Scope: scope,
+			Author: author, HLC: clk.HLC, PurgeDevice: clk.Device,
+			RowKnown: rowKnown, Members: members, Suspicious: !rowKnown || !left,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// purgeMembers resolves the member ids of a purged row against the local
+// members table and reports whether one of them had left the club: an exit
+// date on or before the purge's date, or a tombstone.
+func purgeMembers(ctx context.Context, tx *sql.Tx, ids []string, ts hlc.Timestamp) ([]PurgeMember, bool, error) {
 	// The purge's date on this device's calendar, as exit dates are entered.
 	date := ts.Time().In(time.Local).Format(time.DateOnly)
 	members := []PurgeMember{}
@@ -117,22 +201,28 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 		err := tx.QueryRowContext(ctx, `SELECT exit_date, deleted_at FROM members WHERE id = ?`, id).Scan(&exit, &deleted)
 		known := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return nil, false, err
 		}
 		members = append(members, PurgeMember{ID: id, Known: known})
 		if known && (deleted.String != "" || (len(exit.String) >= len(time.DateOnly) && exit.String[:len(time.DateOnly)] <= date)) {
 			left = true
 		}
 	}
-	data, err := json.Marshal(members)
+	return members, left, nil
+}
+
+// insertPurgeEntry stores e; an entry that is already there (the same purge
+// recorded again) is kept as it is.
+func insertPurgeEntry(ctx context.Context, tx *sql.Tx, e PurgeEntry) error {
+	data, err := json.Marshal(e.Members)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO sync_purge_list (source, tbl, pk, scope, author, hlc, row_known, members, suspicious)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sync_purge_list (source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (source, tbl, pk, author, hlc) DO NOTHING`,
-		PurgeSourceOp, ch.T, op.EncodePK(ch.PK), scope, ch.Clock.Device, ch.Clock.HLC, rowKnown, string(data), !rowKnown || !left)
+		e.Source, e.Table, e.PK, e.Scope, e.Author, e.HLC, e.PurgeDevice, e.RowKnown, string(data), e.Suspicious)
 	if err != nil {
 		return fmt.Errorf("replica: purge list: %w", err)
 	}
@@ -142,7 +232,7 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 // ReadPurgeList returns the purge list, newest purge first.
 func ReadPurgeList(ctx context.Context, q Queryer) ([]PurgeEntry, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT source, tbl, pk, scope, author, hlc, row_known, members, suspicious
+		`SELECT source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious
 		 FROM sync_purge_list ORDER BY hlc DESC, id DESC`)
 	if err != nil {
 		return nil, err
@@ -152,7 +242,7 @@ func ReadPurgeList(ctx context.Context, q Queryer) ([]PurgeEntry, error) {
 	for rows.Next() {
 		var e PurgeEntry
 		var members string
-		if err := rows.Scan(&e.Source, &e.Table, &e.PK, &e.Scope, &e.Author, &e.HLC, &e.RowKnown, &members, &e.Suspicious); err != nil {
+		if err := rows.Scan(&e.Source, &e.Table, &e.PK, &e.Scope, &e.Author, &e.HLC, &e.PurgeDevice, &e.RowKnown, &members, &e.Suspicious); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(members), &e.Members); err != nil {

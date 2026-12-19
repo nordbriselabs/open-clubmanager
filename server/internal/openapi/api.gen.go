@@ -1113,16 +1113,19 @@ type PurgeListEntry struct {
 	// AuthorDeviceId Device that wrote the purge op or the snapshot.
 	AuthorDeviceId string `json:"authorDeviceId"`
 
-	// Hlc Clock of the purge.
+	// Hlc Clock of the purge (for a snapshot mark the clock the mark asserts).
 	Hlc string `json:"hlc"`
 
-	// Members Members the row belonged to just before the purge (two for a guardian who is a member).
+	// Members Members the row belonged to (two for a guardian who is a member), for a purge op as the row was just before the purge, for a snapshot mark resolved after the snapshot was taken over.
 	Members []PurgeListMember `json:"members"`
+
+	// PurgeDeviceId Device id in the clock of the purge (the writer of a purge op; for a snapshot mark the device the snapshot names as writer of the purge).
+	PurgeDeviceId string `json:"purgeDeviceId"`
 
 	// PurgedAt Time of the purge's clock.
 	PurgedAt time.Time `json:"purgedAt"`
 
-	// RowKnown This device held the row when it applied the purge.
+	// RowKnown This device held the row when it applied the purge (for a snapshot mark the row is in its table after the takeover).
 	RowKnown bool `json:"rowKnown"`
 
 	// Scope Data area of the table (docs/sync-protocol.md §4).
@@ -1136,8 +1139,9 @@ type PurgeListEntry struct {
 
 	// Warning Security warning (admin devices only): the row was unknown, or
 	// none of its members had an exit date on or before the purge's
-	// date or was deleted just before the purge. It never changes what
-	// was applied.
+	// date or was deleted just before the purge (for a snapshot mark
+	// after the snapshot was taken over). It never changes what was
+	// applied.
 	Warning bool `json:"warning"`
 }
 
