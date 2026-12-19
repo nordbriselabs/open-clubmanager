@@ -74,7 +74,9 @@ func PurgeMemberColumns(table string) []string {
 // are resolved from the row as this device holds it just before the purge.
 // The entry never changes what is applied; an error fails the transaction,
 // so no purge is applied without its entry. Recording the same op again
-// (the segment applied twice) keeps the first entry.
+// (the segment applied twice) keeps the first entry. Like a snapshot mark,
+// the op is compared against exit dates no later than this device's present
+// (purgeDate).
 func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) error {
 	m, err := meta(ctx, tx, ch.T)
 	if err != nil {
@@ -112,7 +114,7 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 			ids = append(ids, id)
 		}
 	}
-	members, left, err := purgeMembers(ctx, tx, ids, ts.Time())
+	members, left, err := purgeMembers(ctx, tx, ids, purgeDate(ts))
 	if err != nil {
 		return err
 	}
@@ -219,13 +221,7 @@ func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 			ids = append(ids, id)
 		}
 	}
-	// The mark's clock is only the snapshot author's claim: compared no
-	// later than now, an exit date still ahead never counts as left.
-	at := ts.Time()
-	if now := time.Now(); at.After(now) {
-		at = now
-	}
-	members, left, err := purgeMembers(ctx, tx, ids, at)
+	members, left, err := purgeMembers(ctx, tx, ids, purgeDate(ts))
 	if err != nil {
 		return err
 	}
@@ -269,6 +265,18 @@ func purgeWaits(ctx context.Context, tx *sql.Tx, scope db.Scope, table string, p
 		}
 	}
 	return false, rows.Err()
+}
+
+// purgeDate returns the time a purge with clock ts is compared at against
+// exit dates. The clock is only its author's claim and has no upper bound:
+// compared no later than this device's present, an exit date still ahead
+// never counts as left. The listed time stays the author's clock.
+func purgeDate(ts hlc.Timestamp) time.Time {
+	at := ts.Time()
+	if now := time.Now(); at.After(now) {
+		return now
+	}
+	return at
 }
 
 // purgeMembers resolves the member ids of a purged row against the local
