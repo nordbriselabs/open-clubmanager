@@ -368,7 +368,10 @@ carries over from the database it replaces: the accepted ACL chain with its
 version and hash (a newer chain in the backup MUST extend it), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs and the HLC;
-the higher value always wins. Own files the backup still wanted to upload at a
+the higher value always wins. Purges of the replaced database
+([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
+a backup never brings erased values back; if that fails, the restore is
+refused. Own files the backup still wanted to upload at a
 `seq` the replaced database had already used are dropped. The state of the
 replaced database is read only after nothing can write to it any more (no
 sync run or admin action is in progress); if a running one does not end
@@ -430,7 +433,7 @@ An op changes one row. Plaintext JSON:
 | `pk` | Primary key columns and values. Composite keys for junction tables. |
 | `hlc` | Timestamp of the change ([§12](#12-hybrid-logical-clock)). |
 | `set` | Columns with their new values. |
-| `purge` | Optional. List of columns to erase, see [§15.3](#153-erasure-gdpr). |
+| `purge` | Optional. List of columns to erase, or `["*"]`, see [§15.3](#153-erasure-gdpr). Needs the schema version of [§16](#16-schema-evolution) that introduces it. |
 
 Rules:
 - **Insert** is an op whose `set` contains all non-null columns.
@@ -695,12 +698,18 @@ prevents duplicates whenever it can see them.
   `cells` mapping every column except `updated_at` to `{v, e, h, d}` (value,
   `clock_epoch`, `hlc`, `device_id`); `pending` holds the received changes of
   the covered prefixes that still wait for a referenced row, since they are
-  not in the tables.)*
+  not in the tables.)* From the schema version that introduces purges
+  ([§15.3](#153-erasure-gdpr)), a row also carries the purges applied to it
+  (`purge`: `["*"]` or a list of columns). A snapshot contains erased values
+  only, also in `pending`.
 - Snapshots MUST be written by an active admin device. Other devices ignore
   snapshots from non-admin authors.
 - The snapshot signature MUST be by a device that is `active`, has `rw` on
-  `admin`, and has read access to the snapshot scope in both the ACL version
-  named in the header and the latest unambiguous ACL. A new device MUST verify
+  `admin`, and has `rw` on the snapshot scope in both the ACL version
+  named in the header and the latest unambiguous ACL
+  ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 6: after
+  compaction a snapshot is the only source of the state it asserts, so read
+  access is not enough). A new device MUST verify
   the genesis, the unambiguous ACL chain, the snapshot's signature,
   authorization, AEAD tag,
   schema, and stream frontiers before applying it. If frontier segments are
@@ -717,9 +726,18 @@ prevents duplicates whenever it can see them.
   therefore means trusting its signing admin not to be compromised or
   malicious. A new device that cannot accept this trust assumption MUST refuse
   the snapshot and remain incomplete unless it can reconstruct the state from
-  another trusted snapshot or the complete retained segment history.
+  another trusted snapshot or the complete retained segment history. The app
+  accepts it for snapshots by authors that meet the rule above; such an
+  author can already write any value of the scope with ordinary ops. What it
+  can assert beyond that (field clocks, authors and purges of compacted
+  history) is an accepted residual risk ([§21](#21-security-considerations)).
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
+- **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
+  joining or rebuilding device starts from the oldest valid snapshot that is
+  *usable*: for every stream of the scope, the segments after the snapshot's
+  frontier are present without gap up to the newest one, or the frontier is
+  at or beyond it.
 - A snapshot created after a revocation MUST name an ACL version that includes
   it. An older snapshot MAY be used as a rebuild base only if its frontiers for
   revoked devices do not exceed their cutoffs and the remaining prefixes are
@@ -731,33 +749,121 @@ prevents duplicates whenever it can see them.
   the device MUST replay the retained segment history through the checkpoint
   frontiers; it MUST NOT skip data that exists only in a snapshot, such as the
   initial snapshot ([§15.4](#154-initial-snapshot)).
-- Admin devices SHOULD write a snapshot per scope when more than 1,000
-  segments have accumulated since the last one, or once a month.
+- **Periodic snapshots.** A device that may author snapshots of a scope, is
+  not blocked after a restore, has an unambiguous ACL chain, has the scope's
+  starting state and has no stream of the scope `waiting` or `quarantined`
+  writes a snapshot of the scope after a sync run when, since the newest
+  valid snapshot of the scope in the folder (by any admin), either more than
+  1,000 segments were accepted (sum over streams of position minus snapshot
+  frontier), or at least 30 days passed by the snapshot's HLC and at least one
+  segment was accepted. A purge applied on the device also triggers a
+  snapshot of its scope in the next sync run.
+- **Concurrent snapshots** of several admins are valid side by side; their
+  file names never collide, and compaction does not rely on an order between
+  them.
 
 ### 15.2 Compaction
 
-An admin device MAY delete segments covered by a snapshot that is older than
-the retention period (default 90 days). Devices that come back after a longer
-time load the snapshot instead.
+Compaction is the only deletion of segments and snapshots. Details and
+rationale: [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md),
+section 8.
+
+An admin device that may author snapshots of a scope compacts it only if,
+at the time of compaction, it meets the conditions for periodic snapshots
+([§15.1](#151-snapshots)) and all of these hold. At the first failed check
+it stops and deletes nothing.
+
+1. **Base C:** the newest valid snapshot of the scope that is at least 90
+   days old by its HLC (the retention period, not configurable in this
+   version), read back from the folder and fully verified: all checks of
+   §15.1, plus a replay of the retained segments from the oldest retained
+   usable snapshot up to C's frontiers in an in-memory scratch database,
+   with rows, values, purges and field clocks equal to C. A difference shows
+   a security warning on admin devices.
+2. Every valid snapshot of the scope newer than C can be verified (none waits
+   for a key, an ACL version or an app update).
+3. C's frontiers do not exceed any revoked device's cutoff, and C names an
+   ACL version that includes every revocation known to the device.
+
+It then deletes:
+
+- for each stream `d`, the segments with `seq ≤ L[d]`, where `L[d]` is the
+  smallest frontier of `d` in C and in every valid snapshot newer than C
+  (missing counts as 0);
+- the snapshots of the scope older than C that C covers
+  (`C.frontier[d] ≥ S.frontier[d]` for every stream).
+
+Nothing else: not C, not files outside `segments/` and `snapshots/`, not
+files whose names do not match [§6](#6-storage-layout). Order: check, list
+the folder again and recompute (start over once if anything changed), delete
+the covered snapshots, then the segments per stream from the lowest `seq`
+upwards. A failed delete stops the run. An interrupted run leaves C and all
+segments after `L[d]`; the next run continues.
+
+**Devices that come back after a longer time.** A device whose next needed
+segment of a stream is missing while a usable snapshot with a frontier at or
+beyond it exists rebuilds the scope from that snapshot (as after a revocation,
+[§17.4](#174-revoking-a-device)): it loads the snapshot, re-applies its own
+changes from `sync_history` and `sync_outbox` and replays the other streams
+after the frontiers. Without such a snapshot the gap is an ordinary gap
+([§13.1](#131-discovery)). Its unsent changes are kept and uploaded with their
+original HLC; they win or lose by [§14.1](#141-fields), and changes to erased
+values are ignored ([§15.3](#153-erasure-gdpr)). The device trusts the
+snapshot's author as described in §15.1.
 
 ### 15.3 Erasure (GDPR)
 
 Tombstones keep data. When personal data must be erased, e.g. a former member
-after retention periods expire:
-1. A device with `rw` writes an op with `purge: [columns]` (or `purge: ["*"]`
-   for the whole row).
-2. Every device removes these values locally and keeps only the row id and a
-   tombstone. Field clocks are kept so that older ops cannot restore the
-   values.
-3. The next snapshot does not contain the values. Compaction removes the
-   segments that still do, after the retention period.
+after retention periods expire, a device with `rw` on the scope writes a
+**purge op**: an op with `purge: [columns]` or `purge: ["*"]`. Details,
+rationale and the list of tables and columns erased for a member:
+[ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), sections 1 to 5.
+
+1. `purge` MUST NOT name primary key columns, foreign key columns,
+   `created_at`, `updated_at` or `deleted_at`. `["*"]` means all other
+   columns of the row in the applying device's schema, including columns
+   added later, and the op MUST carry `set.deleted_at` and nothing else in
+   `set`.
+2. Every device writes the **erased value** to each purged column: `NULL` if
+   the column is nullable, otherwise its constant default, otherwise `''`
+   (text) or `0` (number). Row id, tombstone and field clocks are kept.
+3. **A purge is absorbing.** A purged column ignores every later op,
+   whatever its clock; its field clock is the clock of the newest purge op
+   that covers it. A row purged with `["*"]` keeps `deleted_at` from its
+   newest `["*"]` purge op and cannot be restored. The result does not depend
+   on arrival order.
+4. In the same transaction the device replaces the purged values of that row
+   in `sync_history`, `sync_outbox` and `sync_pending`, and records later ops
+   for purged columns there with the erased value. The connection runs with
+   `PRAGMA secure_delete = ON`; after the transaction the device runs
+   `PRAGMA wal_checkpoint(TRUNCATE)`.
+5. The next snapshot does not contain the values but records the purges
+   ([§15.1](#151-snapshots)). Compaction ([§15.2](#152-compaction)) removes the
+   segments that still contain them, after the retention period.
+6. Purges are carried over to a restored database
+   ([§8.4](#84-rollback-protection)).
+
+Erasing a member requires that the member has left (exit date on or before
+today) or is already deleted, the app role ADMIN, and an explicit
+confirmation; the app never erases by itself. A device writes purge ops only
+in scopes it can write; the rows of other scopes are listed as "erasure
+incomplete" on devices that can write them and are erased there on
+confirmation.
 
 Copies outside the protocol cannot be erased by the app: versions and the
-trash in the cloud storage, backups, and devices that are offline for good.
-The documentation for clubs MUST mention this.
+trash in the cloud storage, backups, and devices that are offline for good
+or run an app without purge support. The documentation for clubs MUST
+mention this.
 
 Retention periods for finance records (§ 147 AO: 10 years) take precedence
-over erasure. The UI MUST warn before purging finance data.
+over erasure. Finance records and the bank data copied into them
+(`finance_transaction_bank`, `sepa_runs`, `sepa_run_items`) are not purged
+when a member is erased. The UI MUST warn before purging finance data and
+MUST say which finance records of the member stay.
+
+A migration that adds a table with personal data of a member MUST add it to
+the list in ADR 0004, section 3, or explain in its pull request why it is
+not erased.
 
 ### 15.4 Initial snapshot
 
@@ -808,6 +914,16 @@ Schema versions:
 | 6 | Column `assemblies.voting_min_age` (minimum voting age in full years, `NOT NULL DEFAULT 16`) | Ops of version 5 stay unchanged (a missing column keeps its value, on insert the default 16). An op of version 5 (or older) that names `assemblies.voting_min_age` is rejected. Snapshots of version 5 (or older) are loaded as they are; their assemblies have the minimum age 16. |
 | 7 | Columns `assemblies.quorum_kind` (`none`, `percent` or `count`, `NOT NULL DEFAULT 'none'`) and `assemblies.quorum_value` (`NOT NULL DEFAULT 0`), the quorum of a general meeting | Ops of version 6 stay unchanged (a missing column keeps its value, on insert the defaults `none` and 0). An op of version 6 (or older) that names one of the two columns is rejected. Snapshots of version 6 (or older) are loaded as they are; their assemblies have no quorum. A pair that does not fit (unknown kind, value out of range) reads as `none`. |
 | 8 | New table `assembly_resolutions` in `members.core` (resolutions with counted votes per agenda item) | Ops of version 7 stay unchanged. An op of version 7 (or older) that targets `assembly_resolutions` is rejected. Snapshots of version 7 (or older) are loaded as they are; they have no resolutions. |
+
+**Planned:** purge ops ([§15.3](#153-erasure-gdpr)) and purges recorded in
+snapshot rows ([§15.1](#151-snapshots)) raise the version to the next free
+number (9 at the time of [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md))
+with the first change that writes or applies them; the row is added to the
+table then. Upcaster: ops of the previous version stay unchanged; an op of
+the previous version (or older) that carries `purge` is rejected; snapshots
+of older versions are loaded as they are (they contain no purges). An app of
+an older version waits at segments of the new version and asks for an
+update; it keeps erased values until it is updated.
 
 ## 17. Device lifecycle
 
@@ -1071,7 +1187,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint, highest accepted ACL version and hash |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
-| `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id` |
+| `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`; marks purged columns and rows purged with `["*"]` ([§15.3](#153-erasure-gdpr)) |
 | `sync_outbox` | Local ops not yet in a segment |
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
@@ -1097,6 +1213,8 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
 | Admin-signed snapshot | May contain incorrect state even though its signature is valid | New devices trust the authorized signer unless they can replay retained segments; a signature is not proof of correct derivation ([§15.1](#151-snapshots)). |
+| Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, so it gains no write power it does not already have. Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
+| Erased values in the folder and on old devices | Segments still hold erased values until compaction; devices with an old app or offline for good keep them | Compaction after the retention period ([§15.2](#152-compaction)); purge ops are absorbing on every updated device ([§15.3](#153-erasure-gdpr)). Copies outside the protocol are named in the user documentation. |
 | Lost recovery kit + all admin devices lost | Club data can no longer be administered | The kit is printed. The UI reminds users to keep it safe. |
 | Stolen device | Local SQLite holds decrypted data | Revoke the device. The setup recommends OS disk encryption. Keys are stored in the OS keychain or encrypted with a passphrase. |
 
