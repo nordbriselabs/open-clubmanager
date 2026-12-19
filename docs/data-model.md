@@ -92,7 +92,7 @@ default period of notice and minimum voting age, and tolerate a recurring
 assembly that results from concurrent edits on two devices. Writing requires
 the app role ADMIN or SECRETARY and write permission on `members.core`.
 
-Resolutions (Beschlüsse, migration 26) are in `assembly_resolutions` (`id`,
+Resolutions (Beschlüsse, migration 27) are in `assembly_resolutions` (`id`,
 `agenda_item_id` referencing `assembly_agenda_items`, `text`, `votes_yes`,
 `votes_no`, `votes_abstain`, `outcome`), several per agenda item, read in the
 order of the agenda, then by `id`. Only counted results are stored, never
@@ -104,8 +104,9 @@ outcomes on local writes; there are no CHECK constraints, and reads take an
 invalid count as 0 and an unknown outcome as the suggestion. Deleting an
 agenda item or the assembly event tombstones its resolutions; reads skip
 resolutions of a deleted agenda item. A warning (not stored) flags a
-resolution with more votes than live members recorded `present` in
-`event_attendance` for the assembly on its day.
+resolution with more votes than present voters, counted as for the quorum
+(below): members on the voting roll recorded `present` in `event_attendance`
+for the assembly on its day.
 
 The voting roll is computed when reading and never stored: a member may vote
 when the entry date is on or before the day of the meeting (or not set), the
@@ -128,7 +129,8 @@ version 5 (they never see the new category) until they are updated. Adding
 `voting_min_age` raised it to 6; ops of version 5 without the column keep
 the default 16 on insert. Adding `quorum_kind` and `quorum_value` raised it
 to 7; ops of version 6 without the columns keep `none` and 0 on insert.
-Adding `assembly_resolutions` raised it to 8.
+Adding `assembly_resolutions` raised it to 8; ops of version 7 or older on
+that table are rejected.
 
 ### Field mapping of the former `Member` model
 
