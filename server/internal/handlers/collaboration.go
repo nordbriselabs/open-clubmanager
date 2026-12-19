@@ -166,6 +166,7 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 			Scope:          openapi.PurgeListEntryScope(e.Scope),
 			AuthorDeviceId: e.Author,
 			Hlc:            e.HLC,
+			PurgeDeviceId:  e.PurgeDevice,
 			PurgedAt:       e.Time,
 			RowKnown:       e.RowKnown,
 			Members:        members,

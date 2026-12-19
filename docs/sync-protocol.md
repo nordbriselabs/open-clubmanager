@@ -829,6 +829,26 @@ prevents duplicates whenever it can see them.
   before the mark's date nor a tombstone. The warning never changes what is
   applied. Details:
   [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 2.1.
+  Implemented for joining (a scope the device holds no data of): the
+  entries are written in the transaction that loads the snapshot, after
+  the load and the retry of waiting changes right after it
+  (`sync_purge_list`, source `snapshot`, with the snapshot author and the
+  mark's HLC and device id); if they cannot be written, the snapshot is not
+  taken over. The member is taken from the marked row of the snapshot;
+  `members.core` loads before the other scopes. A marked row that waits in
+  `sync_pending` for a missing reference counts as unknown, so admin
+  devices warn. A purge in the snapshot's pending part (a waiting change,
+  which the retry may apply) is listed the same way, with the clock of the
+  change and the member from the row in its table, or from the change's
+  key or values when the row is not there; its row counts as known
+  only if it is in its table and the purge no longer waits. Such an entry
+  is always marked for a warning, because an honest snapshot carries an
+  applied purge as the mark of its row (fail closed). A mark's date is
+  compared no later than the device's present: the mark's clock is only
+  the snapshot author's claim, and a clock in the future must not make a
+  planned exit date count as left. The device id of the mark's clock is
+  likewise only claimed by the snapshot author. The comparison after a
+  rebuild or return is not implemented yet (#373).
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
 - **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
@@ -1049,7 +1069,8 @@ purge op waits like a segment of a newer schema ("please update the app",
 pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
 warning of rule 2 (issues #371 to #374; the list and warning for purge ops
-are in place, #371). The removal of traces in
+and for the marks and pending purges of a snapshot taken over on joining
+are in place, #371, #372). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 
@@ -1457,7 +1478,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
-| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device, HLC, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; ids and clocks only |
+| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; ids and clocks only |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
