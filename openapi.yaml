@@ -1827,8 +1827,9 @@ components:
           type: boolean
           description: >-
             True when more votes (yes, no and abstentions) are recorded than
-            members are recorded present at the meeting. Never true while no
-            one is recorded present. A warning only; the votes are saved.
+            members entitled to vote are recorded present at the meeting
+            (`presentCount`). Never true while no one is recorded present. A
+            warning only; the votes are saved.
       required: [id, agendaItemId, text, votesYes, votesNo, votesAbstain, outcome, suggestedOutcome, exceedsPresent]
     ResolutionList:
       type: object
@@ -1838,8 +1839,10 @@ components:
           type: integer
           nullable: true
           description: >-
-            Live members recorded `present` for the assembly on its day
-            (attendance of the event); null when no one is recorded present.
+            Members entitled to vote (voting roll) recorded `present` for the
+            assembly on its day, counted as `presentEligible` of the quorum:
+            present members without a vote or without birthday do not count.
+            Null when no one at all is recorded present.
         resolutions:
           type: array
           description: Ordered like the agenda, then in the order they were recorded.
@@ -4825,7 +4828,7 @@ paths:
         Only the app roles ADMIN and SECRETARY on a device that may write
         `members.core`. 400 when a vote count is negative, not a whole number
         or above 1000000, or the outcome is unknown. More votes than members
-        present are saved and flagged with `exceedsPresent`. 404 when the
+        entitled to vote present are saved and flagged with `exceedsPresent`. 404 when the
         item is not a live agenda item of the assembly.
       operationId: createResolution
       security:

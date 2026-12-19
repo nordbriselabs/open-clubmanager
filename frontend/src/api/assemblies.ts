@@ -184,14 +184,14 @@ export interface Resolution {
     outcome: ResolutionOutcome;
     /** The result by simple majority (see suggestOutcome). */
     suggestedOutcome: ResolutionOutcome;
-    /** More votes recorded than members recorded present; never true without attendance. */
+    /** More votes recorded than members entitled to vote recorded present; never true without attendance. */
     exceedsPresent: boolean;
 }
 
 /** The resolutions of an assembly. */
 export interface Resolutions {
     eventId: string;
-    /** Members recorded present on the day of the meeting; null when no one is recorded. */
+    /** Members entitled to vote recorded present on the day of the meeting (as presentEligible of the quorum); null when no one is recorded. */
     presentCount: number | null;
     /** Ordered like the agenda. */
     resolutions: Resolution[];

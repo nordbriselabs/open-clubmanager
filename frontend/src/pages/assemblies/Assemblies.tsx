@@ -147,15 +147,23 @@ export default function Assemblies() {
         return () => { current = false; };
     }, [selected, addNotification, t]);
 
-    // The resolutions follow the selected assembly and are reloaded with it after every change.
-    useEffect(() => {
-        if (!selected) return;
-        let current = true;
-        fetchResolutions(selected.eventId)
-            .then((r) => { if (current) setResolutions(r); })
-            .catch(() => { if (current) { setResolutions(null); addNotification(t('assemblies.resolutions.loadFailed')); } });
-        return () => { current = false; };
-    }, [selected, addNotification, t]);
+    // The resolutions follow the selected assembly and are reloaded with it
+    // after every change, and after attendance is recorded, since their
+    // warning compares the votes with the voters present.
+    const resolutionsRequest = useRef(0);
+    const refreshResolutions = useCallback(() => {
+        if (!selectedId) return;
+        const request = ++resolutionsRequest.current;
+        fetchResolutions(selectedId)
+            .then((r) => { if (request === resolutionsRequest.current) setResolutions(r); })
+            .catch(() => {
+                if (request === resolutionsRequest.current) {
+                    setResolutions(null);
+                    addNotification(t('assemblies.resolutions.loadFailed'));
+                }
+            });
+    }, [selectedId, addNotification, t]);
+    useEffect(() => { refreshResolutions(); }, [selected, refreshResolutions]);
     const shownResolutions = selected && resolutions?.eventId === selected.eventId ? resolutions : null;
 
     const select = (eventId: string) => setParams({ event: eventId }, { replace: true });
@@ -437,7 +445,8 @@ export default function Assemblies() {
                             {sheetOpen && (
                                 <Box mt={2}>
                                     <AttendanceSheetView key={`${quorum.eventId}|${quorum.date}`} eventId={quorum.eventId} date={quorum.date}
-                                                         canEdit={canRecord} onSaved={refreshQuorum} />
+                                                         canEdit={canRecord}
+                                                         onSaved={() => { refreshQuorum(); refreshResolutions(); }} />
                                 </Box>
                             )}
                         </Box>

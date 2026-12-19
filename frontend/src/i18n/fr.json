@@ -1140,8 +1140,8 @@
             "suggestion": "Proposition à la majorité simple (les abstentions ne comptent pas) : {{outcome}}",
             "overridden": "Diffère de la majorité simple ({{outcome}}), par ex. parce que vos statuts exigent une autre majorité.",
             "votes": "Pour {{yes}} · Contre {{no}} · Abstentions {{abstain}}",
-            "exceedsPresent": "Plus de voix ({{votes}}) que de membres présents ({{present}}) – veuillez vérifier le décompte.",
-            "noAttendance": "Sans présences saisies le jour de l'assemblée, les voix ne peuvent pas être comparées aux membres présents.",
+            "exceedsPresent": "Plus de voix ({{votes}}) que de votants présents ({{present}}) – veuillez vérifier le décompte.",
+            "noAttendance": "Sans présences saisies le jour de l'assemblée, les voix ne peuvent pas être comparées aux votants présents.",
             "loadFailed": "Les résolutions n'ont pas pu être chargées."
         },
         "fields": {

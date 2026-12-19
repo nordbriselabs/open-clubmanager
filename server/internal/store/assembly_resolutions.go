@@ -114,13 +114,20 @@ func scanResolution(sc interface{ Scan(...any) error }) (Resolution, error) {
 // an assembly, in the order of the agenda, then by id (UUIDv7, so in the
 // order they were recorded). ErrNotFound when eventID is no live assembly.
 func (s *Store) ListResolutions(ctx context.Context, eventID string) ([]Resolution, error) {
-	if _, err := s.GetAssembly(ctx, eventID); err != nil {
+	a, err := s.GetAssembly(ctx, eventID)
+	if err != nil {
 		return nil, err
 	}
+	return s.AssemblyResolutions(ctx, a)
+}
+
+// AssemblyResolutions is ListResolutions for an assembly the caller has
+// already loaded.
+func (s *Store) AssemblyResolutions(ctx context.Context, a Assembly) ([]Resolution, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+resolutionColumns+` FROM assembly_resolutions r
 		JOIN assembly_agenda_items i ON i.id = r.agenda_item_id AND i.deleted_at IS NULL
 		WHERE i.event_id = ? AND r.deleted_at IS NULL
-		ORDER BY i.position, i.id, r.id`, eventID)
+		ORDER BY i.position, i.id, r.id`, a.Event.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -207,15 +214,4 @@ func tombstoneResolutions(w *writer, itemWhere string, args ...any) error {
 	_, err := w.update("assembly_resolutions", `deleted_at IS NULL AND agenda_item_id IN
 		(SELECT id FROM assembly_agenda_items WHERE `+itemWhere+`)`, args, row{"deleted_at": db.Now()})
 	return err
-}
-
-// AssemblyPresentCount counts the live members recorded present at the
-// assembly on its day (event_attendance; occurrence date a.Day()).
-func (s *Store) AssemblyPresentCount(ctx context.Context, a Assembly) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_attendance a
-		JOIN members m ON m.id = a.member_id AND m.deleted_at IS NULL
-		WHERE a.event_id = ? AND a.occurrence_date = ? AND a.status = ? AND a.deleted_at IS NULL`,
-		a.Event.ID, a.Day().Format(DateLayout), AttendancePresent).Scan(&n)
-	return n, err
 }

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -134,35 +133,30 @@ func TestResolutionEndpoints(t *testing.T) {
 	}
 }
 
-// With attendance recorded, more votes than members present are flagged;
-// the votes are still saved.
+// With attendance recorded, more votes than members entitled to vote present
+// are flagged; the votes are still saved. Present members without a vote
+// (under age, no longer members) or without birthday do not count, as for
+// the quorum.
 func TestResolutionVotesExceedPresent(t *testing.T) {
 	at := newAssemblyTest(t)
 	id := at.createAssembly()
 	item := at.agendaItem(id, "Satzung")
 	create := "/api/v2/assemblies/" + id + "/agenda-items/" + item + "/resolutions"
+	// Entitled to vote: 1, 3, 5. Under age: 2. Left before: 4. No birthday: 6.
+	at.addVoters()
 
-	ctx := context.Background()
-	st := store.New(at.conn)
-	as, err := st.GetAssembly(ctx, id)
-	if err != nil {
-		t.Fatal(err)
+	// Only members without a vote are present: the count is 0, not null, and
+	// every vote is flagged.
+	at.record(id, `"present"`, 2, 4, 6)
+	if got := at.resolutions(openapi.READONLY, id); got.PresentCount == nil || *got.PresentCount != 0 {
+		t.Errorf("present voters without a vote present = %v, want 0", got.PresentCount)
 	}
-	present := store.AttendancePresent
-	var entries []store.AttendanceEntry
-	for i, name := range []string{"Ida", "Ole", "Pia"} {
-		m, err := st.CreateMember(ctx, store.MemberInput{Number: i + 1, FirstName: name, LastName: "Kite"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		entries = append(entries, store.AttendanceEntry{MemberID: m.ID, Status: &present})
-	}
-	if err := st.SetAttendance(ctx, id, as.Day(), entries); err != nil {
-		t.Fatal(err)
-	}
-
+	at.record(id, `"present"`, 1, 3, 5)
 	if got := at.resolutions(openapi.READONLY, id); got.PresentCount == nil || *got.PresentCount != 3 {
-		t.Errorf("present count = %v, want 3", got.PresentCount)
+		t.Errorf("present voters = %v, want 3 of 6 present", got.PresentCount)
+	}
+	if q := at.quorum(openapi.READONLY, id); q.PresentEligible != 3 {
+		t.Errorf("quorum counts %d present voters, resolutions 3", q.PresentEligible)
 	}
 	for _, c := range []struct {
 		yes, no, abstain int

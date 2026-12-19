@@ -1506,8 +1506,8 @@
             "suggestion": "Suggested by simple majority (abstentions do not count): {{outcome}}",
             "overridden": "Differs from the simple majority ({{outcome}}), e.g. because your statutes require another majority.",
             "votes": "Yes {{yes}} · No {{no}} · Abstentions {{abstain}}",
-            "exceedsPresent": "More votes ({{votes}}) than members present ({{present}}) – please check the count.",
-            "noAttendance": "Without attendance recorded on the day of the meeting, the votes cannot be compared with the members present.",
+            "exceedsPresent": "More votes ({{votes}}) than voters present ({{present}}) – please check the count.",
+            "noAttendance": "Without attendance recorded on the day of the meeting, the votes cannot be compared with the voters present.",
             "loadFailed": "The resolutions could not be loaded."
         },
         "fields": {

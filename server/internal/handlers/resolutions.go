@@ -26,15 +26,17 @@ type resolutionJSON struct {
 	// simple majority (store.SuggestOutcome).
 	Outcome          string `json:"outcome"`
 	SuggestedOutcome string `json:"suggestedOutcome"`
-	// ExceedsPresent is true when more votes are recorded than members are
-	// recorded present at the meeting. Never true without attendance.
+	// ExceedsPresent is true when more votes are recorded than members
+	// entitled to vote are recorded present at the meeting. Never true
+	// without attendance.
 	ExceedsPresent bool `json:"exceedsPresent"`
 }
 
 type resolutionListJSON struct {
 	EventID string `json:"eventId"`
-	// PresentCount is the number of members recorded present at the meeting
-	// on its day; null when no one is recorded present.
+	// PresentCount is the number of members entitled to vote recorded
+	// present at the meeting on its day, counted as for the quorum
+	// (presentOnRoll); null when no one is recorded present.
 	PresentCount *int             `json:"presentCount"`
 	Resolutions  []resolutionJSON `json:"resolutions"`
 }
@@ -53,17 +55,20 @@ func toResolutionJSON(r store.Resolution, present *int) resolutionJSON {
 		ExceedsPresent: present != nil && r.Votes() > *present}
 }
 
-// presentCount returns the number of members recorded present at the
-// assembly, or nil when no one is (attendance not recorded).
-func presentCount(ctx context.Context, st *store.Store, eventID string) (*int, error) {
-	as, err := st.GetAssembly(ctx, eventID)
+// presentVoters returns the number of members entitled to vote recorded
+// present at a loaded assembly, counted as for the quorum (presentOnRoll),
+// or nil when no one at all is recorded present (attendance not recorded).
+// Present members without a vote or without birthday do not count.
+func presentVoters(ctx context.Context, st *store.Store, as store.Assembly) (*int, error) {
+	roll, err := votingRollOf(ctx, st, as)
 	if err != nil {
 		return nil, err
 	}
-	n, err := st.AssemblyPresentCount(ctx, as)
-	if err != nil || n == 0 {
+	q, err := presentOnRoll(ctx, st, as, roll)
+	if err != nil || q.PresentEligible+q.PresentWithoutBirthday+q.PresentWithoutVote == 0 {
 		return nil, err
 	}
+	n := q.PresentEligible
 	return &n, nil
 }
 
@@ -113,14 +118,19 @@ func (a *API) ListResolutions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "eventId")
-	list, err := st.ListResolutions(r.Context(), id)
+	as, err := st.GetAssembly(r.Context(), id)
 	if err != nil {
-		writeStoreError(w, err, "assembly not found", "failed to list resolutions")
+		writeStoreError(w, err, "assembly not found", "failed to load assembly")
 		return
 	}
-	present, err := presentCount(r.Context(), st, id)
+	list, err := st.AssemblyResolutions(r.Context(), as)
 	if err != nil {
-		writeStoreError(w, err, "assembly not found", "failed to load attendance")
+		writeStoreError(w, err, "", "failed to list resolutions")
+		return
+	}
+	present, err := presentVoters(r.Context(), st, as)
+	if err != nil {
+		writeStoreError(w, err, "", "failed to load attendance")
 		return
 	}
 	out := resolutionListJSON{EventID: id, PresentCount: present, Resolutions: make([]resolutionJSON, 0, len(list))}
@@ -132,9 +142,14 @@ func (a *API) ListResolutions(w http.ResponseWriter, r *http.Request) {
 
 // writeResolution answers a written resolution with its warning.
 func writeResolution(w http.ResponseWriter, r *http.Request, st *store.Store, status int, res store.Resolution) {
-	present, err := presentCount(r.Context(), st, chi.URLParam(r, "eventId"))
+	as, err := st.GetAssembly(r.Context(), chi.URLParam(r, "eventId"))
 	if err != nil {
-		writeStoreError(w, err, "assembly not found", "failed to load attendance")
+		writeStoreError(w, err, "assembly not found", "failed to load assembly")
+		return
+	}
+	present, err := presentVoters(r.Context(), st, as)
+	if err != nil {
+		writeStoreError(w, err, "", "failed to load attendance")
 		return
 	}
 	writeJSON(w, status, toResolutionJSON(res, present))

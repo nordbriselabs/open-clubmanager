@@ -1506,8 +1506,8 @@
             "suggestion": "Vorschlag nach einfacher Mehrheit (Enthaltungen zählen nicht): {{outcome}}",
             "overridden": "Abweichend vom Vorschlag nach einfacher Mehrheit ({{outcome}}), z. B. wegen einer anderen Mehrheit laut Satzung.",
             "votes": "Ja {{yes}} · Nein {{no}} · Enthaltungen {{abstain}}",
-            "exceedsPresent": "Mehr Stimmen ({{votes}}) als anwesende Mitglieder ({{present}}) – bitte Auszählung prüfen.",
-            "noAttendance": "Ohne erfasste Anwesenheit am Versammlungstag kann die Stimmenzahl nicht mit den Anwesenden verglichen werden.",
+            "exceedsPresent": "Mehr Stimmen ({{votes}}) als anwesende Stimmberechtigte ({{present}}) – bitte Auszählung prüfen.",
+            "noAttendance": "Ohne erfasste Anwesenheit am Versammlungstag kann die Stimmenzahl nicht mit den anwesenden Stimmberechtigten verglichen werden.",
             "loadFailed": "Die Beschlüsse konnten nicht geladen werden."
         },
         "fields": {

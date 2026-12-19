@@ -29,6 +29,14 @@ func TestUpcastResolutions(t *testing.T) {
 	if segment.SchemaVersion < resolutionsSchema {
 		t.Fatalf("SchemaVersion %d below the resolutions schema %d", segment.SchemaVersion, resolutionsSchema)
 	}
+	// The table came after the quorum columns (#321, version 7): an app of
+	// version 7 knows the quorum but not the resolutions.
+	if resolutionsSchema != 8 || quorumSchema != 7 {
+		t.Fatalf("resolutions schema %d, quorum schema %d; want 8 and 7", resolutionsSchema, quorumSchema)
+	}
+	if _, err := upcastOps(quorumSchema, []op.Op{resolutionOp("r1", "i1", "0000019a1b2c-0001")}); err == nil || !strings.Contains(err.Error(), "assembly_resolutions") {
+		t.Errorf("schema 7: op on assembly_resolutions accepted: %v", err)
+	}
 	ts := "0000019a1b2c-0001"
 	for v := assembliesSchema; v < resolutionsSchema; v++ {
 		plain := []op.Op{eventOp("e1", ts, "assembly"), assemblyOp("e1", ts), agendaOp("i1", "e1", ts)}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 func resolutionInput(text string, yes, no, abstain int, outcome string) ResolutionInput {
@@ -236,46 +235,5 @@ func TestResolutionsFromSync(t *testing.T) {
 	}
 	if _, err := s.UpdateResolution(ctx, ev.ID, r.ID, resolutionInput("x", 1, 0, 0, OutcomeAdopted)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update under deleted item: %v", err)
-	}
-}
-
-// Present counts the live members recorded present at the assembly on its
-// day; excused members, deleted members and other days do not count.
-func TestAssemblyPresentCount(t *testing.T) {
-	s, _ := newTestStore(t)
-	ctx := context.Background()
-	ev, _ := s.CreateEvent(ctx, assemblyInput("Versammlung"))
-	a, err := s.GetAssembly(ctx, ev.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.AssemblyPresentCount(ctx, a); err != nil || n != 0 {
-		t.Errorf("without attendance: %d, %v", n, err)
-	}
-	var ids []string
-	for i, name := range []string{"Ida", "Ole", "Pia", "Tom"} {
-		m, err := s.CreateMember(ctx, MemberInput{Number: i + 1, FirstName: name, LastName: "Kite"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, m.ID)
-	}
-	present, excused := AttendancePresent, AttendanceExcused
-	if err := s.SetAttendance(ctx, ev.ID, a.Day(), []AttendanceEntry{
-		{MemberID: ids[0], Status: &present}, {MemberID: ids[1], Status: &present},
-		{MemberID: ids[2], Status: &excused}, {MemberID: ids[3], Status: &present},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteMember(ctx, ids[3]); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.AssemblyPresentCount(ctx, a); err != nil || n != 2 {
-		t.Errorf("present = %d, %v; want 2", n, err)
-	}
-	other := a
-	other.Event.Start = a.Event.Start.Add(24 * time.Hour)
-	if n, err := s.AssemblyPresentCount(ctx, other); err != nil || n != 0 {
-		t.Errorf("present on another day = %d, %v", n, err)
 	}
 }
