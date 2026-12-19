@@ -1481,11 +1481,12 @@
         "quorumNone": "No quorum entered: the meeting has a quorum whoever is present.",
         "presentWithoutBirthday_one": "{{count}} present member without birthday is not counted. Check their right to vote on site.",
         "presentWithoutBirthday_other": "{{count}} present members without birthday are not counted. Check their right to vote on site.",
-        "presentWithoutVote_one": "{{count}} person present without the right to vote (e.g. under the minimum age, or a guest) is not counted.",
-        "presentWithoutVote_other": "{{count}} people present without the right to vote (e.g. under the minimum age, or guests) are not counted.",
+        "presentWithoutVote_one": "{{count}} person present without the right to vote (e.g. under the minimum age, or no member on the day of the meeting) is not counted.",
+        "presentWithoutVote_other": "{{count}} people present without the right to vote (e.g. under the minimum age, or no members on the day of the meeting) are not counted.",
         "showAttendance": "Record attendance",
         "hideAttendance": "Hide attendance list",
         "quorumFailed": "The quorum could not be loaded.",
+        "quorumRetry": "Reload",
         "dashboard": {
             "title": "Period of notice of the general meeting"
         },

@@ -52,7 +52,7 @@ The app suggests the result by **simple majority**: adopted when there are more 
 
 You can record several resolutions for one agenda item. The pencil changes a resolution, the bin deletes it. Deleting an agenda item also removes its resolutions.
 
-Vote counts are whole numbers from 0. Once the attendance of the meeting is recorded (see [Attendance and quorum](#attendance-and-quorum)), the app warns you when more votes are recorded than **members entitled to vote were present**. It counts as for the quorum: people present without a vote, guests and people present without birthday do not count. The resolution is saved anyway; check the count then. Without recorded attendance there is no such check.
+Vote counts are whole numbers from 0. Once the attendance of the meeting is recorded (see [Attendance and quorum](#attendance-and-quorum)), the app warns you when more votes are recorded than **members entitled to vote were present**. It counts as for the quorum: people present without a vote and people present without birthday do not count. The resolution is saved anyway; check the count then. Without recorded attendance there is no such check.
 
 Only counted results are recorded, no single votes. Open ClubManager offers no secret or electronic voting.
 
@@ -104,11 +104,11 @@ The figures update with every entry.
 
 The setting is saved as soon as you leave the field.
 
-**Record attendance:** **Record attendance** opens the attendance list of the day of the meeting right on the page. Tap "present", "excused" or "unexcused" for each member; "All present" marks every member not yet recorded at once. It is the same attendance as under [Attendance](anwesenheit.md), so you can also record it there.
+**Record attendance:** **Record attendance** opens the attendance list of the day of the meeting right on the page. Tap "present", "excused" or "unexcused" for each member; "All present" marks every member not yet recorded at once. It is the same attendance as under [Attendance](anwesenheit.md), so you can also record it there. If the quorum cannot be loaded, the page shows a notice with **Reload**; you can still record the attendance.
 
 Only **present members entitled to vote** count. Not counted are:
 
-- people present below the minimum age, people who are no members on the day of the meeting, and guests,
+- people present below the minimum age and people who are no members on the day of the meeting,
 - present members **without birthday**: Open ClubManager points them out separately. Check their right to vote on site and add the birthday; then they count.
 
 Members recorded as "excused" or "unexcused" do not count as present.

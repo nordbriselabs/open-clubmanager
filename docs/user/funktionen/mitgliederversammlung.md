@@ -52,7 +52,7 @@ Die App schlägt das Ergebnis nach **einfacher Mehrheit** vor: angenommen, wenn 
 
 Zu einem Tagesordnungspunkt kannst du mehrere Beschlüsse erfassen. Über den Stift änderst du einen Beschluss, über den Papierkorb löschst du ihn. Wird ein Tagesordnungspunkt gelöscht, verschwinden auch seine Beschlüsse.
 
-Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (siehe [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit)), warnt die App, wenn mehr Stimmen erfasst sind als **stimmberechtigte Mitglieder anwesend** waren. Gezählt wird wie bei der Beschlussfähigkeit: Anwesende ohne Stimmrecht, Gäste und Anwesende ohne Geburtstag zählen nicht mit. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
+Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (siehe [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit)), warnt die App, wenn mehr Stimmen erfasst sind als **stimmberechtigte Mitglieder anwesend** waren. Gezählt wird wie bei der Beschlussfähigkeit: Anwesende ohne Stimmrecht und Anwesende ohne Geburtstag zählen nicht mit. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
 
 Erfasst werden nur die ausgezählten Ergebnisse, keine einzelnen Stimmen. Geheime oder elektronische Abstimmungen bietet Open ClubManager nicht an.
 
@@ -104,11 +104,11 @@ Die Anzeige aktualisiert sich bei jeder Eingabe.
 
 Die Einstellung wird gespeichert, sobald du das Feld verlässt.
 
-**Anwesenheit erfassen:** Mit **Anwesenheit erfassen** öffnest du die Anwesenheitsliste des Versammlungstags direkt auf der Seite. Tippe bei jedem Mitglied auf „anwesend“, „entschuldigt“ oder „unentschuldigt“; mit „Alle anwesend“ markierst du alle noch offenen Mitglieder auf einmal. Es ist dieselbe Anwesenheit wie unter [Anwesenheit](anwesenheit.md); du kannst sie also auch dort erfassen.
+**Anwesenheit erfassen:** Mit **Anwesenheit erfassen** öffnest du die Anwesenheitsliste des Versammlungstags direkt auf der Seite. Tippe bei jedem Mitglied auf „anwesend“, „entschuldigt“ oder „unentschuldigt“; mit „Alle anwesend“ markierst du alle noch offenen Mitglieder auf einmal. Es ist dieselbe Anwesenheit wie unter [Anwesenheit](anwesenheit.md); du kannst sie also auch dort erfassen. Kann die Beschlussfähigkeit nicht geladen werden, zeigt die Seite einen Hinweis mit **Erneut laden**; die Anwesenheit kannst du trotzdem erfassen.
 
 Mitgezählt werden nur **anwesende Mitglieder mit Stimmrecht**. Nicht mitgezählt werden:
 
-- Anwesende unter dem Mindestalter, Personen, die am Versammlungstag keine Mitglieder sind, und Gäste,
+- Anwesende unter dem Mindestalter und Personen, die am Versammlungstag keine Mitglieder sind,
 - Anwesende **ohne Geburtstag**: Open ClubManager weist gesondert auf sie hin. Prüfe ihr Stimmrecht vor Ort und trage den Geburtstag nach; danach zählen sie mit.
 
 Wer „entschuldigt“ oder „unentschuldigt“ ist, zählt nicht als anwesend.

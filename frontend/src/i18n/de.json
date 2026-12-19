@@ -1481,11 +1481,12 @@
         "quorumNone": "Kein Quorum eingetragen: Die Versammlung ist unabhängig von der Anwesenheit beschlussfähig.",
         "presentWithoutBirthday_one": "{{count}} anwesendes Mitglied ohne Geburtstag wird nicht mitgezählt. Prüfe das Stimmrecht vor Ort.",
         "presentWithoutBirthday_other": "{{count}} anwesende Mitglieder ohne Geburtstag werden nicht mitgezählt. Prüfe ihr Stimmrecht vor Ort.",
-        "presentWithoutVote_one": "{{count}} anwesende Person ohne Stimmrecht (z. B. unter dem Mindestalter oder Gast) wird nicht mitgezählt.",
-        "presentWithoutVote_other": "{{count}} Anwesende ohne Stimmrecht (z. B. unter dem Mindestalter oder Gäste) werden nicht mitgezählt.",
+        "presentWithoutVote_one": "{{count}} anwesende Person ohne Stimmrecht (z. B. unter dem Mindestalter oder am Versammlungstag kein Mitglied) wird nicht mitgezählt.",
+        "presentWithoutVote_other": "{{count}} Anwesende ohne Stimmrecht (z. B. unter dem Mindestalter oder am Versammlungstag keine Mitglieder) werden nicht mitgezählt.",
         "showAttendance": "Anwesenheit erfassen",
         "hideAttendance": "Anwesenheitsliste ausblenden",
         "quorumFailed": "Die Beschlussfähigkeit konnte nicht geladen werden.",
+        "quorumRetry": "Erneut laden",
         "dashboard": {
             "title": "Ladungsfrist der Mitgliederversammlung"
         },
