@@ -402,6 +402,13 @@ func (e *Engine) apply(ctx context.Context, s db.Scope, c *checked) error {
 		a := replica.NewApplier(ctx, tx)
 		for _, o := range c.ops {
 			ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
+			// Every applied purge op is listed (ADR 0004 section 2.1),
+			// from the row as it is just before the purge.
+			if o.Purge != nil {
+				if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
+					return err
+				}
+			}
 			res, err := a.Apply(ch)
 			if err != nil {
 				return err

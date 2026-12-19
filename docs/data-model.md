@@ -204,6 +204,7 @@ clears its flag.
 | `sync_history` | Ops of accepted segments with author, seq and clock, own ones included |
 | `sync_clock_epochs` | Current clock epoch per scope (from the newest ACL) |
 | `sync_clock_warnings` | Devices whose ops carried an HLC more than an hour ahead |
+| `sync_purge_list` | Every purge applied on this device: source (`op`, later also `snapshot`), table, pk, scope, author device, HLC, the members of the row as ids (known or not) and `suspicious` (admin devices warn). Ids and clocks only, never erased values ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md) section 2.1) |
 | `sync_restore_marks` | High-water marks (JSON) of a database replaced by a restore that could not be carried over; a later restore is checked against them. `sync_club.restore_blocked` says why sync is blocked after such a restore (`docs/sync-protocol.md` §8.4) |
 
 Rows that existed before this bookkeeping (or were imported from a legacy
