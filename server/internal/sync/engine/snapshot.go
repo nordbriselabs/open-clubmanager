@@ -150,10 +150,13 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 	if v == nil {
 		return nil, nil
 	}
-	// The author is an active admin device that can read the scope, both in
-	// the named version and in the latest one.
+	// The author is an active device with rw on admin and rw on the
+	// snapshot's scope, both in the named version and in the latest one
+	// (ADR 0004 section 6): after compaction a snapshot is the only source of
+	// the state it asserts, so a device that may only read the scope must not
+	// provide it.
 	for _, a := range []*acl.Version{v, head} {
-		if !a.IsAdmin(h.DeviceID) || !a.Perm(h.DeviceID, h.Scope).CanRead() {
+		if !a.IsAdmin(h.DeviceID) || !a.Perm(h.DeviceID, h.Scope).CanWrite() {
 			return nil, nil
 		}
 	}
