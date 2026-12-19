@@ -275,22 +275,33 @@ Das geht nicht über Open ClubManager, sondern bei eurem Anbieter.
 ```
 Einladung für Erika Mustermann (Kassierer)
 
-  [QR-Code]     7K2P-QX3M-4TFA-W3RB-NC5H-Y6LD     [Kopieren]
+  [QR-Code]     AK2P-QX3M-4TFA-W3RB-NC5H-Y6LD-QE     [Kopieren]
 
-Schicke Erika diesen Code, z. B. per E-Mail oder Messenger.
-Er ist 7 Tage gültig und kann nur einmal verwendet werden.
+Gib Erika diesen Code nur persönlich oder lies ihn ihr am Telefon
+vor, nicht per E-Mail oder Messenger. Er ist 7 Tage gültig und kann
+nur einmal verwendet werden.
 
 Wichtig: Wenn Erika beitritt, nennt sie dir einen 6-stelligen
 Sicherheitscode – am besten am Telefon. Erst dann bekommt sie Zugriff.
 
-[Per E-Mail senden]  [Fertig]
+[Fertig]
 ```
 
-- **„Per E-Mail senden“** opens the mail program (`mailto:`) with a prepared
-  text: what Open ClubManager is, a download link, the code, and „Ich rufe
-  dich an, um den Sicherheitscode abzugleichen.“
+- The code is passed **only in person or read out on the phone** to the
+  member, over a channel an attacker cannot alter
+  ([ADR 0006](../adr/0006-safety-code-commitment.md), section 5, residual
+  risk). E-mail or messenger can be changed on the way.
+- The screen offers **no e-mail, messenger or other sending action**, under
+  no condition. „Kopieren“ only copies the code, for example to read it out
+  from another screen. Whether an e-mail path can come back is decided in
+  a separate issue (#402).
 - The open invite appears under Einladungen with its expiry date and
   „Zurückziehen“.
+- The screen notes that the new device needs the current app version;
+  older apps report the 26-character code as invalid
+  ([ADR 0006](../adr/0006-safety-code-commitment.md), section 6). Invites
+  created before the update are shown as „veraltet“ and replaced by new
+  ones.
 
 ## F4 Joining a club
 
@@ -303,6 +314,11 @@ From [F1](#f1-first-start) → „Ich habe eine Einladung“.
    request is sent (invite marker, spec §17.2): „Diesen Einladungscode kennen
    wir nicht. Prüfe ihn oder frag nach einer neuen Einladung.“ Nothing is
    saved in that case, so the person can simply correct the code.
+   A code in the old 24-character format comes from an admin app that has
+   not been updated and is refused at once, with nothing saved: „Die
+   Einladung stammt von einer älteren App-Version. Die Admin-App muss
+   aktualisiert werden, dann bitte eine neue Einladung erstellen.“
+   ([ADR 0006](../adr/0006-safety-code-commitment.md), section 2).
 2. **Speicherort:**
    - The code only identifies the invite. The app asks where the club's data
      is: „Gemeinsamer Ordner“ or „Nextcloud direkt“ (WebDAV). A QR code or
@@ -325,24 +341,43 @@ From [F1](#f1-first-start) → „Ich habe eine Einladung“.
    [Sicherung speichern und fortfahren]   [Abbrechen]
    ```
    No „continue without backup“ option.
-5. **Sicherheitscode:**
+5. **Warten auf das Admin-Gerät:** the request is sent, but the code needs
+   the admin device's challenge first
+   ([ADR 0006](../adr/0006-safety-code-commitment.md), section 4). Until it
+   has arrived through the folder and is fixed, the screen shows no code:
    ```
    Fast geschafft!
 
+   Warte auf das Admin-Gerät …
+   Lass die App geöffnet. Dein Sicherheitscode erscheint hier,
+   sobald das Gerät von <Einladende Person> geantwortet hat.
+   ```
+   The app must stay open (or be reopened) until the code appears, because
+   it writes its reveal on refresh.
+6. **Sicherheitscode:**
+   ```
    Nenne <Einladende Person> diesen Code, am besten am Telefon:
 
           482 913
 
    Erst wenn sie ihn bestätigt, bekommst du Zugriff.
-   Du kannst die App solange schließen.
    ```
-6. **Waiting:** the same screen with „Warte auf Bestätigung …“. When
+7. **Waiting:** the same screen with „Warte auf Bestätigung …“. When
    approved: progress „Vereinsdaten werden geladen …“, then the dashboard
    with a welcome message naming the role.
    - „Beitritt abbrechen“ is always available on this screen and in
-     *Zusammenarbeit*. It withdraws the request; afterwards the person can
-     join again, e.g. with a corrected code.
-7. **Rejected:** the rejecting admin leaves a signed rejection notice (spec
+     *Zusammenarbeit*. It withdraws the request. Before a code was shown,
+     joining again with the same invitation works only if the admin device
+     has not answered yet; otherwise the admin sees the invitation as
+     contested and creates a new one. Once a code was shown
+     (the challenge is fixed), the dialog says: „Für einen neuen Versuch
+     brauchst du eine neue Einladung.“ The admin issues only one challenge
+     per invitation.
+   - A security warning (a foreign or second challenge in the folder) ends
+     the join as after a rejection: „Im Ordner liegt eine unerwartete Datei.
+     Der Beitritt wurde aus Sicherheitsgründen abgebrochen. Bitte frag nach
+     einer neuen Einladung.“
+8. **Rejected:** the rejecting admin leaves a signed rejection notice (spec
    §17.2). The device leaves the club and shows „Dieses Gerät wurde nicht in
    den Verein aufgenommen. Bitte wende dich an den Vorstand.“ with
    „Erneut versuchen“.
@@ -369,9 +404,21 @@ jemand anderes die Einladung benutzt.
 [Ablehnen]                                    [Zugriff geben]
 ```
 
+- Until the new device's reveal has arrived and been verified
+  ([ADR 0006](../adr/0006-safety-code-commitment.md), section 4), the code
+  field is disabled and the dialog shows „Warte auf das neue Gerät …“
+  instead of „Frag sie danach“. The admin device answers the request on its
+  own refresh, so this usually passes before the call starts.
 - The admin **types** the code the new member reads out. Typing forces a
   real comparison; with two codes shown side by side people tend to just
   click „OK“.
+- If a second request uses the same invitation, or a foreign challenge or a
+  reveal that does not fit lies in the folder, the request cannot be
+  approved: „Diese Einladung wurde mehrfach oder mit einer fremden Datei
+  benutzt. Lehne die Anfrage ab und erstelle eine neue Einladung.“
+- A request from an older app version shows „Diese Anfrage stammt von einer
+  älteren App-Version. Bitte auf dem neuen Gerät die App aktualisieren und
+  den Beitritt neu starten.“ and offers only „Ablehnen“.
 - A wrong code → „Der Code stimmt nicht.“ After 3 wrong attempts the request
   is rejected and the invite is withdrawn, with a hint to create a new one.
 - „Zugriff geben“ creates the new ACL version, wraps the keys and deletes
@@ -604,8 +651,10 @@ Settings → Zusammenarbeit → „Dieses Gerät abmelden“.
 
 Decided after the first draft:
 
-1. **Short invite code.** The code contains only the invite id and secret
-   (24 characters, e.g. `7K2P-QX3M-4TFA-W3RB-NC5H-Y6LD`). The club is found
+1. **Short invite code.** The code contains only a version byte, the invite
+   id and the secret (26 characters, e.g. `AK2P-QX3M-4TFA-W3RB-NC5H-Y6LD-QE`;
+   the version byte follows
+   [ADR 0006](../adr/0006-safety-code-commitment.md)). The club is found
    through the storage location; for WebDAV a QR code or link carries the
    address. Spec §17.2 is updated accordingly.
 2. **One club per device in v1.** If a device that already belongs to a club
