@@ -192,6 +192,50 @@ receiver makes every purge visible instead:
   This is acceptable because the warning never changes what is applied; it
   only points an admin at a purge to check.
 
+**Purge marks taken over from a snapshot.** A device that adopts a snapshot
+without replaying the history it covers (joining, rebuilding after a
+revocation or after compaction, or returning after a long time, section 9)
+never sees the purge ops behind the snapshot's purge marks. A compromised
+admin device could otherwise mark an active member as purged in a snapshot
+without any warning. So purge marks from a snapshot are surfaced like purge
+ops:
+
+- The device lists **every** purge mark of the adopted snapshot in the sync
+  status: table, snapshot author device, the clock of the mark (HLC and
+  device id of the purge it asserts) and the member the row belongs to,
+  taken from the marked row by the same columns as above. A mark on
+  `members` names the row itself. For a mark on any other table (for example
+  `member_bank_details` in `members.bank`), the member is resolved from the
+  device's local `members.core` state after adopting the snapshot; if that
+  member is not known there, the list says so and admin devices show the
+  security warning, as for purge ops above.
+- **Rebuild and return.** Admin devices that already held data of the scope
+  before adopting the snapshot first record, before the rebuild resets
+  anything (in the same transaction that starts the rebuild, or earlier),
+  their own set of purge marks of the scope and their **last verified
+  state** of the scope: the newest HLC of the segments of the scope the
+  device had verified and applied. After adopting the snapshot they compare
+  its marks with this recorded copy, never with the state the rebuild has
+  produced. They show the security warning, naming the snapshot author and
+  the device id of the mark, for **every** mark of the snapshot that is not
+  in the recorded set, whatever its clock. The warning text is neutral: it
+  says that this device did not receive this purge and whether the mark's
+  clock is newer or older than the last verified state. An older clock does
+  not prove a forgery (a purge written on a device while it was offline can
+  carry an older clock and be uploaded later), and a newer one does not
+  prove honesty, so the text judges neither. If the device cannot determine
+  the recorded set or the last verified state (the copy is missing,
+  unreadable or was not written), it treats every mark of the snapshot as
+  new and warns about each one (fail closed).
+- Admin devices without earlier data of the scope (joining) also warn about
+  a mark whose member, resolved as in the first point, has neither an exit
+  date on or before the mark's date nor a tombstone in the device's state
+  after adoption, as for purge ops above. A `["*"]` mark on the `members` row
+  itself always comes with a tombstone, so for a joining device the list is
+  the only signal for it.
+- As for purge ops, the warning never changes what is applied; the marks are
+  adopted with the snapshot (section 10 gives the trust assumption).
+
 ### 2.2 Local traces
 
 In the same transaction in which a purge is applied
@@ -436,6 +480,30 @@ first check that fails it stops and deletes nothing:
    rows, values, purges and field clocks with C. Any difference, missing
    segment or verification error stops compaction and shows a security
    warning on admin devices.
+   **Normalized comparison.** Ops whose referenced row is missing go to
+   `pending` (§13.3), and a referenced row often lives in another scope
+   (`members` in `members.core` for `members.contact`, `members.bank`,
+   finance and inventory). Whether a change of C appears as a table row or in
+   `pending` therefore depends on the `members.core` state of C's author,
+   not on the scope's history, and a literal comparison would report false
+   differences. The comparison is therefore made on a normalized state: C
+   and the replay are each built in an in-memory scratch database with
+   foreign key enforcement off (`PRAGMA foreign_keys = OFF`), so no op waits
+   for a referenced row. Building C loads its rows and then applies the ops
+   of its `pending` part by the normal field rules (§14.1, absorbing purges);
+   the replay does the same with S0 and then applies the segments. Because
+   the field rules do not depend on the order of application, the two
+   databases are equal for an honestly derived C, whatever was pending
+   where. Rows, values, purge marks and field clocks are compared on these
+   two databases; `pending` is not compared on its own.
+   **Scratch databases stay in memory.** They hold decrypted member and bank
+   data, so each is opened only as `:memory:`, never with a file path or a
+   URI that names a file, and with `PRAGMA temp_store = MEMORY` set before
+   the first statement, so SQLite writes no temporary files for sorts,
+   indexes or large transactions. They are closed right after the
+   comparison, also when it fails. Neither their contents nor the values of
+   a difference are logged; the security warning names table, primary key
+   and column only.
 3. Every valid snapshot of the scope newer than C can be verified (none is
    waiting for a key, an ACL version or an app update). Snapshots rejected as
    invalid (§15.1) are ignored.
@@ -449,6 +517,16 @@ Then the device computes what it may delete:
   scope. The last rule keeps a valid base when C's author is revoked later
   and C becomes invalid (section 7, "Replacement after an ACL change", is the
   first line of defence; this is the second).
+- **Stale kept snapshots are named.** A snapshot kept only by the last rule
+  (it is neither C nor newer than C) whose HLC is older than the newest purge
+  that C covers (the newest purge mark in C) pins `L[d]` below segments that
+  still hold the erased values. Purges after C are not counted: their
+  segments are above C's frontiers and stay in the folder anyway until a
+  later compaction. Whenever compaction keeps such a snapshot, the sync status on admin
+  devices names its author device and the snapshot's date, says that erased
+  values stay in the folder until that device writes a newer snapshot, and
+  recommends syncing that device or revoking it. The notice stays until a
+  later compaction no longer keeps such a snapshot.
 - **Segments:** for each stream `d`, let `L[d]` be the smallest frontier of
   `d` in the kept snapshots (a missing frontier counts as 0). Segments of `d`
   with `seq ≤ L[d]` may be deleted. Every kept snapshot can therefore still
@@ -467,7 +545,11 @@ compact and erased values would never leave the folder. Its cost is that
 compaction of a stream stops at the oldest kept snapshot; since every admin
 device writes a snapshot after applying a purge (section 7), erased values
 still leave the folder once each active admin device has synced, and an
-admin device that never syncs again should be revoked anyway.
+admin device that never syncs again should be revoked anyway. Because such a
+device would otherwise keep erased values in the folder indefinitely and
+unnoticed, admin devices name it in the sync status with the date of its
+snapshot and recommend syncing or revoking it (rule "Stale kept snapshots
+are named" above).
 
 Order of the steps:
 
@@ -521,7 +603,11 @@ app (§15.3).
 - The snapshot's content cannot be verified against the compacted segments.
   The device accepts it under the trust assumption of §15.1 (next section);
   the sync status shows that the scope was rebuilt from a snapshot by the
-  named admin device.
+  named admin device, lists the snapshot's purge marks and, on admin
+  devices, warns about every mark the device did not hold before the
+  rebuild, whatever its clock, compared with the copy recorded before the
+  rebuild and failing closed if that copy is unknown (section 2.1, "Purge
+  marks taken over from a snapshot").
 
 ### 10. Trust assumption after compaction
 
@@ -536,7 +622,8 @@ incomplete. This ADR keeps that rule and narrows the trust:
   allowlist, so it cannot erase what a purge op could not. What it can assert
   beyond ordinary ops are field clocks and authors (`device_id`) of compacted
   history, and which purges took place. These are accepted residual risks,
-  named in §21.
+  named in §21; the asserted purges are listed and warned about like purge
+  ops (section 2.1, "Purge marks taken over from a snapshot").
 - The power to erase is itself a risk: an authorized or compromised admin
   device with `rw` on a member scope can erase members, also active ones,
   and the loss survives a backup restore (section 5). It is limited by the
@@ -608,7 +695,9 @@ writers.
   keeps finance records out of reach, and the signed segments name the
   author.
 - Compaction keeps the newest snapshot of every active admin author, so an
-  admin device that rarely syncs slows down compaction of the scope.
+  admin device that rarely syncs slows down compaction of the scope; admin
+  devices name it in the sync status when it keeps erased values in the
+  folder.
 - After compaction, the history before the base snapshot can no longer be
   verified or shown in detail; devices must trust authorized admins for it.
 - New code paths that delete data: purge apply, history scrubbing, restore
@@ -639,6 +728,24 @@ writers.
      with a reason, §15.3).
    - Tests show the warning for a purge of a non-member table (for example
      `member_bank_details`) of a member who has not left.
+   - Tests show that a device adopting a snapshot without full replay (a
+     join, and a rebuild after a revocation) lists every purge mark of the
+     snapshot in the sync status with table, snapshot author, mark clock and
+     member; that an admin device rebuilding from a snapshot warns about a
+     mark it did not hold whose clock is newer than its last verified state
+     of the scope, and about one with an older clock; and that it does not
+     warn about marks it already held (section 2.1, "Purge marks taken over
+     from a snapshot").
+   - The rebuild path is covered: the set of purge marks and the last
+     verified state are recorded before the rebuild resets the scope, and the
+     comparison uses that copy, so a test whose rebuild drops or replaces
+     the local marks still warns about every new mark. A test without a
+     recorded copy (missing or unreadable) shows that every mark of the
+     snapshot is warned about (fail closed).
+   - Tests show that for a mark on a table other than `members` (for example
+     `member_bank_details`) the member is resolved from the local
+     `members.core` state after adoption, and that a mark whose member is
+     not known there is listed as such and warned about on admin devices.
 2. **Erase a member, server and UI:** precondition, dialog, purge ops per the
    table in section 3, "erasure incomplete" list, user guide (including the
    note on who should hold admin rights).
@@ -652,15 +759,40 @@ writers.
    one: after compaction, the author of the base C is revoked; a new device
    still joins from the replacement snapshot or a kept snapshot of another
    admin, and without any usable valid snapshot it waits and discards
-   nothing.
+   nothing. Further acceptance criteria:
+   - The replay comparison runs on the normalized state of section 8,
+     condition 2. A test for a scope other than `members.core` (for example
+     `members.bank`) builds a C whose author held some changes in `pending`
+     because the referenced member row was missing, while the replay applies
+     them as table rows (and the reverse); the comparison reports no
+     difference. A changed value, clock or purge mark in such a C is still
+     reported and stops compaction.
+   - When compaction keeps a snapshot only as the newest of its author and
+     that snapshot is older than the newest purge that C covers (the newest
+     purge mark in C), the sync status on admin devices names the author
+     device with the snapshot's date and recommends syncing or revoking it
+     (section 8, "Stale kept snapshots are named"); a test covers it, covers
+     that a purge newer than C alone does not trigger the notice, and covers
+     that the notice disappears once that device has written a newer
+     snapshot.
+   - The scratch databases of the replay comparison are opened only as
+     `:memory:` with `PRAGMA temp_store = MEMORY`, never with a file path,
+     are closed after the comparison (also when it fails), and their
+     contents and the values of a difference are never logged (section 8,
+     condition 2). A test checks that no file is created in the database
+     directory or the temp directory during a comparison and that the
+     warning of a difference carries no value; the parts a test cannot
+     observe (the open string, `temp_store`, no logging) are a review
+     criterion of the pull request for the security-reviewer.
 
 ## Hard limits
 
 - **User data belongs to the user.** Erasure happens only on a confirmed
   action of the club; nothing is deleted automatically, and nothing leaves
   the devices except the encrypted, signed segments and snapshots as before.
-  Scratch databases for verification are held in memory, never written next
-  to the database or into the folder.
+  Scratch databases for verification are held in memory (`:memory:`,
+  `temp_store = MEMORY`), never written next to the database, into the temp
+  directory or into the folder, and never logged.
 - **Security first.** Purges and snapshots are verified like every other
   file; compaction stops at the first failed check and never deletes what it
   has not verified to be covered.
