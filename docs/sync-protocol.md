@@ -197,6 +197,8 @@ acl/<version>-<hash>.json.sig
 keys/<scope>/<epoch>/<recipient-id>.age       wrapped scope keys
 requests/<device_id>.json                     join requests
 requests/<device_id>.json.sig                 join-request signature
+requests/<device_id>.challenge.json           admin challenge (§17.2)
+requests/<device_id>.reveal.json              new device's reveal (§17.2)
 requests/<device_id>.rejected.json            rejection notice (§17.2)
 requests/<device_id>.rejected.json.sig        admin signature over the notice
 invites/<marker>.json                         invite marker (§17.2)
@@ -215,7 +217,12 @@ snapshots/<scope>/<epoch>/<hlc>-<device_id>.snap
 
 **Every file is created once and never modified.** The only deletions are
 compaction ([§15](#15-snapshots-compaction-and-erasure)), removal of
-handled or cancelled join requests and their rejection notices, invite
+handled or cancelled join requests with their challenge and reveal files,
+stale challenges of the admin device that wrote them, the joining device's
+own reveal and leftover request after it accepted its admission or a valid
+rejection, and its request, challenge and reveal after a restore
+([ADR 0006](adr/0006-safety-code-commitment.md), sections 4 and 7), and their
+rejection notices, invite
 markers, which the admin device that owns the invite replaces (open → used)
 and removes (withdrawn or expired), and enrollment checkpoints, which the
 joining device deletes after accepting its own and the writing admin device
@@ -417,8 +424,15 @@ is written locally. The marks of the replaced database are kept (invites only
 with their id and used state), so restoring that database again lifts the
 block; a joining device can also cancel its join. Marks that come with a
 backup are never trusted. Starting, joining, recovering or leaving a club
-forgets kept marks. This is local behaviour only; files and formats do not
-change.
+forgets kept marks. After a restore, an admin device treats every invite
+that is open in the restored database as withdrawn (marker removed) and
+discards pinned join requests, and a joining device discards its joining
+state and, once it may write to the transport, deletes its request,
+challenge and reveal as when cancelling
+([§17.2](#172-inviting-a-device)), because a backup may predate an issued
+or fixed challenge
+([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
+behaviour only; files and formats do not change.
 
 ## 9. Scope keys and epochs
 
@@ -1118,9 +1132,21 @@ Steps:
    - `invite_id`, 5 random bytes,
    - `invite_secret`, 10 random bytes (80 bits).
    It stores the intended role and expiry date (default 7 days) **locally** and
-   shows an **invite code**: `invite_id || invite_secret` as 24 characters of
-   uppercase base32 (RFC 4648 alphabet A–Z and 2–7, no padding) in groups
-   of four, e.g. `7K2P-QX3M-4TFA-W3RB-NC5H-Y6LD`.
+   shows an **invite code**: `invite_version || invite_id || invite_secret`,
+   with `invite_version` the byte `0x02`, as 26 characters of uppercase
+   base32 (RFC 4648 alphabet A–Z and 2–7, no padding) in groups of four, the
+   last group of two, e.g. `AK2P-QX3M-4TFA-W3RB-NC5H-Y6LD-QE`. Non-canonical
+   encodings MUST be rejected.
+   - A new device MUST refuse a 24-character code (the v1 format of older
+     admin apps, without version byte) before it writes anything and say
+     that the admin app must be updated; it refuses other version bytes and
+     lengths as well ([ADR 0006](adr/0006-safety-code-commitment.md),
+     section 2). The version byte is bound into the proof and the marker.
+   - The invite code is passed to the new member **only in person or read
+     out on the phone**. The app offers no e-mail, messenger or other
+     sending path for it, under no condition; this also applies to the
+     WebDAV QR code or link below, which carries the code
+     ([ADR 0006](adr/0006-safety-code-commitment.md), section 5).
    - The code does not contain the club id or the storage location, so it
      stays short enough to type. The joining device learns the club from
      `club.json` in the storage location the person selects.
@@ -1131,35 +1157,69 @@ Steps:
 2. **Access to storage:** the person must get access to the shared folder or
    WebDAV share through the storage provider. This is outside the app, and
    the app explains it.
-3. **New device sends the request.** It generates its keys and writes
-   `requests/<device_id>.json`:
+3. **New device sends the request.** It generates its keys and a secret
+   32-byte nonce `n_N` (OS CSPRNG, stored locally, not written to the folder
+   before step 4 allows it) and writes `requests/<device_id>.json`:
    ```json
-   { "type": "ocm.join", "club_id": "...", "invite_id": "<b64>", "device_id": "...",
+   { "type": "ocm.join.v2", "club_id": "...", "invite_id": "<b64>", "device_id": "...",
      "sign_pub": "<b64>", "age_recipient": "age1...", "person": "Erika Mustermann", "device_name": "Laptop",
-     "proof": "<b64 HMAC-SHA-256(invite_secret_raw_16, join-v1 input below)>" }
+     "commit": "<b64 of the 32-byte commitment below>",
+     "proof": "<b64 HMAC-SHA-256(invite_secret_raw_10, join-v2 input below)>" }
    ```
    `requests/<device_id>.json.sig` contains the b64 Ed25519 signature over the
    exact request JSON bytes.
+   The commitment is `SHA-256("ocm.join-commit.v2\0" || n_N)`. `commit` and
+   the `nonce` fields of challenge and reveal MUST be canonical `b64` of
+   exactly 32 bytes; otherwise the request is invalid and the challenge or
+   reveal is treated as a foreign file.
    The signature MUST cover the exact UTF-8 bytes of the complete request
    object, including the proof. `device_id` MUST be derived from `sign_pub`.
    The proof input is the byte concatenation
-   `"ocm.join.v1\0" || invite_id_raw_8 || sign_pub_raw_32 ||
-   age_recipient_canonical_ascii`; the HMAC key is `invite_secret_raw_16`.
+   `"ocm.join.v2\0" || 0x02 || invite_id_raw_5 || sign_pub_raw_32 ||
+   commit_raw_32 || age_recipient_canonical_ascii`, where `0x02` is the
+   invite version byte; the HMAC key is `invite_secret_raw_10`.
    All fields MUST be decoded and validated before proof verification, and
    the proof MUST be compared in constant time.
    The request signature uses its own `sign_priv`.
+   Requests of type `ocm.join` (v1, without commitment) MUST NOT be approved;
+   the admin device shows that the new device needs an app update
+   ([ADR 0006](adr/0006-safety-code-commitment.md), section 6). A new device
+   MUST NOT fall back to a v1 request.
 4. **Admin device checks the request:**
    - The proof must verify against a known, unexpired invite.
    - The invite must be unused.
-   - The admin pins the exact request bytes, their SHA-256 hash, and public keys
-     being reviewed. The safety code is derived from those pinned keys. Approval
-     MUST build the ACL entry from that same pinned request, without rereading
-     a replaceable shared-folder path.
-   - The admin displays the person's name and a six-digit safety code derived
-     from `SHA-256("ocm.join-sas.v1\0" || sign_pub_raw_32 ||
-     age_recipient_canonical_ascii)`: interpret the first four digest bytes as
-     an unsigned big-endian integer, reduce modulo 1,000,000, and zero-pad to
-     six digits. The new device displays the same code.
+   - The admin pins the exact request bytes, their SHA-256 hash
+     (`request_hash`), and public keys being reviewed. Approval MUST build the
+     ACL entry from that same pinned request, without rereading a replaceable
+     shared-folder path. Pinning happens on refresh, without a user action.
+   - **Challenge and reveal.** Only after pinning, the admin draws a 32-byte
+     nonce `n_A`, stores it, and writes `requests/<device_id>.challenge.json`
+     (`type: "ocm.join.challenge"`, `club_id`, `device_id`, `request_hash`,
+     `nonce`). It issues **one challenge per invite** and stores the flag
+     "challenge issued" in the invite's local record, atomically with the
+     pinned request and `n_A`. Once it has, every other request using that
+     invite (also a later one, or one of the same device with other bytes)
+     makes the invite contested and none of its requests can be approved.
+     If two or more valid requests use the invite when it would pin, it pins
+     none and writes no challenge; a conflict once seen stays. The new device
+     fixes the first challenge that matches its own request, then writes
+     `requests/<device_id>.reveal.json` (`type: "ocm.join.reveal"`,
+     `club_id`, `device_id`, `request_hash`, `nonce` = `n_N`), and never
+     accepts another challenge. The admin accepts the reveal only if
+     `SHA-256("ocm.join-commit.v2\0" || nonce)` equals the pinned `commit`.
+     While the join runs, each side recreates its own file with identical
+     bytes on every refresh if it is missing (the admin only while the
+     pinned request is in the folder); neither overwrites a file with other
+     bytes. Both files are unsigned; the order makes them safe
+     ([ADR 0006](adr/0006-safety-code-commitment.md), sections 4 and 5).
+   - The safety code is
+     `SHA-256("ocm.join-sas.v2\0" || request_hash_raw_32 || n_A || n_N)`:
+     interpret the first four digest bytes as an unsigned big-endian integer,
+     reduce modulo 1,000,000, and zero-pad to six digits. The new device
+     shows it only after it fixed the challenge; the admin device accepts the
+     typed code only after it verified the reveal, and compares it in
+     constant time. The admin displays the person's name; the new member
+     reads out the code shown on the new device and the admin types it.
    - Admin and new member MUST compare the code over an independently
      authenticated channel (for example, in person or by calling a number
      already known to the admin), before approval. The shared folder is not an
@@ -1171,7 +1231,8 @@ Steps:
      optional.
 5. **Approval:** a new ACL version adds the device with the role, the
    relevant scope keys of all epochs are wrapped for it, and the request file
-   is deleted. The invite is marked used. The admin device writes the
+   is deleted together with its challenge and reveal. The invite is marked
+   used. The admin device writes the
    enrollment checkpoint of [§8.4](#84-rollback-protection), encrypted to the
    pinned request's `age_recipient`, and shows an eight-digit confirmation
    code. The admin reads the code out over the same authenticated
@@ -1191,8 +1252,9 @@ Steps:
 **Invite markers.** So that a mistyped code is reported at once instead of
 leaving the new device waiting, the admin device writes
 `invites/<marker>.json` for every invite it creates, where `<marker>` is the
-lowercase hex `SHA-256("ocm.invite-marker.v1\0" || invite_id_raw ||
-invite_secret_raw)`:
+lowercase hex `SHA-256("ocm.invite-marker.v2\0" || 0x02 || invite_id_raw_5 ||
+invite_secret_raw_10)` (`0x02` is the invite version byte; older apps used
+`"ocm.invite-marker.v1\0" || invite_id_raw || invite_secret_raw`):
 
 ```json
 { "type": "ocm.invite", "club_id": "...", "expires_at": "2026-11-08T12:00:00Z", "used": true }
@@ -1208,10 +1270,15 @@ invite_secret_raw)`:
 - The marker names neither `invite_id` nor `invite_secret`; recovering a code
   from it is a 120-bit preimage search. Markers are unsigned hints only: a
   forged marker at most lets a request through that step 4 refuses anyway,
-  and someone who can delete markers can also delete requests.
+  and someone who can delete markers can also delete requests. A v2 marker
+  does not show that a code came from an updated admin app: anyone who can
+  write to the folder can write one for a code they made up
+  ([ADR 0006](adr/0006-safety-code-commitment.md), section 5, residual
+  risk).
 
 **Rejection.** Rejecting a request (also after three wrong safety codes)
-writes `requests/<device_id>.rejected.json` before deleting the request:
+writes `requests/<device_id>.rejected.json` before deleting the request with
+its challenge and reveal:
 
 ```json
 { "type": "ocm.join.rejected", "club_id": "...", "device_id": "...", "invite_id": "<b64>", "by": "<admin device_id>" }
@@ -1221,14 +1288,22 @@ writes `requests/<device_id>.rejected.json` before deleting the request:
 exact bytes. A joining device accepts the notice only if `by` is an active
 admin in its accepted ACL, the signature verifies with that device's key, and
 `club_id`, `device_id` and `invite_id` match its own pending request. It then
-deletes the notice and its local club state and tells the person that it was
-not admitted. The absence of the request file alone is never read as a
-rejection: an approval also deletes it, and the ACL file may arrive later.
+deletes the notice, its own reveal and its request if still there, and its
+local club state, and tells the person that it was not admitted. Likewise,
+once it finds itself `active` in an accepted ACL version (step 6), it stops
+republishing its reveal and deletes the reveal and its request if still
+there ([ADR 0006](adr/0006-safety-code-commitment.md), section 4). The
+absence of the request file alone is never read as a rejection: an approval
+also deletes it, and the ACL file may arrive later.
 
 **Cancelling.** While waiting, the new device may withdraw its request: it
-deletes its request (and any rejection notice) and its local club state.
+deletes its request, challenge and reveal (and any rejection notice) and its
+local club state.
 A new join of the same device first removes leftover files of an earlier
-request.
+request. Once the admin device has issued a challenge for the invite, a new
+join needs a new invite (the admin issues one challenge per invite and sees
+any other request as contesting it). The new device knows this only once it
+has fixed a challenge, and then says so when the person cancels.
 
 ### 17.3 Changing a role
 
@@ -1343,7 +1418,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | Table | Content |
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
-| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active` and the code attempts ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code and time written (14 days) |
+| `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active` and the code attempts ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint the device id, checkpoint id, encrypted file, code and time written (14 days); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
@@ -1370,7 +1445,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash ([§8](#8-access-control-list-acl)). |
-| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The six-digit safety code depends only on the public keys and can be matched by trying key pairs; hardening is #393 (ADR) and #394. |
+| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; a listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
