@@ -610,15 +610,16 @@ Decided after the first draft:
 
 1. **Short invite code.** The code contains only the invite id and secret
    (24 characters, e.g. `7K2P-QX3M-4TFA-W3RB-NC5H-Y6LD`). The club is found
-   through the storage location; for WebDAV and server a QR code or link
-   carries the address. Spec §17.2 is updated accordingly.
+   through the storage location; for WebDAV a QR code or link carries the
+   address. Spec §17.2 is updated accordingly.
 2. **One club per device in v1.** If a device that already belongs to a club
    uses an invite, the app explains: „Auf diesem Gerät ist schon ein Verein
    eingerichtet. Mehrere Vereine werden noch nicht unterstützt.“
 3. **Only the five default roles in v1.** The ACL format already supports
    custom roles; the editor comes later. The Rollen tab is read-only.
-4. **Desktop only in v1.** Mobile access comes later via the browser in
-   server mode. Cloud-folder sync on phones is not reliable enough.
+4. **Desktop only.** There is no mobile access and no browser access
+   ([ADR 0003](../adr/0003-no-server-mode-or-browser-access.md)).
+   Cloud-folder sync on phones is not reliable enough.
 5. **Provider guides as text without screenshots**, with a link to the
    provider's help (see [F3](#f3-inviting-a-person)).
 6. **No leave request.** [F13](#f13-leaving-collaboration) asks the person
