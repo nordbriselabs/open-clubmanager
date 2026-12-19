@@ -42,11 +42,15 @@ its keys. A short code is safe only if neither party can steer or predict
 the code once it has seen what the other party committed to.
 
 While reading the code for this ADR we also found that the implementation
-does not match the specified v1 formula: `identity.SafetyCode` hashes
+does not match the specified v1 formulas: `identity.SafetyCode` hashes
 `sign_pub || age_recipient` without the domain string `"ocm.join-sas.v1\0"`
-and reads 8 instead of 4 digest bytes. Version 1 is replaced by this ADR, so
-the difference does not need its own fix; #394 implements the formula below
-exactly and tests it against fixed vectors.
+and reads 8 instead of 4 digest bytes, and `club.Proof` leaves out the
+domain string `"ocm.join.v1\0"`. The specification also named the invite
+parts as 8 and 16 bytes in the proof formula, while step 1 and the code
+(`inviteIDSize = 5`, `inviteSecretSize = 10`) use 5 and 10 bytes; 5 and 10
+are correct. Version 1 is replaced by this ADR, so these differences do not
+need their own fix; #394 implements the formulas below exactly and tests
+them against fixed vectors.
 
 MUST, MUST NOT and MAY are used as in the sync protocol; § numbers refer to
 it.
@@ -71,11 +75,47 @@ The human comparison over the authenticated channel stays as it is: the new
 member reads out the code shown on the new device and the admin types it
 (§17.2 step 4, UX F5). The code stays six digits.
 
+The **invite code** carries a version too (section 2), so that a new device
+joins only with an invitation that an updated admin app created. Otherwise
+an old admin app could be used to bypass the challenge (section 5,
+"Downgrade through an old admin app").
+
 ### 2. Files
 
-All three files are JSON, created once and never modified (§6), and decoded
-strictly (§3). `request_hash` is always `sha256:<b64>` of the exact bytes of
-the join request file.
+**Invite code v2** (§17.2 step 1). The admin device shows
+`invite_version || invite_id || invite_secret` with `invite_version` = one
+byte `0x02`, `invite_id` 5 random bytes and `invite_secret` 10 random bytes
+(80 bits): 16 bytes, 26 characters of uppercase base32 (RFC 4648 alphabet,
+no padding) in groups of four, the last group of two, for example
+`AK2P-QX3M-4TFA-W3RB-NC5H-Y6LD-QE`. The decoder MUST reject non-canonical
+encodings (the two padding bits of the last character are zero).
+
+- A code of 24 characters (15 bytes, the v1 format without version byte) is
+  from an admin app that has not been updated. The new device MUST refuse it
+  before it writes anything, with "Die Einladung stammt von einer älteren
+  App-Version. Die Admin-App muss aktualisiert werden, dann bitte eine neue
+  Einladung erstellen." (translated with the UI).
+- A code of 26 characters with another version byte is refused as "neuere
+  App-Version nötig"; any other length is an invalid code.
+- The version byte is bound into the proof (below) and into the invite
+  marker: `<marker>` = lowercase hex `SHA-256("ocm.invite-marker.v2\0" ||
+  0x02 || invite_id_raw_5 || invite_secret_raw_10)`. An old admin app never
+  writes such a marker, so even a forged code that only looks like v2 finds
+  no marker and is reported as unknown.
+
+The version lives in the code the admin hands over, not in a folder file: a
+flag in the unsigned marker could be forged by any folder writer, the code
+cannot.
+
+All three folder files below are JSON, created once and never modified
+(§6), and decoded strictly (§3). `request_hash` is always `sha256:<b64>` of
+the exact bytes of the join request file.
+
+**Nonces and commitment.** `commit` in the request and `nonce` in challenge
+and reveal MUST be canonical `b64` (§3: base64url without padding, the
+re-encoding of the decoded bytes equals the field) of exactly 32 bytes. A
+request that breaks this is invalid and is not pinned; a challenge or
+reveal that breaks it is treated as a foreign file (section 4).
 
 **Join request** `requests/<device_id>.json` with `.sig` (§17.2 step 3),
 new type:
@@ -87,12 +127,14 @@ new type:
 ```
 
 - `commit = SHA-256("ocm.join-commit.v2\0" || n_N)`.
-- `proof = HMAC-SHA-256(invite_secret_raw, "ocm.join.v2\0" || invite_id_raw
-  || sign_pub_raw_32 || commit_raw_32 || age_recipient_canonical_ascii)`.
-  The proof covers the commitment, and the new domain string keeps v1 and
-  v2 proofs apart. All other rules of step 3 apply unchanged (signature over
-  the exact bytes, `device_id` derived from `sign_pub`, all fields validated
-  before the proof, constant-time compare).
+- `proof = HMAC-SHA-256(invite_secret_raw_10, "ocm.join.v2\0" || 0x02 ||
+  invite_id_raw_5 || sign_pub_raw_32 || commit_raw_32 ||
+  age_recipient_canonical_ascii)`, where `0x02` is the invite version byte.
+  The proof covers the commitment and the invite version, and the new
+  domain string keeps v1 and v2 proofs apart. `invite_id` in the request is
+  the b64 of the 5 raw bytes. All other rules of step 3 apply unchanged
+  (signature over the exact bytes, `device_id` derived from `sign_pub`, all
+  fields validated before the proof, constant-time compare).
 
 **Challenge** `requests/<device_id>.challenge.json`, written by the admin
 device, unsigned:
@@ -112,7 +154,7 @@ unsigned:
 
 Challenge and reveal are unsigned on purpose. The new device cannot verify
 an admin signature at this point (it trusts `club.json` only on first use,
-ADR 0005 section 1), and the reveal is authenticated by the commitment in
+ADR 0005, Context), and the reveal is authenticated by the commitment in
 the signed request. Section 5 shows that the code stays safe when an
 attacker writes either file.
 
@@ -136,48 +178,71 @@ admin device compares the typed code in constant time.
 
 **New device (§17.2 step 3 and 6):**
 
-1. At join it draws `n_N` from the OS CSPRNG, stores it locally together
-   with the hash of the request bytes it writes, and writes the v2 request.
-   `n_N` MUST NOT leave the device before step 2 below.
+1. At join it accepts only an invite code v2 (section 2); a v1 code is
+   refused and nothing is written. It draws `n_N` from the OS CSPRNG, stores
+   it locally together with the hash of the request bytes it writes, and
+   writes the v2 request. `n_N` MUST NOT leave the device before step 2
+   below.
 2. On refresh it reads `requests/<own device_id>.challenge.json`. If the file
    is complete and `type`, `club_id`, `device_id` and `request_hash` match its
-   own request, it **fixes** the challenge: it stores `n_A` locally in one
-   transaction, then creates the reveal file. From then on it never accepts
-   another challenge for this request (a later file with other bytes is
-   ignored and shown as a security warning).
+   own request and `nonce` is well-formed (section 2), it **fixes** the
+   challenge: it stores `n_A` locally in one transaction, then creates the
+   reveal file and records that the reveal was written. From then on it
+   never accepts another challenge for this request (a later file with
+   other bytes is ignored and shown as a security warning).
 3. Only after the challenge is fixed does it show the safety code. Before
    that it shows "Warte auf das Admin-Gerät" (translated with the UI).
+4. **Republishing.** While the join runs (until approval, rejection or
+   cancel), it recreates its reveal with the identical bytes on every
+   refresh if the file is missing, so that a sync program that lost or
+   delayed the file does not stall the join. It never overwrites a reveal
+   file with other bytes at its path; the admin will refuse that file.
 
-A challenge that is complete but does not match its own request is never a
-file an honest admin writes: security warning, the join fails as after a
-rejection (§17.2), and the person starts again with a new invitation.
+A challenge that is complete but does not match its own request, or whose
+`nonce` is malformed, is never a file an honest admin writes: security
+warning, the join fails as after a rejection (§17.2), and the person starts
+again with a new invitation. If the person cancels after a challenge was
+fixed, the device says that a new invitation is needed: the admin issues
+only one challenge per invite.
 
 **Admin device (§17.2 step 4):**
 
 1. On refresh, for every v2 request that passes the checks of step 4 (proof,
-   known, unexpired and unused invite), it **pins** the exact request bytes
-   and their hash locally. Pinning happens on refresh, without a user action,
-   so that challenge and reveal usually have travelled through the folder
-   before the phone call starts.
+   known, unexpired and unused v2 invite), it **pins** the exact request
+   bytes and their hash locally. Pinning happens on refresh, without a user
+   action, so that challenge and reveal usually have travelled through the
+   folder before the phone call starts. If two or more valid requests use
+   the same invite when it would pin, it pins none of them, writes no
+   challenge and marks the invite **contested**. A conflict once seen stays:
+   the invite remains contested even if all but one request disappear.
 2. **One challenge per invite.** It draws `n_A` once for the pinned request
-   and stores it locally *before* it creates the challenge file. A retry after
-   a crash writes the same bytes. Once a challenge was issued for an invite,
-   every other request that uses this invite makes the invite **contested**
+   and stores it locally *before* it creates the challenge file. The flag
+   "challenge issued" is part of the invite's local record and is written
+   in the same transaction as the pinned request and `n_A`, so no crash can
+   leave a challenge in the folder without the flag. A retry after a crash
+   writes the same bytes. Once a challenge was issued for an invite, every
+   other request that uses this invite makes the invite **contested**
    (`ErrContested`), even if the first request has since disappeared from the
    folder; no request of a contested invite can be approved, and the admin is
    told to create a new invite because the code has leaked. A new request of
    the same device id with other bytes (for example after the person
    cancelled and joined again) also counts as another request.
-3. If a challenge file with other bytes already exists at the path, the admin
-   does not overwrite it. The request cannot be approved; security warning
-   ("eine fremde Datei liegt im Ordner"), new invitation needed.
-4. It reads the reveal and accepts it only if `type`, `club_id`, `device_id`
-   and `request_hash` match the pinned request and
+3. **Republishing.** While the pinned request is in the folder, it recreates
+   its challenge with the identical bytes on every refresh if the file is
+   missing.
+4. If a challenge file with other bytes, or a malformed one, exists at the
+   path, the admin does not overwrite it. The request cannot be approved;
+   security warning ("eine fremde Datei liegt im Ordner"), new invitation
+   needed. A challenge whose bytes equal one this device wrote itself is
+   never foreign: if its request is gone from the folder, the admin deletes
+   it as stale.
+5. It reads the reveal and accepts it only if `type`, `club_id`, `device_id`
+   and `request_hash` match the pinned request, `nonce` is well-formed and
    `SHA-256("ocm.join-commit.v2\0" || nonce)` equals the pinned `commit`.
-   It accepts the first such reveal and fixes it. A complete reveal that does
-   not match the commitment is a security warning; the request cannot be
-   approved.
-5. Only then does the approval dialog accept the code. Before that it shows
+   It accepts the first such reveal and fixes it. A complete reveal that is
+   malformed or does not match the commitment is a security warning; the
+   request cannot be approved.
+6. Only then does the approval dialog accept the code. Before that it shows
    "Warte auf das neue Gerät". The rest of step 4 is unchanged: the admin
    types the code that the new member reads out over the authenticated
    channel, and three wrong codes reject the request (`MaxApproveAttempts`).
@@ -189,7 +254,8 @@ as today. ADR 0005's `request_hash` is the hash of the same bytes.
 
 **Removal** (added to the deletions of §6): the admin device deletes the
 challenge and the reveal together with the request on approval and
-rejection; the new device deletes its request, challenge and reveal when it
+rejection (on rejection after writing the rejection notice), and its own
+stale challenge (admin step 4); the new device deletes its request, challenge and reveal when it
 cancels, and before a new join of the same device. A file that is gone does
 not change any fixed value: both devices work from their local copies.
 
@@ -218,6 +284,16 @@ follow section 4.
 - **M only reads.** Seeing `n_A`, `commit` or `n_N` does not help: by the
   time a value is in the folder, every input it could be combined with is
   already fixed.
+- **Downgrade through an old admin app.** Suppose the invitation came from
+  an admin app without this ADR. It drops the v2 request as malformed and
+  does not count it for `ErrContested`. M writes a forged challenge to N's
+  path; N fixes it, reveals `n_N` and shows a code M can compute. M then
+  grinds v1 key pairs offline until the old v1 code matches those six
+  digits and writes a valid v1 request with the intercepted invite code;
+  the member honestly reads out N's code, and the old admin app approves M.
+  The versioned invite code (section 2) closes this: an old admin app shows
+  only v1 codes, and N refuses a v1 code before it writes anything, so N
+  never shows a code for such an invitation.
 
 **Why the folder is enough for the nonces.** The issue asked whether `n_A`
 must travel over the independent channel. It need not: the security above
@@ -233,12 +309,27 @@ replace files), as §21 already accepts for folder writers. The comparison
 itself must happen over an authenticated channel as §17.2 says; if the
 person on the phone is the attacker, no code helps.
 
+**Residual risk while admin devices are not updated.** An admin device that
+still runs an old app keeps creating v1 invitations and approving v1
+requests under the weak v1 code. An updated new device refuses those codes,
+but a person who joins with an old app is exposed to the attack of the
+Context. The attack is closed for a club only once #394 is merged and every
+admin device of the club runs it, and no invitation created by an old app is
+still open (they expire after at most 7 days).
+
+**Known limit, not changed here.** The join request still carries `person`
+and `device_name` in clear text, so every folder reader sees who joins with
+which device name until the request is removed. §21 ("Person with folder
+read access") already names this; this ADR does not change it. Encrypting
+these fields needs its own issue and protocol change.
+
 ### 6. Versioning and old app versions
 
-- **No new protocol version.** The changes are a new request type
-  (`ocm.join.v2`), two new files that older apps ignore, and new domain
-  strings for commitment, proof and code. No op, segment, snapshot or ACL
-  format changes; no new sync schema version.
+- **No new protocol version.** The changes are a new invite code format
+  (version byte), a new request type (`ocm.join.v2`), two new files that
+  older apps ignore, and new domain strings for marker, commitment, proof
+  and code. No op, segment, snapshot or ACL format changes; no new sync
+  schema version.
 - **Old requests are refused.** An updated admin device does not approve a
   request of type `ocm.join` (v1). There is no safe path for it: an old app
   neither commits to a nonce nor reads a challenge, and any variant without
@@ -246,16 +337,23 @@ person on the phone is the attacker, no code helps.
   Anfrage stammt von einer älteren App-Version. Bitte auf dem neuen Gerät die
   App aktualisieren und den Beitritt neu starten." (translated with the UI)
   and offers only rejection.
-- **Old admin app, new device.** An old admin app rejects the v2 request as
-  malformed (strict decoding, unknown type and field). The new device never
-  falls back to a v1 request; while it waits it says that the admin's app
-  may need an update. A downgrade would reopen the attack.
+- **Old admin app, new device.** An old admin app creates only v1 invite
+  codes, and the new device refuses them before it writes anything, with
+  the message of section 2. It never falls back to a v1 request: a
+  downgrade would reopen the attack (section 5).
+- **New admin app, old device.** An old app cannot read the 26-character
+  code and reports it as invalid. The invite screen of the updated admin app
+  says that the new device needs the current app version.
+- **Open v1 invites at the admin's update.** An updated admin device treats
+  the invites it created before the update as withdrawn: it removes their
+  markers, shows them as "veraltet" and asks the admin to create a new
+  invitation. A v1 code could not be used by an updated new device anyway.
 - **Pending v1 joins at update time.** A device that updates while its v1
   request waits keeps no `n_N` and cannot convert the request, because the
   invite secret is not stored. It shows the same message, and the person
-  cancels and joins again with the invite code (still valid if unexpired and
-  unused, since a v1 request never received a challenge). #394 adds this to
-  the update notes (`docs/user/migration/versionshinweise.md`).
+  cancels and joins again with a new invitation from an updated admin app
+  (the old code is a v1 code and is refused). #394 adds this to the update
+  notes (`docs/user/migration/versionshinweise.md`).
 - **Devices that already joined are not affected.** The safety code is used
   only while a device joins. The ACL entries of approved devices, their keys,
   their scope keys and their sync state stay as they are; nothing is checked
@@ -271,16 +369,34 @@ person on the phone is the attacker, no code helps.
   state when the join ends.
 - **Admin device:** per pinned request the device id, invite id, request
   bytes and hash, `n_A`, the fixed `n_N` and the wrong-code count; per
-  invite whether a challenge was issued. Kept until the request is approved
-  or rejected and the invite has expired, then deleted.
+  invite its version and whether a challenge was issued, stored in the
+  invite's own record and written atomically with the pinned request and
+  `n_A` (section 4). The pinned state is deleted when the request is
+  approved or rejected. The pinned state of a request whose file has
+  vanished from the folder is kept until the invite has expired, so the
+  invite stays contested against any later request; it is then deleted. The
+  per-invite flag lives as long as the invite record.
+- **Restore and reinstall.** A database restored from a backup could hold an
+  older invite record without the "challenge issued" flag and so allow a
+  second challenge. After a restore (§8.4, "Restoring a database backup")
+  the admin device therefore treats every invite that is open in the
+  restored database as withdrawn, removes its marker and discards the pinned
+  join state; the admin creates new invitations. A joining device discards
+  its joining state as well and the person starts again with a new
+  invitation. A reinstalled device has no invites at all, so requests for
+  its old invites fail the proof check.
 
 ## Changes to other documents
 
 `docs/sync-protocol.md` is changed in the same pull request as this ADR:
-§6 (new paths and deletions), §17.2 steps 3 to 5 and "Cancelling" (request
-v2, challenge, reveal, code formula, order, removal), §20 (local state of section 7) and §21 (threat
-"intercepted invite code or replaced join request"). The details stay in this
-ADR; the specification states the rules and points here.
+§6 (new paths and deletions), §8.4 "Restoring a database backup" (open
+invites withdrawn), §17.2 steps 1 and 3 to 5, invite markers, "Rejection"
+and "Cancelling" (invite code v2, request v2, challenge, reveal, code
+formula, order, removal), §20 (local state of section 7) and §21 (threat
+"intercepted invite code or replaced join request", with the residual risk
+of section 5). The details stay in this ADR; the specification states the
+rules and points here. `docs/ux/collaboration-flows.md` (F3 to F5) follows
+the new flow in the same pull request.
 
 [ADR 0005](0005-enrollment-checkpoint.md) names this weakness as a
 prerequisite in its Consequences. Its text is updated separately (#399);
@@ -303,7 +419,11 @@ pinned v2 request bytes.
   cloud folder the people may have to wait in the call; usually the trips
   are over before it starts, because both devices act on refresh.
 - An updated admin cannot approve requests from old apps; the new member
-  has to update first.
+  has to update first. An updated new device cannot use invitations of an
+  old admin app; the admin has to update first. Until every admin device of
+  a club is updated, joins with old apps on both sides keep the weak v1 code
+  (section 5, residual risk).
+- The invite code grows from 24 to 26 characters.
 - Cancelling and joining again, or a second request with the same invite,
   needs a new invite once a challenge was issued for it.
 - New code paths that read untrusted files and handle secret nonces: tests
@@ -311,20 +431,29 @@ pinned v2 request bytes.
 
 ## Implementation (#394)
 
-Go: request v2 with commitment and proof, challenge and reveal with their
-checks and the fixed order of section 4, one challenge per invite and the
-extended `ErrContested`, the code of section 3 with fixed test vectors,
-refusal of v1 requests, local state and removal. Tests at least for: a
-replaced request with a ground key pair (the codes differ), a forged
-challenge (codes differ), a second challenge after the first was fixed
-(ignored), a reveal that fails the commitment, a second request for an
-invite after a challenge was issued (contested even after the first
-disappeared), a v1 request (refused with the update message), a crash
-between storing `n_A` and creating the file (retry writes identical bytes),
-and no code shown before the challenge is fixed or accepted before the
-reveal is verified. UI texts in DE/EN/FR, the waiting messages of section 4
-and the user guide "Zusammenarbeit" (DE/EN), plus the update note of
-section 6.
+Go: invite code v2 with version byte and v2 marker, request v2 with
+commitment and proof, challenge and reveal with their checks and the fixed
+order of section 4, one challenge per invite and the extended
+`ErrContested`, the code of section 3 with fixed test vectors (also for
+proof and marker), refusal of v1 codes and v1 requests, local state,
+republishing, restore handling and removal. Tests at least for: a v1 invite
+code on the new device (refused with the update message, nothing written),
+a non-canonical 26-character code (refused), a replaced request with a
+ground key pair (the codes differ), a forged challenge (codes differ), a
+second challenge after the first was fixed (ignored), a reveal that fails
+the commitment, a challenge, reveal or commitment whose nonce is not
+canonical b64 of 32 bytes (foreign file, or request not pinned), two valid
+requests for one invite at the first refresh (no challenge, contested, and
+still contested after one disappears), a second request for an invite after
+a challenge was issued (contested even after the first disappeared), a v1
+request (refused with the update message), a crash between storing `n_A`
+and creating the file (retry writes identical bytes), a deleted challenge or
+reveal (recreated with identical bytes), an own stale challenge without its
+request (deleted, no warning), a restored database with an open invite
+(invite withdrawn, no second challenge), and no code shown before the
+challenge is fixed or accepted before the reveal is verified. UI texts in
+DE/EN/FR, the waiting and update messages of sections 2, 4 and 6 and the
+user guide "Zusammenarbeit" (DE/EN), plus the update note of section 6.
 
 ## Alternatives considered
 
@@ -336,6 +465,7 @@ section 6.
 | Commitment by the admin instead of the new device | The order then has to start at the admin before a request exists, or the new device has to wait for a commitment before it can send its request; the chosen order fits the existing flow. |
 | Sign challenge and reveal | The new device cannot check an admin signature before the join (TOFU on `club.json`), and the commitment already authenticates the reveal; signatures would add files without adding safety. |
 | Let the admin issue a new challenge for every new request of an invite | An attacker who already knows N's code could resubmit requests until the admin's code matches; one challenge per invite bounds it to one try. |
+| Mark v2 invitations by a flag in the invite marker instead of the code | The marker is unsigned; a folder writer could add the flag to the marker of an old admin app's invitation and so reopen the downgrade of section 5. The code comes from the admin over a channel the folder cannot touch. |
 | Accept v1 requests with a warning | That is the attack this ADR closes; security wins over convenience. |
 | Compare public-key fingerprints in full | 50 or more characters to read out; nobody does that reliably on the phone. |
 
