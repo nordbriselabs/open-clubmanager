@@ -112,7 +112,7 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 			ids = append(ids, id)
 		}
 	}
-	members, left, err := purgeMembers(ctx, tx, ids, ts)
+	members, left, err := purgeMembers(ctx, tx, ids, ts.Time())
 	if err != nil {
 		return err
 	}
@@ -123,21 +123,27 @@ func RecordPurgeOp(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change) e
 	})
 }
 
-// RecordSnapshotMarks adds every purge mark of a snapshot this device takes
-// over without replaying the history it covers (joining a scope it held no
-// data of) to the purge list (ADR 0004 section 2.1, "Purge marks taken over
-// from a snapshot"). author is the device that wrote the snapshot. It runs
-// in the transaction that loads the snapshot, after Load, so that members
-// are resolved against the local members state after the takeover: a mark
-// on members names the row itself, a mark on another table the member in
-// the row's member columns, taken from the marked row of the snapshot.
+// RecordSnapshotMarks adds every purge of a snapshot this device takes over
+// without replaying the history it covers (joining a scope it held no data
+// of) to the purge list (ADR 0004 section 2.1, "Purge marks taken over from
+// a snapshot"): the purge marks of its rows and the purges in its pending
+// part, which the load puts into sync_pending and the retry right after it
+// may apply. author is the device that wrote the snapshot. It runs in the
+// transaction that loads the snapshot, after the load and its retry, so that
+// members are resolved against the local members state after the takeover:
+// a purge on members names the row itself, a purge on another table the
+// member in the row's member columns, taken from the marked row of the
+// snapshot or from the key and values of the pending purge.
 //
 // An entry is suspicious when none of its members is known locally with an
-// exit date on or before the mark's date or a tombstone (also when the row
+// exit date on or before the purge's date or a tombstone (also when the row
 // names no member), or when the row is not in its table after the load (it
-// waits for a missing reference). The entry never changes what is loaded;
-// an error fails the transaction, so the snapshot is not taken over without
-// its entries.
+// waits for a missing reference). A purge's date is never later than this
+// device's present, so a clock in the future cannot make a planned exit
+// count. A purge in the pending part is always suspicious: an honest
+// snapshot carries an applied purge as the mark of its row. The entry never
+// changes what is loaded; an error fails the transaction, so the snapshot is
+// not taken over without its entries.
 func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author string, s *Snapshot) error {
 	for i := range s.Rows {
 		r := &s.Rows[i]
@@ -145,55 +151,119 @@ func RecordSnapshotMarks(ctx context.Context, tx *sql.Tx, scope db.Scope, author
 		if !ok {
 			continue
 		}
-		ts, err := hlc.Parse(clk.HLC)
-		if err != nil {
+		vals := make(map[string]any, len(r.Cells))
+		for c, cell := range r.Cells {
+			vals[c] = cell.V
+		}
+		if err := recordSnapshotPurge(ctx, tx, scope, author, r.T, r.PK, vals, clk, false); err != nil {
 			return err
 		}
-		var ids []string
-		for _, c := range PurgeMemberColumns(r.T) {
-			id, ok := r.PK[c].(string)
-			if !ok {
-				id, _ = r.Cells[c].V.(string)
-			}
-			if id != "" && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
+	}
+	for i := range s.Pending {
+		ch := &s.Pending[i]
+		if ch.Purge == nil {
+			continue
 		}
-		members, left, err := purgeMembers(ctx, tx, ids, ts)
-		if err != nil {
-			return err
-		}
-		// The row is known when the load placed it in its table; a row
-		// whose references are missing waits in sync_pending instead.
-		m, err := meta(ctx, tx, r.T)
-		if err != nil {
-			return err
-		}
-		where, args := pkWhere(m.Table, r.PK)
-		var one int
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+r.T+` WHERE `+where, args...).Scan(&one)
-		rowKnown := err == nil
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		err = insertPurgeEntry(ctx, tx, PurgeEntry{
-			Source: PurgeSourceSnapshot, Table: r.T, PK: op.EncodePK(r.PK), Scope: scope,
-			Author: author, HLC: clk.HLC, PurgeDevice: clk.Device,
-			RowKnown: rowKnown, Members: members, Suspicious: !rowKnown || !left,
-		})
-		if err != nil {
+		if err := recordSnapshotPurge(ctx, tx, scope, author, ch.T, ch.PK, ch.Set, ch.Clock, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// recordSnapshotPurge lists one purge of a snapshot: the row table/pk with
+// the values vals, purged with clock clk. pending marks a purge of the
+// snapshot's pending part.
+func recordSnapshotPurge(ctx context.Context, tx *sql.Tx, scope db.Scope, author, table string,
+	pk, vals map[string]any, clk Clock, pending bool) error {
+	m, err := meta(ctx, tx, table)
+	if err != nil {
+		return err
+	}
+	ts, err := hlc.Parse(clk.HLC)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, c := range PurgeMemberColumns(table) {
+		if _, ok := m.columns[c]; !ok {
+			return fmt.Errorf("replica: purge list: %s has no member column %s", table, c)
+		}
+		id, ok := pk[c].(string)
+		if !ok {
+			id, _ = vals[c].(string)
+		}
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	// The mark's clock is only the snapshot author's claim: compared no
+	// later than now, an exit date still ahead never counts as left.
+	at := ts.Time()
+	if now := time.Now(); at.After(now) {
+		at = now
+	}
+	members, left, err := purgeMembers(ctx, tx, ids, at)
+	if err != nil {
+		return err
+	}
+	// The row is known when the load placed it in its table; a row whose
+	// references are missing waits in sync_pending instead.
+	where, args := pkWhere(m.Table, pk)
+	var one int
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE `+where, args...).Scan(&one)
+	rowKnown := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if rowKnown && pending {
+		// A pending purge reached its row only if the retry applied it.
+		waiting, err := purgeWaits(ctx, tx, scope, table, pk, clk)
+		if err != nil {
+			return err
+		}
+		rowKnown = !waiting
+	}
+	return insertPurgeEntry(ctx, tx, PurgeEntry{
+		Source: PurgeSourceSnapshot, Table: table, PK: op.EncodePK(pk), Scope: scope,
+		Author: author, HLC: clk.HLC, PurgeDevice: clk.Device,
+		RowKnown: rowKnown, Members: members, Suspicious: pending || !rowKnown || !left,
+	})
+}
+
+// purgeWaits reports whether a purge of table/pk with clock clk still waits
+// in sync_pending.
+func purgeWaits(ctx context.Context, tx *sql.Tx, scope db.Scope, table string, pk map[string]any, clk Clock) (bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT op FROM sync_pending WHERE scope = ? AND device_id = ? AND clock_epoch = ? AND hlc = ?`,
+		scope, clk.Device, clk.Epoch, clk.HLC)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	key := op.EncodePK(pk)
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return false, err
+		}
+		var ch Change
+		if err := decodeChange(data, &ch); err != nil {
+			return false, err
+		}
+		if ch.Purge != nil && ch.T == table && op.EncodePK(ch.PK) == key {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // purgeMembers resolves the member ids of a purged row against the local
 // members table and reports whether one of them had left the club: an exit
-// date on or before the purge's date, or a tombstone.
-func purgeMembers(ctx context.Context, tx *sql.Tx, ids []string, ts hlc.Timestamp) ([]PurgeMember, bool, error) {
+// date on or before the purge's date (at), or a tombstone.
+func purgeMembers(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]PurgeMember, bool, error) {
 	// The purge's date on this device's calendar, as exit dates are entered.
-	date := ts.Time().In(time.Local).Format(time.DateOnly)
+	date := at.In(time.Local).Format(time.DateOnly)
 	members := []PurgeMember{}
 	left := false
 	for _, id := range ids {

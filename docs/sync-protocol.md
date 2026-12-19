@@ -831,13 +831,23 @@ prevents duplicates whenever it can see them.
   [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 2.1.
   Implemented for joining (a scope the device holds no data of): the
   entries are written in the transaction that loads the snapshot, after
-  the load (`sync_purge_list`, source `snapshot`, with the snapshot author
-  and the mark's HLC and device id); if they cannot be written, the
-  snapshot is not taken over. The member is taken from the marked row of
-  the snapshot; `members.core` loads before the other scopes. A marked row
-  that waits in `sync_pending` for a missing reference counts as unknown,
-  so admin devices warn. The comparison after a rebuild or return is not
-  implemented yet (#373).
+  the load and the retry of waiting changes right after it
+  (`sync_purge_list`, source `snapshot`, with the snapshot author and the
+  mark's HLC and device id); if they cannot be written, the snapshot is not
+  taken over. The member is taken from the marked row of the snapshot;
+  `members.core` loads before the other scopes. A marked row that waits in
+  `sync_pending` for a missing reference counts as unknown, so admin
+  devices warn. A purge in the snapshot's pending part (a waiting change,
+  which the retry may apply) is listed the same way, with the clock of the
+  change and the member from its key or values; its row counts as known
+  only if it is in its table and the purge no longer waits. Such an entry
+  is always marked for a warning, because an honest snapshot carries an
+  applied purge as the mark of its row (fail closed). A mark's date is
+  compared no later than the device's present: the mark's clock is only
+  the snapshot author's claim, and a clock in the future must not make a
+  planned exit date count as left. The device id of the mark's clock is
+  likewise only claimed by the snapshot author. The comparison after a
+  rebuild or return is not implemented yet (#373).
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
 - **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
@@ -1058,8 +1068,8 @@ purge op waits like a segment of a newer schema ("please update the app",
 pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
 warning of rule 2 (issues #371 to #374; the list and warning for purge ops
-and for the marks of a snapshot taken over on joining are in place, #371,
-#372). The removal of traces in
+and for the marks and pending purges of a snapshot taken over on joining
+are in place, #371, #372). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 

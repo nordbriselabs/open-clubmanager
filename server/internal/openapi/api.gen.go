@@ -1119,7 +1119,7 @@ type PurgeListEntry struct {
 	// Members Members the row belonged to (two for a guardian who is a member), for a purge op as the row was just before the purge, for a snapshot mark resolved after the snapshot was taken over.
 	Members []PurgeListMember `json:"members"`
 
-	// PurgeDeviceId Device id in the clock of the purge (the writer of a purge op; for a snapshot mark the device the snapshot names as writer of the purge).
+	// PurgeDeviceId Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device).
 	PurgeDeviceId string `json:"purgeDeviceId"`
 
 	// PurgedAt Time of the purge's clock.

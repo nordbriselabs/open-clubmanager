@@ -48,10 +48,11 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			return err
 		}
 		// This device held no data of the scope, so it never sees the purge
-		// ops behind the snapshot's purge marks: every mark is listed, and
-		// admin devices warn as for purge ops (ADR 0004 section 2.1). The
-		// members are resolved after the load; scopes load in registry
-		// order, so members.core is already in place for the others.
+		// ops behind the snapshot's purge marks: every mark, and every purge
+		// of its pending part (loadBase applied it through RetryPending), is
+		// listed, and admin devices warn as for purge ops (ADR 0004 section
+		// 2.1). The members are resolved after the load; scopes load in
+		// registry order, so members.core is already in place for the others.
 		return replica.RecordSnapshotMarks(ctx, tx, s, b.hdr.DeviceID, b.state)
 	})
 	if err != nil {

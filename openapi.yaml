@@ -1288,7 +1288,7 @@ components:
           description: Data area of the table (docs/sync-protocol.md §4).
         authorDeviceId: { type: string, description: Device that wrote the purge op or the snapshot. }
         hlc: { type: string, description: Clock of the purge (for a snapshot mark the clock the mark asserts). }
-        purgeDeviceId: { type: string, description: Device id in the clock of the purge (the writer of a purge op; for a snapshot mark the device the snapshot names as writer of the purge). }
+        purgeDeviceId: { type: string, description: Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device). }
         purgedAt: { type: string, format: date-time, description: Time of the purge's clock. }
         rowKnown: { type: boolean, description: This device held the row when it applied the purge (for a snapshot mark the row is in its table after the takeover). }
         members:

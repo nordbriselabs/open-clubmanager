@@ -204,7 +204,7 @@ clears its flag.
 | `sync_history` | Ops of accepted segments with author, seq and clock, own ones included |
 | `sync_clock_epochs` | Current clock epoch per scope (from the newest ACL) |
 | `sync_clock_warnings` | Devices whose ops carried an HLC more than an hour ahead |
-| `sync_purge_list` | Every purge applied on this device: source (`op`, or `snapshot` for a purge mark taken over on joining), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock (`purge_device`), the members of the row as ids (known or not) and `suspicious` (admin devices warn). Ids and clocks only, never erased values ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md) section 2.1) |
+| `sync_purge_list` | Every purge applied on this device: source (`op`, or `snapshot` for a purge mark or a purge in the pending part of a snapshot taken over on joining), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock (`purge_device`; for a snapshot only claimed by its author), the members of the row as ids (known or not) and `suspicious` (admin devices warn; always set for a purge from a snapshot's pending part). Ids and clocks only, never erased values ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md) section 2.1) |
 | `sync_restore_marks` | High-water marks (JSON) of a database replaced by a restore that could not be carried over; a later restore is checked against them. `sync_club.restore_blocked` says why sync is blocked after such a restore (`docs/sync-protocol.md` §8.4) |
 
 Rows that existed before this bookkeeping (or were imported from a legacy
