@@ -45,7 +45,7 @@ An icon in the header shows the state of collaboration:
 | **Everything is in sync** | Your changes are in the folder, the others' changes have arrived. |
 | **Synchronizing …** | Open ClubManager is exchanging changes (automatically every 30 seconds). |
 | **Storage location not reachable** | The folder isn't available right now (e.g. offline). You can keep working; your changes wait and are transferred later. |
-| **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests or a problem. |
+| **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests, a security warning about [final erasures](loeschungen.md) or another problem. |
 | **Waiting for your request to be approved** | You asked to join and the board still has to approve. |
 
 **Synchronize now** starts the exchange immediately.
@@ -65,4 +65,5 @@ Values that must be unique (membership numbers, email addresses, names of groups
 - [Join a club](beitreten.md)
 - [Manage people & devices](personen-geraete.md)
 - [Needs attention](konflikte.md)
+- [Final erasures](loeschungen.md)
 - [Emergency key](notfallschluessel.md)
