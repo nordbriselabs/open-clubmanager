@@ -17,6 +17,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -150,6 +151,30 @@ func areaPermissions(get func(dbpkg.Scope) string) openapi.AreaPermissions {
 	}
 }
 
+// purgeList maps the purge list of the sync status; never nil, so the field
+// is an empty list rather than null.
+func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
+	out := make([]openapi.PurgeListEntry, 0, len(list))
+	for _, e := range list {
+		members := make([]openapi.PurgeListMember, 0, len(e.Members))
+		for _, m := range e.Members {
+			members = append(members, openapi.PurgeListMember{Id: m.ID, Known: m.Known})
+		}
+		out = append(out, openapi.PurgeListEntry{
+			Source:         openapi.PurgeListEntrySource(e.Source),
+			Table:          e.Table,
+			Scope:          openapi.PurgeListEntryScope(e.Scope),
+			AuthorDeviceId: e.Author,
+			Hlc:            e.HLC,
+			PurgedAt:       e.Time,
+			RowKnown:       e.RowKnown,
+			Members:        members,
+			Warning:        e.Warning,
+		})
+	}
+	return out
+}
+
 func toStatus(st *collab.Status) openapi.CollaborationStatus {
 	out := openapi.CollaborationStatus{
 		Mode:            openapi.CollaborationStatusMode(st.Mode),
@@ -177,6 +202,7 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		WaitingChanges:     st.WaitingChanges,
 		IncompleteAreas:    st.IncompleteAreas,
 		ClockWarnings:      st.ClockWarnings,
+		Purges:             purgeList(st.Purges),
 	}
 	if st.StorageError {
 		t := true

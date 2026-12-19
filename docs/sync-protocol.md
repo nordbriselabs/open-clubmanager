@@ -926,7 +926,14 @@ rationale and the list of tables and columns erased for a member:
    `member_guardians` also `guardian_member_id`) had an exit date on or
    before the purge's date or a tombstone just before it; an unknown row or
    member warns too. The warning reads arrival-dependent state, so admin
-   devices may warn differently; it never changes what is applied.
+   devices may warn differently; it never changes what is applied. The
+   entry is written in the transaction that applies the segment, before the
+   op is applied, and holds only ids and clocks (`sync_purge_list`,
+   [§20](#20-local-state)); if it cannot be written, the segment is not
+   applied. A purge op whose row is still missing is listed when its
+   segment is applied (row unknown, so admin devices warn), not again when
+   it leaves `sync_pending`. The purge's date is the date of its HLC on the
+   receiving device's calendar.
 3. Every device writes the **erased value** to each purged column: `NULL` if
    the column is nullable, otherwise its constant default, otherwise `''`
    (text) or `0` (number). Row id, tombstone and field clocks are kept.
@@ -970,7 +977,8 @@ purge op waits like a segment of a newer schema ("please update the app",
 [§13.2](#132-verification) rule 10), and a snapshot with purge marks or
 pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
-warning of rule 2 (issues #371 to #374). The removal of traces in
+warning of rule 2 (issues #371 to #374; the list and warning for purge ops
+are in place, #371). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 
@@ -1293,6 +1301,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
+| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device, HLC, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; ids and clocks only |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 

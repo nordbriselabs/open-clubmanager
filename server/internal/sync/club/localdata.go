@@ -59,7 +59,7 @@ func ClearSyncedData(ctx context.Context, conn *sql.DB) error {
 	// finance_import_keys is local but belongs to the finance_transactions
 	// deleted above (no foreign key, see migration 00019).
 	for _, t := range []string{"sync_field_clock", "sync_conflicts", "sync_outbox",
-		"sync_pending", "sync_history", "sync_scopes", "sync_streams", "sync_uploads", "finance_import_keys"} {
+		"sync_pending", "sync_history", "sync_purge_list", "sync_scopes", "sync_streams", "sync_uploads", "finance_import_keys"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}
@@ -91,9 +91,10 @@ func adoptLocalData(ctx context.Context, tx *sql.Tx, deviceID string, created hl
 // the first segment of every scope has seq 1 and prev null. The files are
 // queued for upload in tx.
 func initialSnapshots(ctx context.Context, tx *sql.Tx, clubID string, dev *identity.Device, created hlc.Timestamp, scopeKeys map[db.Scope][]byte) error {
-	// Marks remembered from a restore belong to an earlier club (§8.4).
+	// Marks remembered from a restore (§8.4) and the purge list belong to an
+	// earlier club.
 	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs",
-		"sync_restore_marks"} {
+		"sync_restore_marks", "sync_purge_list"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

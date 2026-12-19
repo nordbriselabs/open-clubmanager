@@ -309,6 +309,54 @@ func (e Gender) Valid() bool {
 	}
 }
 
+// Defines values for PurgeListEntryScope.
+const (
+	Admin          PurgeListEntryScope = "admin"
+	Finance        PurgeListEntryScope = "finance"
+	Inventory      PurgeListEntryScope = "inventory"
+	MembersBank    PurgeListEntryScope = "members.bank"
+	MembersContact PurgeListEntryScope = "members.contact"
+	MembersCore    PurgeListEntryScope = "members.core"
+)
+
+// Valid indicates whether the value is a known member of the PurgeListEntryScope enum.
+func (e PurgeListEntryScope) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case Finance:
+		return true
+	case Inventory:
+		return true
+	case MembersBank:
+		return true
+	case MembersContact:
+		return true
+	case MembersCore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PurgeListEntrySource.
+const (
+	Op       PurgeListEntrySource = "op"
+	Snapshot PurgeListEntrySource = "snapshot"
+)
+
+// Valid indicates whether the value is a known member of the PurgeListEntrySource enum.
+func (e PurgeListEntrySource) Valid() bool {
+	switch e {
+	case Op:
+		return true
+	case Snapshot:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessTokenResponse defines model for AccessTokenResponse.
 type AccessTokenResponse struct {
 	AccessToken string `json:"accessToken"`
@@ -490,6 +538,11 @@ type CollaborationStatus struct {
 	PendingRequests int                     `json:"pendingRequests"`
 	Permissions     AreaPermissions         `json:"permissions"`
 	Person          *string                 `json:"person,omitempty"`
+
+	// Purges Every purge (final erasure) this device applied, newest first
+	// (ADR 0004 section 2.1). Entries with `warning` are security
+	// warnings; they occur on admin devices only.
+	Purges []PurgeListEntry `json:"purges"`
 
 	// QuarantinedStreams Change streams stopped because a file failed verification (security warning).
 	QuarantinedStreams int     `json:"quarantinedStreams"`
@@ -1053,6 +1106,54 @@ type NamedEntityReference struct {
 
 // NamedEntityUpdateRequest defines model for NamedEntityUpdateRequest.
 type NamedEntityUpdateRequest = NamedEntityCreateRequest
+
+// PurgeListEntry A purge this device applied. It holds ids and clocks only, never an
+// erased value.
+type PurgeListEntry struct {
+	// AuthorDeviceId Device that wrote the purge op or the snapshot.
+	AuthorDeviceId string `json:"authorDeviceId"`
+
+	// Hlc Clock of the purge.
+	Hlc string `json:"hlc"`
+
+	// Members Members the row belonged to just before the purge (two for a guardian who is a member).
+	Members []PurgeListMember `json:"members"`
+
+	// PurgedAt Time of the purge's clock.
+	PurgedAt time.Time `json:"purgedAt"`
+
+	// RowKnown This device held the row when it applied the purge.
+	RowKnown bool `json:"rowKnown"`
+
+	// Scope Data area of the table (docs/sync-protocol.md §4).
+	Scope PurgeListEntryScope `json:"scope"`
+
+	// Source `op`: a purge op of another device's change file; `snapshot`: a purge mark taken over from a snapshot.
+	Source PurgeListEntrySource `json:"source"`
+
+	// Table Table of the purged row.
+	Table string `json:"table"`
+
+	// Warning Security warning (admin devices only): the row was unknown, or
+	// none of its members had an exit date on or before the purge's
+	// date or was deleted just before the purge. It never changes what
+	// was applied.
+	Warning bool `json:"warning"`
+}
+
+// PurgeListEntryScope Data area of the table (docs/sync-protocol.md §4).
+type PurgeListEntryScope string
+
+// PurgeListEntrySource `op`: a purge op of another device's change file; `snapshot`: a purge mark taken over from a snapshot.
+type PurgeListEntrySource string
+
+// PurgeListMember defines model for PurgeListMember.
+type PurgeListMember struct {
+	Id string `json:"id"`
+
+	// Known The member was in this device's member list when the entry was made.
+	Known bool `json:"known"`
+}
 
 // RecoverRequest defines model for RecoverRequest.
 type RecoverRequest struct {

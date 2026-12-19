@@ -489,6 +489,9 @@ type Status struct {
 	WaitingChanges     int
 	IncompleteAreas    int
 	ClockWarnings      int
+	// Purges lists every purge this device applied, newest first; entries
+	// carry a warning on admin devices only (ADR 0004 section 2.1).
+	Purges []engine.PurgeEntry
 }
 
 // Status returns the current status. In local mode every area is writable.
@@ -521,6 +524,10 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if sc, waiting, warn, err := engine.Counts(ctx, conn); err == nil {
 		st.WaitingStreams, st.QuarantinedStreams = sc.Waiting, sc.Quarantined
 		st.WaitingChanges, st.ClockWarnings = waiting, len(warn)
+	}
+	// Without a known admin role no entry warns; see below.
+	if st.Purges, err = engine.PurgeList(ctx, conn, false); err != nil {
+		return nil, err
 	}
 	if s.dev == nil {
 		st.Locked = true
@@ -559,6 +566,11 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		st.Person, st.DeviceName, st.Role = d.Person, d.DeviceName, d.Role
 	}
 	st.IsAdmin = head.IsAdmin(s.dev.ID)
+	if st.IsAdmin {
+		if st.Purges, err = engine.PurgeList(ctx, conn, true); err != nil {
+			return nil, err
+		}
+	}
 	for _, sc := range db.Scopes {
 		p := head.Perm(s.dev.ID, sc)
 		switch {
