@@ -3,8 +3,10 @@ package replica
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 )
 
 // honorFixture holds a member and an honor of it (member_id is a normal
@@ -87,4 +89,58 @@ func TestSnapshotPendingPurgeApplied(t *testing.T) {
 		t.Error("row unknown although its purge was applied")
 	}
 	checkHonorMember(t, e)
+}
+
+// recordPurgeOp holds member m with the exit date exit, lists a purge op of
+// devB on m with the clock at and returns the only purge list entry.
+func recordPurgeOp(t *testing.T, exit string, at time.Time) PurgeEntry {
+	t.Helper()
+	conn := open(t)
+	apply(t, conn, member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1),
+		"first_name": "A", "last_name": "B", "exit_date": exit}))
+	ts := hlc.Timestamp{MS: uint64(at.UnixMilli())}.String()
+	purge := Change{T: "members", PK: map[string]any{"id": "m"}, Set: map[string]any{"deleted_at": tombstone},
+		Purge: []string{PurgeAll}, Clock: Clock{Epoch: 1, HLC: ts, Device: devB}}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := RecordPurgeOp(ctx, tx, db.ScopeMembersCore, purge); err != nil {
+		t.Fatal(err)
+	}
+	list, err := ReadPurgeList(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("purge list: %+v", list)
+	}
+	e := list[0]
+	if e.HLC != ts || !e.Time.Equal(time.UnixMilli(at.UnixMilli())) {
+		t.Errorf("entry clock %s at %v, want the author's %s at %v", e.HLC, e.Time, ts, at)
+	}
+	return e
+}
+
+// A purge op whose clock lies in the future is compared at this device's
+// present: a member with an exit date still ahead has not left, so the
+// entry is suspicious even though the op's date is after the exit date. The
+// listed time stays the author's clock.
+func TestPurgeOpFutureClockComparedAtNow(t *testing.T) {
+	exit := time.Now().AddDate(0, 0, 30).Format(time.DateOnly)
+	e := recordPurgeOp(t, exit, time.Now().AddDate(0, 0, 60))
+	if !e.RowKnown || !e.Suspicious {
+		t.Errorf("purge op dated after a planned exit: row known %v, suspicious %v", e.RowKnown, e.Suspicious)
+	}
+}
+
+// A purge op with a valid clock on a member whose exit date has passed is
+// not suspicious.
+func TestPurgeOpAfterExitNotSuspicious(t *testing.T) {
+	exit := time.Now().AddDate(0, 0, -30).Format(time.DateOnly)
+	e := recordPurgeOp(t, exit, time.Now().Add(-time.Minute))
+	if !e.RowKnown || e.Suspicious {
+		t.Errorf("purge op after the exit: row known %v, suspicious %v", e.RowKnown, e.Suspicious)
+	}
 }
