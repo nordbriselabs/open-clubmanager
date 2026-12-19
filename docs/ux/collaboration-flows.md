@@ -63,7 +63,7 @@ UI texts are given in German, the primary language of the app. They go into
 |---|---|---|
 | Club with sync | **Zusammenarbeit** / „Verein gemeinsam verwalten“ | |
 | Local mode | „Nur auf diesem Gerät“ | |
-| Transport / sync root | **Speicherort** | „Gemeinsamer Ordner“ or „Server“ |
+| Transport / sync root | **Speicherort** | „Gemeinsamer Ordner“ or „Nextcloud direkt“ (WebDAV) |
 | Device | **Gerät** | Always with person and device name: „Erika – Laptop“ |
 | Role | **Rolle** | Vorstand, Kassierer, Schriftführer, Übungsleiter, Gerätewart |
 | Scope | **Bereich** | Only in role descriptions: „Mitglieder“, „Kontaktdaten“, „Bankdaten“, „Finanzen“, „Inventar“, „Verwaltung“ |
@@ -156,9 +156,6 @@ Wo sollen die gemeinsamen Daten liegen?
 ( ) Nextcloud direkt (ohne Sync-Programm)
     Adresse: [https://cloud.beispiel.de/remote.php/dav/files/…]
     Benutzer: [        ]  App-Passwort: [        ]  [Wie geht das?]
-
-( ) Eigener Server
-    Adresse: [https://verein.beispiel.de]
 ```
 
 - **Folder suggestions:** the app looks for typical sync folders
@@ -272,7 +269,6 @@ Das geht nicht über Open ClubManager, sondern bei eurem Anbieter.
   provider's own help page. Screenshots go out of date with every provider
   UI change and nobody can maintain them reliably.
 - The guide shows the folder name to share.
-- For „Eigener Server“ this step is skipped.
 
 ### Step 3 – Einladungscode
 
@@ -309,8 +305,8 @@ From [F1](#f1-first-start) → „Ich habe eine Einladung“.
    saved in that case, so the person can simply correct the code.
 2. **Speicherort:**
    - The code only identifies the invite. The app asks where the club's data
-     is: „Gemeinsamer Ordner“, „Nextcloud direkt“ or „Server“. A QR code or
-     link for WebDAV/server already contains the address.
+     is: „Gemeinsamer Ordner“ or „Nextcloud direkt“ (WebDAV). A QR code or
+     link for WebDAV already contains the address.
    - For a folder: „Wähle den Ordner aus, den <Einladende Person> mit dir
      geteilt hat.“ The app offers detected folders that contain a club, and
      „Anderen Ordner angeben …“ with a path field and „Durchsuchen …“, as in
@@ -390,7 +386,7 @@ Settings → Zusammenarbeit → Personen & Geräte:
 ```
 Erika Mustermann           Kassierer         [Rolle ändern] [⋯]
    Laptop                  zuletzt aktiv: heute 14:02
-   Handy                   zuletzt aktiv: vor 3 Tagen
+   Vereins-PC              zuletzt aktiv: vor 3 Tagen
 Max Muster                 Übungsleiter      [Rolle ändern] [⋯]
    PC                      zuletzt aktiv: vor 2 Wochen
 ```

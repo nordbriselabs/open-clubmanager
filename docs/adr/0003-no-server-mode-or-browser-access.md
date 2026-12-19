@@ -71,7 +71,7 @@ device, immutable signed change files, field-level last-writer-wins, scopes
 with per-scope keys, signed ACL, device identity, invitation, revocation,
 recovery, `LocalFolderTransport` and `WebDAVTransport`.
 
-### Changes to the specification
+### Changes to other documents
 
 `docs/sync-protocol.md` is changed in the same pull request:
 
