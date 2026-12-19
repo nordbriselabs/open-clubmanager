@@ -376,8 +376,9 @@ the higher value always wins. Purges of the replaced database
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
 is unknown or unreadable, the blocking path below applies and the app warns
-that erased values may be back in the restored data. Own files the backup still wanted to upload at a
-`seq` the replaced database had already used are dropped. The state of the
+that erased values may be back in the restored data. Own files the backup
+still wanted to upload at a `seq` the replaced database had already used are
+dropped. The state of the
 replaced database is read only after nothing can write to it any more (no
 sync run or admin action is in progress); if a running one does not end
 within 30 seconds (for example while the folder is unreachable), the restore
@@ -841,10 +842,14 @@ enough. It then rebuilds the scope from that snapshot (as after a revocation,
 [§17.4](#174-revoking-a-device)): it loads the snapshot, re-applies its own
 changes from `sync_history` and `sync_outbox` and replays the other streams
 after the frontiers. Every other gap is an ordinary gap
-([§13.1](#131-discovery)): the stream waits. Its unsent changes are kept and uploaded with their
-original HLC; they win or lose by [§14.1](#141-fields), and changes to erased
-values are ignored ([§15.3](#153-erasure-gdpr)). The device trusts the
-snapshot's author as described in §15.1.
+([§13.1](#131-discovery)): the stream waits. If a valid snapshot covers the
+missing `seq` but is younger than 90 days (a replacement base, ADR 0004,
+section 7), the sync status shows the stream as "waiting for a base
+snapshot" with the date it becomes usable, not as an ordinary gap. Its
+unsent changes are kept and uploaded with their original HLC; they win or
+lose by [§14.1](#141-fields), and changes to erased values are ignored
+([§15.3](#153-erasure-gdpr)). The device trusts the snapshot's author as
+described in §15.1.
 
 ### 15.3 Erasure (GDPR)
 
@@ -859,18 +864,28 @@ rationale and the list of tables and columns erased for a member:
    `created_at`, `updated_at` or `deleted_at`. `["*"]` means all other
    columns of the row in the applying device's schema, including columns
    added later, and the op MUST carry `set.deleted_at` and nothing else in
-   `set`. With a list of columns, `set` MUST NOT name a listed column.
+   `set`. The schema version that introduces purges admits only `["*"]`; a
+   purge with a list of columns is invalid there (check 11). A later schema
+   version may admit lists with an amendment of ADR 0004; then `set` MUST
+   NOT name a listed column.
 2. **Receiver checks** ([§13.2](#132-verification), check 11). A purge op is
    valid only if its table is on the allowlist of the segment's schema
-   version (the tables of ADR 0004, section 3; never the finance and SEPA
-   tables, `finance_transaction_bank` or `donors`; the list is extended only
-   with a new schema version) and its author has `rw` on `admin`, besides
-   `rw` on the scope, in the segment's `acl_version`. An invalid purge op
-   makes the segment invalid. Whether the member has left is checked by the
-   author's app only: a receiver check against applied state would depend on
-   arrival order. Instead every device lists applied purges of members with
-   author and time, and admin devices warn when the member had neither an
-   exit date on or before the purge's date nor a tombstone just before it.
+   version and its `purge` has a form that version admits, and its author
+   has `rw` on `admin`, besides `rw` on the scope, in the segment's
+   `acl_version`. The allowlist is a fixed constant of `(table, scope)`
+   pairs per schema version (the tables of ADR 0004, section 3; never the
+   finance and SEPA tables, `finance_transaction_bank` or `donors`). It is
+   not derived from the tables of a scope, so a table added to a scope later
+   is not covered; the list is extended only with a new schema version. An
+   invalid purge op makes the segment invalid. Whether the member has left
+   is checked by the author's app only: a receiver check against applied
+   state would depend on arrival order. Instead every device lists every
+   applied purge op (table, author, time, member), and admin devices warn
+   unless the member of the row (`members.id`, `member_id`, or for
+   `member_guardians` also `guardian_member_id`) had an exit date on or
+   before the purge's date or a tombstone just before it; an unknown row or
+   member warns too. The warning reads arrival-dependent state, so admin
+   devices may warn differently; it never changes what is applied.
 3. Every device writes the **erased value** to each purged column: `NULL` if
    the column is nullable, otherwise its constant default, otherwise `''`
    (text) or `0` (number). Row id, tombstone and field clocks are kept.
@@ -1250,7 +1265,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
 | Admin-signed snapshot | May contain incorrect state even though its signature is valid | New devices trust the authorized signer unless they can replay retained segments; a signature is not proof of correct derivation ([§15.1](#151-snapshots)). |
 | Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, and its purge marks are bound to the same allowlist as purge ops ([§15.3](#153-erasure-gdpr)), so it gains no write or erase power it does not already have. Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
-| Authorized writer or compromised device writes purge ops | Irreversible loss of member data on every updated device, also across a backup restore (purges are carried over) | Receiver-side rules: only tables on the allowlist of the schema version (never finance or SEPA records, `finance_transaction_bank`, `donors`), author needs `rw` on `admin`, invalid purge ops quarantine the stream ([§13.2](#132-verification)). Honest apps require the app role ADMIN and a confirmed precondition. Every purge is attributed by the signed segment, listed in the sync status, and admin devices warn about purges of members who had not left. The user guide tells clubs to grant admin rights to few, trusted devices. The values remain only in backup files outside the app. |
+| Authorized writer or compromised device writes purge ops | Irreversible loss of member data on every updated device, also across a backup restore (purges are carried over) | Receiver-side rules: only `["*"]` purges on tables of the fixed allowlist of the schema version (never finance or SEPA records, `finance_transaction_bank`, `donors`), author needs `rw` on `admin`, invalid purge ops quarantine the stream ([§13.2](#132-verification)). Honest apps require the app role ADMIN and a confirmed precondition. Every purge is attributed by the signed segment, listed in the sync status, and admin devices warn about every purge, on any allowlisted table, of a row whose member had not left. The user guide tells clubs to grant admin rights to few, trusted devices. The values remain only in backup files outside the app. |
 | Erased values in the folder and on old devices | Segments still hold erased values until compaction; devices with an old app or offline for good keep them | Compaction after the retention period ([§15.2](#152-compaction)); purge ops are absorbing on every updated device ([§15.3](#153-erasure-gdpr)). Copies outside the protocol are named in the user documentation. |
 | Lost recovery kit + all admin devices lost | Club data can no longer be administered | The kit is printed. The UI reminds users to keep it safe. |
 | Stolen device | Local SQLite holds decrypted data | Revoke the device. The setup recommends OS disk encryption. Keys are stored in the OS keychain or encrypted with a passphrase. |

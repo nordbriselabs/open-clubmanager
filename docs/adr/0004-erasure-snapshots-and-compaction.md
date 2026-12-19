@@ -86,6 +86,12 @@ A purge op is an op with the field `purge` (§10):
   primary key column, a foreign key column, `created_at`, `updated_at` or
   `deleted_at`; such an op is invalid. With a list of columns, `set` MUST NOT
   name any of the listed columns; such an op is invalid too.
+- **Only `["*"]` in this version.** The erasure flow (sections 1 and 3)
+  writes only `["*"]`. The allowlist of the schema version that introduces
+  purges (section 2.1) therefore admits only `["*"]`: a purge op with a list
+  of columns is invalid there. The list form and its rules stay in the
+  format so that a later schema version can allow it, but only together with
+  an amendment of this ADR that names the tables and columns it applies to.
 - `["*"]` means every column of the row except primary key columns, foreign
   key columns, `created_at`, `updated_at` and `deleted_at`, evaluated against
   the local schema of the applying device, and it also covers columns that a
@@ -130,22 +136,31 @@ the checks every op gets (§13.2, `rw` on the scope of its table), a purge op
 is valid only if all of these hold:
 
 1. **Allowlist.** Its table is one of the tables of section 3, in the scope
-   named there. Purge ops on any other table are invalid, in particular on
+   named there, and its `purge` is `["*"]` (section 2, "Only `["*"]` in this
+   version"). Purge ops on any other table are invalid, in particular on
    the finance and SEPA tables, `finance_transaction_bank` and `donors`. The
    allowlist belongs to the sync schema version: an op is checked against the
    list of the schema version of its segment, and the list is only extended
    together with a new schema version (§16) and an amendment of this ADR.
+   The allowlist is a **fixed constant per schema version**: a set of
+   `(table, scope)` pairs (and, for a later version that allows column
+   purges, the admitted columns) written out in the code. It is not derived
+   from `db.SyncedTables` or from the scope a table belongs to, so a table
+   added to a scope later is not covered until a new schema version lists
+   it explicitly.
 2. **Admin.** The author device has `rw` on `admin` in the ACL version named
    in the segment (`acl_version`), in addition to `rw` on the op's scope.
 3. **Shape.** The rules of section 2 above (no key or timestamp columns, `set`
-   of a `["*"]` op holds `deleted_at` only, `set` of a column purge does not
-   name a purged column).
+   of a `["*"]` op holds `deleted_at` only). The rule for `set` of a column
+   purge (it does not name a purged column) applies once a later schema
+   version admits column purges.
 
 An invalid purge op makes its segment invalid: the segment is rejected and
 the stream quarantined from that `seq` on, with a security warning on admin
 devices (§13.2, "Handling failures"). The same rules apply to the purge
 marks of every row in a snapshot (section 6): a snapshot with a purge mark on
-a table outside the allowlist of its schema version is invalid. The author
+a table outside the allowlist of its schema version, or with a list of
+columns where that version admits only `["*"]`, is invalid. The author
 rule of snapshots already requires `rw` on `admin`.
 
 **Why the precondition "left the club" is not checked on receipt.** Whether
@@ -156,12 +171,26 @@ two devices accept different sets of segments and break convergence (§13.2:
 the accepted set does not depend on arrival order). It would also not stop a
 malicious writer, who can set the exit date first in its own stream. The
 precondition is therefore enforced by the author's app (section 1), and the
-receiver makes every purge visible instead: each updated device lists
-applied purges of members (author device, time) in the sync status, and if
-the member had neither an exit date on or before the purge's date nor a
-tombstone in the device's state just before the purge was applied, admin
-devices show a security warning naming the author device. The warning never
-changes what is applied.
+receiver makes every purge visible instead:
+
+- Each updated device lists **every** applied purge op, on any table of the
+  allowlist, in the sync status: table, author device, time and the member
+  the row belongs to.
+- The member is resolved from the row as the device holds it just before
+  applying the purge: `members.id` for `members`, `member_id` for the other
+  tables, and for `member_guardians` both `member_id` and
+  `guardian_member_id`.
+- Admin devices show a security warning naming the author device unless at
+  least one of these members had an exit date on or before the purge's date
+  or a tombstone in the device's state just before the purge was applied.
+  If the row or its member is not known locally, the warning is shown too.
+  So a purge of the bank details, contacts or loans of an active member
+  warns just like a purge of the member row.
+- The warning reads the same arrival-dependent state that the validity
+  rules avoid, so two admin devices may warn differently about the same
+  purge (for example when one of them received a later exit date first).
+  This is acceptable because the warning never changes what is applied; it
+  only points an admin at a purge to check.
 
 ### 2.2 Local traces
 
@@ -313,11 +342,12 @@ explains why it is not erased (`docs/sync-protocol.md` §15.3).
 
 - A snapshot (§15.1) is derived from the local state after all purges, so it
   contains erased values only. Each row carries the purges applied to it
-  (`purge: ["*"]` or the list of columns) so that a device starting from the
-  snapshot keeps the absorbing rule for older ops that arrive later. The
-  `pending` part holds the scrubbed values. Purge marks in a snapshot are
-  checked by the rules of section 2.1 (allowlist of the snapshot's schema
-  version); a snapshot that violates them is invalid.
+  (`purge: ["*"]`, or a list of columns once a later schema version admits
+  it) so that a device starting from the snapshot keeps the absorbing rule
+  for older ops that arrive later. The `pending` part holds the scrubbed
+  values. Purge marks in a snapshot are checked by the rules of section 2.1
+  (allowlist and admitted forms of the snapshot's schema version); a
+  snapshot that violates them is invalid.
 - **Author:** a snapshot MUST be signed by a device that is active, has `rw`
   on `admin` and **`rw` on the snapshot's scope** in both the ACL version named
   in the header and the latest unambiguous ACL. `rw` on the scope replaces the
@@ -426,6 +456,9 @@ Then the device computes what it may delete:
 - **Snapshots:** a snapshot S of the scope that is not kept may be deleted if
   C covers it: `C.frontier[d] ≥ S.frontier[d]` for every stream. Snapshots
   that C does not cover stay until a later compaction.
+- Nothing else is ever deleted by compaction: not `club.json`, `acl/`,
+  `keys/`, `requests/`, `invites/`, not C, not segments above `L[d]`, and not
+  files whose names do not match §6.
 
 Keeping the newest snapshot of every other active author was chosen over
 blocking compaction until two admins have snapshots at or beyond `L`: it
@@ -435,9 +468,6 @@ compaction of a stream stops at the oldest kept snapshot; since every admin
 device writes a snapshot after applying a purge (section 7), erased values
 still leave the folder once each active admin device has synced, and an
 admin device that never syncs again should be revoked anyway.
-- Nothing else is ever deleted by compaction: not `club.json`, `acl/`,
-  `keys/`, `requests/`, `invites/`, not C, not segments above `L[d]`, and not
-  files whose names do not match §6.
 
 Order of the steps:
 
@@ -450,9 +480,9 @@ Order of the steps:
 5. Record locally which files were deleted (for the sync status view).
 
 An interruption after any step leaves a consistent folder: the kept snapshots
-and all segments after `L[d]` are still there, and the remaining older segments or snapshots
-are deleted by the next run. A failed `Delete` stops the run; nothing is
-re-created.
+and all segments after `L[d]` are still there, and the remaining older
+segments or snapshots are deleted by the next run. A failed `Delete` stops
+the run; nothing is re-created.
 
 The retention period is 90 days and not configurable in this version: a
 shorter period strands devices that are offline for a holiday or a season.
@@ -473,7 +503,11 @@ app (§15.3).
   an ordinary gap (§13.1): the stream waits. A compaction leaves such a
   snapshot (its base C). If C later became invalid and only a younger
   replacement exists (section 7), the stream waits until that snapshot is 90
-  days old.
+  days old. Meanwhile the sync status shows the stream as "waiting for a base
+  snapshot" (German "wartet auf Basis-Snapshot") with the date the snapshot
+  becomes usable, not as an ordinary gap, so the user does not look for a
+  missing file. The device keeps working on its other streams and keeps its
+  unsent changes.
 - It then rebuilds the scope from the usable snapshot (as `rebuild` does after
   a revocation today): it resets the scope's derived state, loads and verifies
   the snapshot, re-applies its own changes from `sync_history` and
@@ -589,7 +623,22 @@ writers.
    2.1, absorbing application with field clock markers (migration),
    erased values, scrubbing of all local traces, snapshot format with purges,
    schema version, restore carry-over, purge list and warning in the sync
-   status.
+   status. Requirements for this issue:
+   - The allowlist is a fixed constant per schema version: the `(table,
+     scope)` pairs of section 3, written out in the code, with only `["*"]`
+     admitted. It is not built from `db.SyncedTables` or from the tables of a
+     scope, so a table added to a scope later is not included implicitly.
+   - Tests show that a purge op on any synced table outside the list, in
+     particular every finance and SEPA table, `finance_transaction_bank`
+     and `donors`, and a purge op with a list of columns, make the segment
+     rejected and the stream quarantined; the same for a snapshot whose
+     purge marks break these rules.
+   - A test assigns every table of `db.SyncedTables` either to the list or
+     to an explicit "not erased" list, so a new synced table fails it until
+     someone decides (on the list with a new schema version, or not erased
+     with a reason, §15.3).
+   - Tests show the warning for a purge of a non-member table (for example
+     `member_bank_details`) of a member who has not left.
 2. **Erase a member, server and UI:** precondition, dialog, purge ops per the
    table in section 3, "erasure incomplete" list, user guide (including the
    note on who should hold admin rights).
