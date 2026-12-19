@@ -74,11 +74,26 @@ working tree). Handle each new PR right away as in step 1, items 2 to 5.
 
 ## Step 4: Dependabot PRs
 
-For each `dependabot[bot]` PR: `gh-read.mjs checks <n>`, then dispatch `reviewer` and
-`security-reviewer`. Both clean at the head SHA and CI green: run
-`node .claude/harness/bin/enqueue.mjs <n> <sha>`.
-Findings or red CI: no fix round (agents push only to `claude/` branches); list the PR and
-the findings in the report and leave it open.
+Agents merge Dependabot PRs the same way as their own: reviewed, green, then `enqueue.mjs`.
+They never push to a `dependabot/` branch and send Dependabot no command but a rebase.
+For each `dependabot[bot]` PR, oldest first:
+
+1. `gh-read.mjs pull <n>` for head SHA, `queued` and `conflicts`.
+2. `queued: true`: skip it. If it has been queued for more than a day (its `updated_at` is
+   older than 24 hours), list it in the report as stuck in the queue: GitHub keeps it out of
+   the queue until the head has every required check, and only the founder can take it out.
+3. `conflicts: true`: run `node .claude/harness/bin/gh-write.mjs dependabot-rebase <n>` and
+   leave the PR for a later run. A refusal (asked less than 24 hours ago) is not an error.
+4. `gh-read.mjs checks <n>`. `pending: true`: leave it for the next run. CI red: run
+   `gh-write.mjs dependabot-rebase <n>` once (main may have fixed it), list it in the report
+   and leave it.
+5. CI green: dispatch `reviewer` and `security-reviewer`. Both clean at the head SHA: run
+   `node .claude/harness/bin/enqueue.mjs <n> <sha>`. Exit 1 is a refusal: report its reason
+   (a PR that touches a rule file, such as a GitHub Actions update in `.github/`, is merged
+   by the founder).
+6. Findings: no fix round (agents push only to `claude/` branches); list the PR and the
+   findings in the report and leave it open. Do not close it: Dependabot would then skip
+   that version for good.
 
 ## Step 5: Report
 
