@@ -196,7 +196,7 @@ clears its flag.
 | `sync_field_clock` | Last writer per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`; `purged = 1` marks a column erased by a purge, and a row with column `*` a row purged with `["*"]` ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md)) |
 | `sync_outbox` | Local ops not yet written to a segment, in order, with scope and clock epoch |
 | `sync_conflicts` | Rows flagged as duplicate of a unique value, with the row that keeps it |
-| `sync_club`, `sync_acl`, `sync_keys`, `sync_key_drafts`, `sync_invites` | Identity layer: pinned club, accepted ACL chain, wrapped scope keys, invites |
+| `sync_club`, `sync_acl`, `sync_keys`, `sync_key_drafts`, `sync_invites` | Identity layer: pinned club, accepted ACL chain, wrapped scope keys, invites. While joining, `sync_club` also holds the hash of the own join request, when the device first saw itself `active`, the fixed checkpoint file (path, SHA-256 of the ciphertext, plaintext, receipt, time fixed), the re-read state of a file still syncing and `join_failed` with the reason ([ADR 0005](adr/0005-enrollment-checkpoint.md) sections 4, 7 and 8) |
 | `sync_streams` | Per `(device_id, scope)`: last accepted `seq` and file hash, status (`ok`, `waiting`, `quarantined`), consecutive failures, reason. For this device's own streams: the last segment written (next seq = seq + 1) |
 | `sync_scopes` | Snapshot each readable scope's local state started from |
 | `sync_uploads` | Segment and snapshot files written but not yet uploaded; retried with identical bytes |

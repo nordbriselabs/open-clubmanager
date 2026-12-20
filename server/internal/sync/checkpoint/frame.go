@@ -84,7 +84,9 @@ func (f *frame) verify(pub ed25519.PublicKey) error {
 
 // File is a parsed checkpoint plaintext whose body passed the strict
 // decoder. Its signature is checked separately with Verify, once the caller
-// knows the author's key (ADR 0005, section 5, check 6).
+// knows the author's key (ADR 0005, section 5, check 6). Until Verify
+// succeeds, the content is not trustworthy. Only Open makes a File that
+// Verify can accept; any other value fails with ErrBadSignature.
 type File struct {
 	// Plaintext is the complete framed plaintext, the input of Code.
 	Plaintext  []byte
@@ -94,7 +96,12 @@ type File struct {
 }
 
 // Verify checks the Ed25519 signature with the author's public key.
-func (f *File) Verify(pub ed25519.PublicKey) error { return f.f.verify(pub) }
+func (f *File) Verify(pub ed25519.PublicKey) error {
+	if f == nil || f.f == nil {
+		return ErrBadSignature
+	}
+	return f.f.verify(pub)
+}
 
 // Sign encodes c and returns the framed, signed plaintext.
 func Sign(c *Checkpoint, priv ed25519.PrivateKey) ([]byte, error) {

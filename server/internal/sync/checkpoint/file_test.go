@@ -85,6 +85,26 @@ func TestSignatureCoversMagicLengthAndBody(t *testing.T) {
 	}
 }
 
+// TestVerifyOfUnparsedValues checks that Verify on a value that did not come
+// from Open or OpenDone reports a bad signature instead of panicking.
+func TestVerifyOfUnparsedValues(t *testing.T) {
+	admin, _ := key("admin")
+	pub := admin.Public().(ed25519.PublicKey)
+	var nilFile *checkpoint.File
+	var nilDone *checkpoint.DoneFile
+	for name, verify := range map[string]func(ed25519.PublicKey) error{
+		"nil file":        nilFile.Verify,
+		"zero file":       (&checkpoint.File{}).Verify,
+		"nil done file":   nilDone.Verify,
+		"zero done file":  (&checkpoint.DoneFile{}).Verify,
+		"file with bytes": (&checkpoint.File{Plaintext: signedSample(t)}).Verify,
+	} {
+		if err := verify(pub); !errors.Is(err, checkpoint.ErrBadSignature) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestOpenRejectsFraming(t *testing.T) {
 	plain := signedSample(t)
 	withLen := func(n uint32, total int) []byte {

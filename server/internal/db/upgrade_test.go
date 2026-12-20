@@ -281,6 +281,14 @@ var upgradeSeeds = map[int64][]seedRow{
 	32: {
 		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_request_hash": []byte(strings.Repeat("h", 32))}},
 	},
+	33: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
+			"join_active_seen_at": tsMar, "checkpoint_path": "checkpoints/" + uid(205) + "/0123456789abcdef0123456789abcdef.ckp",
+			"checkpoint_file_hash": []byte(strings.Repeat("c", 32)), "checkpoint_plaintext": []byte("OCK1 synthetic"),
+			"checkpoint_receipt": "0731", "checkpoint_fixed_at": tsMar, "checkpoint_reread_path": "checkpoints/" + uid(205) + "/0123456789abcdef0123456789abcdef.ckp",
+			"checkpoint_reread_count": 2, "checkpoint_reread_at": tsMar, "join_failed": "several_files",
+		}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

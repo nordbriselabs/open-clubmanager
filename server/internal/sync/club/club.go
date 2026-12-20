@@ -68,6 +68,8 @@ type Club struct {
 	blocked string
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
+	// CheckpointRereads replaces DefaultCheckpointRereads in tests.
+	CheckpointRereads []time.Duration
 }
 
 // Genesis returns the pinned club.json.

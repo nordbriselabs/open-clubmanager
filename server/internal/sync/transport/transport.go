@@ -4,9 +4,11 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"slices"
@@ -23,6 +25,9 @@ var (
 	// ErrInvalidPath is returned for paths that are not clean, relative,
 	// slash-separated names inside the sync root.
 	ErrInvalidPath = errors.New("transport: invalid path")
+	// ErrTooLarge is returned by GetLimited when the file has more bytes
+	// than the limit.
+	ErrTooLarge = errors.New("transport: file larger than the limit")
 )
 
 // FileInfo describes one file.
@@ -40,6 +45,10 @@ type Transport interface {
 	// "" lists everything.
 	List(ctx context.Context, prefix string) ([]FileInfo, error)
 	Get(ctx context.Context, path string) ([]byte, error)
+	// GetLimited reads a file of at most limit bytes. It stops reading after
+	// limit+1 bytes and fails with ErrTooLarge for a larger file, so a file
+	// that grows between List and the read cannot exhaust memory.
+	GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
 	// Create writes a new file. It MUST fail with ErrExists if the path exists.
 	Create(ctx context.Context, path string, data []byte) error
 	// Delete is used only for compaction and join requests. Deleting a path
@@ -87,6 +96,33 @@ func (m *Memory) Get(_ context.Context, path string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNotExist, path)
 	}
 	return slices.Clone(b), nil
+}
+
+func (m *Memory) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if err := CheckPath(path); err != nil {
+		return nil, err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("transport: negative limit %d", limit)
+	}
+	b, err := m.Get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return readLimited(bytes.NewReader(b), limit)
+}
+
+// readLimited reads r up to limit bytes. It reads at most limit+1 bytes and
+// returns ErrTooLarge if there are more than limit.
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%w: more than %d bytes", ErrTooLarge, limit)
+	}
+	return b, nil
 }
 
 func (m *Memory) Create(_ context.Context, path string, data []byte) error {
