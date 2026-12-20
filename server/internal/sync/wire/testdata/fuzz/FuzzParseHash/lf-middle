@@ -1,0 +1,2 @@
+go test fuzz v1
+string("sha256:LXEWQrcmsEQBYnyp-6wy9\nchTD7GQPMTbAiWHF5IaSIE")
