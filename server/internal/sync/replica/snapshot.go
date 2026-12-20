@@ -182,13 +182,19 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 	}
 	for i := range s.Rows {
 		r := &s.Rows[i]
-		normalize(r.PK)
+		if err := op.NormalizeMap(r.PK); err != nil {
+			return nil, fmt.Errorf("%w: snapshot %s pk: %v", ErrInvalidOp, r.T, err)
+		}
 		set := map[string]any{}
 		for c, cell := range r.Cells {
 			if err := checkClock(cell.Clock, true); err != nil {
 				return nil, fmt.Errorf("%w: snapshot %s.%s: %v", ErrInvalidOp, r.T, c, err)
 			}
-			cell.V = op.Normalize(cell.V)
+			v, err := op.NormalizeChecked(cell.V)
+			if err != nil {
+				return nil, fmt.Errorf("%w: snapshot %s.%s: %v", ErrInvalidOp, r.T, c, err)
+			}
+			cell.V = v
 			r.Cells[c] = cell
 			set[c] = cell.V
 		}
@@ -208,8 +214,12 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 	}
 	for i := range s.Pending {
 		ch := &s.Pending[i]
-		normalize(ch.PK)
-		normalize(ch.Set)
+		if err := op.NormalizeMap(ch.PK); err != nil {
+			return nil, fmt.Errorf("%w: snapshot pending %s pk: %v", ErrInvalidOp, ch.T, err)
+		}
+		if err := op.NormalizeMap(ch.Set); err != nil {
+			return nil, fmt.Errorf("%w: snapshot pending %s set: %v", ErrInvalidOp, ch.T, err)
+		}
 		o := op.Op{T: ch.T, PK: ch.PK, HLC: ch.Clock.HLC, Set: ch.Set, Purge: ch.Purge}
 		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
@@ -234,12 +244,6 @@ func checkClock(c Clock, zeroOK bool) error {
 	}
 	_, err := hlc.Parse(c.HLC)
 	return err
-}
-
-func normalize(m map[string]any) {
-	for k, v := range m {
-		m[k] = op.Normalize(v)
-	}
 }
 
 // Load applies a snapshot through the applier: rows with their per-field

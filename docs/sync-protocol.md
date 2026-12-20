@@ -519,6 +519,12 @@ Rules:
 - Ops MUST NOT contain `updated_at`. Each device derives it locally.
 - Values are JSON strings, numbers, booleans or `null`. Money is integer cents.
   Dates are ISO-8601 strings.
+- A number in `pk` or `set` MUST be representable as a signed 64-bit integer
+  or as a finite IEEE-754 double. A number outside both ranges (for example
+  `1e700`, which would read as infinity) makes the op malformed; readers
+  reject the segment ([§13.2](#132-verification) rule 9) or snapshot that
+  contains it like any other malformed file. NaN and infinity have no JSON
+  form, so writers cannot produce them.
 - Rows of append-only tables are inserted once and never changed.
 
 ## 11. Segments
@@ -675,7 +681,8 @@ A segment is **accepted** only if all of these hold:
 8. Decryption succeeds, and every op's HLC is within the segment's
    `hlc_min`/`hlc_max` range; those header values equal the actual minimum and
    maximum HLCs in the batch.
-9. The batch is non-empty, and every op targets a table of `scope`.
+9. The batch is non-empty, every op is well-formed
+   ([§10](#10-change-operations)), and every op targets a table of `scope`.
 10. `schema` <= the local app's schema version. If not, the stream waits and
     the user is asked to update ([§16](#16-schema-evolution)).
 11. Every op with `purge` meets the validity rules of

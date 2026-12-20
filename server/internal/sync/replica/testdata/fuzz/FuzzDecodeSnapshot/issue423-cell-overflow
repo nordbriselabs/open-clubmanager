@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"rows\":[{\"t\":\"members\",\"pk\":{\"id\":\"m\"},\"cells\":{\"comment\":{\"v\":1e700,\"e\":0,\"h\":\"\",\"d\":\"\"}}}],\"pending\":[]}")

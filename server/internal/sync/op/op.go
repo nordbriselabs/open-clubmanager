@@ -5,8 +5,15 @@ package op
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 )
+
+// ErrNumber is returned for a number that is neither an int64 nor a finite
+// float64 (§10): 1e700 overflows to infinity when read, and NaN or infinity
+// cannot be written as JSON again.
+var ErrNumber = errors.New("op: number is neither an int64 nor a finite float64")
 
 // Op changes one row.
 type Op struct {
@@ -40,29 +47,63 @@ func DecodePK(s string) (map[string]any, error) {
 	if err := decode(s, &pk); err != nil {
 		return nil, fmt.Errorf("op: decode pk %q: %w", s, err)
 	}
-	for k, v := range pk {
-		pk[k] = Normalize(v)
+	if err := NormalizeMap(pk); err != nil {
+		return nil, fmt.Errorf("op: decode pk %q: %w", s, err)
 	}
 	return pk, nil
 }
 
-// EncodeValue returns the JSON text of a column value.
-func EncodeValue(v any) string {
-	b, err := json.Marshal(Normalize(v))
+// EncodeValue returns the JSON text of a column value. A value that is not
+// an op value (NaN or an infinite float, which a REAL column can hold) is an
+// error, never a panic.
+func EncodeValue(v any) (string, error) {
+	n, err := NormalizeChecked(v)
 	if err != nil {
-		panic(fmt.Sprintf("op: encode value %v: %v", v, err))
+		return "", err
 	}
-	return string(b)
+	b, err := json.Marshal(n)
+	if err != nil {
+		return "", fmt.Errorf("op: encode value %v: %w", v, err)
+	}
+	return string(b), nil
 }
 
 // DecodeValue parses the form written by EncodeValue. Integral numbers come
-// back as int64.
+// back as int64; other numbers must be finite float64 values (ErrNumber).
 func DecodeValue(s string) (any, error) {
 	var v any
 	if err := decode(s, &v); err != nil {
 		return nil, fmt.Errorf("op: decode value %q: %w", s, err)
 	}
-	return Normalize(v), nil
+	n, err := NormalizeChecked(v)
+	if err != nil {
+		return nil, fmt.Errorf("op: decode value %q: %w", s, err)
+	}
+	return n, nil
+}
+
+// NormalizeChecked is Normalize for values read from outside (segments,
+// snapshots, stored JSON): it also fails with ErrNumber for a number that is
+// neither an int64 nor a finite float64, such as 1e700, which Normalize
+// would turn into +Inf.
+func NormalizeChecked(v any) (any, error) {
+	n := Normalize(v)
+	if f, ok := n.(float64); ok && (math.IsInf(f, 0) || math.IsNaN(f)) {
+		return nil, fmt.Errorf("%w: %v", ErrNumber, v)
+	}
+	return n, nil
+}
+
+// NormalizeMap applies NormalizeChecked to every value of m in place.
+func NormalizeMap(m map[string]any) error {
+	for k, v := range m {
+		n, err := NormalizeChecked(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", k, err)
+		}
+		m[k] = n
+	}
+	return nil
 }
 
 func decode(s string, out any) error {
@@ -73,7 +114,9 @@ func decode(s string, out any) error {
 
 // Normalize maps a Go or SQLite column value to the types ops carry: nil,
 // string, int64, float64 or bool. Two values are equal in the protocol iff
-// their normalized forms are ==.
+// their normalized forms are ==. It does not check the range of numbers: a
+// json.Number beyond float64 becomes ±Inf. Values read from outside go
+// through NormalizeChecked.
 func Normalize(v any) any {
 	switch x := v.(type) {
 	case int:
