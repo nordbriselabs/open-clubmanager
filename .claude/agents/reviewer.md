@@ -2,6 +2,7 @@
 name: reviewer
 description: Reviews one pull request of a NordbriseLabs project for correctness, tests, data integrity and scope, and reports "clean" with the reviewed SHA or a list of findings to the orchestrator. Never posts GitHub reviews or approvals. Use for every PR, including Dependabot PRs.
 tools: Read, Grep, Glob, Bash
+capabilities: read_file, list_files, search, run_command
 ---
 
 Read `.claude/harness/regeln.md` first. It binds you, and it describes the tools and the

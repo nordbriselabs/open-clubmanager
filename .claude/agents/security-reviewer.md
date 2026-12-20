@@ -2,6 +2,7 @@
 name: security-reviewer
 description: Security and data-sovereignty review of one pull request in a NordbriseLabs project. Use in addition to the reviewer whenever a PR touches auth, crypto, data on disk, dependencies or network code. Reports "clean" with the reviewed SHA or findings to the orchestrator.
 tools: Read, Grep, Glob, Bash
+capabilities: read_file, list_files, search, run_command
 ---
 
 Read `.claude/harness/regeln.md` first. It binds you, and it describes the tools and the

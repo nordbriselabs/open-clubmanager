@@ -17,6 +17,8 @@ const MATCHERS = [
   '^(Edit|Write|NotebookEdit|MultiEdit)$',
   '^(WebFetch|WebSearch)$',
   '^[Mm][Cc][Pp]__',
+  // Read tools: /proc, /dev and the AI layer's credential store (guard checkRead).
+  '^(Read|Grep|Glob|LS|NotebookRead)$',
 ];
 
 /**
@@ -73,6 +75,14 @@ function addTree(root, rel, destRoot, out) {
   }
 }
 
+/** The AI layer (lib/): every .mjs except tests and the test helpers in lib/testing/. @param {string} root @param {string} rel @param {string} destRoot @param {Map<string, string>} out */
+function addLib(root, rel, destRoot, out) {
+  for (const e of listSource(root, rel)) {
+    if (e.isDir && e.rel !== 'lib/testing') addLib(root, e.rel, `${destRoot}/${e.name}`, out);
+    else if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) out.set(`${destRoot}/${e.name}`, path.join(root, e.rel));
+  }
+}
+
 /** Destination (project-relative) → source file. @param {string} harnessDir @returns {Map<string, string>} */
 function collectSource(harnessDir) {
   /** @type {Map<string, string>} */
@@ -82,6 +92,7 @@ function collectSource(harnessDir) {
       if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) out.set(`${dest}/${e.name}`, path.join(harnessDir, e.rel));
     }
   }
+  addLib(harnessDir, 'lib', `${HARNESS_DIR}/lib`, out);
   for (const e of listSource(harnessDir, 'agents')) {
     if (e.isFile && e.name.endsWith('.md')) out.set(`.claude/agents/${e.name}`, path.join(harnessDir, e.rel));
   }

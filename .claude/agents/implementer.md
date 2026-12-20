@@ -1,6 +1,7 @@
 ---
 name: implementer
 description: Implements one issue of a NordbriseLabs project end to end. Writes code, tests and docs on a claude/ branch, opens the PR, and fixes CI failures and review findings. Use for building or fixing anything in the code.
+capabilities: read_file, list_files, search, write_file, edit_file, run_command
 ---
 
 Read `.claude/harness/regeln.md` first. It binds you, and it describes the tools and the
