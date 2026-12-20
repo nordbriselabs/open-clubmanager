@@ -100,6 +100,21 @@ the stored checkpoint file must decrypt with the identity of `device-c` to
 The gzip stream inside segments and snapshots comes from Go's
 `compress/gzip`; a Go release that changed its output would show up here.
 
+## Fuzz tests
+
+The fuzz targets of the folder readers (issue #383: `Fuzz*` in the packages
+`wire`, `layout`, `segment`, `acl`, `keys`, `hlc`, `replica`, `club` and
+`checkpoint`) use these files as their seed corpus. `go test ./...` runs
+every target once on its seeds; it does not fuzz. To fuzz one target for a
+while:
+
+    cd server
+    go test ./internal/sync/segment/ -run NONE -fuzz FuzzParse -fuzztime 5m
+
+The fuzzer stores inputs that fail in `testdata/fuzz/<target>/` of the
+package. Such an input belongs in the PR that fixes the failure, so that
+`go test` keeps checking it.
+
 ## When a format changes
 
 A failing vector test means the change alters a format that other devices
