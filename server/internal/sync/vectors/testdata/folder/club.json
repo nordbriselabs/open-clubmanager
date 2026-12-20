@@ -1,0 +1,9 @@
+{
+  "type": "ocm.club",
+  "protocol": 1,
+  "club_id": "0190f5c2-7b1e-7c3a-9d2e-4b8a1f6e3c21",
+  "name": "TSV Beispielstadt e.V.",
+  "created_at": "2026-10-11T08:00:00Z",
+  "root_sign_pub": "5zUeRGhRsVcaWmb--FKT5jEx8AyPzxBSNU6VJ9JJy6g",
+  "root_age_recipient": "age1ze8uxpk4mqz0jjksc0m5xf6uqp69pymnuvruwu2s5ym0w3a0wcgshash2z"
+}
