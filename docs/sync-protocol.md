@@ -1447,7 +1447,38 @@ clients MUST re-evaluate that device's entire stream against the final cutoff.
 Any previously applied segment above the cutoff becomes invalid; clients MUST
 rebuild the affected scope from a snapshot whose frontiers do not exceed the
 cutoffs and the remaining accepted segment prefixes. A snapshot frontier at a
-revoked device's cutoff sequence MUST match the cutoff hash. Rebuild all
+revoked device's cutoff sequence MUST match the cutoff hash. The snapshot of
+a scope named by the device's pinned enrollment checkpoint is chosen as on
+joining ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and 7:
+the pinned snapshot, a replacement only as section 7 allows, never an older
+one). Such a snapshot is used for a rebuild only if it reaches, for every
+stream of another device, the higher of the stream's floor and the position
+this device already verified (for a revoked device at most its cutoff): its
+frontier is at or beyond that position, or the segments after its frontier
+up to it are present and verifying (§13.2), chaining from the frontier hash
+to the verified hash at that position (the floor hash or, for a revoked
+device, the cutoff hash where that is the higher one). A frontier exactly at
+that position MUST carry the verified hash. A frontier beyond it MUST NOT
+chain back to another hash at it: when the segment files between the
+position and the frontier are present and each has the hash its successor
+names, the hash they name at the position MUST be the verified one; when
+one is missing or another file, the hash there is unknown and the frontier
+counts as reaching it. For a device revoked with a cutoff for the scope
+(§13.2 rule 6), the segments from the higher of the frontier and the
+position up to the cutoff MUST also be present, signed by that device and
+chain to the cutoff hash, even where this device's own stream forked at the
+cutoff and so does not know the hash below it; only the segments up to the
+position are applied. A missing or unverifiable
+segment means the snapshot does not reach it, and the next candidate is
+tried; a different hash at a verified position, or a validly signed chain
+that ends at the cutoff with another hash than the cutoff's, is a fork and
+is reported with a security warning, also when it is found only at a
+replacement candidate. The client applies exactly the segments it verified
+for this check in the same transaction as the reset, after the snapshot and
+its own changes, and rolls the transaction back if a stream then ends short
+of its position; a file that changes or disappears afterwards cannot roll
+back verified data. Every other scope uses the rule "Choice of snapshot" of
+[§15.1](#151-snapshots). Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
 from invalidated segments is forbidden. Until the required prefixes and hash
