@@ -224,6 +224,10 @@ type Applier struct {
 	ctx     context.Context
 	tx      *sql.Tx
 	touched map[string]map[string]bool // table -> pk text
+	// ignoreRefs skips the check for referenced rows. Only the scratch
+	// databases of a replay comparison use it (replay.go): there no change
+	// waits for a row of another scope.
+	ignoreRefs bool
 }
 
 // NewApplier returns an applier on tx. The caller runs the transaction with
@@ -327,6 +331,9 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 		}
 	}
 	for _, fk := range m.fks {
+		if a.ignoreRefs {
+			break
+		}
 		v, written := win[fk.from]
 		if !written && !exists {
 			v = ch.PK[fk.from]

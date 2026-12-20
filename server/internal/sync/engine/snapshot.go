@@ -97,27 +97,10 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 // segment by segment). Newer snapshots only matter once compaction deletes
 // segments, which is not implemented either.
 func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
-	files, err := e.Tr.List(ctx, "snapshots/"+string(s)+"/")
+	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	type cand struct {
-		path string
-		en   layout.Entry
-	}
-	var cands []cand
-	for _, f := range files {
-		en, ok := layout.Parse(f.Path)
-		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
-			cands = append(cands, cand{f.Path, en})
-		}
-	}
-	sort.Slice(cands, func(i, j int) bool {
-		if cands[i].en.HLC != cands[j].en.HLC {
-			return cands[i].en.HLC < cands[j].en.HLC
-		}
-		return cands[i].path < cands[j].path
-	})
 	for _, c := range cands {
 		raw, err := e.Tr.Get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
@@ -136,6 +119,35 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 		}
 	}
 	return nil, nil
+}
+
+// snapshotFile is a snapshot file of the folder whose name matches §6.
+type snapshotFile struct {
+	path string
+	en   layout.Entry
+}
+
+// snapshotFiles lists the snapshot files of scope s, oldest first (by HLC,
+// then path).
+func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile, error) {
+	files, err := e.Tr.List(ctx, "snapshots/"+string(s)+"/")
+	if err != nil {
+		return nil, err
+	}
+	var cands []snapshotFile
+	for _, f := range files {
+		en, ok := layout.Parse(f.Path)
+		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
+			cands = append(cands, snapshotFile{f.Path, en})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].en.HLC != cands[j].en.HLC {
+			return cands[i].en.HLC < cands[j].en.HLC
+		}
+		return cands[i].path < cands[j].path
+	})
+	return cands, nil
 }
 
 // verifySnapshot checks a snapshot as §15.1 requires and returns nil if it
