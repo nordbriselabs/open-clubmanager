@@ -1,0 +1,87 @@
+{
+  "type": "ocm.acl",
+  "club_id": "0190f5c2-7b1e-7c3a-9d2e-4b8a1f6e3c21",
+  "version": 1,
+  "prev": null,
+  "author": "root",
+  "created_hlc": "019a00000000-0000",
+  "roles": {
+    "board": {
+      "admin": "rw",
+      "finance": "rw",
+      "inventory": "rw",
+      "members.bank": "rw",
+      "members.contact": "rw",
+      "members.core": "rw"
+    },
+    "coach": {
+      "inventory": "r",
+      "members.core": "r"
+    },
+    "equipment_manager": {
+      "inventory": "rw",
+      "members.core": "r"
+    },
+    "secretary": {
+      "inventory": "r",
+      "members.contact": "rw",
+      "members.core": "rw"
+    },
+    "treasurer": {
+      "finance": "rw",
+      "inventory": "r",
+      "members.bank": "rw",
+      "members.contact": "r",
+      "members.core": "r"
+    }
+  },
+  "devices": [
+    {
+      "device_id": "5efgxsgi3ix3bpeqqdba6cwzwi",
+      "sign_pub": "NLO6JChZziw76J1Gab5CIUSGuheqk3ZSQ-sxEiNV9Fc",
+      "age_recipient": "age1nayw6l5q9pc0t9pqe6hrj6cjzergex5al877z68pnl2lptjd940snk8gvt",
+      "person": "Testperson A",
+      "device_name": "Laptop",
+      "role": "board",
+      "status": "active",
+      "added_in": 1
+    }
+  ],
+  "epochs": {
+    "admin": 1,
+    "finance": 1,
+    "inventory": 1,
+    "members.bank": 1,
+    "members.contact": 1,
+    "members.core": 1
+  },
+  "clock_epochs": {
+    "admin": 1,
+    "finance": 1,
+    "inventory": 1,
+    "members.bank": 1,
+    "members.contact": 1,
+    "members.core": 1
+  },
+  "key_checks": {
+    "admin": [
+      "sha256:bJFKS-Xruj9kPkj96WbhrkF79rQ60ESyFJfVbUrOvzA"
+    ],
+    "finance": [
+      "sha256:hPiHKNJLa_LpuaGa-dKMVmeSkGfLeA2vPi-7qpDBQS8"
+    ],
+    "inventory": [
+      "sha256:Tbts2xu8exV7oyPOxubmTThJfFyyYRJuLWzbWIClImU"
+    ],
+    "members.bank": [
+      "sha256:OGT8n8ahaGinFV7vzAXoED-fbBxhxzQiL6MpWSrU4rE"
+    ],
+    "members.contact": [
+      "sha256:HvKhO68bZm1SF4FH1zJVAibWBLsADndLlDXITJukEho"
+    ],
+    "members.core": [
+      "sha256:M1GpVWzGQwqRX24XZqrUgV8RZh7d3XkvDy85c46e_WY"
+    ]
+  },
+  "min_schema": 1
+}

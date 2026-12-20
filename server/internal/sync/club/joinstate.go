@@ -68,9 +68,15 @@ func InviteMarker(id, secret []byte) string {
 }
 
 func (c *Club) markerBytes(inv *Invite) []byte {
+	return encodeInviteMarker(c.genesis.ClubID, inv.ExpiresAt, inv.UsedAt != nil)
+}
+
+// encodeInviteMarker returns the content of invites/<marker>.json. The
+// format is frozen by the test vectors (package vectors).
+func encodeInviteMarker(clubID string, expiresAt time.Time, used bool) []byte {
 	raw, _ := json.Marshal(inviteMarker{
-		Type: inviteMarkerType, ClubID: c.genesis.ClubID,
-		ExpiresAt: inv.ExpiresAt.UTC().Format(time.RFC3339), Used: inv.UsedAt != nil,
+		Type: inviteMarkerType, ClubID: clubID,
+		ExpiresAt: expiresAt.UTC().Format(time.RFC3339), Used: used,
 	})
 	return raw
 }
@@ -176,6 +182,10 @@ type joinRejection struct {
 	By       string `json:"by"`
 }
 
+// encodeRejection returns the content of requests/<device_id>.rejected.json.
+// The format is frozen by the test vectors (package vectors).
+func encodeRejection(r joinRejection) ([]byte, error) { return json.MarshalIndent(r, "", "  ") }
+
 // writeRejection tells the device of a rejected request about the rejection.
 // Callers hold c.mu.
 func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
@@ -190,9 +200,9 @@ func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
 	}
 	var req joinRequest
 	_ = json.Unmarshal(reqRaw, &req)
-	raw, err := json.MarshalIndent(joinRejection{
+	raw, err := encodeRejection(joinRejection{
 		Type: rejectionType, ClubID: c.genesis.ClubID, DeviceID: deviceID, InviteID: req.InviteID, By: c.dev.ID,
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}
