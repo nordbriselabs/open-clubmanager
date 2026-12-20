@@ -157,7 +157,9 @@ func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope,
 			continue
 		}
 		// Below the cutoff, when this device's stream stands at the cutoff
-		// with another segment, the hash at q is not known.
+		// with another segment, the hash at q is not known here; bridge then
+		// requires the segments up to the cutoff to chain to the cutoff hash,
+		// which fixes the hash at q.
 		t = target{seq: q}
 		if c, ok := head.Device(d).Cutoff[s]; ok && c.Seq == q && c.Hash != nil {
 			t.hash = *c.Hash

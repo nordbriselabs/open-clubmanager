@@ -66,7 +66,8 @@ const (
 	// no base reaches them. No security warning when a segment is missing or
 	// does not verify: honest compaction or a folder still syncing look the
 	// same. Security warning when the base or its segments end at a verified
-	// position with another hash (a fork).
+	// position with another hash, or a revoked device's signed segments end
+	// at its cutoff with another hash than the cutoff's (a fork).
 	StartRebuildBehind = "rebuild_behind"
 )
 
@@ -81,7 +82,10 @@ type ScopeStart struct {
 	// (kind "streams"). It is never overwritten by a later candidate.
 	Reason string
 	// SecurityWarning belongs to Reason: it is set when that deviation is
-	// one an honest folder and honest devices never produce.
+	// one an honest folder and honest devices never produce. On a rebuild
+	// it is also set when a later candidate was skipped as a fork
+	// (StartRebuildBehind in ReplacementIssues), so that a warning is never
+	// hidden behind a first deviation without one.
 	SecurityWarning bool
 	// Author is the snapshot author the warning of Reason names
 	// (StartFloorHash, StartReplayDifferent), or "".
@@ -100,8 +104,9 @@ type ScopeStart struct {
 type ReplacementIssue struct {
 	// Path is the candidate snapshot's path.
 	Path string
-	// Reason is StartFloorHash, StartReplayDifferent or
-	// StartReplayUnverified.
+	// Reason is StartFloorHash, StartReplayDifferent,
+	// StartReplayUnverified, or StartRebuildBehind for a candidate that
+	// forks from the streams this device verified (with a warning).
 	Reason string
 	// SecurityWarning is set as for ScopeStart.Reason.
 	SecurityWarning bool
@@ -179,6 +184,9 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 	if err != nil {
 		return nil, nil, err
 	}
+	// A candidate skipped as a fork warns even when an earlier deviation
+	// without a warning (the pinned snapshot falling behind) set Reason.
+	st.SecurityWarning = st.SecurityWarning || behind == gapFork
 	if b != nil {
 		if st.Reason == "" {
 			return b, nil, nil
@@ -249,49 +257,180 @@ const (
 // stream, its frontier is at or beyond the target, or the segments after it
 // up to the target (segs) verify like on a pull (§13.2, chaining from the
 // frontier hash) and end at the target's hash. A frontier at a target's
-// seq must carry the target's hash. It returns the verified segments by
-// device in seq order; the rebuild applies exactly these, in the same
+// seq must carry the target's hash; a frontier beyond it must not chain
+// back to another hash there (behindFrontier). For a device revoked in the
+// head of chain with a cutoff for s, the segments from the frontier (or the
+// target, if higher) up to the cutoff must also be present, validly signed
+// and chain to the cutoff hash (§13.2 rule 6, as checkCutoffPrefix does on a
+// pull), even where the target's hash is not known (revokedUpTo); only the
+// segments up to the target are applied. It returns the verified segments
+// by device in seq order; the rebuild applies exactly these, in the same
 // transaction as the reset, so nothing verified is lost if a file changes
-// or disappears afterwards.
+// or disappears afterwards. The verdict is the most severe of all streams.
 func (e *Engine) bridge(ctx context.Context, chain []*acl.Version, s db.Scope, hdr map[string]segment.Frontier, segs map[string]map[uint64]string, need map[string]target) (map[string][]*checked, gapVerdict, error) {
 	out := map[string][]*checked{}
+	worst := gapClosed
 	for _, d := range slices.Sorted(maps.Keys(need)) {
-		q, fr := need[d], hdr[d]
-		prev := frontierHash(fr)
-		if fr.Seq >= q.seq {
-			// Beyond the target the hash at it is not known from the header.
-			if fr.Seq == q.seq && q.seq > 0 && q.hash != "" && prev != q.hash {
-				return nil, gapFork, nil
-			}
-			continue
+		gap, v, err := e.bridgeStream(ctx, chain, s, d, hdr[d], segs[d], need[d])
+		if err != nil {
+			return nil, gapClosed, err
 		}
-		for seq := fr.Seq + 1; seq <= q.seq; seq++ {
-			path, ok := segs[d][seq]
-			if !ok {
-				return nil, gapOpen, nil
-			}
-			raw, err := e.Tr.Get(ctx, path)
-			if errors.Is(err, transport.ErrNotExist) {
-				return nil, gapOpen, nil
-			}
-			if err != nil {
-				return nil, gapClosed, err
-			}
-			c, err := e.verify(ctx, chain, d, s, seq, prev, raw)
-			if err != nil {
-				return nil, gapClosed, err
-			}
-			if c.verdict != accept {
-				return nil, gapOpen, nil
-			}
-			out[d] = append(out[d], c)
-			prev = c.hash
-		}
-		if q.hash != "" && prev != q.hash {
-			return nil, gapFork, nil
+		worst = max(worst, v)
+		if len(gap) > 0 {
+			out[d] = gap
 		}
 	}
+	if worst != gapClosed {
+		return nil, worst, nil
+	}
 	return out, gapClosed, nil
+}
+
+// bridgeStream is bridge for the stream of device d, from frontier fr to
+// target q, with the segment files seqs of the stream.
+func (e *Engine) bridgeStream(ctx context.Context, chain []*acl.Version, s db.Scope, d string, fr segment.Frontier, seqs map[uint64]string, q target) ([]*checked, gapVerdict, error) {
+	prev := frontierHash(fr)
+	if fr.Seq == q.seq && q.seq > 0 && q.hash != "" && prev != q.hash {
+		return nil, gapFork, nil
+	}
+	if fr.Seq > q.seq {
+		if v, err := e.behindFrontier(ctx, fr, seqs, q); err != nil || v != gapClosed {
+			return nil, v, err
+		}
+	}
+	var gap []*checked
+	for seq := fr.Seq + 1; seq <= q.seq; seq++ {
+		raw, v, err := e.segmentAt(ctx, seqs, seq)
+		if err != nil || v != gapClosed {
+			return nil, v, err
+		}
+		c, err := e.verify(ctx, chain, d, s, seq, prev, raw)
+		if err != nil {
+			return nil, gapClosed, err
+		}
+		if c.verdict != accept {
+			return nil, gapOpen, nil
+		}
+		gap = append(gap, c)
+		prev = c.hash
+	}
+	if q.seq > fr.Seq && q.hash != "" && prev != q.hash {
+		return nil, gapFork, nil
+	}
+	// A revoked device: the stream counts only as a prefix of the one the
+	// cutoff names. Without this check a target below the cutoff (whose
+	// hash this device does not know when its own stream forked at the
+	// cutoff) would let a fork that branches before the cutoff through.
+	head := chain[len(chain)-1]
+	dev := head.Device(d)
+	if dev == nil || dev.Active() {
+		return gap, gapClosed, nil
+	}
+	c, ok := dev.Cutoff[s]
+	at := max(fr.Seq, q.seq)
+	if !ok || c.Seq == 0 || at == 0 {
+		// rebuildNeed caps a target at 0 without a cutoff, and the base
+		// frontier is 0 too (§15.1): nothing of the stream is used.
+		return gap, gapClosed, nil
+	}
+	if c.Hash == nil {
+		return nil, gapOpen, nil
+	}
+	for seq := at + 1; seq <= c.Seq; seq++ {
+		raw, v, err := e.segmentAt(ctx, seqs, seq)
+		if err != nil || v != gapClosed {
+			return nil, v, err
+		}
+		hash, ok := e.signedLink(head, d, s, seq, prev, raw)
+		if !ok {
+			return nil, gapOpen, nil
+		}
+		prev = hash
+	}
+	if prev != *c.Hash {
+		// Every segment up to the cutoff is signed by d and chains from the
+		// base, yet the stream ends at another hash than the cutoff's: d
+		// signed two different segments at one seq, or the base names one.
+		return nil, gapFork, nil
+	}
+	return gap, gapClosed, nil
+}
+
+// segmentAt reads the segment file at seq of a stream with files seqs; it
+// returns gapOpen when there is none.
+func (e *Engine) segmentAt(ctx context.Context, seqs map[uint64]string, seq uint64) ([]byte, gapVerdict, error) {
+	path, ok := seqs[seq]
+	if !ok {
+		return nil, gapOpen, nil
+	}
+	raw, err := e.Tr.Get(ctx, path)
+	if errors.Is(err, transport.ErrNotExist) {
+		return nil, gapOpen, nil
+	}
+	if err != nil {
+		return nil, gapClosed, err
+	}
+	return raw, gapClosed, nil
+}
+
+// signedLink checks the segment raw at seq of device d's stream of scope s
+// as far as the chain to a cutoff needs (§13.2 rules 1–4): its header names
+// it, it is signed with d's key in head, and it chains to prev. It returns
+// the segment's hash. Its ops are not checked: it is not applied.
+func (e *Engine) signedLink(head *acl.Version, d string, s db.Scope, seq uint64, prev string, raw []byte) (string, bool) {
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	h, err := f.SegmentHeader()
+	if err != nil || h.DeviceID != d || h.Scope != s || h.Seq != seq || h.ClubID != e.Club.Genesis().ClubID {
+		return "", false
+	}
+	pub, err := wire.ParsePublicKey(head.Device(d).SignPub)
+	if err != nil || f.Verify(pub) != nil {
+		return "", false
+	}
+	if (h.Prev == nil) != (prev == "") || (h.Prev != nil && *h.Prev != prev) {
+		return "", false
+	}
+	return f.Hash(), true
+}
+
+// behindFrontier checks a frontier fr beyond the target q: when the
+// segment files from q.seq+1 up to fr.Seq are all in the folder and chain
+// back from the frontier hash (each file has the hash its successor names,
+// so the chain is the one the base's signature covers), the hash they name
+// at q.seq must be q.hash, or the base forks from this device's verified
+// stream (gapFork). When a file is missing or is not the one the chain
+// names (compacted, still syncing, or replaced), the hash at q.seq is not
+// known and the frontier is accepted as covering q, as on joining.
+func (e *Engine) behindFrontier(ctx context.Context, fr segment.Frontier, seqs map[uint64]string, q target) (gapVerdict, error) {
+	if q.seq == 0 || q.hash == "" {
+		return gapClosed, nil
+	}
+	want := frontierHash(fr)
+	for seq := fr.Seq; seq > q.seq; seq-- {
+		raw, v, err := e.segmentAt(ctx, seqs, seq)
+		if err != nil {
+			return gapClosed, err
+		}
+		if v != gapClosed || wire.Hash(raw) != want {
+			return gapClosed, nil
+		}
+		f, err := segment.Parse(raw)
+		if err != nil {
+			return gapClosed, nil
+		}
+		h, err := f.SegmentHeader()
+		if err != nil || h.Prev == nil {
+			return gapClosed, nil
+		}
+		want = *h.Prev
+	}
+	if want != q.hash {
+		return gapFork, nil
+	}
+	return gapClosed, nil
 }
 
 // pinnedSnapshot loads and checks the pinned snapshot of kind "snapshot":
@@ -427,8 +566,12 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 				// A rebuild from it would lose verified state whose segments
 				// are gone or do not verify (compacted, still syncing, or
 				// replaced by a folder writer), or it forks from it; a newer
-				// candidate may still reach it.
+				// candidate may still reach it. A fork is recorded with its
+				// warning; a gap is not, since a folder writer can cause it.
 				behind = max(behind, v)
+				if v == gapFork {
+					st.note(replacement, b.path, StartRebuildBehind, true, "")
+				}
 				continue
 			}
 			b.gap = gap

@@ -12,7 +12,9 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // The tests of this file rebuild the scopes of a pinned enrollment
@@ -658,5 +660,254 @@ func TestPinnedRebuildForkAtVerified(t *testing.T) {
 		revoke(t, a, b)
 		own := ownChange(j)
 		wantNotRebuilt(t, j, j.sync(), initial, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true})
+	})
+}
+
+// forkBeforeCutoff is rebuildClub where b writes a second segment that j
+// applies as well. b also signs another chain of two segments, which a
+// applies: revoking b on a puts b's cutoff of members.core at 2 with the
+// hash of that chain's second segment, so j's stream of b stands at the
+// cutoff with another segment, and the fork branches before the cutoff. The
+// folder then holds j's chain again (b's key and folder write access).
+func forkBeforeCutoff(t *testing.T) (a, b, j *node, c *base) {
+	t.Helper()
+	a, b, j, c = rebuildClub(t, false)
+	b.member(9, "Fork", "Second")
+	b.sync()
+	j.sync()
+	if st, seq := j.stream(b.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 2 {
+		t.Fatalf("stream of b on j: %s at %d, want ok at 2", st, seq)
+	}
+	mem := a.tr.(*transport.Memory)
+	paths := []string{layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 1), layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 2)}
+	var fork [][]byte
+	for _, p := range paths {
+		raw, err := mem.Get(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fork = append(fork, raw)
+	}
+	h1 := b.craft(craft{scope: db.ScopeMembersCore, seq: 1, ops: []op.Op{memberOp("h1", "0000019a1b2c-0001", 21)}})
+	prev := wire.Hash(h1)
+	h2 := b.craft(craft{scope: db.ScopeMembersCore, seq: 2, prev: &prev, ops: []op.Op{memberOp("h2", "0000019a1b2c-0002", 22)}})
+	mem.Put(paths[0], h1)
+	mem.Put(paths[1], h2)
+	a.sync()
+	if st, seq := a.stream(b.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 2 {
+		t.Fatalf("stream of b on a: %s at %d, want ok at 2", st, seq)
+	}
+	mem.Put(paths[0], fork[0])
+	mem.Put(paths[1], fork[1])
+	v, err := a.club.Revoke(ctx, b.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut := v.Device(b.dev.ID).Cutoff[db.ScopeMembersCore]; cut.Seq != 2 || cut.Hash == nil || *cut.Hash != wire.Hash(h2) {
+		t.Fatalf("cutoff of members.core %+v, want 2 at the other chain", cut)
+	}
+	return a, b, j, c
+}
+
+// wantForkUntouched checks that j's stream of b still stands where j left
+// it (at 2) and that none of the other chain's members arrived.
+func wantForkUntouched(t *testing.T, j, b *node) {
+	t.Helper()
+	if _, seq := j.stream(b.dev.ID, db.ScopeMembersCore); seq != 2 {
+		t.Errorf("stream of b on j at %d, want 2 (not reset)", seq)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name IN ('Cutoff', 'Second')`); n != 2 {
+		t.Errorf("%d of b's members on j, want the 2 j held", n)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE id IN ('h1', 'h2')`); n != 0 {
+		t.Errorf("members of the other chain on j")
+	}
+}
+
+// A revoked device's stream that forked before its cutoff is not rebuilt
+// from the forked segments below the cutoff: the segments up to the cutoff
+// must chain to the cutoff hash (§13.2 rule 6). A validly signed segment at
+// the cutoff with another hash is a fork (security warning); a missing one
+// leaves the gap open. Nothing is reset either way.
+func TestPinnedRebuildRevokedForkBeforeCutoff(t *testing.T) {
+	t.Run("forked segment at the cutoff", func(t *testing.T) {
+		_, b, j, c := forkBeforeCutoff(t)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true})
+		wantForkUntouched(t, j, b)
+	})
+	t.Run("forked segments below the cutoff only", func(t *testing.T) {
+		a, b, j, c := forkBeforeCutoff(t)
+		if err := a.tr.Delete(ctx, layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 2)); err != nil {
+			t.Fatal(err)
+		}
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind})
+		wantForkUntouched(t, j, b)
+	})
+}
+
+// revokedBelowCutoff is rebuildClubWith with a fourth device x: j verifies
+// x's first segment of members.core, a verifies its first two, and both b
+// (cutoff 0, below j's position) and x (cutoff 2, above it) are revoked.
+func revokedBelowCutoff(t *testing.T) (a, x, j *node, c *base) {
+	t.Helper()
+	var b *node
+	a, b, j, c = rebuildClubWith(t, false, func(a *node) {
+		x = newNode(t, "x", a.tr)
+		a.admit(x, acl.RoleBoard)
+		x.sync()
+	})
+	x.member(7, "First", "Xaver")
+	x.sync()
+	j.sync()
+	if st, seq := j.stream(x.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 1 {
+		t.Fatalf("stream of x on j: %s at %d, want ok at 1", st, seq)
+	}
+	revoke(t, a, b)
+	x.member(8, "Second", "Xaver")
+	x.sync()
+	a.sync()
+	v, err := a.club.Revoke(ctx, x.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut := v.Device(x.dev.ID).Cutoff[db.ScopeMembersCore]; cut.Seq != 2 {
+		t.Fatalf("cutoff of x %+v, want 2", cut)
+	}
+	return a, x, j, c
+}
+
+// An honest revoked stream with a cutoff above 0 is rebuilt: up to the
+// cutoff when j verified beyond it, and up to j's position when that is
+// below the cutoff and the segments up to the cutoff chain to its hash.
+// While a segment up to the cutoff is missing, nothing is reset, as the
+// pull would not go on either; once it is there, the rebuild follows.
+func TestPinnedRebuildRevokedCutoffHonest(t *testing.T) {
+	t.Run("verified beyond the cutoff", func(t *testing.T) {
+		a, b, j, c := rebuildClub(t, false)
+		a.sync()
+		b.member(9, "Second", "Revoked")
+		b.sync()
+		j.sync()
+		v, err := a.club.Revoke(ctx, b.dev.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cut := v.Device(b.dev.ID).Cutoff[db.ScopeMembersCore]; cut.Seq != 1 {
+			t.Fatalf("cutoff of b %+v, want 1", cut)
+		}
+		own := ownChange(j)
+		rep := j.sync()
+		if len(rep.Starts) != 0 || !slices.Contains(rep.Rebuilt, db.ScopeMembersCore) {
+			t.Fatalf("starts %+v, rebuilt %v", rep.Starts, rep.Rebuilt)
+		}
+		if base := j.coreBase(); base != c.path {
+			t.Errorf("members.core rebuilt from %q, want %q", base, c.path)
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Cutoff'`); n != 1 {
+			t.Errorf("b's member up to the cutoff lost")
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Revoked'`); n != 0 {
+			t.Errorf("b's member beyond the cutoff kept")
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+			t.Errorf("own change lost")
+		}
+		if st, seq := j.stream(b.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 1 {
+			t.Errorf("stream of b on j: %s at %d, want ok at 1", st, seq)
+		}
+	})
+	t.Run("verified below the cutoff", func(t *testing.T) {
+		_, _, j, c := revokedBelowCutoff(t)
+		own := ownChange(j)
+		rep := j.sync()
+		if len(rep.Starts) != 0 {
+			t.Errorf("starts %+v", rep.Starts)
+		}
+		wantRebuilt(t, j, rep, c.path, own)
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Xaver'`); n != 2 {
+			t.Errorf("%d of x's members, want 2", n)
+		}
+	})
+	t.Run("segment up to the cutoff missing", func(t *testing.T) {
+		a, x, j, c := revokedBelowCutoff(t)
+		path := layout.SegmentPath(x.dev.ID, db.ScopeMembersCore, 2)
+		raw, err := a.tr.Get(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.tr.Delete(ctx, path); err != nil {
+			t.Fatal(err)
+		}
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind})
+		if st, seq := j.stream(x.dev.ID, db.ScopeMembersCore); seq != 1 {
+			t.Errorf("stream of x on j: %s at %d, want 1", st, seq)
+		}
+		a.tr.(*transport.Memory).Put(path, raw)
+		rep := j.sync()
+		wantRebuilt(t, j, rep, c.path, own)
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Xaver'`); n != 2 {
+			t.Errorf("%d of x's members, want 2", n)
+		}
+	})
+}
+
+// A fork found at a replacement candidate warns even when the pinned
+// snapshot was refused first without a warning (its segments are gone),
+// and the candidate is listed.
+func TestPinnedRebuildForkAfterBehind(t *testing.T) {
+	a, b, j, c := afterPinning(t)
+	fr := a.frontiers(db.ScopeMembersCore)
+	delete(fr, b.dev.ID)
+	r := a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr)
+	if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4)); err != nil {
+		t.Fatal(err)
+	}
+	j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
+	revoke(t, a, b)
+	own := ownChange(j)
+	wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true,
+		ReplacementIssues: []ReplacementIssue{{Path: r.path, Reason: StartRebuildBehind, SecurityWarning: true}}})
+	wantPinningKept(t, j, a, 4)
+}
+
+// A base whose frontier is beyond a verified position must chain back to
+// the hash verified there when the segments in between are in the folder;
+// when they are gone the hash there is not known and the base is used.
+func TestPinnedRebuildFrontierBeyondVerified(t *testing.T) {
+	setup := func(t *testing.T) (a, j *node, r *base) {
+		a, b, j, _ := rebuildClub(t, false)
+		revoke(t, a, b)
+		a.member(6, "After", "Revocation")
+		a.sync()
+		fr := a.frontiers(db.ScopeMembersCore)
+		delete(fr, b.dev.ID)
+		if fr[a.dev.ID].Seq != 4 {
+			t.Fatalf("frontier of a at %d, want 4", fr[a.dev.ID].Seq)
+		}
+		r = a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr)
+		// j verified a's third segment with another hash than the one a's
+		// fourth segment names.
+		j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
+		return a, j, r
+	}
+	t.Run("segments in the folder", func(t *testing.T) {
+		_, j, r := setup(t)
+		pinned := j.coreBase()
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), pinned, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true,
+			ReplacementIssues: []ReplacementIssue{{Path: r.path, Reason: StartRebuildBehind, SecurityWarning: true}}})
+	})
+	t.Run("segments gone", func(t *testing.T) {
+		a, j, r := setup(t)
+		if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4)); err != nil {
+			t.Fatal(err)
+		}
+		own := ownChange(j)
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartRebuildBehind, SecurityWarning: true, Replacement: r.path})
+		wantRebuilt(t, j, rep, r.path, own)
 	})
 }
