@@ -138,7 +138,7 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 		_ = tr.Close()
 		return "", err
 	}
-	s.joinRejected = false
+	s.joinRejected, s.joinFailed = false, nil
 	if err := s.adopt(ctx, c, tr, dir); err != nil {
 		return "", err
 	}
@@ -176,7 +176,7 @@ func (s *Service) CancelJoin(ctx context.Context) error {
 		return err
 	}
 	s.dropClubLocked()
-	s.joinRejected = false
+	s.joinRejected, s.joinFailed = false, nil
 	return nil
 }
 

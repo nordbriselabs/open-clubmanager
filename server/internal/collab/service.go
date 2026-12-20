@@ -95,6 +95,10 @@ type Service struct {
 	// joinRejected is set when an admin rejected this device's join request
 	// and the device left the club; cleared by the next join attempt.
 	joinRejected bool
+	// joinFailed is set when this device's join failed at the enrollment
+	// checkpoint (ADR 0005, section 7) and the device left the club;
+	// cleared by the next join attempt.
+	joinFailed *club.JoinFailedError
 }
 
 // New returns a service. Call Run to start background refreshes.
@@ -225,7 +229,7 @@ func (s *Service) closeLocked() {
 	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
 	s.lastSync = time.Time{}
 	s.attempts = map[string]int{}
-	s.joinRejected = false
+	s.joinRejected, s.joinFailed = false, nil
 }
 
 // dropClubLocked forgets the open club after this device left it (join
@@ -403,8 +407,13 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	s.mu.Unlock()
 
 	// Refresh the ACL and keys, then exchange data (spec §13: flush the
-	// outbox, upload, pull and apply).
+	// outbox, upload, pull and apply). A joining device receives its
+	// enrollment checkpoint and pins it once its code was typed (ADR 0005);
+	// the engine exchanges nothing before that.
 	res, err := c.Refresh(ctx)
+	if err == nil && c.Status() == club.StatusJoining && c.AwaitsCheckpoint() {
+		_, err = c.JoinStep(ctx)
+	}
 	var rep *engine.Report
 	if err == nil {
 		rep, err = eng.Sync(ctx)
@@ -413,7 +422,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		err = rep.UploadErr
 	}
 	var reqs []club.JoinRequest
-	if err == nil && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
+	if err == nil && c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
 		reqs, err = c.JoinRequests(ctx)
 	}
 
@@ -424,6 +433,10 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	if s.club == c && errors.Is(err, club.ErrJoinRejected) {
 		s.dropClubLocked()
 		s.joinRejected = true
+		s.mu.Unlock()
+		return s.Status(ctx)
+	}
+	if s.club == c && s.joinFailedLocked(err) {
 		s.mu.Unlock()
 		return s.Status(ctx)
 	}
@@ -443,6 +456,40 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	return s.Status(ctx)
 }
 
+// joinFailedLocked forgets the club if err says the join failed at the
+// enrollment checkpoint; the club package already removed the local club
+// state. It reports whether it did. Callers hold s.mu.
+func (s *Service) joinFailedLocked(err error) bool {
+	var jf *club.JoinFailedError
+	if !errors.As(err, &jf) {
+		return false
+	}
+	s.dropClubLocked()
+	s.joinFailed = jf
+	return true
+}
+
+// EnterCheckpointCode checks the confirmation code the new member typed on
+// a joining device (ADR 0005, section 4) and pins the checkpoint once the
+// checks pass. The returned status says whether the code matched, how many
+// attempts are left and whether the device waits for the ACL version. If the
+// join failed, the club is forgotten and the error is a
+// *club.JoinFailedError; Status reports it.
+func (s *Service) EnterCheckpointCode(ctx context.Context, code string) (*club.CheckpointStatus, error) {
+	c, done, err := s.useClub()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	st, err := c.EnterCheckpointCode(ctx, code)
+	s.mu.Lock()
+	if s.club == c {
+		s.joinFailedLocked(err)
+	}
+	s.mu.Unlock()
+	return st, err
+}
+
 // Area permissions as the UI uses them.
 const (
 	PermNone  = "none"
@@ -457,6 +504,14 @@ type Status struct {
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
 	JoinRejected bool
+	// JoinFailed is the reason (club.JoinFailed*) in local mode after this
+	// device's join failed at the enrollment checkpoint, or "".
+	// JoinFailedWarning is set when that failure is a security warning.
+	JoinFailed        string
+	JoinFailedWarning bool
+	// Checkpoint is the state of receiving the enrollment checkpoint while
+	// joining (receipt, attempts left), or nil.
+	Checkpoint *club.CheckpointStatus
 	// SyncBlocked is why sync is blocked after restoring a backup whose sync
 	// state could not be checked (club.Block*), or "". Until a database the
 	// block can be checked against is restored, nothing is exchanged with
@@ -503,6 +558,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	st := &Status{Mode: "local", Permissions: map[db.Scope]string{}, JoinRejected: s.joinRejected}
+	if s.joinFailed != nil {
+		st.JoinFailed, st.JoinFailedWarning = s.joinFailed.Reason, s.joinFailed.SecurityWarning
+	}
 	for _, sc := range db.Scopes {
 		st.Permissions[sc] = PermWrite
 	}
@@ -517,6 +575,13 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
+	if status == club.StatusJoining {
+		// Without a stored request (an older app) there is no checkpoint
+		// state; the next sync fails the join.
+		if cs, err := club.StoredCheckpointStatus(ctx, conn); err == nil {
+			st.Checkpoint = cs
+		}
+	}
 	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = len(conflicts)
@@ -564,6 +629,11 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	if d := head.Device(s.dev.ID); d != nil {
 		st.Person, st.DeviceName, st.Role = d.Person, d.DeviceName, d.Role
+	}
+	if st.Mode == club.StatusJoining {
+		// An approved device has no rights before it pinned its enrollment
+		// checkpoint (ADR 0005, section 5).
+		return st, nil
 	}
 	st.IsAdmin = head.IsAdmin(s.dev.ID)
 	if st.IsAdmin {

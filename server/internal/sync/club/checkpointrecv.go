@@ -20,7 +20,7 @@ import (
 // file in checkpoints/<own device_id>/, runs checks 1 and 2 and fixes that
 // file before any confirmation code can be accepted. After fixing, only the
 // local copy is used; the folder is only watched for the deviations of
-// section 7. The join flow does not call this yet.
+// section 7. The code, checks 3 to 6 and pinning are in checkpointpin.go.
 
 // States of receiving the checkpoint (CheckpointStatus.State).
 const (
@@ -31,6 +31,11 @@ const (
 	CheckpointTransferring = "transferring"
 	// CheckpointFixed: one file is fixed; its receipt can be shown.
 	CheckpointFixed = "fixed"
+	// CheckpointConfirmed: the code matched the fixed file; checks 4 to 6
+	// wait for the ACL version the checkpoint names.
+	CheckpointConfirmed = "confirmed"
+	// CheckpointPinned: the checkpoint is pinned; the device left "joining".
+	CheckpointPinned = "pinned"
 	// CheckpointFailed: the join fails (ADR 0005, section 7), for Reason.
 	CheckpointFailed = "failed"
 )
@@ -86,6 +91,18 @@ type CheckpointStatus struct {
 	// NextRead is when a file is read again, set only in
 	// CheckpointTransferring.
 	NextRead time.Time
+	// Approved is set in CheckpointWaiting once an ACL version lists this
+	// device active: the admin approved it, so a checkpoint is due. If none
+	// comes, the admin's app may predate the checkpoint (ADR 0005,
+	// section 9): it has to be updated, and this device revoked and
+	// invited again.
+	Approved bool
+	// AttemptsLeft is the number of codes that may still be typed, set in
+	// CheckpointFixed.
+	AttemptsLeft int
+	// WrongCode is set by EnterCheckpointCode when the typed code did not
+	// match ("Code passt nicht").
+	WrongCode bool
 }
 
 // receiveState is the stored state of receiving the checkpoint.
@@ -99,14 +116,25 @@ type receiveState struct {
 	rereadCount int
 	rereadAt    sql.NullString
 	failed      sql.NullString
+	plaintext   []byte
+	fixedAt     sql.NullString
+	attempts    int
+	codeOK      sql.NullString
+	pinned      sql.NullString
 }
 
 func (c *Club) readReceiveState(ctx context.Context) (*receiveState, error) {
+	return readReceiveState(ctx, c.db)
+}
+
+func readReceiveState(ctx context.Context, q queryer) (*receiveState, error) {
 	st := &receiveState{}
-	err := c.db.QueryRowContext(ctx, `SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash,
-		checkpoint_receipt, checkpoint_reread_path, checkpoint_reread_count, checkpoint_reread_at, join_failed
+	err := q.QueryRowContext(ctx, `SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash,
+		checkpoint_receipt, checkpoint_reread_path, checkpoint_reread_count, checkpoint_reread_at, join_failed,
+		checkpoint_plaintext, checkpoint_fixed_at, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at
 		FROM sync_club WHERE id = 1`).
-		Scan(&st.requestHash, &st.activeSeen, &st.path, &st.fileHash, &st.receipt, &st.rereadPath, &st.rereadCount, &st.rereadAt, &st.failed)
+		Scan(&st.requestHash, &st.activeSeen, &st.path, &st.fileHash, &st.receipt, &st.rereadPath, &st.rereadCount, &st.rereadAt, &st.failed,
+			&st.plaintext, &st.fixedAt, &st.attempts, &st.codeOK, &st.pinned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoClub
 	}
@@ -123,8 +151,12 @@ func (st *receiveState) status() (*CheckpointStatus, error) {
 	switch {
 	case st.failed.Valid:
 		return failedStatus(st.failed.String), nil
+	case st.pinned.Valid:
+		return &CheckpointStatus{State: CheckpointPinned}, nil
+	case st.codeOK.Valid:
+		return &CheckpointStatus{State: CheckpointConfirmed}, nil
 	case st.path.Valid:
-		return &CheckpointStatus{State: CheckpointFixed, Receipt: st.receipt.String}, nil
+		return &CheckpointStatus{State: CheckpointFixed, Receipt: st.receipt.String, AttemptsLeft: max(MaxCodeAttempts-st.attempts, 0)}, nil
 	case st.rereadPath.Valid:
 		at, ok := db.ParseTime(st.rereadAt.String)
 		if !ok {
@@ -132,11 +164,26 @@ func (st *receiveState) status() (*CheckpointStatus, error) {
 		}
 		return &CheckpointStatus{State: CheckpointTransferring, NextRead: at}, nil
 	}
-	return &CheckpointStatus{State: CheckpointWaiting}, nil
+	return &CheckpointStatus{State: CheckpointWaiting, Approved: st.activeSeen.Valid}, nil
 }
 
 func failedStatus(reason string) *CheckpointStatus {
-	return &CheckpointStatus{State: CheckpointFailed, Reason: reason, SecurityWarning: reason != JoinFailedNoCheckpoint}
+	warn := true
+	switch reason {
+	case JoinFailedNoCheckpoint, JoinFailedCodeExpired, JoinFailedOutdatedRequest:
+		warn = false
+	}
+	return &CheckpointStatus{State: CheckpointFailed, Reason: reason, SecurityWarning: warn}
+}
+
+// StoredCheckpointStatus is CheckpointStatus read from conn without the
+// club's lock, so a status display never waits for a running sync.
+func StoredCheckpointStatus(ctx context.Context, conn *sql.DB) (*CheckpointStatus, error) {
+	st, err := readReceiveState(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return st.status()
 }
 
 // CheckpointStatus returns the stored state of receiving the checkpoint
@@ -169,20 +216,38 @@ func (c *Club) CheckpointStatus(ctx context.Context) (*CheckpointStatus, error) 
 func (c *Club) ReceiveCheckpoint(ctx context.Context) (*CheckpointStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.requireJoining(); err != nil {
+		return nil, err
+	}
+	return c.receiveCheckpoint(ctx)
+}
+
+// requireJoining checks that this device has a club, may use the storage,
+// is joining and has a checkpoint to pin. A device without that duty (it
+// created the club, recovered with the root key or joined before the
+// checkpoint) gets ErrNotJoining: a join step never fails its join and so
+// never removes its local club state. Callers hold c.mu.
+func (c *Club) requireJoining() error {
 	if c.status == "" {
-		return nil, ErrNoClub
+		return ErrNoClub
 	}
 	if c.blocked != "" {
-		return nil, ErrSyncBlocked
+		return ErrSyncBlocked
 	}
-	if c.status != StatusJoining {
-		return nil, ErrNotJoining
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
+		return ErrNotJoining
 	}
+	return nil
+}
+
+// receiveCheckpoint is ReceiveCheckpoint. Callers hold c.mu and checked
+// requireJoining.
+func (c *Club) receiveCheckpoint(ctx context.Context) (*CheckpointStatus, error) {
 	st, err := c.readReceiveState(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if st.failed.Valid {
+	if st.failed.Valid || st.pinned.Valid {
 		return st.status()
 	}
 	if st.path.Valid {
@@ -233,7 +298,7 @@ func (c *Club) ReceiveCheckpoint(ctx context.Context) (*CheckpointStatus, error)
 			return c.rereadLater(ctx, st, st.rereadPath.String, now)
 		}
 	} else if len(files) == 0 {
-		return &CheckpointStatus{State: CheckpointWaiting}, nil
+		return &CheckpointStatus{State: CheckpointWaiting, Approved: st.activeSeen.Valid}, nil
 	}
 	return c.checkAndFix(ctx, st, files[0], now)
 }
@@ -317,7 +382,7 @@ func (c *Club) checkAndFix(ctx context.Context, st *receiveState, f transport.Fi
 	if err := oneRow(res, "fixing"); err != nil {
 		return nil, err
 	}
-	return &CheckpointStatus{State: CheckpointFixed, Receipt: receipt}, nil
+	return &CheckpointStatus{State: CheckpointFixed, Receipt: receipt, AttemptsLeft: MaxCodeAttempts}, nil
 }
 
 // oneRow checks that an update of the checkpoint state changed exactly the
