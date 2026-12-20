@@ -1,0 +1,89 @@
+# Format test vectors of the sync folder
+
+These files freeze the file formats of the sync folder
+(`docs/sync-protocol.md` §6, issue #382). The tests read every file with the
+production readers and write it again with the production writers from fixed
+inputs; any change to a format fails them.
+
+All data is synthetic. All keys are test-only keys derived from public labels;
+they must never protect real data.
+
+## Contents
+
+- `folder/` is a sync folder of protocol version 1 with one file of every kind
+  the app writes: `club.json` and its signature, ACL versions 1 to 3 with
+  signatures, wrapped scope keys, three change segments, one snapshot, an
+  invite marker, a join request and a rejection notice, each with its
+  signature. It is not a complete club: only a representative set of key
+  files is included.
+- `invite/code.txt` is the invite code, `invite/safety-code.txt` the safety
+  code of the join request and `invite/marker-used.json` the marker of the
+  same invite once it was used (it would replace the open marker in the
+  folder).
+
+Checkpoints (ADR 0005) and blobs (ADR 0002) are not written by the app yet;
+their vectors come with their implementation.
+
+## How the vectors were made
+
+The scenario is in `../scenario_test.go` and `../../club/vectors_test.go`;
+all inputs there are literals. Every key and nonce comes from
+`SHA-256("open-clubmanager test vector v1: " + label)` (`../vectors.go`):
+
+| Value | Label |
+|---|---|
+| Ed25519 key of `root`, `device-a`, `device-b`, `device-c` | `<name> sign` (the 32 bytes are the Ed25519 seed) |
+| age X25519 identity of the same names | `<name> age` (the 32 bytes are the scalar, Bech32-encoded as `AGE-SECRET-KEY-1…`) |
+| Scope key `K(S, e)` | `scope key <S> <e>`, e.g. `scope key members.core 1` |
+| Segment and snapshot nonces | `nonce <label>`, first 24 bytes; labels in `../scenario_test.go` |
+| Invite id and secret | `invite id` (first 5 bytes), `invite secret` (first 10 bytes) |
+
+Real writers draw nonces, invite ids and secrets from the OS CSPRNG; only the
+vectors use fixed ones.
+
+The story: the root key signs `club.json` and ACL version 1 with the admin
+device `device-a` (board). In version 2 the admin adds `device-b`
+(treasurer); in version 3 it revokes `device-b` with a cutoff and raises the
+epochs of the scopes `device-b` could read. `device-a` writes two segments in
+`members.core`, `device-b` one in `finance`, and `device-a` a snapshot of
+`members.core` in epoch 2. `device-c` sends a join request with the invite
+code, and `device-a` rejects it.
+
+## How to check them again
+
+    cd server
+    go test ./internal/sync/vectors/ ./internal/sync/club/ -run 'Vector|FolderLayout'
+
+Everything can also be recomputed by hand with the primitives of §3: derive
+the keys from the labels above, check the Ed25519 signatures (`.sig` files
+are base64url of the signature over the exact file bytes; segments and
+snapshots end with the 64-byte signature), and decrypt the segment and
+snapshot ciphertexts with XChaCha20-Poly1305 under `K(S, e)`, the header
+nonce and the header bytes as associated data, then gunzip.
+
+Wrapped key files (`keys/…/*.age`) cannot be written again bit for bit: age
+encrypts with a fresh ephemeral key that the API does not let callers fix.
+The tests check that the stored files unwrap with the fixed identities to the
+fixed keys, and that the writer's output has the same form and unwraps too.
+The gzip stream inside segments and snapshots comes from Go's
+`compress/gzip`; a Go release that changed its output would show up here.
+
+## When a format changes
+
+A failing vector test means the change alters a format that other devices
+read. Do not regenerate the vector to make the test pass. Only a PR that
+changes a format on purpose, versioned in the protocol (CLAUDE.md,
+`docs/sync-protocol.md`), touches vectors, and it says so in its text:
+
+- If readers must still accept the old format, keep the old vectors and add
+  new ones next to them, e.g. `join-v2/` for a new join request format, with
+  tests in the same style.
+- If the old format is replaced, delete its vector files in the same PR,
+  create the new ones and adjust the inputs in the scenario; a reader that
+  must now reject the old format gets a test for that.
+
+New vector files are created by running the tests with the flag
+`-write-vectors`, e.g. `go test ./internal/sync/vectors/ -args -write-vectors`
+(the club package's vectors with `./internal/sync/club/`). It only creates
+missing files and never overwrites existing ones, so a vector only changes
+after someone deleted it on purpose.

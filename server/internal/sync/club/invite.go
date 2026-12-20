@@ -239,6 +239,10 @@ type joinRequest struct {
 
 const joinType = "ocm.join"
 
+// encodeJoinRequest returns the content of requests/<device_id>.json. The
+// format is frozen by the test vectors (package vectors).
+func encodeJoinRequest(req joinRequest) ([]byte, error) { return json.MarshalIndent(req, "", "  ") }
+
 // Proof computes HMAC-SHA-256(invite_secret, invite_id || sign_pub ||
 // age_recipient) over the raw invite id, the raw 32-byte public key and the
 // UTF-8 recipient string. Both leading fields have fixed lengths, so the
@@ -292,7 +296,7 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		SignPub: dev.SignPubB64(), AgeRecipient: dev.AgeRecipient(), Person: person, DeviceName: deviceName,
 		Proof: wire.EncodeB64(Proof(secret, inviteID, dev.SignPub(), dev.AgeRecipient())),
 	}
-	raw, err := json.MarshalIndent(req, "", "  ")
+	raw, err := encodeJoinRequest(req)
 	if err != nil {
 		return nil, "", err
 	}

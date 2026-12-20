@@ -244,6 +244,13 @@ Readers MUST ignore any file whose name does not match the patterns above
 exactly. This covers temporary files, `.tmp-*` files and conflict copies made
 by sync clients (e.g. `0001 (conflicted copy).seg`, `0001-Konflikt.seg`).
 
+**Test vectors.** `server/internal/sync/vectors/testdata/` holds a synthetic
+sync folder with a file of every kind the app writes, made with fixed
+test-only keys, and the tests that read and write each file bit for bit
+(issue #382). Its `README.md` says how the vectors were made and how to check
+them again. A change that breaks a vector changes a format and must be
+versioned in the protocol.
+
 ## 7. Club genesis
 
 `club.json`:
