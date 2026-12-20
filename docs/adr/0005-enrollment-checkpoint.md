@@ -596,7 +596,8 @@ which byte.
 ### 8. Local state and restore
 
 - `sync_club` (§20) holds the pinned checkpoint (the decrypted body and the
-  author), which floors are reached, and while joining: the hash of the own
+  author), which floors are reached (in the table `sync_checkpoint_floors`
+  beside it, one row per scope and stream), and while joining: the hash of the own
   join request, the fixed file (path, SHA-256 of its ciphertext and its
   decrypted plaintext, section 4), the time the device first saw itself
   `active` in an ACL version and the time it fixed the file (for the two

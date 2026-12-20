@@ -307,6 +307,12 @@ var upgradeSeeds = map[int64][]seedRow{
 			"since": tsMar, "updated_at": tsMar,
 		}},
 	},
+	37: {
+		{table: "sync_checkpoint_floors", set: map[string]any{
+			"scope": "members.core", "device_id": uid(204), "seq": 3,
+			"hash": "sha256:" + strings.Repeat("cd", 32), "base_seq": 4, "reached_at": tsMar,
+		}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

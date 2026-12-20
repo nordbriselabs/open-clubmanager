@@ -472,7 +472,18 @@ func TestPinnedStreamsFloorHashThenReplacement(t *testing.T) {
 	rep := j.sync()
 	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartFloorHash, SecurityWarning: true,
 		Author: a.dev.ID, Replacement: r.path})
-	wantStarted(t, j, rep, r.path)
+	if base := j.coreBase(); base != r.path {
+		t.Errorf("members.core started from %q, want %q", base, r.path)
+	}
+	// r is beyond the floor, but segment 2 is still in the folder, signed by
+	// a, with another hash than the floor: the floor is not reached (rule 2
+	// of ADR 0005 section 6), with a warning naming a.
+	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
+		t.Errorf("incomplete %v, want members.core", rep.Incomplete)
+	}
+	if want := []FloorFork{{Scope: db.ScopeMembersCore, Device: a.dev.ID, Seq: 2}}; !slices.Equal(rep.FloorForks, want) {
+		t.Errorf("floor forks %+v, want %+v", rep.FloorForks, want)
+	}
 }
 
 // A pinned snapshot with purge marks while their application is gated

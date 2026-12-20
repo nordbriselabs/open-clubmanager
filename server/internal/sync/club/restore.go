@@ -66,6 +66,19 @@ type RestoreMarks struct {
 	// pending (sync_rebuild_pending, §17.4). A restore never drops one: the
 	// restored data may still hold effects of the invalidated segments.
 	RebuildPending []markPending `json:"rebuild_pending,omitempty"`
+	// UnreachedFloors are the floors of the pinned enrollment checkpoint not
+	// reached yet (sync_checkpoint_floors without reached_at; ADR 0005,
+	// section 8). A restore never marks one reached: the restored data may
+	// lack what the pinning admin had.
+	UnreachedFloors []markFloor `json:"unreached_floors,omitempty"`
+}
+
+// markFloor is a row of sync_checkpoint_floors whose floor is not reached.
+type markFloor struct {
+	Scope    string `json:"scope"`
+	DeviceID string `json:"device_id"`
+	Seq      int64  `json:"seq"`
+	Hash     string `json:"hash"`
 }
 
 // markPending is a row of sync_rebuild_pending.
@@ -328,6 +341,18 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 			return nil
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read pending rebuilds: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT scope, device_id, seq, hash FROM sync_checkpoint_floors WHERE reached_at IS NULL ORDER BY scope, device_id`,
+		func(r scanner) error {
+			var f markFloor
+			if err := r.Scan(&f.Scope, &f.DeviceID, &f.Seq, &f.Hash); err != nil {
+				return err
+			}
+			m.UnreachedFloors = append(m.UnreachedFloors, f)
+			return nil
+		}); err != nil {
+		return nil, "", fmt.Errorf("club: read checkpoint floors: %w", err)
 	}
 	return m, blocked.String, nil
 }
@@ -622,6 +647,19 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
 			   security_warning = excluded.security_warning, since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
 			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Since, p.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	// Floors of the enrollment checkpoint (ADR 0005, section 8): a floor the
+	// replaced database had not reached is not reached after the restore
+	// either, also when the backup reached it or predates the join; the
+	// restored database's own unreached floors stay. The engine then checks
+	// every floor anew against the restored state and the folder.
+	for _, f := range trusted.UnreachedFloors {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (scope, device_id) DO UPDATE SET reached_at = NULL`,
+			f.Scope, f.DeviceID, f.Seq, f.Hash); err != nil {
 			return err
 		}
 	}
