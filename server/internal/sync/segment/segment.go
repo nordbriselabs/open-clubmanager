@@ -42,6 +42,9 @@ const (
 
 	prefixLen = 8
 	sigLen    = ed25519.SignatureSize
+
+	// MaxFile is the size of the largest file that Parse accepts.
+	MaxFile = prefixLen + MaxHeader + MaxCiphertext + sigLen
 )
 
 // SnapshotType is the "type" of a snapshot header.

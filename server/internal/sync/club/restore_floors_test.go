@@ -104,6 +104,81 @@ func TestRestoreKeepsUnreachedFloors(t *testing.T) {
 	}
 }
 
+// forksOf returns the floors of conn with a stored fork as scope|device ->
+// seq|hash.
+func forksOf(t *testing.T, conn *sql.DB) map[string]string {
+	t.Helper()
+	rows, err := conn.Query(`SELECT scope || '|' || device_id, seq || '|' || hash FROM sync_checkpoint_floors WHERE fork_seen_at IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		out[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A fork seen at a floor is high-water state too: a backup from before the
+// finding, or one that had reached the floor, gets the fork with the floor
+// it was seen at, also when the backup holds that floor lower or higher. A
+// fork the backup saw at a floor the replaced database holds differently
+// (lowered to a cutoff since) does not count.
+func TestRestoreKeepsFloorForks(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create("TSV")
+	clean := backupOf(t, a.conn)
+	setFloor(t, a.conn, db.ScopeMembersCore, "dev-b", 3, true)
+	reached := backupOf(t, a.conn)
+	setFloor(t, a.conn, db.ScopeMembersCore, "dev-b", 5, false)
+	other := backupOf(t, a.conn)
+	setFloor(t, a.conn, db.ScopeMembersCore, "dev-b", 3, false)
+	if _, err := a.conn.Exec(`UPDATE sync_checkpoint_floors SET fork_seen_at = '2025-03-02T08:15:00.000Z'`); err != nil {
+		t.Fatal(err)
+	}
+	for name, backup := range map[string]string{"before the join": clean, "reached": reached, "other floor": other} {
+		t.Run(name, func(t *testing.T) {
+			restored, reason := restoreOver(t, a.conn, backup)
+			if reason != "" {
+				t.Fatalf("restore blocked: %s", reason)
+			}
+			if got := forksOf(t, restored); len(got) != 1 || got["members.core|dev-b"] != "3|sha256:floor" {
+				t.Errorf("forks %v, want members.core at 3", got)
+			}
+			if got := floorsOf(t, restored); got["members.core|dev-b"] != "3|0" {
+				t.Errorf("floors %v, want members.core unreached at 3", got)
+			}
+		})
+	}
+
+	// The backup's fork at seq 5; the replaced database holds the floor at
+	// 3 without a fork.
+	setFloor(t, a.conn, db.ScopeMembersCore, "dev-b", 5, false)
+	forked := backupOf(t, a.conn)
+	if _, err := a.conn.Exec(`UPDATE sync_checkpoint_floors SET fork_seen_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	setFloor(t, a.conn, db.ScopeMembersCore, "dev-b", 3, false)
+	restored, reason := restoreOver(t, a.conn, forked)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if got := forksOf(t, restored); len(got) != 0 {
+		t.Errorf("forks %v, want none at the lowered floor", got)
+	}
+	if got := floorsOf(t, restored); got["members.core|dev-b"] != "3|0" {
+		t.Errorf("floors %v, want members.core unreached at 3", got)
+	}
+}
+
 // If an unreached floor cannot be carried over, the whole carry-over fails
 // and leaves the restored database as it was.
 func TestRestoreFloorFailureChangesNothing(t *testing.T) {

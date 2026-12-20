@@ -612,7 +612,13 @@ which byte.
   section 3, until the device is revoked.
 - **Restore** (§8.4): a floor not yet reached is high-water state; it is
   carried over from the replaced database like the other marks (the higher
-  value wins), so a backup from before the join does not lift it.
+  value wins), so a backup from before the join does not lift it. So is a
+  fork seen at a floor (a segment at its `seq` signed by the stream's device
+  with another hash, stored as `fork_seen_at`): such a floor is never reached
+  again, by any rule of section 6, and the security warning is repeated on
+  every sync from the stored finding, also once the file is gone from the
+  folder. Loading a new base keeps it; only a floor lowered to a revocation's
+  cutoff below it drops it.
 
 ### 9. Old devices and versioning
 

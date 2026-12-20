@@ -11,10 +11,15 @@
 -- floor is reached once the segment at seq is gone from the folder or has
 -- the floor's hash), NULL otherwise. reached_at is set when the floor is
 -- reached and NULL until then; while a scope has a row without it, the scope
--- is incomplete and never reported as converged. The rows follow the pinned
--- checkpoint on every sync; a floor that changes is not reached again until
--- it is checked anew. Never synced; a restore keeps every floor the replaced
--- database had not reached (high-water state, §8.4).
+-- is incomplete and never reported as converged. fork_seen_at is set when a
+-- segment at seq signed by the stream's device with another hash was seen
+-- (the device signed two segments at one seq): the floor is then never
+-- reached, also after that file is gone, and the security warning is
+-- repeated on every sync. The rows follow the pinned checkpoint on every
+-- sync; a floor that changes (lowered to a revocation's cutoff) is not
+-- reached again until it is checked anew, and a fork seen at the old floor
+-- no longer counts. Never synced; a restore keeps every floor the replaced
+-- database had not reached, with its fork (high-water state, §8.4).
 
 -- +goose Up
 
@@ -25,6 +30,8 @@ CREATE TABLE sync_checkpoint_floors (
     hash       TEXT NOT NULL,
     base_seq   INTEGER,
     reached_at TEXT,
+    fork_seen_at TEXT,
+    CHECK (fork_seen_at IS NULL OR reached_at IS NULL),
     PRIMARY KEY (scope, device_id)
 );
 

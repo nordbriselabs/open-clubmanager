@@ -28,10 +28,14 @@ import (
 //
 // A scope with a floor not reached is incomplete: it is reported in
 // Report.Incomplete and never as converged, while its data is shown and may
-// be written. A verified segment at a floor's seq with another hash
-// quarantines the stream from that seq with a security warning
-// (Report.FloorForks). The rows survive a restart, and a restore keeps every
-// floor the replaced database had not reached (club.CarryOverSyncState).
+// be written. A segment at a floor's seq signed by the stream's device with
+// another hash proves a fork: a verified one quarantines the stream from that
+// seq. The finding is stored (fork_seen_at): the floor is then never reached,
+// by any rule, and the security warning (Report.FloorForks) is repeated on
+// every sync, also once the file is gone from the folder. Only a changed
+// floor (lowered to a revocation's cutoff below the fork) drops it. The rows
+// survive a restart, and a restore keeps every floor the replaced database
+// had not reached, with its fork (club.CarryOverSyncState).
 
 // FloorFork is a security warning (ADR 0005, section 7): Device signed a
 // segment of Scope at Seq, the seq of a floor of the pinned enrollment
@@ -57,7 +61,8 @@ const sqlNow = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 // pinned checkpoint cp beyond sequence 0, as lowered under head
 // (effectiveFloors), for the streams of other devices; none without cp. A
 // row whose floor is unchanged keeps its state; a floor that changed (a
-// revocation lowered it) is not reached until it is checked anew.
+// revocation lowered it) is not reached until it is checked anew, and a fork
+// seen at the old floor, beyond the device's cutoff, no longer counts.
 func (e *Engine) syncFloors(ctx context.Context, head *acl.Version, cp *checkpoint.Checkpoint) error {
 	want := map[db.Scope]map[string]floor{}
 	if cp != nil {
@@ -98,7 +103,7 @@ func (e *Engine) syncFloors(ctx context.Context, head *acl.Version, cp *checkpoi
 			for d, f := range byDevice {
 				if _, err := tx.ExecContext(ctx,
 					`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash) VALUES (?, ?, ?, ?)
-					 ON CONFLICT (scope, device_id) DO UPDATE SET seq = excluded.seq, hash = excluded.hash, reached_at = NULL
+					 ON CONFLICT (scope, device_id) DO UPDATE SET seq = excluded.seq, hash = excluded.hash, reached_at = NULL, fork_seen_at = NULL
 					 WHERE seq != excluded.seq OR hash != excluded.hash`,
 					s, d, f.seq, f.hash); err != nil {
 					return err
@@ -136,7 +141,8 @@ func (e *Engine) floors(ctx context.Context) (map[db.Scope]map[string]floor, err
 // s with header frontiers hdr, the base's frontier for every floor of s and
 // whether the base reaches it by rule 1 (frontier exactly seq with the
 // floor's hash). Every floor of s is checked anew: the base replaces the
-// scope's state (on joining, and when rebuilding after a revocation).
+// scope's state (on joining, and when rebuilding after a revocation). A fork
+// seen at a floor stays: that floor is never reached.
 func floorsFromBase(ctx context.Context, tx *sql.Tx, s db.Scope, hdr map[string]segment.Frontier) error {
 	rows, err := tx.QueryContext(ctx, `SELECT device_id, seq, hash FROM sync_checkpoint_floors WHERE scope = ?`, s)
 	if err != nil {
@@ -163,7 +169,7 @@ func floorsFromBase(ctx context.Context, tx *sql.Tx, s db.Scope, hdr map[string]
 		fr := hdr[r.device]
 		reached := r.f.hash != "" && fr.Seq == r.f.seq && fr.Hash != nil && *fr.Hash == r.f.hash
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE sync_checkpoint_floors SET base_seq = ?, reached_at = CASE WHEN ? THEN `+sqlNow+` END
+			`UPDATE sync_checkpoint_floors SET base_seq = ?, reached_at = CASE WHEN ? AND fork_seen_at IS NULL THEN `+sqlNow+` END
 			 WHERE scope = ? AND device_id = ?`,
 			fr.Seq, reached, s, r.device); err != nil {
 			return err
@@ -177,8 +183,20 @@ func floorsFromBase(ctx context.Context, tx *sql.Tx, s db.Scope, hdr map[string]
 func floorApplied(ctx context.Context, tx *sql.Tx, s db.Scope, device string, seq uint64, hash string) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE sync_checkpoint_floors SET reached_at = `+sqlNow+`
-		 WHERE scope = ? AND device_id = ? AND seq = ? AND hash = ? AND hash != '' AND reached_at IS NULL`,
+		 WHERE scope = ? AND device_id = ? AND seq = ? AND hash = ? AND hash != '' AND reached_at IS NULL AND fork_seen_at IS NULL`,
 		s, device, seq, hash)
+	return err
+}
+
+// floorForked stores that a segment of device's stream of scope s at the
+// floor's seq, signed by device, has another hash than the floor fl: the
+// floor is never reached while the row holds this floor, and every sync
+// warns again (refreshFloors).
+func (e *Engine) floorForked(ctx context.Context, s db.Scope, device string, fl floor) error {
+	_, err := e.DB.ExecContext(ctx,
+		`UPDATE sync_checkpoint_floors SET fork_seen_at = COALESCE(fork_seen_at, `+sqlNow+`), reached_at = NULL
+		 WHERE scope = ? AND device_id = ? AND seq = ? AND hash = ?`,
+		s, device, fl.seq, fl.hash)
 	return err
 }
 
@@ -186,18 +204,22 @@ func floorApplied(ctx context.Context, tx *sql.Tx, s db.Scope, device string, se
 // at the floor's seq with its hash (rule 3, also for a stream this device
 // verified before the floor was stored), or the base's frontier lies beyond
 // the floor and the segment at its seq is gone from the folder or has the
-// floor's hash (rule 2). A segment file there with another hash leaves the
-// floor unreached, and the check is repeated on every sync. Only when that
-// file is signed by the stream's device in head (it signed two segments at
-// the floor's seq) is it reported in rep.FloorForks, on every sync while the
-// floor is not reached: a folder writer or a file still being synced cannot
-// produce a valid signature.
+// floor's hash (rule 2). A segment file there with another hash, one larger
+// than any segment, or one that cannot be read leaves the floor unreached,
+// and the check is repeated on every sync; only a cancelled ctx stops the
+// sync. When that file is signed by the stream's device in head (it signed
+// two segments at the floor's seq), the fork is stored (floorForked): a
+// folder writer or a file still being synced cannot produce a valid
+// signature. Every floor with a stored fork is reported in rep.FloorForks on
+// every sync and is never reached, also once the file is gone.
 func (e *Engine) refreshFloors(ctx context.Context, head *acl.Version, rep *Report) error {
 	rows, err := e.DB.QueryContext(ctx,
-		`SELECT f.scope, f.device_id, f.seq, f.hash, f.base_seq, COALESCE(st.seq, 0), COALESCE(st.hash, '')
+		`SELECT f.scope, f.device_id, f.seq, f.hash, f.base_seq, f.fork_seen_at IS NOT NULL,
+		        COALESCE(st.seq, 0), COALESCE(st.hash, '')
 		 FROM sync_checkpoint_floors f
 		 LEFT JOIN sync_streams st ON st.device_id = f.device_id AND st.scope = f.scope
-		 WHERE f.reached_at IS NULL AND f.hash != ''`)
+		 WHERE f.reached_at IS NULL AND f.hash != ''
+		 ORDER BY f.scope, f.device_id`)
 	if err != nil {
 		return err
 	}
@@ -206,12 +228,13 @@ func (e *Engine) refreshFloors(ctx context.Context, head *acl.Version, rep *Repo
 		device  string
 		f       floor
 		baseSeq sql.NullInt64
+		forked  bool
 		pos     floor
 	}
 	var open []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.scope, &r.device, &r.f.seq, &r.f.hash, &r.baseSeq, &r.pos.seq, &r.pos.hash); err != nil {
+		if err := rows.Scan(&r.scope, &r.device, &r.f.seq, &r.f.hash, &r.baseSeq, &r.forked, &r.pos.seq, &r.pos.hash); err != nil {
 			rows.Close()
 			return err
 		}
@@ -222,25 +245,36 @@ func (e *Engine) refreshFloors(ctx context.Context, head *acl.Version, rep *Repo
 		return err
 	}
 	for _, r := range open {
+		fork := FloorFork{Scope: r.scope, Device: r.device, Seq: r.f.seq}
+		if r.forked {
+			rep.FloorForks = append(rep.FloorForks, fork)
+			continue
+		}
 		reached := r.pos == r.f
 		if !reached && r.baseSeq.Valid && uint64(r.baseSeq.Int64) > r.f.seq {
-			raw, err := e.Tr.Get(ctx, layout.SegmentPath(r.device, r.scope, r.f.seq))
+			raw, err := e.Tr.GetLimited(ctx, layout.SegmentPath(r.device, r.scope, r.f.seq), segment.MaxFile)
 			switch {
+			case err != nil && ctx.Err() != nil:
+				return ctx.Err()
 			case errors.Is(err, transport.ErrNotExist):
 				reached = true
 			case err != nil:
-				return err
+				// Too large for a segment, or unreadable now: not reached.
 			case wire.Hash(raw) == r.f.hash:
 				reached = true
 			case e.signedSegment(head, r.device, r.scope, r.f.seq, raw):
-				rep.FloorForks = append(rep.FloorForks, FloorFork{Scope: r.scope, Device: r.device, Seq: r.f.seq})
+				if err := e.floorForked(ctx, r.scope, r.device, r.f); err != nil {
+					return err
+				}
+				rep.FloorForks = append(rep.FloorForks, fork)
 			}
 		}
 		if !reached {
 			continue
 		}
 		if _, err := e.DB.ExecContext(ctx,
-			`UPDATE sync_checkpoint_floors SET reached_at = `+sqlNow+` WHERE scope = ? AND device_id = ? AND reached_at IS NULL`,
+			`UPDATE sync_checkpoint_floors SET reached_at = `+sqlNow+`
+			 WHERE scope = ? AND device_id = ? AND reached_at IS NULL AND fork_seen_at IS NULL`,
 			r.scope, r.device); err != nil {
 			return err
 		}

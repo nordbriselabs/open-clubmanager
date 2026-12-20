@@ -262,7 +262,10 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		if fl != nil && fl.hash != "" && next == fl.seq && c.hash != fl.hash {
 			// Validly signed by device, yet not the segment the pinning admin
 			// verified at this seq: device signed two segments at one seq.
-			rep.FloorForks = append(rep.FloorForks, FloorFork{Scope: s, Device: device, Seq: next})
+			// Stored, so that refreshFloors warns on this and every later sync.
+			if err := e.floorForked(ctx, s, device, *fl); err != nil {
+				return err
+			}
 			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
 				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next))
 		}

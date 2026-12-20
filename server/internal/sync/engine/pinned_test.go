@@ -481,8 +481,26 @@ func TestPinnedStreamsFloorHashThenReplacement(t *testing.T) {
 	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
 		t.Errorf("incomplete %v, want members.core", rep.Incomplete)
 	}
-	if want := []FloorFork{{Scope: db.ScopeMembersCore, Device: a.dev.ID, Seq: 2}}; !slices.Equal(rep.FloorForks, want) {
+	want := []FloorFork{{Scope: db.ScopeMembersCore, Device: a.dev.ID, Seq: 2}}
+	if !slices.Equal(rep.FloorForks, want) {
 		t.Errorf("floor forks %+v, want %+v", rep.FloorForks, want)
+	}
+	// The fork is proven and stored: once a folder writer deletes segment
+	// 2, the floor is still not reached and every sync warns again, also
+	// after a restart.
+	if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 2)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		rep = j.sync()
+		if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
+			t.Errorf("incomplete %v after the file was deleted, want members.core", rep.Incomplete)
+		}
+		if !slices.Equal(rep.FloorForks, want) {
+			t.Errorf("floor forks %+v after the file was deleted, want %+v", rep.FloorForks, want)
+		}
+		wantFloor(t, j, a.dev.ID, 2, false)
+		j.attach(j.club)
 	}
 }
 
