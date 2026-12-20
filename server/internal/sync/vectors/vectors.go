@@ -8,7 +8,8 @@
 // tests only and must never protect real data. testdata/README.md explains
 // how the vectors were made and how to recompute them.
 //
-// Only test code imports this package.
+// Only test code imports this package. It must never be part of the server
+// binary; TestNotInServerBinary fails if cmd/server depends on it (#427).
 package vectors
 
 import (
