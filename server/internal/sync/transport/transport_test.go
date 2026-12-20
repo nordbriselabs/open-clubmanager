@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,6 +148,20 @@ func TestLocalFolderGetLimitedStopsReading(t *testing.T) {
 	}
 	if _, err := lf.GetLimited(context.Background(), "big.ckp", 100); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("GetLimited = %v", err)
+	}
+}
+
+// TestReadLimitedMaxLimit checks that the largest limit does not overflow
+// limit+1 into a negative read limit that would return an empty file.
+func TestReadLimitedMaxLimit(t *testing.T) {
+	b, err := readLimited(bytes.NewReader([]byte("abc")), math.MaxInt64)
+	if err != nil || string(b) != "abc" {
+		t.Fatalf("readLimited = %q, %v", b, err)
+	}
+	mem := NewMemory()
+	mem.Put("a/b.ckp", []byte("abc"))
+	if b, err := mem.GetLimited(context.Background(), "a/b.ckp", math.MaxInt64); err != nil || string(b) != "abc" {
+		t.Fatalf("GetLimited = %q, %v", b, err)
 	}
 }
 

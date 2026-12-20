@@ -39,9 +39,20 @@ func newReceiveSetup(t *testing.T, approve bool) *receiveSetup {
 		if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
 			t.Fatal(err)
 		}
-		s.b.refresh()
+		s.refreshJoining()
 	}
 	return s
+}
+
+// refreshJoining refreshes b and keeps it joining. ADR 0005 section 5
+// leaves the status "joining" until the checkpoint is pinned, also when an
+// ACL version lists the device active; today's join flow does not do that
+// yet and turns an approved device into a member at once, so the tests set
+// the status the join flow will keep.
+func (s *receiveSetup) refreshJoining() {
+	s.t.Helper()
+	s.b.refresh()
+	s.b.club.status = StatusJoining
 }
 
 // checkpoint returns an honest checkpoint for b, changed by edit.
@@ -274,6 +285,7 @@ func TestCheckpointIncompleteFileCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened.Now = func() time.Time { return s.now }
+	reopened.status = StatusJoining // as refreshJoining
 	s.b.club = reopened
 	if st, err := reopened.CheckpointStatus(ctx); err != nil || st.State != CheckpointTransferring {
 		t.Fatalf("after reopening: %+v, %v", st, err)
@@ -497,7 +509,7 @@ func TestCheckpointFileDeadline(t *testing.T) {
 	if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
 		t.Fatal(err)
 	}
-	s.b.refresh()
+	s.refreshJoining()
 	activeAt := s.now
 	s.expect(s.receive(), CheckpointWaiting, "")
 	if err := s.b.conn.QueryRow(`SELECT join_active_seen_at FROM sync_club`).Scan(&seen); err != nil {
@@ -536,11 +548,45 @@ func TestCheckpointFixedBeforeDeadline(t *testing.T) {
 // look for a checkpoint.
 func TestCheckpointNeedsAJoinRequest(t *testing.T) {
 	s := newReceiveSetup(t, true)
-	if _, err := s.a.club.ReceiveCheckpoint(ctx); !errors.Is(err, ErrNoJoinRequestHash) {
+	if _, err := s.a.club.ReceiveCheckpoint(ctx); !errors.Is(err, ErrNotJoining) {
 		t.Fatalf("receive on the creating device: %v", err)
 	}
 	if _, err := s.a.club.CheckpointStatus(ctx); !errors.Is(err, ErrNoJoinRequestHash) {
 		t.Fatalf("status on the creating device: %v", err)
+	}
+	// A joining device without a stored request (an older app).
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET join_request_hash = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.b.club.ReceiveCheckpoint(ctx); !errors.Is(err, ErrNoJoinRequestHash) {
+		t.Fatalf("receive without a request: %v", err)
+	}
+}
+
+// TestCheckpointOnlyWhileJoining checks that a device that already is a
+// member (it joined with today's flow and kept its join request hash)
+// never looks for a checkpoint and never stores a failed join, whatever
+// the folder holds and however much time passed.
+func TestCheckpointOnlyWhileJoining(t *testing.T) {
+	s := newReceiveSetup(t, true)
+	s.b.refresh() // today's flow: approved means member
+	if s.b.club.Status() != StatusMember || len(storedRequestHash(t, s.b)) != sha256.Size {
+		t.Fatalf("status %s", s.b.club.Status())
+	}
+	before := s.state()
+	s.mem.Put(s.newPath(), s.file(s.checkpoint(nil)))
+	s.mem.Put(s.newPath(), []byte("broken"))
+	for _, at := range []time.Time{receiveStart, receiveStart.Add(30 * 24 * time.Hour)} {
+		s.now = at
+		if _, err := s.b.club.ReceiveCheckpoint(ctx); !errors.Is(err, ErrNotJoining) {
+			t.Fatalf("receive on a member: %v", err)
+		}
+	}
+	if after := s.state(); after != before {
+		t.Fatalf("state changed: %s -> %s", before, after)
+	}
+	if failed := queryString(t, s.b.conn, `SELECT join_failed FROM sync_club`); failed != "" {
+		t.Fatalf("join failed %q on a member", failed)
 	}
 }
 

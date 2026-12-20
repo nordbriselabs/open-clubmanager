@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -113,9 +114,15 @@ func (m *Memory) GetLimited(ctx context.Context, path string, limit int64) ([]by
 }
 
 // readLimited reads r up to limit bytes. It reads at most limit+1 bytes and
-// returns ErrTooLarge if there are more than limit.
+// returns ErrTooLarge if there are more than limit. At math.MaxInt64 no
+// file can be larger, so it reads at most limit bytes instead of
+// overflowing limit+1.
 func readLimited(r io.Reader, limit int64) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	n := limit
+	if n < math.MaxInt64 {
+		n++
+	}
+	b, err := io.ReadAll(io.LimitReader(r, n))
 	if err != nil {
 		return nil, err
 	}

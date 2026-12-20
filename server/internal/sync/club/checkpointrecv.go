@@ -161,8 +161,11 @@ func (c *Club) CheckpointStatus(ctx context.Context) (*CheckpointStatus, error) 
 // name or other bytes at the fixed path. A failed join stays failed.
 //
 // The caller refreshes the ACL first, so the step can note when the device
-// first sees itself active. Errors are returned for storage and database
-// failures only; they change no state.
+// first sees itself active. Only a joining device receives a checkpoint:
+// a member or revoked device gets ErrNotJoining and never stores a failed
+// join. Other errors are returned for storage and database failures only;
+// they change no state, except that the time the device first saw itself
+// active, which is true whatever the folder holds, may already be stored.
 func (c *Club) ReceiveCheckpoint(ctx context.Context) (*CheckpointStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -171,6 +174,9 @@ func (c *Club) ReceiveCheckpoint(ctx context.Context) (*CheckpointStatus, error)
 	}
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
+	}
+	if c.status != StatusJoining {
+		return nil, ErrNotJoining
 	}
 	st, err := c.readReceiveState(ctx)
 	if err != nil {
@@ -308,12 +314,23 @@ func (c *Club) checkAndFix(ctx context.Context, st *receiveState, f transport.Fi
 	if err != nil {
 		return nil, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	if err := oneRow(res, "fixing"); err != nil {
 		return nil, err
-	} else if n != 1 {
-		return nil, errors.New("club: checkpoint state changed while fixing")
 	}
 	return &CheckpointStatus{State: CheckpointFixed, Receipt: receipt}, nil
+}
+
+// oneRow checks that an update of the checkpoint state changed exactly the
+// one row of sync_club.
+func oneRow(res sql.Result, what string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("club: checkpoint state changed while %s (%d rows)", what, n)
+	}
+	return nil
 }
 
 // rereadLater records a failed size, decryption or framing check of path.
@@ -333,9 +350,13 @@ func (c *Club) rereadLater(ctx context.Context, st *receiveState, path string, n
 		return c.failJoin(ctx, JoinFailedUnreadable)
 	}
 	next := now.Add(waits[failures-1])
-	if _, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_reread_path = ?, checkpoint_reread_count = ?, checkpoint_reread_at = ?
+	res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_reread_path = ?, checkpoint_reread_count = ?, checkpoint_reread_at = ?
 		WHERE id = 1 AND checkpoint_path IS NULL AND join_failed IS NULL`,
-		path, failures, db.FormatTime(next)); err != nil {
+		path, failures, db.FormatTime(next))
+	if err != nil {
+		return nil, err
+	}
+	if err := oneRow(res, "recording a re-read"); err != nil {
 		return nil, err
 	}
 	return &CheckpointStatus{State: CheckpointTransferring, NextRead: next}, nil
