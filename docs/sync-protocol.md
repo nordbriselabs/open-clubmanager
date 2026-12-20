@@ -668,7 +668,8 @@ the base and is usable, as if that file were missing. Such a skipped
 snapshot is still reported as a security warning naming its author, without
 refusing the base. Without a pinned checkpoint, S0 is chosen as
 [§15.1](#151-snapshots) says. For a device revoked in the latest ACL
-version, the floor of its stream is the lower of the pinned `seq` and its
+version, in a version after the checkpoint's, the floor of its stream is
+the lower of the pinned `seq` and its
 cutoff, with the cutoff's hash when the cutoff is lower (another admin may
 have revoked it at a lower position than the pinning admin had verified);
 every check above uses that floor, also when rebuilding after a revocation.
@@ -676,8 +677,20 @@ A pinned snapshot whose only failure of [§15.1](#151-snapshots) is a
 frontier beyond the cutoff of a device revoked in an ACL version after the
 checkpoint's is not used, without a security warning, and the device falls
 back as for a missing pinned snapshot against these lowered floors. A
+revoked device without a cutoff for the scope counts as a cutoff at 0.
+Before that, the device follows the pinned stream back from the snapshot's
+frontier to the cutoff: when the segment files in between are all in the
+folder, chain from that frontier and are signed by the revoked device, but
+name another hash at the cutoff's `seq` than the cutoff, the device signed
+two branches below the cutoff; the pinned snapshot is then invalid with a
+security warning naming that device, and a replacement on the cutoff's
+branch is never taken silently. A missing file leaves the hash unknown and
+gives no warning (a folder writer can remove one). A
 pinned snapshot beyond a cutoff the checkpoint's ACL version already set,
-or at a cutoff with another hash, stays invalid with a warning. A snapshot
+or at a cutoff with another hash, stays invalid with a warning, and a
+floor (of either kind) beyond such a cutoff, or at it with another hash,
+is never lowered: the checkpoint contradicts itself, the scope stays
+incomplete with a security warning. A snapshot
 that names a lowered floor's `seq` with another hash than the cutoff's is
 reported with a security warning naming its author, as at any floor.
 Until every floor is reached the scope stays

@@ -390,9 +390,10 @@ const (
 	// is gated. None of these is a sign of an attack.
 	snapWaiting
 	// snapCutoff: the snapshot passes every check of §15.1 except that the
-	// header frontier of a revoked device lies beyond its cutoff, or at it
-	// with another hash. checkSnapshot then returns the base anyway, for its
-	// header only; it is never used as a base.
+	// header frontier of a revoked device lies beyond its cutoff (or names a
+	// stream the device has no cutoff for), or at it with another hash.
+	// checkSnapshot then returns the base anyway, for its header only; it
+	// is never used as a base.
 	snapCutoff
 )
 
@@ -437,7 +438,8 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 	}
 	// Frontiers: known devices, revoked ones not beyond their cutoff, and
 	// matching the segment files that are still there. A frontier beyond a
-	// cutoff, or at it with another hash, fails §15.1 too, but is reported
+	// cutoff (or of a revoked device without a cutoff for the scope), or at
+	// a cutoff with another hash, fails §15.1 too, but is reported
 	// as snapCutoff once every other check passed (pinnedSnapshot and
 	// searchBase tell a later cutoff and a fork at a lowered floor apart).
 	// At a fork the segment file is not compared: the snapshot is refused
@@ -451,9 +453,9 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 		if !dev.Active() && fr.Seq > 0 {
 			c, ok := dev.Cutoff[h.Scope]
 			switch {
-			case !ok:
-				return nil, snapInvalid, nil
-			case fr.Seq > c.Seq:
+			case !ok, fr.Seq > c.Seq:
+				// Without a cutoff for the scope nothing of the stream
+				// counts: beyond a cutoff at 0.
 				beyond = true
 			case fr.Seq == c.Seq && (c.Hash == nil || fr.Hash == nil || *c.Hash != *fr.Hash):
 				beyond = true
