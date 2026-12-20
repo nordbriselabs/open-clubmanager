@@ -1,7 +1,11 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -126,5 +130,126 @@ func TestDecodeStrictReadsMarshalOutput(t *testing.T) {
 	}
 	if out.Name != "a" || out.Epochs["finance"] != 2 || !out.Fixed[0].X || out.Dash != 4 || out.Type != "ocm.x" {
 		t.Fatalf("decoded %+v", out)
+	}
+}
+
+// Types of the dominant field tests (issue #426). encoding/json picks one
+// field per JSON name: the shallowest one, a field with a tag over fields
+// without; several equally dominant fields make the name ambiguous and it is
+// dropped, deeper fields with that name included. A field without a tag is
+// named like its exported Go field, so these names start with a capital.
+type domTagged struct {
+	Sub caseInner `json:"Sub"`
+}
+
+type domTagged2 struct {
+	Sub int `json:"Sub"`
+}
+
+type domPlain struct {
+	Sub bool
+}
+
+type domPlain2 struct {
+	Sub string
+}
+
+type domDeep struct {
+	domTagged
+}
+
+// The tagged field wins whatever the order of the embedded structs.
+type domTagFirst struct {
+	domTagged
+	domPlain
+}
+
+type domTagLast struct {
+	domPlain
+	domTagged
+}
+
+// Two fields without a tag, or two with a tag, at the same depth.
+type domAmbiguousPlain struct {
+	domPlain
+	domPlain2
+}
+
+// The pointer keeps go vet from flagging the repeated tag; encoding/json
+// follows it like a plain embedded struct.
+type domAmbiguousTagged struct {
+	domTagged
+	*domTagged2
+}
+
+// An ambiguous name also hides a deeper field with that name.
+type domAmbiguousHidesDeeper struct {
+	domPlain
+	domPlain2
+	domDeep
+}
+
+// The same struct reached twice at one depth makes its fields ambiguous.
+type domTwiceA struct{ caseBase }
+type domTwiceB struct{ caseBase }
+type domSameTypeTwice struct {
+	domTwiceA
+	domTwiceB
+	Name string `json:"name"`
+}
+
+func TestDecodeStrictUsesDominantField(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  func() any
+	}{
+		{"tagged first", func() any { return new(domTagFirst) }},
+		{"tagged last", func() any { return new(domTagLast) }},
+	} {
+		if err := DecodeStrict([]byte(`{"Sub":{"X":true}}`), tc.out()); err == nil {
+			t.Errorf("%s: accepted a misspelt key in the dominant sub-object", tc.name)
+		}
+		if err := DecodeStrict([]byte(`{"Sub":{"x":true}}`), tc.out()); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// jsonFields lists exactly the names encoding/json writes, and DecodeStrict
+// agrees with encoding/json on which exact names are fields.
+func TestJSONFieldsMatchEncodingJSON(t *testing.T) {
+	for _, v := range []any{
+		caseFile{Opts: 1}, // omitempty would drop a zero Opts from the output
+		domTagFirst{},
+		domTagLast{},
+		domAmbiguousPlain{},
+		domAmbiguousTagged{domTagged2: &domTagged2{}},
+		domAmbiguousHidesDeeper{},
+		domSameTypeTwice{},
+	} {
+		typ := reflect.TypeOf(v)
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(data, &obj); err != nil {
+			t.Fatal(err)
+		}
+		want := slices.Sorted(maps.Keys(obj))
+		got := slices.Sorted(maps.Keys(jsonFields(typ)))
+		if !slices.Equal(got, want) {
+			t.Errorf("%v: jsonFields = %q, encoding/json = %q", typ, got, want)
+		}
+		for _, key := range []string{"Sub", "type", "version", "name"} {
+			in := []byte(`{"` + key + `":null}`)
+			d := json.NewDecoder(bytes.NewReader(in))
+			d.DisallowUnknownFields()
+			wantErr := d.Decode(reflect.New(typ).Interface()) != nil
+			gotErr := DecodeStrict(in, reflect.New(typ).Interface()) != nil
+			if gotErr != wantErr {
+				t.Errorf("%v %s: DecodeStrict error %v, encoding/json error %v", typ, in, gotErr, wantErr)
+			}
+		}
 	}
 }
