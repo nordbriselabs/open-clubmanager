@@ -23,11 +23,13 @@ import (
 // as written only after exactly its bytes were read back from the path,
 // and only then is the fixed checkpoint file deleted. After pinning, the
 // device reads nothing in checkpoints/<own device_id>/ but its note path
-// and, until the note is recorded, whether the fixed file is still there.
+// and, until the fixed file is recorded as deleted, whether it is still
+// there as a regular file. A failed join writes no note.
 
 // doneState is the stored state of the completion note.
 type doneState struct {
 	pinned    bool
+	failed    bool
 	path      sql.NullString
 	fileHash  []byte
 	note      []byte
@@ -37,17 +39,17 @@ type doneState struct {
 
 func (c *Club) readDoneState(ctx context.Context) (*doneState, error) {
 	st := &doneState{}
-	var pinnedAt sql.NullString
-	err := c.db.QueryRowContext(ctx, `SELECT checkpoint_pinned_at, checkpoint_path, checkpoint_file_hash, checkpoint_done,
+	var pinnedAt, failed sql.NullString
+	err := c.db.QueryRowContext(ctx, `SELECT checkpoint_pinned_at, join_failed, checkpoint_path, checkpoint_file_hash, checkpoint_done,
 		checkpoint_done_at, checkpoint_deleted_at FROM sync_club WHERE id = 1`).
-		Scan(&pinnedAt, &st.path, &st.fileHash, &st.note, &st.doneAt, &st.deletedAt)
+		Scan(&pinnedAt, &failed, &st.path, &st.fileHash, &st.note, &st.doneAt, &st.deletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoClub
 	}
 	if err != nil {
 		return nil, err
 	}
-	st.pinned = pinnedAt.Valid
+	st.pinned, st.failed = pinnedAt.Valid, failed.Valid
 	return st, nil
 }
 
@@ -99,7 +101,10 @@ func (c *Club) finishJoin(ctx context.Context, first bool) error {
 	if err != nil {
 		return err
 	}
-	if !st.pinned || st.deletedAt.Valid {
+	if !st.pinned || st.failed || st.deletedAt.Valid {
+		// A failed join confirms nothing, also when a restore carried a
+		// pinned checkpoint over next to the failure: the stored path may
+		// name the file the join failed on.
 		return nil
 	}
 	if !st.path.Valid {
@@ -111,7 +116,7 @@ func (c *Club) finishJoin(ctx context.Context, first bool) error {
 	}
 	if st.note == nil {
 		// Pinned by an app before the note: build it once now.
-		res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_done = ? WHERE id = 1 AND checkpoint_done IS NULL AND checkpoint_pinned_at IS NOT NULL`, note)
+		res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_done = ? WHERE id = 1 AND checkpoint_done IS NULL AND checkpoint_pinned_at IS NOT NULL AND join_failed IS NULL`, note)
 		if err != nil {
 			return err
 		}
@@ -143,9 +148,18 @@ func (c *Club) finishJoin(ctx context.Context, first bool) error {
 			return err
 		}
 	}
-	// The note is recorded: now the fixed checkpoint file may go.
-	if err := c.tr.Delete(ctx, st.path.String); err != nil {
+	// The note is recorded: now the fixed checkpoint file may go. Only a
+	// regular file is deleted. Anything else at the path (a folder writer
+	// may put a directory there) is ignored by every reader, and a delete
+	// that keeps failing on it must not keep this step open forever.
+	there, err := c.exists(ctx, st.path.String)
+	if err != nil {
 		return err
+	}
+	if there {
+		if err := c.tr.Delete(ctx, st.path.String); err != nil {
+			return err
+		}
 	}
 	return c.recordDeleted(ctx)
 }
@@ -156,7 +170,7 @@ func (c *Club) recordDone(ctx context.Context, gone bool) error {
 	at := db.FormatTime(c.Now().UTC())
 	deleted := sql.NullString{String: at, Valid: gone}
 	res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_done_at = ?, checkpoint_deleted_at = ?
-		WHERE id = 1 AND checkpoint_pinned_at IS NOT NULL AND checkpoint_done IS NOT NULL AND checkpoint_done_at IS NULL`, at, deleted)
+		WHERE id = 1 AND checkpoint_pinned_at IS NOT NULL AND join_failed IS NULL AND checkpoint_done IS NOT NULL AND checkpoint_done_at IS NULL`, at, deleted)
 	if err != nil {
 		return err
 	}
@@ -228,15 +242,24 @@ func (c *Club) writeNote(ctx context.Context, notePath string, note []byte) (boo
 			create = true
 		}
 	}
+	taken := false
 	if create {
 		// A file created meanwhile by someone else is left to the
 		// read-back below and the next sync.
-		if err := c.tr.Create(ctx, notePath, note); err != nil && !errors.Is(err, transport.ErrExists) {
+		err := c.tr.Create(ctx, notePath, note)
+		if err != nil && !errors.Is(err, transport.ErrExists) {
 			return false, err
 		}
+		taken = err != nil
 	}
 	raw, err := c.tr.GetLimited(ctx, notePath, int64(len(note)))
 	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
+		return false, nil
+	}
+	if err != nil && taken {
+		// Something the listing did not show holds the path (a directory,
+		// for example). Like foreign bytes, it leaves the note unconfirmed,
+		// without an error on every sync.
 		return false, nil
 	}
 	if err != nil {

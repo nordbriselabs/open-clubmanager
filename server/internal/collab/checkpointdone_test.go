@@ -88,4 +88,23 @@ func TestSyncWritesTheCompletionNote(t *testing.T) {
 	if _, err := os.Stat(ckpFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("checkpoint file after the crash: %v", err)
 	}
+
+	// A folder writer puts a non-empty directory at the checkpoint path
+	// before the deletion was recorded: it cannot be deleted and readers
+	// ignore it, so the deletion is recorded and syncs stay without error.
+	if err := os.MkdirAll(filepath.Join(ckpFile, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.conn.Exec(`UPDATE sync_club SET checkpoint_deleted_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if st := b.sync(t); st.LastError != "" {
+			t.Fatalf("sync with a directory at the checkpoint path: %s", st.LastError)
+		}
+	}
+	var deleted *string
+	if err := b.conn.QueryRow(`SELECT checkpoint_deleted_at FROM sync_club`).Scan(&deleted); err != nil || deleted == nil {
+		t.Fatalf("deletion not recorded: %v", err)
+	}
 }

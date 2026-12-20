@@ -33,11 +33,34 @@ type noteTransport struct {
 	readBack []byte
 	// onDelete runs before a delete.
 	onDelete func(path string)
+	// dirs are paths a folder writer turned into non-empty directories:
+	// List does not show them, Create finds the path taken, and reading or
+	// deleting fails.
+	dirs map[string]bool
 }
+
+var errIsDir = errors.New("is a non-empty directory")
 
 func newNoteTransport(tr transport.Transport) *noteTransport {
 	return &noteTransport{Transport: tr, listErr: map[string]error{}, createErr: map[string]error{},
-		deleteErr: map[string]error{}, getErr: map[string]error{}}
+		deleteErr: map[string]error{}, getErr: map[string]error{}, dirs: map[string]bool{}}
+}
+
+// isDir reports whether path is one of dirs.
+func (n *noteTransport) isDir(path string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.dirs[path]
+}
+
+// makeDir turns path into a directory: the file there is removed.
+func (n *noteTransport) makeDir(path string) {
+	if err := n.Transport.Delete(ctx, path); err != nil {
+		panic(err)
+	}
+	n.mu.Lock()
+	n.dirs[path] = true
+	n.mu.Unlock()
 }
 
 func (n *noteTransport) log(op, path string) {
@@ -78,6 +101,9 @@ func (n *noteTransport) GetLimited(ctx context.Context, path string, limit int64
 	if err := fault(n.getErr, path); err != nil {
 		return nil, err
 	}
+	if n.isDir(path) {
+		return nil, errIsDir
+	}
 	if n.readBack != nil && strings.HasSuffix(path, ".done") {
 		return slices.Clone(n.readBack), nil
 	}
@@ -89,6 +115,9 @@ func (n *noteTransport) Create(ctx context.Context, path string, data []byte) er
 	if err := fault(n.createErr, path); err != nil {
 		return err
 	}
+	if n.isDir(path) {
+		return transport.ErrExists
+	}
 	return n.Transport.Create(ctx, path, data)
 }
 
@@ -99,6 +128,9 @@ func (n *noteTransport) Delete(ctx context.Context, path string) error {
 	}
 	if err := fault(n.deleteErr, path); err != nil {
 		return err
+	}
+	if n.isDir(path) {
+		return errIsDir
 	}
 	return n.Transport.Delete(ctx, path)
 }
@@ -449,6 +481,7 @@ func TestCompletionNoteErrorPaths(t *testing.T) {
 			s.nt.deleteErr[s.donePath] = broken
 		}, "note=own recorded=false deleted=false"},
 		{"creating the note", func(s *doneSetup) { s.nt.createErr[s.donePath] = broken }, "note=own recorded=false deleted=false"},
+		{"listing the checkpoint file", func(s *doneSetup) { s.nt.listErr[s.ckpPath] = broken }, "note=own recorded=true deleted=false"},
 		{"deleting the checkpoint file", func(s *doneSetup) { s.nt.deleteErr[s.ckpPath] = broken }, "note=own recorded=true deleted=false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -474,7 +507,7 @@ func TestCompletionNoteErrorPaths(t *testing.T) {
 			s.expectFinished()
 			if tc.state == "note=own recorded=true deleted=false" {
 				// Only the deletion was left; the note is not written again.
-				if ops := s.nt.take(); !slices.Equal(ops, []string{"delete:" + s.ckpPath}) {
+				if ops := s.nt.take(); !slices.Equal(ops, []string{"list:" + s.ckpPath, "delete:" + s.ckpPath}) {
 					t.Fatalf("operations: %v", ops)
 				}
 			}
@@ -616,4 +649,149 @@ func TestRestoreBeforePinningKeepsTheNote(t *testing.T) {
 	if got := joinColumns(t, restored); got != want {
 		t.Fatalf("checkpoint state after restore:\n%s\nwant\n%s", got, want)
 	}
+}
+
+func TestRestoreKeepsTheRecordOfTheSameCheckpoint(t *testing.T) {
+	// The replaced database pinned the same checkpoint but has no record
+	// (for example an older backup restored before); the backup recorded
+	// the note and the deletion. On the tie the replaced database wins, and
+	// only the same checkpoint body keeps the backup's record.
+	s := newDoneSetup(t)
+	s.nt.createErr[s.donePath] = errors.New("disk full")
+	s.pin()
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	delete(s.nt.createErr, s.donePath)
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	s.expectFinished()
+	want := joinColumns(t, s.b.conn)
+	backup := backupOf(t, s.b.conn)
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if got := joinColumns(t, restored); got != want {
+		t.Fatalf("checkpoint state after restore:\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRememberedMarksKeepTheNoteState(t *testing.T) {
+	// Marks remembered by a blocked restore keep the note, its record and
+	// the deletion (JSON round trip).
+	s := newDoneSetup(t)
+	s.pin()
+	s.expectFinished()
+	other := newPinSetup(t)
+	insertOwnMarks(t, other.b.conn, s.b.conn)
+	m, err := readRemembered(ctx, other.b.conn)
+	if err != nil || m == nil || m.Join == nil {
+		t.Fatalf("remembered: %+v, %v", m, err)
+	}
+	doneAt := queryString(t, s.b.conn, `SELECT checkpoint_done_at FROM sync_club`)
+	deletedAt := queryString(t, s.b.conn, `SELECT checkpoint_deleted_at FROM sync_club`)
+	if !bytes.Equal(m.Join.Done, s.note) || m.Join.DoneAt == nil || *m.Join.DoneAt != doneAt ||
+		m.Join.DeletedAt == nil || *m.Join.DeletedAt != deletedAt {
+		t.Fatalf("remembered note state: %x, %v, %v", m.Join.Done, m.Join.DoneAt, m.Join.DeletedAt)
+	}
+}
+
+func TestCompletionNoteNotWrittenForAFailedJoin(t *testing.T) {
+	// The replaced database holds a failed join, the backup a pinned
+	// checkpoint whose note is not yet written. The failure wins the
+	// restore, and the pin stays next to it: no note is built, written or
+	// recorded for it.
+	s := newDoneSetup(t)
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	if _, err := replaced.Exec(`UPDATE sync_club SET join_failed = ?`, JoinFailedSeveralFiles); err != nil {
+		t.Fatal(err)
+	}
+	s.nt.createErr[s.donePath] = errors.New("disk full")
+	s.pin()
+	delete(s.nt.createErr, s.donePath)
+	backup := backupOf(t, s.b.conn)
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if queryString(t, restored, `SELECT join_failed FROM sync_club`) != JoinFailedSeveralFiles ||
+		queryString(t, restored, `SELECT quote(checkpoint_pinned_at) FROM sync_club`) == "NULL" {
+		t.Fatalf("setup: %s", joinColumns(t, restored))
+	}
+	c := s.reopen(restored)
+	c.tr = s.nt
+	s.nt.take()
+	c.mu.Lock()
+	err := c.finishJoin(ctx, false)
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.FinishJoin(ctx); err != nil && !errors.Is(err, ErrNoClub) && !errors.Is(err, ErrSyncBlocked) {
+		t.Fatal(err)
+	}
+	if ops := s.nt.take(); len(ops) != 0 {
+		t.Fatalf("operations on checkpoints/ after a failed join: %v", ops)
+	}
+	if _, ok := s.inFolder(s.donePath); ok {
+		t.Fatal("note written for a failed join")
+	}
+	if got := queryString(t, restored, `SELECT quote(checkpoint_done) || quote(checkpoint_done_at) || quote(checkpoint_deleted_at) FROM sync_club`); got != "NULLNULLNULL" {
+		t.Fatalf("note state after a failed join: %s", got)
+	}
+}
+
+func TestCompletionNoteWithADirectoryAtTheCheckpointPath(t *testing.T) {
+	// A folder writer puts a non-empty directory at the checkpoint path
+	// after the note was recorded: it cannot be deleted, and readers ignore
+	// it, so the deletion is recorded without it.
+	s := newDoneSetup(t)
+	swapped := false
+	s.nt.onDelete = func(path string) {
+		if path == s.ckpPath && !swapped {
+			swapped = true
+			s.nt.makeDir(path)
+		}
+	}
+	s.pin()
+	s.expectState("note=own recorded=true deleted=false")
+	s.nt.take()
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	s.expectState("note=own recorded=true deleted=true")
+	if ops := s.nt.take(); slices.Contains(ops, "delete:"+s.ckpPath) {
+		t.Fatalf("deleted the directory: %v", ops)
+	}
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if ops := s.nt.take(); len(ops) != 0 {
+		t.Fatalf("operations after the deletion was recorded: %v", ops)
+	}
+}
+
+func TestCompletionNoteWithADirectoryAtTheNotePath(t *testing.T) {
+	// A directory at the note path is not listed, takes the path and
+	// cannot be read: the note stays unconfirmed, without an error on every
+	// sync, and the checkpoint file stays.
+	s := newDoneSetup(t)
+	s.nt.dirs[s.donePath] = true
+	s.pin()
+	for range 2 {
+		if err := s.finish(); err != nil {
+			t.Fatal(err)
+		}
+		s.expectState("note=own recorded=false deleted=false")
+		if _, ok := s.inFolder(s.ckpPath); !ok {
+			t.Fatal("checkpoint file deleted without a confirmed note")
+		}
+	}
+	delete(s.nt.dirs, s.donePath)
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	s.expectFinished()
 }

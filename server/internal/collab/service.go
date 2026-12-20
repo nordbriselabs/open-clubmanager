@@ -415,21 +415,25 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		_, err = c.JoinStep(ctx)
 	}
 	var rep *engine.Report
-	if err == nil {
-		rep, err = eng.Sync(ctx)
-	}
-	if err == nil && rep.UploadErr != nil {
-		err = rep.UploadErr
-	}
-	// A device that pinned its checkpoint writes its completion note until
-	// it read it back, then deletes the checkpoint file (ADR 0005,
-	// section 3). The first attempt was made right after pinning.
-	if err == nil {
-		err = c.FinishJoin(ctx)
-	}
 	var reqs []club.JoinRequest
-	if err == nil && c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
-		reqs, err = c.JoinRequests(ctx)
+	reqsRead := false
+	if err == nil {
+		var syncErr, finishErr, reqErr error
+		rep, syncErr = eng.Sync(ctx)
+		if syncErr == nil && rep.UploadErr != nil {
+			syncErr = rep.UploadErr
+		}
+		// A device that pinned its checkpoint writes its completion note
+		// until it read it back, then deletes the checkpoint file, on every
+		// sync (ADR 0005, section 3), also after a failed data exchange.
+		// The first attempt was made right after pinning.
+		finishErr = c.FinishJoin(ctx)
+		// Neither error keeps an admin device from seeing join requests.
+		if c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
+			reqs, reqErr = c.JoinRequests(ctx)
+		}
+		reqsRead = reqErr == nil
+		err = errors.Join(syncErr, finishErr, reqErr)
 	}
 
 	s.mu.Lock()
@@ -447,12 +451,14 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		return s.Status(ctx)
 	}
 	if s.club == c {
+		if reqsRead {
+			s.requests = reqs
+		}
 		if err != nil {
 			s.lastErr = err.Error()
 		} else {
 			s.lastErr = ""
 			s.lastSync = s.Now()
-			s.requests = reqs
 			s.lostOwn += len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
 			s.incomplete = len(rep.Incomplete)
