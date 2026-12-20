@@ -36,7 +36,7 @@ func vecFolder(path string) string { return "folder/" + path }
 
 // vecClub returns a club handle on the vector folder for device dev, with a
 // throwaway database, plus the verified ACL head of the folder.
-func vecClub(t *testing.T, dev *identity.Device) (*Club, *acl.Version) {
+func vecClub(t testing.TB, dev *identity.Device) (*Club, *acl.Version) {
 	t.Helper()
 	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "club.db"))
 	if err != nil {
