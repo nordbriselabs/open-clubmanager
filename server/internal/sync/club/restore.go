@@ -598,7 +598,8 @@ func (j *markJoin) stage() int {
 }
 
 // applyJoin carries the enrollment checkpoint state of the replaced
-// database over (ADR 0005, section 8). The merge is monotonic: the replaced
+// database over (ADR 0005, section 8), also from marks remembered without
+// it (trusted.Join nil). The merge is monotonic: the replaced
 // database's duty to pin a checkpoint is never dropped, the code attempts never go down and the
 // earlier time the device first saw itself active is kept, so the 14 days
 // for a checkpoint file never restart. Of the fixed file, the accepted code,
@@ -607,10 +608,6 @@ func (j *markJoin) stage() int {
 // tie the replaced database), and a value the restored database has is
 // never removed by one the replaced database lacks.
 func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
-	j := trusted.Join
-	if j == nil {
-		return nil
-	}
 	// The duty to pin a checkpoint: the replaced database's duty is never
 	// dropped. The backup's duty stays only while the replaced database is
 	// itself still a pending join without scope keys and streams (the rule
@@ -619,7 +616,23 @@ func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) erro
 	// checkpoint existed), and a backup from while its request was still
 	// open (migrated with the duty) must not lock it out: apply took over
 	// its status, keys and streams.
+	//
+	// Migration 34 looks at all rows of sync_streams, the marks hold only
+	// this device's own streams. Rows of other devices' streams are
+	// positions of pulled segments, and pulling needs a scope key, so a
+	// replaced database with such rows also has keys and fails the check
+	// on the keys.
 	keepBackupDuty := trusted.Status == StatusJoining && len(trusted.Keys) == 0 && len(trusted.Streams) == 0
+	j := trusted.Join
+	if j == nil {
+		// Marks remembered before the join state existed: the replaced
+		// database had no duty to carry over (Required false), but the
+		// rule above still decides on the backup's duty.
+		_, err := tx.ExecContext(ctx, `UPDATE sync_club SET
+			  checkpoint_required = CASE WHEN ? THEN checkpoint_required ELSE 0 END
+			WHERE id = 1`, keepBackupDuty)
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET
 		  checkpoint_required = CASE WHEN ? THEN 1 WHEN ? THEN checkpoint_required ELSE 0 END,
 		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?),

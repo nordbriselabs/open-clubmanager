@@ -255,3 +255,15 @@ func TestCarryOverOfJoinStateFailsAsAWhole(t *testing.T) {
 		t.Fatalf("carry over changed the database:\n%s\n%s", before, after)
 	}
 }
+
+func TestCarryOverOfTheDutyFromMarksWithoutJoinFailsAsAWhole(t *testing.T) {
+	s := newPinSetup(t)
+	backup := memberWithPendingJoinBackup(t, s)
+	rememberWithoutJoin(t, s.b.conn)
+	prev, err := ReadPreviousSyncState(ctx, s.b.conn)
+	if err != nil || prev.Trusted == nil || prev.Trusted.Join != nil {
+		t.Fatalf("setup: %+v, %v", prev, err)
+	}
+	failingCarryOver(t, prev, backup,
+		`CREATE TRIGGER duty_fails BEFORE UPDATE OF checkpoint_required ON sync_club BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+}

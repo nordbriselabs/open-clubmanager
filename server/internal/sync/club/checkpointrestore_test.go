@@ -3,6 +3,7 @@ package club
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -247,22 +248,7 @@ func TestRestoreOfPendingJoinBackupKeepsAMemberWithoutDuty(t *testing.T) {
 	// from while its request was still open; migration 34 gave it the duty.
 	// The replaced database decides: no duty, the device stays a member.
 	s := newPinSetup(t)
-	if _, err := s.b.conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, '0000019a1b2c-0009', '{}')`, db.ScopeMembersCore); err != nil {
-		t.Fatal(err)
-	}
-	backup := backupOf(t, s.b.conn)
-	if _, err := s.b.conn.Exec(`UPDATE sync_club SET status = ?, checkpoint_required = 0, join_request_hash = NULL`, StatusMember); err != nil {
-		t.Fatal(err)
-	}
-	old, err := Open(ctx, s.b.conn, s.b.dev, s.mem)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.b.club = old
-	s.b.refresh()
-	if old.Status() != StatusMember || old.AwaitsCheckpoint() || len(s.b.cachedScopes()) == 0 {
-		t.Fatalf("setup: %s, awaits %v, keys %v", old.Status(), old.AwaitsCheckpoint(), s.b.cachedScopes())
-	}
+	backup := memberWithPendingJoinBackup(t, s)
 	if n := queryInt(t, s.b.conn, `SELECT checkpoint_required FROM sync_club`); n != 0 {
 		t.Fatalf("setup: duty %d", n)
 	}
@@ -292,6 +278,115 @@ func TestRestoreOfPendingJoinBackupKeepsAMemberWithoutDuty(t *testing.T) {
 	}
 	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_outbox`); n != 1 {
 		t.Fatalf("unsent changes lost: %d", n)
+	}
+}
+
+// rememberWithoutJoin blocks conn and stores its marks as remembered marks
+// without the join state, as the version before the checkpoint wrote them.
+func rememberWithoutJoin(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	m, _, err := readMarks(ctx, conn)
+	if err != nil || m == nil {
+		t.Fatalf("marks: %v, %v", m, err)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "join")
+	if raw, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO sync_restore_marks (id, marks) VALUES (1, ?)`, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`UPDATE sync_club SET restore_blocked = ?`, BlockStreamMismatch); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := readRemembered(ctx, conn); err != nil || r == nil || r.Join != nil {
+		t.Fatalf("remembered: %+v, %v", r, err)
+	}
+}
+
+// memberWithPendingJoinBackup makes s.b a member without the duty, with
+// scope keys and an unsent change (it joined before the checkpoint
+// existed), and returns a backup from while its request was still open.
+func memberWithPendingJoinBackup(t *testing.T, s *pinSetup) string {
+	t.Helper()
+	if _, err := s.b.conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, '0000019a1b2c-0009', '{}')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	backup := backupOf(t, s.b.conn)
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET status = ?, checkpoint_required = 0, join_request_hash = NULL`, StatusMember); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Open(ctx, s.b.conn, s.b.dev, s.mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.b.club = old
+	s.b.refresh()
+	if old.Status() != StatusMember || old.AwaitsCheckpoint() || len(s.b.cachedScopes()) == 0 {
+		t.Fatalf("setup: %s, awaits %v, keys %v", old.Status(), old.AwaitsCheckpoint(), s.b.cachedScopes())
+	}
+	return backup
+}
+
+func TestRestoreFromMarksWithoutJoinKeepsAMemberWithoutDuty(t *testing.T) {
+	// An old member had a blocked restore under the version before the
+	// checkpoint: its remembered marks have no join state. A backup from
+	// while its request was still open (migrated with the duty) must not
+	// lock it out.
+	s := newPinSetup(t)
+	backup := memberWithPendingJoinBackup(t, s)
+	rememberWithoutJoin(t, s.b.conn)
+
+	restored, reason := restoreOver(t, s.b.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if n := queryInt(t, restored, `SELECT checkpoint_required FROM sync_club`); n != 0 {
+		t.Fatalf("checkpoint_required after restore: %d", n)
+	}
+	c := s.reopen(restored)
+	if _, err := c.Refresh(ctx); err != nil || c.Status() != StatusMember || c.AwaitsCheckpoint() {
+		t.Fatalf("after restore: %s, awaits %v, %v", c.Status(), c.AwaitsCheckpoint(), err)
+	}
+	if err := c.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("cancel: %v", err)
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_keys`); n == 0 {
+		t.Fatal("scope keys removed")
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_outbox`); n != 1 {
+		t.Fatalf("unsent changes lost: %d", n)
+	}
+}
+
+func TestRestoreFromMarksWithoutJoinKeepsTheDutyOfAPendingJoin(t *testing.T) {
+	// Marks without join state of a device still joining without keys and
+	// streams keep the backup's duty.
+	s := newPinSetup(t)
+	if n := queryInt(t, s.b.conn, `SELECT checkpoint_required FROM sync_club`); n != 1 {
+		t.Fatalf("setup: duty %d", n)
+	}
+	backup := backupOf(t, s.b.conn)
+	rememberWithoutJoin(t, s.b.conn)
+
+	restored, reason := restoreOver(t, s.b.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if n := queryInt(t, restored, `SELECT checkpoint_required FROM sync_club`); n != 1 {
+		t.Fatalf("checkpoint_required after restore: %d", n)
+	}
+	c := s.reopen(restored)
+	if _, err := c.Refresh(ctx); err != nil || c.Status() != StatusJoining || !c.AwaitsCheckpoint() {
+		t.Fatalf("after restore: %s, awaits %v, %v", c.Status(), c.AwaitsCheckpoint(), err)
 	}
 }
 
