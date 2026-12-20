@@ -76,7 +76,9 @@ const (
 // stays incomplete (Replacement empty), or from which replacement snapshot
 // it started (ADR 0005, section 7: the sync status names the replacement).
 // It is also reported for a scope that started from its pinned base (Reason
-// and Replacement empty) when FloorConflicts warns.
+// and Replacement empty) when FloorConflicts warns. When rebuilding after a
+// revocation it also reports StartRebuildBehind for a scope the checkpoint
+// does not name (rebuildSnapshot).
 type ScopeStart struct {
 	Scope db.Scope
 	// Reason is one of the Start* values: the first deviation found, at the
