@@ -10,6 +10,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -173,13 +174,14 @@ func TestPinnedFloorLoweredToCutoff(t *testing.T) {
 	// saw branch B and revoked b at seq 1 with B's hash. A's segments from
 	// the cutoff to the pinned frontier are in the folder and end at seq 1
 	// with another hash than the cutoff's: a fork below the cutoff, with a
-	// warning naming b, not a silent replacement on branch B.
+	// warning naming b, not a silent replacement on branch B. The signed
+	// floor (here the header frontier) forks there too, so Fork names b.
 	t.Run("pinned stream forks below the cutoff", func(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 		branchOnX(x, b, wire.Hash([]byte("branch B")))
 		revokeOnX(t, x, b)
-		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID})
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID, Fork: b.dev.ID})
 	})
 	// The same with A's segment 2 gone: the hash A names at the cutoff's
 	// seq is not known (a folder writer can delete a file), so no warning.
@@ -267,7 +269,7 @@ func TestPinnedFloorForkBelowCutoff(t *testing.T) {
 		streams(t, a, j, c)
 		branchOnX(x, b, wire.Hash([]byte("branch B")))
 		revokeOnX(t, x, b)
-		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID})
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID, Fork: b.dev.ID})
 	})
 	t.Run("streams with a file of the chain missing", func(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
@@ -320,7 +322,7 @@ func TestPinnedFloorForkBelowCutoff(t *testing.T) {
 		}
 		branchOnX(x, b, wire.Hash([]byte("branch B")))
 		revokeOnX(t, x, b)
-		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID})
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID, Fork: b.dev.ID})
 	})
 	t.Run("pinned snapshot missing, honest replacement", func(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
@@ -334,6 +336,110 @@ func TestPinnedFloorForkBelowCutoff(t *testing.T) {
 		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedMissing, Replacement: r})
 		wantCutoffState(t, j, rep, r)
 	})
+}
+
+// earlyClub is cutoffClub with the snapshot e written by a before b wrote
+// to members.core, so its header frontier of b lies below the cutoff x sets
+// later; the floors f are a's position afterwards, with b at seq 2.
+func earlyClub(t *testing.T) (a, x, b, j *node, e *base, f map[string]checkpoint.Floor) {
+	t.Helper()
+	a, j = pinnedClub(t)
+	x = newNode(t, "x", a.tr)
+	a.admit(x, acl.RoleBoard)
+	b = newNode(t, "b", a.tr)
+	a.admit(b, acl.RoleBoard)
+	syncAll(a, x, b)
+	e = a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	if fr := e.hdr.Streams[b.dev.ID]; fr.Seq != 0 {
+		t.Fatalf("b at %d in the early snapshot, want 0", fr.Seq)
+	}
+	b.member(4, "First", "Cutoff")
+	b.sync()
+	x.sync()
+	b.member(5, "Second", "Beyond")
+	b.sync()
+	a.sync()
+	f = floors(t, a.frontiers(db.ScopeMembersCore))
+	if f[b.dev.ID].Seq != 2 {
+		t.Fatalf("b's floor at %d, want 2", f[b.dev.ID].Seq)
+	}
+	return a, x, b, j, e, f
+}
+
+// A valid pinned snapshot whose frontier of b lies below the cutoff x sets
+// later, while the floor a signed lies above it (#453). When b's segments
+// from that floor down to the cutoff are in the folder and end at the
+// cutoff's seq with another hash, b signed two branches below the cutoff:
+// the pinned snapshot is kept as the base (it holds nothing of b's stream
+// beyond the cutoff's seq), and the start reports the fork with a security
+// warning naming b (SecurityWarning and Author as well as Fork). Without a fork
+// nothing is reported.
+func TestPinnedSnapshotBelowCutoffFloorFork(t *testing.T) {
+	t.Run("fork between cutoff and floor", func(t *testing.T) {
+		a, x, b, j, e, f := earlyClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, e, f))
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, SecurityWarning: true, Author: b.dev.ID, Fork: b.dev.ID})
+		if len(rep.Starts) == 1 && !rep.Starts[0].warns() {
+			t.Errorf("start %+v does not warn", rep.Starts[0])
+		}
+		if base := j.coreBase(); base != e.path {
+			t.Errorf("members.core based on %q, want the pinned %q", base, e.path)
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Beyond'`); n != 0 {
+			t.Errorf("b's member beyond the cutoff applied")
+		}
+	})
+	t.Run("no fork", func(t *testing.T) {
+		a, x, b, j, e, f := earlyClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, e, f))
+		revokeOnX(t, x, b)
+		rep := j.sync()
+		if len(rep.Starts) != 0 || len(rep.Incomplete) != 0 {
+			t.Errorf("starts %+v, incomplete %v; want the pinned base without a deviation", rep.Starts, rep.Incomplete)
+		}
+		wantCutoffState(t, j, rep, e.path)
+	})
+	// The pinned snapshot names a's floor seq with another hash
+	// (StartFloorHash, naming its author a), and b's signed floor also forks
+	// below the cutoff: the deviation keeps its reason and author, and the
+	// fork is reported beside it, naming b.
+	t.Run("floor_hash plus floorFork", func(t *testing.T) {
+		a, x, b, j, e, f := earlyClub(t)
+		fa := e.hdr.Streams[a.dev.ID]
+		if fa.Seq == 0 {
+			t.Fatal("a has no position in the early snapshot")
+		}
+		forged := sha256.Sum256([]byte("forged"))
+		f[a.dev.ID] = checkpoint.Floor{Seq: fa.Seq, Hash: &forged}
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, e, f))
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		rep := j.sync()
+		if len(rep.Starts) != 1 {
+			t.Fatalf("starts %+v, want one", rep.Starts)
+		}
+		st := rep.Starts[0]
+		if st.Reason != StartFloorHash || !st.SecurityWarning || st.Author != a.dev.ID || st.Fork != b.dev.ID {
+			t.Errorf("start %+v, want %s naming %s with the fork of %s", st, StartFloorHash, a.dev.ID, b.dev.ID)
+		}
+		if base := j.coreBase(); base == e.path {
+			t.Errorf("members.core started from the pinned snapshot with a floor conflict")
+		}
+	})
+}
+
+// A swapped pinned snapshot keeps its reason when the signed floor of b also
+// forks below the cutoff; the fork is reported apart, naming b (#453).
+func TestPinnedSnapshotSwappedWithFloorFork(t *testing.T) {
+	a, x, b, j, c := cutoffClub(t)
+	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
+	branchOnX(x, b, wire.Hash([]byte("branch B")))
+	revokeOnX(t, x, b)
+	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedSwapped, SecurityWarning: true, Fork: b.dev.ID})
 }
 
 // branchOnX makes x's accepted position of b's members.core stream end at

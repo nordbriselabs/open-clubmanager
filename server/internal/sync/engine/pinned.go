@@ -40,8 +40,11 @@ const (
 	// beyond a cutoff its own ACL version set, or the pinned stream of a
 	// device revoked later forks from its cutoff below it (from the pinned
 	// snapshot's frontier, or from the signed floor when no pinned snapshot
-	// header is checked: kind "streams", or the pinned snapshot missing,
-	// swapped or refused). Security warning.
+	// header is checked: kind "streams", or the pinned snapshot missing or
+	// refused without a warning). A deviation that already warns keeps its
+	// reason and author (StartPinnedSwapped, StartFloorHash, StartRebuildBehind
+	// at a fork), and a valid pinned base is kept with Reason empty; both
+	// report the fork in ScopeStart.Fork. Security warning.
 	StartPinnedInvalid = "pinned_snapshot_invalid"
 	// StartPinnedCutoff: the pinned snapshot fails §15.1 only because its
 	// header frontier of a device lies beyond the cutoff an ACL version after
@@ -89,7 +92,7 @@ const (
 // stays incomplete (Replacement empty), or from which replacement snapshot
 // it started (ADR 0005, section 7: the sync status names the replacement).
 // It is also reported for a scope that started from its pinned base (Reason
-// and Replacement empty) when FloorConflicts warns. When rebuilding after a
+// and Replacement empty) when FloorConflicts or Fork warns. When rebuilding after a
 // revocation it also reports StartRebuildBehind for a scope the checkpoint
 // does not name (rebuildSnapshot).
 type ScopeStart struct {
@@ -102,12 +105,16 @@ type ScopeStart struct {
 	// one an honest folder and honest devices never produce. On a rebuild
 	// it is also set when a later candidate was skipped as a fork
 	// (StartRebuildBehind in ReplacementIssues), so that a warning is never
-	// hidden behind a first deviation without one.
+	// hidden behind a first deviation without one. It is also set, with
+	// Reason empty, when the scope started from its valid pinned base and
+	// Fork names a fork below a cutoff.
 	SecurityWarning bool
 	// Author is the snapshot author the warning of Reason names
 	// (StartFloorHash, StartReplayDifferent), the revoked device whose
 	// signed stream runs from the pinned snapshot's frontier or its signed
-	// floor to another hash at its cutoff (StartPinnedInvalid), or "".
+	// floor to another hash at its cutoff (StartPinnedInvalid, or Reason
+	// empty when the valid pinned base is kept; then Author equals Fork), or
+	// "".
 	Author string
 	// ReplacementIssues lists, in the order found, the replacement
 	// candidates (ADR 0005, section 7) that were refused after Reason, each
@@ -120,6 +127,18 @@ type ScopeStart struct {
 	// author: a key holder signed a fork of the state the admin verified.
 	// The base itself is not refused for them.
 	FloorConflicts []FloorConflict
+	// Fork is the device revoked after the checkpoint whose signed stream
+	// runs from its signed floor down to its cutoff and ends there with
+	// another hash than the cutoff's (floorFork), or "". It is a security
+	// warning naming that device: it signed two branches below the cutoff,
+	// and lowering the floor drops state the pinning admin verified. It is
+	// set whenever floorFork finds such a fork, also beside a Reason that
+	// names another deviation (that deviation keeps its Reason and Author,
+	// such as StartPinnedSwapped or StartFloorHash) and for a scope that
+	// started from its pinned base (Reason and Replacement empty,
+	// SecurityWarning set and Author equal to Fork; the base is kept, ADR 0005
+	// section 7).
+	Fork string
 	// Replacement is the path of the snapshot the scope started from
 	// instead of the pinned base; "" while the scope is incomplete or when
 	// it started from its pinned base.
@@ -214,7 +233,21 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 			return nil, nil, err
 		}
 		if b != nil {
-			if len(st.FloorConflicts) > 0 {
+			// The header may lie at or below a cutoff that lowered a signed
+			// floor above it; the stream from that floor down to the cutoff
+			// is then not checked by the header (cutoffFork). The base is
+			// kept, as it holds nothing of the stream beyond the cutoff's seq
+			// and any replacement would follow the same cutoff branch; a fork
+			// is reported as a security warning naming the revoked device,
+			// with Reason empty (ADR 0005, section 7).
+			fork, err := e.floorFork(ctx, head, s, pinned, sc.Frontiers)
+			if err != nil {
+				return nil, nil, err
+			}
+			if fork != "" {
+				st.Fork, st.SecurityWarning, st.Author = fork, true, fork
+			}
+			if len(st.FloorConflicts) > 0 || fork != "" {
 				return b, st, nil
 			}
 			return b, nil, nil
@@ -223,15 +256,18 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 			return nil, st, nil
 		}
 		// A replacement follows the lowered floors; a fork below a cutoff
-		// is reported unless the deviation already names an author.
-		if st.Author == "" {
-			fork, err := e.floorFork(ctx, head, s, pinned, sc.Frontiers)
-			if err != nil {
-				return nil, nil, err
-			}
-			if fork != "" {
-				st.Reason, st.SecurityWarning, st.Author = StartPinnedInvalid, true, fork
-			}
+		// is always reported in Fork. A deviation that already warns (a
+		// swapped pinned snapshot, a floor hash naming its author, a fork
+		// found at the pinned header, a rebuild falling behind at a fork)
+		// keeps its reason and author; the fork is reported beside it.
+		var fork string
+		fork, err = e.floorFork(ctx, head, s, pinned, sc.Frontiers)
+		if err != nil {
+			return nil, nil, err
+		}
+		st.Fork = fork
+		if fork != "" && st.Author == "" && (!st.SecurityWarning || st.Reason == StartPinnedInvalid) {
+			st.Reason, st.SecurityWarning, st.Author = StartPinnedInvalid, true, fork
 		}
 		en, _ := layout.Parse(sc.Snapshot.Path)
 		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, en.HLC, true, need, st)
@@ -245,6 +281,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 			// As for a pinned snapshot: from here on only a replacement on
 			// the cutoff's branch may follow (ADR 0005, section 7).
 			st.Reason, st.SecurityWarning, st.Author = StartPinnedInvalid, true, fork
+			st.Fork = fork
 			replacement = true
 		}
 		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, "", replacement, need, st)
@@ -560,7 +597,8 @@ func (e *Engine) cutoffFork(ctx context.Context, head *acl.Version, s db.Scope, 
 // lowering the floor would silently drop the state the pinning admin
 // verified. It returns that device, or "". It covers the cases where no
 // pinned snapshot header is checked (kind "streams", or the pinned snapshot
-// missing, swapped or refused).
+// missing, swapped or refused), and a pinned snapshot used as the base whose
+// header lies at or below the cutoff (ScopeStart.Fork).
 func (e *Engine) floorFork(ctx context.Context, head *acl.Version, s db.Scope, pinned, eff map[string]checkpoint.Floor) (string, error) {
 	hdr := map[string]segment.Frontier{}
 	for d, f := range pinned {

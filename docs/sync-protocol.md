@@ -685,11 +685,23 @@ name another hash at the cutoff's `seq` than the cutoff, the device signed
 two branches below the cutoff; the pinned snapshot is then invalid with a
 security warning naming that device, and a replacement on the cutoff's
 branch is never taken silently. Where no pinned snapshot header is checked
-(kind `streams`, or a pinned snapshot that is missing, swapped or refused),
+(kind `streams`, or a pinned snapshot that is missing or refused),
 the device does the same from the signed floor of every floor it lowered:
 on such a fork the scope gets `pinned_snapshot_invalid` with a security
 warning naming the revoked device, and only a replacement on the cutoff's
-branch may follow. A missing file leaves the hash unknown and
+branch may follow. The check also runs for a swapped pinned snapshot and
+beside any other deviation that already warns (such as
+`base_floor_hash`): that deviation keeps its reason, warning and author
+(a swapped one keeps `pinned_snapshot_swapped`), and the fork is reported
+beside it, naming the device. The device does the same when the pinned snapshot passes every
+check and its frontier of the revoked device lies at or below the cutoff:
+on a fork the pinned snapshot stays the base, and the start reports a
+security warning naming the revoked device
+([ADR 0005](adr/0005-enrollment-checkpoint.md), section 7). The base holds
+nothing of that stream beyond the cutoff's `seq`; when the branches split
+below its header frontier, it may hold the pinning admin's branch up to that
+frontier, which rule 6 of [§13.2](#132-verification) then never extends, and
+any replacement would follow the same cutoff branch. A missing file leaves the hash unknown and
 gives no warning (a folder writer can remove one); any other read error
 fails the check. A
 pinned snapshot beyond a cutoff the checkpoint's ACL version already set,

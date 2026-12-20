@@ -135,10 +135,10 @@ func clearPending(ctx context.Context, tx *sql.Tx, scopes []db.Scope) error {
 }
 
 // warns reports whether st carries a security warning, for its reason, for
-// a refused replacement candidate or for a snapshot skipped as replay base
-// for a floor conflict.
+// a refused replacement candidate, for a snapshot skipped as replay base
+// for a floor conflict, or for a fork below a cutoff (Fork).
 func (st *ScopeStart) warns() bool {
-	if st.SecurityWarning || len(st.FloorConflicts) > 0 {
+	if st.SecurityWarning || len(st.FloorConflicts) > 0 || st.Fork != "" {
 		return true
 	}
 	for _, ri := range st.ReplacementIssues {
