@@ -295,6 +295,11 @@ var upgradeSeeds = map[int64][]seedRow{
 			"checkpoint_body": []byte(`{"type":"ocm.checkpoint"}`), "checkpoint_author": uid(206), "checkpoint_required": 1,
 		}},
 	},
+	35: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
+			"checkpoint_done": []byte("OCD1 synthetic"), "checkpoint_done_at": tsMar, "checkpoint_deleted_at": tsMar,
+		}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

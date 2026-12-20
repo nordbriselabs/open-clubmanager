@@ -421,6 +421,12 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	if err == nil && rep.UploadErr != nil {
 		err = rep.UploadErr
 	}
+	// A device that pinned its checkpoint writes its completion note until
+	// it read it back, then deletes the checkpoint file (ADR 0005,
+	// section 3). The first attempt was made right after pinning.
+	if err == nil {
+		err = c.FinishJoin(ctx)
+	}
 	var reqs []club.JoinRequest
 	if err == nil && c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
 		reqs, err = c.JoinRequests(ctx)

@@ -52,8 +52,9 @@ type Transport interface {
 	GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
 	// Create writes a new file. It MUST fail with ErrExists if the path exists.
 	Create(ctx context.Context, path string, data []byte) error
-	// Delete is used only for compaction and join requests. Deleting a path
-	// that does not exist is not an error.
+	// Delete is used only for the deletions of §6 (compaction, join
+	// requests, invite markers, enrollment checkpoints and completion
+	// notes). Deleting a path that does not exist is not an error.
 	Delete(ctx context.Context, path string) error
 }
 

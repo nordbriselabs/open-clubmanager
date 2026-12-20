@@ -278,16 +278,23 @@ func (c *Club) pin(ctx context.Context, st *receiveState) (*CheckpointStatus, er
 		return c.failJoin(ctx, JoinFailedNotAdmitted)
 	}
 
-	// Pin: body and author with the time, and the status the head gives,
-	// in one statement. The highest accepted ACL version and hash are the
-	// head's, which Refresh stored and which is at or beyond acl.version.
+	// The completion note (ADR 0005, section 3) is built once, here, and
+	// stored with the pin.
+	note, _, err := c.buildNote(st.path.String, st.fileHash, true)
+	if err != nil {
+		return nil, err
+	}
+
+	// Pin: body and author with the time, the note, and the status the head
+	// gives, in one statement. The highest accepted ACL version and hash are
+	// the head's, which Refresh stored and which is at or beyond acl.version.
 	status := StatusMember
 	if d := c.head().Device(c.dev.ID); d == nil || !d.Active() {
 		status = StatusRevoked
 	}
-	res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_pinned_at = ?, checkpoint_body = ?, checkpoint_author = ?, status = ?
+	res, err := c.db.ExecContext(ctx, `UPDATE sync_club SET checkpoint_pinned_at = ?, checkpoint_body = ?, checkpoint_author = ?, checkpoint_done = ?, status = ?
 		WHERE id = 1 AND status = ? AND checkpoint_code_ok_at IS NOT NULL AND checkpoint_pinned_at IS NULL AND join_failed IS NULL`,
-		db.FormatTime(c.Now().UTC()), file.Body, cp.Author, status, StatusJoining)
+		db.FormatTime(c.Now().UTC()), file.Body, cp.Author, note, status, StatusJoining)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +302,12 @@ func (c *Club) pin(ctx context.Context, st *receiveState) (*CheckpointStatus, er
 		return nil, err
 	}
 	c.status, c.awaitsCheckpoint = status, false
+
+	// The first attempt to write the note follows pinning directly; scope
+	// keys are unwrapped only on the next Refresh. Unwrapping waits for this
+	// attempt, not for its success: a failure is retried on every sync
+	// (FinishJoin), and the checkpoint is pinned either way.
+	_ = c.finishJoin(ctx, true)
 	return &CheckpointStatus{State: CheckpointPinned}, nil
 }
 
