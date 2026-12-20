@@ -247,6 +247,95 @@ func TestPinnedFloorLoweredToCutoff(t *testing.T) {
 	})
 }
 
+// No pinned snapshot is checked (kind "streams", or the pinned snapshot is
+// gone), yet the floor a signed for b lies above the cutoff x set later.
+// When b's segments from that floor down to the cutoff are in the folder
+// and end at the cutoff's seq with another hash, b signed two branches below
+// the cutoff: lowering the floor to the cutoff would silently drop the
+// state a verified, so that is a warning naming b. When a file of that chain
+// is missing, the hash there is not known and nothing warns.
+func TestPinnedFloorForkBelowCutoff(t *testing.T) {
+	streams := func(t *testing.T, a, j *node, c *base) {
+		t.Helper()
+		fl := floors(t, c.hdr.Streams)
+		a.admitPinned(j, acl.RoleBoard, func(cp *checkpoint.Checkpoint) {
+			cp.Scopes[db.ScopeMembersCore] = checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}
+		})
+	}
+	t.Run("streams with a fork below the cutoff", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		streams(t, a, j, c)
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID})
+	})
+	t.Run("streams with a file of the chain missing", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		streams(t, a, j, c)
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		if err := a.tr.Delete(ctx, layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 2)); err != nil {
+			t.Fatal(err)
+		}
+		rep := j.sync()
+		for _, st := range rep.Starts {
+			if st.SecurityWarning || st.Author != "" || st.Reason == StartPinnedInvalid {
+				t.Errorf("start %+v, want no warning", st)
+			}
+		}
+	})
+	t.Run("streams without a fork", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		streams(t, a, j, c)
+		revokeOnX(t, x, b)
+		rep := j.sync()
+		if len(rep.Incomplete) != 0 || len(rep.Starts) != 0 {
+			t.Errorf("incomplete %v, starts %+v; want a base of kind streams without a deviation", rep.Incomplete, rep.Starts)
+		}
+	})
+	// A read error on the chain down to the cutoff fails closed: no base is
+	// chosen and no start without the check is reported.
+	t.Run("streams with a read error in the chain", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		streams(t, a, j, c)
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		j.refresh()
+		cp, err := j.club.PinnedCheckpoint(ctx)
+		if err != nil || cp == nil {
+			t.Fatalf("pinned checkpoint %v, %v", cp, err)
+		}
+		j.eng.Tr = failGet{j.tr, layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 2)}
+		j.eng.keys = map[keyRef][]byte{}
+		got, st, err := j.eng.startPinned(ctx, j.club.Chain(), cp, db.ScopeMembersCore, cp.Scopes[db.ScopeMembersCore], nil)
+		if err == nil {
+			t.Fatalf("start with a read error succeeded: base %v, start %+v", got, st)
+		}
+	})
+	t.Run("pinned snapshot missing with a fork below the cutoff", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		if err := a.tr.Delete(ctx, c.path); err != nil {
+			t.Fatal(err)
+		}
+		branchOnX(x, b, wire.Hash([]byte("branch B")))
+		revokeOnX(t, x, b)
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true, Author: b.dev.ID})
+	})
+	t.Run("pinned snapshot missing, honest replacement", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		if err := a.tr.Delete(ctx, c.path); err != nil {
+			t.Fatal(err)
+		}
+		revokeOnX(t, x, b)
+		r := replacementOnX(t, a, x, b, "")
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedMissing, Replacement: r})
+		wantCutoffState(t, j, rep, r)
+	})
+}
+
 // branchOnX makes x's accepted position of b's members.core stream end at
 // hash, as if x had received another segment from b at that seq (b signed
 // two branches); a revocation on x then takes it as the cutoff's hash.

@@ -684,8 +684,14 @@ folder, chain from that frontier and are signed by the revoked device, but
 name another hash at the cutoff's `seq` than the cutoff, the device signed
 two branches below the cutoff; the pinned snapshot is then invalid with a
 security warning naming that device, and a replacement on the cutoff's
-branch is never taken silently. A missing file leaves the hash unknown and
-gives no warning (a folder writer can remove one). A
+branch is never taken silently. Where no pinned snapshot header is checked
+(kind `streams`, or a pinned snapshot that is missing, swapped or refused),
+the device does the same from the signed floor of every floor it lowered:
+on such a fork the scope gets `pinned_snapshot_invalid` with a security
+warning naming the revoked device, and only a replacement on the cutoff's
+branch may follow. A missing file leaves the hash unknown and
+gives no warning (a folder writer can remove one); any other read error
+fails the check. A
 pinned snapshot beyond a cutoff the checkpoint's ACL version already set,
 or at a cutoff with another hash, stays invalid with a warning, and a
 floor (of either kind) beyond such a cutoff, or at it with another hash,
