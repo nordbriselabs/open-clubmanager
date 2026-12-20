@@ -394,6 +394,8 @@ func TestPinnedRebuildBehindPinned(t *testing.T) {
 
 // When a later scope has no base, nothing is rebuilt and only that scope's
 // start is reported, not the replacement chosen for members.core before it.
+// Every scope of the rebuild (all of them, members.core is affected) stays
+// incomplete with its rebuild pending.
 func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
 	a, b, j, c := rebuildClub(t, false)
 	if err := a.tr.Delete(ctx, c.path); err != nil {
@@ -416,8 +418,12 @@ func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
 	if len(rep.Rebuilt) != 0 {
 		t.Errorf("rebuilt %v", rep.Rebuilt)
 	}
-	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersContact}) {
-		t.Errorf("incomplete %v, want members.contact", rep.Incomplete)
+	all := readable(j.club.Head(), j.dev.ID)
+	if !slices.Equal(sortedScopes(rep.Incomplete), all) {
+		t.Errorf("incomplete %v, want %v", rep.Incomplete, all)
+	}
+	if p := j.pending(); len(p) != len(all) || p[db.ScopeMembersContact].reason != StartPinnedMissing {
+		t.Errorf("pending %+v, want every scope with %s", p, StartPinnedMissing)
 	}
 	if base := j.coreBase(); base != c.path {
 		t.Errorf("members.core based on %q, want the pinned %q", base, c.path)

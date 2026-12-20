@@ -88,8 +88,19 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 	if err != nil {
 		return err
 	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
 	var ready []db.Scope
 	for _, s := range readable(head, self) {
+		// A scope whose rebuild after a revocation is pending still holds
+		// effects of invalidated segments: applying more segments to it
+		// would be the incremental apply §17.4 forbids.
+		if _, ok := pending[s]; ok {
+			rep.Incomplete = addScope(rep.Incomplete, s)
+			continue
+		}
 		ok, err := e.ensureBase(ctx, chain, cp, s, rep)
 		if err != nil {
 			return err

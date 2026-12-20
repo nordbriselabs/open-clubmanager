@@ -415,10 +415,16 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 // folder that verify and chain from them, the floors and the positions this
 // device verified, with the hashes verified there (rebuildNeed, bridge).
 // Those segments are applied in the rebuild transaction (closeGap). If one
-// scope has no such base, nothing is rebuilt and only that scope's start is
-// reported.
+// scope has no such base, nothing is rebuilt, only that scope's start is
+// reported, and every scope of the rebuild is kept as pending
+// (sync_rebuild_pending) with the reason: pull then applies none of their
+// segments, and the next sync tries again, also when no stream shows the
+// invalid segments anymore. The rebuild that succeeds removes the state in
+// its transaction.
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
+	self := e.self()
+	found := map[db.Scope]rebuildCause{}
 	var affected []db.Scope
 	for _, d := range head.Devices {
 		if d.Active() {
@@ -439,6 +445,13 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			c, ok := d.Cutoff[s]
 			if seq > 0 && (!ok || seq > c.Seq || (seq == c.Seq && *c.Hash != hash)) {
 				affected = addScope(affected, s)
+				if _, seen := found[s]; !seen {
+					cause := rebuildCause{device: d.DeviceID, scope: s}
+					if ok {
+						cause.cutoff = &c
+					}
+					found[s] = cause
+				}
 			}
 		}
 		rows.Close()
@@ -446,10 +459,20 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return err
 		}
 	}
+	stored, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	// A pending scope this device can no longer read is left as it is: it
+	// has no key to rebuild with, and pull does not touch it.
+	for _, s := range readable(head, self) {
+		if _, ok := stored[s]; ok {
+			affected = addScope(affected, s)
+		}
+	}
 	if len(affected) == 0 {
 		return nil
 	}
-	self := e.self()
 	scopes := affected
 	for _, s := range affected {
 		if s == db.ScopeMembersCore {
@@ -473,13 +496,15 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		if b == nil {
 			// Without a starting state the scope cannot be rebuilt. Nothing is
-			// reset (data, history and outbox stay); the scope is reported
-			// incomplete and retried with the next sync.
+			// reset (data, history and outbox stay); every scope of the
+			// rebuild is kept pending and incomplete, and retried with the
+			// next sync.
+			reason, warning := StartNoBase, false
 			if st != nil {
 				rep.Starts = append(rep.Starts, *st)
+				reason, warning = st.Reason, st.warns()
 			}
-			rep.Incomplete = addScope(rep.Incomplete, s)
-			return nil
+			return e.keepPending(ctx, scopes, found, stored, reason, warning, rep)
 		}
 		if st != nil {
 			starts = append(starts, *st)
@@ -502,19 +527,30 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 				return err
 			}
 		}
-		return nil
+		return clearPending(ctx, tx, scopes)
 	})
 	var lost errGapLost
 	if errors.As(err, &lost) {
 		rep.Starts = append(rep.Starts, ScopeStart{Scope: lost.scope, Reason: StartRebuildBehind})
-		rep.Incomplete = addScope(rep.Incomplete, lost.scope)
-		return nil
+		return e.keepPending(ctx, scopes, found, stored, StartRebuildBehind, false, rep)
 	}
 	if err != nil {
 		return err
 	}
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
 	rep.Starts = append(rep.Starts, starts...)
+	return nil
+}
+
+// keepPending stores that the rebuild of scopes is pending after it failed
+// for reason, and reports them incomplete.
+func (e *Engine) keepPending(ctx context.Context, scopes []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
+	if err := e.markPending(ctx, scopes, found, stored, reason, warning); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		rep.Incomplete = addScope(rep.Incomplete, s)
+	}
 	return nil
 }
 

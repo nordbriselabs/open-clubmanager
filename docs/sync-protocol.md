@@ -438,7 +438,8 @@ carries over from the database it replaces: the accepted ACL chain with its
 version and hash (a newer chain in the backup MUST extend it), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs, the HLC
-and the enrollment checkpoint with its floors not yet reached;
+and the enrollment checkpoint with its floors not yet reached, and the
+scopes whose rebuild after a revocation is pending ([§17.4](#174-revoking-a-device));
 the higher value always wins. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
@@ -1483,7 +1484,15 @@ derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
 from invalidated segments is forbidden. Until the required prefixes and hash
 commitments are available, the scope MUST be marked incomplete and MUST NOT
-be reported as converged.
+be reported as converged. The client keeps this state per scope
+(`sync_rebuild_pending`: the revoked device, its cutoff, the reason of the
+last attempt and whether it carried a security warning) until a rebuild
+succeeds, which removes it in the rebuild's transaction: while it is set, the
+client applies no segment of the scope, reports it incomplete on every sync
+and tries the rebuild again, also when no stream shows the invalidated
+segments any more. When `members.core` is rebuilt, every scope of the
+rebuild is kept pending. A restart does not lift the state, and a restore
+keeps the replaced database's state ([§8.4](#84-rollback-protection)).
 
 A persistent invalid file at the next sequence permanently blocks an
 immutable stream; clients MUST NOT skip its sequence or overwrite it. Recovery
@@ -1578,6 +1587,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
+| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 

@@ -62,6 +62,23 @@ type RestoreMarks struct {
 	// Join is the state of the enrollment checkpoint (ADR 0005, section 8);
 	// nil in marks remembered before it existed.
 	Join *markJoin `json:"join,omitempty"`
+	// RebuildPending are the scopes whose rebuild after a revocation is
+	// pending (sync_rebuild_pending, §17.4). A restore never drops one: the
+	// restored data may still hold effects of the invalidated segments.
+	RebuildPending []markPending `json:"rebuild_pending,omitempty"`
+}
+
+// markPending is a row of sync_rebuild_pending.
+type markPending struct {
+	Scope           string  `json:"scope"`
+	DeviceID        string  `json:"device_id"`
+	CauseScope      string  `json:"cause_scope"`
+	CutoffSeq       *int64  `json:"cutoff_seq"`
+	CutoffHash      *string `json:"cutoff_hash"`
+	Reason          string  `json:"reason"`
+	SecurityWarning bool    `json:"security_warning"`
+	Since           string  `json:"since"`
+	UpdatedAt       string  `json:"updated_at"`
 }
 
 // markJoin is the enrollment checkpoint state of sync_club: the fixed file,
@@ -292,6 +309,25 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read clock epochs: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, since, updated_at
+		 FROM sync_rebuild_pending ORDER BY scope`,
+		func(r scanner) error {
+			var p markPending
+			var seq sql.NullInt64
+			var hash sql.NullString
+			if err := r.Scan(&p.Scope, &p.DeviceID, &p.CauseScope, &seq, &hash, &p.Reason, &p.SecurityWarning, &p.Since, &p.UpdatedAt); err != nil {
+				return err
+			}
+			if seq.Valid {
+				p.CutoffSeq = &seq.Int64
+			}
+			p.CutoffHash = nullPtr(hash)
+			m.RebuildPending = append(m.RebuildPending, p)
+			return nil
+		}); err != nil {
+		return nil, "", fmt.Errorf("club: read pending rebuilds: %w", err)
 	}
 	return m, blocked.String, nil
 }
@@ -572,6 +608,20 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_clock_epochs (scope, clock_epoch) VALUES (?, ?)
 			 ON CONFLICT (scope) DO UPDATE SET clock_epoch = MAX(clock_epoch, excluded.clock_epoch)`, s, e); err != nil {
+			return err
+		}
+	}
+	// Pending rebuilds (§17.4): only a successful rebuild lifts one, never a
+	// restore. The replaced database's state wins for a scope both hold, and
+	// the restored database's own pending scopes stay.
+	for _, p := range trusted.RebuildPending {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, since, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (scope) DO UPDATE SET device_id = excluded.device_id, cause_scope = excluded.cause_scope,
+			   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
+			   security_warning = excluded.security_warning, since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
+			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Since, p.UpdatedAt); err != nil {
 			return err
 		}
 	}
