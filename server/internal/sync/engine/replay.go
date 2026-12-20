@@ -8,6 +8,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -60,13 +61,14 @@ type ReplayResult struct {
 // is never ReplayEqual. It reads the folder and the local database but
 // writes neither. It runs within a sync run (scope keys of the run).
 func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
-	return e.compareReplayFrom(ctx, chain, s, c, false)
+	return e.compareReplayFrom(ctx, chain, s, c, false, nil)
 }
 
 // compareReplayFrom is compareReplay; with older set, S0 must also be older
 // than c by its HLC, as on joining (ADR 0005 section 6: "an older usable
-// snapshot S0 that it covers").
-func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool) (ReplayResult, error) {
+// snapshot S0 that it covers"). floors are the floors of the scope's entry
+// in the pinned enrollment checkpoint, or nil without one (replayBase).
+func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor) (ReplayResult, error) {
 	files, err := e.listSegments(ctx)
 	if err != nil {
 		return ReplayResult{}, err
@@ -77,7 +79,7 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 			segs[d] = byScope[s]
 		}
 	}
-	s0, err := e.replayBase(ctx, chain, s, c, segs, older)
+	s0, err := e.replayBase(ctx, chain, s, c, segs, older, floors)
 	if err != nil || s0 == nil {
 		return ReplayResult{Verdict: ReplayNotApplicable}, err
 	}
@@ -139,8 +141,14 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 // replayBase returns S0 for c: the oldest snapshot of s other than c that
 // passes every check of §15.1, is covered by c and is usable with the
 // segments segs of the scope; with older, also older than c by its HLC; nil
-// if there is none.
-func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool) (*base, error) {
+// if there is none. With floors (a scope of the pinned enrollment
+// checkpoint, on joining and on a rebuild), a snapshot that names a floor's
+// seq with another hash (floorConflict) is never S0: it contradicts the
+// state the admin verified, and as S0 it would make every honest base fail
+// the comparison at that seq (ADR 0005 sections 6 and 7). Skipping it is
+// the same as its file being gone, which any folder writer can cause; a
+// base it was refused as is never used either (searchBase, pinnedSnapshot).
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor) (*base, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, err
@@ -161,6 +169,9 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			return nil, err
 		}
 		if b == nil || !covers(c.hdr.Streams, b.hdr.Streams) || !usable(b.hdr.Streams, segs) {
+			continue
+		}
+		if floorConflict(b.hdr.Streams, floors) {
 			continue
 		}
 		b.path = cand.path

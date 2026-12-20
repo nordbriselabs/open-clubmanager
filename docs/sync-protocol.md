@@ -659,8 +659,14 @@ for that stream is exactly `seq` with the same hash in its header, when the
 base's frontier is beyond `seq` (only for a base other than the pinned
 snapshot; a still present segment at `seq` must then have the pinned hash),
 or when the device verified the segment at `seq` with the pinned hash. A
-different hash at a floor's `seq` is a security warning. Until every floor
-is reached the scope stays incomplete; missing or mismatched checkpoint data
+different hash at a floor's `seq` is a security warning. A snapshot that
+names a floor's `seq` with a different hash is never used as base, and also
+never as replay base S0 for the replay comparison of a base of that scope
+(on joining and when rebuilding from the pinned checkpoint): the device
+takes the next older usable snapshot that it covers as S0, as if that file
+were missing. Without a pinned checkpoint, S0 is chosen as
+[§15.1](#151-snapshots) says. Until every floor is reached the scope stays
+incomplete; missing or mismatched checkpoint data
 never makes the device silently select an older state
 ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 6).
 

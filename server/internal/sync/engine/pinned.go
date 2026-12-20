@@ -499,7 +499,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 		}
 		b.gap = gap
 	}
-	return e.replayAccepts(ctx, chain, s, b, false, st)
+	return e.replayAccepts(ctx, chain, s, sc, b, false, st)
 }
 
 // searchBase returns the oldest snapshot of scope s that passes every check
@@ -576,7 +576,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			}
 			b.gap = gap
 		}
-		b, err = e.replayAccepts(ctx, chain, s, b, replacement, st)
+		b, err = e.replayAccepts(ctx, chain, s, sc, b, replacement, st)
 		return b, behind, err
 	}
 	return nil, behind, nil
@@ -588,9 +588,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // assumption of §15.1 and ADR 0004 section 10). A difference sets
 // StartReplayDifferent with a security warning naming the author; a covered
 // segment that does not verify sets StartReplayUnverified. For a
-// replacement candidate both are recorded as a ReplacementIssue.
-func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, replacement bool, st *ScopeStart) (*base, error) {
-	res, err := e.compareReplayFrom(ctx, chain, s, b, true)
+// replacement candidate both are recorded as a ReplacementIssue. S0 is never
+// a snapshot that contradicts the floors of the checkpoint entry sc
+// (replayBase).
+func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement bool, st *ScopeStart) (*base, error) {
+	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	if err != nil {
 		return nil, err
 	}
