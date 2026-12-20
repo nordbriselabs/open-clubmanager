@@ -368,11 +368,15 @@ func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile,
 // cannot be used (invalid, or waiting for a key, an ACL version or an app
 // update, or holding purges while their application is gated).
 func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, error) {
-	b, _, err := e.checkSnapshot(ctx, chain, en, raw)
+	b, issue, err := e.checkSnapshot(ctx, chain, en, raw)
+	if issue != snapOK {
+		return nil, err
+	}
 	return b, err
 }
 
-// snapIssue says why checkSnapshot returned no base.
+// snapIssue says why checkSnapshot returned no base (or, for snapCutoff,
+// a base that must not be used).
 type snapIssue int
 
 const (
@@ -385,6 +389,11 @@ const (
 	// have yet, needs a newer app, or holds purges while their application
 	// is gated. None of these is a sign of an attack.
 	snapWaiting
+	// snapCutoff: the snapshot passes every check of §15.1 except that the
+	// header frontier of a revoked device lies beyond its cutoff, or at it
+	// with another hash. checkSnapshot then returns the base anyway, for its
+	// header only; it is never used as a base.
+	snapCutoff
 )
 
 // checkSnapshot is verifySnapshot that also says why a snapshot is not used.
@@ -427,16 +436,28 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 		return nil, snapInvalid, nil
 	}
 	// Frontiers: known devices, revoked ones not beyond their cutoff, and
-	// matching the segment files that are still there.
+	// matching the segment files that are still there. A frontier beyond a
+	// cutoff, or at it with another hash, fails §15.1 too, but is reported
+	// as snapCutoff once every other check passed (pinnedSnapshot and
+	// searchBase tell a later cutoff and a fork at a lowered floor apart).
+	// At a fork the segment file is not compared: the snapshot is refused
+	// either way, and the file holds the cutoff's segment.
+	beyond := false
 	for d, fr := range h.Streams {
 		dev := head.Device(d)
 		if dev == nil {
 			return nil, snapInvalid, nil
 		}
-		if !dev.Active() {
+		if !dev.Active() && fr.Seq > 0 {
 			c, ok := dev.Cutoff[h.Scope]
-			if fr.Seq > 0 && (!ok || fr.Seq > c.Seq || (fr.Seq == c.Seq && *c.Hash != *fr.Hash)) {
+			switch {
+			case !ok:
 				return nil, snapInvalid, nil
+			case fr.Seq > c.Seq:
+				beyond = true
+			case fr.Seq == c.Seq && (c.Hash == nil || fr.Hash == nil || *c.Hash != *fr.Hash):
+				beyond = true
+				continue
 			}
 		}
 		if fr.Seq > 0 {
@@ -470,6 +491,9 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 	// instead, and the purges then wait in their segments.
 	if !applyPurges && state.HasPurges() {
 		return nil, snapWaiting, nil
+	}
+	if beyond {
+		return &base{hash: f.Hash(), hdr: h, state: state}, snapCutoff, nil
 	}
 	return &base{hash: f.Hash(), hdr: h, state: state}, snapOK, nil
 }

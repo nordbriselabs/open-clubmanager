@@ -1,0 +1,297 @@
+package engine
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
+)
+
+// The tests of this file pin a checkpoint whose floor for the board device b
+// lies above the cutoff another admin later revokes b at (ADR 0005 section
+// 6: for a device revoked in the latest ACL the floor is the lower of the
+// pinned seq and its cutoff, with the cutoff's hash when the cutoff is
+// lower). The admin a pins b at seq 2; the admin x saw b only up to seq 1
+// and revokes it there.
+
+// cutoffClub sets up a, x and b, with b's members.core stream at seq 2 in
+// the folder and on a, and at seq 1 on x. a writes the snapshot c (b at 2).
+func cutoffClub(t *testing.T) (a, x, b, j *node, c *base) {
+	t.Helper()
+	a, j = pinnedClub(t)
+	x = newNode(t, "x", a.tr)
+	a.admit(x, acl.RoleBoard)
+	b = newNode(t, "b", a.tr)
+	a.admit(b, acl.RoleBoard)
+	syncAll(a, x, b)
+	b.member(4, "First", "Cutoff")
+	b.sync()
+	x.sync()
+	b.member(5, "Second", "Beyond")
+	b.sync()
+	a.sync()
+	if seq := a.frontiers(db.ScopeMembersCore)[b.dev.ID].Seq; seq != 2 {
+		t.Fatalf("b's stream at %d, want 2", seq)
+	}
+	return a, x, b, j, a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+}
+
+// revokeOnX revokes b on x, which applied b's stream only up to seq 1, so
+// the cutoff of members.core is seq 1, below the floor a pinned.
+func revokeOnX(t *testing.T, x, b *node) {
+	t.Helper()
+	x.refresh()
+	v, err := x.club.Revoke(ctx, b.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := v.Device(b.dev.ID).Cutoff[db.ScopeMembersCore]; c.Seq != 1 {
+		t.Fatalf("cutoff of members.core at %d, want 1", c.Seq)
+	}
+}
+
+// replacementOnX writes x's snapshot with a's stream at 3 and b's at seq 1,
+// with hash bHash at seq 1 (the real one when ""), and returns its path.
+// Only the honest one is checked to pass §15.1.
+func replacementOnX(t *testing.T, a, x, b *node, bHash string) string {
+	t.Helper()
+	fr := map[string]segment.Frontier{a.dev.ID: a.frontiers(db.ScopeMembersCore)[a.dev.ID]}
+	if bHash != "" {
+		fr[b.dev.ID] = segment.Frontier{Seq: 1, Hash: ptrTo(bHash)}
+		path, _ := x.sealSnapshot(db.ScopeMembersCore, hlcAt(time.Now(), 2), nil, fr)
+		return path
+	}
+	raw, err := a.tr.Get(ctx, layout.SegmentPath(b.dev.ID, db.ScopeMembersCore, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr[b.dev.ID] = segment.Frontier{Seq: 1, Hash: ptrTo(wire.Hash(raw))}
+	return x.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr).path
+}
+
+// wantCutoffState checks that members.core holds a's three members and b's
+// member up to the cutoff, and not b's member beyond it.
+func wantCutoffState(t *testing.T, j *node, rep *Report, path string) {
+	t.Helper()
+	if len(rep.Incomplete) != 0 {
+		t.Errorf("incomplete %v", rep.Incomplete)
+	}
+	if base := j.coreBase(); base != path {
+		t.Errorf("members.core based on %q, want %q", base, path)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Muster'`); n != 3 {
+		t.Errorf("%d of a's members, want 3", n)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Cutoff'`); n != 1 {
+		t.Errorf("%d of b's members up to the cutoff, want 1", n)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Beyond'`); n != 0 {
+		t.Errorf("b's member beyond the cutoff applied")
+	}
+}
+
+// Joining: the pinned snapshot is beyond the cutoff x set later. That is no
+// attack: the scope starts from x's honest replacement up to the cutoff,
+// without a warning, and is complete. A replacement that names the cutoff's
+// seq with another hash is refused with a warning naming x.
+func TestPinnedFloorLoweredToCutoff(t *testing.T) {
+	t.Run("honest replacement", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		revokeOnX(t, x, b)
+		r := replacementOnX(t, a, x, b, "")
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedCutoff, Replacement: r})
+		wantCutoffState(t, j, rep, r)
+		if rep := j.sync(); len(rep.Incomplete) != 0 || len(rep.Starts) != 0 {
+			t.Errorf("second sync: incomplete %v, starts %+v", rep.Incomplete, rep.Starts)
+		}
+	})
+	// An older snapshot X by x names b's cutoff seq with another hash. It is
+	// not the replay base S0 of the replacement (it fails §15.1 at the
+	// cutoff), and as it contradicts the lowered floor, it is reported with
+	// a warning naming x; the replacement is still used.
+	t.Run("older snapshot with another hash at the cutoff", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		revokeOnX(t, x, b)
+		xPath, _ := x.sealSnapshot(db.ScopeMembersCore, hlcAt(time.Now().Add(-time.Hour), 0), nil, map[string]segment.Frontier{
+			a.dev.ID: a.frontiers(db.ScopeMembersCore)[a.dev.ID],
+			b.dev.ID: {Seq: 1, Hash: ptrTo(wire.Hash([]byte("forged")))},
+		})
+		r := replacementOnX(t, a, x, b, "")
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedCutoff, Replacement: r,
+			FloorConflicts: []FloorConflict{{Path: xPath, Author: x.dev.ID}}})
+		wantCutoffState(t, j, rep, r)
+	})
+	t.Run("no replacement yet", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		revokeOnX(t, x, b)
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedCutoff})
+	})
+	t.Run("replacement with another hash at the cutoff", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		revokeOnX(t, x, b)
+		r := replacementOnX(t, a, x, b, wire.Hash([]byte("forged")))
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedCutoff, ReplacementIssues: []ReplacementIssue{
+			{Path: r, Reason: StartFloorHash, SecurityWarning: true, Author: x.dev.ID},
+		}})
+	})
+	// b was revoked before a pinned the snapshot: a knew the cutoff and
+	// still signed a snapshot beyond it, so it stays an invalid snapshot
+	// with a warning.
+	t.Run("cutoff known when pinning", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		revokeOnX(t, x, b)
+		a.refresh()
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedInvalid, SecurityWarning: true})
+	})
+}
+
+// Rebuild: j started from the pinned snapshot c and applied b's stream up
+// to seq 2; x then revokes b at seq 1. The rebuild uses x's replacement up to
+// the cutoff, without a warning, and the scope is complete afterwards.
+func TestPinnedRebuildFloorLoweredToCutoff(t *testing.T) {
+	t.Run("honest replacement", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		wantStarted4 := j.sync()
+		if base := j.coreBase(); base != c.path || len(wantStarted4.Incomplete) != 0 {
+			t.Fatalf("j started from %q, incomplete %v", base, wantStarted4.Incomplete)
+		}
+		revokeOnX(t, x, b)
+		r := replacementOnX(t, a, x, b, "")
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedCutoff, Replacement: r})
+		if len(rep.Rebuilt) == 0 {
+			t.Errorf("not rebuilt")
+		}
+		wantCutoffState(t, j, rep, r)
+		pending, err := PendingRebuildScopes(ctx, j.conn)
+		if err != nil || len(pending) != 0 {
+			t.Errorf("pending rebuilds %v, %v", pending, err)
+		}
+	})
+	t.Run("replacement with another hash at the cutoff", func(t *testing.T) {
+		a, x, b, j, c := cutoffClub(t)
+		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+		j.sync()
+		revokeOnX(t, x, b)
+		r := replacementOnX(t, a, x, b, wire.Hash([]byte("forged")))
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedCutoff, SecurityWarning: false,
+			ReplacementIssues: []ReplacementIssue{{Path: r, Reason: StartFloorHash, SecurityWarning: true, Author: x.dev.ID}}})
+		if len(rep.Rebuilt) != 0 {
+			t.Errorf("rebuilt %v", rep.Rebuilt)
+		}
+		if base := j.coreBase(); base != c.path {
+			t.Errorf("members.core based on %q, want %q", base, c.path)
+		}
+		if got, ok := j.pending()[db.ScopeMembersCore]; !ok || got.reason != StartPinnedCutoff || !got.warning {
+			t.Errorf("pending %+v (%v), want members.core with a warning", got, ok)
+		}
+	})
+}
+
+// effectiveFloors lowers only the floor of a revoked device whose cutoff is
+// below it, takes the cutoff's hash then, and drops the floor of a revoked
+// device without a cutoff for the scope.
+func TestEffectiveFloors(t *testing.T) {
+	h1, h2 := [32]byte{1}, [32]byte{2}
+	cut := wire.FormatHash(h1)
+	head := &acl.Version{ACL: &acl.ACL{Devices: []acl.Device{
+		{DeviceID: "active", Status: acl.StatusActive},
+		{DeviceID: "low", Status: acl.StatusRevoked, Cutoff: map[db.Scope]acl.Cutoff{db.ScopeMembersCore: {Seq: 1, Hash: &cut}}},
+		{DeviceID: "high", Status: acl.StatusRevoked, Cutoff: map[db.Scope]acl.Cutoff{db.ScopeMembersCore: {Seq: 9, Hash: &cut}}},
+		{DeviceID: "zero", Status: acl.StatusRevoked, Cutoff: map[db.Scope]acl.Cutoff{db.ScopeMembersCore: {Seq: 0}}},
+		{DeviceID: "none", Status: acl.StatusRevoked, Cutoff: map[db.Scope]acl.Cutoff{}},
+	}}}
+	in := map[string]checkpoint.Floor{}
+	for _, d := range []string{"active", "low", "high", "zero", "none", "unknown"} {
+		in[d] = checkpoint.Floor{Seq: 3, Hash: &h2}
+	}
+	got := effectiveFloors(head, db.ScopeMembersCore, in)
+	want := map[string]checkpoint.Floor{
+		"active":  {Seq: 3, Hash: &h2},
+		"low":     {Seq: 1, Hash: &h1},
+		"high":    {Seq: 3, Hash: &h2},
+		"zero":    {},
+		"none":    {},
+		"unknown": {Seq: 3, Hash: &h2},
+	}
+	for d, w := range want {
+		g := got[d]
+		if g.Seq != w.Seq || (g.Hash == nil) != (w.Hash == nil) || (g.Hash != nil && *g.Hash != *w.Hash) {
+			t.Errorf("%s: floor %d %v, want %d %v", d, g.Seq, g.Hash, w.Seq, w.Hash)
+		}
+	}
+	if in["low"].Seq != 3 {
+		t.Errorf("input floors changed")
+	}
+}
+
+// kind "streams": once a candidate was skipped as a fork of the streams j
+// verified, only a replacement may follow (ADR 0005, section 7), as after a
+// floor conflict. The newer snapshot r names an ACL version before the
+// pinned one, which a base of kind "streams" may, a replacement not: the
+// rebuild does not use it and keeps the scope pending with a warning.
+func TestPinnedStreamsRebuildForkThenOnlyReplacement(t *testing.T) {
+	a, j := pinnedClub(t)
+	b := newNode(t, "b", a.tr)
+	a.admit(b, acl.RoleBoard)
+	b.sync()
+	a.member(6, "Fourth", "Segment")
+	a.sync()
+	r := a.writeSnapshot(db.ScopeMembersCore, 2, nil)
+	if fr := r.hdr.Streams[a.dev.ID]; fr.Seq != 4 {
+		t.Fatalf("r's frontier of a at %d, want 4", fr.Seq)
+	}
+	// j never sees a's fourth segment; it verifies a up to seq 3.
+	if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4)); err != nil {
+		t.Fatal(err)
+	}
+	floor := segmentFloor(t, a, 3)
+	a.admitPinned(j, acl.RoleBoard, func(cp *checkpoint.Checkpoint) {
+		cp.Scopes[db.ScopeMembersCore] = checkpoint.Scope{Kind: checkpoint.KindStreams,
+			Frontiers: map[string]checkpoint.Floor{a.dev.ID: floor}}
+	})
+	if r.hdr.ACLVersion >= a.club.Head().ACL.Version {
+		t.Fatalf("r at ACL version %d, not before the pinned one", r.hdr.ACLVersion)
+	}
+	initial := a.initialSnapshot(db.ScopeMembersCore)
+	if rep := j.sync(); j.coreBase() != initial || len(rep.Incomplete) != 0 {
+		t.Fatalf("j started from %q, incomplete %v", j.coreBase(), rep.Incomplete)
+	}
+	b.member(4, "Beyond", "Cutoff")
+	b.sync()
+	j.sync()
+	// The initial snapshot's segments now end at another hash than j
+	// verified at seq 3: a fork. r is beyond seq 3 with seq 4 gone, so its
+	// hash there is not known and it would bridge.
+	j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
+	revoke(t, a, b)
+	own := ownChange(j)
+	rep := j.sync()
+	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartRebuildBehind, SecurityWarning: true})
+	if len(rep.Rebuilt) != 0 {
+		t.Errorf("rebuilt %v from %q", rep.Rebuilt, j.coreBase())
+	}
+	if base := j.coreBase(); base != initial {
+		t.Errorf("members.core based on %q, want %q", base, initial)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+		t.Errorf("own change lost")
+	}
+	if got, ok := j.pending()[db.ScopeMembersCore]; !ok || got.reason != StartRebuildBehind || !got.warning {
+		t.Errorf("pending %+v (%v), want members.core behind with a warning", got, ok)
+	}
+}

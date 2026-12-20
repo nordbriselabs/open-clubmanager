@@ -37,6 +37,13 @@ const (
 	// StartPinnedInvalid: the pinned snapshot fails a check of §15.1, or a
 	// header frontier is beyond its floor. Security warning.
 	StartPinnedInvalid = "pinned_snapshot_invalid"
+	// StartPinnedCutoff: the pinned snapshot fails §15.1 only because its
+	// header frontier of a device lies beyond the cutoff an ACL version after
+	// the checkpoint's revoked that device at (another admin had seen less of
+	// its stream). No security warning; a replacement may follow as for a
+	// missing snapshot, against the floors lowered to the cutoffs
+	// (effectiveFloors).
+	StartPinnedCutoff = "pinned_snapshot_beyond_cutoff"
 	// StartBaseWaiting: the pinned snapshot names an ACL version this device
 	// does not have yet, needs a newer app, or holds purges while their
 	// application is gated. No security warning; no fallback.
@@ -177,11 +184,16 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		st.Reason = StartChainLeft
 		return nil, st, nil
 	}
+	// From here on every check uses the floors as lowered to the cutoffs of
+	// the latest ACL (effectiveFloors); pinned keeps the signed ones, which
+	// bound the pinned snapshot's header (ADR 0005, section 2).
+	pinned := sc.Frontiers
+	sc.Frontiers = effectiveFloors(head, s, pinned)
 	var b *base
 	var behind gapVerdict
 	var err error
 	if sc.Kind == checkpoint.KindSnapshot && sc.Snapshot != nil {
-		b, err = e.pinnedSnapshot(ctx, chain, s, sc, need, st)
+		b, err = e.pinnedSnapshot(ctx, chain, cp.ACL.Version, s, sc, pinned, need, st)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -194,8 +206,8 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		if !fallbackAllowed(st.Reason) {
 			return nil, st, nil
 		}
-		pinned, _ := layout.Parse(sc.Snapshot.Path)
-		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, pinned.HLC, true, need, st)
+		en, _ := layout.Parse(sc.Snapshot.Path)
+		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, en.HLC, true, need, st)
 	} else {
 		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, "", false, need, st)
 	}
@@ -228,7 +240,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 // used for reason may start from a replacement (ADR 0005, section 7).
 func fallbackAllowed(reason string) bool {
 	switch reason {
-	case StartPinnedMissing, StartPinnedSwapped, StartPinnedInvalid, StartFloorHash, StartRebuildBehind:
+	case StartPinnedMissing, StartPinnedSwapped, StartPinnedInvalid, StartPinnedCutoff, StartFloorHash, StartRebuildBehind:
 		return true
 	}
 	return false
@@ -457,9 +469,11 @@ func (e *Engine) behindFrontier(ctx context.Context, fr segment.Frontier, seqs m
 // pinnedSnapshot loads and checks the pinned snapshot of kind "snapshot":
 // complete-file hash, every check of §15.1, header frontiers not beyond the
 // floors and with the pinned hash at a floor's seq, on a rebuild reaching
-// need with verified segments (bridge), and the replay comparison. It
-// returns the base, or nil with st.Reason set.
-func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, need map[string]target, st *ScopeStart) (*base, error) {
+// need with verified segments (bridge), and the replay comparison. sc holds
+// the floors lowered to the cutoffs (effectiveFloors), pinned the signed
+// ones, aclVersion is the checkpoint's ACL version. It returns the base, or
+// nil with st.Reason set.
+func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVersion uint64, s db.Scope, sc checkpoint.Scope, pinned map[string]checkpoint.Floor, need map[string]target, st *ScopeStart) (*base, error) {
 	path := sc.Snapshot.Path
 	raw, err := e.Tr.Get(ctx, path)
 	if errors.Is(err, transport.ErrNotExist) {
@@ -493,11 +507,27 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 	case snapInvalid:
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil
+	case snapCutoff:
+		// Beyond a cutoff set after the checkpoint, and within the signed
+		// floors: the admin pinned what it had verified, another admin then
+		// revoked the device at a lower position. Anything else (a cutoff the
+		// pinning admin already knew, another hash at a cutoff, a header
+		// beyond the signed floors) stays an invalid snapshot.
+		if !laterCutoffOnly(chain[len(chain)-1], s, b.hdr.Streams, aclVersion) || beyondFloors(b.hdr.Streams, pinned) {
+			st.Reason, st.SecurityWarning = StartPinnedInvalid, true
+			return nil, nil
+		}
+		if floorConflict(b.hdr.Streams, sc.Frontiers) {
+			st.Reason, st.SecurityWarning, st.Author = StartFloorHash, true, b.hdr.DeviceID
+			return nil, nil
+		}
+		st.Reason = StartPinnedCutoff
+		return nil, nil
 	}
 	b.path = path
 	// The pinned snapshot's header frontier never exceeds the floor
 	// (ADR 0005, section 2); if it does, the checkpoint contradicts itself.
-	if beyondFloors(b.hdr.Streams, sc.Frontiers) {
+	if beyondFloors(b.hdr.Streams, pinned) {
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil
 	}
@@ -527,7 +557,8 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 // of §15.1, is usable (ADR 0004 section 7), names no floor's seq with
 // another hash and passes the replay comparison. It is the base of kind
 // "streams" (ADR 0005, section 6). With replacement set, or once a
-// candidate contradicted a floor, it is a replacement as section 7 allows:
+// candidate contradicted a floor or (on a rebuild) forked from the streams
+// this device verified, it is a replacement as section 7 allows:
 // not older than minHLC (the pinned snapshot's HLC), not the pinned file,
 // with an ACL version at or after the pinned one and every frontier at or
 // beyond its floor. Every valid snapshot names a version of the accepted
@@ -536,7 +567,8 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 // reporting is recorded with st.note: as the first deviation, or as a
 // ReplacementIssue once it is a replacement. On a rebuild (need set) a
 // candidate must also reach need (bridge); behind reports the most severe
-// gap of a candidate that was skipped because it did not.
+// gap of a candidate that was skipped because it did not. The floors of sc
+// are the ones lowered to the cutoffs (effectiveFloors).
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]target, st *ScopeStart) (b *base, behind gapVerdict, err error) {
 	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
@@ -546,7 +578,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return nil, gapClosed, err
 	}
-	// Candidates already reported as a floor conflict, so that replayAccepts
+	// Candidates already reported as a floor conflict or a fork, so that replayAccepts
 	// does not report them again as a skipped S0.
 	refused := map[string]bool{}
 	for _, c := range cands {
@@ -563,7 +595,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		if err != nil {
 			return nil, gapClosed, err
 		}
-		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
+		// b is set for a valid snapshot and for one that fails §15.1 only at
+		// the cutoff of a revoked device (snapCutoff): the latter is never a
+		// base, but when it names a floor lowered to that cutoff with another
+		// hash, its author signed a fork, which is reported below.
+		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
 		if err != nil {
 			return nil, gapClosed, err
 		}
@@ -582,6 +618,9 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			replacement = true
 			continue
 		}
+		if issue != snapOK {
+			continue
+		}
 		if need != nil {
 			gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
 			if err != nil {
@@ -595,7 +634,12 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 				// warning; a gap is not, since a folder writer can cause it.
 				behind = max(behind, v)
 				if v == gapFork {
+					// As for a floor conflict: the candidate contradicts the
+					// verified state, so from here on only a replacement may
+					// follow (ADR 0005, section 7).
 					st.note(replacement, b.path, StartRebuildBehind, true, "")
+					refused[b.path] = true
+					replacement = true
 				}
 				continue
 			}
@@ -657,6 +701,65 @@ func beyondFloors(hdr map[string]segment.Frontier, floors map[string]checkpoint.
 func reachesFloors(hdr map[string]segment.Frontier, floors map[string]checkpoint.Floor) bool {
 	for d, f := range floors {
 		if hdr[d].Seq < f.Seq {
+			return false
+		}
+	}
+	return true
+}
+
+// effectiveFloors returns the floors of scope s as every check uses them
+// (ADR 0005, section 6): for a device revoked in head, the latest accepted
+// ACL version, the lower of the pinned seq and its cutoff, with the cutoff's
+// hash when the cutoff is lower (another admin may have revoked it at a
+// lower position than the pinning admin had verified), and 0 without a
+// cutoff for s (nothing of its stream counts, §13.2 rule 6). Every other
+// floor is kept. floors is not changed.
+func effectiveFloors(head *acl.Version, s db.Scope, floors map[string]checkpoint.Floor) map[string]checkpoint.Floor {
+	out := make(map[string]checkpoint.Floor, len(floors))
+	for d, f := range floors {
+		out[d] = f
+		dev := head.Device(d)
+		if dev == nil || dev.Active() {
+			continue
+		}
+		c, ok := dev.Cutoff[s]
+		switch {
+		case !ok || c.Seq == 0:
+			out[d] = checkpoint.Floor{}
+		case c.Seq < f.Seq:
+			low := checkpoint.Floor{Seq: c.Seq}
+			if c.Hash != nil {
+				// An unparsable hash leaves Hash nil, which floorConflict
+				// treats as a conflict at that seq.
+				if sum, err := wire.ParseHash(*c.Hash); err == nil {
+					low.Hash = &sum
+				}
+			}
+			out[d] = low
+		}
+	}
+	return out
+}
+
+// laterCutoffOnly reports whether every header frontier hdr of scope s that
+// a cutoff in head rules out lies beyond that cutoff (never at it with
+// another hash), for a device revoked after aclVersion, the checkpoint's
+// ACL version: the pinning admin could not know the cutoff then.
+func laterCutoffOnly(head *acl.Version, s db.Scope, hdr map[string]segment.Frontier, aclVersion uint64) bool {
+	for d, fr := range hdr {
+		dev := head.Device(d)
+		if fr.Seq == 0 || dev == nil || dev.Active() {
+			continue
+		}
+		c, ok := dev.Cutoff[s]
+		switch {
+		case !ok:
+			return false
+		case fr.Seq > c.Seq:
+			if dev.RevokedIn <= aclVersion {
+				return false
+			}
+		case fr.Seq == c.Seq && (c.Hash == nil || fr.Hash == nil || *c.Hash != *fr.Hash):
 			return false
 		}
 	}

@@ -667,7 +667,20 @@ oldest remaining snapshot older than the base that passes [§15.1](#151-snapshot
 the base and is usable, as if that file were missing. Such a skipped
 snapshot is still reported as a security warning naming its author, without
 refusing the base. Without a pinned checkpoint, S0 is chosen as
-[§15.1](#151-snapshots) says. Until every floor is reached the scope stays
+[§15.1](#151-snapshots) says. For a device revoked in the latest ACL
+version, the floor of its stream is the lower of the pinned `seq` and its
+cutoff, with the cutoff's hash when the cutoff is lower (another admin may
+have revoked it at a lower position than the pinning admin had verified);
+every check above uses that floor, also when rebuilding after a revocation.
+A pinned snapshot whose only failure of [§15.1](#151-snapshots) is a
+frontier beyond the cutoff of a device revoked in an ACL version after the
+checkpoint's is not used, without a security warning, and the device falls
+back as for a missing pinned snapshot against these lowered floors. A
+pinned snapshot beyond a cutoff the checkpoint's ACL version already set,
+or at a cutoff with another hash, stays invalid with a warning. A snapshot
+that names a lowered floor's `seq` with another hash than the cutoff's is
+reported with a security warning naming its author, as at any floor.
+Until every floor is reached the scope stays
 incomplete; missing or mismatched checkpoint data
 never makes the device silently select an older state
 ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 6).
@@ -925,7 +938,8 @@ prevents duplicates whenever it can see them.
   newest ones. If the snapshot pinned by the checkpoint is missing or
   unusable, the device falls back only to a valid, usable snapshot whose ACL
   version extends the checkpoint's and whose frontiers are at or beyond the
-  checkpoint's floors for every stream,
+  checkpoint's floors for every stream (lowered to the cutoffs of revoked
+  devices, [§13.1](#131-discovery)),
   and says so in the sync status; otherwise it stays incomplete and asks for
   a new invitation. The floors are used because the device does not know the
   header frontiers of a snapshot it never received
