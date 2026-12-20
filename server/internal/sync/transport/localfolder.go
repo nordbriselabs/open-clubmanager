@@ -88,6 +88,26 @@ func (l *LocalFolder) Get(_ context.Context, p string) ([]byte, error) {
 	return b, err
 }
 
+// GetLimited reads from the open file, not by its reported size, so a file
+// that grows meanwhile is still cut off after limit+1 bytes.
+func (l *LocalFolder) GetLimited(_ context.Context, p string, limit int64) ([]byte, error) {
+	if err := CheckPath(p); err != nil {
+		return nil, err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("transport: negative limit %d", limit)
+	}
+	f, err := l.root.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrNotExist, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readLimited(f, limit)
+}
+
 // Create writes the file as required by §18.2: into a ".tmp-<random>" file in
 // the target directory, fsync, then hard-link to the target name (which fails
 // if it exists), then remove the temp file. If the file system does not

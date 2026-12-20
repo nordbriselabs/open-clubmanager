@@ -1471,6 +1471,10 @@ type Transport interface {
     // List returns the files under prefix, in any order.
     List(ctx context.Context, prefix string) ([]FileInfo, error)
     Get(ctx context.Context, path string) ([]byte, error)
+    // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
+    // larger file; it stops after limit+1 bytes, also when the file grew after
+    // List (used for files with a size limit, e.g. checkpoints, ADR 0005).
+    GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists.
     Create(ctx context.Context, path string, data []byte) error
     // Delete is used only for compaction and join requests.

@@ -1,8 +1,11 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +102,78 @@ func conformance(t *testing.T, tr Transport) {
 	if wins != 1 {
 		t.Errorf("%d concurrent creates succeeded", wins)
 	}
+
+	// GetLimited returns files up to the limit and refuses larger ones.
+	if err := tr.Create(ctx, "checkpoints/limit/ten.ckp", []byte("0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tr.GetLimited(ctx, "checkpoints/limit/ten.ckp", 10); err != nil || string(got) != "0123456789" {
+		t.Fatalf("GetLimited at the limit = %q, %v", got, err)
+	}
+	if got, err := tr.GetLimited(ctx, "checkpoints/limit/ten.ckp", 9); !errors.Is(err, ErrTooLarge) || got != nil {
+		t.Fatalf("GetLimited beyond the limit = %q, %v", got, err)
+	}
+	if _, err := tr.GetLimited(ctx, "checkpoints/limit/missing.ckp", 10); !errors.Is(err, ErrNotExist) {
+		t.Fatalf("GetLimited missing: %v", err)
+	}
+	if _, err := tr.GetLimited(ctx, "../escape", 10); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("GetLimited invalid path: %v", err)
+	}
+	if _, err := tr.GetLimited(ctx, "checkpoints/limit/ten.ckp", -1); err == nil {
+		t.Fatal("GetLimited with a negative limit succeeded")
+	}
+}
+
+// TestLocalFolderGetLimitedStopsReading checks that a file that grew beyond
+// the limit is not read further than limit+1 bytes: GetLimited reads from
+// the open file, not by its size.
+func TestLocalFolderGetLimitedStopsReading(t *testing.T) {
+	dir := t.TempDir()
+	lf, err := OpenLocalFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	big := make([]byte, 1<<20)
+	if err := os.WriteFile(filepath.Join(dir, "big.ckp"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &countingReader{r: bytes.NewReader(big)}
+	b, err := readLimited(r, 100)
+	if !errors.Is(err, ErrTooLarge) || b != nil {
+		t.Fatalf("readLimited = %d bytes, %v", len(b), err)
+	}
+	if r.n > 101 {
+		t.Fatalf("read %d bytes for a limit of 100", r.n)
+	}
+	if _, err := lf.GetLimited(context.Background(), "big.ckp", 100); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("GetLimited = %v", err)
+	}
+}
+
+// TestReadLimitedMaxLimit checks that the largest limit does not overflow
+// limit+1 into a negative read limit that would return an empty file.
+func TestReadLimitedMaxLimit(t *testing.T) {
+	b, err := readLimited(bytes.NewReader([]byte("abc")), math.MaxInt64)
+	if err != nil || string(b) != "abc" {
+		t.Fatalf("readLimited = %q, %v", b, err)
+	}
+	mem := NewMemory()
+	mem.Put("a/b.ckp", []byte("abc"))
+	if b, err := mem.GetLimited(context.Background(), "a/b.ckp", math.MaxInt64); err != nil || string(b) != "abc" {
+		t.Fatalf("GetLimited = %q, %v", b, err)
+	}
+}
+
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
 }
 
 func TestMemory(t *testing.T) { conformance(t, NewMemory()) }

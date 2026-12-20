@@ -90,8 +90,15 @@ type DoneFile struct {
 	f    *frame
 }
 
-// Verify checks the signature with the new device's sign_pub.
-func (f *DoneFile) Verify(pub ed25519.PublicKey) error { return f.f.verify(pub) }
+// Verify checks the signature with the new device's sign_pub. Until it
+// succeeds, the content is not trustworthy. Only OpenDone makes a DoneFile
+// that Verify can accept; any other value fails with ErrBadSignature.
+func (f *DoneFile) Verify(pub ed25519.PublicKey) error {
+	if f == nil || f.f == nil {
+		return ErrBadSignature
+	}
+	return f.f.verify(pub)
+}
 
 // SignDone returns the framed note signed by the new device.
 func SignDone(d Done, priv ed25519.PrivateKey) ([]byte, error) {
