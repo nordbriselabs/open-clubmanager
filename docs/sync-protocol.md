@@ -102,6 +102,11 @@ Encodings:
   The signature is stored next to it, never inside it, so no canonical JSON
   form is needed. Readers MUST reject invalid UTF-8, duplicate object keys,
   trailing data and values outside the specified schema.
+  Object keys are compared exactly, byte for byte: a key that differs from a
+  field name of the schema only in upper or lower case (`Name`, `nAme` for
+  `name`) is outside the schema, and an object with `epochs` and `Epochs` is
+  rejected. Keys of maps (such as scope names) are data; keys that differ only
+  in case are different keys.
 
 ## 4. Scopes and roles
 
