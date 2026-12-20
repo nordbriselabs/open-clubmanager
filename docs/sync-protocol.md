@@ -689,7 +689,14 @@ branch is never taken silently. Where no pinned snapshot header is checked
 the device does the same from the signed floor of every floor it lowered:
 on such a fork the scope gets `pinned_snapshot_invalid` with a security
 warning naming the revoked device, and only a replacement on the cutoff's
-branch may follow. A missing file leaves the hash unknown and
+branch may follow. A swapped pinned snapshot keeps
+`pinned_snapshot_swapped`; the fork is reported beside it, naming the
+device. The device does the same when the pinned snapshot passes every
+check and its frontier of the revoked device lies at or below the cutoff:
+on a fork the pinned snapshot stays the base (it holds nothing beyond the
+cutoff, and any replacement would follow the same cutoff branch), and the
+start reports a security warning naming the revoked device
+([ADR 0005](adr/0005-enrollment-checkpoint.md), section 7). A missing file leaves the hash unknown and
 gives no warning (a folder writer can remove one); any other read error
 fails the check. A
 pinned snapshot beyond a cutoff the checkpoint's ACL version already set,
