@@ -32,6 +32,20 @@ func FuzzParse(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	cdir := filepath.Join(vectors.Dir(), "checkpoint")
+	err = filepath.WalkDir(filepath.Join(cdir, "checkpoints"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(cdir, p)
+		if err == nil {
+			f.Add(filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
 	for _, s := range []string{
 		"", "club.json.tmp", ".tmp-club.json", "acl/00000000-0000000000000000.json",
 		"acl/00000001-0123456789ABCDEF.json", "keys/members.core/01/root.age", "keys/members.core/0/root.age",
@@ -91,6 +105,10 @@ func build(t *testing.T, e layout.Entry) string {
 		return layout.SegmentPath(e.DeviceID, e.Scope, e.Seq)
 	case layout.KindSnapshot:
 		return layout.SnapshotPath(e.Scope, e.Epoch, e.HLC, e.DeviceID)
+	case layout.KindCheckpoint:
+		return layout.CheckpointPath(e.DeviceID, e.CheckpointID)
+	case layout.KindCheckpointDone:
+		return layout.CheckpointDonePath(e.DeviceID, e.CheckpointID)
 	}
 	t.Fatalf("unknown kind %d", e.Kind)
 	return ""

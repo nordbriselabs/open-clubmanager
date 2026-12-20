@@ -103,9 +103,10 @@ The gzip stream inside segments and snapshots comes from Go's
 ## Fuzz tests
 
 The fuzz targets of the folder readers (issue #383: `Fuzz*` in the packages
-`wire`, `layout`, `segment`, `acl`, `keys`, `hlc`, `replica` and `club`) use
-these files as their seed corpus. `go test ./...` runs every target once on
-its seeds; it does not fuzz. To fuzz one target for a while:
+`wire`, `layout`, `segment`, `acl`, `keys`, `hlc`, `replica`, `club` and
+`checkpoint`) use these files as their seed corpus. `go test ./...` runs
+every target once on its seeds; it does not fuzz. To fuzz one target for a
+while:
 
     cd server
     go test ./internal/sync/segment/ -run NONE -fuzz FuzzParse -fuzztime 5m
