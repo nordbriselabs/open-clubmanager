@@ -910,7 +910,11 @@ prevents duplicates whenever it can see them.
   joining or rebuilding device starts from the oldest valid snapshot that is
   *usable*: for every stream of the scope, the segments after the snapshot's
   frontier are present without gap up to the newest one, or the frontier is
-  at or beyond it. If the snapshot pinned by the checkpoint is missing or
+  at or beyond it. A rebuilding device also requires the snapshot to reach
+  the stream positions it already verified, with the verified segments up to
+  them in the folder ([§17.4](#174-revoking-a-device)); usability up to the
+  newest segment present is not enough, since a folder writer can delete the
+  newest ones. If the snapshot pinned by the checkpoint is missing or
   unusable, the device falls back only to a valid, usable snapshot whose ACL
   version extends the checkpoint's and whose frontiers are at or beyond the
   checkpoint's floors for every stream,
@@ -1452,9 +1456,14 @@ revoked device's cutoff sequence MUST match the cutoff hash. The snapshot of
 a scope named by the device's pinned enrollment checkpoint is chosen as on
 joining ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and 7:
 the pinned snapshot, a replacement only as section 7 allows, never an older
-one). Such a snapshot is used for a rebuild only if it reaches, for every
-stream of another device, the higher of the stream's floor and the position
-this device already verified (for a revoked device at most its cutoff): its
+one). Every other scope, and every scope of a device without a pinned
+checkpoint, takes the oldest snapshot that passes the checks of the rule
+"Choice of snapshot" of [§15.1](#151-snapshots) and meets the following
+condition; an older one that does not is skipped. A snapshot is used for a
+rebuild only if it reaches, for every stream of another device, the higher
+of the stream's floor (0 for a scope without a checkpoint entry) and the
+position this device already verified (for a revoked device at most its
+cutoff): its
 frontier is at or beyond that position, or the segments after its frontier
 up to it are present and verifying (§13.2), chaining from the frontier hash
 to the verified hash at that position (the floor hash or, for a revoked
@@ -1478,8 +1487,7 @@ replacement candidate. The client applies exactly the segments it verified
 for this check in the same transaction as the reset, after the snapshot and
 its own changes, and rolls the transaction back if a stream then ends short
 of its position; a file that changes or disappears afterwards cannot roll
-back verified data. Every other scope uses the rule "Choice of snapshot" of
-[§15.1](#151-snapshots). Without such a snapshot nothing is reset. Rebuild all
+back verified data. Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
 from invalidated segments is forbidden. Until the required prefixes and hash
