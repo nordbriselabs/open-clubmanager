@@ -472,7 +472,36 @@ func TestPinnedStreamsFloorHashThenReplacement(t *testing.T) {
 	rep := j.sync()
 	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartFloorHash, SecurityWarning: true,
 		Author: a.dev.ID, Replacement: r.path})
-	wantStarted(t, j, rep, r.path)
+	if base := j.coreBase(); base != r.path {
+		t.Errorf("members.core started from %q, want %q", base, r.path)
+	}
+	// r is beyond the floor, but segment 2 is still in the folder, signed by
+	// a, with another hash than the floor: the floor is not reached (rule 2
+	// of ADR 0005 section 6), with a warning naming a.
+	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
+		t.Errorf("incomplete %v, want members.core", rep.Incomplete)
+	}
+	want := []FloorFork{{Scope: db.ScopeMembersCore, Device: a.dev.ID, Seq: 2}}
+	if !slices.Equal(rep.FloorForks, want) {
+		t.Errorf("floor forks %+v, want %+v", rep.FloorForks, want)
+	}
+	// The fork is proven and stored: once a folder writer deletes segment
+	// 2, the floor is still not reached and every sync warns again, also
+	// after a restart.
+	if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 2)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		rep = j.sync()
+		if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
+			t.Errorf("incomplete %v after the file was deleted, want members.core", rep.Incomplete)
+		}
+		if !slices.Equal(rep.FloorForks, want) {
+			t.Errorf("floor forks %+v after the file was deleted, want %+v", rep.FloorForks, want)
+		}
+		wantFloor(t, j, a.dev.ID, 2, false)
+		j.attach(j.club)
+	}
 }
 
 // A pinned snapshot with purge marks while their application is gated

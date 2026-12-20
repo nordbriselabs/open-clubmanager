@@ -263,6 +263,42 @@ func TestIncompleteAreasFromPendingRebuilds(t *testing.T) {
 	}
 }
 
+// A scope with a floor of the pinned enrollment checkpoint not reached
+// counts as incomplete from the stored state, also after a restart; a
+// reached floor does not, and a scope also pending a rebuild counts once
+// (ADR 0005, section 6).
+func TestIncompleteAreasFromUnreachedFloors(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct {
+		scope   db.Scope
+		reached any
+	}{{db.ScopeMembersCore, nil}, {db.ScopeFinance, nil}, {db.ScopeInventory, "2025-03-01T08:15:00.000Z"}} {
+		if _, err := a.conn.Exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, reached_at) VALUES (?, 'dev-x', 2, 'sha256:floor', ?)`,
+			f.scope, f.reached); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES (?, 'dev-x', 'members.core', 'no_base')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := restarted.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.IncompleteAreas != 2 {
+		t.Fatalf("incomplete areas after restart = %d, want 2", st.IncompleteAreas)
+	}
+}
+
 func TestUnlockAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()

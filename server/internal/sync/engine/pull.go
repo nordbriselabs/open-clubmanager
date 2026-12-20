@@ -92,6 +92,10 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 	if err != nil {
 		return err
 	}
+	floors, err := e.floors(ctx)
+	if err != nil {
+		return err
+	}
 	var ready []db.Scope
 	for _, s := range readable(head, self) {
 		// A scope whose rebuild after a revocation is pending still holds
@@ -118,10 +122,23 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 		}
 		sort.Strings(devices)
 		for _, d := range devices {
-			if err := e.pullStream(ctx, chain, d, s, files[d][s], rep); err != nil {
+			var fl *floor
+			if f, ok := floors[s][d]; ok {
+				fl = &f
+			}
+			if err := e.pullStream(ctx, chain, d, s, files[d][s], fl, rep); err != nil {
 				return err
 			}
 		}
+	}
+	// A started scope stays incomplete until every floor of the pinned
+	// checkpoint is reached (ADR 0005, section 6); its data is still shown
+	// and may be written.
+	if err := e.refreshFloors(ctx, head, rep); err != nil {
+		return err
+	}
+	if err := e.floorIncomplete(ctx, ready, rep); err != nil {
+		return err
 	}
 	// §13.3 step 5: retry changes waiting for rows after each round, only in
 	// the scopes pulled above: a pending or incomplete scope gets none.
@@ -158,7 +175,10 @@ type checked struct {
 }
 
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
-func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, rep *Report) error {
+// fl is the stream's floor of the pinned enrollment checkpoint, or nil: a
+// verified segment at its seq with another hash quarantines the stream from
+// there with a security warning (ADR 0005, section 7).
+func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, fl *floor, rep *Report) error {
 	head := chain[len(chain)-1]
 	pos, err := e.position(ctx, device, s)
 	if err != nil {
@@ -238,6 +258,16 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			return e.fail(ctx, device, s, pos, fmt.Sprintf("segment %d: %s", next, c.reason))
 		case fatal:
 			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, fmt.Sprintf("segment %d: %s", next, c.reason))
+		}
+		if fl != nil && fl.hash != "" && next == fl.seq && c.hash != fl.hash {
+			// Validly signed by device, yet not the segment the pinning admin
+			// verified at this seq: device signed two segments at one seq.
+			// Stored, so that refreshFloors warns on this and every later sync.
+			if err := e.floorForked(ctx, s, device, *fl); err != nil {
+				return err
+			}
+			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
+				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next))
 		}
 		if err := e.apply(ctx, s, c); err != nil {
 			return err
@@ -449,6 +479,9 @@ func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked
 		return err
 	}
 	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
+		return err
+	}
+	if err := floorApplied(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.hash); err != nil {
 		return err
 	}
 	return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)

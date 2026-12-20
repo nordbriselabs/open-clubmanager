@@ -714,8 +714,14 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	// So does a scope with a floor of the pinned enrollment checkpoint not
+	// reached yet (ADR 0005, section 6).
+	floors, err := engine.UnreachedFloorScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	incomplete := slices.Clone(s.incomplete)
-	for _, sc := range pending {
+	for _, sc := range append(pending, floors...) {
 		p := st.Permissions[sc]
 		if (p == PermRead || p == PermWrite) && !slices.Contains(incomplete, sc) {
 			incomplete = append(incomplete, sc)

@@ -293,6 +293,9 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 			return err
 		}
 	}
+	if err := floorsFromBase(ctx, tx, s, b.hdr.Streams); err != nil {
+		return err
+	}
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash); err != nil {
 		return err
 	}

@@ -66,6 +66,22 @@ type RestoreMarks struct {
 	// pending (sync_rebuild_pending, §17.4). A restore never drops one: the
 	// restored data may still hold effects of the invalidated segments.
 	RebuildPending []markPending `json:"rebuild_pending,omitempty"`
+	// UnreachedFloors are the floors of the pinned enrollment checkpoint not
+	// reached yet (sync_checkpoint_floors without reached_at; ADR 0005,
+	// section 8). A restore never marks one reached: the restored data may
+	// lack what the pinning admin had.
+	UnreachedFloors []markFloor `json:"unreached_floors,omitempty"`
+}
+
+// markFloor is a row of sync_checkpoint_floors whose floor is not reached.
+type markFloor struct {
+	Scope    string `json:"scope"`
+	DeviceID string `json:"device_id"`
+	Seq      int64  `json:"seq"`
+	Hash     string `json:"hash"`
+	// ForkSeenAt is set when the stream's device signed another segment at
+	// seq (fork_seen_at): the floor is never reached and every sync warns.
+	ForkSeenAt *string `json:"fork_seen_at,omitempty"`
 }
 
 // markPending is a row of sync_rebuild_pending.
@@ -328,6 +344,18 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 			return nil
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read pending rebuilds: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT scope, device_id, seq, hash, fork_seen_at FROM sync_checkpoint_floors WHERE reached_at IS NULL ORDER BY scope, device_id`,
+		func(r scanner) error {
+			var f markFloor
+			if err := r.Scan(&f.Scope, &f.DeviceID, &f.Seq, &f.Hash, &f.ForkSeenAt); err != nil {
+				return err
+			}
+			m.UnreachedFloors = append(m.UnreachedFloors, f)
+			return nil
+		}); err != nil {
+		return nil, "", fmt.Errorf("club: read checkpoint floors: %w", err)
 	}
 	return m, blocked.String, nil
 }
@@ -622,6 +650,34 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
 			   security_warning = excluded.security_warning, since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
 			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Since, p.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	// Floors of the enrollment checkpoint (ADR 0005, section 8): a floor the
+	// replaced database had not reached is not reached after the restore
+	// either, also when the backup reached it or predates the join; the
+	// restored database's own unreached floors stay. A fork seen at a floor
+	// (fork_seen_at) is carried over with it, so that the floor stays
+	// unreached and every sync warns again, also when the backup predates
+	// the finding and the file is gone from the folder by now.
+	//
+	// The floor's seq and hash are taken over too: the replaced database is
+	// the newer state, and a fork belongs to the floor it was seen at. If
+	// they differ from the restored row's, that row's floor was lowered in
+	// between (a revocation's cutoff), and its fork, seen beyond the cutoff,
+	// no longer counts; its base_seq describes the restored base and stays.
+	// The engine derives every floor from the pinned checkpoint again on the
+	// next sync (syncFloors) and checks it anew against the restored state
+	// and the folder; a floor that differs from what it derives is reset to
+	// unreached, so taking over the replaced database's floor never marks
+	// one reached.
+	for _, f := range trusted.UnreachedFloors {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, fork_seen_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (scope, device_id) DO UPDATE SET reached_at = NULL, seq = excluded.seq, hash = excluded.hash,
+			     fork_seen_at = CASE WHEN excluded.fork_seen_at IS NOT NULL THEN excluded.fork_seen_at
+			                         WHEN seq = excluded.seq AND hash = excluded.hash THEN fork_seen_at END`,
+			f.Scope, f.DeviceID, f.Seq, f.Hash, f.ForkSeenAt); err != nil {
 			return err
 		}
 	}

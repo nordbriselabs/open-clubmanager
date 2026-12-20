@@ -90,6 +90,11 @@ type Report struct {
 	// as planned, why it is incomplete or which replacement it started
 	// from (ADR 0005, sections 6 and 7).
 	Starts []ScopeStart
+	// FloorForks lists the streams this run quarantined because a verified
+	// segment at the seq of a floor of the pinned enrollment checkpoint has
+	// another hash than the checkpoint names (ADR 0005, section 7). Each is a
+	// security warning naming the device that signed it.
+	FloorForks []FloorFork
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, or the app is below min_schema.
 	Unwritten int
@@ -139,6 +144,11 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	cp, err := e.Club.PinnedCheckpoint(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: pinned checkpoint: %w", err)
+	}
+	// The floors as every check uses them, before a rebuild or a base load
+	// checks them anew (ADR 0005, section 6).
+	if err := e.syncFloors(ctx, head, cp); err != nil {
+		return nil, fmt.Errorf("engine: checkpoint floors: %w", err)
 	}
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
