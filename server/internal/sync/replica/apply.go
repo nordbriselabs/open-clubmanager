@@ -224,6 +224,10 @@ type Applier struct {
 	ctx     context.Context
 	tx      *sql.Tx
 	touched map[string]map[string]bool // table -> pk text
+	// ignoreRefs skips the check for referenced rows. Only the scratch
+	// databases of a replay comparison use it (replay.go): there no change
+	// waits for a row of another scope.
+	ignoreRefs bool
 }
 
 // NewApplier returns an applier on tx. The caller runs the transaction with
@@ -326,20 +330,22 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 			}
 		}
 	}
-	for _, fk := range m.fks {
-		v, written := win[fk.from]
-		if !written && !exists {
-			v = ch.PK[fk.from]
-		}
-		if v == nil {
-			continue
-		}
-		err := a.tx.QueryRowContext(a.ctx, `SELECT 1 FROM `+fk.table+` WHERE `+fk.to+` = ?`, v).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Result{Pending: fmt.Sprintf("%s %v missing", fk.table, v)}, nil
-		}
-		if err != nil {
-			return Result{}, err
+	if !a.ignoreRefs {
+		for _, fk := range m.fks {
+			v, written := win[fk.from]
+			if !written && !exists {
+				v = ch.PK[fk.from]
+			}
+			if v == nil {
+				continue
+			}
+			err := a.tx.QueryRowContext(a.ctx, `SELECT 1 FROM `+fk.table+` WHERE `+fk.to+` = ?`, v).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return Result{Pending: fmt.Sprintf("%s %v missing", fk.table, v)}, nil
+			}
+			if err != nil {
+				return Result{}, err
+			}
 		}
 	}
 	if len(win) == 0 && !newStar {

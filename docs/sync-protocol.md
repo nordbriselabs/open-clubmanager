@@ -986,7 +986,10 @@ it stops and deletes nothing.
    in-memory scratch database with foreign key enforcement off, C by loading
    its rows and then applying its `pending` ops by the field rules, the
    replay by doing the same with S0 and then applying the segments; the two
-   databases are compared, `pending` is not compared on its own. The scratch
+   databases are compared, `pending` is not compared on its own. What still
+   waits in either database after that (a purge or a partial update of a row
+   that never arrived) is compared too: both must hold the same set of
+   changes, otherwise C differs. The scratch
    databases hold decrypted data: they are opened only as `:memory:`, never
    with a file path, with `PRAGMA temp_store = MEMORY`, are closed right
    after the comparison (also when it fails), and neither their contents nor
