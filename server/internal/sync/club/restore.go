@@ -598,8 +598,8 @@ func (j *markJoin) stage() int {
 }
 
 // applyJoin carries the enrollment checkpoint state of the replaced
-// database over (ADR 0005, section 8). The merge is monotonic: the duty to
-// pin a checkpoint is never dropped, the code attempts never go down and the
+// database over (ADR 0005, section 8). The merge is monotonic: the replaced
+// database's duty to pin a checkpoint is never dropped, the code attempts never go down and the
 // earlier time the device first saw itself active is kept, so the 14 days
 // for a checkpoint file never restart. Of the fixed file, the accepted code,
 // the pinned checkpoint and a failed join, the database at the later stage
@@ -611,13 +611,29 @@ func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) erro
 	if j == nil {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET checkpoint_required = MAX(checkpoint_required, ?),
+	// The duty to pin a checkpoint: the replaced database's duty is never
+	// dropped. The backup's duty stays only while the replaced database is
+	// itself still a pending join without scope keys and streams (the rule
+	// of migration 34). Otherwise the replaced database shows that the
+	// device became a member without a checkpoint (it joined before the
+	// checkpoint existed), and a backup from while its request was still
+	// open (migrated with the duty) must not lock it out: apply took over
+	// its status, keys and streams.
+	keepBackupDuty := trusted.Status == StatusJoining && len(trusted.Keys) == 0 && len(trusted.Streams) == 0
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET
+		  checkpoint_required = CASE WHEN ? THEN 1 WHEN ? THEN checkpoint_required ELSE 0 END,
 		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?),
 		  join_active_seen_at = CASE WHEN ? IS NOT NULL AND (join_active_seen_at IS NULL OR join_active_seen_at > ?) THEN ? ELSE join_active_seen_at END
-		WHERE id = 1`, j.Required, j.Attempts, j.ActiveSeen, j.ActiveSeen, j.ActiveSeen); err != nil {
+		WHERE id = 1`, j.Required, keepBackupDuty, j.Attempts, j.ActiveSeen, j.ActiveSeen, j.ActiveSeen); err != nil {
 		return err
 	}
 	if !j.settled() {
+		// The restored database's state stays. If it pinned its checkpoint,
+		// its own status does too: apply may have taken over the replaced
+		// database's "joining" with its ACL chain.
+		if res.Join != nil && res.Join.PinnedAt != nil && res.Status != StatusJoining {
+			return setPinnedStatus(ctx, tx, res.Status)
+		}
 		return nil
 	}
 	have := &markJoin{}

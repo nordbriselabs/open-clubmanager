@@ -290,9 +290,15 @@ func AbandonJoin(ctx context.Context, conn *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Only a pending join is removed: status "joining" with the duty to pin
+	// a checkpoint and none pinned. A device without that duty (it joined
+	// before the checkpoint and an older app set it back to "joining") was
+	// a member and keeps its keys and unsent changes.
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM sync_club WHERE id = 1`).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != StatusJoining) {
+	var pending bool
+	err = tx.QueryRowContext(ctx, `SELECT status, checkpoint_required = 1 AND checkpoint_pinned_at IS NULL FROM sync_club WHERE id = 1`).
+		Scan(&status, &pending)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (status != StatusJoining || !pending)) {
 		return ErrNotJoining
 	}
 	if err != nil {
@@ -326,11 +332,12 @@ func (c *Club) leave(ctx context.Context) error {
 // with another code. An approved device that has not pinned its enrollment
 // checkpoint yet (ADR 0005, section 5) is still joining and can cancel. Only
 // if the device is no longer joining (it pinned its checkpoint and is a
-// member, or it was revoked) does it stay and ErrNotJoining is returned.
+// member, or it was revoked) or never had to pin a checkpoint (it joined
+// before the checkpoint) does it stay and ErrNotJoining is returned.
 func (c *Club) CancelJoin(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.status != StatusJoining {
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
 		return ErrNotJoining
 	}
 	// Pick up an approval that is already there. A storage that cannot be
@@ -338,7 +345,7 @@ func (c *Club) CancelJoin(ctx context.Context) error {
 	if _, err := c.refresh(ctx); errors.Is(err, ErrJoinRejected) {
 		return nil
 	}
-	if c.status != StatusJoining {
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
 		return ErrNotJoining
 	}
 	return c.leave(ctx)

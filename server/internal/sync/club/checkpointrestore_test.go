@@ -240,3 +240,85 @@ func TestRestoreKeepsTheCheckpointDuty(t *testing.T) {
 		t.Fatalf("after restore: %s, awaits %v, %v", c.Status(), c.AwaitsCheckpoint(), err)
 	}
 }
+
+func TestRestoreOfPendingJoinBackupKeepsAMemberWithoutDuty(t *testing.T) {
+	// The device joined before the checkpoint existed: today a member
+	// without the duty, with scope keys and an unsent change. The backup is
+	// from while its request was still open; migration 34 gave it the duty.
+	// The replaced database decides: no duty, the device stays a member.
+	s := newPinSetup(t)
+	if _, err := s.b.conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, '0000019a1b2c-0009', '{}')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	backup := backupOf(t, s.b.conn)
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET status = ?, checkpoint_required = 0, join_request_hash = NULL`, StatusMember); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Open(ctx, s.b.conn, s.b.dev, s.mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.b.club = old
+	s.b.refresh()
+	if old.Status() != StatusMember || old.AwaitsCheckpoint() || len(s.b.cachedScopes()) == 0 {
+		t.Fatalf("setup: %s, awaits %v, keys %v", old.Status(), old.AwaitsCheckpoint(), s.b.cachedScopes())
+	}
+	if n := queryInt(t, s.b.conn, `SELECT checkpoint_required FROM sync_club`); n != 0 {
+		t.Fatalf("setup: duty %d", n)
+	}
+
+	restored, reason := restoreOver(t, s.b.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if n := queryInt(t, restored, `SELECT checkpoint_required FROM sync_club`); n != 0 {
+		t.Fatalf("checkpoint_required after restore: %d", n)
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_keys`); n == 0 {
+		t.Fatal("scope keys of the replaced database lost")
+	}
+	c := s.reopen(restored)
+	if _, err := c.Refresh(ctx); err != nil || c.Status() != StatusMember || c.AwaitsCheckpoint() {
+		t.Fatalf("after restore: %s, awaits %v, %v", c.Status(), c.AwaitsCheckpoint(), err)
+	}
+	if err := c.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("cancel: %v", err)
+	}
+	if _, err := c.JoinStep(ctx); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("join step: %v", err)
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_keys`); n == 0 {
+		t.Fatal("scope keys removed")
+	}
+	if n := queryInt(t, restored, `SELECT COUNT(*) FROM sync_outbox`); n != 1 {
+		t.Fatalf("unsent changes lost: %d", n)
+	}
+}
+
+func TestRestoreKeepsThePinnedStatusOfTheBackupOverAnUnsettledJoin(t *testing.T) {
+	// The replaced database has nothing settled yet (joining, same ACL
+	// version); the backup already pinned its checkpoint. The pin stays,
+	// and with it the status: a pinned device never returns to "joining".
+	s := newPinSetup(t)
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	s.b.complete(s.write(s.honest(nil)))
+	want := joinColumns(t, s.b.conn)
+	backup := backupOf(t, s.b.conn)
+	if r, b := queryInt(t, replaced, `SELECT acl_version FROM sync_club`), queryInt(t, s.b.conn, `SELECT acl_version FROM sync_club`); r < b {
+		t.Fatalf("setup: replaced ACL version %d below the backup's %d", r, b)
+	}
+	if got := queryString(t, replaced, `SELECT status FROM sync_club`); got != StatusJoining {
+		t.Fatalf("setup: replaced status %s", got)
+	}
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if got := joinColumns(t, restored); got != want {
+		t.Fatalf("checkpoint state after restore:\n%s\nwant\n%s", got, want)
+	}
+	if c := s.reopen(restored); c.Status() != StatusMember || c.AwaitsCheckpoint() {
+		t.Fatalf("status after restore: %s, awaits %v", c.Status(), c.AwaitsCheckpoint())
+	}
+}

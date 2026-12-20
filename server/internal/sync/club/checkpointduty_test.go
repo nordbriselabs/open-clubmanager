@@ -7,6 +7,8 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // The duty to pin an enrollment checkpoint is stored when a device joins
@@ -174,5 +176,62 @@ func TestJoiningDeviceWithoutCheckpointDutyNeverFailsItsJoin(t *testing.T) {
 	}
 	if n := queryInt(t, s.b.conn, `SELECT COUNT(*) FROM sync_club`); n != 1 {
 		t.Fatalf("club state removed: %d rows", n)
+	}
+	// Neither cancelling nor abandoning removes its state.
+	if _, err := s.b.conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, '0000019a1b2c-0009', '{}')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	if err := AbandonJoin(ctx, s.b.conn); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("abandon: %v", err)
+	}
+	if err := c.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("cancel while joining: %v", err)
+	}
+
+	// Missing from a competing version (and rejected): it is revoked, not a
+	// pending join, and keeps its data.
+	chain := c.Chain()
+	if len(chain) < 2 {
+		if _, err := c.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		chain = c.Chain()
+	}
+	rival := concurrentVersion(t, s.a, chain[0], chain[1])
+	if err := publish(ctx, s.mem, rival); err != nil {
+		t.Fatal(err)
+	}
+	// A valid rejection of its old request, signed by the admin.
+	rej, err := encodeRejection(joinRejection{
+		Type: rejectionType, ClubID: c.Genesis().ClubID, DeviceID: s.b.dev.ID,
+		InviteID: queryString(t, s.b.conn, `SELECT join_invite_id FROM sync_club`), By: s.a.dev.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := layout.RejectionPath(s.b.dev.ID)
+	if err := s.mem.Create(ctx, layout.SigPath(path), wire.Sign(s.a.dev.Sign, rej)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.mem.Create(ctx, path, rej); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Refresh(ctx); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if c.Head().Device(s.b.dev.ID) != nil || c.Status() != StatusRevoked || c.AwaitsCheckpoint() {
+		t.Fatalf("missing from the head: %s, awaits %v", c.Status(), c.AwaitsCheckpoint())
+	}
+	if got := queryString(t, s.b.conn, `SELECT status FROM sync_club`); got != StatusRevoked {
+		t.Fatalf("stored status %s", got)
+	}
+	if err := c.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) {
+		t.Fatalf("cancel: %v", err)
+	}
+	if n := queryInt(t, s.b.conn, `SELECT COUNT(*) FROM sync_club`); n != 1 {
+		t.Fatalf("club state removed: %d rows", n)
+	}
+	if n := queryInt(t, s.b.conn, `SELECT COUNT(*) FROM sync_outbox`); n != 1 {
+		t.Fatalf("unsent changes lost: %d", n)
 	}
 }

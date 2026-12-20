@@ -501,11 +501,13 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			if !d.Active() {
 				status = StatusRevoked
 			}
-		} else if pinned || (!awaitsCheckpoint && c.status != StatusJoining) {
+		} else if pinned || !awaitsCheckpoint {
 			// A root-signed fork resolution selected a branch that does not
-			// admit this device (§8.4), or a member or revoked device without
-			// a checkpoint duty is missing from a competing ACL version: it
-			// is not a member. It never falls back to "joining", which would
+			// admit this device (§8.4), or a device without a checkpoint duty
+			// (it created the club, recovered with the root key or joined
+			// before the checkpoint; also one an older app already set back
+			// to "joining") is missing from a competing ACL version: it is
+			// not a member. It never falls back to "joining", which would
 			// let a join step remove its local club state and unsent
 			// changes. A later version that lists it active makes it a
 			// member again.
@@ -516,7 +518,9 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		status = StatusJoining
 	}
 	res.Head = head
-	if status == StatusJoining && c.status == StatusJoining {
+	// Only a device with a pending join (the duty, nothing pinned) can have
+	// its request rejected; leaving removes its local club state.
+	if awaitsCheckpoint && status == StatusJoining && c.status == StatusJoining {
 		rejected, err := c.rejected(ctx, head)
 		if err != nil {
 			return nil, err
