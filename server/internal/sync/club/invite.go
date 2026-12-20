@@ -314,10 +314,13 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	if err := forgetRestoreMarks(ctx, conn); err != nil {
 		return nil, "", err
 	}
+	// The hash of the exact request bytes is what the enrollment checkpoint
+	// names in request_hash (ADR 0005, section 5, check 2).
+	requestHash := sha256.Sum256(raw)
 	if _, err := conn.ExecContext(ctx,
-		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining, req.InviteID); err != nil {
+		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id, join_request_hash)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining, req.InviteID, requestHash[:]); err != nil {
 		return nil, "", err
 	}
 	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, Now: time.Now}

@@ -278,6 +278,9 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "sync_purge_list", set: map[string]any{"id": 3, "source": "snapshot", "tbl": "members", "pk": `{"id":"` + memberTwin + `"}`, "scope": "members.core", "author": uid(203), "hlc": "0194a1b2c3d4-0005", "purge_device": uid(204), "row_known": 1, "members": `[{"id":"` + memberTwin + `","known":true}]`, "suspicious": 1, "not_received": 1, "clock_vs_verified": "newer", "recorded_at": tsMar}},
 		{table: "sync_rebuild_marks", set: map[string]any{"scope": "members.core", "verified_epoch": 2, "verified_hlc": "0194a1b2c3d4-0004", "marks": `[{"t":"members","pk":"{\"id\":\"` + memberMax + `\"}","e":2,"h":"0194a1b2c3d4-0003","d":"` + uid(203) + `"}]`, "recorded_at": tsMar}},
 	},
+	32: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_request_hash": []byte(strings.Repeat("h", 32))}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
