@@ -20,14 +20,24 @@ they must never protect real data.
   code of the join request and `invite/marker-used.json` the marker of the
   same invite once it was used (it would replace the open marker in the
   folder).
+- `checkpoint/` holds the enrollment checkpoint formats (ADR 0005, sections
+  2 to 4; issue #408): `body.json` (`ocm.checkpoint` v1), `plaintext.bin`
+  (`OCK1 || body_len || body || sig`, signed by `device-a`), the checkpoint
+  file `checkpoints/<device-c>/<checkpoint_id>.ckp` (the plaintext encrypted
+  with age to `device-c`), the completion note `….done` (`OCD1`,
+  `ocm.checkpoint-done` v1, signed by `device-c`, naming that file),
+  `code.txt` (confirmation code of the plaintext) and `receipt.txt` (receipt
+  of the `.ckp` file). The `checkpoints/` folder below it has the layout of
+  the sync folder.
 
-Checkpoints (ADR 0005) and blobs (ADR 0002) are not written by the app yet;
-their vectors come with their implementation.
+Blobs (ADR 0002) are not written by the app yet; their vectors come with
+their implementation.
 
 ## How the vectors were made
 
-The scenario is in `../scenario_test.go` and `../../club/vectors_test.go`;
-all inputs there are literals. Every key and nonce comes from
+The scenario is in `../scenario_test.go`, `../../club/vectors_test.go` and
+`../../checkpoint/vectors_test.go`; all inputs there are literals or files of
+`folder/`. Every key and nonce comes from
 `SHA-256("open-clubmanager test vector v1: " + label)` (`../vectors.go`):
 
 | Value | Label |
@@ -37,6 +47,8 @@ all inputs there are literals. Every key and nonce comes from
 | Scope key `K(S, e)` | `scope key <S> <e>`, e.g. `scope key members.core 1` |
 | Segment and snapshot nonces | `nonce <label>`, first 24 bytes; labels in `../scenario_test.go` |
 | Invite id and secret | `invite id` (first 5 bytes), `invite secret` (first 10 bytes) |
+| Checkpoint `nonce` and `<checkpoint_id>` | `checkpoint nonce` (32 bytes), `checkpoint id` (first 16 bytes, lowercase hex) |
+| Checkpoint `acl.hash` (a stand-in: `folder/` has no version 4) | `acl version 4` (the 32 bytes are the hash) |
 
 Real writers draw nonces, invite ids and secrets from the OS CSPRNG; only the
 vectors use fixed ones.
@@ -49,10 +61,17 @@ epochs of the scopes `device-b` could read. `device-a` writes two segments in
 `members.core` in epoch 2. `device-c` sends a join request with the invite
 code, and `device-a` rejects it.
 
+The checkpoint is the one `device-a` would write had it approved `device-c`
+in an ACL version 4: its `request_hash` is the SHA-256 of
+`folder/requests/<device-c>.json`, it pins the snapshot of `members.core`
+in `folder/` with its file hash and names floors with the file hashes of
+`device-a`'s segment 2 in `members.core` and `device-b`'s segment 1 in
+`finance` (`kind: "streams"`), plus `device-a` at sequence 0 in `finance`.
+
 ## How to check them again
 
     cd server
-    go test ./internal/sync/vectors/ ./internal/sync/club/ -run 'Vector|FolderLayout'
+    go test ./internal/sync/vectors/ ./internal/sync/club/ ./internal/sync/checkpoint/ -run 'Vector|FolderLayout'
 
 Everything can also be recomputed by hand with the primitives of §3: derive
 the keys from the labels above, check the Ed25519 signatures (`.sig` files
@@ -61,10 +80,23 @@ snapshots end with the 64-byte signature), and decrypt the segment and
 snapshot ciphertexts with XChaCha20-Poly1305 under `K(S, e)`, the header
 nonce and the header bytes as associated data, then gunzip.
 
-Wrapped key files (`keys/…/*.age`) cannot be written again bit for bit: age
+For the checkpoint (ADR 0005): decrypt the `.ckp` file with age and the
+identity of `device-c` to get `plaintext.bin`; check magic `OCK1`, the
+big-endian `body_len`, the exact length `8 + body_len + 64` and the Ed25519
+signature of `device-a` over the bytes before the last 64. The code is
+`u32be(SHA-256("ocm.checkpoint-code.v1\0" || plaintext)[0:4]) mod
+100,000,000`, shown as `dddd-dddd`; the receipt is
+`u16be(SHA-256("ocm.checkpoint-receipt.v1\0" || file)[0:2]) mod 10,000` over
+the exact `.ckp` bytes. The note's `file_hash` is `sha256:<b64>` of the
+`.ckp` file.
+
+Wrapped key files (`keys/…/*.age`) and the checkpoint file (`.ckp`) cannot
+be written again bit for bit: age
 encrypts with a fresh ephemeral key that the API does not let callers fix.
 The tests check that the stored files unwrap with the fixed identities to the
-fixed keys, and that the writer's output has the same form and unwraps too.
+fixed keys, and that the writer's output has the same form and unwraps too;
+the stored checkpoint file must decrypt with the identity of `device-c` to
+`plaintext.bin` (the writer's round trip is tested in `../../checkpoint/`).
 The gzip stream inside segments and snapshots comes from Go's
 `compress/gzip`; a Go release that changed its output would show up here.
 
@@ -84,6 +116,7 @@ changes a format on purpose, versioned in the protocol (CLAUDE.md,
 
 New vector files are created by running the tests with the flag
 `-write-vectors`, e.g. `go test ./internal/sync/vectors/ -args -write-vectors`
-(the club package's vectors with `./internal/sync/club/`). It only creates
+(the club package's vectors with `./internal/sync/club/`, the checkpoint
+vectors with `./internal/sync/checkpoint/`). It only creates
 missing files and never overwrites existing ones, so a vector only changes
 after someone deleted it on purpose.
