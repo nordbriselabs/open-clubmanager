@@ -411,7 +411,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	// enrollment checkpoint and pins it once its code was typed (ADR 0005);
 	// the engine exchanges nothing before that.
 	res, err := c.Refresh(ctx)
-	if err == nil && c.Status() == club.StatusJoining {
+	if err == nil && c.Status() == club.StatusJoining && c.AwaitsCheckpoint() {
 		_, err = c.JoinStep(ctx)
 	}
 	var rep *engine.Report

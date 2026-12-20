@@ -63,6 +63,11 @@ func TestCheckpointPinMigration(t *testing.T) {
 	if attempts != 0 || okAt.Valid || pinnedAt.Valid || body != nil || author.Valid {
 		t.Errorf("new columns not empty: %d %v %v %x %v", attempts, okAt, pinnedAt, body, author)
 	}
+	// The device still waits for approval (joining with an invite, no keys,
+	// no streams): it has to pin a checkpoint.
+	if got := checkpointRequired(t, conn); got != 1 {
+		t.Errorf("checkpoint_required of a joining device: %d", got)
+	}
 
 	if _, err := provider.DownTo(ctx, 33); err != nil {
 		t.Fatalf("migrate down: %v", err)
@@ -70,4 +75,38 @@ func TestCheckpointPinMigration(t *testing.T) {
 	if err := conn.QueryRow(`SELECT ` + cols + ` FROM sync_club`).Scan(&after); err != nil || after != before {
 		t.Fatalf("row after down migration: %s, %v", after, err)
 	}
+
+	// A device that holds scope keys was a member before (an older app set
+	// it back to "joining"): it gets no duty, so no join step can remove its
+	// data. Neither does a member.
+	if _, err := conn.Exec(`INSERT INTO sync_keys (scope, epoch, wrapped) VALUES ('members.core', 1, X'00')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 34); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if got := checkpointRequired(t, conn); got != 0 {
+		t.Errorf("checkpoint_required of a former member: %d", got)
+	}
+	if _, err := provider.DownTo(ctx, 33); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`DELETE FROM sync_keys; UPDATE sync_club SET status = 'member'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 34); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if got := checkpointRequired(t, conn); got != 0 {
+		t.Errorf("checkpoint_required of a member: %d", got)
+	}
+}
+
+func checkpointRequired(t *testing.T, conn *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := conn.QueryRow(`SELECT checkpoint_required FROM sync_club`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

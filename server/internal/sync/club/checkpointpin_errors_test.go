@@ -3,6 +3,8 @@ package club
 import (
 	"errors"
 	"testing"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 )
 
 // The error paths of the code and of pinning: a database failure returns an
@@ -124,6 +126,112 @@ func TestCheckpointDatabaseErrorFailingTheJoin(t *testing.T) {
 	s.exec(`DROP TRIGGER fail_fails`)
 	st, err := s.enter(code)
 	s.expectFailed(st, err, JoinFailedWrongCode, true)
+}
+
+func TestCheckpointDatabaseErrorLeavingAfterAFailedJoin(t *testing.T) {
+	// The join fails, but removing the club state fails: the error is
+	// returned, the failure stays stored and the next join step removes the
+	// state.
+	s := newPinSetup(t)
+	code := s.write(s.honest(nil))
+	s.fix()
+	for i := 1; i < MaxCodeAttempts; i++ {
+		if _, err := s.enter(wrongCode(code)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.exec(`CREATE TRIGGER leave_fails BEFORE DELETE ON sync_club BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+	if st, err := s.enter(wrongCode(code)); err == nil || errors.Is(err, ErrJoinFailed) || st != nil {
+		t.Fatalf("enter = %+v, %v", st, err)
+	}
+	if got := queryString(t, s.b.conn, `SELECT ifnull(join_failed, '') FROM sync_club`); got != JoinFailedWrongCode {
+		t.Fatalf("join_failed %q", got)
+	}
+	if s.b.club.Status() != StatusJoining {
+		t.Fatalf("status %s", s.b.club.Status())
+	}
+	if _, err := s.b.club.JoinStep(ctx); err == nil || errors.Is(err, ErrJoinFailed) {
+		t.Fatalf("join step despite the trigger: %v", err)
+	}
+	s.exec(`DROP TRIGGER leave_fails`)
+	st, err := s.b.club.JoinStep(ctx)
+	s.expectFailed(st, err, JoinFailedWrongCode, true)
+}
+
+// failingCarryOver carries prev over to a copy of backup with the trigger
+// installed and expects it to fail without changing the copy.
+func failingCarryOver(t *testing.T, prev *PreviousSyncState, backup, trigger string) {
+	t.Helper()
+	restored, _ := restoreOver(t, nil, backup)
+	before := joinColumns(t, restored) + queryString(t, restored, `SELECT quote(restore_blocked) || checkpoint_required FROM sync_club`)
+	if _, err := restored.Exec(trigger); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CarryOverSyncState(ctx, restored, prev); err == nil {
+		t.Fatal("carry over despite the trigger")
+	}
+	if after := joinColumns(t, restored) + queryString(t, restored, `SELECT quote(restore_blocked) || checkpoint_required FROM sync_club`); after != before {
+		t.Fatalf("carry over changed the database:\n%s\n%s", before, after)
+	}
+}
+
+func TestCarryOverOfTheEarlierActiveTimeFailsAsAWhole(t *testing.T) {
+	s := newPinSetup(t)
+	backup := backupOf(t, s.b.conn)
+	if st, err := s.b.club.JoinStep(ctx); err != nil || !st.Approved {
+		t.Fatalf("setup: %+v, %v", st, err)
+	}
+	prev, err := ReadPreviousSyncState(ctx, s.b.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingCarryOver(t, prev, backup,
+		`CREATE TRIGGER seen_fails BEFORE UPDATE OF join_active_seen_at ON sync_club BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+}
+
+// statusFails fails setting the status "member", which only the carry-over
+// of a pinned checkpoint does in these tests.
+const statusFails = `CREATE TRIGGER status_fails BEFORE UPDATE OF status ON sync_club WHEN NEW.status = 'member' BEGIN SELECT RAISE(ABORT, 'broken'); END`
+
+func TestCarryOverOfThePinnedStatusFailsAsAWhole(t *testing.T) {
+	t.Run("replaced database pinned", func(t *testing.T) {
+		// The backup is from before pinning but at a later ACL version, so
+		// only the carry-over of the pin sets the status.
+		s := newPinSetup(t)
+		early := openCopy(t, backupOf(t, s.b.conn))
+		code := s.write(s.honest(nil))
+		s.fix()
+		s.expectPinned(s.enter(code))
+		prev, err := ReadPreviousSyncState(ctx, s.b.conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Open(ctx, early, s.b.dev, s.mem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Refresh(ctx); err != nil || c.Head().ACL.Version != 3 || c.Status() != StatusJoining {
+			t.Fatalf("setup: %v", err)
+		}
+		failingCarryOver(t, prev, backupOf(t, early), statusFails)
+	})
+	t.Run("backup pinned", func(t *testing.T) {
+		// The replaced database only fixed the file: its status "joining"
+		// comes with its ACL chain, then the backup's pin sets "member".
+		s := newPinSetup(t)
+		code := s.write(s.honest(nil))
+		s.fix()
+		replaced := openCopy(t, backupOf(t, s.b.conn))
+		s.expectPinned(s.enter(code))
+		prev, err := ReadPreviousSyncState(ctx, replaced)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failingCarryOver(t, prev, backupOf(t, s.b.conn), statusFails)
+	})
 }
 
 func TestCarryOverOfJoinStateFailsAsAWhole(t *testing.T) {

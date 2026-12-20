@@ -292,7 +292,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	34: {
 		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
 			"checkpoint_code_attempts": 1, "checkpoint_code_ok_at": tsMar, "checkpoint_pinned_at": tsMar,
-			"checkpoint_body": []byte(`{"type":"ocm.checkpoint"}`), "checkpoint_author": uid(206),
+			"checkpoint_body": []byte(`{"type":"ocm.checkpoint"}`), "checkpoint_author": uid(206), "checkpoint_required": 1,
 		}},
 	},
 }

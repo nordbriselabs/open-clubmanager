@@ -2,7 +2,7 @@
 -- device (docs/sync-protocol.md §8.4, §20; ADR 0005, sections 4, 5, 7 and 8).
 -- Local state only, never synced. All columns are NULL (count 0) for a
 -- device that created its club, joined before the checkpoint, and for rows
--- written before this migration.
+-- written before this migration, except checkpoint_required (see below).
 
 -- +goose Up
 
@@ -21,8 +21,25 @@ ALTER TABLE sync_club ADD COLUMN checkpoint_pinned_at TEXT;
 ALTER TABLE sync_club ADD COLUMN checkpoint_body BLOB;
 ALTER TABLE sync_club ADD COLUMN checkpoint_author TEXT;
 
+-- 1 for a device that joined with an invite and so has to pin its enrollment
+-- checkpoint before it is a member (ADR 0005, section 5). Set once when the
+-- device joins and never cleared, so no status change (revoked, a reorg)
+-- ends that duty without a pinned checkpoint. 0 for a device that created
+-- its club, recovered with the root key or joined before the checkpoint:
+-- such a device never waits for one.
+ALTER TABLE sync_club ADD COLUMN checkpoint_required INTEGER NOT NULL DEFAULT 0;
+
+-- A device still waiting for approval when updating gets the duty. A device
+-- with scope keys or streams was a member before (an older app set a member
+-- missing from a competing ACL version back to "joining"): it keeps its
+-- data and gets no duty.
+UPDATE sync_club SET checkpoint_required = 1
+ WHERE status = 'joining' AND join_invite_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sync_keys) AND NOT EXISTS (SELECT 1 FROM sync_streams);
+
 -- +goose Down
 
+ALTER TABLE sync_club DROP COLUMN checkpoint_required;
 ALTER TABLE sync_club DROP COLUMN checkpoint_author;
 ALTER TABLE sync_club DROP COLUMN checkpoint_body;
 ALTER TABLE sync_club DROP COLUMN checkpoint_pinned_at;

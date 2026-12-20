@@ -294,7 +294,7 @@ func (c *Club) pin(ctx context.Context, st *receiveState) (*CheckpointStatus, er
 	if err := oneRow(res, "pinning"); err != nil {
 		return nil, err
 	}
-	c.status = status
+	c.status, c.awaitsCheckpoint = status, false
 	return &CheckpointStatus{State: CheckpointPinned}, nil
 }
 

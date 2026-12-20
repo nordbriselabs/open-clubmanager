@@ -222,8 +222,11 @@ func (c *Club) ReceiveCheckpoint(ctx context.Context) (*CheckpointStatus, error)
 	return c.receiveCheckpoint(ctx)
 }
 
-// requireJoining checks that this device has a club, may use the storage
-// and is joining. Callers hold c.mu.
+// requireJoining checks that this device has a club, may use the storage,
+// is joining and has a checkpoint to pin. A device without that duty (it
+// created the club, recovered with the root key or joined before the
+// checkpoint) gets ErrNotJoining: a join step never fails its join and so
+// never removes its local club state. Callers hold c.mu.
 func (c *Club) requireJoining() error {
 	if c.status == "" {
 		return ErrNoClub
@@ -231,7 +234,7 @@ func (c *Club) requireJoining() error {
 	if c.blocked != "" {
 		return ErrSyncBlocked
 	}
-	if c.status != StatusJoining {
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
 		return ErrNotJoining
 	}
 	return nil

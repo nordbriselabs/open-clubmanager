@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // joinColumns returns the enrollment checkpoint state of conn for
@@ -149,5 +151,92 @@ func TestRestoreOfJoinStateFromRememberedMarks(t *testing.T) {
 	restored, reason := restoreOver(t, s.b.conn, backup)
 	if reason != "" || joinColumns(t, restored) != want {
 		t.Fatalf("restore: %s, %s", reason, joinColumns(t, restored))
+	}
+}
+
+// openCopy opens a copy of the database at path, standing in for the
+// database a restore replaces.
+func openCopy(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	conn, err := db.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func TestRestoreKeepsTheLaterPinOfTheBackup(t *testing.T) {
+	// The replaced database only fixed the file (for example remembered
+	// marks of an earlier blocked restore); the backup already pinned the
+	// checkpoint. The pin is the later stage and stays, with the status.
+	s := newPinSetup(t)
+	code := s.write(s.honest(nil))
+	s.fix()
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	s.expectPinned(s.enter(code))
+	want := joinColumns(t, s.b.conn)
+	backup := backupOf(t, s.b.conn)
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if got := joinColumns(t, restored); got != want {
+		t.Fatalf("checkpoint state after restore:\n%s\nwant\n%s", got, want)
+	}
+	if c := s.reopen(restored); c.Status() != StatusMember || c.AwaitsCheckpoint() {
+		t.Fatalf("status after restore: %s, awaits %v", c.Status(), c.AwaitsCheckpoint())
+	}
+}
+
+func TestRestoreKeepsTheFailedJoinOfTheBackup(t *testing.T) {
+	// The replaced database only fixed the file; the backup holds a failed
+	// join (the device stopped before leaving). The failure stays.
+	s := newPinSetup(t)
+	s.write(s.honest(nil))
+	s.fix()
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	s.write(s.honest(nil))
+	st, err := s.b.club.ReceiveCheckpoint(ctx)
+	if err != nil || st.State != CheckpointFailed {
+		t.Fatalf("setup: %+v, %v", st, err)
+	}
+	want := joinColumns(t, s.b.conn)
+	backup := backupOf(t, s.b.conn)
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if got := joinColumns(t, restored); got != want {
+		t.Fatalf("checkpoint state after restore:\n%s\nwant\n%s", got, want)
+	}
+	if _, err := s.reopen(restored).JoinStep(ctx); !errors.Is(err, ErrJoinFailed) {
+		t.Fatalf("join step after restore: %v", err)
+	}
+}
+
+func TestRestoreKeepsTheCheckpointDuty(t *testing.T) {
+	// A backup whose row lacks the duty (as if from before it was set)
+	// does not make the joining device a member without a checkpoint.
+	s := newPinSetup(t)
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET checkpoint_required = 0`); err != nil {
+		t.Fatal(err)
+	}
+	backup := backupOf(t, s.b.conn)
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET checkpoint_required = 1`); err != nil {
+		t.Fatal(err)
+	}
+	restored, reason := restoreOver(t, s.b.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if n := queryInt(t, restored, `SELECT checkpoint_required FROM sync_club`); n != 1 {
+		t.Fatalf("checkpoint_required after restore: %d", n)
+	}
+	c := s.reopen(restored)
+	if _, err := c.Refresh(ctx); err != nil || c.Status() != StatusJoining || !c.AwaitsCheckpoint() {
+		t.Fatalf("after restore: %s, awaits %v, %v", c.Status(), c.AwaitsCheckpoint(), err)
 	}
 }

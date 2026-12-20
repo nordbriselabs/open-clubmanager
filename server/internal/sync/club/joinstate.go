@@ -317,14 +317,16 @@ func (c *Club) leave(ctx context.Context) error {
 	if err := AbandonJoin(ctx, c.db); err != nil {
 		return err
 	}
-	c.chain, c.status = nil, ""
+	c.chain, c.status, c.awaitsCheckpoint = nil, "", false
 	return nil
 }
 
 // CancelJoin withdraws this device's pending join request: the request file
 // is deleted and the local club state removed, so the device can join again
-// with another code. If the request was approved in the meantime, the device
-// stays a member and ErrNotJoining is returned.
+// with another code. An approved device that has not pinned its enrollment
+// checkpoint yet (ADR 0005, section 5) is still joining and can cancel. Only
+// if the device is no longer joining (it pinned its checkpoint and is a
+// member, or it was revoked) does it stay and ErrNotJoining is returned.
 func (c *Club) CancelJoin(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

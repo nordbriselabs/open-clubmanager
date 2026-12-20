@@ -647,8 +647,8 @@ func TestRejectionOfAnApprovedJoiningDevice(t *testing.T) {
 func TestDevicesThatJoinedBeforeTheCheckpointKeepWorking(t *testing.T) {
 	s := newPinSetup(t)
 	// b joined with an app before the checkpoint: it became a member at
-	// approval and has no pinned checkpoint.
-	if _, err := s.b.conn.Exec(`UPDATE sync_club SET status = ?`, StatusMember); err != nil {
+	// approval, has no pinned checkpoint and no duty to pin one.
+	if _, err := s.b.conn.Exec(`UPDATE sync_club SET status = ?, checkpoint_required = 0`, StatusMember); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Open(ctx, s.b.conn, s.b.dev, s.mem)

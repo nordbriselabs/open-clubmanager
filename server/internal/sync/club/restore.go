@@ -84,6 +84,9 @@ type markJoin struct {
 	PinnedAt    *string `json:"pinned_at"`
 	Body        []byte  `json:"body,omitempty"`
 	Author      *string `json:"author"`
+	// Required is sync_club.checkpoint_required: the device joined with an
+	// invite and has to pin a checkpoint. A restore never drops it.
+	Required bool `json:"checkpoint_required,omitempty"`
 }
 
 // settled reports whether j holds state a restore must keep: a fixed file,
@@ -198,9 +201,11 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 	var seen, path, receipt, fixedAt, failed, codeOK, pinnedAt, author sql.NullString
 	if err := q.QueryRowContext(ctx,
 		`SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash, checkpoint_plaintext, checkpoint_receipt,
-		   checkpoint_fixed_at, join_failed, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, checkpoint_author
+		   checkpoint_fixed_at, join_failed, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, checkpoint_author,
+		   checkpoint_required = 1
 		 FROM sync_club WHERE id = 1`).
-		Scan(&j.RequestHash, &seen, &path, &j.FileHash, &j.Plaintext, &receipt, &fixedAt, &failed, &j.Attempts, &codeOK, &pinnedAt, &j.Body, &author); err != nil {
+		Scan(&j.RequestHash, &seen, &path, &j.FileHash, &j.Plaintext, &receipt, &fixedAt, &failed, &j.Attempts, &codeOK, &pinnedAt, &j.Body, &author,
+			&j.Required); err != nil {
 		return nil, "", fmt.Errorf("club: read checkpoint state: %w", err)
 	}
 	j.ActiveSeen, j.Path, j.Receipt, j.FixedAt = nullPtr(seen), nullPtr(path), nullPtr(receipt), nullPtr(fixedAt)
@@ -563,44 +568,134 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			return err
 		}
 	}
-	return applyJoin(ctx, tx, trusted)
+	return applyJoin(ctx, tx, trusted, res)
+}
+
+// Stages of the enrollment checkpoint state, in the order a restore keeps
+// them (ADR 0005, section 8): a failed join beats a pinned checkpoint, which
+// beats an accepted code, which beats a fixed file.
+const (
+	joinStageNone = iota
+	joinStageFixed
+	joinStageCodeOK
+	joinStagePinned
+	joinStageFailed
+)
+
+// stage returns the stage of j.
+func (j *markJoin) stage() int {
+	switch {
+	case j.Failed != nil:
+		return joinStageFailed
+	case j.PinnedAt != nil:
+		return joinStagePinned
+	case j.CodeOK != nil:
+		return joinStageCodeOK
+	case j.Path != nil:
+		return joinStageFixed
+	}
+	return joinStageNone
 }
 
 // applyJoin carries the enrollment checkpoint state of the replaced
-// database over (ADR 0005, section 8). A fixed file, a failed join or a
-// pinned checkpoint there wins with all of its state, and the code attempts
-// never go down. Otherwise only the earlier time the device first saw itself
-// active is kept, so the 14 days for a checkpoint file never restart.
-func applyJoin(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+// database over (ADR 0005, section 8). The merge is monotonic: the duty to
+// pin a checkpoint is never dropped, the code attempts never go down and the
+// earlier time the device first saw itself active is kept, so the 14 days
+// for a checkpoint file never restart. Of the fixed file, the accepted code,
+// the pinned checkpoint and a failed join, the database at the later stage
+// wins (of two pinned checkpoints, the one at the higher ACL version; on a
+// tie the replaced database), and a value the restored database has is
+// never removed by one the replaced database lacks.
+func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	j := trusted.Join
 	if j == nil {
 		return nil
 	}
-	if !j.settled() {
-		if j.ActiveSeen == nil {
-			return nil
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_active_seen_at = ?
-			WHERE id = 1 AND (join_active_seen_at IS NULL OR join_active_seen_at > ?)`, *j.ActiveSeen, *j.ActiveSeen)
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET checkpoint_required = MAX(checkpoint_required, ?),
+		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?),
+		  join_active_seen_at = CASE WHEN ? IS NOT NULL AND (join_active_seen_at IS NULL OR join_active_seen_at > ?) THEN ? ELSE join_active_seen_at END
+		WHERE id = 1`, j.Required, j.Attempts, j.ActiveSeen, j.ActiveSeen, j.ActiveSeen); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_request_hash = ?, join_active_seen_at = ?,
-		  checkpoint_path = ?, checkpoint_file_hash = ?, checkpoint_plaintext = ?, checkpoint_receipt = ?, checkpoint_fixed_at = ?,
-		  checkpoint_reread_path = NULL, checkpoint_reread_count = 0, checkpoint_reread_at = NULL, join_failed = ?,
-		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?), checkpoint_code_ok_at = ?,
-		  checkpoint_pinned_at = ?, checkpoint_body = ?, checkpoint_author = ?
+	if !j.settled() {
+		return nil
+	}
+	have := &markJoin{}
+	var path, codeOK, pinnedAt, failed sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT checkpoint_path, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, join_failed FROM sync_club WHERE id = 1`).
+		Scan(&path, &codeOK, &pinnedAt, &have.Body, &failed); err != nil {
+		return err
+	}
+	have.Path, have.CodeOK, have.PinnedAt, have.Failed = nullPtr(path), nullPtr(codeOK), nullPtr(pinnedAt), nullPtr(failed)
+	keep, err := laterJoinStage(have, j)
+	if err != nil {
+		return err
+	}
+	if keep {
+		// The restored database's later state stays. If it pinned its
+		// checkpoint, its own status does too: apply may have taken over
+		// the replaced database's "joining" with its ACL chain, but a
+		// pinned device never returns to "joining".
+		if have.PinnedAt != nil && res.Status != StatusJoining {
+			return setPinnedStatus(ctx, tx, res.Status)
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_request_hash = COALESCE(?, join_request_hash),
+		  checkpoint_path = COALESCE(?, checkpoint_path), checkpoint_file_hash = COALESCE(?, checkpoint_file_hash),
+		  checkpoint_plaintext = COALESCE(?, checkpoint_plaintext), checkpoint_receipt = COALESCE(?, checkpoint_receipt),
+		  checkpoint_fixed_at = COALESCE(?, checkpoint_fixed_at),
+		  checkpoint_reread_path = NULL, checkpoint_reread_count = 0, checkpoint_reread_at = NULL,
+		  join_failed = COALESCE(?, join_failed), checkpoint_code_ok_at = COALESCE(?, checkpoint_code_ok_at),
+		  checkpoint_pinned_at = COALESCE(?, checkpoint_pinned_at), checkpoint_body = COALESCE(?, checkpoint_body),
+		  checkpoint_author = COALESCE(?, checkpoint_author)
 		WHERE id = 1`,
-		j.RequestHash, j.ActiveSeen, j.Path, j.FileHash, j.Plaintext, j.Receipt, j.FixedAt, j.Failed,
-		j.Attempts, j.CodeOK, j.PinnedAt, j.Body, j.Author); err != nil {
+		blob(j.RequestHash), j.Path, blob(j.FileHash), blob(j.Plaintext), j.Receipt, j.FixedAt, j.Failed,
+		j.CodeOK, j.PinnedAt, blob(j.Body), j.Author); err != nil {
 		return err
 	}
 	if j.PinnedAt != nil && trusted.Status != StatusJoining {
 		// A pinned device never returns to "joining".
-		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET status = ? WHERE id = 1 AND status = ?`, trusted.Status, StatusJoining); err != nil {
-			return err
-		}
+		return setPinnedStatus(ctx, tx, trusted.Status)
 	}
 	return nil
+}
+
+// setPinnedStatus sets the status of a device with a pinned checkpoint that
+// the restore left at "joining".
+func setPinnedStatus(ctx context.Context, tx *sql.Tx, status string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE sync_club SET status = ? WHERE id = 1 AND status = ?`, status, StatusJoining)
+	return err
+}
+
+// laterJoinStage reports whether the restored database's checkpoint state
+// have is at a later stage than the replaced database's j, so the restore
+// keeps it. Of two pinned checkpoints the one at the higher ACL version is
+// later (§8.4).
+func laterJoinStage(have, j *markJoin) (bool, error) {
+	if have.stage() != j.stage() {
+		return have.stage() > j.stage(), nil
+	}
+	if j.stage() != joinStagePinned {
+		return false, nil
+	}
+	mine, _, err := pinnedACL(have.Body)
+	if err != nil {
+		return false, err
+	}
+	theirs, _, err := pinnedACL(j.Body)
+	if err != nil {
+		return false, err
+	}
+	return mine > theirs, nil
+}
+
+// blob is b as a query argument: NULL for a nil slice.
+func blob(b []byte) any {
+	if b == nil {
+		return nil
+	}
+	return b
 }
 
 // raiseClock sets the restored HLC to the replaced one if that is later.

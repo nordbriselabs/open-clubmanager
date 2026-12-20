@@ -319,15 +319,16 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		return nil, "", err
 	}
 	// The hash of the exact request bytes is what the enrollment checkpoint
-	// names in request_hash (ADR 0005, section 5, check 2).
+	// names in request_hash (ADR 0005, section 5, check 2). The device has
+	// to pin that checkpoint before it is a member (checkpoint_required).
 	requestHash := sha256.Sum256(raw)
 	if _, err := conn.ExecContext(ctx,
-		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id, join_request_hash)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id, join_request_hash, checkpoint_required)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining, req.InviteID, requestHash[:]); err != nil {
 		return nil, "", err
 	}
-	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, Now: time.Now}
+	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, awaitsCheckpoint: true, Now: time.Now}
 	return c, identity.SafetyCode(dev.SignPub(), dev.AgeRecipient()), nil
 }
 
