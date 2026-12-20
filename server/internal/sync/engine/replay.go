@@ -185,7 +185,10 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 		if err != nil {
 			return nil, nil, err
 		}
-		b, err := e.verifySnapshot(ctx, chain, cand.en, raw)
+		// b is also set for a snapshot that fails §15.1 only at the cutoff of
+		// a revoked device (snapCutoff): never S0, but reported like a valid
+		// one when it names a floor lowered to that cutoff with another hash.
+		b, issue, err := e.checkSnapshot(ctx, chain, cand.en, raw)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -194,6 +197,9 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 		if floorConflict(b.hdr.Streams, floors) {
 			conflicts = append(conflicts, FloorConflict{Path: cand.path, Author: b.hdr.DeviceID})
+			continue
+		}
+		if issue != snapOK {
 			continue
 		}
 		b.path = cand.path

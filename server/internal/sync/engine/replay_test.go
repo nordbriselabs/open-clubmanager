@@ -58,6 +58,25 @@ func (n *node) writeSnapshotAt(s db.Scope, counter int, mutate func(*replica.Sna
 // writeSnapshotHLC is writeSnapshotAt with the HLC hlc.
 func (n *node) writeSnapshotHLC(s db.Scope, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) *base {
 	n.t.Helper()
+	path, data := n.sealSnapshot(s, hlc, mutate, streams)
+	en, ok := layout.Parse(path)
+	if !ok {
+		n.t.Fatalf("unparsable snapshot path %s", path)
+	}
+	n.eng.keys = map[keyRef][]byte{}
+	b, err := n.eng.verifySnapshot(ctx, n.club.Chain(), en, data)
+	if err != nil || b == nil {
+		n.t.Fatalf("snapshot %s not valid: %v", path, err)
+	}
+	b.path = path
+	return b
+}
+
+// sealSnapshot writes n's state of scope s as a snapshot signed by n, with
+// the HLC hlc and the frontiers streams, without checking it, and returns
+// its path and bytes.
+func (n *node) sealSnapshot(s db.Scope, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -94,17 +113,7 @@ func (n *node) writeSnapshotHLC(s db.Scope, hlc string, mutate func(*replica.Sna
 	if err := n.tr.Create(ctx, path, data); err != nil {
 		n.t.Fatal(err)
 	}
-	en, ok := layout.Parse(path)
-	if !ok {
-		n.t.Fatalf("unparsable snapshot path %s", path)
-	}
-	n.eng.keys = map[keyRef][]byte{}
-	b, err := n.eng.verifySnapshot(ctx, n.club.Chain(), en, data)
-	if err != nil || b == nil {
-		n.t.Fatalf("snapshot %s not valid: %v", path, err)
-	}
-	b.path = path
-	return b
+	return path, data
 }
 
 // initialSnapshot returns the path of the initial snapshot of scope s.
