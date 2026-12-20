@@ -531,6 +531,11 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	})
 	var lost errGapLost
 	if errors.As(err, &lost) {
+		// No security warning here: chooseBase already checked that every
+		// base chains from its frontier to the verified streams without a
+		// fork (a fork sets the warning there). Falling short now means the
+		// folder lacks segments (not yet synced or compacted), a state honest
+		// devices and folders produce; the next sync tries again.
 		rep.Starts = append(rep.Starts, ScopeStart{Scope: lost.scope, Reason: StartRebuildBehind})
 		return e.keepPending(ctx, scopes, found, stored, StartRebuildBehind, false, rep)
 	}

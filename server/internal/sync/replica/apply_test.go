@@ -45,7 +45,7 @@ func apply(t *testing.T, conn *sql.DB, changes ...Change) {
 			}
 		}
 	}
-	if _, err := a.RetryPending(nil); err != nil {
+	if _, err := a.RetryPending([]db.Scope{db.ScopeMembersCore}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Finish(); err != nil {

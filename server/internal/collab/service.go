@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,9 +91,9 @@ type Service struct {
 	busy   int
 	paused bool
 	idle   *sync.Cond
-	// incomplete is the number of readable scopes without a starting
-	// snapshot after the last sync.
-	incomplete int
+	// incomplete are the readable scopes without a starting snapshot after
+	// the last sync; Status adds the stored pending rebuilds.
+	incomplete []db.Scope
 	// joinRejected is set when an admin rejected this device's join request
 	// and the device left the club; cleared by the next join attempt.
 	joinRejected bool
@@ -227,7 +228,7 @@ func (s *Service) closeLocked() {
 		_ = s.tr.Close()
 	}
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
+	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
 	s.lastSync = time.Time{}
 	s.attempts = map[string]int{}
 	s.joinRejected, s.joinFailed = false, nil
@@ -240,7 +241,7 @@ func (s *Service) dropClubLocked() {
 		_ = s.tr.Close()
 	}
 	s.club, s.engine, s.tr, s.path = nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
+	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
 	s.lastSync = time.Time{}
 }
 
@@ -462,7 +463,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			s.lastSync = s.Now()
 			s.lostOwn += len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
-			s.incomplete = len(rep.Incomplete)
+			s.incomplete = slices.Clone(rep.Incomplete)
 		}
 	}
 	s.mu.Unlock()
@@ -662,7 +663,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	st.StorageError = s.club == nil
 	st.LastError, st.Syncing = s.lastErr, s.syncing
 	st.LostChanges, st.BadKeys = s.lostOwn, s.badKeys
-	st.IncompleteAreas = s.incomplete
+	st.IncompleteAreas = len(s.incomplete)
 	if !s.lastSync.IsZero() {
 		t := s.lastSync
 		st.LastSync = &t
@@ -706,6 +707,21 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			st.Permissions[sc] = PermRead
 		}
 	}
+	// A readable scope whose rebuild is pending (§17.4) stays incomplete
+	// until a rebuild succeeds; the stored state counts also after a restart
+	// or a failed sync, when the last report is gone or old.
+	pending, err := engine.PendingRebuildScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	incomplete := slices.Clone(s.incomplete)
+	for _, sc := range pending {
+		p := st.Permissions[sc]
+		if (p == PermRead || p == PermWrite) && !slices.Contains(incomplete, sc) {
+			incomplete = append(incomplete, sc)
+		}
+	}
+	st.IncompleteAreas = len(incomplete)
 	return st, nil
 }
 

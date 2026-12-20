@@ -422,8 +422,14 @@ func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
 	if !slices.Equal(sortedScopes(rep.Incomplete), all) {
 		t.Errorf("incomplete %v, want %v", rep.Incomplete, all)
 	}
-	if p := j.pending(); len(p) != len(all) || p[db.ScopeMembersContact].reason != StartPinnedMissing {
-		t.Errorf("pending %+v, want every scope with %s", p, StartPinnedMissing)
+	p := j.pending()
+	if len(p) != len(all) {
+		t.Errorf("pending %+v, want every scope %v", p, all)
+	}
+	for _, s := range all {
+		if r, ok := p[s]; !ok || r.reason != StartPinnedMissing || r.warning {
+			t.Errorf("pending %s: %+v (%v), want %s without a warning", s, r, ok, StartPinnedMissing)
+		}
 	}
 	if base := j.coreBase(); base != c.path {
 		t.Errorf("members.core based on %q, want the pinned %q", base, c.path)

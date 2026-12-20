@@ -8,6 +8,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -192,6 +193,40 @@ func TestRebuildPendingWithoutAffectedStream(t *testing.T) {
 	wantPending(t, c, b, rep, cut, StartNoBase, false)
 	if n := c.count(`SELECT COUNT(*) FROM members WHERE id = ?`, z); n != 0 {
 		t.Error("a's member applied while the rebuild is pending")
+	}
+}
+
+// Changes waiting in sync_pending are not retried into a scope whose rebuild
+// is pending: they may stem from the invalidated segments, and applying them
+// would be the incremental apply §17.4 forbids. This holds also when no
+// readable scope is ready, the case of members.core, which holds them all.
+func TestRebuildPendingKeepsWaitingChanges(t *testing.T) {
+	_, b, c, _, _, cut := unpinnedRevocation(t)
+	c.sync()
+	wantPending(t, c, b, nil, cut, StartNoBase, false)
+	tx, err := c.conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := replica.FromOp(memberOp("w1", "0000019a1b2c-0009", 91), 1, b.dev.ID)
+	if err := replica.AddPending(ctx, tx, db.ScopeMembersCore, ch, "missing_row"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, restart := range []bool{false, true} {
+		if restart {
+			c.eng = New(c.conn, c.club, c.tr)
+		}
+		rep := c.sync()
+		wantPending(t, c, b, rep, cut, StartNoBase, false)
+		if n := c.count(`SELECT COUNT(*) FROM members WHERE id = 'w1'`); n != 0 {
+			t.Errorf("restart %v: a waiting change was applied while the rebuild is pending", restart)
+		}
+		if n := c.count(`SELECT COUNT(*) FROM sync_pending WHERE scope = ?`, db.ScopeMembersCore); n != 1 {
+			t.Errorf("restart %v: %d waiting changes of members.core, want 1", restart, n)
+		}
 	}
 }
 

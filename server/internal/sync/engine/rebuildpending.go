@@ -53,6 +53,26 @@ func (e *Engine) pendingRebuilds(ctx context.Context) (map[db.Scope]rebuildCause
 	return out, rows.Err()
 }
 
+// PendingRebuildScopes returns the scopes whose rebuild is pending, as
+// stored in conn (they are incomplete until a rebuild succeeds, also after a
+// restart or a failed sync).
+func PendingRebuildScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT scope FROM sync_rebuild_pending ORDER BY scope`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []db.Scope
+	for rows.Next() {
+		var s db.Scope
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // causeOf returns the cause to record for scope s of a rebuild: the stream
 // found in s by this run, else the one found in members.core (whose rebuild
 // rebuilds every scope), else the cause stored for s or for members.core.

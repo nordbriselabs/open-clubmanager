@@ -225,6 +225,44 @@ func TestTooManyWrongCodesRejects(t *testing.T) {
 	}
 }
 
+// A scope whose rebuild after a revocation is pending counts as incomplete
+// from the stored state, also after a restart, when no sync report is held
+// (§17.4).
+func TestIncompleteAreasFromPendingRebuilds(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.status(t); st.IncompleteAreas != 0 {
+		t.Fatalf("incomplete areas before any pending rebuild: %d", st.IncompleteAreas)
+	}
+	for _, sc := range []db.Scope{db.ScopeMembersCore, db.ScopeFinance} {
+		if _, err := a.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES (?, 'dev-x', 'members.core', 'no_base')`, sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := restarted.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.IncompleteAreas != 2 {
+		t.Fatalf("incomplete areas after restart = %d, want 2", st.IncompleteAreas)
+	}
+	// The same scope reported by the last sync is counted once.
+	restarted.mu.Lock()
+	restarted.incomplete = []db.Scope{db.ScopeFinance, db.ScopeInventory}
+	restarted.mu.Unlock()
+	if st, err := restarted.Status(ctx); err != nil || st.IncompleteAreas != 3 {
+		t.Fatalf("incomplete areas with a report = %+v, %v, want 3", st, err)
+	}
+}
+
 func TestUnlockAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()

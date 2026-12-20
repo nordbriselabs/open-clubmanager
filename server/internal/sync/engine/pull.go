@@ -123,7 +123,11 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 			}
 		}
 	}
-	// §13.3 step 5: retry changes waiting for rows after each round.
+	// §13.3 step 5: retry changes waiting for rows after each round, only in
+	// the scopes pulled above: a pending or incomplete scope gets none.
+	if len(ready) == 0 {
+		return nil
+	}
 	return e.inTx(ctx, func(tx *sql.Tx) error {
 		a := replica.NewApplier(ctx, tx)
 		if _, err := a.RetryPending(ready); err != nil {

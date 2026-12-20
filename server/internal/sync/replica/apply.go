@@ -498,25 +498,25 @@ func AddPending(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change, reas
 
 // RetryPending applies waiting changes until no more of them can be applied
 // (§13.3 step 5: retried after each apply round). It returns the number of
-// changes still waiting.
+// changes still waiting in scopes. Only changes of the given scopes are
+// retried; nil or an empty list retries none, so that a caller never applies
+// changes of a scope it did not name (for example one whose rebuild is
+// pending, §17.4).
 func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 	type entry struct {
 		id int64
 		ch Change
 	}
+	if len(scopes) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, len(scopes))
+	for _, s := range scopes {
+		args = append(args, s)
+	}
+	query := `SELECT id, op FROM sync_pending WHERE scope IN (` + placeholders(len(scopes)) + `) ORDER BY id`
 	for {
-		query := `SELECT id, op FROM sync_pending`
-		var args []any
-		if scopes != nil {
-			if len(scopes) == 0 {
-				return 0, nil
-			}
-			query += ` WHERE scope IN (` + placeholders(len(scopes)) + `)`
-			for _, s := range scopes {
-				args = append(args, s)
-			}
-		}
-		rows, err := a.tx.QueryContext(a.ctx, query+` ORDER BY id`, args...)
+		rows, err := a.tx.QueryContext(a.ctx, query, args...)
 		if err != nil {
 			return 0, err
 		}
