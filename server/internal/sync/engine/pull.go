@@ -401,37 +401,42 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 // uniqueness checks, the new stream position, and the HLC receive rule (§12).
 func (e *Engine) apply(ctx context.Context, s db.Scope, c *checked) error {
 	return e.inTx(ctx, func(tx *sql.Tx) error {
-		a := replica.NewApplier(ctx, tx)
-		for _, o := range c.ops {
-			ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
-			// Every applied purge op is listed (ADR 0004 section 2.1),
-			// from the row as it is just before the purge.
-			if o.Purge != nil {
-				if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
-					return err
-				}
-			}
-			res, err := a.Apply(ch)
-			if err != nil {
-				return err
-			}
-			if res.Pending != "" {
-				if err := replica.AddPending(ctx, tx, s, ch, res.Pending); err != nil {
-					return err
-				}
-			}
-			if err := addHistory(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.clockEpoch, o); err != nil {
-				return err
-			}
-		}
-		if err := a.Finish(); err != nil {
-			return err
-		}
-		if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
-			return err
-		}
-		return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
+		return e.applyIn(ctx, tx, s, c)
 	})
+}
+
+// applyIn applies an accepted segment as apply does, in tx.
+func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	a := replica.NewApplier(ctx, tx)
+	for _, o := range c.ops {
+		ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
+		// Every applied purge op is listed (ADR 0004 section 2.1),
+		// from the row as it is just before the purge.
+		if o.Purge != nil {
+			if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
+				return err
+			}
+		}
+		res, err := a.Apply(ch)
+		if err != nil {
+			return err
+		}
+		if res.Pending != "" {
+			if err := replica.AddPending(ctx, tx, s, ch, res.Pending); err != nil {
+				return err
+			}
+		}
+		if err := addHistory(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.clockEpoch, o); err != nil {
+			return err
+		}
+	}
+	if err := a.Finish(); err != nil {
+		return err
+	}
+	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
+		return err
+	}
+	return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
 }
 
 // observe applies the receive rule of §12: the local clock follows a

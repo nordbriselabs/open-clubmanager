@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -466,4 +467,196 @@ func TestPinnedRebuildKeepsOutbox(t *testing.T) {
 			}
 		})
 	}
+}
+
+// placeholders replaces a's segments of members.core with the given seqs by
+// files that keep the segment name but do not verify, as a folder writer or a
+// half-synced cloud file would leave them.
+func placeholders(a *node, seqs ...uint64) {
+	for _, seq := range seqs {
+		a.tr.(*transport.Memory).Put(layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, seq), []byte("placeholder"))
+	}
+}
+
+// afterPinning is rebuildClubWith where a writes a fourth segment after j
+// started, which j verifies before the revocation.
+func afterPinning(t *testing.T) (a, b, j *node, c *base) {
+	t.Helper()
+	a, b, j, c = rebuildClubWith(t, false, func(a *node) {
+		a.member(6, "After", "Pinning")
+		a.sync()
+	})
+	if st, seq := j.stream(a.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 4 {
+		t.Fatalf("stream of a on j: %s at %d, want ok at 4", st, seq)
+	}
+	return a, b, j, c
+}
+
+// wantPinningKept checks that a's member written after pinning, and a's
+// stream position seq on j, survived.
+func wantPinningKept(t *testing.T, j, a *node, seq int) {
+	t.Helper()
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Pinning'`); seq == 4 && n != 1 {
+		t.Errorf("a's member after pinning lost")
+	}
+	if st, got := j.stream(a.dev.ID, db.ScopeMembersCore); st != StatusOK || got != seq {
+		t.Errorf("stream of a on j: %s at %d, want ok at %d", st, got, seq)
+	}
+}
+
+// Segments in the folder under the right names that do not verify do not
+// let a base reach the verified positions: nothing is reset, and no verified
+// data is rolled back (the pull would refuse the files only after a reset).
+func TestPinnedRebuildPlaceholderSegments(t *testing.T) {
+	t.Run("kind snapshot", func(t *testing.T) {
+		a, b, j, c := afterPinning(t)
+		placeholders(a, 4)
+		revoke(t, a, b)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind})
+		wantPinningKept(t, j, a, 4)
+	})
+	t.Run("kind streams", func(t *testing.T) {
+		a, b, j := rebuildStreamsClub(t)
+		initial := a.initialSnapshot(db.ScopeMembersCore)
+		placeholders(a, 1, 2, 3)
+		revoke(t, a, b)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), initial, own, ScopeStart{Reason: StartRebuildBehind})
+		wantPinningKept(t, j, a, 3)
+	})
+}
+
+// vanishing is a transport from which path disappears: with trigger set,
+// after the first listing of segments that follows a read of trigger;
+// without, right after path itself was read.
+type vanishing struct {
+	transport.Transport
+	t             *testing.T
+	path, trigger string
+	armed, gone   bool
+}
+
+func (v *vanishing) Get(ctx context.Context, path string) ([]byte, error) {
+	raw, err := v.Transport.Get(ctx, path)
+	if path == v.trigger {
+		v.armed = true
+	}
+	if err == nil && v.trigger == "" && path == v.path {
+		v.vanish(ctx)
+	}
+	return raw, err
+}
+
+func (v *vanishing) List(ctx context.Context, prefix string) ([]transport.FileInfo, error) {
+	files, err := v.Transport.List(ctx, prefix)
+	if err == nil && v.armed && prefix == "segments/" {
+		v.vanish(ctx)
+	}
+	return files, err
+}
+
+func (v *vanishing) vanish(ctx context.Context) {
+	if v.gone {
+		return
+	}
+	v.gone = true
+	if err := v.Transport.Delete(ctx, v.path); err != nil {
+		v.t.Error(err)
+	}
+}
+
+// A segment the base needs that disappears while the rebuild runs (honest
+// compaction, or a cloud client) never rolls back verified data: either the
+// rebuild applies the bytes it verified, or nothing is reset.
+func TestPinnedRebuildSegmentVanishes(t *testing.T) {
+	t.Run("after it was listed", func(t *testing.T) {
+		a, b, j, c := afterPinning(t)
+		revoke(t, a, b)
+		own := ownChange(j)
+		v := &vanishing{Transport: j.tr, t: t, path: layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4), trigger: c.path}
+		j.eng.Tr = v
+		j.sync()
+		if !v.gone {
+			t.Fatal("segment 4 did not vanish")
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+			t.Errorf("own change lost")
+		}
+		wantPinningKept(t, j, a, 4)
+	})
+	t.Run("after it was read", func(t *testing.T) {
+		a, b, j, c := afterPinning(t)
+		revoke(t, a, b)
+		own := ownChange(j)
+		v := &vanishing{Transport: j.tr, t: t, path: layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4)}
+		j.eng.Tr = v
+		rep := j.sync()
+		if !v.gone {
+			t.Fatal("segment 4 did not vanish")
+		}
+		if len(rep.Starts) != 0 {
+			t.Errorf("starts %+v", rep.Starts)
+		}
+		wantRebuilt(t, j, rep, c.path, own)
+		wantPinningKept(t, j, a, 4)
+	})
+}
+
+// closeGap refuses, inside the rebuild transaction, a stream that ends short
+// of its target or at it with another hash, so that the transaction is
+// rolled back.
+func TestCloseGapChecksTargets(t *testing.T) {
+	a, _, j, _ := afterPinning(t)
+	var hash string
+	if err := j.conn.QueryRow(`SELECT hash FROM sync_streams WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		need target
+		lost bool
+	}{
+		{"reached", target{seq: 4, hash: hash}, false},
+		{"hash unknown", target{seq: 4}, false},
+		{"short", target{seq: 5}, true},
+		{"other hash", target{seq: 4, hash: "forked"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &base{need: map[string]target{a.dev.ID: tc.need}}
+			err := j.eng.inTx(ctx, func(tx *sql.Tx) error {
+				return j.eng.closeGap(ctx, tx, db.ScopeMembersCore, b)
+			})
+			var lost errGapLost
+			if got := errors.As(err, &lost); got != tc.lost || (!tc.lost && err != nil) {
+				t.Errorf("closeGap: %v", err)
+			}
+		})
+	}
+}
+
+// A base whose segments, or whose own frontier, end at the verified
+// position with another hash than this device verified there is a fork:
+// nothing is reset, with a security warning.
+func TestPinnedRebuildForkAtVerified(t *testing.T) {
+	t.Run("segments", func(t *testing.T) {
+		a, b, j, c := afterPinning(t)
+		j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
+		revoke(t, a, b)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true})
+		wantPinningKept(t, j, a, 4)
+	})
+	t.Run("frontier", func(t *testing.T) {
+		a, b, j := rebuildStreamsClub(t)
+		initial := a.initialSnapshot(db.ScopeMembersCore)
+		fr := a.frontiers(db.ScopeMembersCore)
+		delete(fr, b.dev.ID)
+		a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr)
+		compact(t, a)
+		j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
+		revoke(t, a, b)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), initial, own, ScopeStart{Reason: StartRebuildBehind, SecurityWarning: true})
+	})
 }
