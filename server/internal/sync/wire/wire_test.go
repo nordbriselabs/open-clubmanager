@@ -91,3 +91,85 @@ func TestDecodeStrictRejectsDuplicatesAndBadUTF8(t *testing.T) {
 		}
 	}
 }
+
+// TestB64RejectsLineBreaks: encoding/base64 skips CR and LF even in strict
+// mode, which gave one value several spellings (#421). Every b64 value, hash,
+// public key and signature must reject them anywhere in the value.
+func TestB64RejectsLineBreaks(t *testing.T) {
+	valid := EncodeB64([]byte{0xfb, 0xff, 0x01, 0x02, 0x03, 0x04})
+	bad := append([]string{"\n", "\r", "\r\n", "\n\n", " ", "\t", valid + " ", "\t" + valid}, withLineBreaks(valid)...)
+	for _, v := range bad {
+		if _, err := DecodeB64(v); err == nil {
+			t.Errorf("DecodeB64(%q) accepted", v)
+		}
+	}
+	if b, err := DecodeB64(valid); err != nil || EncodeB64(b) != valid {
+		t.Fatalf("DecodeB64(%q) = %x, %v", valid, b, err)
+	}
+	if b, err := DecodeB64(""); err != nil || len(b) != 0 {
+		t.Fatalf("DecodeB64(empty) = %x, %v", b, err)
+	}
+}
+
+func TestParseHashRejectsLineBreaks(t *testing.T) {
+	h := Hash([]byte("abc"))
+	bad := []string{"sha256:000000\r0000000000000000000000000000000000000"}
+	for _, v := range withLineBreaks(h[len(HashPrefix):]) {
+		bad = append(bad, HashPrefix+v)
+	}
+	for _, v := range bad {
+		if _, err := ParseHash(v); err == nil {
+			t.Errorf("ParseHash(%q) accepted", v)
+		}
+	}
+}
+
+func TestParsePublicKeyRejectsLineBreaks(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	valid := EncodeB64(pub)
+	if _, err := ParsePublicKey(valid); err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]string{"00000000000000000000000000000000000000000\r00"}, withLineBreaks(valid)...)
+	for _, v := range bad {
+		if _, err := ParsePublicKey(v); err == nil {
+			t.Errorf("ParsePublicKey(%q) accepted", v)
+		}
+	}
+}
+
+// TestVerifyLineBreaks: white space around the signature is still ignored,
+// since editors and sync clients may add a trailing newline; a line break
+// inside the value is not.
+func TestVerifyLineBreaks(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	data := []byte(`{"a":1}`)
+	sig := string(Sign(priv, data))
+	for _, ok := range []string{sig, sig + "\n", sig + "\r\n", "\n" + sig, " " + sig + " \r\n"} {
+		if err := Verify(pub, data, []byte(ok)); err != nil {
+			t.Errorf("Verify(%q): %v", ok, err)
+		}
+	}
+	mid := len(sig) / 2
+	for _, bad := range []string{
+		sig[:mid] + "\r" + sig[mid:],
+		sig[:mid] + "\n" + sig[mid:],
+		sig[:mid] + "\r\n" + sig[mid:],
+		sig[:1] + "\n" + sig[1:] + "\n",
+	} {
+		if err := Verify(pub, data, []byte(bad)); !errors.Is(err, ErrBadSignature) {
+			t.Errorf("Verify(%q) = %v", bad, err)
+		}
+	}
+}
+
+// withLineBreaks returns v with CR, LF and CRLF at its start, in its middle
+// and at its end.
+func withLineBreaks(v string) []string {
+	mid := len(v) / 2
+	var out []string
+	for _, br := range []string{"\r", "\n", "\r\n"} {
+		out = append(out, br+v, v[:mid]+br+v[mid:], v+br)
+	}
+	return out
+}
