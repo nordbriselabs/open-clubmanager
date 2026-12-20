@@ -55,6 +55,14 @@ const (
 	// usable valid snapshot, or no replacement for the pinned one). The
 	// scope waits for a snapshot by an admin, or for a new invitation.
 	StartNoBase = "no_base"
+	// StartRebuildBehind: when rebuilding after a revocation (§17.4), a base
+	// would not reach, with the segments in the folder, every floor and every
+	// stream position this device already verified (for a revoked device, up
+	// to its cutoff). Loading it would roll the scope back, so it is not
+	// used; for the pinned snapshot, a replacement may follow as for a
+	// missing one. Nothing is reset while no base reaches them. No security
+	// warning: honest compaction or a folder still syncing look the same.
+	StartRebuildBehind = "rebuild_behind"
 )
 
 // ScopeStart reports how a scope named by the pinned enrollment checkpoint
@@ -122,10 +130,12 @@ func pinnedScope(cp *checkpoint.Checkpoint, s db.Scope) (checkpoint.Scope, bool)
 // names with entry sc (ADR 0005, section 6): the pinned snapshot for kind
 // "snapshot", the oldest valid usable snapshot on the pinned ACL chain for
 // kind "streams", each under the same acceptance rules, and a replacement
-// only as section 7 allows. It returns the base, or nil with the reason;
-// with a replacement it returns both. It reads the folder and the local
-// database and writes neither.
-func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope) (*base, *ScopeStart, error) {
+// only as section 7 allows. need is nil on joining; when rebuilding after a
+// revocation it maps streams to the position a base must reach (reaches), so
+// that the rebuild never rolls the scope back. It returns the base, or nil
+// with the reason; with a replacement it returns both. It reads the folder
+// and the local database and writes neither.
+func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, need map[string]uint64) (*base, *ScopeStart, error) {
 	st := &ScopeStart{Scope: s}
 	// Scope keys first: without them no snapshot can be checked, and a
 	// missing key must not look like a forged snapshot.
@@ -145,9 +155,10 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		return nil, st, nil
 	}
 	var b *base
+	var behind bool
 	var err error
 	if sc.Kind == checkpoint.KindSnapshot && sc.Snapshot != nil {
-		b, err = e.pinnedSnapshot(ctx, chain, s, sc, st)
+		b, err = e.pinnedSnapshot(ctx, chain, s, sc, need, st)
 		if err != nil || b != nil {
 			return b, nil, err
 		}
@@ -155,9 +166,9 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 			return nil, st, nil
 		}
 		pinned, _ := layout.Parse(sc.Snapshot.Path)
-		b, err = e.searchBase(ctx, chain, cp, s, sc, pinned.HLC, true, st)
+		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, pinned.HLC, true, need, st)
 	} else {
-		b, err = e.searchBase(ctx, chain, cp, s, sc, "", false, st)
+		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, "", false, need, st)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -171,6 +182,9 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 	}
 	if st.Reason == "" {
 		st.Reason = StartNoBase
+		if behind {
+			st.Reason = StartRebuildBehind
+		}
 	}
 	return nil, st, nil
 }
@@ -179,17 +193,49 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 // used for reason may start from a replacement (ADR 0005, section 7).
 func fallbackAllowed(reason string) bool {
 	switch reason {
-	case StartPinnedMissing, StartPinnedSwapped, StartPinnedInvalid, StartFloorHash:
+	case StartPinnedMissing, StartPinnedSwapped, StartPinnedInvalid, StartFloorHash, StartRebuildBehind:
 		return true
 	}
 	return false
 }
 
+// scopeSegments returns the segment files of scope s in the folder, by
+// device and seq; streams without a segment of s are left out.
+func (e *Engine) scopeSegments(ctx context.Context, s db.Scope) (map[string]map[uint64]string, error) {
+	files, err := e.listSegments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	segs := map[string]map[uint64]string{}
+	for d, byScope := range files {
+		if len(byScope[s]) > 0 {
+			segs[d] = byScope[s]
+		}
+	}
+	return segs, nil
+}
+
+// reaches reports whether a base with header frontiers hdr reaches every
+// position of need: its frontier is at or beyond it, or the segments after
+// its frontier up to it are all in the folder (segs), so the pull that
+// follows the rebuild can replay them.
+func reaches(hdr map[string]segment.Frontier, segs map[string]map[uint64]string, need map[string]uint64) bool {
+	for d, q := range need {
+		for seq := hdr[d].Seq + 1; seq <= q; seq++ {
+			if _, ok := segs[d][seq]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // pinnedSnapshot loads and checks the pinned snapshot of kind "snapshot":
 // complete-file hash, every check of §15.1, header frontiers not beyond the
-// floors and with the pinned hash at a floor's seq, and the replay
-// comparison. It returns the base, or nil with st.Reason set.
-func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, st *ScopeStart) (*base, error) {
+// floors and with the pinned hash at a floor's seq, on a rebuild reaching
+// need, and the replay comparison. It returns the base, or nil with
+// st.Reason set.
+func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, need map[string]uint64, st *ScopeStart) (*base, error) {
 	path := sc.Snapshot.Path
 	raw, err := e.Tr.Get(ctx, path)
 	if errors.Is(err, transport.ErrNotExist) {
@@ -235,6 +281,16 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 		st.Reason, st.SecurityWarning, st.Author = StartFloorHash, true, b.hdr.DeviceID
 		return nil, nil
 	}
+	if need != nil {
+		segs, err := e.scopeSegments(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if !reaches(b.hdr.Streams, segs, need) {
+			st.Reason = StartRebuildBehind
+			return nil, nil
+		}
+	}
 	return e.replayAccepts(ctx, chain, s, b, false, st)
 }
 
@@ -249,21 +305,17 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 // chain, which holds the pinned version (startPinned), so its ACL version
 // lies on the pinned chain. A candidate refused for a reason worth
 // reporting is recorded with st.note: as the first deviation, or as a
-// ReplacementIssue once it is a replacement.
-func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, st *ScopeStart) (*base, error) {
-	files, err := e.listSegments(ctx)
+// ReplacementIssue once it is a replacement. On a rebuild (need set) a
+// candidate must also reach need; behind reports that one was skipped
+// because it did not.
+func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]uint64, st *ScopeStart) (b *base, behind bool, err error) {
+	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
-		return nil, err
-	}
-	segs := map[string]map[uint64]string{}
-	for d, byScope := range files {
-		if len(byScope[s]) > 0 {
-			segs[d] = byScope[s]
-		}
+		return nil, false, err
 	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, c := range cands {
 		if sc.Snapshot != nil && c.path == sc.Snapshot.Path {
@@ -277,11 +329,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if b == nil || !usable(b.hdr.Streams, segs) {
 			continue
@@ -297,9 +349,17 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			replacement = true
 			continue
 		}
-		return e.replayAccepts(ctx, chain, s, b, replacement, st)
+		if need != nil && !reaches(b.hdr.Streams, segs, need) {
+			// A rebuild from it would lose verified state whose segments are
+			// gone (compacted, or deleted by a folder writer); a newer
+			// candidate may still reach it.
+			behind = true
+			continue
+		}
+		b, err = e.replayAccepts(ctx, chain, s, b, replacement, st)
+		return b, behind, err
 	}
-	return nil, nil
+	return nil, behind, nil
 }
 
 // replayAccepts runs the replay comparison of ADR 0005 section 6 for base b

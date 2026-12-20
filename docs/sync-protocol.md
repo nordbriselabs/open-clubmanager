@@ -1451,7 +1451,12 @@ revoked device's cutoff sequence MUST match the cutoff hash. The snapshot of
 a scope named by the device's pinned enrollment checkpoint is chosen as on
 joining ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and 7:
 the pinned snapshot, a replacement only as section 7 allows, never an older
-one); every other scope uses the rule "Choice of snapshot" of
+one). Such a snapshot is used for a rebuild only if, for every stream of
+another device, its frontier is at or beyond, or the segments after it up
+to, the higher of the stream's floor and the position this device already
+verified (for a revoked device at most its cutoff) are all in the folder;
+otherwise the rebuild would roll back verified data, and the next candidate
+is tried. Every other scope uses the rule "Choice of snapshot" of
 [§15.1](#151-snapshots). Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects

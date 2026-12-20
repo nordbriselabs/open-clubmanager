@@ -9,6 +9,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -24,6 +25,13 @@ import (
 // and a never sees, so revoking b puts the cutoff below j's position.
 func rebuildClub(t *testing.T, compact bool) (a, b, j *node, c *base) {
 	t.Helper()
+	return rebuildClubWith(t, compact, nil)
+}
+
+// rebuildClubWith is rebuildClub; after j started, and before b writes,
+// later runs on a (b's member stays unseen by a).
+func rebuildClubWith(t *testing.T, compact bool, later func(a *node)) (a, b, j *node, c *base) {
+	t.Helper()
 	a, j = pinnedClub(t)
 	b = newNode(t, "b", a.tr)
 	a.admit(b, acl.RoleBoard)
@@ -38,11 +46,14 @@ func rebuildClub(t *testing.T, compact bool) (a, b, j *node, c *base) {
 		}
 	}
 	wantStarted(t, j, j.sync(), c.path)
+	if later != nil {
+		later(a)
+	}
 	b.member(4, "Beyond", "Cutoff")
 	b.sync()
 	j.sync()
-	if n := j.count(`SELECT COUNT(*) FROM members`); n != 4 {
-		t.Fatalf("j has %d members before the revocation, want 4", n)
+	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Cutoff'`); n != 1 {
+		t.Fatalf("j has not applied b's member before the revocation")
 	}
 	return a, b, j, c
 }
@@ -90,8 +101,9 @@ func wantRebuilt(t *testing.T, j *node, rep *Report, path string, own store.Memb
 }
 
 // wantNotRebuilt checks that members.core was not reset: it stays at the
-// pinned base, is reported incomplete with want, and keeps j's own change.
-func wantNotRebuilt(t *testing.T, j *node, rep *Report, c *base, own store.Member, want ScopeStart) {
+// base path j started from, is reported incomplete with want, and keeps j's
+// own change.
+func wantNotRebuilt(t *testing.T, j *node, rep *Report, path string, own store.Member, want ScopeStart) {
 	t.Helper()
 	want.Scope = db.ScopeMembersCore
 	wantStarts(t, rep, want)
@@ -101,8 +113,8 @@ func wantNotRebuilt(t *testing.T, j *node, rep *Report, c *base, own store.Membe
 	if !slices.Contains(rep.Incomplete, db.ScopeMembersCore) {
 		t.Errorf("incomplete %v, want members.core", rep.Incomplete)
 	}
-	if base := j.coreBase(); base != c.path {
-		t.Errorf("members.core based on %q, want the pinned %q", base, c.path)
+	if base := j.coreBase(); base != path {
+		t.Errorf("members.core based on %q, want %q", base, path)
 	}
 	if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Muster'`); n != 3 {
 		t.Errorf("%d of a's members, want 3", n)
@@ -133,7 +145,7 @@ func TestPinnedRebuildSwapped(t *testing.T) {
 	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
 	revoke(t, a, b)
 	own := ownChange(j)
-	wantNotRebuilt(t, j, j.sync(), c, own, ScopeStart{Reason: StartPinnedSwapped, SecurityWarning: true})
+	wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartPinnedSwapped, SecurityWarning: true})
 }
 
 // A missing pinned snapshot: the rebuild uses a replacement as ADR 0005
@@ -160,7 +172,7 @@ func TestPinnedRebuildReplacement(t *testing.T) {
 		revoke(t, a, b)
 		r := a.writeSnapshotAt(db.ScopeMembersCore, 2, mallory, c.hdr.Streams)
 		own := ownChange(j)
-		wantNotRebuilt(t, j, j.sync(), c, own, ScopeStart{Reason: StartPinnedMissing, ReplacementIssues: []ReplacementIssue{
+		wantNotRebuilt(t, j, j.sync(), c.path, own, ScopeStart{Reason: StartPinnedMissing, ReplacementIssues: []ReplacementIssue{
 			{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID},
 		}})
 	})
@@ -239,6 +251,218 @@ func TestUnpinnedRebuildFromOldest(t *testing.T) {
 			}
 			if base := j.coreBase(); base != a.initialSnapshot(db.ScopeMembersCore) {
 				t.Errorf("members.core rebuilt from %q, want the initial snapshot", base)
+			}
+		})
+	}
+}
+
+// revalidateNow runs the revocation check of j directly, without the flush
+// of Sync before it, with j's pinned checkpoint edited by edit (if set).
+func revalidateNow(t *testing.T, j *node, edit func(cp *checkpoint.Checkpoint)) (*Report, error) {
+	t.Helper()
+	j.refresh()
+	cp, err := j.club.PinnedCheckpoint(ctx)
+	if err != nil || cp == nil {
+		t.Fatalf("pinned checkpoint %v, %v", cp, err)
+	}
+	if edit != nil {
+		edit(cp)
+	}
+	j.eng.keys = map[keyRef][]byte{}
+	rep := &Report{}
+	err = j.eng.revalidate(ctx, j.club.Chain(), cp, rep)
+	return rep, err
+}
+
+// rebuildStreamsClub is rebuildClub with a checkpoint of kind "streams" for
+// members.core whose floor is a's third segment: j starts from the initial
+// snapshot and replays a's segments, then applies b's member.
+func rebuildStreamsClub(t *testing.T) (a, b, j *node) {
+	t.Helper()
+	a, j = pinnedClub(t)
+	b = newNode(t, "b", a.tr)
+	a.admit(b, acl.RoleBoard)
+	b.sync()
+	floor := segmentFloor(t, a, 3)
+	a.admitPinned(j, acl.RoleBoard, func(cp *checkpoint.Checkpoint) {
+		cp.Scopes[db.ScopeMembersCore] = checkpoint.Scope{Kind: checkpoint.KindStreams,
+			Frontiers: map[string]checkpoint.Floor{a.dev.ID: floor}}
+	})
+	wantStarted(t, j, j.sync(), a.initialSnapshot(db.ScopeMembersCore))
+	b.member(4, "Beyond", "Cutoff")
+	b.sync()
+	j.sync()
+	if n := j.count(`SELECT COUNT(*) FROM members`); n != 4 {
+		t.Fatalf("j has %d members before the revocation, want 4", n)
+	}
+	return a, b, j
+}
+
+// compact deletes a's three segments of members.core.
+func compact(t *testing.T, a *node) {
+	t.Helper()
+	for seq := uint64(1); seq <= 3; seq++ {
+		if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, seq)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// kind "streams": once a's segments are gone, the initial snapshot no longer
+// reaches the floor or the position j verified, so the rebuild does not fall
+// back to it. A newer snapshot that reaches them is used.
+func TestPinnedStreamsRebuildCompacted(t *testing.T) {
+	t.Run("folder writer deleted the segments", func(t *testing.T) {
+		a, b, j := rebuildStreamsClub(t)
+		initial := a.initialSnapshot(db.ScopeMembersCore)
+		compact(t, a)
+		revoke(t, a, b)
+		own := ownChange(j)
+		wantNotRebuilt(t, j, j.sync(), initial, own, ScopeStart{Reason: StartRebuildBehind})
+	})
+	t.Run("honest compaction", func(t *testing.T) {
+		a, b, j := rebuildStreamsClub(t)
+		fr := a.frontiers(db.ScopeMembersCore)
+		delete(fr, b.dev.ID)
+		r := a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr)
+		compact(t, a)
+		revoke(t, a, b)
+		own := ownChange(j)
+		rep := j.sync()
+		if len(rep.Starts) != 0 {
+			t.Errorf("starts %+v", rep.Starts)
+		}
+		wantRebuilt(t, j, rep, r.path, own)
+	})
+}
+
+// kind "snapshot": j verified a's segments beyond the pinned snapshot; once
+// they are gone, the pinned snapshot no longer reaches j's position, and only
+// a newer replacement that does may be the base.
+func TestPinnedRebuildBehindPinned(t *testing.T) {
+	setup := func(t *testing.T) (a, b, j *node, c *base) {
+		a, b, j, c = rebuildClubWith(t, false, func(a *node) {
+			a.member(6, "After", "Pinning")
+			a.sync()
+		})
+		if st, seq := j.stream(a.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 4 {
+			t.Fatalf("stream of a on j: %s at %d, want ok at 4", st, seq)
+		}
+		return a, b, j, c
+	}
+	deleteFourth := func(t *testing.T, a *node) {
+		t.Helper()
+		if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 4)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("no replacement", func(t *testing.T) {
+		a, b, j, c := setup(t)
+		deleteFourth(t, a)
+		revoke(t, a, b)
+		own := ownChange(j)
+		rep := j.sync()
+		wantNotRebuilt(t, j, rep, c.path, own, ScopeStart{Reason: StartRebuildBehind})
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Pinning'`); n != 1 {
+			t.Errorf("a's member after pinning lost")
+		}
+	})
+	t.Run("replacement", func(t *testing.T) {
+		a, b, j, _ := setup(t)
+		fr := a.frontiers(db.ScopeMembersCore)
+		delete(fr, b.dev.ID)
+		r := a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, fr)
+		deleteFourth(t, a)
+		revoke(t, a, b)
+		own := ownChange(j)
+		rep := j.sync()
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartRebuildBehind, Replacement: r.path})
+		if base := j.coreBase(); base != r.path {
+			t.Errorf("members.core rebuilt from %q, want %q", base, r.path)
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE last_name = 'Pinning'`); n != 1 {
+			t.Errorf("a's member after pinning lost")
+		}
+		if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+			t.Errorf("own change lost")
+		}
+	})
+}
+
+// When a later scope has no base, nothing is rebuilt and only that scope's
+// start is reported, not the replacement chosen for members.core before it.
+func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
+	a, b, j, c := rebuildClub(t, false)
+	if err := a.tr.Delete(ctx, c.path); err != nil {
+		t.Fatal(err)
+	}
+	revoke(t, a, b)
+	a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, c.hdr.Streams)
+	missing := layout.SnapshotPath(db.ScopeMembersContact, 1, "000000000001-0000", a.dev.ID)
+	rep, err := revalidateNow(t, j, func(cp *checkpoint.Checkpoint) {
+		floor := segmentFloor(t, a, 3)
+		floor.Seq = 99
+		cp.Scopes[db.ScopeMembersContact] = checkpoint.Scope{Kind: checkpoint.KindSnapshot,
+			Snapshot:  &checkpoint.SnapshotRef{Path: missing},
+			Frontiers: map[string]checkpoint.Floor{a.dev.ID: floor}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersContact, Reason: StartPinnedMissing})
+	if len(rep.Rebuilt) != 0 {
+		t.Errorf("rebuilt %v", rep.Rebuilt)
+	}
+	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersContact}) {
+		t.Errorf("incomplete %v, want members.contact", rep.Incomplete)
+	}
+	if base := j.coreBase(); base != c.path {
+		t.Errorf("members.core based on %q, want the pinned %q", base, c.path)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members`); n != 4 {
+		t.Errorf("%d members, want 4", n)
+	}
+}
+
+// A change still in the outbox (not flushed before the revocation check)
+// survives a rebuild that does not happen and one that does, and is uploaded
+// with the next sync.
+func TestPinnedRebuildKeepsOutbox(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		swap    bool // the pinned snapshot is swapped: no base, no rebuild
+		rebuilt bool
+	}{{"no base", true, false}, {"rebuilt", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b, j, c := rebuildClub(t, true)
+			if tc.swap {
+				a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
+			}
+			revoke(t, a, b)
+			own := ownChange(j)
+			if n := j.count(`SELECT COUNT(*) FROM sync_outbox`); n == 0 {
+				t.Fatal("own change not in the outbox")
+			}
+			rep, err := revalidateNow(t, j, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(rep.Rebuilt, db.ScopeMembersCore); got != tc.rebuilt {
+				t.Errorf("rebuilt %v", rep.Rebuilt)
+			}
+			if n := j.count(`SELECT COUNT(*) FROM sync_outbox`); n == 0 {
+				t.Error("outbox emptied by the revocation check")
+			}
+			if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+				t.Errorf("own change lost")
+			}
+			j.sync()
+			if n := j.count(`SELECT COUNT(*) FROM sync_outbox`); n != 0 {
+				t.Errorf("%d outbox entries after the sync, want 0", n)
+			}
+			a.sync()
+			if n := a.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
+				t.Errorf("own change not uploaded to a")
 			}
 		})
 	}
