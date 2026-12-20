@@ -75,6 +75,8 @@ const (
 // was started when it was not simply started from its pinned base: why it
 // stays incomplete (Replacement empty), or from which replacement snapshot
 // it started (ADR 0005, section 7: the sync status names the replacement).
+// It is also reported for a scope that started from its pinned base (Reason
+// and Replacement empty) when FloorConflicts warns.
 type ScopeStart struct {
 	Scope db.Scope
 	// Reason is one of the Start* values: the first deviation found, at the
@@ -94,8 +96,16 @@ type ScopeStart struct {
 	// candidates (ADR 0005, section 7) that were refused after Reason, each
 	// with its own reason, warning and author.
 	ReplacementIssues []ReplacementIssue
+	// FloorConflicts lists, in the order found, the older snapshots that
+	// were not taken as replay base S0 of a base because they name a floor's
+	// seq with another hash (replayBase), and that no other entry of this
+	// ScopeStart already names. Each is a security warning naming its
+	// author: a key holder signed a fork of the state the admin verified.
+	// The base itself is not refused for them.
+	FloorConflicts []FloorConflict
 	// Replacement is the path of the snapshot the scope started from
-	// instead of the pinned base; "" while the scope is incomplete.
+	// instead of the pinned base; "" while the scope is incomplete or when
+	// it started from its pinned base.
 	Replacement string
 }
 
@@ -170,8 +180,14 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 	var err error
 	if sc.Kind == checkpoint.KindSnapshot && sc.Snapshot != nil {
 		b, err = e.pinnedSnapshot(ctx, chain, s, sc, need, st)
-		if err != nil || b != nil {
-			return b, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		if b != nil {
+			if len(st.FloorConflicts) > 0 {
+				return b, st, nil
+			}
+			return b, nil, nil
 		}
 		if !fallbackAllowed(st.Reason) {
 			return nil, st, nil
@@ -189,6 +205,9 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 	st.SecurityWarning = st.SecurityWarning || behind == gapFork
 	if b != nil {
 		if st.Reason == "" {
+			if len(st.FloorConflicts) > 0 {
+				return b, st, nil
+			}
 			return b, nil, nil
 		}
 		st.Replacement = b.path
@@ -499,7 +518,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 		}
 		b.gap = gap
 	}
-	return e.replayAccepts(ctx, chain, s, sc, b, false, st)
+	return e.replayAccepts(ctx, chain, s, sc, b, false, nil, st)
 }
 
 // searchBase returns the oldest snapshot of scope s that passes every check
@@ -525,6 +544,9 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return nil, gapClosed, err
 	}
+	// Candidates already reported as a floor conflict, so that replayAccepts
+	// does not report them again as a skipped S0.
+	refused := map[string]bool{}
 	for _, c := range cands {
 		if sc.Snapshot != nil && c.path == sc.Snapshot.Path {
 			continue
@@ -554,6 +576,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			// The base contradicts the admin's verified state: not used, and
 			// from here on only a replacement may follow.
 			st.note(replacement, b.path, StartFloorHash, true, b.hdr.DeviceID)
+			refused[b.path] = true
 			replacement = true
 			continue
 		}
@@ -576,7 +599,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			}
 			b.gap = gap
 		}
-		b, err = e.replayAccepts(ctx, chain, s, sc, b, replacement, st)
+		b, err = e.replayAccepts(ctx, chain, s, sc, b, replacement, refused, st)
 		return b, behind, err
 	}
 	return nil, behind, nil
@@ -590,11 +613,18 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // segment that does not verify sets StartReplayUnverified. For a
 // replacement candidate both are recorded as a ReplacementIssue. S0 is never
 // a snapshot that contradicts the floors of the checkpoint entry sc
-// (replayBase).
-func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement bool, st *ScopeStart) (*base, error) {
+// (replayBase); each one skipped for that is recorded in st.FloorConflicts
+// with a security warning naming its author, unless reported names it
+// already or st lists it, and does not refuse b.
+func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement bool, reported map[string]bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	if err != nil {
 		return nil, err
+	}
+	for _, fc := range res.FloorConflicts {
+		if !reported[fc.Path] && !slices.Contains(st.FloorConflicts, fc) {
+			st.FloorConflicts = append(st.FloorConflicts, fc)
+		}
 	}
 	switch res.Verdict {
 	case ReplayDifferent:

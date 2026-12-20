@@ -49,6 +49,20 @@ type ReplayResult struct {
 	Seq    uint64
 	// Diff is set for ReplayDifferent.
 	Diff *replica.Difference
+	// FloorConflicts lists, oldest first, the snapshots replayBase skipped
+	// as S0 because they name a floor's seq with another hash; nil without
+	// floors.
+	FloorConflicts []FloorConflict
+}
+
+// FloorConflict names a validly signed snapshot that names the seq of a
+// floor of the pinned enrollment checkpoint with another hash than the
+// floor: a fork or equivocation by a key holder.
+type FloorConflict struct {
+	// Path is the snapshot's path.
+	Path string
+	// Author is the snapshot's author.
+	Author string
 }
 
 // compareReplay checks the verified snapshot c of scope s against the replay
@@ -79,11 +93,14 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 			segs[d] = byScope[s]
 		}
 	}
-	s0, err := e.replayBase(ctx, chain, s, c, segs, older, floors)
-	if err != nil || s0 == nil {
-		return ReplayResult{Verdict: ReplayNotApplicable}, err
+	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors)
+	if err != nil {
+		return ReplayResult{}, err
 	}
-	res := ReplayResult{Base: s0.path}
+	if s0 == nil {
+		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
+	}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
 		to := c.hdr.Streams[d]
@@ -148,11 +165,15 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 // the comparison at that seq (ADR 0005 sections 6 and 7). Skipping it is
 // the same as its file being gone, which any folder writer can cause; a
 // base it was refused as is never used either (searchBase, pinnedSnapshot).
-func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor) (*base, error) {
+// A skipped snapshot is still a signed contradiction of the verified state:
+// replayBase returns those it skipped before S0, oldest first, and the
+// caller reports them with a security warning (replayAccepts).
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var conflicts []FloorConflict
 	for _, cand := range cands {
 		if cand.path == c.path || (older && cand.en.HLC >= c.hdr.HLC) {
 			continue
@@ -162,22 +183,23 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		b, err := e.verifySnapshot(ctx, chain, cand.en, raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if b == nil || !covers(c.hdr.Streams, b.hdr.Streams) || !usable(b.hdr.Streams, segs) {
 			continue
 		}
 		if floorConflict(b.hdr.Streams, floors) {
+			conflicts = append(conflicts, FloorConflict{Path: cand.path, Author: b.hdr.DeviceID})
 			continue
 		}
 		b.path = cand.path
-		return b, nil
+		return b, conflicts, nil
 	}
-	return nil, nil
+	return nil, conflicts, nil
 }
 
 // covers reports whether frontiers c are at or beyond frontiers s for every

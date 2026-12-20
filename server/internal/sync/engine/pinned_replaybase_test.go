@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -87,12 +88,28 @@ func TestPinnedStreamsSkipsFloorConflictS0(t *testing.T) {
 
 // kind "snapshot": X, older than the pinned snapshot C, names the floor's
 // seq 3 with another hash. C is replayed from the initial snapshot instead
-// (segment 3 is gone, so under the trust assumption) and starts the scope.
+// (segment 3 is gone, so under the trust assumption) and starts the scope;
+// X is still reported as a fork with a security warning naming its author.
 func TestPinnedSnapshotSkipsFloorConflictS0(t *testing.T) {
 	a, j := pinnedClub(t)
 	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
-	floorConflictX(t, a, 3)
+	x := floorConflictX(t, a, 3)
+	rep := j.sync()
+	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore,
+		FloorConflicts: []FloorConflict{{Path: x.path, Author: a.dev.ID}}})
+	if !rep.Starts[0].warns() {
+		t.Errorf("no security warning for %s", x.path)
+	}
+	wantStarted(t, j, rep, c.path)
+}
+
+// Without X, the pinned snapshot C starts the scope without a report: a
+// warning comes only from a floor conflict.
+func TestPinnedSnapshotNoFloorConflictNoWarning(t *testing.T) {
+	a, j := pinnedClub(t)
+	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 	rep := j.sync()
 	if len(rep.Starts) != 0 {
 		t.Errorf("starts %+v", rep.Starts)
@@ -102,16 +119,15 @@ func TestPinnedSnapshotSkipsFloorConflictS0(t *testing.T) {
 
 // Rebuild after a revocation from the pinned snapshot C: X, older than C
 // and against C's floor, is not S0, so the rebuild is not refused as
-// replay_unverified.
+// replay_unverified; X is reported with a security warning.
 func TestPinnedRebuildSkipsFloorConflictS0(t *testing.T) {
 	a, b, j, c := rebuildClub(t, false)
 	revoke(t, a, b)
-	floorConflictX(t, a, 3)
+	x := floorConflictX(t, a, 3)
 	own := ownChange(j)
 	rep := j.sync()
-	if len(rep.Starts) != 0 {
-		t.Errorf("starts %+v", rep.Starts)
-	}
+	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore,
+		FloorConflicts: []FloorConflict{{Path: x.path, Author: a.dev.ID}}})
 	wantRebuilt(t, j, rep, c.path, own)
 }
 
@@ -123,7 +139,7 @@ func TestReplayBaseFloorConflict(t *testing.T) {
 	floor := segmentFloor(t, a, 2)
 	x := floorConflictX(t, a, 2)
 	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
-	if res := a.compareReplay(c); res.Verdict != ReplaySegmentInvalid || res.Base != x.path {
+	if res := a.compareReplay(c); res.Verdict != ReplaySegmentInvalid || res.Base != x.path || res.FloorConflicts != nil {
 		t.Fatalf("without floors: %+v, want base %s", res, x.path)
 	}
 	a.eng.keys = map[keyRef][]byte{}
@@ -132,7 +148,8 @@ func TestReplayBaseFloorConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Verdict != ReplayNotApplicable || res.Base != "" {
+	if res.Verdict != ReplayNotApplicable || res.Base != "" ||
+		!reflect.DeepEqual(res.FloorConflicts, []FloorConflict{{Path: x.path, Author: a.dev.ID}}) {
 		t.Fatalf("with floors: %+v", res)
 	}
 }
