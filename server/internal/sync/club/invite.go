@@ -110,7 +110,7 @@ func (c *Club) CreateInvite(ctx context.Context, role, person string, ttl time.D
 		return nil, ErrSyncBlocked
 	}
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return nil, ErrNotAdmin
 	}
 	if _, ok := head.Roles[role]; !ok {
@@ -373,7 +373,7 @@ func (c *Club) JoinRequests(ctx context.Context) ([]JoinRequest, error) {
 
 func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return nil, ErrNotAdmin
 	}
 	files, err := c.tr.List(ctx, layout.RequestsDir)
@@ -535,7 +535,7 @@ func (c *Club) RejectRequest(ctx context.Context, deviceID string) error {
 		return ErrSyncBlocked
 	}
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return ErrNotAdmin
 	}
 	if !layout.ValidDeviceID(deviceID) {

@@ -115,10 +115,8 @@ func (n *node) invite(role string) string {
 func (n *node) admit(m *node, role string) {
 	n.t.Helper()
 	m.join(n.invite(role))
-	if _, err := n.club.Approve(ctx, m.dev.ID); err != nil {
-		n.t.Fatalf("approve %s: %v", m.name, err)
-	}
-	if r := m.refresh(); len(r.MissingKeys) > 0 || len(r.BadKeys) > 0 || m.club.Status() != StatusMember {
+	code := n.approve(m)
+	if r := m.complete(code); len(r.MissingKeys) > 0 || len(r.BadKeys) > 0 || m.club.Status() != StatusMember {
 		n.t.Fatalf("%s after approval: status %s, missing %v, bad %v", m.name, m.club.Status(), r.MissingKeys, r.BadKeys)
 	}
 }
@@ -193,6 +191,7 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 	if _, err := b.club.JoinRequests(ctx); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("non-admin lists requests: %v", err)
 	}
+	reqHash := requestHashIn(t, a.tr, b.dev.ID)
 	v2, err := a.club.Approve(ctx, b.dev.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -208,8 +207,13 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 		t.Errorf("invite not marked used: %+v", invs)
 	}
 
-	// §17.2 step 6: b finds itself and unwraps its keys.
+	// §17.2 step 6: b finds itself, but stays joining without keys until it
+	// pinned the checkpoint (ADR 0005, section 5). Then it unwraps its keys.
 	b.refresh()
+	if b.club.Status() != StatusJoining || b.club.Head().ACL.Version != 2 || len(b.cachedScopes()) != 0 {
+		t.Fatalf("b before the checkpoint: %s at %d, keys %v", b.club.Status(), b.club.Head().ACL.Version, b.cachedScopes())
+	}
+	b.complete(a.writeCheckpoint(a.honestCheckpoint(b, reqHash)))
 	if b.club.Status() != StatusMember || b.club.Head().ACL.Version != 2 {
 		t.Fatalf("b: %s at %d", b.club.Status(), b.club.Head().ACL.Version)
 	}

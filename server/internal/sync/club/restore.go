@@ -59,6 +59,37 @@ type RestoreMarks struct {
 	Keys        []markKey         `json:"keys"`
 	KeyDrafts   []markKey         `json:"key_drafts"`
 	ClockEpochs map[string]uint64 `json:"clock_epochs"`
+	// Join is the state of the enrollment checkpoint (ADR 0005, section 8);
+	// nil in marks remembered before it existed.
+	Join *markJoin `json:"join,omitempty"`
+}
+
+// markJoin is the enrollment checkpoint state of sync_club: the fixed file,
+// the code attempts, a failed join and the pinned checkpoint. Once a file is
+// fixed, the join failed or a checkpoint is pinned, a restore never takes
+// that back (ADR 0005, sections 4 and 8): otherwise a backup from before
+// fixing would let a second file be fixed, a second chance for someone who
+// overheard the code.
+type markJoin struct {
+	RequestHash []byte  `json:"request_hash,omitempty"`
+	ActiveSeen  *string `json:"active_seen_at"`
+	Path        *string `json:"path"`
+	FileHash    []byte  `json:"file_hash,omitempty"`
+	Plaintext   []byte  `json:"plaintext,omitempty"`
+	Receipt     *string `json:"receipt"`
+	FixedAt     *string `json:"fixed_at"`
+	Failed      *string `json:"failed"`
+	Attempts    int     `json:"attempts"`
+	CodeOK      *string `json:"code_ok_at"`
+	PinnedAt    *string `json:"pinned_at"`
+	Body        []byte  `json:"body,omitempty"`
+	Author      *string `json:"author"`
+}
+
+// settled reports whether j holds state a restore must keep: a fixed file,
+// a failed join or a pinned checkpoint.
+func (j *markJoin) settled() bool {
+	return j != nil && (j.Path != nil || j.Failed != nil || j.PinnedAt != nil)
 }
 
 type markACL struct {
@@ -162,6 +193,19 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read club state: %w", err)
 	}
 	m.ACLHash, m.DeviceID = aclHash.String, deviceID.String
+
+	j := &markJoin{}
+	var seen, path, receipt, fixedAt, failed, codeOK, pinnedAt, author sql.NullString
+	if err := q.QueryRowContext(ctx,
+		`SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash, checkpoint_plaintext, checkpoint_receipt,
+		   checkpoint_fixed_at, join_failed, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, checkpoint_author
+		 FROM sync_club WHERE id = 1`).
+		Scan(&j.RequestHash, &seen, &path, &j.FileHash, &j.Plaintext, &receipt, &fixedAt, &failed, &j.Attempts, &codeOK, &pinnedAt, &j.Body, &author); err != nil {
+		return nil, "", fmt.Errorf("club: read checkpoint state: %w", err)
+	}
+	j.ActiveSeen, j.Path, j.Receipt, j.FixedAt = nullPtr(seen), nullPtr(path), nullPtr(receipt), nullPtr(fixedAt)
+	j.Failed, j.CodeOK, j.PinnedAt, j.Author = nullPtr(failed), nullPtr(codeOK), nullPtr(pinnedAt), nullPtr(author)
+	m.Join = j
 
 	if err := scanAll(ctx, q, `SELECT version, hash, body, sig FROM sync_acl ORDER BY version`, func(r scanner) error {
 		var a markACL
@@ -516,6 +560,43 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_clock_epochs (scope, clock_epoch) VALUES (?, ?)
 			 ON CONFLICT (scope) DO UPDATE SET clock_epoch = MAX(clock_epoch, excluded.clock_epoch)`, s, e); err != nil {
+			return err
+		}
+	}
+	return applyJoin(ctx, tx, trusted)
+}
+
+// applyJoin carries the enrollment checkpoint state of the replaced
+// database over (ADR 0005, section 8). A fixed file, a failed join or a
+// pinned checkpoint there wins with all of its state, and the code attempts
+// never go down. Otherwise only the earlier time the device first saw itself
+// active is kept, so the 14 days for a checkpoint file never restart.
+func applyJoin(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	j := trusted.Join
+	if j == nil {
+		return nil
+	}
+	if !j.settled() {
+		if j.ActiveSeen == nil {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_active_seen_at = ?
+			WHERE id = 1 AND (join_active_seen_at IS NULL OR join_active_seen_at > ?)`, *j.ActiveSeen, *j.ActiveSeen)
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_request_hash = ?, join_active_seen_at = ?,
+		  checkpoint_path = ?, checkpoint_file_hash = ?, checkpoint_plaintext = ?, checkpoint_receipt = ?, checkpoint_fixed_at = ?,
+		  checkpoint_reread_path = NULL, checkpoint_reread_count = 0, checkpoint_reread_at = NULL, join_failed = ?,
+		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?), checkpoint_code_ok_at = ?,
+		  checkpoint_pinned_at = ?, checkpoint_body = ?, checkpoint_author = ?
+		WHERE id = 1`,
+		j.RequestHash, j.ActiveSeen, j.Path, j.FileHash, j.Plaintext, j.Receipt, j.FixedAt, j.Failed,
+		j.Attempts, j.CodeOK, j.PinnedAt, j.Body, j.Author); err != nil {
+		return err
+	}
+	if j.PinnedAt != nil && trusted.Status != StatusJoining {
+		// A pinned device never returns to "joining".
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET status = ? WHERE id = 1 AND status = ?`, trusted.Status, StatusJoining); err != nil {
 			return err
 		}
 	}

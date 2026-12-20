@@ -44,15 +44,15 @@ func newReceiveSetup(t *testing.T, approve bool) *receiveSetup {
 	return s
 }
 
-// refreshJoining refreshes b and keeps it joining. ADR 0005 section 5
+// refreshJoining refreshes b, which stays joining: ADR 0005 section 5
 // leaves the status "joining" until the checkpoint is pinned, also when an
-// ACL version lists the device active; today's join flow does not do that
-// yet and turns an approved device into a member at once, so the tests set
-// the status the join flow will keep.
+// ACL version lists the device active.
 func (s *receiveSetup) refreshJoining() {
 	s.t.Helper()
 	s.b.refresh()
-	s.b.club.status = StatusJoining
+	if st := s.b.club.Status(); st != StatusJoining {
+		s.t.Fatalf("b is %s after refresh, want joining", st)
+	}
 }
 
 // checkpoint returns an honest checkpoint for b, changed by edit.
@@ -564,12 +564,14 @@ func TestCheckpointNeedsAJoinRequest(t *testing.T) {
 }
 
 // TestCheckpointOnlyWhileJoining checks that a device that already is a
-// member (it joined with today's flow and kept its join request hash)
-// never looks for a checkpoint and never stores a failed join, whatever
+// member (it pinned its checkpoint and kept its join request hash) never
+// looks for a checkpoint again and never stores a failed join, whatever
 // the folder holds and however much time passed.
 func TestCheckpointOnlyWhileJoining(t *testing.T) {
 	s := newReceiveSetup(t, true)
-	s.b.refresh() // today's flow: approved means member
+	var reqHash [32]byte
+	copy(reqHash[:], storedRequestHash(t, s.b))
+	s.b.complete(s.a.writeCheckpoint(s.a.honestCheckpoint(s.b, reqHash)))
 	if s.b.club.Status() != StatusMember || len(storedRequestHash(t, s.b)) != sha256.Size {
 		t.Fatalf("status %s", s.b.club.Status())
 	}
@@ -591,7 +593,8 @@ func TestCheckpointOnlyWhileJoining(t *testing.T) {
 }
 
 // TestCheckpointReceiveLeavesJoinFlow checks that receiving a checkpoint
-// does not change the status, the ACL or the request of today's join flow.
+// does not change the status, the ACL or the request, and that an approval
+// alone does not end "joining".
 func TestCheckpointReceiveLeavesJoinFlow(t *testing.T) {
 	s := newReceiveSetup(t, false)
 	s.mem.Put(s.newPath(), s.file(s.checkpoint(nil)))
@@ -605,8 +608,5 @@ func TestCheckpointReceiveLeavesJoinFlow(t *testing.T) {
 	if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
 		t.Fatal(err)
 	}
-	s.b.refresh()
-	if s.b.club.Status() != StatusMember {
-		t.Fatalf("status after approval %s", s.b.club.Status())
-	}
+	s.refreshJoining()
 }

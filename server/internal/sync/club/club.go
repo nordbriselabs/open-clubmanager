@@ -66,6 +66,10 @@ type Club struct {
 	// blocked is why sync is blocked after a restore, or "" (see
 	// CarryOverSyncState).
 	blocked string
+	// aclSeen maps the SHA-256 of every ACL file the last Refresh found in
+	// the storage to its version, so pinning can tell a named file that does
+	// not verify from one still syncing.
+	aclSeen map[[32]byte]uint64
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
 	// CheckpointRereads replaces DefaultCheckpointRereads in tests.
@@ -88,6 +92,13 @@ func (c *Club) head() *acl.Version {
 		return nil
 	}
 	return c.chain[len(c.chain)-1]
+}
+
+// isAdmin reports whether this device may act as an admin device: a member
+// (a joining device has not pinned its checkpoint yet, ADR 0005 section 5)
+// with rw on admin in head. Callers hold c.mu.
+func (c *Club) isAdmin(head *acl.Version) bool {
+	return head != nil && c.status == StatusMember && head.IsAdmin(c.dev.ID)
 }
 
 // Chain returns the accepted ACL chain, version 1 first.
@@ -411,12 +422,37 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	chain, rejected := acl.Resolve(c.genesis, append(cands, cached...))
 
 	var accepted uint64
-	var acceptedHash sql.NullString
-	if err := c.db.QueryRowContext(ctx, `SELECT acl_version, acl_hash FROM sync_club WHERE id = 1`).Scan(&accepted, &acceptedHash); err != nil {
+	var acceptedHash, inviteID, pinnedAt sql.NullString
+	var pinnedBody []byte
+	if err := c.db.QueryRowContext(ctx, `SELECT acl_version, acl_hash, join_invite_id, checkpoint_pinned_at, checkpoint_body FROM sync_club WHERE id = 1`).
+		Scan(&accepted, &acceptedHash, &inviteID, &pinnedAt, &pinnedBody); err != nil {
 		return nil, err
 	}
 	if err := acl.CheckRollback(chain, accepted); err != nil {
 		return nil, err
+	}
+	pinned := pinnedAt.Valid
+	if pinned {
+		// After pinning the checkpoint, its ACL version is kept unless the
+		// root key selects another branch (§8.4).
+		version, sum, err := pinnedACL(pinnedBody)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkPinnedChain(c.chain, chain, version, sum); err != nil {
+			return nil, err
+		}
+	}
+	// A device that joined with an invite stays "joining" until it pinned
+	// its checkpoint (ADR 0005, section 5), also once an ACL version lists
+	// it active. A device that created the club or recovered with the root
+	// key has no invite. Devices that are members already are not affected.
+	awaitsCheckpoint := c.status == StatusJoining && inviteID.Valid && !pinned
+	seen := map[[32]byte]uint64{}
+	for _, cand := range cands {
+		if e, ok := layout.Parse(cand.Path); ok && e.Kind == layout.KindACL {
+			seen[sha256.Sum256(cand.Raw)] = e.Version
+		}
 	}
 
 	res := &RefreshResult{Rejected: rejected}
@@ -443,7 +479,14 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			if !d.Active() {
 				status = StatusRevoked
 			}
+		} else if pinned {
+			// A root-signed fork resolution selected a branch that does not
+			// admit this device: it is not a member (§8.4).
+			status = StatusRevoked
 		}
+	}
+	if awaitsCheckpoint && status == StatusMember {
+		status = StatusJoining
 	}
 	res.Head = head
 	if status == StatusJoining && c.status == StatusJoining {
@@ -485,9 +528,10 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	c.chain, c.status = chain, status
+	c.chain, c.status, c.aclSeen = chain, status, seen
 
-	if head != nil {
+	// No scope key is fetched or unwrapped before the checkpoint is pinned.
+	if head != nil && status != StatusJoining {
 		if err := c.syncKeys(ctx, head, res); err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club/clubtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -83,10 +84,13 @@ func (n *node) admit(m *node, role string) {
 		n.t.Fatalf("%s join: %v", m.name, err)
 	}
 	m.attach(c)
-	if _, err := n.club.Approve(ctx, m.dev.ID); err != nil {
+	code, err := clubtest.Approve(ctx, n.club, n.tr, m.dev.ID)
+	if err != nil {
 		n.t.Fatalf("approve %s: %v", m.name, err)
 	}
-	m.refresh()
+	if _, err := clubtest.Complete(ctx, m.club, code); err != nil {
+		n.t.Fatalf("%s checkpoint: %v", m.name, err)
+	}
 	if m.club.Status() != club.StatusMember {
 		n.t.Fatalf("%s is %s after approval", m.name, m.club.Status())
 	}
