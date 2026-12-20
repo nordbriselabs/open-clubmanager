@@ -441,7 +441,15 @@ See `server/internal/handlers/prerestore.go`.
    fails while a migration has no entry, a table has no row or a column is
    `NULL` in every row. A migration that drops rows on purpose (only rows that
    cannot hold user data) lists the table in `upgradeDroppedTables`.
+   `TestRestoreBackupOfEverySchemaVersion`
+   (`server/internal/handlers/backup_compat_test.go`) restores a backup at
+   every schema version through the API, so new versions are covered there
+   without further work; `TestRestorePrismaBackup` covers backups from before
+   the goose migrations.
 5. A migration that changes a synced table raises `segment.SchemaVersion` and
    adds an upcaster in `server/internal/sync/engine/upcast.go`
    (`docs/sync-protocol.md` §16), and gets an update note, since devices must
-   all be updated to keep receiving each other's changes.
+   all be updated to keep receiving each other's changes. It also extends
+   `compatOps` and `checkCompatState` in
+   `server/internal/sync/engine/upcast_every_schema_test.go` with what the new
+   version can write; the test fails until then.
