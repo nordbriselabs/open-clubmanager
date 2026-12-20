@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -415,15 +416,25 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		_, err = c.JoinStep(ctx)
 	}
 	var rep *engine.Report
-	if err == nil {
-		rep, err = eng.Sync(ctx)
-	}
-	if err == nil && rep.UploadErr != nil {
-		err = rep.UploadErr
-	}
 	var reqs []club.JoinRequest
-	if err == nil && c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
-		reqs, err = c.JoinRequests(ctx)
+	reqsRead := false
+	if err == nil {
+		var syncErr, finishErr, reqErr error
+		rep, syncErr = eng.Sync(ctx)
+		if syncErr == nil && rep.UploadErr != nil {
+			syncErr = rep.UploadErr
+		}
+		// A device that pinned its checkpoint writes its completion note
+		// until it read it back, then deletes the checkpoint file, on every
+		// sync (ADR 0005, section 3), also after a failed data exchange.
+		// The first attempt was made right after pinning.
+		finishErr = c.FinishJoin(ctx)
+		// Neither error keeps an admin device from seeing join requests.
+		if c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
+			reqs, reqErr = c.JoinRequests(ctx)
+		}
+		reqsRead = reqErr == nil
+		err = joinSyncErrors(syncErr, finishErr, reqErr)
 	}
 
 	s.mu.Lock()
@@ -441,12 +452,14 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		return s.Status(ctx)
 	}
 	if s.club == c {
+		if reqsRead {
+			s.requests = reqs
+		}
 		if err != nil {
 			s.lastErr = err.Error()
 		} else {
 			s.lastErr = ""
 			s.lastSync = s.Now()
-			s.requests = reqs
 			s.lostOwn += len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
 			s.incomplete = len(rep.Incomplete)
@@ -454,6 +467,49 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	}
 	s.mu.Unlock()
 	return s.Status(ctx)
+}
+
+// syncErrors are the errors of several steps of one sync. Its message names
+// each distinct message once, since several steps often fail for the same
+// reason (a blocked club, an unreachable folder) and the message is shown
+// in the UI; Unwrap keeps every error for errors.Is and errors.As.
+type syncErrors []error
+
+func (e syncErrors) Error() string {
+	var b strings.Builder
+	seen := make(map[string]bool, len(e))
+	for _, err := range e {
+		msg := err.Error()
+		if seen[msg] {
+			continue
+		}
+		seen[msg] = true
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(msg)
+	}
+	return b.String()
+}
+
+func (e syncErrors) Unwrap() []error { return e }
+
+// joinSyncErrors is errors.Join with a de-duplicated message: nil for no
+// error, the error itself for one, else a syncErrors.
+func joinSyncErrors(errs ...error) error {
+	var out syncErrors
+	for _, err := range errs {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	switch len(out) {
+	case 0:
+		return nil
+	case 1:
+		return out[0]
+	}
+	return out
 }
 
 // joinFailedLocked forgets the club if err says the join failed at the

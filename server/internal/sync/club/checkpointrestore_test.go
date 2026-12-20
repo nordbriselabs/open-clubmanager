@@ -19,7 +19,8 @@ func joinColumns(t *testing.T, conn *sql.DB) string {
 		ifnull(checkpoint_path, '') || '|' || hex(ifnull(checkpoint_file_hash, '')) || '|' || hex(ifnull(checkpoint_plaintext, '')) || '|' ||
 		ifnull(checkpoint_receipt, '') || '|' || ifnull(checkpoint_fixed_at, '') || '|' || ifnull(join_failed, '') || '|' ||
 		checkpoint_code_attempts || '|' || ifnull(checkpoint_code_ok_at, '') || '|' || ifnull(checkpoint_pinned_at, '') || '|' ||
-		hex(ifnull(checkpoint_body, '')) || '|' || ifnull(checkpoint_author, '') FROM sync_club`)
+		hex(ifnull(checkpoint_body, '')) || '|' || ifnull(checkpoint_author, '') || '|' ||
+		hex(ifnull(checkpoint_done, '')) || '|' || ifnull(checkpoint_done_at, '') || '|' || ifnull(checkpoint_deleted_at, '') FROM sync_club`)
 }
 
 // reopen opens the club of a restored database for b, with b's clock.

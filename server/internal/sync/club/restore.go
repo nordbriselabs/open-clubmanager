@@ -84,6 +84,12 @@ type markJoin struct {
 	PinnedAt    *string `json:"pinned_at"`
 	Body        []byte  `json:"body,omitempty"`
 	Author      *string `json:"author"`
+	// Done is the exact bytes of the completion note, DoneAt when it was
+	// recorded as written and DeletedAt when the fixed checkpoint file was
+	// deleted (ADR 0005, section 3).
+	Done      []byte  `json:"done,omitempty"`
+	DoneAt    *string `json:"done_at,omitempty"`
+	DeletedAt *string `json:"deleted_at,omitempty"`
 	// Required is sync_club.checkpoint_required: the device joined with an
 	// invite and has to pin a checkpoint. A restore never drops it.
 	Required bool `json:"checkpoint_required,omitempty"`
@@ -198,18 +204,19 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 	m.ACLHash, m.DeviceID = aclHash.String, deviceID.String
 
 	j := &markJoin{}
-	var seen, path, receipt, fixedAt, failed, codeOK, pinnedAt, author sql.NullString
+	var seen, path, receipt, fixedAt, failed, codeOK, pinnedAt, author, doneAt, deletedAt sql.NullString
 	if err := q.QueryRowContext(ctx,
 		`SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash, checkpoint_plaintext, checkpoint_receipt,
 		   checkpoint_fixed_at, join_failed, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, checkpoint_author,
-		   checkpoint_required = 1
+		   checkpoint_required = 1, checkpoint_done, checkpoint_done_at, checkpoint_deleted_at
 		 FROM sync_club WHERE id = 1`).
 		Scan(&j.RequestHash, &seen, &path, &j.FileHash, &j.Plaintext, &receipt, &fixedAt, &failed, &j.Attempts, &codeOK, &pinnedAt, &j.Body, &author,
-			&j.Required); err != nil {
+			&j.Required, &j.Done, &doneAt, &deletedAt); err != nil {
 		return nil, "", fmt.Errorf("club: read checkpoint state: %w", err)
 	}
 	j.ActiveSeen, j.Path, j.Receipt, j.FixedAt = nullPtr(seen), nullPtr(path), nullPtr(receipt), nullPtr(fixedAt)
 	j.Failed, j.CodeOK, j.PinnedAt, j.Author = nullPtr(failed), nullPtr(codeOK), nullPtr(pinnedAt), nullPtr(author)
+	j.DoneAt, j.DeletedAt = nullPtr(doneAt), nullPtr(deletedAt)
 	m.Join = j
 
 	if err := scanAll(ctx, q, `SELECT version, hash, body, sig FROM sync_acl ORDER BY version`, func(r scanner) error {
@@ -606,7 +613,9 @@ func (j *markJoin) stage() int {
 // the pinned checkpoint and a failed join, the database at the later stage
 // wins (of two pinned checkpoints, the one at the higher ACL version; on a
 // tie the replaced database), and a value the restored database has is
-// never removed by one the replaced database lacks.
+// never removed by one the replaced database lacks. The completion note's
+// bytes, its record and the deletion of the checkpoint file go with the
+// pinned checkpoint that wins; for the same checkpoint the set value wins.
 func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	// The duty to pin a checkpoint: the replaced database's duty is never
 	// dropped. The backup's duty stays only while the replaced database is
@@ -677,10 +686,18 @@ func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) erro
 		  checkpoint_reread_path = NULL, checkpoint_reread_count = 0, checkpoint_reread_at = NULL,
 		  join_failed = COALESCE(?, join_failed), checkpoint_code_ok_at = COALESCE(?, checkpoint_code_ok_at),
 		  checkpoint_pinned_at = COALESCE(?, checkpoint_pinned_at), checkpoint_body = COALESCE(?, checkpoint_body),
-		  checkpoint_author = COALESCE(?, checkpoint_author)
+		  checkpoint_author = COALESCE(?, checkpoint_author),
+		  -- The completion note belongs to the pinned checkpoint: the
+		  -- replaced database's note state wins, and the restored one's is
+		  -- kept only for the same checkpoint body (checkpoint_body is read
+		  -- before this statement changes it).
+		  checkpoint_done = CASE WHEN ? IS NOT NULL THEN ? WHEN checkpoint_body = ? THEN checkpoint_done END,
+		  checkpoint_done_at = CASE WHEN ? IS NOT NULL THEN ? WHEN checkpoint_body = ? THEN checkpoint_done_at END,
+		  checkpoint_deleted_at = CASE WHEN ? IS NOT NULL THEN ? WHEN checkpoint_body = ? THEN checkpoint_deleted_at END
 		WHERE id = 1`,
 		blob(j.RequestHash), j.Path, blob(j.FileHash), blob(j.Plaintext), j.Receipt, j.FixedAt, j.Failed,
-		j.CodeOK, j.PinnedAt, blob(j.Body), j.Author); err != nil {
+		j.CodeOK, j.PinnedAt, blob(j.Body), j.Author,
+		blob(j.Done), blob(j.Done), blob(j.Body), j.DoneAt, j.DoneAt, blob(j.Body), j.DeletedAt, j.DeletedAt, blob(j.Body)); err != nil {
 		return err
 	}
 	if j.PinnedAt != nil && trusted.Status != StatusJoining {
