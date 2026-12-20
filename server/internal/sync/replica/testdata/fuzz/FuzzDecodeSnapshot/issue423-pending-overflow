@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"rows\":[],\"pending\":[{\"t\":\"members\",\"pk\":{\"id\":\"m\"},\"set\":{\"comment\":-1e700},\"clock\":{\"e\":1,\"h\":\"0000019a1b2c-0001\",\"d\":\"aaaaaaaaaaaaaaaaaaaaaaaaaa\"}}]}")

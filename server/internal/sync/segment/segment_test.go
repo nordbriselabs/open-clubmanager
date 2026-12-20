@@ -120,6 +120,49 @@ func TestHeaderStrict(t *testing.T) {
 	}
 }
 
+// A number in pk or set that is neither an int64 nor a finite float64 makes
+// the segment malformed (issue #423); large valid numbers still read and
+// encode again.
+func TestDecodeOpsNumberRange(t *testing.T) {
+	ops := func(pk, set string) []byte {
+		return []byte(`[{"t":"members","pk":{"id":` + pk + `},"hlc":"0000019a1b2c-0001","set":{"n":` + set + `}}]`)
+	}
+	for _, tc := range []struct{ name, pk, set string }{
+		{"set 1e700", `"m"`, `1e700`},
+		{"set -1e700", `"m"`, `-1e700`},
+		{"pk 1e700", `1e700`, `1`},
+		{"pk -1e700", `-1e700`, `1`},
+	} {
+		if got, err := DecodeOps(ops(tc.pk, tc.set)); !errors.Is(err, ErrMalformed) || !errors.Is(err, op.ErrNumber) {
+			t.Errorf("%s: %+v, %v; want ErrMalformed for the number", tc.name, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		text string
+		want any
+	}{
+		{"1e300", 1e300},
+		{"-1e300", -1e300},
+		{"9223372036854775807", int64(9223372036854775807)},
+		{"-9223372036854775808", int64(-9223372036854775808)},
+	} {
+		got, err := DecodeOps(ops(tc.text, tc.text))
+		if err != nil || got[0].Set["n"] != tc.want || got[0].PK["id"] != tc.want {
+			t.Errorf("%s: %+v, %v", tc.text, got, err)
+			continue
+		}
+		enc, err := EncodeOps(got)
+		if err != nil {
+			t.Errorf("%s: encode: %v", tc.text, err)
+			continue
+		}
+		back, err := DecodeOps(enc)
+		if err != nil || back[0].Set["n"] != tc.want {
+			t.Errorf("%s: round trip via %s: %+v, %v", tc.text, enc, back, err)
+		}
+	}
+}
+
 func TestDecompressionLimits(t *testing.T) {
 	var buf bytes.Buffer
 	w := gzip.NewWriter(&buf)

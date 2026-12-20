@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -194,8 +195,14 @@ func Validate(ctx context.Context, tx Queryer, schema int, scope db.Scope, o *op
 		if !ok || c == "updated_at" {
 			return bad("%s: column %q", o.T, c)
 		}
-		switch v.(type) {
-		case nil, string, int64, float64, bool:
+		switch x := v.(type) {
+		case nil, string, int64, bool:
+		case float64:
+			// §10: numbers are int64 or finite doubles. NaN and infinity
+			// cannot be written as JSON again (history, snapshots).
+			if math.IsInf(x, 0) || math.IsNaN(x) {
+				return bad("%s.%s: %v", o.T, c, op.ErrNumber)
+			}
 		default:
 			return bad("%s.%s: value of type %T", o.T, c, v)
 		}

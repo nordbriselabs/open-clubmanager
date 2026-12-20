@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -104,7 +105,11 @@ func conflictCandidates(ctx context.Context, tx *sql.Tx, t db.Table, col string,
 		case err != nil:
 			return nil, err
 		case v != nil:
-			add(op.EncodeValue(v))
+			text, err := op.EncodeValue(v)
+			if err != nil {
+				return nil, fmt.Errorf("store: %s.%s of %s: %w", t.Name, col, pkText, err)
+			}
+			add(text)
 		}
 	}
 	rows, err := tx.QueryContext(ctx,
