@@ -239,14 +239,22 @@ func TestCancelJoin(t *testing.T) {
 		t.Fatalf("cancel as member: %v", err)
 	}
 
-	// An approval that arrived before the cancel wins.
+	// A device whose checkpoint is pinned is a member and cannot cancel.
 	c := newNode(t, "c", mem)
 	c.join(a.invite(acl.RoleCoach))
-	if _, err := a.club.Approve(ctx, c.dev.ID); err != nil {
-		t.Fatal(err)
-	}
+	c.complete(a.approve(c))
 	if err := c.club.CancelJoin(ctx); !errors.Is(err, ErrNotJoining) || c.club.Status() != StatusMember {
-		t.Fatalf("cancel after approval: %v, status %s", err, c.club.Status())
+		t.Fatalf("cancel after pinning: %v, status %s", err, c.club.Status())
+	}
+
+	// An approved device that has not pinned its checkpoint is still
+	// joining (ADR 0005, section 5) and may cancel; the admin then sees the
+	// join unfinished and revokes it.
+	d := newNode(t, "d", mem)
+	d.join(a.invite(acl.RoleCoach))
+	a.approve(d)
+	if err := d.club.CancelJoin(ctx); err != nil || d.inClub() {
+		t.Fatalf("cancel after approval, before pinning: %v", err)
 	}
 }
 

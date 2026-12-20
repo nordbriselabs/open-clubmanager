@@ -59,6 +59,40 @@ type RestoreMarks struct {
 	Keys        []markKey         `json:"keys"`
 	KeyDrafts   []markKey         `json:"key_drafts"`
 	ClockEpochs map[string]uint64 `json:"clock_epochs"`
+	// Join is the state of the enrollment checkpoint (ADR 0005, section 8);
+	// nil in marks remembered before it existed.
+	Join *markJoin `json:"join,omitempty"`
+}
+
+// markJoin is the enrollment checkpoint state of sync_club: the fixed file,
+// the code attempts, a failed join and the pinned checkpoint. Once a file is
+// fixed, the join failed or a checkpoint is pinned, a restore never takes
+// that back (ADR 0005, sections 4 and 8): otherwise a backup from before
+// fixing would let a second file be fixed, a second chance for someone who
+// overheard the code.
+type markJoin struct {
+	RequestHash []byte  `json:"request_hash,omitempty"`
+	ActiveSeen  *string `json:"active_seen_at"`
+	Path        *string `json:"path"`
+	FileHash    []byte  `json:"file_hash,omitempty"`
+	Plaintext   []byte  `json:"plaintext,omitempty"`
+	Receipt     *string `json:"receipt"`
+	FixedAt     *string `json:"fixed_at"`
+	Failed      *string `json:"failed"`
+	Attempts    int     `json:"attempts"`
+	CodeOK      *string `json:"code_ok_at"`
+	PinnedAt    *string `json:"pinned_at"`
+	Body        []byte  `json:"body,omitempty"`
+	Author      *string `json:"author"`
+	// Required is sync_club.checkpoint_required: the device joined with an
+	// invite and has to pin a checkpoint. A restore never drops it.
+	Required bool `json:"checkpoint_required,omitempty"`
+}
+
+// settled reports whether j holds state a restore must keep: a fixed file,
+// a failed join or a pinned checkpoint.
+func (j *markJoin) settled() bool {
+	return j != nil && (j.Path != nil || j.Failed != nil || j.PinnedAt != nil)
 }
 
 type markACL struct {
@@ -162,6 +196,21 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read club state: %w", err)
 	}
 	m.ACLHash, m.DeviceID = aclHash.String, deviceID.String
+
+	j := &markJoin{}
+	var seen, path, receipt, fixedAt, failed, codeOK, pinnedAt, author sql.NullString
+	if err := q.QueryRowContext(ctx,
+		`SELECT join_request_hash, join_active_seen_at, checkpoint_path, checkpoint_file_hash, checkpoint_plaintext, checkpoint_receipt,
+		   checkpoint_fixed_at, join_failed, checkpoint_code_attempts, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, checkpoint_author,
+		   checkpoint_required = 1
+		 FROM sync_club WHERE id = 1`).
+		Scan(&j.RequestHash, &seen, &path, &j.FileHash, &j.Plaintext, &receipt, &fixedAt, &failed, &j.Attempts, &codeOK, &pinnedAt, &j.Body, &author,
+			&j.Required); err != nil {
+		return nil, "", fmt.Errorf("club: read checkpoint state: %w", err)
+	}
+	j.ActiveSeen, j.Path, j.Receipt, j.FixedAt = nullPtr(seen), nullPtr(path), nullPtr(receipt), nullPtr(fixedAt)
+	j.Failed, j.CodeOK, j.PinnedAt, j.Author = nullPtr(failed), nullPtr(codeOK), nullPtr(pinnedAt), nullPtr(author)
+	m.Join = j
 
 	if err := scanAll(ctx, q, `SELECT version, hash, body, sig FROM sync_acl ORDER BY version`, func(r scanner) error {
 		var a markACL
@@ -519,7 +568,163 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			return err
 		}
 	}
+	return applyJoin(ctx, tx, trusted, res)
+}
+
+// Stages of the enrollment checkpoint state, in the order a restore keeps
+// them (ADR 0005, section 8): a failed join beats a pinned checkpoint, which
+// beats an accepted code, which beats a fixed file.
+const (
+	joinStageNone = iota
+	joinStageFixed
+	joinStageCodeOK
+	joinStagePinned
+	joinStageFailed
+)
+
+// stage returns the stage of j.
+func (j *markJoin) stage() int {
+	switch {
+	case j.Failed != nil:
+		return joinStageFailed
+	case j.PinnedAt != nil:
+		return joinStagePinned
+	case j.CodeOK != nil:
+		return joinStageCodeOK
+	case j.Path != nil:
+		return joinStageFixed
+	}
+	return joinStageNone
+}
+
+// applyJoin carries the enrollment checkpoint state of the replaced
+// database over (ADR 0005, section 8), also from marks remembered without
+// it (trusted.Join nil). The merge is monotonic: the replaced
+// database's duty to pin a checkpoint is never dropped, the code attempts never go down and the
+// earlier time the device first saw itself active is kept, so the 14 days
+// for a checkpoint file never restart. Of the fixed file, the accepted code,
+// the pinned checkpoint and a failed join, the database at the later stage
+// wins (of two pinned checkpoints, the one at the higher ACL version; on a
+// tie the replaced database), and a value the restored database has is
+// never removed by one the replaced database lacks.
+func applyJoin(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
+	// The duty to pin a checkpoint: the replaced database's duty is never
+	// dropped. The backup's duty stays only while the replaced database is
+	// itself still a pending join without scope keys and streams (the rule
+	// of migration 34). Otherwise the replaced database shows that the
+	// device became a member without a checkpoint (it joined before the
+	// checkpoint existed), and a backup from while its request was still
+	// open (migrated with the duty) must not lock it out: apply took over
+	// its status, keys and streams.
+	//
+	// Migration 34 looks at all rows of sync_streams, the marks hold only
+	// this device's own streams. Rows of other devices' streams are
+	// positions of pulled segments, and pulling needs a scope key, so a
+	// replaced database with such rows also has keys and fails the check
+	// on the keys.
+	keepBackupDuty := trusted.Status == StatusJoining && len(trusted.Keys) == 0 && len(trusted.Streams) == 0
+	j := trusted.Join
+	if j == nil {
+		// Marks remembered before the join state existed: the replaced
+		// database had no duty to carry over (Required false), but the
+		// rule above still decides on the backup's duty.
+		_, err := tx.ExecContext(ctx, `UPDATE sync_club SET
+			  checkpoint_required = CASE WHEN ? THEN checkpoint_required ELSE 0 END
+			WHERE id = 1`, keepBackupDuty)
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET
+		  checkpoint_required = CASE WHEN ? THEN 1 WHEN ? THEN checkpoint_required ELSE 0 END,
+		  checkpoint_code_attempts = MAX(checkpoint_code_attempts, ?),
+		  join_active_seen_at = CASE WHEN ? IS NOT NULL AND (join_active_seen_at IS NULL OR join_active_seen_at > ?) THEN ? ELSE join_active_seen_at END
+		WHERE id = 1`, j.Required, keepBackupDuty, j.Attempts, j.ActiveSeen, j.ActiveSeen, j.ActiveSeen); err != nil {
+		return err
+	}
+	if !j.settled() {
+		// The restored database's state stays. If it pinned its checkpoint,
+		// its own status does too: apply may have taken over the replaced
+		// database's "joining" with its ACL chain.
+		if res.Join != nil && res.Join.PinnedAt != nil && res.Status != StatusJoining {
+			return setPinnedStatus(ctx, tx, res.Status)
+		}
+		return nil
+	}
+	have := &markJoin{}
+	var path, codeOK, pinnedAt, failed sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT checkpoint_path, checkpoint_code_ok_at, checkpoint_pinned_at, checkpoint_body, join_failed FROM sync_club WHERE id = 1`).
+		Scan(&path, &codeOK, &pinnedAt, &have.Body, &failed); err != nil {
+		return err
+	}
+	have.Path, have.CodeOK, have.PinnedAt, have.Failed = nullPtr(path), nullPtr(codeOK), nullPtr(pinnedAt), nullPtr(failed)
+	keep, err := laterJoinStage(have, j)
+	if err != nil {
+		return err
+	}
+	if keep {
+		// The restored database's later state stays. If it pinned its
+		// checkpoint, its own status does too: apply may have taken over
+		// the replaced database's "joining" with its ACL chain, but a
+		// pinned device never returns to "joining".
+		if have.PinnedAt != nil && res.Status != StatusJoining {
+			return setPinnedStatus(ctx, tx, res.Status)
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET join_request_hash = COALESCE(?, join_request_hash),
+		  checkpoint_path = COALESCE(?, checkpoint_path), checkpoint_file_hash = COALESCE(?, checkpoint_file_hash),
+		  checkpoint_plaintext = COALESCE(?, checkpoint_plaintext), checkpoint_receipt = COALESCE(?, checkpoint_receipt),
+		  checkpoint_fixed_at = COALESCE(?, checkpoint_fixed_at),
+		  checkpoint_reread_path = NULL, checkpoint_reread_count = 0, checkpoint_reread_at = NULL,
+		  join_failed = COALESCE(?, join_failed), checkpoint_code_ok_at = COALESCE(?, checkpoint_code_ok_at),
+		  checkpoint_pinned_at = COALESCE(?, checkpoint_pinned_at), checkpoint_body = COALESCE(?, checkpoint_body),
+		  checkpoint_author = COALESCE(?, checkpoint_author)
+		WHERE id = 1`,
+		blob(j.RequestHash), j.Path, blob(j.FileHash), blob(j.Plaintext), j.Receipt, j.FixedAt, j.Failed,
+		j.CodeOK, j.PinnedAt, blob(j.Body), j.Author); err != nil {
+		return err
+	}
+	if j.PinnedAt != nil && trusted.Status != StatusJoining {
+		// A pinned device never returns to "joining".
+		return setPinnedStatus(ctx, tx, trusted.Status)
+	}
 	return nil
+}
+
+// setPinnedStatus sets the status of a device with a pinned checkpoint that
+// the restore left at "joining".
+func setPinnedStatus(ctx context.Context, tx *sql.Tx, status string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE sync_club SET status = ? WHERE id = 1 AND status = ?`, status, StatusJoining)
+	return err
+}
+
+// laterJoinStage reports whether the restored database's checkpoint state
+// have is at a later stage than the replaced database's j, so the restore
+// keeps it. Of two pinned checkpoints the one at the higher ACL version is
+// later (§8.4).
+func laterJoinStage(have, j *markJoin) (bool, error) {
+	if have.stage() != j.stage() {
+		return have.stage() > j.stage(), nil
+	}
+	if j.stage() != joinStagePinned {
+		return false, nil
+	}
+	mine, _, err := pinnedACL(have.Body)
+	if err != nil {
+		return false, err
+	}
+	theirs, _, err := pinnedACL(j.Body)
+	if err != nil {
+		return false, err
+	}
+	return mine > theirs, nil
+}
+
+// blob is b as a query argument: NULL for a nil slice.
+func blob(b []byte) any {
+	if b == nil {
+		return nil
+	}
+	return b
 }
 
 // raiseClock sets the restored HLC to the replaced one if that is later.

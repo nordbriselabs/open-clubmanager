@@ -67,7 +67,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next 
 	var rootAge age.Identity
 	if root != nil {
 		author, signer, rootAge = acl.AuthorRoot, root.Sign, root.Age
-	} else if !head.IsAdmin(c.dev.ID) {
+	} else if !c.isAdmin(head) {
 		return nil, ErrNotAdmin
 	}
 	ts, err := c.tick(ctx)
