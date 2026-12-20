@@ -221,6 +221,27 @@ func TestLocalFolderRenameFallback(t *testing.T) {
 	}
 }
 
+// TestLocalFolderRejectsDirectory checks that a directory in place of a file
+// is reported like a missing file by Get and GetLimited (issue #431).
+func TestLocalFolderRejectsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	lf, err := OpenLocalFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	if err := os.Mkdir(filepath.Join(dir, "dir.ckp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := lf.Get(ctx, "dir.ckp"); !errors.Is(err, ErrNotExist) {
+		t.Errorf("Get on a directory = %v, want ErrNotExist", err)
+	}
+	if _, err := lf.GetLimited(ctx, "dir.ckp", 100); !errors.Is(err, ErrNotExist) {
+		t.Errorf("GetLimited on a directory = %v, want ErrNotExist", err)
+	}
+}
+
 func TestLocalFolderMissingDir(t *testing.T) {
 	if _, err := OpenLocalFolder(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Error("opened a missing folder")
