@@ -677,6 +677,47 @@ func TestRestoreKeepsTheRecordOfTheSameCheckpoint(t *testing.T) {
 	}
 }
 
+func TestRestoreDropsTheRecordOfAnotherCheckpoint(t *testing.T) {
+	// The replaced database pinned another checkpoint body without a
+	// record; the backup recorded its note and the deletion. On the tie the
+	// replaced database wins, and the backup's record belongs to another
+	// checkpoint: it is not kept.
+	s := newDoneSetup(t)
+	s.nt.createErr[s.donePath] = errors.New("disk full")
+	s.pin()
+	replaced := openCopy(t, backupOf(t, s.b.conn))
+	// Another body that still decodes: the same JSON with a trailing space.
+	if _, err := replaced.Exec(`UPDATE sync_club SET checkpoint_body = CAST(checkpoint_body || ' ' AS BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	var otherBody []byte
+	if err := replaced.QueryRow(`SELECT checkpoint_body FROM sync_club`).Scan(&otherBody); err != nil {
+		t.Fatal(err)
+	}
+	delete(s.nt.createErr, s.donePath)
+	if err := s.finish(); err != nil {
+		t.Fatal(err)
+	}
+	s.expectFinished()
+	backup := backupOf(t, s.b.conn)
+
+	restored, reason := restoreOver(t, replaced, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	var body, done []byte
+	var doneAt, deletedAt *string
+	if err := restored.QueryRow(`SELECT checkpoint_body, checkpoint_done, checkpoint_done_at, checkpoint_deleted_at FROM sync_club`).
+		Scan(&body, &done, &doneAt, &deletedAt); err != nil {
+		t.Fatal(err)
+	}
+	// The replaced database's values: its body, its stored note, no record.
+	if !bytes.Equal(body, otherBody) || !bytes.Equal(done, s.note) || doneAt != nil || deletedAt != nil {
+		t.Fatalf("after restore: replaced body %v, own note %v, done_at %v, deleted_at %v",
+			bytes.Equal(body, otherBody), bytes.Equal(done, s.note), doneAt != nil, deletedAt != nil)
+	}
+}
+
 func TestRememberedMarksKeepTheNoteState(t *testing.T) {
 	// Marks remembered by a blocked restore keep the note, its record and
 	// the deletion (JSON round trip).
