@@ -63,17 +63,50 @@ const (
 // it started (ADR 0005, section 7: the sync status names the replacement).
 type ScopeStart struct {
 	Scope db.Scope
-	// Reason is one of the Start* values: the first deviation found.
+	// Reason is one of the Start* values: the first deviation found, at the
+	// pinned snapshot (kind "snapshot") or at the oldest candidate base
+	// (kind "streams"). It is never overwritten by a later candidate.
 	Reason string
-	// SecurityWarning is set when a deviation is one an honest folder and
-	// honest devices never produce.
+	// SecurityWarning belongs to Reason: it is set when that deviation is
+	// one an honest folder and honest devices never produce.
 	SecurityWarning bool
-	// Author is the snapshot author a warning names (StartFloorHash,
-	// StartReplayDifferent), or "".
+	// Author is the snapshot author the warning of Reason names
+	// (StartFloorHash, StartReplayDifferent), or "".
 	Author string
+	// ReplacementIssues lists, in the order found, the replacement
+	// candidates (ADR 0005, section 7) that were refused after Reason, each
+	// with its own reason, warning and author.
+	ReplacementIssues []ReplacementIssue
 	// Replacement is the path of the snapshot the scope started from
 	// instead of the pinned base; "" while the scope is incomplete.
 	Replacement string
+}
+
+// ReplacementIssue is a replacement candidate that was refused for a
+// reason worth reporting.
+type ReplacementIssue struct {
+	// Path is the candidate snapshot's path.
+	Path string
+	// Reason is StartFloorHash, StartReplayDifferent or
+	// StartReplayUnverified.
+	Reason string
+	// SecurityWarning is set as for ScopeStart.Reason.
+	SecurityWarning bool
+	// Author is the candidate's author when the warning names one, or "".
+	Author string
+}
+
+// note records a deviation of the snapshot at path. A deviation of a
+// replacement candidate goes to ReplacementIssues; any other sets Reason,
+// SecurityWarning and Author unless a first deviation is already recorded.
+func (st *ScopeStart) note(replacement bool, path, reason string, warning bool, author string) {
+	if replacement {
+		st.ReplacementIssues = append(st.ReplacementIssues, ReplacementIssue{Path: path, Reason: reason, SecurityWarning: warning, Author: author})
+		return
+	}
+	if st.Reason == "" {
+		st.Reason, st.SecurityWarning, st.Author = reason, warning, author
+	}
 }
 
 // pinnedScope returns the entry of scope s in the pinned checkpoint cp.
@@ -202,7 +235,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 		st.Reason, st.SecurityWarning, st.Author = StartFloorHash, true, b.hdr.DeviceID
 		return nil, nil
 	}
-	return e.replayAccepts(ctx, chain, s, b, st)
+	return e.replayAccepts(ctx, chain, s, b, false, st)
 }
 
 // searchBase returns the oldest snapshot of scope s that passes every check
@@ -214,8 +247,9 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, s db.
 // with an ACL version at or after the pinned one and every frontier at or
 // beyond its floor. Every valid snapshot names a version of the accepted
 // chain, which holds the pinned version (startPinned), so its ACL version
-// lies on the pinned chain. It returns nil with st.Reason set where a
-// candidate was refused for a reason worth reporting.
+// lies on the pinned chain. A candidate refused for a reason worth
+// reporting is recorded with st.note: as the first deviation, or as a
+// ReplacementIssue once it is a replacement.
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, st *ScopeStart) (*base, error) {
 	files, err := e.listSegments(ctx)
 	if err != nil {
@@ -259,14 +293,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		if floorConflict(b.hdr.Streams, sc.Frontiers) {
 			// The base contradicts the admin's verified state: not used, and
 			// from here on only a replacement may follow.
-			if st.Reason == "" {
-				st.Reason = StartFloorHash
-			}
-			st.SecurityWarning, st.Author = true, b.hdr.DeviceID
+			st.note(replacement, b.path, StartFloorHash, true, b.hdr.DeviceID)
 			replacement = true
 			continue
 		}
-		return e.replayAccepts(ctx, chain, s, b, st)
+		return e.replayAccepts(ctx, chain, s, b, replacement, st)
 	}
 	return nil, nil
 }
@@ -276,18 +307,19 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // segments are not retained back to an older usable snapshot (the trust
 // assumption of §15.1 and ADR 0004 section 10). A difference sets
 // StartReplayDifferent with a security warning naming the author; a covered
-// segment that does not verify sets StartReplayUnverified.
-func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, st *ScopeStart) (*base, error) {
+// segment that does not verify sets StartReplayUnverified. For a
+// replacement candidate both are recorded as a ReplacementIssue.
+func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, replacement bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true)
 	if err != nil {
 		return nil, err
 	}
 	switch res.Verdict {
 	case ReplayDifferent:
-		st.Reason, st.SecurityWarning, st.Author = StartReplayDifferent, true, b.hdr.DeviceID
+		st.note(replacement, b.path, StartReplayDifferent, true, b.hdr.DeviceID)
 		return nil, nil
 	case ReplaySegmentInvalid:
-		st.Reason = StartReplayUnverified
+		st.note(replacement, b.path, StartReplayUnverified, false, "")
 		return nil, nil
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the

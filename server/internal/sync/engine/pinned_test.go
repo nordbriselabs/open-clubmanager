@@ -3,8 +3,10 @@ package engine
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
@@ -114,6 +116,14 @@ func (n *node) coreBase() string {
 	return path
 }
 
+// wantStarts checks that the run reported exactly want.
+func wantStarts(t *testing.T, rep *Report, want ScopeStart) {
+	t.Helper()
+	if len(rep.Starts) != 1 || !reflect.DeepEqual(rep.Starts[0], want) {
+		t.Errorf("starts %+v, want %+v", rep.Starts, want)
+	}
+}
+
 // wantIncomplete checks that members.core is incomplete for want, and that
 // the other scopes started.
 func wantIncomplete(t *testing.T, j *node, rep *Report, want ScopeStart) {
@@ -122,9 +132,7 @@ func wantIncomplete(t *testing.T, j *node, rep *Report, want ScopeStart) {
 	if !slices.Equal(rep.Incomplete, []db.Scope{db.ScopeMembersCore}) {
 		t.Errorf("incomplete %v, want only members.core", rep.Incomplete)
 	}
-	if len(rep.Starts) != 1 || rep.Starts[0] != want {
-		t.Errorf("starts %+v, want %+v", rep.Starts, want)
-	}
+	wantStarts(t, rep, want)
 	if base := j.coreBase(); base != "" {
 		t.Errorf("members.core started from %s", base)
 	}
@@ -190,15 +198,7 @@ func TestPinnedSnapshotCompactedSegments(t *testing.T) {
 // initial snapshot nor a newer honest one is used instead.
 func TestPinnedSnapshotReplayDifferent(t *testing.T) {
 	a, j := pinnedClub(t)
-	c := a.writeSnapshot(db.ScopeMembersCore, 1, func(s *replica.Snapshot) {
-		for i := range s.Rows {
-			if r := &s.Rows[i]; r.T == "members" && r.Cells["first_name"].V == "Max" {
-				cell := r.Cells["first_name"]
-				cell.V = "Mallory"
-				r.Cells["first_name"] = cell
-			}
-		}
-	})
+	c := a.writeSnapshot(db.ScopeMembersCore, 1, mallory)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 	a.writeSnapshot(db.ScopeMembersCore, 2, nil)
 	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID})
@@ -270,10 +270,7 @@ func TestPinnedSnapshotMissing(t *testing.T) {
 		}
 		r := a.writeSnapshot(db.ScopeMembersCore, 2, nil)
 		rep := j.sync()
-		want := ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedMissing, Replacement: r.path}
-		if len(rep.Starts) != 1 || rep.Starts[0] != want {
-			t.Errorf("starts %+v, want %+v", rep.Starts, want)
-		}
+		wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedMissing, Replacement: r.path})
 		wantStarted(t, j, rep, r.path)
 	})
 	// The replacement names an ACL version before the pinned one.
@@ -343,11 +340,76 @@ func TestPinnedSnapshotAgainstFloors(t *testing.T) {
 		if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 3)); err != nil {
 			t.Fatal(err)
 		}
-		a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, map[string]segment.Frontier{
+		r := a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, map[string]segment.Frontier{
 			a.dev.ID: {Seq: 3, Hash: ptrTo(wire.Hash(raw))},
 		})
-		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedMissing, SecurityWarning: true, Author: a.dev.ID})
+		// The reason stays the pinned snapshot's, without a warning; the
+		// warning names the replacement's author.
+		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedMissing, ReplacementIssues: []ReplacementIssue{
+			{Path: r.path, Reason: StartFloorHash, SecurityWarning: true, Author: a.dev.ID},
+		}})
 	})
+}
+
+// A swapped pinned snapshot keeps its reason when the replacement then
+// fails the replay comparison; the replacement's warning is listed apart.
+func TestPinnedSnapshotSwappedReplacementDifferent(t *testing.T) {
+	a, j := pinnedClub(t)
+	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
+	r := a.writeSnapshot(db.ScopeMembersCore, 2, mallory)
+	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartPinnedSwapped, SecurityWarning: true, ReplacementIssues: []ReplacementIssue{
+		{Path: r.path, Reason: StartReplayDifferent, SecurityWarning: true, Author: a.dev.ID},
+	}})
+}
+
+// A replacement is never older than the pinned snapshot, even when it names
+// an ACL version at or after the pinned one and reaches every floor.
+func TestPinnedReplacementNeverOlder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		older bool
+	}{{"older", true}, {"newer", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, j := pinnedClub(t)
+			c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+			a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+			if err := a.tr.Delete(ctx, c.path); err != nil {
+				t.Fatal(err)
+			}
+			pinned, _ := layout.Parse(c.path)
+			hlc := hlcAt(time.Now().Add(time.Second), 0)
+			if tc.older {
+				hlc = hlcAt(time.Now().Add(-time.Hour), 0)
+			}
+			if (hlc < pinned.HLC) != tc.older {
+				t.Fatalf("HLC %s against the pinned %s", hlc, pinned.HLC)
+			}
+			r := a.writeSnapshotHLC(db.ScopeMembersCore, hlc, nil, a.frontiers(db.ScopeMembersCore))
+			if r.hdr.ACLVersion < a.club.Head().ACL.Version {
+				t.Fatalf("replacement at ACL version %d", r.hdr.ACLVersion)
+			}
+			rep := j.sync()
+			if tc.older {
+				wantIncomplete(t, j, rep, ScopeStart{Reason: StartPinnedMissing})
+				return
+			}
+			wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartPinnedMissing, Replacement: r.path})
+			wantStarted(t, j, rep, r.path)
+		})
+	}
+}
+
+// mallory renames member Max in a snapshot: a forged state.
+func mallory(s *replica.Snapshot) {
+	for i := range s.Rows {
+		if r := &s.Rows[i]; r.T == "members" && r.Cells["first_name"].V == "Max" {
+			cell := r.Cells["first_name"]
+			cell.V = "Mallory"
+			r.Cells["first_name"] = cell
+		}
+	}
 }
 
 // kind "streams": the base is the oldest valid usable snapshot on the pinned
@@ -379,6 +441,102 @@ func TestPinnedStreams(t *testing.T) {
 		a.admitPinned(j, acl.RoleBoard, nil)
 		wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartNoBase})
 	})
+}
+
+// kind "streams": the oldest candidate names a floor's seq with another
+// hash, so it is not used and the scope starts from a replacement that
+// meets section 7; the reason and author stay the refused candidate's.
+func TestPinnedStreamsFloorHashThenReplacement(t *testing.T) {
+	a, j := pinnedClub(t)
+	// The floor at seq 2 carries the hash of segment 1.
+	floor := segmentFloor(t, a, 1)
+	floor.Seq = 2
+	a.admitPinned(j, acl.RoleBoard, func(cp *checkpoint.Checkpoint) {
+		cp.Scopes[db.ScopeMembersCore] = checkpoint.Scope{Kind: checkpoint.KindStreams,
+			Frontiers: map[string]checkpoint.Floor{a.dev.ID: floor}}
+	})
+	// x names segment 2 at seq 2, against the floor; it is older than every
+	// other snapshot, so it is the first candidate.
+	seg2, err := a.tr.Get(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := a.writeSnapshotHLC(db.ScopeMembersCore, hlcAt(time.Now().Add(-time.Hour), 0), nil, map[string]segment.Frontier{
+		a.dev.ID: {Seq: 2, Hash: ptrTo(wire.Hash(seg2))},
+	})
+	if a.initialSnapshot(db.ScopeMembersCore) != x.path {
+		t.Fatalf("%s is not the oldest snapshot", x.path)
+	}
+	// r is at seq 3, beyond the floor, at the head ACL version.
+	r := a.writeSnapshot(db.ScopeMembersCore, 2, nil)
+	rep := j.sync()
+	wantStarts(t, rep, ScopeStart{Scope: db.ScopeMembersCore, Reason: StartFloorHash, SecurityWarning: true,
+		Author: a.dev.ID, Replacement: r.path})
+	wantStarted(t, j, rep, r.path)
+}
+
+// A pinned snapshot with purge marks while their application is gated
+// waits, without a warning and without falling back to a newer snapshot.
+func TestPinnedSnapshotBaseWaiting(t *testing.T) {
+	mem := transport.NewMemory()
+	a, j := newNode(t, "a", mem), newNode(t, "j", mem)
+	a.create()
+	snapshotsWithMarks(t, mem, a, newNode(t, "w", transport.NewMemory()).dev.ID)
+	path := layout.SnapshotPath(db.ScopeMembersCore, 1, "000000000001-0000", a.dev.ID)
+	raw, err := mem.Get(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.admitPinned(j, acl.RoleBoard, func(cp *checkpoint.Checkpoint) {
+		cp.Scopes[db.ScopeMembersCore] = checkpoint.Scope{Kind: checkpoint.KindSnapshot,
+			Snapshot:  &checkpoint.SnapshotRef{Path: path, Hash: sha256.Sum256(raw)},
+			Frontiers: map[string]checkpoint.Floor{}}
+	})
+	// A newer valid snapshot without marks lies beside it.
+	a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	wantIncomplete(t, j, j.sync(), ScopeStart{Reason: StartBaseWaiting})
+}
+
+// Once the accepted chain no longer holds the pinned ACL version with its
+// hash, no base is used, not even the valid pinned snapshot.
+func TestPinnedChainLeft(t *testing.T) {
+	a, j := pinnedClub(t)
+	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
+	var body []byte
+	if err := j.conn.QueryRow(`SELECT checkpoint_body FROM sync_club WHERE id = 1`).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := checkpoint.DecodeBody(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.ACL.Hash[0] ^= 1
+	if body, err = cp.MarshalBody(); err != nil {
+		t.Fatal(err)
+	}
+	j.exec(`UPDATE sync_club SET checkpoint_body = ?`, body)
+	rep := j.sync()
+	if len(rep.Incomplete) == 0 {
+		t.Fatal("no scope incomplete")
+	}
+	for _, st := range rep.Starts {
+		if st.Reason != StartChainLeft || st.SecurityWarning || st.Replacement != "" || len(st.ReplacementIssues) != 0 {
+			t.Errorf("start %+v, want %s", st, StartChainLeft)
+		}
+	}
+	if !slices.ContainsFunc(rep.Starts, func(st ScopeStart) bool { return st.Scope == db.ScopeMembersCore }) {
+		t.Errorf("starts %+v without members.core", rep.Starts)
+	}
+	if len(rep.Starts) != len(rep.Incomplete) {
+		t.Errorf("starts %+v, incomplete %v", rep.Starts, rep.Incomplete)
+	}
+	if base := j.coreBase(); base != "" {
+		t.Errorf("members.core started from %s", base)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM sync_scopes`); n != 0 {
+		t.Errorf("%d scopes started", n)
+	}
 }
 
 // A scope key that cannot be unwrapped after pinning leaves the scope

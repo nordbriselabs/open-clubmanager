@@ -52,6 +52,12 @@ func (n *node) writeSnapshot(s db.Scope, counter int, mutate func(*replica.Snaps
 // writeSnapshotAt is writeSnapshot with the frontiers streams in its header.
 func (n *node) writeSnapshotAt(s db.Scope, counter int, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) *base {
 	n.t.Helper()
+	return n.writeSnapshotHLC(s, hlcAt(time.Now(), counter), mutate, streams)
+}
+
+// writeSnapshotHLC is writeSnapshotAt with the HLC hlc.
+func (n *node) writeSnapshotHLC(s db.Scope, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) *base {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -78,7 +84,7 @@ func (n *node) writeSnapshotAt(s db.Scope, counter int, mutate func(*replica.Sna
 	hdr := segment.SnapshotHeader{
 		Type: segment.SnapshotType, ClubID: n.club.Genesis().ClubID, DeviceID: n.dev.ID, Scope: s,
 		Streams: streams, Epoch: epoch, ACLVersion: head.ACL.Version, Schema: segment.SchemaVersion,
-		Nonce: nonce, HLC: hlcAt(time.Now(), counter),
+		Nonce: nonce, HLC: hlc,
 	}
 	data, err := segment.Seal(hdr, nonce, plain, key, n.dev.Sign)
 	if err != nil {
