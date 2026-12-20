@@ -202,6 +202,78 @@ func TestCompareReplayPendingNormalized(t *testing.T) {
 	}
 }
 
+// Changes that wait even without the reference check (a partial update or a
+// purge of a row that never arrived) are compared too: C must not carry one
+// that its history does not hold, nor drop one that it does.
+func TestCompareReplayRemainingPending(t *testing.T) {
+	pkM9 := op.EncodePK(map[string]any{"id": "m9"})
+	// Only first_name: the row cannot be created, so the change waits.
+	partial := member("m9", h4, devB, 1, map[string]any{"first_name": "X"})
+	purge := purgeChange("m8", h4, devA, "2026-02-01T00:00:00.000Z")
+
+	t.Run("honest", func(t *testing.T) {
+		opened := trackScratch(t)
+		cc := newCoreCase(t)
+		conn := open(t)
+		applyIn(t, conn, db.ScopeMembersCore, insertMember("m1", h1))
+		changes := append(slices.Clone(cc.changes), partial, purge)
+		applyIn(t, conn, db.ScopeMembersCore, changes...)
+		c := readScope(t, conn, db.ScopeMembersCore)
+		if len(c.Pending) != 2 {
+			t.Fatalf("C holds %d pending changes, want 2", len(c.Pending))
+		}
+		diff, err := CompareReplay(ctx, db.ScopeMembersCore, c, cc.s0, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff != nil {
+			t.Fatalf("honest snapshot differs: %v", diff)
+		}
+		requireClosed(t, opened(), 2)
+	})
+	t.Run("invented in C", func(t *testing.T) {
+		cc := newCoreCase(t)
+		cc.c.Pending = append(cc.c.Pending, partial)
+		diff, err := CompareReplay(ctx, db.ScopeMembersCore, cc.c, cc.s0, cc.changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Difference{Table: "members", PK: pkM9, Column: PendingChange}
+		if diff == nil || *diff != want {
+			t.Fatalf("difference %v, want %v", diff, want)
+		}
+		if s := diff.String(); strings.Contains(s, `"X"`) || !strings.Contains(s, "pending change") {
+			t.Errorf("difference text %q", s)
+		}
+	})
+	t.Run("changed in C", func(t *testing.T) {
+		cc := newCoreCase(t)
+		changes := append(slices.Clone(cc.changes), partial)
+		forged := partial
+		forged.Clock.HLC = "0000019a1b2c-0099"
+		cc.c.Pending = append(cc.c.Pending, forged)
+		diff, err := CompareReplay(ctx, db.ScopeMembersCore, cc.c, cc.s0, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (Difference{Table: "members", PK: pkM9, Column: PendingChange}); diff == nil || *diff != want {
+			t.Fatalf("difference %v, want %v", diff, want)
+		}
+	})
+	t.Run("dropped from C", func(t *testing.T) {
+		cc := newCoreCase(t)
+		changes := append(slices.Clone(cc.changes), purge)
+		diff, err := CompareReplay(ctx, db.ScopeMembersCore, cc.c, cc.s0, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Difference{Table: "members", PK: op.EncodePK(map[string]any{"id": "m8"}), Column: PendingChange}
+		if diff == nil || *diff != want {
+			t.Fatalf("difference %v, want %v", diff, want)
+		}
+	})
+}
+
 // Every kind of deviation is reported with table, primary key and column
 // only.
 func TestCompareReplayDifferences(t *testing.T) {

@@ -27,7 +27,8 @@ const (
 	ReplaySegmentMissing
 	// ReplaySegmentInvalid: a segment between S0's and C's frontiers fails
 	// or cannot yet pass verification (§13.2), or the stream does not end at
-	// the hash C names for it.
+	// the hash C names for it (also when S0 and C name the same position of
+	// a stream with different hashes).
 	ReplaySegmentInvalid
 	// ReplayDifferent: the replay yields another state than C.
 	ReplayDifferent
@@ -107,7 +108,10 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 			}
 			prev = chk.hash
 		}
-		if to.Seq > from.Seq && prev != frontierHash(to) {
+		// Also with no segment between them: S0 and C at the same position
+		// of a stream must name the same segment there.
+		if to.Seq > 0 && prev != frontierHash(to) {
+			res.Device, res.Seq = d, to.Seq
 			res.Verdict = ReplaySegmentInvalid
 			return res, nil
 		}

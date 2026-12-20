@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,12 @@ func (n *node) frontiers(s db.Scope) map[string]segment.Frontier {
 // change the state first (a forged snapshot). It returns the verified base.
 func (n *node) writeSnapshot(s db.Scope, counter int, mutate func(*replica.Snapshot)) *base {
 	n.t.Helper()
+	return n.writeSnapshotAt(s, counter, mutate, n.frontiers(s))
+}
+
+// writeSnapshotAt is writeSnapshot with the frontiers streams in its header.
+func (n *node) writeSnapshotAt(s db.Scope, counter int, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) *base {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -70,7 +77,7 @@ func (n *node) writeSnapshot(s db.Scope, counter int, mutate func(*replica.Snaps
 	nonce, _ := segment.NewNonce()
 	hdr := segment.SnapshotHeader{
 		Type: segment.SnapshotType, ClubID: n.club.Genesis().ClubID, DeviceID: n.dev.ID, Scope: s,
-		Streams: n.frontiers(s), Epoch: epoch, ACLVersion: head.ACL.Version, Schema: segment.SchemaVersion,
+		Streams: streams, Epoch: epoch, ACLVersion: head.ACL.Version, Schema: segment.SchemaVersion,
 		Nonce: nonce, HLC: hlcAt(time.Now(), counter),
 	}
 	data, err := segment.Seal(hdr, nonce, plain, key, n.dev.Sign)
@@ -275,6 +282,34 @@ func TestReplaySegmentInvalid(t *testing.T) {
 	}
 	res := a.compareReplay(c)
 	if res.Verdict != ReplaySegmentInvalid || res.Device != a.dev.ID || res.Seq != 2 {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+// S0 and C at the same position of a stream must name the same segment
+// there, even though no segment lies between them. While that segment is in
+// the folder, verifySnapshot already rejects a C with another hash; once it
+// is gone, only the comparison with S0 catches it.
+func TestReplaySameSeqOtherHash(t *testing.T) {
+	a := replayClub(t)
+	s1 := a.writeSnapshot(db.ScopeMembersCore, 1, nil) // frontier 3
+	// Without the initial snapshot, s1 is the only possible S0.
+	if err := a.tr.Delete(ctx, a.initialSnapshot(db.ScopeMembersCore)); err != nil {
+		t.Fatal(err)
+	}
+	streams := a.frontiers(db.ScopeMembersCore)
+	if err := a.tr.Delete(ctx, layout.SegmentPath(a.dev.ID, db.ScopeMembersCore, 3)); err != nil {
+		t.Fatal(err)
+	}
+	honest := a.writeSnapshotAt(db.ScopeMembersCore, 2, nil, streams)
+	if res := a.compareReplay(honest); res.Verdict != ReplayEqual || res.Base != s1.path {
+		t.Fatalf("honest snapshot at the same frontier: %+v", res)
+	}
+	forged := maps.Clone(streams)
+	forged[a.dev.ID] = segment.Frontier{Seq: 3, Hash: ptrTo(wire.Hash([]byte("another segment 3")))}
+	c := a.writeSnapshotAt(db.ScopeMembersCore, 3, nil, forged)
+	res := a.compareReplay(c)
+	if res.Verdict != ReplaySegmentInvalid || res.Base != s1.path || res.Device != a.dev.ID || res.Seq != 3 {
 		t.Fatalf("result %+v", res)
 	}
 }

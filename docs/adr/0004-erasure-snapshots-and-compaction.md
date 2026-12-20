@@ -495,7 +495,10 @@ first check that fails it stops and deletes nothing:
    the field rules do not depend on the order of application, the two
    databases are equal for an honestly derived C, whatever was pending
    where. Rows, values, purge marks and field clocks are compared on these
-   two databases; `pending` is not compared on its own.
+   two databases; `pending` is not compared on its own. Changes that still
+   wait in either database after that (a purge or a partial update of a row
+   that never arrived) are compared as a set, so C cannot carry an invented
+   waiting change that a joining device would apply later.
    **Scratch databases stay in memory.** They hold decrypted member and bank
    data, so each is opened only as `:memory:`, never with a file path or a
    URI that names a file, and with `PRAGMA temp_store = MEMORY` set before

@@ -3,6 +3,7 @@ package replica
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,17 +20,26 @@ var openScratch = db.OpenScratch
 
 // Difference is where a snapshot and the replay of its history differ. It
 // names table, primary key and column only, never a value (ADR 0004 section
-// 8, condition 2). Column is empty when the row exists on one side only, and
-// PurgeAll when the purge marks of the row differ.
+// 8, condition 2). Column is empty when the row exists on one side only,
+// PurgeAll when the purge marks of the row differ, and PendingChange when a
+// change still waiting after normalization is on one side only.
 type Difference struct {
 	Table  string
 	PK     string
 	Column string
 }
 
+// PendingChange is the Column of a Difference in the changes that still wait
+// for their row after normalization. No synced table has a column of that
+// name.
+const PendingChange = "pending"
+
 func (d Difference) String() string {
-	if d.Column == "" {
+	switch d.Column {
+	case "":
 		return fmt.Sprintf("%s %s: row", d.Table, d.PK)
+	case PendingChange:
+		return fmt.Sprintf("%s %s: pending change", d.Table, d.PK)
 	}
 	return fmt.Sprintf("%s %s: column %s", d.Table, d.PK, d.Column)
 }
@@ -46,7 +56,11 @@ func (d Difference) String() string {
 // another scope. Building c loads its rows and then applies its pending part
 // by the normal field rules (§14.1, absorbing purges); the replay loads base
 // and applies changes. Rows, values, purge marks and field clocks are
-// compared; the pending part is not compared on its own. Both databases are
+// compared, and so are the changes that still wait after normalization
+// (those that cannot be applied even without the reference check, such as a
+// purge or a partial update of a missing row): each side must hold the same
+// set of them, or a snapshot could carry an invented change that a joining
+// device would apply later. Both databases are
 // closed before CompareReplay returns, also on errors. Nothing is logged,
 // and errors never carry a value.
 func CompareReplay(ctx context.Context, scope db.Scope, c, base *Snapshot, changes []Change) (*Difference, error) {
@@ -58,7 +72,7 @@ func CompareReplay(ctx context.Context, scope db.Scope, c, base *Snapshot, chang
 	if err != nil {
 		return nil, fmt.Errorf("replica: build replay state: %w", err)
 	}
-	return compareStates(got, want), nil
+	return compareStates(got, want)
 }
 
 // buildScratch loads snap into a new scratch database, applies changes and
@@ -123,8 +137,75 @@ func indexRows(s *Snapshot) map[rowKey]*Row {
 }
 
 // compareStates returns the first difference between two states read with
-// ReadState, in table, primary key and column order; nil if they are equal.
-func compareStates(got, want *Snapshot) *Difference {
+// ReadState: rows in table, primary key and column order first, then the
+// waiting changes; nil if they are equal.
+func compareStates(got, want *Snapshot) (*Difference, error) {
+	if diff := compareRows(got, want); diff != nil {
+		return diff, nil
+	}
+	return comparePending(got.Pending, want.Pending)
+}
+
+// pendingKey is a waiting change in canonical form: its JSON encoding, with
+// map keys sorted by encoding/json.
+type pendingKey struct {
+	table int // position in db.SyncedTables
+	name  string
+	pk    string
+	enc   string
+}
+
+func pendingKeys(chs []Change) (map[pendingKey]bool, error) {
+	order := map[string]int{}
+	for i, t := range db.SyncedTables {
+		order[t.Name] = i
+	}
+	out := make(map[pendingKey]bool, len(chs))
+	for i := range chs {
+		enc, err := json.Marshal(chs[i])
+		if err != nil {
+			return nil, errors.New("replica: encode pending change")
+		}
+		out[pendingKey{order[chs[i].T], chs[i].T, op.EncodePK(chs[i].PK), string(enc)}] = true
+	}
+	return out, nil
+}
+
+// comparePending returns the first waiting change, in table, primary key
+// and encoding order, that is on one side only. Identical copies count once:
+// applying a change twice has the effect of applying it once.
+func comparePending(got, want []Change) (*Difference, error) {
+	g, err := pendingKeys(got)
+	if err != nil {
+		return nil, err
+	}
+	w, err := pendingKeys(want)
+	if err != nil {
+		return nil, err
+	}
+	var only []pendingKey
+	for k := range g {
+		if !w[k] {
+			only = append(only, k)
+		}
+	}
+	for k := range w {
+		if !g[k] {
+			only = append(only, k)
+		}
+	}
+	if len(only) == 0 {
+		return nil, nil
+	}
+	k := slices.MinFunc(only, func(a, b pendingKey) int {
+		return cmp.Or(cmp.Compare(a.table, b.table), cmp.Compare(a.name, b.name), cmp.Compare(a.pk, b.pk), cmp.Compare(a.enc, b.enc))
+	})
+	return &Difference{Table: k.name, PK: k.pk, Column: PendingChange}, nil
+}
+
+// compareRows returns the first difference between the rows of two states,
+// in table, primary key and column order; nil if they are equal.
+func compareRows(got, want *Snapshot) *Difference {
 	g, w := indexRows(got), indexRows(want)
 	keys := slices.Collect(maps.Keys(g))
 	for k := range w {
