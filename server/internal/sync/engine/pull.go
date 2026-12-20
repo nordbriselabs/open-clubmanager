@@ -86,9 +86,13 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, rep *Report) er
 	if err != nil {
 		return err
 	}
+	cp, err := e.Club.PinnedCheckpoint(ctx)
+	if err != nil {
+		return err
+	}
 	var ready []db.Scope
 	for _, s := range readable(head, self) {
-		ok, err := e.ensureBase(ctx, chain, s, rep)
+		ok, err := e.ensureBase(ctx, chain, cp, s, rep)
 		if err != nil {
 			return err
 		}
