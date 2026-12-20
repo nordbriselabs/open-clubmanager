@@ -279,6 +279,7 @@ var joinStateTables = []string{
 	"sync_acl", "sync_keys", "sync_key_drafts", "sync_streams", "sync_scopes", "sync_pending",
 	"sync_history", "sync_uploads", "sync_clock_epochs", "sync_clock_warnings", "sync_field_clock",
 	"sync_conflicts", "sync_outbox", "sync_club", "sync_restore_marks", "sync_purge_list", "sync_rebuild_marks",
+	"sync_rebuild_pending",
 }
 
 // AbandonJoin removes the local state of a pending join request, so the

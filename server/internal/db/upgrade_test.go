@@ -300,6 +300,13 @@ var upgradeSeeds = map[int64][]seedRow{
 			"checkpoint_done": []byte("OCD1 synthetic"), "checkpoint_done_at": tsMar, "checkpoint_deleted_at": tsMar,
 		}},
 	},
+	36: {
+		{table: "sync_rebuild_pending", set: map[string]any{
+			"scope": "members.core", "device_id": uid(204), "cause_scope": "members.core", "cutoff_seq": 2,
+			"cutoff_hash": "sha256:" + strings.Repeat("ab", 32), "reason": "rebuild_behind", "security_warning": 1,
+			"since": tsMar, "updated_at": tsMar,
+		}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

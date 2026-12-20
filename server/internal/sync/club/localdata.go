@@ -59,7 +59,7 @@ func ClearSyncedData(ctx context.Context, conn *sql.DB) error {
 	// finance_import_keys is local but belongs to the finance_transactions
 	// deleted above (no foreign key, see migration 00019).
 	for _, t := range []string{"sync_field_clock", "sync_conflicts", "sync_outbox",
-		"sync_pending", "sync_history", "sync_purge_list", "sync_rebuild_marks", "sync_scopes", "sync_streams", "sync_uploads", "finance_import_keys"} {
+		"sync_pending", "sync_history", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending", "sync_scopes", "sync_streams", "sync_uploads", "finance_import_keys"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func initialSnapshots(ctx context.Context, tx *sql.Tx, clubID string, dev *ident
 	// Marks remembered from a restore (§8.4), the purge list and the copy of
 	// a rebuild belong to an earlier club.
 	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs",
-		"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks"} {
+		"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

@@ -81,7 +81,9 @@ type Report struct {
 	Rebuilt []db.Scope
 	// Incomplete lists readable scopes that have no verified starting state
 	// (no valid snapshot yet, or a rebuild could not be done). They must not
-	// be reported as converged.
+	// be reported as converged. A scope whose rebuild after a revocation is
+	// pending (sync_rebuild_pending) is listed on every sync until the
+	// rebuild succeeds.
 	Incomplete []db.Scope
 	// Starts explains, for every scope of the pinned enrollment checkpoint
 	// that this run tried to start and could not start from the pinned base
