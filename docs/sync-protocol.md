@@ -92,6 +92,12 @@ Implementations MUST use these primitives and MUST NOT implement them themselves
 Encodings:
 - Binary values in JSON are base64url without padding (`b64`).
 - Hashes are written as `sha256:<b64>`.
+- `b64` values contain no white space, so every value has exactly one
+  spelling. Readers MUST reject padding, the standard alphabet and any white
+  space (including CR and LF) anywhere in a `b64` value, also inside the `b64`
+  part of a hash. The only exception: white space around the content of a
+  `.sig` file is ignored, since editors and sync clients may add a trailing
+  newline; white space inside the signature is rejected.
 - **Signed JSON:** an object is signed over its exact UTF-8 bytes as stored.
   The signature is stored next to it, never inside it, so no canonical JSON
   form is needed. Readers MUST reject invalid UTF-8, duplicate object keys,

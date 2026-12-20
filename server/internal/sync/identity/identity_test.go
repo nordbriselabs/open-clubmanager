@@ -121,6 +121,11 @@ func TestRecoveryKit(t *testing.T) {
 	if _, err := ParseRecoveryKit(strings.Join(keyLines, "\r\n")); err != nil {
 		t.Errorf("key lines only: %v", err)
 	}
+	// A kit saved with Windows line endings still reads: each line is
+	// trimmed before its b64 key reaches wire.DecodeB64 (#421).
+	if _, err := ParseRecoveryKit(strings.ReplaceAll(text, "\n", "\r\n")); err != nil {
+		t.Errorf("CRLF line endings: %v", err)
+	}
 	// The hex checksum may be typed in upper case.
 	checkLine := ""
 	for _, l := range strings.Split(text, "\n") {

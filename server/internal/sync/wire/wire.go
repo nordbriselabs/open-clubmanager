@@ -27,9 +27,14 @@ var B64 = base64.RawURLEncoding
 // EncodeB64 returns the b64 form of b.
 func EncodeB64(b []byte) string { return B64.EncodeToString(b) }
 
-// DecodeB64 parses a b64 value. Padding and the standard alphabet are
-// rejected, so every value has exactly one encoding.
+// DecodeB64 parses a b64 value. Padding, the standard alphabet and line
+// breaks are rejected, so every value has exactly one encoding.
+// encoding/base64 skips CR and LF even in strict mode, so they are checked
+// here first; every other character outside the alphabet fails the decoder.
 func DecodeB64(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("malformed b64 value: contains a line break")
+	}
 	b, err := B64.Strict().DecodeString(s)
 	if err != nil {
 		return nil, fmt.Errorf("malformed b64 value: %w", err)
@@ -87,7 +92,7 @@ func Sign(priv ed25519.PrivateKey, data []byte) []byte {
 
 // Verify checks the content of a ".sig" file against data. Surrounding white
 // space in the signature file is ignored, since editors and sync clients may
-// add a trailing newline.
+// add a trailing newline; white space inside the signature is rejected.
 func Verify(pub ed25519.PublicKey, data, sigFile []byte) error {
 	sig, err := DecodeB64(string(bytes.TrimSpace(sigFile)))
 	if err != nil || len(sig) != ed25519.SignatureSize {

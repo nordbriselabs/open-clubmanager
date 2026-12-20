@@ -460,9 +460,9 @@ func deviceID(m map[string]json.RawMessage, key string) (string, error) {
 	return s, nil
 }
 
-// canonicalB64 decodes s as b64 of exactly n bytes and requires that s is
-// the one encoding of those bytes. The base64 decoder skips line breaks even
-// in strict mode, so a value could otherwise have several spellings.
+// canonicalB64 decodes s as b64 of exactly n bytes. wire.DecodeB64 accepts
+// only the one encoding of a value (no padding, no standard alphabet, no
+// line breaks), so s is canonical once it decodes.
 func canonicalB64(s string, n int) ([]byte, error) {
 	b, err := wire.DecodeB64(s)
 	if err != nil {
@@ -470,9 +470,6 @@ func canonicalB64(s string, n int) ([]byte, error) {
 	}
 	if len(b) != n {
 		return nil, fmt.Errorf("%d bytes, want %d", len(b), n)
-	}
-	if wire.EncodeB64(b) != s {
-		return nil, errors.New("not canonical b64")
 	}
 	return b, nil
 }
