@@ -60,6 +60,13 @@ type ReplayResult struct {
 // is never ReplayEqual. It reads the folder and the local database but
 // writes neither. It runs within a sync run (scope keys of the run).
 func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
+	return e.compareReplayFrom(ctx, chain, s, c, false)
+}
+
+// compareReplayFrom is compareReplay; with older set, S0 must also be older
+// than c by its HLC, as on joining (ADR 0005 section 6: "an older usable
+// snapshot S0 that it covers").
+func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool) (ReplayResult, error) {
 	files, err := e.listSegments(ctx)
 	if err != nil {
 		return ReplayResult{}, err
@@ -70,7 +77,7 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 			segs[d] = byScope[s]
 		}
 	}
-	s0, err := e.replayBase(ctx, chain, s, c, segs)
+	s0, err := e.replayBase(ctx, chain, s, c, segs, older)
 	if err != nil || s0 == nil {
 		return ReplayResult{Verdict: ReplayNotApplicable}, err
 	}
@@ -131,14 +138,15 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 
 // replayBase returns S0 for c: the oldest snapshot of s other than c that
 // passes every check of §15.1, is covered by c and is usable with the
-// segments segs of the scope; nil if there is none.
-func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string) (*base, error) {
+// segments segs of the scope; with older, also older than c by its HLC; nil
+// if there is none.
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool) (*base, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	for _, cand := range cands {
-		if cand.path == c.path {
+		if cand.path == c.path || (older && cand.en.HLC >= c.hdr.HLC) {
 			continue
 		}
 		raw, err := e.Tr.Get(ctx, cand.path)

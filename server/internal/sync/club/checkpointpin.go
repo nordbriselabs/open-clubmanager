@@ -393,3 +393,23 @@ func pinnedACL(body []byte) (uint64, [32]byte, error) {
 	}
 	return cp.ACL.Version, cp.ACL.Hash, nil
 }
+
+// PinnedCheckpoint returns the enrollment checkpoint this device pinned
+// (ADR 0005, section 5), from which the engine starts the scopes it names
+// (section 6); nil if the device pinned none (it created the club, recovered
+// with the root key, joined before the checkpoint, or is still joining).
+func (c *Club) PinnedCheckpoint(ctx context.Context) (*checkpoint.Checkpoint, error) {
+	var body []byte
+	err := c.db.QueryRowContext(ctx, `SELECT checkpoint_body FROM sync_club WHERE id = 1 AND checkpoint_pinned_at IS NOT NULL`).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	cp, err := checkpoint.DecodeBody(body)
+	if err != nil {
+		return nil, fmt.Errorf("club: pinned checkpoint: %w", err)
+	}
+	return cp, nil
+}

@@ -83,6 +83,11 @@ type Report struct {
 	// (no valid snapshot yet, or a rebuild could not be done). They must not
 	// be reported as converged.
 	Incomplete []db.Scope
+	// Starts explains, for every scope of the pinned enrollment checkpoint
+	// that this run tried to start and could not start from the pinned base
+	// as planned, why it is incomplete or which replacement it started
+	// from (ADR 0005, sections 6 and 7).
+	Starts []ScopeStart
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, or the app is below min_schema.
 	Unwritten int

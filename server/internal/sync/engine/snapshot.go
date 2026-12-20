@@ -9,6 +9,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -31,15 +32,27 @@ func (e *Engine) hasBase(ctx context.Context, s db.Scope) (bool, error) {
 }
 
 // ensureBase loads the starting snapshot of a scope this device has no
-// state for yet (§13.1, §15.1, §17.2 step 6). It returns false while no
-// valid snapshot is available; the scope is then incomplete and its
-// segments are not applied, because they build on the snapshot's state.
-func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, s db.Scope, rep *Report) (bool, error) {
+// state for yet (§13.1, §15.1, §17.2 step 6). A scope named by the pinned
+// enrollment checkpoint cp starts as ADR 0005 section 6 says (startPinned);
+// every other scope, and every scope of a device without a pinned
+// checkpoint, from the snapshot findSnapshot chooses. It returns false while
+// no base is available; the scope is then incomplete and its segments are
+// not applied, because they build on the snapshot's state.
+func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rep *Report) (bool, error) {
 	ok, err := e.hasBase(ctx, s)
 	if err != nil || ok {
 		return ok, err
 	}
-	b, err := e.findSnapshot(ctx, chain, s)
+	var b *base
+	if sc, pinned := pinnedScope(cp, s); pinned {
+		var st *ScopeStart
+		b, st, err = e.startPinned(ctx, chain, cp, s, sc)
+		if st != nil {
+			rep.Starts = append(rep.Starts, *st)
+		}
+	} else {
+		b, err = e.findSnapshot(ctx, chain, s)
+	}
 	if err != nil || b == nil {
 		return false, err
 	}
@@ -87,15 +100,13 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	return a.Finish()
 }
 
-// findSnapshot returns the verified snapshot to start a scope from, or nil.
-//
-// The spec wants the snapshot pinned by the enrollment checkpoint (§8.4,
-// §15.1). The identity layer does not hand out checkpoints yet, so the
-// closest safe choice is made instead: among the snapshots that pass every
-// check of §15.1, the oldest one (normally the initial snapshot of §15.4,
-// whose empty frontiers mean every later change is replayed and verified
-// segment by segment). Newer snapshots only matter once compaction deletes
-// segments, which is not implemented either.
+// findSnapshot returns the verified snapshot to start a scope from, or nil,
+// for a scope without a pinned checkpoint entry (§15.1; ADR 0005 section 6,
+// "Scopes gained later"; also every scope of a device that joined before
+// the checkpoint): among the snapshots that pass every check of §15.1, the
+// oldest one (normally the initial snapshot of §15.4, whose empty frontiers
+// mean every later change is replayed and verified segment by segment).
+// Scopes named by the pinned checkpoint start in startPinned.
 func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -154,22 +165,43 @@ func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile,
 // cannot be used (invalid, or waiting for a key, an ACL version or an app
 // update, or holding purges while their application is gated).
 func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, error) {
+	b, _, err := e.checkSnapshot(ctx, chain, en, raw)
+	return b, err
+}
+
+// snapIssue says why checkSnapshot returned no base.
+type snapIssue int
+
+const (
+	snapOK snapIssue = iota
+	// snapInvalid: the snapshot fails a check of §15.1.
+	snapInvalid
+	// snapNoKey: this device does not hold the scope key of its epoch.
+	snapNoKey
+	// snapWaiting: the snapshot names an ACL version this device does not
+	// have yet, needs a newer app, or holds purges while their application
+	// is gated. None of these is a sign of an attack.
+	snapWaiting
+)
+
+// checkSnapshot is verifySnapshot that also says why a snapshot is not used.
+func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, snapIssue, error) {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	h, err := f.SnapshotHeader()
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	if h.Scope != en.Scope || h.Epoch != en.Epoch || h.HLC != en.HLC || h.DeviceID != en.DeviceID ||
 		h.ClubID != e.Club.Genesis().ClubID {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	v := versionAt(chain, h.ACLVersion)
 	if v == nil {
-		return nil, nil
+		return nil, snapWaiting, nil
 	}
 	// The author is an active device with rw on admin and rw on the
 	// snapshot's scope, both in the named version and in the latest one
@@ -178,59 +210,65 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 	// provide it.
 	for _, a := range []*acl.Version{v, head} {
 		if !a.IsAdmin(h.DeviceID) || !a.Perm(h.DeviceID, h.Scope).CanWrite() {
-			return nil, nil
+			return nil, snapInvalid, nil
 		}
 	}
 	pub, err := wire.ParsePublicKey(head.Device(h.DeviceID).SignPub)
 	if err != nil || f.Verify(pub) != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
-	if h.Schema > segment.SchemaVersion || h.Epoch != v.Epochs[h.Scope] {
-		return nil, nil
+	if h.Schema > segment.SchemaVersion {
+		return nil, snapWaiting, nil
+	}
+	if h.Epoch != v.Epochs[h.Scope] {
+		return nil, snapInvalid, nil
 	}
 	// Frontiers: known devices, revoked ones not beyond their cutoff, and
 	// matching the segment files that are still there.
 	for d, fr := range h.Streams {
 		dev := head.Device(d)
 		if dev == nil {
-			return nil, nil
+			return nil, snapInvalid, nil
 		}
 		if !dev.Active() {
 			c, ok := dev.Cutoff[h.Scope]
 			if fr.Seq > 0 && (!ok || fr.Seq > c.Seq || (fr.Seq == c.Seq && *c.Hash != *fr.Hash)) {
-				return nil, nil
+				return nil, snapInvalid, nil
 			}
 		}
 		if fr.Seq > 0 {
 			seg, err := e.Tr.Get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
 			if err == nil && wire.Hash(seg) != *fr.Hash {
-				return nil, nil
+				return nil, snapInvalid, nil
 			}
 			if err != nil && !errors.Is(err, transport.ErrNotExist) {
-				return nil, err
+				return nil, snapInvalid, err
 			}
 		}
 	}
 	key, err := e.key(ctx, h.Scope, h.Epoch)
-	if err != nil || key == nil {
-		return nil, err
+	if err != nil {
+		return nil, snapInvalid, err
+	}
+	if key == nil {
+		return nil, snapNoKey, nil
 	}
 	plain, err := f.Open(key, h.Nonce)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	// While application of purges is gated (applyPurges, #371–#374), a
 	// snapshot with purge marks or pending purges is not used: loading it
 	// would apply them silently. An older snapshot without them is taken
 	// instead, and the purges then wait in their segments.
 	if !applyPurges && state.HasPurges() {
-		return nil, nil
+		return nil, snapWaiting, nil
 	}
-	return &base{hash: f.Hash(), hdr: h, state: state}, nil
+	return &base{hash: f.Hash(), hdr: h, state: state}, snapOK, nil
 }
 
 // revalidate re-evaluates the streams of revoked devices against their final
