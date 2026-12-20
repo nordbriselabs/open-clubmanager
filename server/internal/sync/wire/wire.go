@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
@@ -99,15 +100,19 @@ func Verify(pub ed25519.PublicKey, data, sigFile []byte) error {
 }
 
 // DecodeStrict parses one JSON value into out, rejecting invalid UTF-8,
-// duplicate object keys, unknown fields and trailing data (§3). Signed
-// protocol files are parsed with it so that a file cannot carry content this
-// version of the app would silently ignore or read differently than another
-// implementation. Numbers decode as json.Number into interface values.
+// duplicate object keys, unknown fields, struct keys that do not match a
+// field name exactly and trailing data (§3). Signed protocol files are parsed
+// with it so that a file cannot carry content this version of the app would
+// silently ignore or read differently than another implementation. Numbers
+// decode as json.Number into interface values.
 func DecodeStrict(data []byte, out any) error {
 	if !utf8.Valid(data) {
 		return errors.New("invalid UTF-8")
 	}
 	if err := checkDuplicateKeys(data); err != nil {
+		return err
+	}
+	if err := checkExactKeys(data, reflect.TypeOf(out)); err != nil {
 		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
