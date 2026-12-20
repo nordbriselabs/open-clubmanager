@@ -8,6 +8,9 @@
   [sync protocol specification](../sync-protocol.md) (protocol version 1)
 - **Builds on:** [ADR 0001](0001-collaboration-and-sync-architecture.md),
   [ADR 0005](0005-enrollment-checkpoint.md)
+- **Addendum:** 2026-12-20, #402: no "all admin devices updated" signal and
+  no e-mail path for the invite code
+  ([addendum](#addendum-402-no-update-signal-and-no-e-mail-path))
 
 ## Context
 
@@ -352,8 +355,8 @@ tell such a code from a real v2 code. Therefore:
   clubs only: no device can tell from authenticated data whether every
   admin device of the club is updated, so no behaviour of the app depends
   on such a state. A signal for it, and an e-mail path for the invite code
-  that would build on it, are a separate issue (#402) and need their own
-  decision.
+  that would build on it, were examined in #402 and rejected (see the
+  [addendum](#addendum-402-no-update-signal-and-no-e-mail-path)).
 
 The attack is closed for a club only once #394 is merged and every admin
 device of the club runs it, and no invitation created by an old app is
@@ -527,7 +530,7 @@ the update note of section 6.
 | Sign challenge and reveal | The new device cannot check an admin signature before the join (TOFU on `club.json`), and the commitment already authenticates the reveal; signatures would add files without adding safety. |
 | Let the admin issue a new challenge for every new request of an invite | An attacker who already knows N's code could resubmit requests until the admin's code matches; one challenge per invite bounds it to one try. |
 | Mark v2 invitations by a flag in the invite marker instead of the code | The marker is unsigned; a folder writer could add the flag to the marker of an old admin app's invitation and so reopen the downgrade of section 5. The code comes from the admin over a channel the folder cannot touch, unless someone alters it on its way (section 5, residual risk). |
-| Offer e-mail for the invite code once all admin devices are updated | No device can learn that state from authenticated data, and an unknown state would have to count as "not updated"; e-mail can be altered on its way (section 5). Left to #402. |
+| Offer e-mail for the invite code once all admin devices are updated | No device can learn that state from authenticated data, and an unknown state would have to count as "not updated"; e-mail can be altered on its way (section 5). Examined in #402 and rejected ([addendum](#addendum-402-no-update-signal-and-no-e-mail-path)). |
 | Accept v1 requests with a warning | That is the attack this ADR closes; security wins over convenience. |
 | Compare public-key fingerprints in full | 50 or more characters to read out; nobody does that reliably on the phone. |
 
@@ -541,3 +544,110 @@ the update note of section 6.
   approved under the weak code.
 - **No cost.** No service, account or new dependency (`crypto/sha256`,
   `crypto/rand`, `crypto/subtle`, `crypto/hmac` are already used).
+
+## Addendum (#402): no update signal and no e-mail path
+
+- **Date:** 2026-12-20
+- **Issue:** #402 (from the security review of #400, #393)
+
+### Question
+
+Section 5 leaves a residual risk: while any admin device of the club runs an
+app without this ADR, someone who can change the invite code on its way to
+the member and write to the folder can attack even an updated new device.
+#402 asked whether a device can learn from authenticated data that every
+admin device of the club runs this ADR, and whether the invite screen (UX
+F3) may then offer "Per E-Mail senden" as a secondary action.
+
+### The signal that would be needed
+
+The strongest signal the protocol could carry is a statement that each admin
+device signs itself, for example `status/<device_id>.json` with `.sig`:
+
+```json
+{ "type": "ocm.device-status", "club_id": "...", "device_id": "...",
+  "join_version": 2, "acl_version": 12, "created_hlc": "<hlc>" }
+```
+
+signed with the device's own `sign_pub` from the ACL, in a path older apps
+ignore (§6: readers ignore names that match no pattern). The device that
+creates an invite would count the club as updated only if every device that
+is `active` with `rw` on `admin` in its highest accepted ACL version has a
+valid statement with `join_version` at least 2, younger than a limit `T`.
+A missing, invalid, older or expired statement, or a new admin device
+without one, would count as "not updated" (fail closed), and the e-mail
+action would disappear again.
+
+Such a signal uses only signed data and fails closed. It still does not
+make the e-mail path safe, for four reasons:
+
+1. **It describes the past; the risk lies in the future.** An e-mailed code
+   stays usable for up to 7 days. The attack of section 5 does not use the
+   sender's invite at all: it replaces the e-mailed code with a v1 code of
+   an old admin app given the byte `0x02`, and the old admin app approves.
+   It works if at any time while the e-mailed code is open an admin device
+   with an old app hands out a v1 code: a device promoted to admin (§17.3)
+   that still runs an old app, or an admin device that goes back to an old
+   version. Withdrawing the sender's invite does not help, because the
+   attack never needs it.
+2. **A signed statement does not prove the version that runs now.** The
+   device key survives going back to an old app version (an old installer
+   plus a database backup from before the update; the newer-schema check
+   only refuses the newer database). The old app does not delete or renew
+   the statement, and a folder writer can put the last one back. Only the
+   limit `T` ends it. A short `T` forces every admin device to renew the
+   statement often, so the action is missing whenever an admin device is
+   opened rarely (a treasurer who syncs once a month); a long `T` keeps the
+   gap open for that long.
+3. **The sending device cannot know that its ACL is current.** A folder-only
+   transport cannot prove that later files are not being withheld (§8.4,
+   [ADR 0005](0005-enrollment-checkpoint.md)). The attacker of section 5
+   writes to the folder and can hold back the ACL version that makes a
+   device with an old app an admin, so the sender still sees "all updated".
+4. **Closing 1 to 3 costs more than the path is worth.** It would need a new
+   signed file type with test vectors, regular renewal with an expiry, a
+   rule that no device becomes admin while e-mailed invites are open or
+   before it has signed a statement, and a rule against going back to an old
+   app version that the app cannot enforce on itself; plus local state and a
+   security review. The gain is convenience only: the member already talks
+   to the admin in person or on the phone for the safety code (§17.2 step
+   4) and the receipt and confirmation code of ADR 0005, and the invite
+   marker catches typos in the code. Once every admin device is really
+   updated, the residual risk is gone without any signal.
+
+### Decision
+
+- **No signal.** The protocol has no statement of the app version of a
+  device and no state "all admin devices updated". §6 gets no new path, and
+  the app shows no such state anywhere, also not as a hint: it would claim
+  something no device can know.
+- **No e-mail path, permanently.** The invite code is passed only in person
+  or read out on the phone (section 5, §17.2 step 1, UX F3), also after all
+  admin devices are updated. The invite screen offers no e-mail, messenger
+  or other sending action under any condition; "Kopieren" only copies the
+  code. This holds until a new ADR closes the four points above.
+- The recommendation of section 5 stays: clubs update all admin devices
+  first.
+
+### Compatibility
+
+No file, format or protocol version changes. Old apps are not affected,
+because nothing new is written.
+
+### Changes to other documents
+
+`docs/sync-protocol.md` §17.2 step 1, §21 and §23.2, and
+`docs/ux/collaboration-flows.md` F3 state the decision and point here. The
+user guide is not changed: it already says to pass the code in person or by
+phone (#394).
+
+### Alternatives considered
+
+| Alternative | Why rejected |
+|---|---|
+| Signed status statement per admin device (above) | Fail closed and compatible, but shows only the past state as one device sees it; going back to an old version, withheld ACL versions and promotions during the 7 days stay open (points 1 to 3). |
+| Field in the ACL entry of each device | The ACL is decoded strictly (§3), so old apps would reject the new ACL version; and the admin who writes the ACL cannot sign which version another device runs. |
+| Raise `min_schema` in the ACL to shut out old apps | `min_schema` only stops old apps from writing segments (§16); an old admin app still creates invite codes locally and can still approve. |
+| E-mail path with a short validity (for example one day) | Shortens point 1 only; points 2 and 3 do not depend on the validity. |
+| Let the new device check the signal | The new device has no trusted ACL before it joins (TOFU on `club.json`, ADR 0005), so it cannot check signatures of admin devices. |
+| Offer e-mail with a warning text | A warning does not stop the attack, and the person cannot judge whether every admin device is updated either; security wins over convenience. |
