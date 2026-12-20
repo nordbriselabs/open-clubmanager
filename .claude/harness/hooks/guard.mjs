@@ -115,6 +115,57 @@ function expandWord(word, deps) {
   return expanded === '~' || expanded.startsWith('~/') ? home(deps) + expanded.slice(1) : expanded;
 }
 
+// --- System files and the AI layer's stores ----------------------------------------------------
+
+const DEV_OK = /^\/dev\/(null|stdin|stdout|stderr)$/;
+
+/** A glob-aware test whether a path segment can match `name`. @param {string} seg @param {string} name */
+function segMatches(seg, name) {
+  if (!/[*?[]/.test(seg)) return seg === name;
+  const re = seg.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  try { return new RegExp(`^${re}$`).test(name); } catch { return true; }
+}
+
+/**
+ * Why a word (or one of its `=`/`:`/`,` parts) names /proc or /dev, or null. /proc/<pid>/environ
+ * holds the environment of every process of the user, provider keys included.
+ * @param {string} word @param {string} cwd @param {Deps} deps
+ */
+function systemPathProblem(word, cwd, deps) {
+  for (const part of word.split(/[=:,]/)) {
+    if (!part.includes('/') && part !== 'proc' && part !== 'dev') continue;
+    const abs = path.resolve(cwd, expandWord(part, deps));
+    if (DEV_OK.test(abs)) continue;
+    const first = abs.split('/')[1] ?? '';
+    if (segMatches(first, 'proc') || segMatches(first, 'dev')) return `${part}: /proc and /dev are off limits (they expose the environment and devices of other processes).`;
+  }
+  return null;
+}
+
+/** The AI layer's credential store and state directories (lib/config.mjs, lib/store.mjs). @param {Deps} deps */
+function aiStores(deps) {
+  const env = deps.env;
+  const dirs = [path.join(env.XDG_CONFIG_HOME || path.join(home(deps), '.config'), 'nordbrise-harness'), path.join(home(deps), '.nordbrise-harness')];
+  if (env.HARNESS_STATE_DIR) dirs.push(path.resolve(env.HARNESS_STATE_DIR));
+  return dirs;
+}
+
+/**
+ * Why reading this absolute path could reach the credential store or the state, or null. With
+ * `recursive`, an ancestor of a store counts too: a recursive search of ~/.config, ~ or / reads it.
+ * @param {string} abs @param {Deps} deps @param {boolean} recursive
+ */
+function storeProblem(abs, deps, recursive) {
+  const msg = 'the AI layer\'s credential store and state are the founder\'s; agents read the Control Center only through node .claude/harness/bin/ai.mjs status.';
+  for (const dir of aiStores(deps)) {
+    if (inside(dir, abs) !== null) return msg;
+    if (recursive && inside(abs, dir) !== null) return msg;
+  }
+  return null;
+}
+
+const RECURSIVE_READERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'find', 'tree', 'cp', 'rsync', 'tar', 'zip']);
+
 /**
  * Why a command must not write this path, or null. With `root`, the project root, the home
  * directory and their parents count as protected too (rm targets, cp/mv destinations).
@@ -501,6 +552,12 @@ function checkNode(args, ctx) {
     return rest.length === 0 ? ALLOW : deny('sync.mjs takes no arguments.');
   }
   if (tool === 'install.mjs') return deny('install.mjs is for the founder; agents update the harness with sync.mjs.');
+  if (tool === 'ai.mjs') {
+    // The Control Center changes the config (a rule file) and credentials: agents only read it.
+    const read = ['status', 'providers', 'agents', 'assignments', 'runs', 'route', 'recommend'];
+    return read.includes(rest[0] ?? 'status') && !(rest[0] === 'providers' && rest.length > 1)
+      ? ALLOW : deny('ai.mjs: agents only read (status, providers, agents, assignments, runs, route, recommend); changes, tests, benchmarks and the UI are the founder\'s.');
+  }
   if (inside(binDir, abs) !== null && !/(^|\/)\.\.(\/|$)/.test(script)) return ALLOW;
   const problem = projectFileProblem(script, ctx);
   return problem ? deny(`node: ${problem}`) : ALLOW;
@@ -626,6 +683,16 @@ function checkCommand(command, cwd, deps) {
     for (const w of [...segment.words, ...segment.redirects.map((r) => r.target)]) {
       if (w === '[[') return deny('[[ … ]] is not allowed; use [ … ] or test.');
       if (w.startsWith('~') && w !== '~' && !w.startsWith('~/')) return deny(`"${w}": only ~ and ~/… are allowed.`);
+      if (/nordbrise-harness|credentials\.json/i.test(w)) return deny('the AI layer\'s credential store and state are the founder\'s; agents read the Control Center only through node .claude/harness/bin/ai.mjs status.');
+      const sys = systemPathProblem(w, cwd, deps);
+      if (sys) return deny(sys);
+      const recursive = RECURSIVE_READERS.has(path.basename(segment.words[0] ?? ''));
+      for (const part of w.split(/[=:,]/)) {
+        if (!part || part.startsWith('-')) continue;
+        if (!part.includes('/') && !part.startsWith('~') && !part.startsWith('$') && !recursive) continue;
+        const store = storeProblem(path.resolve(cwd, expandWord(part, deps)), deps, recursive);
+        if (store) return deny(store);
+      }
     }
   }
   let cwds = [cwd];
@@ -1094,6 +1161,25 @@ function checkFileEdit(toolInput, deps) {
   return reason ? deny(reason) : ALLOW;
 }
 
+/**
+ * Read tools may read anything but the AI layer's stores and /proc (the environment of other
+ * processes). Grep and Glob read recursively. @param {string} tool @param {Record<string, any>} toolInput @param {Deps} deps
+ */
+function checkRead(tool, toolInput, deps) {
+  for (const key of ['file_path', 'path', 'notebook_path', 'pattern', 'glob']) {
+    const v = toolInput[key];
+    if (typeof v !== 'string' || v === '') continue;
+    if (/nordbrise-harness|credentials\.json/i.test(v)) return deny('the AI layer\'s credential store and state are the founder\'s; agents read the Control Center only through node .claude/harness/bin/ai.mjs status.');
+    if (key === 'pattern' && tool === 'Grep') continue;
+    const abs = path.resolve(deps.projectDir, expandWord(v, deps));
+    const sys = systemPathProblem(abs, deps.projectDir, deps);
+    if (sys) return deny(sys);
+    const store = storeProblem(abs, deps, tool === 'Grep' || tool === 'Glob' || tool === 'LS');
+    if (store) return deny(store);
+  }
+  return ALLOW;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------------------------------
@@ -1113,6 +1199,7 @@ export function decide(input, deps) {
   if (/^mcp__/i.test(tool)) {
     return /github/i.test(tool) ? checkMcp(tool, toolInput, deps) : deny(MCP_OFF);
   }
+  if (/^(Read|Grep|Glob|LS|NotebookRead)$/.test(tool)) return checkRead(tool, toolInput, deps);
   if (tool !== 'Bash' && tool !== 'Monitor') return ALLOW;
   if (typeof toolInput.command !== 'string') return deny('the guard could not read the command.');
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : deps.projectDir;
@@ -1126,8 +1213,8 @@ export function repoFromUrl(url) {
   return `${match[1]}/${match[2]}`;
 }
 
-/** @param {string} projectDir @returns {Deps} */
-function realDeps(projectDir) {
+/** Real dependencies of decide() (also used by the generic runtime's tool layer). @param {string} projectDir @returns {Deps} */
+export function realDeps(projectDir) {
   /** @param {string[]} args @param {string} cwd */
   const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 5000 }).trim();
   return {

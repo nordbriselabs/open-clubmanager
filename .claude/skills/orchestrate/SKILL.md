@@ -99,9 +99,10 @@ For each `dependabot[bot]` PR, oldest first:
 6. Findings: no fix round (agents push only to `claude/` branches); report the PR and findings
    and leave it open. Do not close it: Dependabot would then skip that version for good.
 
-**Models.** Dispatch `reviewer` with `model: sonnet` for Dependabot patch or minor updates and
-for PRs that change only user docs (no code, no ADR). All else, the `security-reviewer` always,
-runs on the default model.
+**Models.** Once per run: `node .claude/harness/bin/ai.mjs assignments`; `fastLane` is for Dependabot
+patch/minor updates and PRs changing only user docs (no code, no ADR), else `standard`. Dispatch with
+`model: <dispatchModel>` (null: default); runtime `generic`: `agent-run.mjs <agent> --provider --model`. If it fails,
+`reviewer` gets `model: sonnet` on the fast lane; all else, the `security-reviewer` always, runs on the default model.
 
 ## Step 5: Report
 

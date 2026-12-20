@@ -2,10 +2,13 @@
 .claude/agents/planner.md
 .claude/agents/reviewer.md
 .claude/agents/security-reviewer.md
+.claude/harness/bin/agent-run.mjs
+.claude/harness/bin/ai.mjs
 .claude/harness/bin/enqueue.mjs
 .claude/harness/bin/gh-read.mjs
 .claude/harness/bin/gh-write.mjs
 .claude/harness/bin/install.mjs
+.claude/harness/bin/manager.mjs
 .claude/harness/bin/metrics.mjs
 .claude/harness/bin/milestone-state.mjs
 .claude/harness/bin/precheck.mjs
@@ -16,5 +19,7 @@
 .claude/harness/hooks/rule-paths.mjs
 .claude/harness/hooks/shell.mjs
 .claude/harness/regeln.md
+.claude/harness/scripts/check-diff.mjs
+.claude/harness/scripts/check-size.mjs
 .claude/skills/orchestrate/SKILL.md
 .claude/skills/propose-milestone/SKILL.md

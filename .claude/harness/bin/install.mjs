@@ -17,6 +17,8 @@ const MATCHERS = [
   '^(Edit|Write|NotebookEdit|MultiEdit)$',
   '^(WebFetch|WebSearch)$',
   '^[Mm][Cc][Pp]__',
+  // Read tools: /proc, /dev and the AI layer's credential store (guard checkRead).
+  '^(Read|Grep|Glob|LS|NotebookRead)$',
 ];
 
 /**
@@ -73,15 +75,32 @@ function addTree(root, rel, destRoot, out) {
   }
 }
 
+/** Harness parts that are never vendored into a project (founder tools and test helpers). */
+const NOT_VENDORED = new Set(['lib/testing', 'lib/manager']);
+/** Founder-only tools that stay in the harness checkout. */
+const BIN_NOT_VENDORED = new Set(['manager.mjs']);
+
+/**
+ * The AI layer (lib/): every .mjs except tests, the test helpers in lib/testing/ and the Central
+ * Manager (lib/manager/): the manager is the founder's tool, runs from the harness checkout and
+ * never belongs into a project. @param {string} root @param {string} rel @param {string} destRoot @param {Map<string, string>} out */
+function addLib(root, rel, destRoot, out) {
+  for (const e of listSource(root, rel)) {
+    if (e.isDir && !NOT_VENDORED.has(e.rel)) addLib(root, e.rel, `${destRoot}/${e.name}`, out);
+    else if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) out.set(`${destRoot}/${e.name}`, path.join(root, e.rel));
+  }
+}
+
 /** Destination (project-relative) → source file. @param {string} harnessDir @returns {Map<string, string>} */
 function collectSource(harnessDir) {
   /** @type {Map<string, string>} */
   const out = new Map();
   for (const [dir, dest] of [['hooks', `${HARNESS_DIR}/hooks`], ['bin', `${HARNESS_DIR}/bin`], ['scripts', `${HARNESS_DIR}/scripts`]]) {
     for (const e of listSource(harnessDir, dir)) {
-      if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs')) out.set(`${dest}/${e.name}`, path.join(harnessDir, e.rel));
+      if (e.isFile && e.name.endsWith('.mjs') && !e.name.endsWith('.test.mjs') && !(dir === 'bin' && BIN_NOT_VENDORED.has(e.name))) out.set(`${dest}/${e.name}`, path.join(harnessDir, e.rel));
     }
   }
+  addLib(harnessDir, 'lib', `${HARNESS_DIR}/lib`, out);
   for (const e of listSource(harnessDir, 'agents')) {
     if (e.isFile && e.name.endsWith('.md')) out.set(`.claude/agents/${e.name}`, path.join(harnessDir, e.rel));
   }
