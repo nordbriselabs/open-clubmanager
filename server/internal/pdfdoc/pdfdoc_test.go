@@ -60,7 +60,7 @@ func TestLongHeaderIsShortened(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no header")
 	}
-	line := pdf[i:strings.Index(pdf[i:], "\n")+i]
+	line := pdf[i : strings.Index(pdf[i:], "\n")+i]
 	if !strings.Contains(line, "...) Tj") || len(line) > 150 {
 		t.Fatalf("header not shortened to the page width: %q", line)
 	}
