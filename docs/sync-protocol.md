@@ -1447,7 +1447,12 @@ clients MUST re-evaluate that device's entire stream against the final cutoff.
 Any previously applied segment above the cutoff becomes invalid; clients MUST
 rebuild the affected scope from a snapshot whose frontiers do not exceed the
 cutoffs and the remaining accepted segment prefixes. A snapshot frontier at a
-revoked device's cutoff sequence MUST match the cutoff hash. Rebuild all
+revoked device's cutoff sequence MUST match the cutoff hash. The snapshot of
+a scope named by the device's pinned enrollment checkpoint is chosen as on
+joining ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and 7:
+the pinned snapshot, a replacement only as section 7 allows, never an older
+one); every other scope uses the rule "Choice of snapshot" of
+[§15.1](#151-snapshots). Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
 from invalidated segments is forbidden. Until the required prefixes and hash

@@ -132,10 +132,16 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err != nil {
 		rep.UploadErr = err
 	}
-	if err := e.revalidate(ctx, chain, rep); err != nil {
+	// The pinned enrollment checkpoint chooses the bases of its scopes, on
+	// joining and when rebuilding after a revocation (ADR 0005, section 6).
+	cp, err := e.Club.PinnedCheckpoint(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: pinned checkpoint: %w", err)
+	}
+	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
-	if err := e.pull(ctx, chain, rep); err != nil {
+	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
 	}
 	return rep, nil

@@ -32,10 +32,8 @@ func (e *Engine) hasBase(ctx context.Context, s db.Scope) (bool, error) {
 }
 
 // ensureBase loads the starting snapshot of a scope this device has no
-// state for yet (§13.1, §15.1, §17.2 step 6). A scope named by the pinned
-// enrollment checkpoint cp starts as ADR 0005 section 6 says (startPinned);
-// every other scope, and every scope of a device without a pinned
-// checkpoint, from the snapshot findSnapshot chooses. It returns false while
+// state for yet (§13.1, §15.1, §17.2 step 6), from the snapshot chooseBase
+// chooses with the pinned enrollment checkpoint cp. It returns false while
 // no base is available; the scope is then incomplete and its segments are
 // not applied, because they build on the snapshot's state.
 func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rep *Report) (bool, error) {
@@ -43,16 +41,7 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil || ok {
 		return ok, err
 	}
-	var b *base
-	if sc, pinned := pinnedScope(cp, s); pinned {
-		var st *ScopeStart
-		b, st, err = e.startPinned(ctx, chain, cp, s, sc)
-		if st != nil {
-			rep.Starts = append(rep.Starts, *st)
-		}
-	} else {
-		b, err = e.findSnapshot(ctx, chain, s)
-	}
+	b, err := e.chooseBase(ctx, chain, cp, s, rep)
 	if err != nil || b == nil {
 		return false, err
 	}
@@ -73,6 +62,25 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 	}
 	rep.Loaded = append(rep.Loaded, s)
 	return true, nil
+}
+
+// chooseBase returns the snapshot scope s starts from, on joining and when
+// rebuilding after a revocation (§17.4), or nil while there is none. A scope
+// named by the pinned enrollment checkpoint cp starts as ADR 0005 sections 6
+// and 7 say (startPinned), and how it started is added to rep.Starts; every
+// other scope, and every scope of a device without a pinned checkpoint,
+// from the snapshot findSnapshot chooses. It reads the folder and the local
+// database and writes neither.
+func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rep *Report) (*base, error) {
+	sc, pinned := pinnedScope(cp, s)
+	if !pinned {
+		return e.findSnapshot(ctx, chain, s)
+	}
+	b, st, err := e.startPinned(ctx, chain, cp, s, sc)
+	if st != nil {
+		rep.Starts = append(rep.Starts, *st)
+	}
+	return b, err
 }
 
 // loadBase applies a verified snapshot in tx and records the stream
@@ -106,7 +114,8 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 // the checkpoint): among the snapshots that pass every check of §15.1, the
 // oldest one (normally the initial snapshot of §15.4, whose empty frontiers
 // mean every later change is replayed and verified segment by segment).
-// Scopes named by the pinned checkpoint start in startPinned.
+// Scopes named by the pinned checkpoint start, and are rebuilt, in
+// startPinned.
 func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -276,8 +285,10 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 // different segment at the cutoff, the affected scopes are rebuilt from
 // their snapshot, the remaining accepted prefixes and this device's own
 // changes. members.core is referenced by every other scope, so rebuilding it
-// rebuilds all of them.
-func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Report) error {
+// rebuilds all of them. Each scope's snapshot is chosen as on joining
+// (chooseBase with the pinned checkpoint cp, or nil); if one scope has none,
+// nothing is rebuilt.
+func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	var affected []db.Scope
 	for _, d := range head.Devices {
@@ -319,13 +330,18 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 	scopes = sortedScopes(scopes)
 	bases := map[db.Scope]*base{}
 	for _, s := range scopes {
-		b, err := e.findSnapshot(ctx, chain, s)
+		// The same base as on joining: for a scope of the pinned checkpoint
+		// never an older snapshot than the rules of ADR 0005 sections 6 and 7
+		// allow, which a folder writer could otherwise bring back once the
+		// segments after it are compacted.
+		b, err := e.chooseBase(ctx, chain, cp, s, rep)
 		if err != nil {
 			return err
 		}
 		if b == nil {
-			// Without a starting state the scope cannot be rebuilt. It is
-			// reported incomplete and retried with the next sync.
+			// Without a starting state the scope cannot be rebuilt. Nothing is
+			// reset (data, history and outbox stay); the scope is reported
+			// incomplete and retried with the next sync.
 			rep.Incomplete = addScope(rep.Incomplete, s)
 			return nil
 		}

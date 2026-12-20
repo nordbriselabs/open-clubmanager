@@ -10,6 +10,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
@@ -78,15 +79,12 @@ func (e *Engine) listSegments(ctx context.Context) (streamFiles, error) {
 }
 
 // pull applies the segments of other devices for every readable scope
-// (§13.1), after loading the scope's starting snapshot if needed.
-func (e *Engine) pull(ctx context.Context, chain []*acl.Version, rep *Report) error {
+// (§13.1), after loading the scope's starting snapshot if needed; cp is the
+// pinned enrollment checkpoint, or nil.
+func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
 	files, err := e.listSegments(ctx)
-	if err != nil {
-		return err
-	}
-	cp, err := e.Club.PinnedCheckpoint(ctx)
 	if err != nil {
 		return err
 	}
