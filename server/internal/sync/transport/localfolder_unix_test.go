@@ -22,7 +22,7 @@ func TestLocalFolderRejectsFIFO(t *testing.T) {
 	}
 	defer lf.Close()
 	if err := syscall.Mkfifo(filepath.Join(dir, "pipe.ckp"), 0o600); err != nil {
-		t.Skipf("cannot create a FIFO here: %v", err)
+		t.Fatalf("create FIFO: %v", err)
 	}
 	ctx := context.Background()
 	for name, read := range map[string]func() error{
