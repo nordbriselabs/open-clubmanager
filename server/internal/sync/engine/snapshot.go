@@ -76,42 +76,112 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 }
 
 // chooseBase returns the snapshot scope s starts from, on joining and when
-// rebuilding after a revocation (§17.4), or nil while there is none. A scope
+// rebuilding after a revocation (§17.4), or nil while there is none, and
+// how it started for Report.Starts where that is worth reporting. A scope
 // named by the pinned enrollment checkpoint cp starts as ADR 0005 sections 6
-// and 7 say (startPinned), which also returns how it started for
-// Report.Starts; rebuild is set when rebuilding, so that such a scope is
-// never rolled back behind its floors or the streams this device verified
-// (rebuildNeed). Every other scope, and every scope of a device without a
-// pinned checkpoint, starts from the snapshot findSnapshot chooses. It reads
-// the folder and the local database and writes neither.
+// and 7 say (startPinned). Every other scope, and every scope of a device
+// without a pinned checkpoint, starts from the snapshot findSnapshot
+// chooses on joining, and from the one rebuildSnapshot chooses when
+// rebuilding. rebuild is set when rebuilding: then no scope is ever rolled
+// back behind its floors or the streams this device verified (rebuildNeed,
+// bridge). It reads the folder and the local database and writes neither.
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
-	if !pinned {
+	if !pinned && rebuild == nil {
 		b, err := e.findSnapshot(ctx, chain, s)
 		return b, nil, err
 	}
 	var need map[string]target
 	if rebuild != nil {
+		// Without a checkpoint entry sc has no floors: need is the
+		// position this device verified.
 		var err error
 		if need, err = e.rebuildNeed(ctx, rebuild, s, sc); err != nil {
 			return nil, nil, err
 		}
 	}
-	b, st, err := e.startPinned(ctx, chain, cp, s, sc, need)
+	var b *base
+	var st *ScopeStart
+	var err error
+	if pinned {
+		b, st, err = e.startPinned(ctx, chain, cp, s, sc, need)
+	} else {
+		b, st, err = e.rebuildSnapshot(ctx, chain, s, need)
+	}
 	if b != nil {
 		b.need = need
 	}
 	return b, st, err
 }
 
-// rebuildNeed returns, for scope s with checkpoint entry sc, the position of
-// each stream of another device that a base for a rebuild under head must
-// reach (ADR 0005 section 6, §17.4), with the hash this device verified
-// there: the higher of its floor and of the position this device verified
-// (on a tie the verified hash), and for a device revoked in head not more
-// than revokedUpTo allows (so at most the cutoff, with the cutoff hash). A
-// base that stops short with the segments after it gone, or that forks from
-// the verified hash, would roll back data this device already verified.
+// rebuildSnapshot is findSnapshot for a rebuild after a revocation (§17.4)
+// of a scope without a pinned checkpoint entry: the oldest snapshot that
+// passes every check of §15.1 and also reaches need (bridge), with the
+// verified segments that close its gap. An older valid snapshot that falls
+// short of need, because segments after its frontier are missing (deleted
+// by a folder writer, compacted, still syncing) or do not verify, is
+// skipped: loading it would roll back data this device already verified.
+// Without such a base it returns nil and a start with StartRebuildBehind
+// when a candidate was skipped for that (with a security warning when one
+// forks from the verified streams), or nil without a start when no snapshot
+// is valid (StartNoBase). A base found after a skipped fork is returned
+// with a start naming it as the replacement, so the warning is reported.
+func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) (*base, *ScopeStart, error) {
+	segs, err := e.scopeSegments(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	behind := gapClosed
+	for _, c := range cands {
+		raw, err := e.Tr.Get(ctx, c.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		if b == nil {
+			continue
+		}
+		b.path = c.path
+		gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
+		if err != nil {
+			return nil, nil, err
+		}
+		if v != gapClosed {
+			behind = max(behind, v)
+			continue
+		}
+		b.gap = gap
+		if behind == gapFork {
+			return b, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: true, Replacement: b.path}, nil
+		}
+		return b, nil, nil
+	}
+	if behind == gapClosed {
+		return nil, nil, nil
+	}
+	return nil, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: behind == gapFork}, nil
+}
+
+// rebuildNeed returns, for scope s with checkpoint entry sc (the zero entry,
+// without floors, for a scope the pinned checkpoint does not name), the
+// position of each stream of another device that a base for a rebuild under
+// head must reach (ADR 0005 section 6, §17.4), with the hash this device
+// verified there: the higher of its floor and of the position this device
+// verified (on a tie the verified hash), and for a device revoked in head
+// not more than revokedUpTo allows (so at most the cutoff, with the cutoff
+// hash). A base that stops short with the segments after it gone, or that
+// forks from the verified hash, would roll back data this device already
+// verified.
 func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope, sc checkpoint.Scope) (map[string]target, error) {
 	self := e.self()
 	need := map[string]target{}
@@ -239,7 +309,7 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 // oldest one (normally the initial snapshot of §15.4, whose empty frontiers
 // mean every later change is replayed and verified segment by segment).
 // Scopes named by the pinned checkpoint start, and are rebuilt, in
-// startPinned.
+// startPinned; every other scope is rebuilt from rebuildSnapshot.
 func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -410,10 +480,11 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 // their snapshot, the remaining accepted prefixes and this device's own
 // changes. members.core is referenced by every other scope, so rebuilding it
 // rebuilds all of them. Each scope's snapshot is chosen as on joining
-// (chooseBase with the pinned checkpoint cp, or nil); for a scope of the
-// checkpoint it must also reach, by its frontiers or by segments in the
-// folder that verify and chain from them, the floors and the positions this
-// device verified, with the hashes verified there (rebuildNeed, bridge).
+// (chooseBase with the pinned checkpoint cp, or nil); for every scope it
+// must also reach, by its frontiers or by segments in the folder that
+// verify and chain from them, the positions this device verified and, for
+// a scope of the checkpoint, its floors, with the hashes verified there
+// (rebuildNeed, bridge).
 // Those segments are applied in the rebuild transaction (closeGap). If one
 // scope has no such base, nothing is rebuilt, only that scope's start is
 // reported, and every scope of the rebuild is kept as pending
@@ -488,8 +559,8 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		// The same base as on joining: for a scope of the pinned checkpoint
 		// never an older snapshot than the rules of ADR 0005 sections 6 and 7
 		// allow, which a folder writer could otherwise bring back once the
-		// segments after it are compacted, and never one that falls behind
-		// its floors or the streams this device verified.
+		// segments after it are compacted; and for every scope never one
+		// that falls behind its floors or the streams this device verified.
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
 		if err != nil {
 			return err
