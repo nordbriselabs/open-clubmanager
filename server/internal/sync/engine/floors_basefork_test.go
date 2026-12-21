@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/sha256"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,6 +105,47 @@ func TestBasePrevForkAfterPinnedSnapshot(t *testing.T) {
 	wantFloor(t, j, a.dev.ID, 4, false)
 }
 
+// The honest case of the same setup: a writes segment 4 the usual way after
+// x wrote the pinned snapshot c, and the floor is that segment. It chains to
+// c's header, so there is no finding: the stream is ok at 4, the floor is
+// reached and members.core is complete. This also guards the hash format:
+// the header frontier compared with prev must match what a segment names.
+func TestBasePrevForkHonestSegmentAfterPinnedSnapshot(t *testing.T) {
+	a, j := pinnedClub(t)
+	x := newNode(t, "x", a.tr)
+	a.admit(x, acl.RoleBoard)
+	syncAll(a, x)
+	c := x.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	a.member(4, "Lempel", "Muster")
+	a.sync()
+	if seq := a.frontiers(db.ScopeMembersCore)[a.dev.ID].Seq; seq != 4 {
+		t.Fatalf("a's stream at %d, want 4", seq)
+	}
+	fl := floors(t, c.hdr.Streams)
+	fl[a.dev.ID] = segmentFloor(t, a, 4)
+	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, fl))
+	rep := j.sync()
+	if len(rep.BaseForks) != 0 || len(rep.FloorForks) != 0 {
+		t.Errorf("base forks %+v, floor forks %+v", rep.BaseForks, rep.FloorForks)
+	}
+	if len(rep.Incomplete) != 0 {
+		t.Errorf("incomplete %v", rep.Incomplete)
+	}
+	if base := j.coreBase(); base != c.path {
+		t.Errorf("members.core started from %q, want %q", base, c.path)
+	}
+	if st, seq := j.stream(a.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 4 {
+		t.Errorf("stream of a: %s at %d, want ok at 4", st, seq)
+	}
+	if n := j.count(`SELECT COUNT(*) FROM members`); n != 4 {
+		t.Errorf("%d members, want 4", n)
+	}
+	wantFloor(t, j, a.dev.ID, 4, true)
+	if n := j.count(`SELECT COUNT(*) FROM sync_checkpoint_floors WHERE base_fork_seq IS NOT NULL`); n != 0 {
+		t.Errorf("%d base forks stored", n)
+	}
+}
+
 // No warning that a folder writer could cause or that blames the snapshot
 // author for the stream's device alone: a file at seq 4 not signed by a,
 // and a fork while the floor is c's own frontier (the pinning admin was not
@@ -200,10 +242,13 @@ func TestBasePrevForkWriteError(t *testing.T) {
 	j.sync()
 	j.exec(`UPDATE sync_streams SET status = ?, failures = 0, detail = '' WHERE device_id = ? AND scope = ?`, StatusOK, a.dev.ID, db.ScopeMembersCore)
 	j.exec(`UPDATE sync_checkpoint_floors SET base_fork_seq = NULL, base_fork_author = NULL`)
-	j.exec(`CREATE TRIGGER floors_kept BEFORE UPDATE ON sync_checkpoint_floors BEGIN SELECT RAISE(ABORT, 'floors kept'); END`)
+	// Only the write of the finding fails: every other update of the floors
+	// still goes through, so the error can only come from baseForked.
+	j.exec(`CREATE TRIGGER floors_kept BEFORE UPDATE ON sync_checkpoint_floors
+		WHEN NEW.base_fork_seq IS NOT NULL BEGIN SELECT RAISE(ABORT, 'base fork kept'); END`)
 	j.refresh()
-	if _, err := j.eng.Sync(ctx); err == nil {
-		t.Fatal("sync succeeded although the base fork could not be stored")
+	if _, err := j.eng.Sync(ctx); err == nil || !strings.Contains(err.Error(), "base fork kept") {
+		t.Fatalf("sync error %v, want the failed write of the base fork", err)
 	}
 	if st, _ := j.stream(a.dev.ID, db.ScopeMembersCore); st != StatusOK {
 		t.Errorf("stream of a: %s, want unchanged", st)
