@@ -143,11 +143,24 @@ export async function deleteAgendaItem(eventId: string, itemId: string): Promise
  * when no club name for printouts is set on this device.
  */
 export async function downloadInvitation(assembly: Assembly, lang: string): Promise<void> {
-    const res = await api.get(`${base(assembly.eventId)}/invitation`, { responseType: 'blob', headers: { 'Accept-Language': lang } });
+    await downloadAssemblyPdf(assembly, 'invitation', lang);
+}
+
+/**
+ * Downloads the minutes (attendance, quorum and resolutions per agenda item) as
+ * PDF in the app's language. The server answers 409 when no club name for
+ * printouts is set on this device. The PDF is built anew on every call.
+ */
+export async function downloadMinutes(assembly: Assembly, lang: string): Promise<void> {
+    await downloadAssemblyPdf(assembly, 'minutes', lang);
+}
+
+async function downloadAssemblyPdf(assembly: Assembly, kind: 'invitation' | 'minutes', lang: string): Promise<void> {
+    const res = await api.get(`${base(assembly.eventId)}/${kind}`, { responseType: 'blob', headers: { 'Accept-Language': lang } });
     const href = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
     const anchor = document.createElement('a');
     anchor.href = href;
-    anchor.download = `invitation-${meetingDay(assembly)}.pdf`;
+    anchor.download = `${kind}-${meetingDay(assembly)}.pdf`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);

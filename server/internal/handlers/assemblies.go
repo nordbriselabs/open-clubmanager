@@ -16,6 +16,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/report"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -240,18 +241,29 @@ func (a *API) AssemblyInvitation(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "assembly not found", "failed to load assembly")
 		return
 	}
-	style, ok := a.pdfStyle(w, r, st, true)
+	style, ok := a.clubStyle(w, r, st, "invitation")
 	if !ok {
-		return
-	}
-	if style.Header == "" {
-		code := "CLUB_NAME_MISSING"
-		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
-			Error: "set the club name for printouts before creating the invitation"})
 		return
 	}
 	name := "invitation-" + as.Day().Format(dateLayout)
 	writeReport(w, name, "pdf", report.Invitation(as, report.Labels(requestLanguage(r)), style))
+}
+
+// clubStyle returns the print style of a document that must name the club,
+// such as the invitation and the minutes of an assembly. Without a club name
+// for printouts it answers 409 CLUB_NAME_MISSING and returns false.
+func (a *API) clubStyle(w http.ResponseWriter, r *http.Request, st *store.Store, document string) (pdfdoc.Style, bool) {
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return style, false
+	}
+	if style.Header == "" {
+		code := "CLUB_NAME_MISSING"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+			Error: "set the club name for printouts before creating the " + document})
+		return style, false
+	}
+	return style, true
 }
 
 // UpdateAssembly sets the details of an assembly that the request names

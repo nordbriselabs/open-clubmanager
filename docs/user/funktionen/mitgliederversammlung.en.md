@@ -5,9 +5,16 @@ routes:
 
 # General meeting
 
-Prepare and run the general meeting and record its results: date, period of notice, agenda, invitation, voting roll, quorum and resolutions in one place.
+Prepare and run the general meeting and record its results: date, period of notice, agenda, invitation, voting roll, quorum, resolutions and minutes in one place.
 
 ![General meeting with period of notice and agenda](../assets/screenshots/assemblies.png){ .screenshot }
+
+## The process at a glance
+
+1. **Prepare:** [create the meeting](#creating-a-meeting), enter the [period of notice](#period-of-notice), the [voting rights](#voting-rights-and-voting-roll) and the [quorum](#attendance-and-quorum) from your statutes, and draw up the [agenda](#agenda).
+2. **Invite:** create the [invitation as PDF](#invitation-as-pdf) and send it before the period of notice runs out.
+3. **Hold the meeting:** print the [voting roll](#voting-rights-and-voting-roll) for signing, [record the attendance](#attendance-and-quorum) and read off the quorum, and record the [resolutions and votes](#resolutions-and-voting-results) for each agenda item.
+4. **Take the minutes:** create the [minutes as PDF](#minutes-as-pdf), print them and have the chair and the keeper of the minutes sign them.
 
 ## Creating a meeting
 
@@ -116,9 +123,27 @@ Members recorded as "excused" or "unexcused" do not count as present.
 !!! note "Only a calculator"
     Open ClubManager only computes with the values entered and does not check them against your statutes. Whether the meeting really has a quorum is for the chair to determine.
 
+## Minutes as PDF
+
+**Minutes as PDF** creates the minutes of the meeting right on your computer. They hold:
+
+- club name (heading every page), title, date, time (not for all-day meetings) and venue,
+- the number of members entitled to vote, of people present and of present members entitled to vote, counted as under [Attendance and quorum](#attendance-and-quorum); present members without birthday are named separately,
+- the quorum: how many present members entitled to vote are needed and whether the meeting has a quorum,
+- for each agenda item, in the order of the agenda, the wording of each resolution with yes votes, no votes and abstentions and the result; an item without resolution says "No resolution.",
+- lines to sign for the **chair of the meeting** and the **keeper of the minutes**.
+
+The minutes hold no names of members, only numbers. If no attendance is recorded, they say "No attendance recorded." They are written in the language of the app (German, English or French).
+
+Like the invitation, the minutes need the **club name** of the [print template](druckvorlage.md); if it is missing, the app tells you.
+
+The minutes are not stored; every click creates them anew from the current data. If you change a resolution or the attendance afterwards, create them again. Keep the signed minutes as your statutes require.
+
+Every role that may see the meeting may create the minutes.
+
 ## Who may do what?
 
-| Role | Meeting, agenda, resolutions, minimum age and quorum | Invitation and voting roll | Attendance at the meeting |
+| Role | Meeting, agenda, resolutions, minimum age and quorum | Invitation, voting roll and minutes | Attendance at the meeting |
 |---|---|---|---|
 | **Administrator**, **Secretary** | create, change, delete | view, download | record |
 | **Treasurer** | view | view, download | record |

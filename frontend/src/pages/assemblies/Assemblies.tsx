@@ -32,6 +32,7 @@ import {
     deleteAgendaItem,
     deleteResolution,
     downloadInvitation,
+    downloadMinutes,
     fetchAssemblies,
     fetchQuorum,
     fetchResolutions,
@@ -252,6 +253,16 @@ export default function Assemblies() {
             setDownloading(false);
         }
     };
+    const minutes = async (a: Assembly) => {
+        setDownloading(true);
+        try {
+            await downloadMinutes(a, i18n.language);
+        } catch (e) {
+            addNotification(t(statusOf(e) === 409 ? 'assemblies.minutesClubNameMissing' : 'assemblies.minutesFailed'));
+        } finally {
+            setDownloading(false);
+        }
+    };
 
     const when = (a: Assembly) => {
         const start = new Date(a.start);
@@ -315,10 +326,16 @@ export default function Assemblies() {
                                 </Typography>
                             )}
                         </Box>
-                        <Button variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={downloading}
-                                onClick={() => void invitation(selected)}>
-                            {t('assemblies.invitation')}
-                        </Button>
+                        <Box display="flex" flexDirection="column" gap={1}>
+                            <Button variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={downloading}
+                                    onClick={() => void invitation(selected)}>
+                                {t('assemblies.invitation')}
+                            </Button>
+                            <Button variant="outlined" startIcon={<PictureAsPdfOutlined />} disabled={downloading}
+                                    onClick={() => void minutes(selected)}>
+                                {t('assemblies.minutes')}
+                            </Button>
+                        </Box>
                     </Paper>
 
                     <Box display="flex" alignItems="center" gap={1}>
