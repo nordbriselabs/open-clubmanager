@@ -685,6 +685,12 @@
             "onlyDue": "Nur fällige",
             "dashboardTitle": "Fällige Prüfungen & Wartungen",
             "dashboardAll": "Alle {{count}} anzeigen"
+        },
+        "tasks": {
+            "title": "Aufgaben zu diesem Gegenstand",
+            "empty": "Keine Aufgaben mit diesem Gegenstand verknüpft.",
+            "noPermission": "Aufgaben anlegen und verknüpfen darf nur, wer Mitgliederdaten bearbeiten darf (zum Beispiel Vorstand oder Schriftführer).",
+            "loadFailed": "Aufgaben zu diesem Gegenstand konnten nicht geladen werden."
         }
     },
     "history": {
@@ -1320,6 +1326,10 @@
         "linkedEvent": "Verknüpfter Termin (optional)",
         "eventRemoved": "Termin entfernt",
         "eventRemovedHelp": "Der verknüpfte Termin wurde gelöscht. Leeren Sie das Feld, um die Verknüpfung zu lösen.",
+        "linkedInventoryItem": "Verknüpfter Inventargegenstand (optional)",
+        "inventoryItemRemoved": "Gegenstand entfernt",
+        "inventoryItemRemovedHelp": "Der verknüpfte Gegenstand wurde gelöscht oder ist auf diesem Gerät nicht sichtbar. Leeren Sie das Feld, um die Verknüpfung zu lösen.",
+        "inventoryNoAccess": "Ihre Rolle darf das Inventar nicht sehen. Eine bestehende Verknüpfung können Sie behalten oder lösen.",
         "recurrenceNeedsDue": "Wiederkehrende Aufgaben brauchen eine Fälligkeit.",
         "loadFailed": "Aufgaben konnten nicht geladen werden.",
         "saveFailed": "Die Änderung konnte nicht gespeichert werden.",
@@ -1329,7 +1339,8 @@
             "due": "Fällig",
             "assignee": "Zuständig",
             "recurrence": "Wiederholung",
-            "event": "Termin"
+            "event": "Termin",
+            "inventoryItem": "Gegenstand"
         },
         "status": {
             "open": "Offen",

@@ -685,6 +685,12 @@
             "onlyDue": "Seulement dus",
             "dashboardTitle": "Contrôles & entretiens à faire",
             "dashboardAll": "Afficher les {{count}}"
+        },
+        "tasks": {
+            "title": "Tâches liées à cet objet",
+            "empty": "Aucune tâche liée à cet objet.",
+            "noPermission": "Seuls les utilisateurs autorisés à modifier les données des membres (par exemple le bureau ou le secrétaire) peuvent créer et lier des tâches.",
+            "loadFailed": "Les tâches de cet objet n'ont pas pu être chargées."
         }
     },
     "history": {
@@ -892,6 +898,10 @@
         "linkedEvent": "Événement lié (facultatif)",
         "eventRemoved": "Événement supprimé",
         "eventRemovedHelp": "L'événement lié a été supprimé. Videz le champ pour retirer le lien.",
+        "linkedInventoryItem": "Objet d'inventaire lié (facultatif)",
+        "inventoryItemRemoved": "Objet supprimé",
+        "inventoryItemRemovedHelp": "L'objet lié a été supprimé ou n'est pas visible sur cet appareil. Videz le champ pour retirer le lien.",
+        "inventoryNoAccess": "Votre rôle ne peut pas voir l'inventaire. Vous pouvez conserver ou retirer un lien existant.",
         "recurrenceNeedsDue": "Les tâches récurrentes ont besoin d'une échéance.",
         "loadFailed": "Impossible de charger les tâches.",
         "saveFailed": "La modification n'a pas pu être enregistrée.",
@@ -901,7 +911,8 @@
             "due": "Échéance",
             "assignee": "Responsable",
             "recurrence": "Répétition",
-            "event": "Événement"
+            "event": "Événement",
+            "inventoryItem": "Objet"
         },
         "status": {
             "open": "Ouverte",

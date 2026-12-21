@@ -18,10 +18,14 @@ import {
     TextField,
     Typography,
 } from '@mui/material';
-import { Delete } from '@mui/icons-material';
+import { Add, Delete, Edit } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNotification } from '../../context/NotificationContext';
-import { InventoryItem } from '../../api/types';
+import { useAuth } from '../../context/AuthContext';
+import { usePermission } from '../../context/CollaborationContext';
+import { canEditData, InventoryItem } from '../../api/types';
+import { createTask, fetchInventoryItemTasks, Task, TaskInput, updateTask } from '../../api/tasks';
+import TaskDialog from '../tasks/TaskDialog';
 import {
     CONDITIONS,
     deleteMaintenance,
@@ -64,6 +68,31 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
         fetchItemMaintenance(item.id).then(setHistory).catch(() => addNotification(t('inventory.maintenance.loadFailed')));
     }, [item.id, addNotification, t]);
     useEffect(reload, [reload]);
+
+    // Tasks belong to the members data: reading them needs `members.core`,
+    // creating or linking one needs write access to it (the default role
+    // "equipment manager" only reads it).
+    const { appRole } = useAuth();
+    const membersCore = usePermission('membersCore');
+    const canReadTasks = membersCore !== 'none';
+    const canWriteTasks = canEditData(appRole) && membersCore === 'write';
+    const [tasks, setTasks] = useState<Task[]>([]);
+    const [editingTask, setEditingTask] = useState<Partial<Task> | null>(null);
+    const reloadTasks = useCallback(() => {
+        if (!canReadTasks) return;
+        fetchInventoryItemTasks(item.id).then(setTasks).catch(() => addNotification(t('inventory.tasks.loadFailed')));
+    }, [item.id, canReadTasks, addNotification, t]);
+    useEffect(reloadTasks, [reloadTasks]);
+    const saveTask = async (input: TaskInput) => {
+        const id = editingTask?.id;
+        setEditingTask(null);
+        try {
+            await (id ? updateTask(id, input) : createTask(input));
+        } catch {
+            addNotification(t('tasks.saveFailed'));
+        }
+        reloadTasks();
+    };
 
     const fail = () => addNotification(t('inventory.maintenance.saveFailed'));
     const intervalValid = interval === '' || (Number.isInteger(Number(interval)) && Number(interval) > 0);
@@ -180,6 +209,44 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
                     )}
                 </>}
 
+                {canReadTasks && <>
+                    <Divider sx={{ my: 3 }} />
+                    <Box display="flex" alignItems="center" gap={1}>
+                        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{t('inventory.tasks.title')}</Typography>
+                        <Button size="small" startIcon={<Add />} disabled={!canWriteTasks}
+                                onClick={() => setEditingTask({
+                                    status: 'open', recurrence: 'none',
+                                    linkedInventoryItem: { id: item.id, name: item.name, removed: false },
+                                })}>
+                            {t('tasks.add')}
+                        </Button>
+                    </Box>
+                    {!canWriteTasks && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('inventory.tasks.noPermission')}</Typography>
+                    )}
+                    {tasks.length === 0 && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('inventory.tasks.empty')}</Typography>
+                    )}
+                    <List dense>
+                        {tasks.map((task) => (
+                            <ListItem key={task.id} disableGutters secondaryAction={canWriteTasks && (
+                                <IconButton edge="end" aria-label={t('tasks.edit')} onClick={() => setEditingTask(task)}>
+                                    <Edit fontSize="small" />
+                                </IconButton>
+                            )}>
+                                <ListItemText
+                                    primary={task.title}
+                                    slotProps={{ primary: { sx: { textDecoration: task.status === 'done' ? 'line-through' : 'none' } } }}
+                                    secondary={[
+                                        t(`tasks.status.${task.status}`),
+                                        task.dueDate && `${t('tasks.columns.due')}: ${formatDate(task.dueDate)}`,
+                                        task.overdue && t('tasks.overdue'),
+                                    ].filter(Boolean).join(' · ')} />
+                            </ListItem>
+                        ))}
+                    </List>
+                </>}
+
                 <Divider sx={{ my: 3 }} />
                 <Typography variant="subtitle2">{t('inventory.maintenance.history')}</Typography>
                 {history.length === 0 && (
@@ -206,6 +273,7 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.close')}</Button>
             </DialogActions>
+            {editingTask && <TaskDialog task={editingTask} onClose={() => setEditingTask(null)} onSave={saveTask} />}
         </Dialog>
     );
 }

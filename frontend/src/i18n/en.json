@@ -685,6 +685,12 @@
             "onlyDue": "Only due",
             "dashboardTitle": "Due inspections & maintenance",
             "dashboardAll": "Show all {{count}}"
+        },
+        "tasks": {
+            "title": "Tasks for this item",
+            "empty": "No tasks linked to this item.",
+            "noPermission": "Only users who may edit member data (for example the board or the secretary) can create and link tasks.",
+            "loadFailed": "Tasks for this item could not be loaded."
         }
     },
     "history": {
@@ -1320,6 +1326,10 @@
         "linkedEvent": "Linked event (optional)",
         "eventRemoved": "Event removed",
         "eventRemovedHelp": "The linked event was deleted. Clear the field to remove the link.",
+        "linkedInventoryItem": "Linked inventory item (optional)",
+        "inventoryItemRemoved": "Item removed",
+        "inventoryItemRemovedHelp": "The linked item was deleted or is not visible on this device. Clear the field to remove the link.",
+        "inventoryNoAccess": "Your role may not see the inventory. You can keep or remove an existing link.",
         "recurrenceNeedsDue": "Recurring tasks need a due date.",
         "loadFailed": "Tasks could not be loaded.",
         "saveFailed": "The change could not be saved.",
@@ -1329,7 +1339,8 @@
             "due": "Due",
             "assignee": "Assignee",
             "recurrence": "Repeats",
-            "event": "Event"
+            "event": "Event",
+            "inventoryItem": "Item"
         },
         "status": {
             "open": "Open",

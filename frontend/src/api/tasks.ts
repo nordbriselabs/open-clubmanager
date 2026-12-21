@@ -19,6 +19,17 @@ export interface TaskEventLink {
     removed: boolean;
 }
 
+/**
+ * The inventory item a task is linked to. `removed`: the item was deleted or is
+ * not on this device (not synced yet, or the role may not see the inventory);
+ * the name is then missing. The task keeps the link until it is released.
+ */
+export interface TaskInventoryLink {
+    id: string;
+    name?: string;
+    removed: boolean;
+}
+
 export interface Task {
     id: string;
     title: string;
@@ -30,6 +41,7 @@ export interface Task {
     assigneeRole?: { id: string; name: string };
     linkedMember?: HonorMember;
     linkedEvent?: TaskEventLink;
+    linkedInventoryItem?: TaskInventoryLink;
     overdue: boolean;
 }
 
@@ -43,10 +55,20 @@ export interface TaskInput {
     assigneeRoleId?: string;
     linkedMemberId?: string;
     linkedEventId?: string;
+    /**
+     * Inventory item the task is about. Unlike the other fields, leaving it out
+     * of an update keeps the stored link; `null` releases it.
+     */
+    linkedInventoryItemId?: string | null;
 }
 
 export async function fetchTasks(filter: TaskFilter = 'all'): Promise<Task[]> {
     return (await api.get<Task[]>('/tasks', { params: { filter } })).data;
+}
+
+/** All tasks linked to the inventory item, finished ones included. */
+export async function fetchInventoryItemTasks(inventoryItemId: string): Promise<Task[]> {
+    return (await api.get<Task[]>('/tasks', { params: { inventoryItemId } })).data;
 }
 
 /** All tasks linked to the event (series), finished ones included. */
@@ -73,7 +95,16 @@ export function taskToInput(t: Task): TaskInput {
         assigneeMemberId: t.assigneeMember?.id, assigneeRoleId: t.assigneeRole?.id, linkedMemberId: t.linkedMember?.id,
         // A removed event stays linked until the user releases it.
         linkedEventId: t.linkedEvent?.id,
+        // Left out when there is no link, so the server keeps a link that
+        // another device set after this list was loaded.
+        linkedInventoryItemId: t.linkedInventoryItem?.id,
     };
+}
+
+/** Label of a linked inventory item: its name, or "removed" for a deleted or unknown item. */
+export function inventoryLinkLabel(link: TaskInventoryLink, removedLabel: string): string {
+    if (link.removed) return link.name ? `${link.name} (${removedLabel})` : removedLabel;
+    return link.name ?? '';
 }
 
 /** Label of a linked event: title and start date, or "removed" for a deleted or unknown event. */

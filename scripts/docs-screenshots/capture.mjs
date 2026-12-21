@@ -132,6 +132,28 @@ const SHOTS = [
         await page.getByText('Surfshop Nordwind GmbH').first().waitFor();
     }],
     ['inventory', '/inventory'],
+    // Inspection & maintenance of the rescue boat with its linked tasks; adds one
+    // task through the item's own button on the first run (the demo data has none).
+    // The task then also shows on the tasks page, in the column "Item".
+    ['inventory-tasks', '/inventory', async (page) => {
+        await page.getByRole('row').filter({ hasText: 'Rettungsboot' })
+            .getByRole('button', { name: t('inventory.maintenance.open') }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByText(t('inventory.tasks.title')).waitFor();
+        await page.waitForLoadState('networkidle');
+        if (await dialog.getByText(t('inventory.tasks.empty')).isVisible()) {
+            await dialog.getByRole('button', { name: exact('tasks.add') }).click();
+            const taskDialog = page.getByRole('dialog').last();
+            await taskDialog.getByLabel(exact('tasks.columns.title')).fill(
+                LANG === 'de' ? 'Außenborder zur Inspektion bringen' : 'Take the outboard motor for service');
+            // Far enough ahead that the server (which uses the real date, not the
+            // frozen browser clock) does not mark it overdue.
+            await taskDialog.getByLabel(exact('tasks.columns.due')).fill('2030-03-31');
+            await taskDialog.getByRole('button', { name: exact('buttons.save') }).click();
+        }
+        // The saved task shows in the item's list once the task dialog has closed.
+        await page.getByRole('dialog').getByText(LANG === 'de' ? 'Außenborder' : 'outboard motor').waitFor();
+    }],
     ['honors', '/honors'],
     ['qualifications', '/qualifications'],
     ['tasks', '/tasks'],
