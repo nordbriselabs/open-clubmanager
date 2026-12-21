@@ -37,7 +37,7 @@ dependencies and writes PDF (`pdfdoc`) and CSV without any library.
 
 The server writes XLSX with a small package `server/internal/xlsx` that uses
 only the Go standard library (`archive/zip`, `encoding/xml`, `strconv`,
-`time`, `unicode/utf8`). No new module enters `go.mod`. The package only
+`time`, `unicode`, `unicode/utf8`, `unicode/utf16`). No new module enters `go.mod`. The package only
 writes; the app never reads or imports XLSX files (see section 7).
 
 ### 2. Scope of the format
@@ -64,6 +64,14 @@ One file holds exactly what the CSV of the same report holds, nothing more:
   A value that is empty or not known (e.g. no purchase date) is an empty
   cell. A cell that holds several values (e.g. several open loans joined
   with "; ") is text. When a column's type is unclear, it is text.
+- **Types are enforced by the package API.** Number and date cells accept
+  only typed values, never strings: an integer cell is built from an
+  `int64`, an amount cell from the package's amount type (`int64` cents), a
+  date cell from the package's date type (year, month, day, no time and no
+  time zone). There is no constructor that turns a string into a number or a
+  date cell; a string can only become a text cell. So a report cannot write
+  text into a numeric cell by mistake, and user text can never become a
+  number, a date or anything other than an inline string.
 - **No formulas, no charts, no images, no hyperlinks, no comments, no
   macros** (`.xlsx`, never `.xlsm`), **no external links or data
   connections, no defined names, no further sheets.** Print-template
@@ -93,19 +101,37 @@ Rules for the writer:
   strings table. Every `<t>` carries `xml:space="preserve"`, so leading and
   trailing spaces survive.
 - Every cell carries its reference (`r="B7"`).
-- Text is escaped with `encoding/xml` (`xml.EscapeText`). Characters XML 1.0
-  does not allow (control characters other than tab, line feed and carriage
-  return) become U+FFFD, as `EscapeText` does; invalid UTF-8 likewise.
-- SpreadsheetML reads `_xHHHH_` in a string as an escaped character. A
-  literal `_x` followed by four hex digits and `_` in user text is therefore
-  written with its underscore escaped as `_x005F_`, so the reader sees the
-  original text.
-- A text longer than 32,767 characters (Excel's cell limit) is cut to that
-  length. This touches only the exported copy; the data in the app is
-  unchanged. More than 1,048,576 rows or 16,384 columns is an error, not a
-  truncated file.
-- The sheet name is the translated report name, cut to 31 characters, with
-  `: \ / ? * [ ]` replaced by `-` and no leading or trailing apostrophe.
+- Every text value goes through these steps **in this fixed order**:
+  1. **Replace invalid characters.** Invalid UTF-8 and characters XML 1.0
+     does not allow (control characters other than tab, line feed and
+     carriage return) become U+FFFD.
+  2. **Truncate.** Excel's cell limit is **32,767 UTF-16 code units**, not
+     bytes and not runes. A longer text is cut to at most that many code
+     units, only at whole-character boundaries: a character outside the
+     Basic Multilingual Plane (e.g. an emoji, two code units) is either kept
+     whole or dropped whole, never split into half a surrogate pair. A cut
+     text ends with "…" (U+2026, one code unit, counted within the limit),
+     so the cut is visible in the cell. The cut is measured on the
+     unescaped text, because the limit applies to what the reader shows.
+  3. **`_x` escaping.** SpreadsheetML reads `_xHHHH_` in a string as an
+     escaped character, with the hex digits in upper or lower case. A
+     literal `_x` followed by four hex digits (`0-9`, `A-F`, `a-f`, matched
+     case-insensitively) and `_` in user text is therefore written with its
+     underscore escaped as `_x005F_`, so the reader sees the original text
+     (`_x0041_` stays `_x0041_`, not `A`; `_x00e4_` stays `_x00e4_`, not
+     `ä`).
+  4. **XML escaping** with `encoding/xml` (`xml.EscapeText`).
+  Escaping after truncation can make the stored XML longer than 32,767
+  units; that is correct, because the reader unescapes before it counts.
+  The truncation touches only the exported copy; the data in the app is
+  unchanged.
+- More than 1,048,576 rows or 16,384 columns is an error, not a truncated
+  file.
+- The sheet name is the translated report name, cut to 31 characters (at a
+  character boundary, as above), with `: \ / ? * [ ]` replaced by `-` and no
+  leading or trailing apostrophe. If nothing is left after that, or the
+  result is `History` in any letter case (Excel reserves that name), the
+  sheet is named `Report`.
 - ZIP entries use Deflate and a fixed modification time, so the same input
   gives the same bytes (stable tests, no local time in the file).
 - The file is built in memory and sent like the CSV: `Content-Type:
@@ -122,9 +148,15 @@ inline string, whatever it starts with, so `=HYPERLINK(...)`, `+49 431`,
 `-1` or `@SUM(A1)` open as the text they are.
 
 On top of that, a text value is **formula-like** when it starts with a tab,
-carriage return or line feed, or when its first character after leading
-whitespace (Unicode `IsSpace`) is `=`, `+`, `-` or `@`; this is the same rule
-as `csvSafe` in `server/internal/report`. A formula-like text cell gets a
+carriage return or line feed, or when its first character after skipping
+leading whitespace (Unicode `IsSpace`), format characters (Unicode category
+`Cf`, e.g. zero-width space U+200B, left-to-right mark U+200E) and the byte
+order mark U+FEFF is one of `=`, `+`, `-`, `@` or their full-width forms
+`＝` (U+FF1D), `＋` (U+FF0B), `－` (U+FF0D), `＠` (U+FF20). The rule is
+deliberately generous: a `quotePrefix` on a harmless text costs nothing, a
+missed one can turn an edited cell into a formula. It is broader than
+`csvsafe.Cell` (#476), which changes the visible CSV value and is therefore
+kept narrower. A formula-like text cell gets a
 cell format with `quotePrefix="1"`. That is what Excel itself sets when a
 user types a leading apostrophe: the cell shows the text unchanged, without
 an apostrophe, and stays text when someone later edits it and presses Enter.
@@ -157,11 +189,18 @@ Go tests in `server/internal/xlsx` open the produced bytes with
   values, exact cents), dates (including 1900-03-01 and an earlier date as
   text), empty cells, bold header;
 - escaping: `& < > " '`, umlauts, emoji, leading and trailing spaces, line
-  breaks, control characters, invalid UTF-8, `_x0041_`;
-- formula injection: values starting with `=`, `+`, `-`, `@`, tab, CR, LF and
-  with whitespace before them are inline strings with the `quotePrefix`
-  format and unchanged text; no `<f>` anywhere;
-- sheet name rules, the 32,767-character cut, the row and column limits;
+  breaks, control characters, invalid UTF-8, `_x0041_` and `_x00e4_` (both
+  kept literally);
+- formula injection: values starting with `=`, `+`, `-`, `@`, their
+  full-width forms, tab, CR, LF, and with whitespace, a zero-width space or a
+  BOM before them are inline strings with the `quotePrefix` format and
+  unchanged text; no `<f>` anywhere;
+- truncation: a text over the limit is cut to at most 32,767 UTF-16 code
+  units ending in "…"; an emoji whose two code units straddle the limit is
+  dropped whole, never split; invalid characters are replaced before the
+  cut;
+- sheet name rules (including an empty name after sanitising and
+  `History`), the row and column limits;
 - identical output for identical input.
 
 Opening the files in Excel and LibreOffice is a manual check in the
@@ -200,12 +239,12 @@ injection. Result of the code check (state of `main` on 2026-12-21):
   from a device with the `members.core` scope can put any text there,
   including a formula. The risk is low (it needs an enrolled, authorised
   device), but the cell should be neutralised (or mapped to the known
-  values) like every other text cell. This is reported for a separate `bug`
-  issue.
+  values) like every other text cell. This is issue #476, fixed by PR #477.
 - **Inconsistency: two `csvSafe` functions.** The handler version trims only
   ASCII whitespace before it looks for a formula character, the report
   version trims all Unicode whitespace. One shared function with the
-  stricter rule removes the difference; it belongs in the same bug fix.
+  stricter rule removes the difference; this is part of the same issue #476
+  (PR #477, `csvsafe.Cell`).
 
 The XLSX writer does not depend on these fixes: section 4 protects XLSX by
 cell type, independent of `csvSafe`.
@@ -227,7 +266,8 @@ cell type, independent of `csvSafe`.
 - Each report needs typed rows next to its CSV strings (issue "XLSX für alle
   Berichte: Server"); a column with the wrong type would show as text or a
   wrong number, not as a security problem.
-- Texts over 32,767 characters are cut in the export.
+- Texts over 32,767 UTF-16 code units are cut in the export (marked with
+  "…").
 
 ## Alternatives considered
 
