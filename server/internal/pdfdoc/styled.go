@@ -1,16 +1,15 @@
 package pdfdoc
 
-import "image"
-
 // Style is the print template (ADR 0007) as pdfdoc applies it to a document:
 // header text, logo, accent colour, font, footer line and page numbers. The
 // zero Style prints a document exactly as New does.
 type Style struct {
 	// Header is printed in the top margin of every page, e.g. the club name.
 	Header string
-	// Logo is an already decoded and checked image shown left of the header;
-	// nil shows none.
-	Logo image.Image
+	// Logo is an already checked and encoded image (EncodeImage) shown left
+	// of the header; nil shows none. It is encoded before, so that building
+	// a document never does pixel work outside the caller's bounds.
+	Logo *EncodedImage
 	// Accent is the colour of rules; nil draws no rules.
 	Accent *RGB
 	// Font is the font family of all text.
@@ -24,8 +23,8 @@ type Style struct {
 
 // NewStyled returns an empty A4 document with the style applied. pageLabel
 // formats the page numbers in the language of the document; it is used only
-// when s.PageNumbers is set, and nil prints none. A logo that cannot be
-// embedded is left out; the document is still produced.
+// when s.PageNumbers is set, and nil prints none. The logo's pixels are not
+// touched again.
 func NewStyled(landscape bool, s Style, pageLabel func(page, total int) string) *Doc {
 	d := New(landscape)
 	d.SetHeader(s.Header)
@@ -38,9 +37,7 @@ func NewStyled(landscape bool, s Style, pageLabel func(page, total int) string) 
 		d.SetPageNumbers(pageLabel)
 	}
 	if s.Logo != nil {
-		if im, err := d.AddImage(s.Logo); err == nil {
-			d.SetLogo(im)
-		}
+		d.SetLogo(d.AddEncodedImage(s.Logo))
 	}
 	return d
 }

@@ -319,8 +319,10 @@ func TestReportPDFsCarryClubName(t *testing.T) {
 	}
 }
 
-// templateLogo is a small synthetic logo with a transparent corner.
-func templateLogo() image.Image {
+// templateLogo is a small synthetic logo with a transparent corner, encoded
+// for pdfdoc.
+func templateLogo(t *testing.T) *pdfdoc.EncodedImage {
+	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, 30, 10))
 	for y := 0; y < 10; y++ {
 		for x := 0; x < 30; x++ {
@@ -328,7 +330,11 @@ func templateLogo() image.Image {
 		}
 	}
 	img.SetNRGBA(0, 0, color.NRGBA{})
-	return img
+	e, err := pdfdoc.EncodeImage(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
 
 // TestReportPDFsUseTheTemplate: with a full print template every report shows
@@ -337,7 +343,7 @@ func templateLogo() image.Image {
 func TestReportPDFsUseTheTemplate(t *testing.T) {
 	full := pdfdoc.Style{
 		Header:      "TV Musterstadt e.V.",
-		Logo:        templateLogo(),
+		Logo:        templateLogo(t),
 		Accent:      &pdfdoc.RGB{R: 0x1a, G: 0x2b, B: 0x3c},
 		Font:        pdfdoc.Times,
 		Footer:      "Amtsgericht Musterstadt VR 1234",

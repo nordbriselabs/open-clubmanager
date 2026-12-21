@@ -2,10 +2,15 @@ package handlers
 
 import (
 	"context"
+	"image"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/printtemplate"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -123,10 +128,55 @@ func TestPDFStyleFromTemplate(t *testing.T) {
 			got.Font != pdfdoc.Times || got.Accent == nil || *got.Accent != (pdfdoc.RGB{R: 0x1a, G: 0x2b, B: 0x3c}) {
 			t.Errorf("style = %+v", got)
 		}
-		if got.Logo == nil || got.Logo.Bounds().Dx() != 30 || got.Logo.Bounds().Dy() != 12 {
-			t.Errorf("logo = %v", got.Logo)
+		if got.Logo == nil {
+			t.Fatal("no logo")
+		}
+		if w, h := got.Logo.Size(); w != 30 || h != 12 {
+			t.Errorf("logo size %dx%d", w, h)
 		}
 	}
+}
+
+// TestPDFAnswersLogoBusy: while another logo holds the slot, a PDF endpoint
+// with a template logo waits at most the bound and then answers 503
+// LOGO_BUSY instead of doing pixel work outside the slot; once the slot is
+// free it prints the logo again.
+func TestPDFAnswersLogoBusy(t *testing.T) {
+	pt := newPrintTemplateTest(t, &config.Config{})
+	useTestTemplate(t, pt.api)
+	pt.router.Get("/api/v2/attendance/export", auth.Middleware(publicTestSecret)(http.HandlerFunc(pt.api.ExportAttendance)).ServeHTTP)
+	const path = "/api/v2/attendance/export?from=2026-10-01&to=2026-10-31&format=pdf"
+	t.Cleanup(printtemplate.SetWaitLimitForTesting(50 * time.Millisecond))
+
+	// Hold the slot the only way the app can: by using a stored logo.
+	held, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		logo := printtemplate.Logo{PNG: logoPNG(t, 4, 4), Width: 4, Height: 4}
+		_ = printtemplate.UseStored(context.Background(), logo, func(image.Image) error {
+			close(held)
+			<-done
+			return nil
+		})
+	}()
+	<-held
+	rec := pt.call(openapi.ADMIN, http.MethodGet, path, nil, "")
+	close(done)
+	if rec.Code != http.StatusServiceUnavailable || pt.errorCode(rec) != "LOGO_BUSY" {
+		t.Fatalf("busy slot: %d %s", rec.Code, rec.Body)
+	}
+
+	// The slot is released by the goroutine above; the next request prints.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rec = pt.call(openapi.ADMIN, http.MethodGet, path, nil, "")
+		if rec.Code != http.StatusServiceUnavailable || time.Now().After(deadline) {
+			break
+		}
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("free slot: %d %s", rec.Code, rec.Body)
+	}
+	checkTemplatePDF(t, "attendance", rec.Body.String(), tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
 }
 
 // TestPDFStyleLeavesOutBrokenValues: values that fail their checks (written

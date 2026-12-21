@@ -51,9 +51,13 @@ func TestPDFUsesOnlyHeadAndFooterOfTheTemplate(t *testing.T) {
 		logo.Pix[i] = 0xff
 	}
 	logo.SetNRGBA(0, 0, color.NRGBA{})
+	encoded, err := pdfdoc.EncodeImage(logo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	full := pdfdoc.Style{
 		Header:      "Kiteclub Nordwind e.V.",
-		Logo:        logo,
+		Logo:        encoded,
 		Accent:      &pdfdoc.RGB{R: 200},
 		Font:        pdfdoc.Times,
 		Footer:      "Vereinsregister VR 4711",

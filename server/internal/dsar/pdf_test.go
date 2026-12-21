@@ -47,7 +47,11 @@ func TestPDFUsesTheTemplate(t *testing.T) {
 	for i := range logo.Pix {
 		logo.Pix[i] = 0xff
 	}
-	out := string(rep.PDF(pdfdoc.Style{Header: "TV Musterstadt e.V.", Logo: logo, Accent: &pdfdoc.RGB{B: 255},
+	encoded, err := pdfdoc.EncodeImage(logo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(rep.PDF(pdfdoc.Style{Header: "TV Musterstadt e.V.", Logo: encoded, Accent: &pdfdoc.RGB{B: 255},
 		Font: pdfdoc.Times, Footer: "Datenschutz: vorstand@example.org", PageNumbers: true}))
 	pages := strings.Count(out, "/Type /Page ")
 	for _, want := range []string{"/Im1 Do", "(TV Musterstadt e.V.) Tj", "(Datenschutz: vorstand@example.org) Tj", "0 0 1 RG"} {

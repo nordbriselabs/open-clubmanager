@@ -155,24 +155,39 @@ func jpegScanBound(data []byte) int {
 // most MaxStoredSide pixels per side from the header, decodable, and of the
 // stored size.
 func CheckStored(ctx context.Context, l Logo) error {
-	_, err := DecodeStored(ctx, l)
-	return err
+	return UseStored(ctx, l, nil)
 }
 
-// DecodeStored runs the checks of CheckStored and returns the decoded pixels,
-// e.g. to embed the logo in a PDF without decoding it a second time.
-func DecodeStored(ctx context.Context, l Logo) (image.Image, error) {
+// UseStored runs the checks of CheckStored and then calls use with the
+// decoded pixels while still holding the logo slot, e.g. to encode the logo
+// for a PDF. All pixel work on the logo therefore happens under the slot
+// (ADR 0007 section 3 step 0); the pixels must not be kept after use
+// returns. A nil use only checks. An error of use is returned as it is.
+func UseStored(ctx context.Context, l Logo, use func(image.Image) error) error {
 	if len(l.PNG) > MaxStoredBytes {
-		return nil, ErrLogoStoredLarge
+		return ErrLogoStoredLarge
 	}
 	if !bytes.HasPrefix(l.PNG, pngMagic) {
-		return nil, ErrLogoFormat
+		return ErrLogoFormat
 	}
 	release, err := acquire(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer release()
+	img, err := decodeStored(l)
+	if err != nil {
+		return err
+	}
+	if use == nil {
+		return nil
+	}
+	return use(img)
+}
+
+// decodeStored decodes a stored logo and checks its size; the caller holds
+// the logo slot.
+func decodeStored(l Logo) (image.Image, error) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(l.PNG))
 	if err != nil {
 		return nil, ErrLogoUnreadable

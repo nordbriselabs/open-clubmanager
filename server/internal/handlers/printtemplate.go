@@ -12,6 +12,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/printtemplate"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -78,8 +79,8 @@ type loadedPrintTemplate struct {
 	saved         bool
 	invalidFields []string
 	logo          *printtemplate.Logo
-	// logoImage is the decoded logo, set together with logo.
-	logoImage  image.Image
+	// logoPDF is the logo encoded for PDFs, set together with logo.
+	logoPDF    *pdfdoc.EncodedImage
 	logoStatus string
 	updatedAt  time.Time
 }
@@ -145,7 +146,14 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 		out.logoStatus = logoStatusInvalid
 	default:
 		logo := printtemplate.Logo{PNG: stored.Logo, Width: int(*stored.LogoWidth), Height: int(*stored.LogoHeight)}
-		img, err := printtemplate.DecodeStored(ctx, logo)
+		// The logo is encoded for PDFs while the logo slot is held, so no
+		// pixel work on it runs outside the slot (ADR 0007 section 3 step 0).
+		var encoded *pdfdoc.EncodedImage
+		err := printtemplate.UseStored(ctx, logo, func(img image.Image) error {
+			var err error
+			encoded, err = pdfdoc.EncodeImage(img)
+			return err
+		})
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return loadedPrintTemplate{}, ctxErr
@@ -159,7 +167,7 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 			break
 		}
 		out.logo = &logo
-		out.logoImage = img
+		out.logoPDF = encoded
 		out.logoStatus = logoStatusOK
 	}
 	return out, nil

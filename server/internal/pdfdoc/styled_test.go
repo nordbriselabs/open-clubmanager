@@ -26,7 +26,7 @@ func TestNewStyledZeroIsNew(t *testing.T) {
 func TestNewStyledAppliesEveryField(t *testing.T) {
 	s := Style{
 		Header:      "TV Musterstadt e.V.",
-		Logo:        opaqueImage(40, 20),
+		Logo:        mustEncode(t, opaqueImage(40, 20)),
 		Accent:      &RGB{R: 255},
 		Font:        Times,
 		Footer:      "Amtsgericht Musterstadt VR 1234",
@@ -67,15 +67,42 @@ func TestNewStyledPageNumbersNeedFlagAndLabel(t *testing.T) {
 	}
 }
 
-// TestNewStyledSkipsLogoItCannotEmbed: a logo pdfdoc refuses is left out, the
-// document is still produced.
-func TestNewStyledSkipsLogoItCannotEmbed(t *testing.T) {
-	d := NewStyled(false, Style{Header: "Verein", Logo: image.NewRGBA(image.Rect(0, 0, MaxImageSide+1, 1))}, nil)
-	d.Line(10, false, "x")
-	pdf := d.Bytes()
-	if bytes.Contains(pdf, []byte("/Subtype /Image")) || !bytes.Contains(pdf, []byte("(Verein) Tj")) {
-		t.Error("oversized logo not left out cleanly")
+// TestEncodedImageIsSharedNotReencoded: one encoded logo serves several
+// documents with identical image streams, and NewStyled leaves the encoded
+// bytes as they are (no pixel work while a document is built).
+func TestEncodedImageIsSharedNotReencoded(t *testing.T) {
+	e, err := EncodeImage(opaqueImage(5, 3))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if w, h := e.Size(); w != 5 || h != 3 {
+		t.Fatalf("size %dx%d", w, h)
+	}
+	before := append([]byte(nil), e.rgb...)
+	var outs [2][]byte
+	for i := range outs {
+		d := NewStyled(false, Style{Header: "Verein", Logo: e}, nil)
+		d.Line(10, false, "x")
+		outs[i] = d.Bytes()
+	}
+	if !bytes.Equal(outs[0], outs[1]) || !bytes.Contains(outs[0], []byte("/Im1 Do")) {
+		t.Error("shared logo not embedded identically")
+	}
+	if !bytes.Equal(before, e.rgb) {
+		t.Error("encoded logo changed by building documents")
+	}
+	if d := New(false); d.AddEncodedImage(nil) != nil {
+		t.Error("nil encoded image added")
+	}
+}
+
+func mustEncode(t *testing.T, img image.Image) *EncodedImage {
+	t.Helper()
+	e, err := EncodeImage(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
 
 func TestCharsUsesTheFontWidth(t *testing.T) {

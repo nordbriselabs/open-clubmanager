@@ -40,7 +40,7 @@ func styleOf(t loadedPrintTemplate, clubNameWithoutTemplate bool) pdfdoc.Style {
 		Header:      t.template.ClubName,
 		Footer:      t.template.Footer,
 		PageNumbers: t.template.PageNumbers,
-		Logo:        t.logoImage,
+		Logo:        t.logoPDF,
 	}
 	if t.template.Font == printtemplate.FontTimes {
 		s.Font = pdfdoc.Times
