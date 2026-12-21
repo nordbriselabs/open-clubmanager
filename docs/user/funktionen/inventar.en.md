@@ -38,3 +38,13 @@ In the list, a badge shows the inspection status: **On schedule**, **Due soon** 
 The **maintenance history** lists all past inspections, useful as evidence for insurers, for example.
 
 You create an **inventory list** with condition, loans and total value as PDF or CSV, e.g. for the insurance, under [Reports](berichte.md#inventory-list).
+
+## Tasks for an item
+
+Work still to be done on an item, such as a repair, a safety inspection or a replacement, is kept as a [task](aufgaben.md#tasks-for-an-inventory-item). Under **Inspection & maintenance**, **Tasks for this item** lists all linked tasks with status and due date, finished ones included.
+
+![Tasks for an item](../assets/screenshots/inventory-tasks.png){ .screenshot }
+
+**Add task** opens the task dialog with the item already selected. The pencil icon edits a linked task.
+
+Tasks are part of the member data: only users who may edit member data can add and edit them. With the default roles, the **equipment manager** sees the tasks, but the **Add task** button is greyed out for them, with a note below it.

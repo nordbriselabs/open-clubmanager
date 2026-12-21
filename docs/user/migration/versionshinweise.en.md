@@ -52,7 +52,7 @@ Changes since the update are lost. Invites of the new version do not work with t
 - Every general meeting now has a minimum voting age and a voting roll to sign (see [General meeting](../funktionen/mitgliederversammlung.md#voting-rights-and-voting-roll)). Existing meetings have the minimum age 16.
 - The general meeting page now shows whether the meeting has a quorum and records attendance right there (see [General meeting](../funktionen/mitgliederversammlung.md#attendance-and-quorum)). Existing meetings have no quorum set.
 - Resolutions with yes, no and abstention votes can now be recorded for each agenda item (see [General meeting](../funktionen/mitgliederversammlung.md#resolutions-and-voting-results)). A device with the old version only sees them after its update.
-- A task can now be linked to the inventory item it is about, for example a repair or inspection. Existing tasks have no linked item. A device whose role may not see the inventory only shows that an item is linked, not which one.
+- A task can now be linked to the inventory item it is about, for example a repair or inspection (see [Tasks](../funktionen/aufgaben.md#tasks-for-an-inventory-item)). Existing tasks have no linked item. A device whose role may not see the inventory only shows that an item is linked, not which one.
 
 For this, the format of the change files has changed: a device with the old version cannot take over changes from devices that are already updated until it is updated itself. **For sync to keep working for everyone, all board devices must be updated.**
 
