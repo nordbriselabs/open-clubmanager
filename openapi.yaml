@@ -4963,6 +4963,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /print-template/sample.pdf:
+    get:
+      tags: [reports]
+      summary: Download a sample page with the saved print template (PDF)
+      description: >-
+        Every logged-in role, as for reading the template. A one-page PDF
+        built with the same style and document start as every report: logo,
+        club name, accent colour, font, footer and page numbers of the
+        saved template. Without a saved template it looks like a report
+        without one (club name of `printClubName` only). It holds only
+        placeholder text, never member or bank data, in the language of
+        `Accept-Language` (de, en, fr; others fall back to English). Stored
+        values that fail their checks are left out, as in every report. The
+        stored logo is checked again under the logo slot; when another logo
+        holds it for more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+        The answer carries `Cache-Control: no-store`.
+      operationId: downloadPrintTemplateSample
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The sample page as a download (`Content-Disposition` attachment `print-template-sample.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /qualification-rules:
     get:
       tags: [qualifications]

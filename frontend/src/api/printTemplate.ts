@@ -1,4 +1,5 @@
 import api from './api';
+import { saveReportFile } from './reports';
 
 /**
  * Print template of the open club database (ADR 0007): logo, club name,
@@ -84,4 +85,14 @@ export async function uploadPrintTemplateLogo(file: File): Promise<PrintTemplate
 export async function deletePrintTemplateLogo(): Promise<PrintTemplate> {
     const res = await api.delete<PrintTemplate>('/print-template/logo');
     return res.data;
+}
+
+/**
+ * Downloads a sample page with the saved template as PDF, in the app's
+ * language, and saves it the same way as the reports. It holds only
+ * placeholder text.
+ */
+export async function downloadPrintTemplateSample(lang: string): Promise<void> {
+    const res = await api.get('/print-template/sample.pdf', { responseType: 'blob', headers: { 'Accept-Language': lang } });
+    saveReportFile(res.data, 'print-template-sample', 'pdf');
 }

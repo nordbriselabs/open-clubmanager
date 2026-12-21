@@ -11,6 +11,13 @@
         "saved": "Druckvorlage gespeichert.",
         "saveInvalid": "Bitte prüfe die markierten Angaben.",
         "saveFailed": "Die Druckvorlage konnte nicht gespeichert werden.",
+        "sample": {
+            "title": "Beispielseite",
+            "description": "Erstellt eine Seite mit Platzhaltertext als PDF, die genau so aussieht wie die Berichte mit der gespeicherten Vorlage. Sie enthält keine Daten des Vereins.",
+            "button": "Beispielseite als PDF",
+            "unsaved": "Du hast ungespeicherte Änderungen. Die Beispielseite zeigt die gespeicherte Vorlage; speichere zuerst, um deine Änderungen darin zu sehen.",
+            "failed": "Die Beispielseite konnte nicht erstellt werden."
+        },
         "layout": "Kopf, Fußzeile und Aussehen",
         "clubNameHelp": "Steht oben auf jeder Seite. Leer lassen, wenn die PDFs keinen Vereinsnamen tragen sollen.",
         "footerHelp": "Eine Zeile unten auf jeder Seite, z. B. Anschrift oder Bankverbindung des Vereins. Leer lassen für keine Fußzeile.",

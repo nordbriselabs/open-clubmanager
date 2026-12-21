@@ -11,6 +11,13 @@
         "saved": "Print template saved.",
         "saveInvalid": "Please check the marked values.",
         "saveFailed": "The print template could not be saved.",
+        "sample": {
+            "title": "Sample page",
+            "description": "Creates a page of placeholder text as a PDF that looks exactly like the reports with the saved template. It contains no club data.",
+            "button": "Sample page as PDF",
+            "unsaved": "You have unsaved changes. The sample page shows the saved template; save first to see your changes in it.",
+            "failed": "The sample page could not be created."
+        },
         "layout": "Header, footer and look",
         "clubNameHelp": "Appears at the top of every page. Leave empty if the PDFs should not show a club name.",
         "footerHelp": "One line at the bottom of every page, e.g. the club's address or bank details. Leave empty for no footer.",

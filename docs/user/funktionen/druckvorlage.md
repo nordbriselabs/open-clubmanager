@@ -52,6 +52,14 @@ Zeigt die Seite **Logo ungültig**, ist das gespeicherte Logo beschädigt, etwa 
 
 Leerzeichen am Anfang und Ende der Texte werden entfernt. Klicke zum Schluss auf **Speichern**. Ein Logo wird schon beim Hochladen gespeichert, die übrigen Angaben erst mit **Speichern**.
 
+## Beispielseite
+
+Mit **Beispielseite als PDF** siehst du, wie die Berichte mit deiner Vorlage aussehen. Open ClubManager erstellt dazu eine Seite mit Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen, genau wie bei den [Berichten](berichte.md). Das PDF wird wie ein Bericht heruntergeladen (`print-template-sample.pdf`).
+
+- Die Seite enthält nur **Platzhaltertext**, keine Mitglieds- oder Bankdaten. Alle Rollen können sie erstellen.
+- Sie zeigt die **gespeicherte** Vorlage. Hast du etwas geändert und noch nicht gespeichert, weist die Seite darauf hin: Klicke zuerst auf **Speichern**.
+- Erscheint **Gerade wird ein anderes Logo verarbeitet**, warte kurz und versuche es erneut.
+
 ## Gilt für diese Datenbank
 
 - Die Vorlage wird **in der Datenbank** gespeichert und ist damit in jeder [Datensicherung](einstellungen.md#datensicherung) enthalten.

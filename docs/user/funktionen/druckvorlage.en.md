@@ -52,6 +52,14 @@ If the page shows **Logo invalid**, the saved logo is damaged, for example after
 
 Spaces at the start and end of the texts are removed. Finally click **Save**. A logo is saved as soon as it is uploaded, the other values only with **Save**.
 
+## Sample page
+
+With **Sample page as PDF** you see how the reports look with your template. Open ClubManager creates a page with logo, club name, accent colour, font, footer and page numbers, exactly as for the [reports](berichte.md). The PDF is downloaded like a report (`print-template-sample.pdf`).
+
+- The page contains only **placeholder text**, no member or bank data. Every role can create it.
+- It shows the **saved** template. If you changed something and have not saved it yet, the page points this out: click **Save** first.
+- If **Another logo is being processed** appears, wait a moment and try again.
+
 ## Applies to this database
 
 - The template is stored **in the database**, so it is part of every [backup](einstellungen.md#backup).

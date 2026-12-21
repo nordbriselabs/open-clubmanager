@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { isAxiosError } from 'axios';
@@ -25,6 +26,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
     deletePrintTemplateLogo,
+    downloadPrintTemplateSample,
     getPrintTemplate,
     getPrintTemplateLogo,
     LOGO_ACCEPT,
@@ -92,7 +94,7 @@ function toDataUrl(blob: Blob): Promise<string> {
  * checks this too).
  */
 export default function PrintTemplateSettings() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const { addNotification } = useNotification();
     const { appRole } = useAuth();
@@ -109,6 +111,7 @@ export default function PrintTemplateSettings() {
     const [pageNumbers, setPageNumbers] = useState(false);
     const [problems, setProblems] = useState<FieldProblems>({});
     const [saving, setSaving] = useState(false);
+    const [sampleBusy, setSampleBusy] = useState(false);
 
     const [logoUrl, setLogoUrl] = useState<string | null>(null);
     const [logoBusy, setLogoBusy] = useState(false);
@@ -258,6 +261,20 @@ export default function PrintTemplateSettings() {
         }
     };
 
+    /** Opens the sample page with the saved template, saved like a report. */
+    const openSample = async () => {
+        setSampleBusy(true);
+        try {
+            await downloadPrintTemplateSample(i18n.language);
+        } catch (e) {
+            addNotification((await errorCode(e)) === 'LOGO_BUSY'
+                ? t('printTemplate.logo.errors.LOGO_BUSY')
+                : t('printTemplate.sample.failed'));
+        } finally {
+            setSampleBusy(false);
+        }
+    };
+
     const helper = (field: PrintTemplateField, fallback?: string) => {
         const p = problems[field];
         if (!p) return fallback;
@@ -291,6 +308,9 @@ export default function PrintTemplateSettings() {
     }
 
     const hasLogo = template.logoStatus !== 'none';
+    // The sample page shows the saved template; unsaved input is not in it.
+    const unsaved = clubName !== template.clubName || footer !== template.footer || accentColor !== template.accentColor
+        || font !== template.font || pageNumbers !== template.pageNumbers;
 
     return (
         <Box sx={{ p: 4 }}>
@@ -459,6 +479,23 @@ export default function PrintTemplateSettings() {
                     {t('buttons.save')}
                 </Button>
             )}
+
+            {/* ── Sample page ───────────────────────────────────────────── */}
+            <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>{t('printTemplate.sample.title')}</Typography>
+            <Paper sx={{ p: 3 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {t('printTemplate.sample.description')}
+                </Typography>
+                {unsaved && <Alert severity="info" sx={{ mb: 2 }}>{t('printTemplate.sample.unsaved')}</Alert>}
+                <Button
+                    variant="outlined"
+                    onClick={openSample}
+                    disabled={sampleBusy}
+                    startIcon={sampleBusy ? <CircularProgress size={16} /> : <PictureAsPdfOutlinedIcon />}
+                >
+                    {t('printTemplate.sample.button')}
+                </Button>
+            </Paper>
         </Box>
     );
 }
