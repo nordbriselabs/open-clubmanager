@@ -27,11 +27,10 @@ func TestSyncWritesTheCompletionNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	code := a.approve(t, a.svc.Requests()[0].DeviceID, safety)
 
 	var ckpPath string
@@ -149,11 +148,10 @@ func TestSyncWritesTheCompletionNoteAfterAFailedExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	code := a.approve(t, a.svc.Requests()[0].DeviceID, safety)
 	if st := b.sync(t); st.Checkpoint == nil || st.Checkpoint.State != club.CheckpointFixed {
 		t.Fatalf("b: %+v", st)

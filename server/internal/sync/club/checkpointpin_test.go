@@ -94,9 +94,7 @@ func writeSignedCheckpoint(t *testing.T, tr transport.Transport, c *checkpoint.C
 func (n *node) approve(m *node) string {
 	n.t.Helper()
 	h := requestHashIn(n.t, n.tr, m.dev.ID)
-	if _, err := n.club.Approve(ctx, m.dev.ID); err != nil {
-		n.t.Fatalf("approve %s: %v", m.name, err)
-	}
+	n.approveOnly(m)
 	return n.writeCheckpoint(n.honestCheckpoint(m, h))
 }
 
@@ -141,9 +139,7 @@ func newPinSetup(t *testing.T) *pinSetup {
 	s.b.join(s.a.invite(acl.RoleCoach))
 	s.b.club.Now = func() time.Time { return s.now }
 	s.reqHash = requestHashIn(t, mem, s.b.dev.ID)
-	if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.a.approveOnly(s.b)
 	s.b.refresh()
 	if st := s.b.club.Status(); st != StatusJoining {
 		t.Fatalf("approved b is %s before the checkpoint", st)

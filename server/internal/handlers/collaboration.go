@@ -59,6 +59,8 @@ func collabError(w http.ResponseWriter, err error) {
 		{collab.ErrNoClubInFolder, http.StatusBadRequest, "NO_CLUB_IN_FOLDER"},
 		{collab.ErrStorageMissing, http.StatusConflict, "STORAGE_MISSING"},
 		{club.ErrBadInviteCode, http.StatusBadRequest, "BAD_INVITE_CODE"},
+		{club.ErrOutdatedInviteCode, http.StatusBadRequest, "OUTDATED_INVITE_CODE"},
+		{club.ErrNewerInviteCode, http.StatusBadRequest, "NEWER_INVITE_CODE"},
 		{identity.ErrBadRecoveryKit, http.StatusBadRequest, "BAD_RECOVERY_KIT"},
 		{club.ErrKitMismatch, http.StatusBadRequest, "KIT_MISMATCH"},
 		{club.ErrNotAdmin, http.StatusForbidden, "NOT_ADMIN"},
@@ -71,6 +73,9 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrContested, http.StatusConflict, "INVITE_CONTESTED"},
 		{club.ErrBadProof, http.StatusConflict, "BAD_PROOF"},
 		{club.ErrBadRequest, http.StatusConflict, "BAD_REQUEST"},
+		{club.ErrOutdatedRequest, http.StatusConflict, "OUTDATED_REQUEST"},
+		{club.ErrForeignFile, http.StatusConflict, "FOREIGN_FILE"},
+		{club.ErrRevealPending, http.StatusConflict, "REVEAL_PENDING"},
 		{collab.ErrWrongSafetyCode, http.StatusUnprocessableEntity, "WRONG_SAFETY_CODE"},
 		{collab.ErrTooManyAttempts, http.StatusUnprocessableEntity, "TOO_MANY_ATTEMPTS"},
 		{collab.ErrOwnDevice, http.StatusConflict, "OWN_DEVICE"},
@@ -219,6 +224,12 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		t := true
 		out.JoinRejected = &t
 	}
+	// Only the reasons of the safety code exchange are part of the API yet;
+	// the reasons of a join that failed at the enrollment checkpoint (ADR
+	// 0005) come with its UI.
+	if f := openapi.CollaborationStatusJoinFailed(st.JoinFailed); f.Valid() {
+		out.JoinFailed = &f
+	}
 	if st.SyncBlocked != "" {
 		b := openapi.CollaborationStatusSyncBlocked(st.SyncBlocked)
 		out.SyncBlocked = &b
@@ -316,12 +327,26 @@ func (a *API) JoinCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	safety, err := a.collab.Join(r.Context(), req.Folder, req.Code, req.Person, req.DeviceName, req.Password, replace)
+	st, err := a.collab.Join(r.Context(), req.Folder, req.Code, req.Person, req.DeviceName, req.Password, replace)
 	if err != nil {
 		collabError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, openapi.SafetyCodeResponse{SafetyCode: safety})
+	writeJSON(w, http.StatusCreated, toJoinState(st))
+}
+
+// toJoinState is the join state of this device as the UI shows it (ADR 0006).
+func toJoinState(st *club.JoinState) openapi.SafetyCodeResponse {
+	out := openapi.SafetyCodeResponse{
+		SafetyCode: st.Code, State: openapi.Ready, ChallengeFixed: st.ChallengeFixed, Warning: st.Warning,
+	}
+	switch {
+	case st.Outdated:
+		out.State = openapi.Outdated
+	case st.Code == "":
+		out.State = openapi.Waiting
+	}
+	return out
 }
 
 // CancelCollaborationJoin withdraws this device's pending join request.
@@ -333,13 +358,13 @@ func (a *API) CancelCollaborationJoin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) GetCollaborationSafetyCode(w http.ResponseWriter, _ *http.Request) {
-	code, err := a.collab.SafetyCode()
+func (a *API) GetCollaborationSafetyCode(w http.ResponseWriter, r *http.Request) {
+	st, err := a.collab.JoinState(r.Context())
 	if err != nil {
 		collabError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, openapi.SafetyCodeResponse{SafetyCode: code})
+	writeJSON(w, http.StatusOK, toJoinState(st))
 }
 
 func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
@@ -386,6 +411,7 @@ func toInvite(inv *club.Invite) openapi.ClubInvite {
 	return openapi.ClubInvite{
 		Id: wire.EncodeB64(inv.ID), Person: inv.Person, Role: inv.Role,
 		CreatedAt: inv.CreatedAt, ExpiresAt: inv.ExpiresAt, UsedAt: inv.UsedAt, Code: strPtr(inv.Code),
+		Outdated: inv.Outdated(),
 	}
 }
 
@@ -437,6 +463,7 @@ func requestError(err error) *string {
 		club.ErrInviteUnknown: "INVITE_UNKNOWN", club.ErrInviteExpired: "INVITE_EXPIRED",
 		club.ErrInviteUsed: "INVITE_USED", club.ErrContested: "INVITE_CONTESTED",
 		club.ErrBadProof: "BAD_PROOF", club.ErrBadRequest: "BAD_REQUEST", club.ErrAlreadyListed: "ALREADY_LISTED",
+		club.ErrOutdatedRequest: "OUTDATED_REQUEST", club.ErrForeignFile: "FOREIGN_FILE",
 	} {
 		if errors.Is(err, target) {
 			return &code
@@ -451,7 +478,7 @@ func (a *API) ListCollaborationRequests(w http.ResponseWriter, _ *http.Request) 
 	for _, req := range a.collab.Requests() {
 		out = append(out, openapi.ClubJoinRequest{
 			DeviceId: req.DeviceID, Person: req.Person, DeviceName: strPtr(req.DeviceName),
-			Role: strPtr(req.Role), Error: requestError(req.Err),
+			Role: strPtr(req.Role), Error: requestError(req.Err), Waiting: req.Err == nil && !req.Ready,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

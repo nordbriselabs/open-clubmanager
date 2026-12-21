@@ -6,18 +6,32 @@ Under **Collaboration** you find the tabs **Overview**, **People & devices**, **
 
 1. **Who and which role:** the person's name and their role (board, treasurer, secretary, coach, equipment manager). Open ClubManager shows what the role may do.
 2. **Folder access:** give the person write access to the shared folder at your cloud provider. This isn't done in Open ClubManager, but you get step-by-step instructions for Nextcloud, OneDrive, Dropbox or Google Drive.
-3. **Invite code:** send the person the code, e.g. by email or messenger. **Show e-mail text** gives you a ready-made text to copy.
+3. **Invite code:** give the person the 26-character code **only in person or read it out on the phone**. Don't send it by e-mail, messenger or text message: someone who can change the code on its way could otherwise attack the join. That is why Open ClubManager offers no e-mail text.
 
-The code is valid for **7 days** and works **once**. Open invites are listed in the **Invites** tab, where you can **withdraw** them.
+The code is valid for **7 days** and works **once**. The person needs the **current version** of Open ClubManager. Open invites are listed in the **Invites** tab, where you can **withdraw** them.
+
+!!! tip "Update all board devices first"
+    Update Open ClubManager on all devices with the board role before you invite new people. A board device with an older version creates invites with the old, weaker safety code.
+
+Invites created with an older app version or before a backup was restored are shown as **outdated** in the **Invites** tab. They no longer work; create a new one if needed.
 
 ## Approving a join request
 
 When the invited person joins, a **join request** appears for you.
 
-1. Call the person and ask for the **safety code** shown on their screen.
-2. Enter it and click **Give access**.
+1. If it says **"Waiting for the new device"**, both devices are exchanging one small file each through the shared folder. Depending on the sync app this takes a few seconds to minutes; the dialog updates by itself.
+2. Call the person (or talk to them in person) and ask for the **safety code** shown on their screen.
+3. Enter it and click **Give access**.
 
 If the code doesn't match, **reject the request**: someone else used the invite. After three wrong codes, the request is rejected automatically.
+
+Each invite allows only **one** attempt: if the person withdraws their request after their safety code was shown, or someone else uses the same code, you need a **new invite**.
+
+| Note on the request | Meaning |
+|---|---|
+| "Several requests used the same invite code" | Someone else knows the code. Reject all requests, create a new invite |
+| "This request comes from an older app version" | The person updates Open ClubManager on their device and joins again with a new invite |
+| "Security warning: a foreign file is in the folder" | A file for this join is in the folder that neither device wrote. Reject the request, create a new invite |
 
 ## Roles
 

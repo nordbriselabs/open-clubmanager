@@ -13,13 +13,20 @@ they must never protect real data.
 - `folder/` is a sync folder of protocol version 1 with one file of every kind
   the app writes: `club.json` and its signature, ACL versions 1 to 3 with
   signatures, wrapped scope keys, three change segments, one snapshot, an
-  invite marker, a join request and a rejection notice, each with its
-  signature. It is not a complete club: only a representative set of key
-  files is included.
-- `invite/code.txt` is the invite code, `invite/safety-code.txt` the safety
-  code of the join request and `invite/marker-used.json` the marker of the
+  invite marker, a join request (`ocm.join.v2` with commitment, ADR 0006)
+  and a rejection notice, each with its signature, and the unsigned
+  challenge and reveal of the safety code exchange (ADR 0006, sections 3
+  and 4). It is not a complete club: only a representative set of key files
+  is included.
+- `invite/code.txt` is the invite code (version 2, 26 characters),
+  `invite/safety-code.txt` the safety code of the join request, its
+  challenge and its reveal, and `invite/marker-used.json` the marker of the
   same invite once it was used (it would replace the open marker in the
   folder).
+- `join-v1/` holds the invite code (24 characters) and the join request
+  (`ocm.join`) with its signature as app versions before ADR 0006 wrote
+  them for the same invite and device. Readers refuse both as outdated
+  (`ErrOutdatedInviteCode`, `ErrOutdatedRequest`); the tests check that.
 - `checkpoint/` holds the enrollment checkpoint formats (ADR 0005, sections
   2 to 4; issue #408): `body.json` (`ocm.checkpoint` v1), `plaintext.bin`
   (`OCK1 || body_len || body || sig`, signed by `device-a`), the checkpoint
@@ -47,6 +54,8 @@ The scenario is in `../scenario_test.go`, `../../club/vectors_test.go` and
 | Scope key `K(S, e)` | `scope key <S> <e>`, e.g. `scope key members.core 1` |
 | Segment and snapshot nonces | `nonce <label>`, first 24 bytes; labels in `../scenario_test.go` |
 | Invite id and secret | `invite id` (first 5 bytes), `invite secret` (first 10 bytes) |
+| Nonce `n_N` of the joining device (commitment, reveal) | `join nonce` (32 bytes) |
+| Nonce `n_A` of the admin device (challenge) | `challenge nonce` (32 bytes) |
 | Checkpoint `nonce` and `<checkpoint_id>` | `checkpoint nonce` (32 bytes), `checkpoint id` (first 16 bytes, lowercase hex) |
 | Checkpoint `acl.hash` (a stand-in: `folder/` has no version 4) | `acl version 4` (the 32 bytes are the hash) |
 
@@ -59,7 +68,8 @@ device `device-a` (board). In version 2 the admin adds `device-b`
 epochs of the scopes `device-b` could read. `device-a` writes two segments in
 `members.core`, `device-b` one in `finance`, and `device-a` a snapshot of
 `members.core` in epoch 2. `device-c` sends a join request with the invite
-code, and `device-a` rejects it.
+code, committing to `n_N`; `device-a` pins it and writes its challenge with
+`n_A`, `device-c` reveals `n_N`, and `device-a` rejects the request.
 
 The checkpoint is the one `device-a` would write had it approved `device-c`
 in an ACL version 4: its `request_hash` is the SHA-256 of
@@ -79,6 +89,13 @@ are base64url of the signature over the exact file bytes; segments and
 snapshots end with the 64-byte signature), and decrypt the segment and
 snapshot ciphertexts with XChaCha20-Poly1305 under `K(S, e)`, the header
 nonce and the header bytes as associated data, then gunzip.
+
+For the safety code (ADR 0006): the request's `commit` is
+`SHA-256("ocm.join-commit.v2\0" || n_N)`, its `proof` is
+`HMAC-SHA-256(invite_secret, "ocm.join.v2\0" || 0x02 || invite_id ||
+sign_pub || commit || age_recipient)`, and the code is
+`u32be(SHA-256("ocm.join-sas.v2\0" || request_hash || n_A || n_N)[0:4]) mod
+1,000,000` with `request_hash` the raw SHA-256 of the request file.
 
 For the checkpoint (ADR 0005): decrypt the `.ckp` file with age and the
 identity of `device-c` to get `plaintext.bin`; check magic `OCK1`, the

@@ -11,12 +11,12 @@
 | **Emergency key** | Text for restoring administration when no board device is left. See [Emergency key](../zusammenarbeit/notfallschluessel.md). |
 | **Exemption notice** | Tax office notice that the club is charitable and exempt from corporate tax (*Freistellungsbescheid*). Basis for [donation receipts](../funktionen/finanzen.md#donation-receipts); valid for 5 years. |
 | **Group** | Thematic or organisational group of members, e.g. a training group. |
-| **Invite code** | 24-character code a new device uses to join a club. Valid for 7 days, usable once. |
+| **Invite code** | 26-character code a new device uses to join a club. Passed on only in person or on the phone. Valid for 7 days, usable once. 24-character codes come from older app versions and no longer work. |
 | **Main payer** | Member who pays the fees of a [household](../funktionen/haushalte.md). |
 | **Migration (database)** | Automatic adjustment of the database to a new program version on start. See [Updates](../migration/updates.md). |
 | **Returned direct debit** | A direct debit that the member's bank sends back, e.g. for insufficient funds. See [Payment reconciliation](../funktionen/finanzen.md#returned-direct-debits). |
 | **Role (club structure)** | A member's position in the club, e.g. youth officer. Grants no permissions in the program. |
-| **Safety code** | 6-digit code a joining person tells the board so the board can approve the join request. |
+| **Safety code** | 6-digit code a joining person tells the board so the board can approve the join request. It is made from random values of both devices and appears only after the board device has seen the request. |
 | **Section** | A division of the club, e.g. football or gymnastics. See [Club structure](../funktionen/vereinsstruktur.md). |
 | **SEPA mandate** | A member's authorisation to collect fees by direct debit. |
 | **Shared folder / storage location** | The cloud or network folder through which devices exchange changes in collaboration. |

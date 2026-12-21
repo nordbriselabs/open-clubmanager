@@ -4,6 +4,40 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – sicherer Beitritt, zuerst alle Vorstandsgeräte aktualisieren
+
+**Betrifft:** nur Zusammenarbeit, und nur wenn gerade jemand eingeladen ist oder beitritt
+**Aufwand:** ca. 5 Minuten
+
+### Was ändert sich?
+
+Der Sicherheitscode beim Beitritt wird jetzt aus Zufallswerten beider Geräte berechnet, damit niemand mit einem abgefangenen Einladungscode einen passenden Code erzeugen kann (siehe [Einem Verein beitreten](../zusammenarbeit/beitreten.md)). Dafür hat der Einladungscode jetzt 26 statt 24 Zeichen, und vor dem Sicherheitscode tauschen beide Geräte über den gemeinsamen Ordner je eine kleine Datei aus. Einladungen und Beitrittsanfragen der alten Version funktionieren nicht mehr. Den Einladungscode gibst du nur noch persönlich oder am Telefon weiter; Open ClubManager bietet keinen E-Mail-Text mehr an.
+
+Geräte, die schon beigetreten sind, sind nicht betroffen: Sie synchronisieren unverändert weiter und müssen nicht neu beitreten.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+2. Wenn möglich: offene Beitrittsanfragen vorher bestätigen oder ablehnen.
+
+### Nach dem Update
+
+1. **Zuerst alle Geräte mit der Rolle Vorstand aktualisieren**, dann erst neue Personen einladen.
+2. Offene Einladungen der alten Version zeigt der Reiter *Zusammenarbeit → Einladungen* als **veraltet**. Erstelle bei Bedarf eine neue Einladung.
+3. Wartete ein Gerät beim Update noch auf seine Aufnahme, zeigt es „Diese Beitrittsanfrage stammt von einer älteren App-Version …“. Dort **Beitritt abbrechen** und mit einer neuen Einladung eines aktualisierten Vorstandsgeräts neu beitreten.
+4. Ein aktualisiertes Vorstandsgerät zeigt Anfragen alter App-Versionen mit „Diese Anfrage stammt von einer älteren App-Version“ und bietet nur das Ablehnen an. Die Person aktualisiert ihre App und tritt neu bei.
+
+### Zusammenarbeit
+
+Bereits beigetretene Geräte arbeiten unabhängig von der Version weiter wie bisher. Für einen Beitritt müssen das einladende Vorstandsgerät **und** das neue Gerät die neue Version haben: Ein neues Gerät nimmt keinen 24-stelligen Code eines alten Vorstandsgeräts an, und ein aktualisiertes Vorstandsgerät bestätigt keine Anfrage einer alten App. Solange noch ein Vorstandsgerät die alte Version hat, erstellt es Einladungen mit dem alten, schwächeren Sicherheitscode – deshalb zuerst alle Vorstandsgeräte aktualisieren.
+
+Wird eine Sicherung eingespielt, gelten danach alle offenen Einladungen als veraltet, und ein Gerät, das gerade beitrat, bricht den Beitritt ab. Erstelle dann eine neue Einladung.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Einladungen der neuen Version funktionieren mit der alten Version nicht.
+
 ## Nächste Version – neue Felder für Mitglieder, Aufgaben und Gruppen, alle Geräte aktualisieren
 
 **Betrifft:** nur Zusammenarbeit (mehrere Geräte)

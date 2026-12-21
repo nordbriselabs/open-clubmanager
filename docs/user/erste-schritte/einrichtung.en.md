@@ -15,7 +15,7 @@ On first start there is no user account yet, so Open ClubManager guides you thro
 |---|---|
 | **Only on this device** | You manage the club on your own, or you just want to try it out. You can turn on [collaboration](../zusammenarbeit/index.md) at any time later. |
 | **Together with others – set up a new club** | You are on the board and want several people to work with the same data. You first set up your account, then the shared club. |
-| **Together with others – I have an invite** | Someone from the club sent you an invite code. |
+| **Together with others – I have an invite** | Someone from the club gave you an invite code. |
 | **Use the emergency key** (small button at the bottom) | All board devices are lost and you want to restore the club with the [emergency key](../zusammenarbeit/notfallschluessel.md). |
 
 Click **Next**.

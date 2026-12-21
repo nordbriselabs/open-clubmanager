@@ -40,9 +40,7 @@ func TestJoinStoresRequestHash(t *testing.T) {
 
 	// The hash stays after the approval; the checkpoint is checked against
 	// it once the device is in the ACL.
-	if _, err := a.club.Approve(ctx, b.dev.ID); err != nil {
-		t.Fatal(err)
-	}
+	a.approveOnly(b)
 	b.refresh()
 	if got := storedRequestHash(t, b); string(got) != string(want[:]) {
 		t.Fatalf("hash after approval %x, want %x", got, want)

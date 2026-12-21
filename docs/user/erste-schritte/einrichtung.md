@@ -15,7 +15,7 @@ Beim ersten Start gibt es noch kein Benutzerkonto. Open ClubManager führt dich 
 |---|---|
 | **Nur auf diesem Gerät** | Du verwaltest den Verein allein, oder du möchtest erst einmal ausprobieren. Die [Zusammenarbeit](../zusammenarbeit/index.md) kannst du später jederzeit einschalten. |
 | **Gemeinsam mit anderen – neuen Verein einrichten** | Du bist im Vorstand und möchtest, dass mehrere Personen mit denselben Daten arbeiten. Du richtest zuerst dein Konto ein, danach den gemeinsamen Verein. |
-| **Gemeinsam mit anderen – ich habe eine Einladung** | Jemand aus dem Verein hat dir einen Einladungscode geschickt. |
+| **Gemeinsam mit anderen – ich habe eine Einladung** | Jemand aus dem Verein hat dir einen Einladungscode gegeben. |
 | **Notfallschlüssel verwenden** (kleiner Knopf unten) | Alle Vorstandsgeräte sind verloren und du willst den Verein mit dem [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md) wiederherstellen. |
 
 Klicke auf **Weiter**.

@@ -72,25 +72,79 @@ func (n *node) create(clubName string) *identity.RecoveryKit {
 	return kit
 }
 
-func (n *node) join(code string) string {
+func (n *node) join(code string) {
 	n.t.Helper()
-	c, safety, err := Join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop")
+	c, err := Join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop")
 	if err != nil {
 		n.t.Fatalf("%s join: %v", n.name, err)
 	}
 	n.club = c
-	return safety
 }
 
 // joinUnchecked sends a join request without the invite marker check, as a
 // modified client could.
 func (n *node) joinUnchecked(code string) {
 	n.t.Helper()
-	c, _, err := join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop", false)
+	c, err := join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop", false)
 	if err != nil {
 		n.t.Fatalf("%s join: %v", n.name, err)
 	}
 	n.club = c
+}
+
+// requests lists the join requests on admin n, which also pins requests,
+// writes challenges and verifies reveals (ADR 0006).
+func (n *node) requests() []JoinRequest {
+	n.t.Helper()
+	reqs, err := n.club.JoinRequests(ctx)
+	if err != nil {
+		n.t.Fatalf("%s join requests: %v", n.name, err)
+	}
+	return reqs
+}
+
+// request returns the join request of m as admin n sees it.
+func (n *node) request(m *node) JoinRequest {
+	n.t.Helper()
+	for _, r := range n.requests() {
+		if r.DeviceID == m.dev.ID {
+			return r
+		}
+	}
+	n.t.Fatalf("%s sees no request of %s", n.name, m.name)
+	return JoinRequest{}
+}
+
+// joinState returns the join state of joining device n.
+func (n *node) joinState() *JoinState {
+	n.t.Helper()
+	st, err := n.club.JoinState(ctx)
+	if err != nil {
+		n.t.Fatalf("%s join state: %v", n.name, err)
+	}
+	return st
+}
+
+// exchange runs the safety code exchange between admin n and joining m:
+// n pins and challenges, m fixes the challenge and reveals, n verifies the
+// reveal. It returns the code m shows.
+func (n *node) exchange(m *node) string {
+	n.t.Helper()
+	n.requests()
+	m.refresh()
+	n.requests()
+	return m.joinState().Code
+}
+
+// approveOnly runs the exchange and approves m with the code m shows. It
+// writes no enrollment checkpoint (see approve).
+func (n *node) approveOnly(m *node) *acl.Version {
+	n.t.Helper()
+	v, err := n.club.Approve(ctx, m.dev.ID, n.exchange(m))
+	if err != nil {
+		n.t.Fatalf("approve %s: %v", m.name, err)
+	}
+	return v
 }
 
 func (n *node) refresh() *RefreshResult {
@@ -177,22 +231,30 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 
 	// §17.2: invite, join, check, approve.
 	code := a.invite(acl.RoleCoach)
-	safety := b.join(code)
+	b.join(code)
 	if b.club.Status() != StatusJoining {
 		t.Fatalf("b status %s", b.club.Status())
 	}
-	reqs, err := a.club.JoinRequests(ctx)
-	if err != nil || len(reqs) != 1 {
-		t.Fatalf("requests %v, %v", reqs, err)
+	// No code before the challenge is fixed (ADR 0006, section 4).
+	if st := b.joinState(); !st.Waiting || st.Code != "" {
+		t.Fatalf("b before the challenge: %+v", st)
 	}
-	if r := reqs[0]; r.Err != nil || r.DeviceID != b.dev.ID || r.SafetyCode != safety || r.Role != acl.RoleCoach || r.Person != "Person b" {
+	safety := a.exchange(b)
+	if len(safety) != 6 {
+		t.Fatalf("b shows %q", safety)
+	}
+	reqs := a.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("requests %v", reqs)
+	}
+	if r := reqs[0]; r.Err != nil || !r.Ready || r.DeviceID != b.dev.ID || r.SafetyCode != safety || r.Role != acl.RoleCoach || r.Person != "Person b" {
 		t.Fatalf("request %+v (safety on b: %s)", r, safety)
 	}
 	if _, err := b.club.JoinRequests(ctx); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("non-admin lists requests: %v", err)
 	}
 	reqHash := requestHashIn(t, a.tr, b.dev.ID)
-	v2, err := a.club.Approve(ctx, b.dev.ID)
+	v2, err := a.club.Approve(ctx, b.dev.ID, safety)
 	if err != nil {
 		t.Fatal(err)
 	}

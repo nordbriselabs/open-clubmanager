@@ -84,14 +84,39 @@ func Write(ctx context.Context, admin *club.Club, tr transport.Transport, c *che
 	return checkpoint.Code(plain), nil
 }
 
-// Approve approves the join request of deviceID on admin and writes its
-// checkpoint. It returns the confirmation code.
-func Approve(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID string) (string, error) {
+// Exchange runs the safety code exchange of ADR 0006 between admin and the
+// joining device: the admin pins the request and writes its challenge, the
+// joiner fixes the challenge and writes its reveal, the admin verifies the
+// reveal. It returns the safety code the joiner shows.
+func Exchange(ctx context.Context, admin, joiner *club.Club) (string, error) {
+	if _, err := admin.JoinRequests(ctx); err != nil {
+		return "", err
+	}
+	if _, err := joiner.Refresh(ctx); err != nil {
+		return "", err
+	}
+	if _, err := admin.JoinRequests(ctx); err != nil {
+		return "", err
+	}
+	st, err := joiner.JoinState(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.Code == "" {
+		return "", fmt.Errorf("clubtest: no safety code after the exchange: %+v", st)
+	}
+	return st.Code, nil
+}
+
+// Approve approves the join request of deviceID on admin with the safety
+// code the joining device shows and writes its checkpoint. It returns the
+// confirmation code.
+func Approve(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID, safetyCode string) (string, error) {
 	h, err := RequestHash(ctx, tr, deviceID)
 	if err != nil {
 		return "", fmt.Errorf("clubtest: read request: %w", err)
 	}
-	if _, err := admin.Approve(ctx, deviceID); err != nil {
+	if _, err := admin.Approve(ctx, deviceID, safetyCode); err != nil {
 		return "", err
 	}
 	c, err := Checkpoint(admin, deviceID, h)

@@ -99,6 +99,10 @@ func build(t *testing.T, e layout.Entry) string {
 		return layout.RejectionPath(e.DeviceID)
 	case layout.KindRejectionSig:
 		return layout.SigPath(layout.RejectionPath(e.DeviceID))
+	case layout.KindChallenge:
+		return layout.ChallengePath(e.DeviceID)
+	case layout.KindReveal:
+		return layout.RevealPath(e.DeviceID)
 	case layout.KindInvite:
 		return layout.InvitePath(e.Marker)
 	case layout.KindSegment:

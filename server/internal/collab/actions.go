@@ -103,46 +103,48 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 }
 
 // Join sends a join request to the club in folder (UX F4) and returns the
-// safety code to read out to the admin. If replaceLocalData is set, synced
+// join state: the safety code to read out appears once the admin device's
+// challenge has arrived (ADR 0006). If replaceLocalData is set, synced
 // tables that still hold data are backed up next to the database and cleared
 // first (spec §17.1); otherwise such data makes Join fail with
-// club.ErrLocalData.
-func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, password string, replaceLocalData bool) (string, error) {
+// club.ErrLocalData. An invite code of an older admin app fails with
+// club.ErrOutdatedInviteCode before anything is changed.
+func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, password string, replaceLocalData bool) (*club.JoinState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.current(); err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, _, err := club.ParseInviteCode(code); err != nil {
-		return "", err
+		return nil, err
 	}
 	dir, err := clubDir(folder)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if replaceLocalData {
 		if err := s.backupAndClear(ctx); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	dev, err := s.device(ctx, password)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	tr, err := transport.OpenLocalFolder(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	c, safety, err := club.Join(ctx, s.conn, dev, tr, code, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	c, err := club.Join(ctx, s.conn, dev, tr, code, strings.TrimSpace(person), strings.TrimSpace(deviceName))
 	if err != nil {
 		_ = tr.Close()
-		return "", err
+		return nil, err
 	}
 	s.joinRejected, s.joinFailed = false, nil
 	if err := s.adopt(ctx, c, tr, dir); err != nil {
-		return "", err
+		return nil, err
 	}
-	return safety, nil
+	return c.JoinState(ctx)
 }
 
 // CancelJoin withdraws the pending join request of this device (UX F4):
@@ -180,15 +182,21 @@ func (s *Service) CancelJoin(ctx context.Context) error {
 	return nil
 }
 
-// SafetyCode returns the safety code of this device, shown while a join
-// request waits for approval.
-func (s *Service) SafetyCode() (string, error) {
+// JoinState returns the state of this device's pending join request: the
+// safety code once the admin's challenge is fixed, or that it still waits
+// for the admin device (ADR 0006).
+func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dev == nil {
-		return "", ErrLocked
+		return nil, ErrLocked
 	}
-	return identity.SafetyCode(s.dev.SignPub(), s.dev.AgeRecipient()), nil
+	if s.club == nil {
+		if err := s.openClubLocked(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return s.club.JoinState(ctx)
 }
 
 // Recover uses the recovery kit (UX F12): on a device without a club it
@@ -340,49 +348,20 @@ func normalizeCode(code string) string {
 	}, code)
 }
 
-// Approve admits a requesting device if safetyCode matches. After
-// MaxApproveAttempts wrong codes the request is rejected.
+// Approve admits a requesting device if safetyCode matches the code of its
+// pinned request (club.Approve compares in constant time and counts wrong
+// codes). After MaxApproveAttempts wrong codes the request is rejected.
 func (s *Service) Approve(ctx context.Context, deviceID, safetyCode string) error {
 	c, done, err := s.useClub()
 	if err != nil {
 		return err
 	}
 	defer done()
-	reqs, err := c.JoinRequests(ctx)
-	if err != nil {
-		return err
+	_, err = c.Approve(ctx, deviceID, normalizeCode(safetyCode))
+	if err == nil || errors.Is(err, club.ErrTooManyAttempts) {
+		s.dropRequest(deviceID)
 	}
-	var req *club.JoinRequest
-	for i := range reqs {
-		if reqs[i].DeviceID == deviceID {
-			req = &reqs[i]
-		}
-	}
-	if req == nil {
-		return club.ErrNoRequest
-	}
-	if req.Err != nil {
-		return req.Err
-	}
-	if normalizeCode(safetyCode) != req.SafetyCode {
-		s.mu.Lock()
-		s.attempts[deviceID]++
-		n := s.attempts[deviceID]
-		s.mu.Unlock()
-		if n >= MaxApproveAttempts {
-			if err := c.RejectRequest(ctx, deviceID); err != nil {
-				return err
-			}
-			s.dropRequest(deviceID)
-			return ErrTooManyAttempts
-		}
-		return fmt.Errorf("%w (%d of %d attempts)", ErrWrongSafetyCode, n, MaxApproveAttempts)
-	}
-	if _, err := c.Approve(ctx, deviceID); err != nil {
-		return err
-	}
-	s.dropRequest(deviceID)
-	return nil
+	return err
 }
 
 // Reject deletes a join request.
@@ -402,7 +381,6 @@ func (s *Service) Reject(ctx context.Context, deviceID string) error {
 func (s *Service) dropRequest(deviceID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.attempts, deviceID)
 	out := s.requests[:0]
 	for _, r := range s.requests {
 		if r.DeviceID != deviceID {
