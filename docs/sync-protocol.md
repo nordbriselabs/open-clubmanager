@@ -1043,7 +1043,10 @@ prevents duplicates whenever it can see them.
   uploaded like a segment (temporary file, then link, [§18.2](#182-localfoldertransport));
   a failed upload stays queued with the same bytes. The periodic snapshot
   does not change the base the device itself started from. The thresholds
-  are constants (1,000 segments, 30 days) that tests can override.
+  are constants (1,000 segments, 30 days) that tests can override. As long
+  as no join checkpoint names a periodic snapshot, a joining device still
+  starts from the oldest valid snapshot per "Choice of snapshot"; periodic
+  snapshots do not yet shorten a join.
 - **Replacement after a revocation.** A snapshot becomes invalid when its
   author is revoked ([§17.3](#173-changing-a-role): losing `rw` means
   revocation). The admin action that revokes a snapshot author writes, right
@@ -1055,7 +1058,13 @@ prevents duplicates whenever it can see them.
   invalid. Implemented for the next sync run: a scope is due when a
   snapshot newer than its newest valid one is signed by an author who was
   allowed to author it in the ACL version it names and no longer is in the
-  head. Usability (gaps after the frontier) is not checked for this. The
+  head, and the newest valid one names an ACL version before the first one
+  in which that author lost the right (a replacement names a later version,
+  so further files of a revoked device that still reaches the folder never
+  make the scope due again). A snapshot file whose name carries an HLC more
+  than the maximum drift of [§12](#12-hybrid-logical-clock) ahead of the
+  wall clock does not count as newer for this check. Usability (gaps after
+  the frontier) is not checked for this. The
   snapshot written by the revoking admin action and the dialog naming the
   scopes are not implemented yet.
 - **Concurrent snapshots** of several admins are valid side by side; their

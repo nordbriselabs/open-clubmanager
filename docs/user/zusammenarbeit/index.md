@@ -28,7 +28,7 @@ Mit der Zusammenarbeit arbeiten mehrere Personen aus dem Vorstand mit denselben 
 - **Änderungen werden ausgetauscht, nicht die Datenbank.** Jede Änderung wird verschlüsselt, vom Gerät unterschrieben und als Datei im gemeinsamen Ordner abgelegt. Die anderen Geräte holen sie sich von dort.
 - **Der Ordner sieht nur verschlüsselte Daten.** Weder euer Cloud-Anbieter noch jemand, der den Ordner öffnet, kann Mitglieder- oder Bankdaten lesen.
 - **Rechte sind technisch abgesichert.** Ein Gerät mit der Rolle Übungsleiter bekommt den Schlüssel für Bankdaten gar nicht – es kann sie also auch nicht lesen, wenn jemand die Dateien direkt öffnet.
-- **Momentaufnahmen für neue Geräte.** Geräte mit Admin-Rechten legen von selbst regelmäßig einen verschlüsselten Gesamtstand im Ordner ab: wenn seit dem letzten mehr als 1.000 Änderungsdateien dazugekommen sind, oder wenn er älter als ein Monat ist und es seitdem Änderungen gab. Neue Geräte starten damit schneller. Du musst dafür nichts tun.
+- **Regelmäßige Momentaufnahmen.** Geräte mit Admin-Rechten legen von selbst regelmäßig einen verschlüsselten Gesamtstand im Ordner ab: wenn seit dem letzten mehr als 1.000 Änderungsdateien dazugekommen sind, oder wenn er älter als ein Monat ist und es seitdem Änderungen gab. Sie sind die Grundlage dafür, dass neue Geräte künftig schneller starten und der Ordner aufgeräumt werden kann. Du musst dafür nichts tun.
 - **Kein Server nötig.** Ihr nutzt einen Ordner, den der Verein schon hat.
 
 ## Was ihr braucht

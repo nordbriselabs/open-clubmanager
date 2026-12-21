@@ -59,10 +59,14 @@ type snapSeen struct {
 	head [32]byte // hash of the ACL head it was checked under
 	// valid: the snapshot passes every check of §15.1.
 	valid bool
-	// revoked: the snapshot is signed by its author, who was allowed to
-	// author it in the ACL version it names but no longer is in the head
-	// (ADR 0004 section 7, "Replacement after an ACL change").
-	revoked bool
+	// revokedAt is set for a snapshot signed by its author, who was allowed
+	// to author it in the ACL version it names but no longer is in the head
+	// (ADR 0004 section 7, "Replacement after an ACL change"): the first ACL
+	// version after the named one in which the author lost that right. It is
+	// 0 otherwise.
+	revokedAt uint64
+	// acl is the ACL version a valid snapshot names.
+	acl     uint64
 	hlc     string
 	streams map[string]segment.Frontier
 	// marks holds the ["*"] purge marks of a valid snapshot by table and key.
@@ -151,8 +155,13 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 // snapshot's frontier), or the snapshot is at least SnapshotAge old by its
 // HLC and a segment was accepted since, or this device holds a purge mark
 // the snapshot lacks (a purge applied here, written or received). A scope
-// without any valid snapshot is due, and so is one whose newest snapshot
-// became invalid because its author lost the right to author it.
+// without any valid snapshot is due, and so is one with a newer snapshot
+// that became invalid because its author lost the right to author it, as
+// long as the newest valid snapshot names an ACL version before the one in
+// which that author lost it (a replacement names a later one, so a revoked
+// device cannot make the scope due again with further files). A snapshot
+// file whose HLC lies more than hlc.MaxDrift ahead of the wall clock is
+// not counted as newer: it is skipped here.
 func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -170,8 +179,13 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 			delete(e.seen, p)
 		}
 	}
+	latest := e.Now().Add(hlc.MaxDrift)
 	var newest *snapSeen
+	var revokedAt uint64
 	for i := len(cands) - 1; i >= 0 && newest == nil; i-- {
+		if ts, err := hlc.Parse(cands[i].en.HLC); err != nil || ts.Time().After(latest) {
+			continue
+		}
 		seen, err := e.seeSnapshot(ctx, chain, cands[i])
 		if err != nil {
 			return false, err
@@ -180,11 +194,11 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 		case seen == nil:
 		case seen.valid:
 			newest = seen
-		case seen.revoked:
-			return true, nil
+		case seen.revokedAt > 0:
+			revokedAt = max(revokedAt, seen.revokedAt)
 		}
 	}
-	if newest == nil {
+	if newest == nil || newest.acl < revokedAt {
 		return true, nil
 	}
 
@@ -277,7 +291,7 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 	}
 	seen := snapSeen{hash: hash, head: head.Sum}
 	if issue == snapOK {
-		seen.valid, seen.hlc, seen.streams = true, b.hdr.HLC, b.hdr.Streams
+		seen.valid, seen.acl, seen.hlc, seen.streams = true, b.hdr.ACLVersion, b.hdr.HLC, b.hdr.Streams
 		seen.marks = map[markRef]bool{}
 		for i := range b.state.Rows {
 			r := &b.state.Rows[i]
@@ -286,38 +300,47 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 			}
 		}
 	} else {
-		seen.revoked = authorRevoked(chain, raw)
+		seen.revokedAt = authorRevoked(chain, raw)
 	}
 	e.seen[c.path] = seen
 	return &seen, nil
 }
 
-// authorRevoked reports whether raw is a snapshot signed by its author, who
-// was allowed to author it in the ACL version it names (active, rw on admin
-// and on the scope) and is no longer in the head of chain.
-func authorRevoked(chain []*acl.Version, raw []byte) bool {
+// authorRevoked returns, for a snapshot raw signed by its author, who was
+// allowed to author it in the ACL version it names (active, rw on admin and
+// on the scope) and is no longer in the head of chain, the first ACL version
+// after the named one in which the author lost that right. It returns 0 for
+// any other file.
+func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
-		return false
+		return 0
 	}
 	h, err := f.SnapshotHeader()
 	if err != nil {
-		return false
+		return 0
+	}
+	allowed := func(v *acl.Version) bool {
+		return v.IsAdmin(h.DeviceID) && v.Perm(h.DeviceID, h.Scope).CanWrite()
 	}
 	v := versionAt(chain, h.ACLVersion)
-	if v == nil || !v.IsAdmin(h.DeviceID) || !v.Perm(h.DeviceID, h.Scope).CanWrite() {
-		return false
-	}
-	if head.IsAdmin(h.DeviceID) && head.Perm(h.DeviceID, h.Scope).CanWrite() {
-		return false
+	if v == nil || !allowed(v) || allowed(head) {
+		return 0
 	}
 	d := head.Device(h.DeviceID)
 	if d == nil {
-		return false
+		return 0
 	}
-	pub, err := wire.ParsePublicKey(d.SignPub)
-	return err == nil && f.Verify(pub) == nil
+	if pub, err := wire.ParsePublicKey(d.SignPub); err != nil || f.Verify(pub) != nil {
+		return 0
+	}
+	for n := h.ACLVersion + 1; n <= uint64(len(chain)); n++ {
+		if !allowed(versionAt(chain, n)) {
+			return n
+		}
+	}
+	return 0
 }
 
 // writePeriodic writes a snapshot of scope s from the local state, in one

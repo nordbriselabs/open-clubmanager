@@ -337,6 +337,78 @@ func TestPeriodicSnapshotReplacesRevokedAuthor(t *testing.T) {
 	}
 }
 
+// A revoked device that still reaches the folder and holds its signing key
+// can drop snapshots it signs under an ACL version in which it was still an
+// admin, with an HLC in the far future or slightly ahead. They never make a
+// scope due again and again: a file more than hlc.MaxDrift ahead is not
+// counted, and once a valid snapshot names a version at or after the
+// revocation, a newer file of the revoked author is no trigger. At most one
+// replacement is written, and none on the following syncs.
+func TestPeriodicSnapshotIgnoresForgedRevokedSnapshots(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b := newNode(t, "a", mem), newNode(t, "b", mem)
+	a.create()
+	a.admit(b, acl.RoleBoard)
+	syncAll(a, b)
+	if _, err := a.club.Revoke(ctx, b.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	before := len(a.periodicOf(db.ScopeMembersCore, a.dev.ID))
+
+	// b has not synced since and still holds the version in which it was an
+	// admin with rw on members.core.
+	far := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	b.sealSnapshot(db.ScopeMembersCore, hlcAt(far, 0), nil, b.frontiers(db.ScopeMembersCore))
+	b.sealSnapshot(db.ScopeMembersCore, hlcAt(time.Now().Add(30*time.Minute), 0), nil, b.frontiers(db.ScopeMembersCore))
+	if got := a.snapshotsBy(db.ScopeMembersCore, b.dev.ID); len(got) != 2 {
+		t.Fatalf("forged snapshots in the folder: %v", got)
+	}
+
+	for range 3 {
+		a.sync()
+	}
+	got := a.periodicOf(db.ScopeMembersCore, a.dev.ID)
+	if len(got)-before > 1 {
+		t.Fatalf("%d replacements after forged snapshots, want at most 1: %v", len(got)-before, got)
+	}
+	for i := range 3 {
+		if rep := a.sync(); len(rep.Snapshots) != 0 {
+			t.Errorf("sync %d: snapshots %v", i, rep.Snapshots)
+		}
+	}
+	if len(got) > 0 {
+		if s := a.validSnapshot(got[len(got)-1]); s.hdr.ACLVersion != a.club.Head().ACL.Version {
+			t.Errorf("replacement names ACL version %d, want %d", s.hdr.ACLVersion, a.club.Head().ACL.Version)
+		}
+	}
+}
+
+// The periodic snapshot of an admin device heals a rebuild left pending
+// for lack of a base (§17.4): c rebuilds from it in its next sync, without
+// a snapshot written by hand.
+func TestPeriodicSnapshotHealsPendingRebuild(t *testing.T) {
+	a, b, c, x, y, cut := unpinnedRevocation(t)
+	rep := c.sync()
+	wantPending(t, c, b, rep, cut, StartNoBase, false)
+	if rep := a.sync(); !slices.Contains(rep.Snapshots, db.ScopeMembersCore) {
+		t.Fatalf("a: snapshots %v, want members.core", rep.Snapshots)
+	}
+	rep = c.sync()
+	if !slices.Contains(rep.Rebuilt, db.ScopeMembersCore) || slices.Contains(rep.Incomplete, db.ScopeMembersCore) {
+		t.Fatalf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
+	}
+	if p := c.pending(); len(p) != 0 {
+		t.Errorf("pending after the rebuild: %+v", p)
+	}
+	for id, want := range map[string]int{x: 1, y: 0} {
+		if got := c.count(`SELECT COUNT(*) FROM members WHERE id = ?`, id); got != want {
+			t.Errorf("c has %d rows of %s, want %d", got, id, want)
+		}
+	}
+	converged(t, []db.Scope{db.ScopeMembersCore}, a, c)
+}
+
 // No snapshot freezes a state that is not derived from verified stream
 // prefixes alone: not while a stream of the scope waits or is quarantined,
 // not while the outbox holds changes of the scope that are in no segment,

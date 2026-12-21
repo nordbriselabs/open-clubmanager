@@ -60,7 +60,9 @@ type Engine struct {
 	mu   sync.Mutex
 	keys map[keyRef][]byte // scope keys fetched during one sync
 	// seen caches the checks of snapshot files for periodic snapshots, by
-	// path.
+	// path. It only decides whether a periodic snapshot is due and must never
+	// be used to choose a base, pin a snapshot or skip a check of §15.1:
+	// those always verify the file itself.
 	seen map[string]snapSeen
 }
 
