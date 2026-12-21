@@ -13,7 +13,7 @@ Bereite die Mitgliederversammlung vor, leite sie und halte ihre Ergebnisse fest:
 
 1. **Vorbereiten:** [Versammlung anlegen](#versammlung-anlegen), [Ladungsfrist](#ladungsfrist), [Stimmrecht](#stimmrecht-und-stimmliste) und [Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit) nach eurer Satzung eintragen, die [Tagesordnung](#tagesordnung) aufstellen.
 2. **Einladen:** die [Einladung als PDF](#einladung-als-pdf) erstellen und vor Ablauf der Ladungsfrist verschicken.
-3. **Durchführen:** die [Stimmliste](#stimmrecht-und-stimmliste) ausdrucken und unterschreiben lassen, die [Anwesenheit erfassen](#anwesenheit-und-beschlussfahigkeit) und die Beschlussfähigkeit ablesen, zu jedem Tagesordnungspunkt die [Beschlüsse und Stimmen](#beschlusse-und-abstimmungsergebnisse) festhalten.
+3. **Durchführen:** die [Stimmliste](#stimmrecht-und-stimmliste) ausdrucken und unterschreiben lassen, die [Anwesenheit erfassen](#anwesenheit-und-beschlussfahigkeit) und die Beschlussfähigkeit ablesen, zu jedem Tagesordnungspunkt die [Beschlüsse und Stimmen](#beschlusse-und-abstimmungsergebnisse) festhalten und [Wahlen als Vereinsamt übernehmen](#wahlen-als-vereinsamt-ubernehmen).
 4. **Protokollieren:** das [Protokoll als PDF](#protokoll-als-pdf) erstellen, ausdrucken und von Versammlungsleitung und Protokollführung unterschreiben lassen.
 
 ## Versammlung anlegen

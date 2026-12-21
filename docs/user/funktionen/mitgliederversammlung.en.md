@@ -13,7 +13,7 @@ Prepare and run the general meeting and record its results: date, period of noti
 
 1. **Prepare:** [create the meeting](#creating-a-meeting), enter the [period of notice](#period-of-notice), the [voting rights](#voting-rights-and-voting-roll) and the [quorum](#attendance-and-quorum) from your statutes, and draw up the [agenda](#agenda).
 2. **Invite:** create the [invitation as PDF](#invitation-as-pdf) and send it before the period of notice runs out.
-3. **Hold the meeting:** print the [voting roll](#voting-rights-and-voting-roll) for signing, [record the attendance](#attendance-and-quorum) and read off the quorum, and record the [resolutions and votes](#resolutions-and-voting-results) for each agenda item.
+3. **Hold the meeting:** print the [voting roll](#voting-rights-and-voting-roll) for signing, [record the attendance](#attendance-and-quorum) and read off the quorum, and record the [resolutions and votes](#resolutions-and-voting-results) for each agenda item, and [take over elections as club office](#take-over-elections-as-club-office).
 4. **Take the minutes:** create the [minutes as PDF](#minutes-as-pdf), print them and have the chair and the keeper of the minutes sign them.
 
 ## Creating a meeting
