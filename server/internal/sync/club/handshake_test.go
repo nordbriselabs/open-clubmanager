@@ -148,6 +148,7 @@ func TestSafetyCodeExchange(t *testing.T) {
 			t.Fatalf("code changed to %s", got)
 		}
 	}
+	reqHash := requestHashIn(t, mem, b.dev.ID)
 	if _, err := a.club.Approve(ctx, b.dev.ID, st.Code); err != nil {
 		t.Fatal(err)
 	}
@@ -160,21 +161,34 @@ func TestSafetyCodeExchange(t *testing.T) {
 		t.Errorf("%d pins left after approval", n)
 	}
 
-	// The new device cleans up a reveal and request the sync program
-	// delivered late, and stops republishing.
+	// Once it finds itself in the ACL, the new device cleans up a reveal and
+	// request the sync program delivered late, and stops republishing. It
+	// stays joining until it pinned its enrollment checkpoint (ADR 0005).
 	raw := b.club.handBytes(revealType, b.dev.ID, [32]byte{}, make([]byte, nonceSize))
 	mem.Put(layout.RevealPath(b.dev.ID), raw)
 	mem.Put(layout.RequestPath(b.dev.ID), []byte("{}"))
 	b.refresh()
-	if b.club.Status() != StatusMember || exists(t, mem, layout.RevealPath(b.dev.ID)) || exists(t, mem, layout.RequestPath(b.dev.ID)) {
-		t.Fatalf("member b: status %s, files left", b.club.Status())
+	if b.club.Head().Device(b.dev.ID) == nil || exists(t, mem, layout.RevealPath(b.dev.ID)) || exists(t, mem, layout.RequestPath(b.dev.ID)) {
+		t.Fatalf("admitted b: status %s, files left", b.club.Status())
 	}
 	b.refresh()
 	if exists(t, mem, layout.RevealPath(b.dev.ID)) {
-		t.Fatal("member republished its reveal")
+		t.Fatal("admitted device republished its reveal")
 	}
-	if n := queryInt(t, b.conn, `SELECT COUNT(*) FROM sync_club WHERE join_nonce IS NOT NULL OR join_request_hash IS NOT NULL`); n != 0 {
-		t.Error("join state kept after admission")
+	// n_N and the challenge are forgotten; the request hash stays for the
+	// checkpoint's request_hash (ADR 0005, section 5, check 2).
+	if n := queryInt(t, b.conn, `SELECT COUNT(*) FROM sync_club WHERE join_nonce IS NOT NULL OR join_challenge IS NOT NULL OR join_reveal_written != 0`); n != 0 {
+		t.Error("handshake state kept after admission")
+	}
+	if got := storedRequestHash(t, b); string(got) != string(reqHash[:]) {
+		t.Errorf("request hash after admission %x, want %x", got, reqHash)
+	}
+	if st := b.joinState(); st.Outdated || st.Code != "" || !st.Waiting {
+		t.Errorf("join state while the checkpoint is pending: %+v", st)
+	}
+	b.complete(a.writeCheckpoint(a.honestCheckpoint(b, reqHash)))
+	if b.club.Status() != StatusMember {
+		t.Fatalf("b after the checkpoint: %s", b.club.Status())
 	}
 }
 

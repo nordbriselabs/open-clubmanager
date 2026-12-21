@@ -10,6 +10,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
@@ -78,17 +79,29 @@ func (e *Engine) listSegments(ctx context.Context) (streamFiles, error) {
 }
 
 // pull applies the segments of other devices for every readable scope
-// (§13.1), after loading the scope's starting snapshot if needed.
-func (e *Engine) pull(ctx context.Context, chain []*acl.Version, rep *Report) error {
+// (§13.1), after loading the scope's starting snapshot if needed; cp is the
+// pinned enrollment checkpoint, or nil.
+func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
 	files, err := e.listSegments(ctx)
 	if err != nil {
 		return err
 	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
 	var ready []db.Scope
 	for _, s := range readable(head, self) {
-		ok, err := e.ensureBase(ctx, chain, s, rep)
+		// A scope whose rebuild after a revocation is pending still holds
+		// effects of invalidated segments: applying more segments to it
+		// would be the incremental apply §17.4 forbids.
+		if _, ok := pending[s]; ok {
+			rep.Incomplete = addScope(rep.Incomplete, s)
+			continue
+		}
+		ok, err := e.ensureBase(ctx, chain, cp, s, rep)
 		if err != nil {
 			return err
 		}
@@ -97,6 +110,15 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, rep *Report) er
 			continue
 		}
 		ready = append(ready, s)
+		author, err := e.pinnedBaseAuthor(ctx, cp, s)
+		if err != nil {
+			return err
+		}
+		// Read after ensureBase: loading the base sets each floor's base_seq.
+		floors, err := e.floors(ctx)
+		if err != nil {
+			return err
+		}
 		devices := make([]string, 0, len(files))
 		for d, byScope := range files {
 			if d != self && len(byScope[s]) > 0 {
@@ -105,12 +127,29 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, rep *Report) er
 		}
 		sort.Strings(devices)
 		for _, d := range devices {
-			if err := e.pullStream(ctx, chain, d, s, files[d][s], rep); err != nil {
+			var fl *floor
+			if f, ok := floors[s][d]; ok {
+				fl = &f
+			}
+			if err := e.pullStream(ctx, chain, d, s, files[d][s], fl, author, rep); err != nil {
 				return err
 			}
 		}
 	}
-	// §13.3 step 5: retry changes waiting for rows after each round.
+	// A started scope stays incomplete until every floor of the pinned
+	// checkpoint is reached (ADR 0005, section 6); its data is still shown
+	// and may be written.
+	if err := e.refreshFloors(ctx, head, rep); err != nil {
+		return err
+	}
+	if err := e.floorIncomplete(ctx, ready, rep); err != nil {
+		return err
+	}
+	// §13.3 step 5: retry changes waiting for rows after each round, only in
+	// the scopes pulled above: a pending or incomplete scope gets none.
+	if len(ready) == 0 {
+		return nil
+	}
 	return e.inTx(ctx, func(tx *sql.Tx) error {
 		a := replica.NewApplier(ctx, tx)
 		if _, err := a.RetryPending(ready); err != nil {
@@ -141,11 +180,33 @@ type checked struct {
 }
 
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
-func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, rep *Report) error {
+// fl is the stream's floor of the pinned enrollment checkpoint, or nil: a
+// verified segment at its seq with another hash quarantines the stream from
+// there with a security warning (ADR 0005, section 7). author is the author
+// of the pinned snapshot when it is the scope's base, or "": a segment right
+// after its frontier that forks from the header quarantines the stream too
+// (baseFork).
+func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, fl *floor, author string, rep *Report) error {
 	head := chain[len(chain)-1]
 	pos, err := e.position(ctx, device, s)
 	if err != nil {
 		return err
+	}
+
+	// ADR 0005 section 7: the pinning admin was beyond the pinned snapshot's
+	// header on another branch. The finding is stored first, so that it is
+	// never lost behind the quarantine.
+	forked, err := e.baseFork(ctx, head, device, s, pos, fl, author, seqs)
+	if err != nil {
+		return err
+	}
+	if forked {
+		next := pos.seq + 1
+		if err := e.baseForked(ctx, s, device, next, author); err != nil {
+			return err
+		}
+		return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
+			fmt.Sprintf("segment %d: prev is not the pinned snapshot's frontier", next))
 	}
 
 	// §13.2 rule 6: a device revoked in the latest ACL is accepted only up
@@ -222,12 +283,90 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		case fatal:
 			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, fmt.Sprintf("segment %d: %s", next, c.reason))
 		}
+		if fl != nil && fl.hash != "" && next == fl.seq && c.hash != fl.hash {
+			// Validly signed by device, yet not the segment the pinning admin
+			// verified at this seq: device signed two segments at one seq.
+			// Stored, so that refreshFloors warns on this and every later sync.
+			if err := e.floorForked(ctx, s, device, *fl); err != nil {
+				return err
+			}
+			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
+				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next))
+		}
 		if err := e.apply(ctx, s, c); err != nil {
 			return err
 		}
 		rep.Applied++
 		pos = position{seq: next, hash: c.hash, status: StatusOK}
 	}
+}
+
+// pinnedBaseAuthor returns the author of the snapshot the pinned enrollment
+// checkpoint cp names for scope s when the scope's base is that snapshot,
+// and "" otherwise (kind "streams", a replacement, no checkpoint).
+func (e *Engine) pinnedBaseAuthor(ctx context.Context, cp *checkpoint.Checkpoint, s db.Scope) (string, error) {
+	sc, ok := pinnedScope(cp, s)
+	if !ok || sc.Kind != checkpoint.KindSnapshot || sc.Snapshot == nil {
+		return "", nil
+	}
+	var path, hash string
+	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || path != sc.Snapshot.Path || hash != wire.FormatHash(sc.Snapshot.Hash) {
+		return "", err
+	}
+	en, ok := layout.Parse(path)
+	if !ok || en.Kind != layout.KindSnapshot {
+		return "", nil
+	}
+	return en.DeviceID, nil
+}
+
+// baseFork reports whether the segment right after pos, the pinned
+// snapshot's frontier of device's stream of scope s, signed by device in
+// head, names another predecessor than the snapshot's header while the floor
+// fl lies beyond that frontier (ADR 0005, section 7: the snapshot and the
+// pinning admin's position belong to different forks). author is the pinned
+// snapshot's author when it is the scope's base, or "". Only a segment
+// signed by device counts: a folder writer cannot blame a snapshot author,
+// and a file still being synced fails the signature. A revoked device's
+// segment beyond its cutoff is never accepted and proves nothing about the
+// snapshot. Other files take the usual way of §13.2.
+func (e *Engine) baseFork(ctx context.Context, head *acl.Version, device string, s db.Scope, pos position, fl *floor, author string, seqs map[uint64]string) (bool, error) {
+	if author == "" || fl == nil || fl.baseSeq == 0 || pos.seq != fl.baseSeq || fl.seq <= fl.baseSeq || pos.status == StatusQuarantined {
+		return false, nil
+	}
+	next := pos.seq + 1
+	d := head.Device(device)
+	if d == nil {
+		return false, nil
+	}
+	if !d.Active() {
+		if c, ok := d.Cutoff[s]; !ok || c.Seq < next {
+			return false, nil
+		}
+	}
+	path, ok := seqs[next]
+	if !ok {
+		return false, nil
+	}
+	raw, err := e.Tr.GetLimited(ctx, path, segment.MaxFile)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return false, ctx.Err()
+	case err != nil:
+		// Gone, too large for a segment or unreadable now: the stream takes
+		// the usual way.
+		return false, nil
+	}
+	pub, err := wire.ParsePublicKey(d.SignPub)
+	if err != nil {
+		return false, nil
+	}
+	prev, ok := e.linkBack(pub, device, s, next, raw)
+	return ok && prev != pos.hash, nil
 }
 
 // fail counts a rejection of the next segment and quarantines the stream
@@ -399,37 +538,45 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 // uniqueness checks, the new stream position, and the HLC receive rule (§12).
 func (e *Engine) apply(ctx context.Context, s db.Scope, c *checked) error {
 	return e.inTx(ctx, func(tx *sql.Tx) error {
-		a := replica.NewApplier(ctx, tx)
-		for _, o := range c.ops {
-			ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
-			// Every applied purge op is listed (ADR 0004 section 2.1),
-			// from the row as it is just before the purge.
-			if o.Purge != nil {
-				if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
-					return err
-				}
-			}
-			res, err := a.Apply(ch)
-			if err != nil {
-				return err
-			}
-			if res.Pending != "" {
-				if err := replica.AddPending(ctx, tx, s, ch, res.Pending); err != nil {
-					return err
-				}
-			}
-			if err := addHistory(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.clockEpoch, o); err != nil {
-				return err
-			}
-		}
-		if err := a.Finish(); err != nil {
-			return err
-		}
-		if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
-			return err
-		}
-		return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
+		return e.applyIn(ctx, tx, s, c)
 	})
+}
+
+// applyIn applies an accepted segment as apply does, in tx.
+func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	a := replica.NewApplier(ctx, tx)
+	for _, o := range c.ops {
+		ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
+		// Every applied purge op is listed (ADR 0004 section 2.1),
+		// from the row as it is just before the purge.
+		if o.Purge != nil {
+			if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
+				return err
+			}
+		}
+		res, err := a.Apply(ch)
+		if err != nil {
+			return err
+		}
+		if res.Pending != "" {
+			if err := replica.AddPending(ctx, tx, s, ch, res.Pending); err != nil {
+				return err
+			}
+		}
+		if err := addHistory(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.clockEpoch, o); err != nil {
+			return err
+		}
+	}
+	if err := a.Finish(); err != nil {
+		return err
+	}
+	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
+		return err
+	}
+	if err := floorApplied(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.hash); err != nil {
+		return err
+	}
+	return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
 }
 
 // observe applies the receive rule of §12: the local clock follows a

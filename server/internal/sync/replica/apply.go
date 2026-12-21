@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -194,8 +195,14 @@ func Validate(ctx context.Context, tx Queryer, schema int, scope db.Scope, o *op
 		if !ok || c == "updated_at" {
 			return bad("%s: column %q", o.T, c)
 		}
-		switch v.(type) {
-		case nil, string, int64, float64, bool:
+		switch x := v.(type) {
+		case nil, string, int64, bool:
+		case float64:
+			// §10: numbers are int64 or finite doubles. NaN and infinity
+			// cannot be written as JSON again (history, snapshots).
+			if math.IsInf(x, 0) || math.IsNaN(x) {
+				return bad("%s.%s: %v", o.T, c, op.ErrNumber)
+			}
 		default:
 			return bad("%s.%s: value of type %T", o.T, c, v)
 		}
@@ -217,6 +224,10 @@ type Applier struct {
 	ctx     context.Context
 	tx      *sql.Tx
 	touched map[string]map[string]bool // table -> pk text
+	// ignoreRefs skips the check for referenced rows. Only the scratch
+	// databases of a replay comparison use it (replay.go): there no change
+	// waits for a row of another scope.
+	ignoreRefs bool
 }
 
 // NewApplier returns an applier on tx. The caller runs the transaction with
@@ -319,20 +330,22 @@ func (a *Applier) Apply(ch Change) (Result, error) {
 			}
 		}
 	}
-	for _, fk := range m.fks {
-		v, written := win[fk.from]
-		if !written && !exists {
-			v = ch.PK[fk.from]
-		}
-		if v == nil {
-			continue
-		}
-		err := a.tx.QueryRowContext(a.ctx, `SELECT 1 FROM `+fk.table+` WHERE `+fk.to+` = ?`, v).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Result{Pending: fmt.Sprintf("%s %v missing", fk.table, v)}, nil
-		}
-		if err != nil {
-			return Result{}, err
+	if !a.ignoreRefs {
+		for _, fk := range m.fks {
+			v, written := win[fk.from]
+			if !written && !exists {
+				v = ch.PK[fk.from]
+			}
+			if v == nil {
+				continue
+			}
+			err := a.tx.QueryRowContext(a.ctx, `SELECT 1 FROM `+fk.table+` WHERE `+fk.to+` = ?`, v).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return Result{Pending: fmt.Sprintf("%s %v missing", fk.table, v)}, nil
+			}
+			if err != nil {
+				return Result{}, err
+			}
 		}
 	}
 	if len(win) == 0 && !newStar {
@@ -485,25 +498,25 @@ func AddPending(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change, reas
 
 // RetryPending applies waiting changes until no more of them can be applied
 // (§13.3 step 5: retried after each apply round). It returns the number of
-// changes still waiting.
+// changes still waiting in scopes. Only changes of the given scopes are
+// retried; nil or an empty list retries none, so that a caller never applies
+// changes of a scope it did not name (for example one whose rebuild is
+// pending, §17.4).
 func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 	type entry struct {
 		id int64
 		ch Change
 	}
+	if len(scopes) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, len(scopes))
+	for _, s := range scopes {
+		args = append(args, s)
+	}
+	query := `SELECT id, op FROM sync_pending WHERE scope IN (` + placeholders(len(scopes)) + `) ORDER BY id`
 	for {
-		query := `SELECT id, op FROM sync_pending`
-		var args []any
-		if scopes != nil {
-			if len(scopes) == 0 {
-				return 0, nil
-			}
-			query += ` WHERE scope IN (` + placeholders(len(scopes)) + `)`
-			for _, s := range scopes {
-				args = append(args, s)
-			}
-		}
-		rows, err := a.tx.QueryContext(a.ctx, query+` ORDER BY id`, args...)
+		rows, err := a.tx.QueryContext(a.ctx, query, args...)
 		if err != nil {
 			return 0, err
 		}

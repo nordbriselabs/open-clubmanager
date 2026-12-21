@@ -43,6 +43,11 @@ const (
 	// KindReveal is the joining device's reveal of its committed nonce
 	// (requests/<device_id>.reveal.json, ADR 0006).
 	KindReveal
+	// KindCheckpoint is an enrollment checkpoint for a joining device and
+	// KindCheckpointDone that device's completion note
+	// (checkpoints/<device_id>/<checkpoint_id>.ckp and .done, ADR 0005).
+	KindCheckpoint
+	KindCheckpointDone
 )
 
 const (
@@ -59,6 +64,8 @@ const (
 	KeysDir     = "keys/"
 	RequestsDir = "requests/"
 	InvitesDir  = "invites/"
+	// CheckpointsDir holds one folder per joining device (ADR 0005).
+	CheckpointsDir = "checkpoints/"
 )
 
 // Entry is a parsed file name. Only the fields of its Kind are set.
@@ -77,6 +84,9 @@ type Entry struct {
 	HLC       string
 	// Marker is the 64 hex characters naming an invite marker.
 	Marker string
+	// CheckpointID is the 32 lowercase hex characters naming a checkpoint
+	// and its completion note; DeviceID is then the joining device.
+	CheckpointID string
 }
 
 const (
@@ -96,7 +106,17 @@ var (
 	inviteRe   = regexp.MustCompile(`^invites/([0-9a-f]{64})\.json$`)
 	segmentRe  = regexp.MustCompile(`^segments/(` + deviceIDPat + `)/([a-z.]+)/([0-9]{12})\.seg$`)
 	snapshotRe = regexp.MustCompile(`^snapshots/([a-z.]+)/(` + epochPat + `)/(` + hlcPat + `)-(` + deviceIDPat + `)\.snap$`)
+	// Only exactly 32 lowercase hex characters plus the extension count;
+	// conflict copies ("<id> (1).ckp"), temporary upload files and
+	// ".DS_Store" do not match (ADR 0005, section 5).
+	checkpointRe   = regexp.MustCompile(`^checkpoints/(` + deviceIDPat + `)/(` + checkpointIDPat + `)\.(ckp|done)$`)
+	checkpointIDRe = regexp.MustCompile(`^` + checkpointIDPat + `$`)
 )
+
+const checkpointIDPat = `[0-9a-f]{32}`
+
+// ValidCheckpointID reports whether id is 32 lowercase hex characters.
+func ValidCheckpointID(id string) bool { return checkpointIDRe.MatchString(id) }
 
 // ValidDeviceID reports whether id has the form of §5.1.
 func ValidDeviceID(id string) bool { return deviceIDRe.MatchString(id) }
@@ -176,6 +196,13 @@ func Parse(path string) (Entry, bool) {
 		}
 		return Entry{Kind: KindSnapshot, Scope: db.Scope(m[1]), Epoch: e, HLC: m[3], DeviceID: m[4]}, true
 	}
+	if m := checkpointRe.FindStringSubmatch(path); m != nil {
+		k := KindCheckpoint
+		if m[3] == "done" {
+			k = KindCheckpointDone
+		}
+		return Entry{Kind: k, DeviceID: m[1], CheckpointID: m[2]}, true
+	}
 	return Entry{}, false
 }
 
@@ -222,6 +249,20 @@ func SegmentPath(deviceID string, scope db.Scope, seq uint64) string {
 // SnapshotPath returns snapshots/<scope>/<epoch>/<hlc>-<device_id>.snap.
 func SnapshotPath(scope db.Scope, epoch uint64, hlc, deviceID string) string {
 	return fmt.Sprintf("snapshots/%s/%d/%s-%s.snap", scope, epoch, hlc, deviceID)
+}
+
+// CheckpointDir returns checkpoints/<device_id>/, the folder a joining
+// device lists for its checkpoint.
+func CheckpointDir(deviceID string) string { return CheckpointsDir + deviceID + "/" }
+
+// CheckpointPath returns checkpoints/<device_id>/<checkpoint_id>.ckp.
+func CheckpointPath(deviceID, checkpointID string) string {
+	return CheckpointDir(deviceID) + checkpointID + ".ckp"
+}
+
+// CheckpointDonePath returns checkpoints/<device_id>/<checkpoint_id>.done.
+func CheckpointDonePath(deviceID, checkpointID string) string {
+	return CheckpointDir(deviceID) + checkpointID + ".done"
 }
 
 // SigPath returns the name of the detached signature of a JSON file.

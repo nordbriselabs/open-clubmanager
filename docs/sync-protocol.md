@@ -92,10 +92,21 @@ Implementations MUST use these primitives and MUST NOT implement them themselves
 Encodings:
 - Binary values in JSON are base64url without padding (`b64`).
 - Hashes are written as `sha256:<b64>`.
+- `b64` values contain no white space, so every value has exactly one
+  spelling. Readers MUST reject padding, the standard alphabet and any white
+  space (including CR and LF) anywhere in a `b64` value, also inside the `b64`
+  part of a hash. The only exception: white space around the content of a
+  `.sig` file is ignored, since editors and sync clients may add a trailing
+  newline; white space inside the signature is rejected.
 - **Signed JSON:** an object is signed over its exact UTF-8 bytes as stored.
   The signature is stored next to it, never inside it, so no canonical JSON
   form is needed. Readers MUST reject invalid UTF-8, duplicate object keys,
   trailing data and values outside the specified schema.
+  Object keys are compared exactly, byte for byte: a key that differs from a
+  field name of the schema only in upper or lower case (`Name`, `nAme` for
+  `name`) is outside the schema, and an object with `epochs` and `Epochs` is
+  rejected. Keys of maps (such as scope names) are data; keys that differ only
+  in case are different keys.
 
 ## 4. Scopes and roles
 
@@ -243,6 +254,13 @@ and the like are ignored as below.
 Readers MUST ignore any file whose name does not match the patterns above
 exactly. This covers temporary files, `.tmp-*` files and conflict copies made
 by sync clients (e.g. `0001 (conflicted copy).seg`, `0001-Konflikt.seg`).
+
+**Test vectors.** `server/internal/sync/vectors/testdata/` holds a synthetic
+sync folder with a file of every kind the app writes, made with fixed
+test-only keys, and the tests that read and write each file bit for bit
+(issue #382). Its `README.md` says how the vectors were made and how to check
+them again. A change that breaks a vector changes a format and must be
+versioned in the protocol.
 
 ## 7. Club genesis
 
@@ -420,7 +438,8 @@ carries over from the database it replaces: the accepted ACL chain with its
 version and hash (a newer chain in the backup MUST extend it), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs, the HLC
-and the enrollment checkpoint with its floors not yet reached;
+and the enrollment checkpoint with its floors not yet reached, and the
+scopes whose rebuild after a revocation is pending ([§17.4](#174-revoking-a-device));
 the higher value always wins. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
@@ -506,6 +525,12 @@ Rules:
 - Ops MUST NOT contain `updated_at`. Each device derives it locally.
 - Values are JSON strings, numbers, booleans or `null`. Money is integer cents.
   Dates are ISO-8601 strings.
+- A number in `pk` or `set` MUST be representable as a signed 64-bit integer
+  or as a finite IEEE-754 double. A number outside both ranges (for example
+  `1e700`, which would read as infinity) makes the op malformed; readers
+  reject the segment ([§13.2](#132-verification) rule 9) or snapshot that
+  contains it like any other malformed file. NaN and infinity have no JSON
+  form, so writers cannot produce them.
 - Rows of append-only tables are inserted once and never changed.
 
 ## 11. Segments
@@ -634,8 +659,81 @@ for that stream is exactly `seq` with the same hash in its header, when the
 base's frontier is beyond `seq` (only for a base other than the pinned
 snapshot; a still present segment at `seq` must then have the pinned hash),
 or when the device verified the segment at `seq` with the pinned hash. A
-different hash at a floor's `seq` is a security warning. Until every floor
-is reached the scope stays incomplete; missing or mismatched checkpoint data
+different hash at a floor's `seq` is a security warning: a verified segment
+there with another hash quarantines its stream from that `seq`
+([§13.2](#132-verification)); a file there with another hash beyond the
+base's frontier leaves the floor unreached and warns only when the stream's
+device signed it. A file there that is larger than any segment or cannot be
+read leaves the floor unreached without a warning and stops nothing else.
+The device stores which floors are reached ([§20](#20-local-state)) and
+checks the others again on every sync. It also stores a segment at a floor's
+`seq` signed by the stream's device with another hash (the device signed two
+segments at one `seq`): that floor is then never reached and the warning is
+repeated on every sync, also once the file is gone from the folder; only a
+floor lowered to a revocation's cutoff below it drops the finding. When the
+base is the pinned snapshot and a stream's floor lies beyond its frontier,
+the segment right after that frontier, signed by the stream's device, that
+names in `prev` another hash than the header shows that the snapshot and the
+pinning admin's position belong to different forks: the stream is
+quarantined from that `seq` at once, with a security warning naming the
+snapshot author, and the finding is stored like a fork at a floor (the floor
+is never reached, the warning is repeated on every sync, and only a floor
+lowered below the finding's `seq` drops it). A file there that is not signed
+by the stream's device, or a revoked device's segment beyond its cutoff,
+takes the usual way of [§13.2](#132-verification) without that warning. A snapshot that
+names a floor's `seq` with a different hash is never used as base, and also
+never as replay base S0 for the replay comparison of a base of that scope
+(on joining and when rebuilding from the pinned checkpoint): S0 is then the
+oldest remaining snapshot older than the base that passes [§15.1](#151-snapshots), is covered by
+the base and is usable, as if that file were missing. Such a skipped
+snapshot is still reported as a security warning naming its author, without
+refusing the base. Without a pinned checkpoint, S0 is chosen as
+[§15.1](#151-snapshots) says. For a device revoked in the latest ACL
+version, in a version after the checkpoint's, the floor of its stream is
+the lower of the pinned `seq` and its
+cutoff, with the cutoff's hash when the cutoff is lower (another admin may
+have revoked it at a lower position than the pinning admin had verified);
+every check above uses that floor, also when rebuilding after a revocation.
+A pinned snapshot whose only failure of [§15.1](#151-snapshots) is a
+frontier beyond the cutoff of a device revoked in an ACL version after the
+checkpoint's is not used, without a security warning, and the device falls
+back as for a missing pinned snapshot against these lowered floors. A
+revoked device without a cutoff for the scope counts as a cutoff at 0.
+Before that, the device follows the pinned stream back from the snapshot's
+frontier to the cutoff: when the segment files in between are all in the
+folder, chain from that frontier and are signed by the revoked device, but
+name another hash at the cutoff's `seq` than the cutoff, the device signed
+two branches below the cutoff; the pinned snapshot is then invalid with a
+security warning naming that device, and a replacement on the cutoff's
+branch is never taken silently. Where no pinned snapshot header is checked
+(kind `streams`, or a pinned snapshot that is missing or refused),
+the device does the same from the signed floor of every floor it lowered:
+on such a fork the scope gets `pinned_snapshot_invalid` with a security
+warning naming the revoked device, and only a replacement on the cutoff's
+branch may follow. The check also runs for a swapped pinned snapshot and
+beside any other deviation that already warns (such as
+`base_floor_hash`): that deviation keeps its reason, warning and author
+(a swapped one keeps `pinned_snapshot_swapped`), and the fork is reported
+beside it, naming the device. The device does the same when the pinned snapshot passes every
+check and its frontier of the revoked device lies at or below the cutoff:
+on a fork the pinned snapshot stays the base, and the start reports a
+security warning naming the revoked device
+([ADR 0005](adr/0005-enrollment-checkpoint.md), section 7). The base holds
+nothing of that stream beyond the cutoff's `seq`; when the branches split
+below its header frontier, it may hold the pinning admin's branch up to that
+frontier, which rule 6 of [§13.2](#132-verification) then never extends, and
+any replacement would follow the same cutoff branch. A missing file leaves the hash unknown and
+gives no warning (a folder writer can remove one); any other read error
+fails the check. A
+pinned snapshot beyond a cutoff the checkpoint's ACL version already set,
+or at a cutoff with another hash, stays invalid with a warning, and a
+floor (of either kind) beyond such a cutoff, or at it with another hash,
+is never lowered: the checkpoint contradicts itself, the scope stays
+incomplete with a security warning. A snapshot
+that names a lowered floor's `seq` with another hash than the cutoff's is
+reported with a security warning naming its author, as at any floor.
+Until every floor is reached the scope stays
+incomplete; missing or mismatched checkpoint data
 never makes the device silently select an older state
 ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 6).
 
@@ -662,7 +760,8 @@ A segment is **accepted** only if all of these hold:
 8. Decryption succeeds, and every op's HLC is within the segment's
    `hlc_min`/`hlc_max` range; those header values equal the actual minimum and
    maximum HLCs in the batch.
-9. The batch is non-empty, and every op targets a table of `scope`.
+9. The batch is non-empty, every op is well-formed
+   ([§10](#10-change-operations)), and every op targets a table of `scope`.
 10. `schema` <= the local app's schema version. If not, the stream waits and
     the user is asked to update ([§16](#16-schema-evolution)).
 11. Every op with `purge` meets the validity rules of
@@ -829,16 +928,70 @@ prevents duplicates whenever it can see them.
   before the mark's date nor a tombstone. The warning never changes what is
   applied. Details:
   [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 2.1.
+  Implemented for joining (a scope the device holds no data of): the
+  entries are written in the transaction that loads the snapshot, after
+  the load and the retry of waiting changes right after it
+  (`sync_purge_list`, source `snapshot`, with the snapshot author and the
+  mark's HLC and device id); if they cannot be written, the snapshot is not
+  taken over. The member is taken from the marked row of the snapshot;
+  `members.core` loads before the other scopes. A marked row that waits in
+  `sync_pending` for a missing reference counts as unknown, so admin
+  devices warn. A purge in the snapshot's pending part (a waiting change,
+  which the retry may apply) is listed the same way, with the clock of the
+  change and the member from the row in its table, or from the change's
+  key or values when the row is not there; its row counts as known
+  only if it is in its table and the purge no longer waits. Such an entry
+  is always marked for a warning, because an honest snapshot carries an
+  applied purge as the mark of its row (fail closed). A mark's date is
+  compared no later than the device's present: the mark's clock is only
+  the snapshot author's claim, and a clock in the future must not make a
+  planned exit date count as left. The device id of the mark's clock is
+  likewise only claimed by the snapshot author.
+  Implemented for the rebuild after a revocation ([§17.4](#174-revoking-a-device)):
+  in the transaction of the rebuild, before it resets anything, the device
+  writes per scope the copy `sync_rebuild_marks`: its `["*"]` marks of the
+  scope (table, key and clock, never a value) and the clock epoch and HLC of
+  the newest op of the scope in `sync_history` it verified as its last
+  verified state. Only ops of other devices' segments count: not the
+  device's own ops (it wrote them, it never verified them), and not the ops
+  of a device revoked in the current ACL beyond its cutoff for the scope
+  (none at all without a cutoff, and not the segment at the cutoff when the
+  device's stream stands there with another hash than the cutoff's). A
+  revoked, possibly compromised device thus cannot move the last verified
+  state with a clock in the future and make the marks it did not send look
+  older. If the copy cannot be written, the rebuild stops and nothing is
+  reset. A copy that is already there is kept (it was written before its
+  rebuild reset anything). After all snapshots are loaded, every mark and
+  every purge of the pending part is listed as on joining, and compared
+  with the copy by table, key and clock (epoch, HLC and device id): an
+  entry not in the copy gets `not_received` and `clock_vs_verified`
+  (`newer`, `older`, or `unknown` without a last verified state) and is
+  marked for a warning. A mark the device held is marked for a warning only
+  if the device had no last verified state (`clock_vs_verified` `unknown`,
+  fail closed), or for the reasons that hold on every takeover of a
+  snapshot: its row or a member is unknown (or no member is named), or it
+  comes from the pending part. Only the exit-date criterion is left to
+  joining. A missing or unreadable copy makes every entry not received with
+  `unknown` (fail closed). An entry already listed (the same snapshot, or a
+  mark with the same HLC by another device) takes the warning of the
+  rebuild, and on becoming not received also that mark's device id; a
+  warning is never taken away. The copy is removed after the comparison.
+  The comparison for a device returning after compaction follows with #341.
 - A new device MAY start from a verified snapshot and then apply segments
   strictly after the recorded positions.
 - **Choice of snapshot.** Without a snapshot pinned by its checkpoint, a
   joining or rebuilding device starts from the oldest valid snapshot that is
   *usable*: for every stream of the scope, the segments after the snapshot's
   frontier are present without gap up to the newest one, or the frontier is
-  at or beyond it. If the snapshot pinned by the checkpoint is missing or
+  at or beyond it. A rebuilding device also requires the snapshot to reach
+  the stream positions it already verified, with the verified segments up to
+  them in the folder ([§17.4](#174-revoking-a-device)); usability up to the
+  newest segment present is not enough, since a folder writer can delete the
+  newest ones. If the snapshot pinned by the checkpoint is missing or
   unusable, the device falls back only to a valid, usable snapshot whose ACL
   version extends the checkpoint's and whose frontiers are at or beyond the
-  checkpoint's floors for every stream,
+  checkpoint's floors for every stream (lowered to the cutoffs of revoked
+  devices, [§13.1](#131-discovery)),
   and says so in the sync status; otherwise it stays incomplete and asks for
   a new invitation. The floors are used because the device does not know the
   header frontiers of a snapshot it never received
@@ -912,7 +1065,10 @@ it stops and deletes nothing.
    in-memory scratch database with foreign key enforcement off, C by loading
    its rows and then applying its `pending` ops by the field rules, the
    replay by doing the same with S0 and then applying the segments; the two
-   databases are compared, `pending` is not compared on its own. The scratch
+   databases are compared, `pending` is not compared on its own. What still
+   waits in either database after that (a purge or a partial update of a row
+   that never arrived) is compared too: both must hold the same set of
+   changes, otherwise C differs. The scratch
    databases hold decrypted data: they are opened only as `:memory:`, never
    with a file path, with `PRAGMA temp_store = MEMORY`, are closed right
    after the comparison (also when it fails), and neither their contents nor
@@ -1049,7 +1205,8 @@ purge op waits like a segment of a newer schema ("please update the app",
 pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
 warning of rule 2 (issues #371 to #374; the list and warning for purge ops
-are in place, #371). The removal of traces in
+and for the marks and pending purges of a snapshot taken over on joining
+or by a rebuild are in place, #371, #372, #373). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 
@@ -1165,7 +1322,13 @@ Steps:
      out on the phone**. The app offers no e-mail, messenger or other
      sending path for it, under no condition; this also applies to the
      WebDAV QR code or link below, which carries the code
-     ([ADR 0006](adr/0006-safety-code-commitment.md), section 5).
+     ([ADR 0006](adr/0006-safety-code-commitment.md), section 5). This
+     holds also after all admin devices are updated: there is no signal
+     "all admin devices updated" that an e-mail path could rely on, because
+     a signed statement per admin device shows only a past state, cannot
+     prove which app version runs now, and cannot rule out withheld ACL
+     versions ([ADR 0006](adr/0006-safety-code-commitment.md), addendum
+     #402).
    - The code does not contain the club id or the storage location, so it
      stays short enough to type. The joining device learns the club from
      `club.json` in the storage location the person selects.
@@ -1363,12 +1526,55 @@ clients MUST re-evaluate that device's entire stream against the final cutoff.
 Any previously applied segment above the cutoff becomes invalid; clients MUST
 rebuild the affected scope from a snapshot whose frontiers do not exceed the
 cutoffs and the remaining accepted segment prefixes. A snapshot frontier at a
-revoked device's cutoff sequence MUST match the cutoff hash. Rebuild all
+revoked device's cutoff sequence MUST match the cutoff hash. The snapshot of
+a scope named by the device's pinned enrollment checkpoint is chosen as on
+joining ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and 7:
+the pinned snapshot, a replacement only as section 7 allows, never an older
+one). Every other scope, and every scope of a device without a pinned
+checkpoint, takes the oldest snapshot that passes the checks of the rule
+"Choice of snapshot" of [§15.1](#151-snapshots) and meets the following
+condition; an older one that does not is skipped. A snapshot is used for a
+rebuild only if it reaches, for every stream of another device, the higher
+of the stream's floor (0 for a scope without a checkpoint entry) and the
+position this device already verified (for a revoked device at most its
+cutoff): its
+frontier is at or beyond that position, or the segments after its frontier
+up to it are present and verifying (§13.2), chaining from the frontier hash
+to the verified hash at that position (the floor hash or, for a revoked
+device, the cutoff hash where that is the higher one). A frontier exactly at
+that position MUST carry the verified hash. A frontier beyond it MUST NOT
+chain back to another hash at it: when the segment files between the
+position and the frontier are present and each has the hash its successor
+names, the hash they name at the position MUST be the verified one; when
+one is missing or another file, the hash there is unknown and the frontier
+counts as reaching it. For a device revoked with a cutoff for the scope
+(§13.2 rule 6), the segments from the higher of the frontier and the
+position up to the cutoff MUST also be present, signed by that device and
+chain to the cutoff hash, even where this device's own stream forked at the
+cutoff and so does not know the hash below it; only the segments up to the
+position are applied. A missing or unverifiable
+segment means the snapshot does not reach it, and the next candidate is
+tried; a different hash at a verified position, or a validly signed chain
+that ends at the cutoff with another hash than the cutoff's, is a fork and
+is reported with a security warning, also when it is found only at a
+replacement candidate. The client applies exactly the segments it verified
+for this check in the same transaction as the reset, after the snapshot and
+its own changes, and rolls the transaction back if a stream then ends short
+of its position; a file that changes or disappears afterwards cannot roll
+back verified data. Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
 from invalidated segments is forbidden. Until the required prefixes and hash
 commitments are available, the scope MUST be marked incomplete and MUST NOT
-be reported as converged.
+be reported as converged. The client keeps this state per scope
+(`sync_rebuild_pending`: the revoked device, its cutoff, the reason of the
+last attempt and whether it carried a security warning) until a rebuild
+succeeds, which removes it in the rebuild's transaction: while it is set, the
+client applies no segment of the scope, reports it incomplete on every sync
+and tries the rebuild again, also when no stream shows the invalidated
+segments any more. When `members.core` is rebuilt, every scope of the
+rebuild is kept pending. A restart does not lift the state, and a restore
+keeps the replaced database's state ([§8.4](#84-rollback-protection)).
 
 A persistent invalid file at the next sequence permanently blocks an
 immutable stream; clients MUST NOT skip its sequence or overwrite it. Recovery
@@ -1396,6 +1602,10 @@ type Transport interface {
     // List returns the files under prefix, in any order.
     List(ctx context.Context, prefix string) ([]FileInfo, error)
     Get(ctx context.Context, path string) ([]byte, error)
+    // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
+    // larger file; it stops after limit+1 bytes, also when the file grew after
+    // List (used for files with a size limit, e.g. checkpoints, ADR 0005).
+    GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists.
     Create(ctx context.Context, path string, data []byte) error
     // Delete is used only for compaction and join requests.
@@ -1457,7 +1667,10 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_pending` | Received ops waiting for referenced rows |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
-| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device, HLC, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; ids and clocks only |
+| `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
+| `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
+| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
+| `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
@@ -1477,7 +1690,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash ([§8](#8-access-control-list-acl)). |
-| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
+| Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. A signal for that state and an e-mail path built on it are rejected: no device can establish the state from authenticated data for the lifetime of an invite ([ADR 0006](adr/0006-safety-code-commitment.md), addendum #402). Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; the admin device releases the code only after the receipt of the fixed file matches its own file. A listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
@@ -1559,3 +1772,9 @@ cryptographic review before using this draft with real member or banking data.
    ([§18.2](#182-localfoldertransport), [§18.3](#183-webdavtransport)).
    §18.4 and §19 are removed. Per-group visibility is therefore not available
    ([§1](#1-goals-and-non-goals)).
+10. **No e-mail path for the invite code and no update signal.** The invite
+    code is passed only in person or read out on the phone, permanently. The
+    protocol has no signed statement of a device's app version and no state
+    "all admin devices updated"; such a statement would show only a past
+    state as one device sees it, and an e-mailed code stays open for up to
+    7 days ([ADR 0006](adr/0006-safety-code-commitment.md), addendum #402).

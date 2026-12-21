@@ -271,9 +271,62 @@ var upgradeSeeds = map[int64][]seedRow{
 	29: {
 		{table: "sync_purge_list", set: map[string]any{"id": 1, "source": "op", "tbl": "members", "pk": `{"id":"` + memberMax + `"}`, "scope": "members.core", "author": uid(203), "hlc": "0194a1b2c3d4-0003", "row_known": 1, "members": `[{"id":"` + memberMax + `","known":true}]`, "suspicious": 0, "recorded_at": tsMar}},
 	},
+	30: {
+		{table: "sync_purge_list", set: map[string]any{"id": 2, "source": "snapshot", "tbl": "member_bank_details", "pk": `{"member_id":"` + memberErika + `"}`, "scope": "members.bank", "author": uid(203), "hlc": "0194a1b2c3d4-0004", "purge_device": uid(204), "row_known": 1, "members": `[{"id":"` + memberErika + `","known":true}]`, "suspicious": 1, "recorded_at": tsMar}},
+	},
 	31: {
+		{table: "sync_purge_list", set: map[string]any{"id": 3, "source": "snapshot", "tbl": "members", "pk": `{"id":"` + memberTwin + `"}`, "scope": "members.core", "author": uid(203), "hlc": "0194a1b2c3d4-0005", "purge_device": uid(204), "row_known": 1, "members": `[{"id":"` + memberTwin + `","known":true}]`, "suspicious": 1, "not_received": 1, "clock_vs_verified": "newer", "recorded_at": tsMar}},
+		{table: "sync_rebuild_marks", set: map[string]any{"scope": "members.core", "verified_epoch": 2, "verified_hlc": "0194a1b2c3d4-0004", "marks": `[{"t":"members","pk":"{\"id\":\"` + memberMax + `\"}","e":2,"h":"0194a1b2c3d4-0003","d":"` + uid(203) + `"}]`, "recorded_at": tsMar}},
+	},
+	32: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_request_hash": []byte(strings.Repeat("h", 32))}},
+	},
+	33: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
+			"join_active_seen_at": tsMar, "checkpoint_path": "checkpoints/" + uid(205) + "/0123456789abcdef0123456789abcdef.ckp",
+			"checkpoint_file_hash": []byte(strings.Repeat("c", 32)), "checkpoint_plaintext": []byte("OCK1 synthetic"),
+			"checkpoint_receipt": "0731", "checkpoint_fixed_at": tsMar, "checkpoint_reread_path": "checkpoints/" + uid(205) + "/0123456789abcdef0123456789abcdef.ckp",
+			"checkpoint_reread_count": 2, "checkpoint_reread_at": tsMar, "join_failed": "several_files",
+		}},
+	},
+	34: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
+			"checkpoint_code_attempts": 1, "checkpoint_code_ok_at": tsMar, "checkpoint_pinned_at": tsMar,
+			"checkpoint_body": []byte(`{"type":"ocm.checkpoint"}`), "checkpoint_author": uid(206), "checkpoint_required": 1,
+		}},
+	},
+	35: {
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{
+			"checkpoint_done": []byte("OCD1 synthetic"), "checkpoint_done_at": tsMar, "checkpoint_deleted_at": tsMar,
+		}},
+	},
+	36: {
+		{table: "sync_rebuild_pending", set: map[string]any{
+			"scope": "members.core", "device_id": uid(204), "cause_scope": "members.core", "cutoff_seq": 2,
+			"cutoff_hash": "sha256:" + strings.Repeat("ab", 32), "reason": "rebuild_behind", "security_warning": 1,
+			"since": tsMar, "updated_at": tsMar,
+		}},
+	},
+	37: {
+		{table: "sync_checkpoint_floors", set: map[string]any{
+			"scope": "members.core", "device_id": uid(204), "seq": 3,
+			"hash": "sha256:" + strings.Repeat("cd", 32), "base_seq": 4, "reached_at": tsMar,
+		}},
+		{table: "sync_checkpoint_floors", set: map[string]any{
+			"scope": "finance", "device_id": uid(204), "seq": 2,
+			"hash": "sha256:" + strings.Repeat("ef", 32), "base_seq": 5, "fork_seen_at": tsMar,
+		}},
+	},
+	38: {
+		{table: "sync_checkpoint_floors", set: map[string]any{
+			"scope": "inventory", "device_id": uid(204), "seq": 4,
+			"hash": "sha256:" + strings.Repeat("aa", 32), "base_seq": 3,
+			"base_fork_seq": 4, "base_fork_author": uid(206),
+		}},
+	},
+	39: {
 		{table: "sync_invites", where: map[string]any{"invite_id": uid(202)}, set: map[string]any{"version": 2, "challenge_issued": 1, "contested": 1, "withdrawn": 1}},
-		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_request_hash": []byte("request-hash"), "join_nonce": []byte("nonce"), "join_challenge": []byte(`{"type":"ocm.join.challenge"}`), "join_reveal_written": 1, "join_discarded": 1}},
+		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_nonce": []byte("nonce"), "join_challenge": []byte(`{"type":"ocm.join.challenge"}`), "join_reveal_written": 1, "join_discarded": 1}},
 		{table: "sync_join_pins", set: map[string]any{"invite_id": uid(204), "device_id": uid(203), "request": []byte(`{"type":"ocm.join.v2"}`), "request_hash": []byte("request-hash"), "challenge": []byte("n_A"), "reveal": []byte("n_N"), "wrong_codes": 1, "failed": "bad_reveal", "created_at": tsMar}},
 	},
 }

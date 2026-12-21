@@ -48,6 +48,38 @@ export interface CollaborationStatus {
     incompleteAreas: number;
     /** Devices whose changes carried a clock far in the future. */
     clockWarnings: number;
+    /** Every purge (final erasure) this device applied, newest first (ADR 0004 §2.1). */
+    purges: PurgeListEntry[];
+}
+
+/** Member a purged row belonged to; `known`: in this device's member list when the entry was made. */
+export interface PurgeListMember {
+    id: string;
+    known: boolean;
+}
+
+/**
+ * A purge this device applied. It holds ids and clocks only, never an erased value.
+ * `warning` is a security warning and only set on admin devices.
+ */
+export interface PurgeListEntry {
+    /** `op`: purge op of another device's change file; `snapshot`: purge mark taken over from a snapshot. */
+    source: 'op' | 'snapshot';
+    table: string;
+    scope: 'members.core' | 'members.contact' | 'members.bank' | 'finance' | 'inventory' | 'admin';
+    /** Device that wrote the purge op or the snapshot. */
+    authorDeviceId: string;
+    hlc: string;
+    /** Device in the purge's clock; for a snapshot only claimed by its author, not verified. */
+    purgeDeviceId: string;
+    purgedAt: string;
+    rowKnown: boolean;
+    members: PurgeListMember[];
+    warning: boolean;
+    /** A rebuild took over this snapshot purge, and this device had not received it. */
+    notReceived: boolean;
+    /** Only for a snapshot purge taken over by a rebuild: clock compared with the last verified state. */
+    clockVsLastVerified?: 'newer' | 'older' | 'unknown';
 }
 
 export interface FolderClub {
@@ -185,6 +217,12 @@ export const revokeDevice = (deviceId: string) =>
 
 export const listRoles = () => call(() => api.get<ClubRole[]>('/collaboration/roles'));
 export const listConflicts = () => call(() => api.get<SyncConflict[]>('/collaboration/conflicts'));
+
+/** Number of purge list entries shown as a security warning: on admin devices only (ADR 0004 §2.1). */
+export function purgeWarnings(entries: PurgeListEntry[] | undefined, isAdmin: boolean): number {
+    if (!isAdmin || !entries) return 0;
+    return entries.filter((e) => e.warning).length;
+}
 
 /** Formats a 6-digit safety code for reading aloud: "482 913". */
 export function formatSafetyCode(code: string): string {

@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -21,6 +24,12 @@ type base struct {
 	path, hash string
 	hdr        *segment.SnapshotHeader
 	state      *replica.Snapshot
+	// need and gap are set for a rebuild of a scope of the pinned checkpoint
+	// (rebuildNeed, bridge): the positions the rebuild must reach, and the
+	// verified segments after the frontiers that reach them, by device in
+	// seq order.
+	need map[string]target
+	gap  map[string][]*checked
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -31,26 +40,241 @@ func (e *Engine) hasBase(ctx context.Context, s db.Scope) (bool, error) {
 }
 
 // ensureBase loads the starting snapshot of a scope this device has no
-// state for yet (§13.1, §15.1, §17.2 step 6). It returns false while no
-// valid snapshot is available; the scope is then incomplete and its
-// segments are not applied, because they build on the snapshot's state.
-func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, s db.Scope, rep *Report) (bool, error) {
+// state for yet (§13.1, §15.1, §17.2 step 6), from the snapshot chooseBase
+// chooses with the pinned enrollment checkpoint cp. It returns false while
+// no base is available; the scope is then incomplete and its segments are
+// not applied, because they build on the snapshot's state.
+func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rep *Report) (bool, error) {
 	ok, err := e.hasBase(ctx, s)
 	if err != nil || ok {
 		return ok, err
 	}
-	b, err := e.findSnapshot(ctx, chain, s)
+	b, st, err := e.chooseBase(ctx, chain, cp, s, nil)
+	if st != nil {
+		rep.Starts = append(rep.Starts, *st)
+	}
 	if err != nil || b == nil {
 		return false, err
 	}
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
-		return e.loadBase(ctx, tx, s, b)
+		if err := e.loadBase(ctx, tx, s, b); err != nil {
+			return err
+		}
+		// This device held no data of the scope, so it never sees the purge
+		// ops behind the snapshot's purge marks: every mark, and every purge
+		// of its pending part (loadBase applied it through RetryPending), is
+		// listed, and admin devices warn as for purge ops (ADR 0004 section
+		// 2.1). The members are resolved after the load; scopes load in
+		// registry order, so members.core is already in place for the others.
+		return replica.RecordSnapshotMarks(ctx, tx, s, b.hdr.DeviceID, b.state)
 	})
 	if err != nil {
 		return false, err
 	}
 	rep.Loaded = append(rep.Loaded, s)
 	return true, nil
+}
+
+// chooseBase returns the snapshot scope s starts from, on joining and when
+// rebuilding after a revocation (§17.4), or nil while there is none, and
+// how it started for Report.Starts where that is worth reporting. A scope
+// named by the pinned enrollment checkpoint cp starts as ADR 0005 sections 6
+// and 7 say (startPinned). Every other scope, and every scope of a device
+// without a pinned checkpoint, starts from the snapshot findSnapshot
+// chooses on joining, and from the one rebuildSnapshot chooses when
+// rebuilding. rebuild is set when rebuilding: then no scope is ever rolled
+// back behind its floors or the streams this device verified (rebuildNeed,
+// bridge). It reads the folder and the local database and writes neither.
+func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
+	sc, pinned := pinnedScope(cp, s)
+	if !pinned && rebuild == nil {
+		b, err := e.findSnapshot(ctx, chain, s)
+		return b, nil, err
+	}
+	var need map[string]target
+	if rebuild != nil {
+		// Without a checkpoint entry sc has no floors: need is the
+		// position this device verified.
+		var err error
+		if need, err = e.rebuildNeed(ctx, rebuild, s, sc); err != nil {
+			return nil, nil, err
+		}
+	}
+	var b *base
+	var st *ScopeStart
+	var err error
+	if pinned {
+		b, st, err = e.startPinned(ctx, chain, cp, s, sc, need)
+	} else {
+		b, st, err = e.rebuildSnapshot(ctx, chain, s, need)
+	}
+	if b != nil {
+		b.need = need
+	}
+	return b, st, err
+}
+
+// rebuildSnapshot is findSnapshot for a rebuild after a revocation (§17.4)
+// of a scope without a pinned checkpoint entry: the oldest snapshot that
+// passes every check of §15.1 and also reaches need (bridge), with the
+// verified segments that close its gap. An older valid snapshot that falls
+// short of need, because segments after its frontier are missing (deleted
+// by a folder writer, compacted, still syncing) or do not verify, is
+// skipped: loading it would roll back data this device already verified.
+// Without such a base it returns nil and a start with StartRebuildBehind
+// when a candidate was skipped for that (with a security warning when one
+// forks from the verified streams), or nil without a start when no snapshot
+// is valid (StartNoBase). A base found after a skipped fork is returned
+// with a start naming it as the replacement, so the warning is reported.
+func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) (*base, *ScopeStart, error) {
+	segs, err := e.scopeSegments(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	behind := gapClosed
+	for _, c := range cands {
+		raw, err := e.Tr.Get(ctx, c.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		if b == nil {
+			continue
+		}
+		b.path = c.path
+		gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
+		if err != nil {
+			return nil, nil, err
+		}
+		if v != gapClosed {
+			behind = max(behind, v)
+			continue
+		}
+		b.gap = gap
+		if behind == gapFork {
+			return b, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: true, Replacement: b.path}, nil
+		}
+		return b, nil, nil
+	}
+	if behind == gapClosed {
+		return nil, nil, nil
+	}
+	return nil, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: behind == gapFork}, nil
+}
+
+// rebuildNeed returns, for scope s with checkpoint entry sc (the zero entry,
+// without floors, for a scope the pinned checkpoint does not name), the
+// position of each stream of another device that a base for a rebuild under
+// head must reach (ADR 0005 section 6, §17.4), with the hash this device
+// verified there: the higher of its floor and of the position this device
+// verified (on a tie the verified hash), and for a device revoked in head
+// not more than revokedUpTo allows (so at most the cutoff, with the cutoff
+// hash). A base that stops short with the segments after it gone, or that
+// forks from the verified hash, would roll back data this device already
+// verified.
+func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope, sc checkpoint.Scope) (map[string]target, error) {
+	self := e.self()
+	need := map[string]target{}
+	for d, f := range sc.Frontiers {
+		if d == self {
+			continue
+		}
+		t := target{seq: f.Seq}
+		if f.Seq > 0 && f.Hash != nil {
+			t.hash = wire.FormatHash(*f.Hash)
+		}
+		need[d] = t
+	}
+	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ? AND device_id != ?`, s, self)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var d, hash string
+		var seq uint64
+		if err := rows.Scan(&d, &seq, &hash); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if t := need[d]; seq > t.seq || (seq == t.seq && hash != "") {
+			need[d] = target{seq: seq, hash: hash}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	upTo, err := revokedUpTo(ctx, e.DB, head, s)
+	if err != nil {
+		return nil, err
+	}
+	// The cap applies only to the revoked devices that are in need: every
+	// other revoked device has no floor and no verified position, so a base
+	// needs nothing of its stream (target 0).
+	for d, q := range upTo {
+		t, ok := need[d]
+		if !ok || t.seq <= q {
+			continue
+		}
+		// Below the cutoff, when this device's stream stands at the cutoff
+		// with another segment, the hash at q is not known here; bridge then
+		// requires the segments up to the cutoff to chain to the cutoff hash,
+		// which fixes the hash at q.
+		t = target{seq: q}
+		if c, ok := head.Device(d).Cutoff[s]; ok && c.Seq == q && c.Hash != nil {
+			t.hash = *c.Hash
+		}
+		need[d] = t
+	}
+	return need, nil
+}
+
+// errGapLost is returned inside the rebuild transaction when a stream does
+// not reach its target after the verified segments of the gap were applied;
+// the transaction is rolled back and nothing is reset.
+type errGapLost struct{ scope db.Scope }
+
+func (e errGapLost) Error() string {
+	return fmt.Sprintf("rebuild of %s does not reach the verified streams", e.scope)
+}
+
+// closeGap applies, in the rebuild transaction tx and after the base and
+// this device's own changes, the verified segments that bring scope s from
+// the base frontiers to b.need (bridge), and then checks that every stream
+// of b.need stands at or beyond its target, with the target's hash at it.
+func (e *Engine) closeGap(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) error {
+	for _, d := range slices.Sorted(maps.Keys(b.gap)) {
+		for _, c := range b.gap[d] {
+			if err := e.applyIn(ctx, tx, s, c); err != nil {
+				return err
+			}
+		}
+	}
+	for d, q := range b.need {
+		if q.seq == 0 {
+			continue
+		}
+		var seq uint64
+		var hash string
+		err := tx.QueryRowContext(ctx, `SELECT seq, COALESCE(hash, '') FROM sync_streams WHERE device_id = ? AND scope = ?`, d, s).Scan(&seq, &hash)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if seq < q.seq || (seq == q.seq && q.hash != "" && hash != q.hash) {
+			return errGapLost{s}
+		}
+	}
+	return nil
 }
 
 // loadBase applies a verified snapshot in tx and records the stream
@@ -69,6 +293,9 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 			return err
 		}
 	}
+	if err := floorsFromBase(ctx, tx, s, b.hdr.Streams); err != nil {
+		return err
+	}
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash); err != nil {
 		return err
 	}
@@ -78,37 +305,19 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	return a.Finish()
 }
 
-// findSnapshot returns the verified snapshot to start a scope from, or nil.
-//
-// The spec wants the snapshot pinned by the enrollment checkpoint (§8.4,
-// §15.1). The identity layer does not hand out checkpoints yet, so the
-// closest safe choice is made instead: among the snapshots that pass every
-// check of §15.1, the oldest one (normally the initial snapshot of §15.4,
-// whose empty frontiers mean every later change is replayed and verified
-// segment by segment). Newer snapshots only matter once compaction deletes
-// segments, which is not implemented either.
+// findSnapshot returns the verified snapshot to start a scope from, or nil,
+// for a scope without a pinned checkpoint entry (§15.1; ADR 0005 section 6,
+// "Scopes gained later"; also every scope of a device that joined before
+// the checkpoint): among the snapshots that pass every check of §15.1, the
+// oldest one (normally the initial snapshot of §15.4, whose empty frontiers
+// mean every later change is replayed and verified segment by segment).
+// Scopes named by the pinned checkpoint start, and are rebuilt, in
+// startPinned; every other scope is rebuilt from rebuildSnapshot.
 func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
-	files, err := e.Tr.List(ctx, "snapshots/"+string(s)+"/")
+	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	type cand struct {
-		path string
-		en   layout.Entry
-	}
-	var cands []cand
-	for _, f := range files {
-		en, ok := layout.Parse(f.Path)
-		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
-			cands = append(cands, cand{f.Path, en})
-		}
-	}
-	sort.Slice(cands, func(i, j int) bool {
-		if cands[i].en.HLC != cands[j].en.HLC {
-			return cands[i].en.HLC < cands[j].en.HLC
-		}
-		return cands[i].path < cands[j].path
-	})
 	for _, c := range cands {
 		raw, err := e.Tr.Get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
@@ -129,26 +338,86 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 	return nil, nil
 }
 
+// snapshotFile is a snapshot file of the folder whose name matches §6.
+type snapshotFile struct {
+	path string
+	en   layout.Entry
+}
+
+// snapshotFiles lists the snapshot files of scope s, oldest first (by HLC,
+// then path).
+func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile, error) {
+	files, err := e.Tr.List(ctx, "snapshots/"+string(s)+"/")
+	if err != nil {
+		return nil, err
+	}
+	var cands []snapshotFile
+	for _, f := range files {
+		en, ok := layout.Parse(f.Path)
+		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
+			cands = append(cands, snapshotFile{f.Path, en})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].en.HLC != cands[j].en.HLC {
+			return cands[i].en.HLC < cands[j].en.HLC
+		}
+		return cands[i].path < cands[j].path
+	})
+	return cands, nil
+}
+
 // verifySnapshot checks a snapshot as §15.1 requires and returns nil if it
 // cannot be used (invalid, or waiting for a key, an ACL version or an app
 // update, or holding purges while their application is gated).
 func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, error) {
+	b, issue, err := e.checkSnapshot(ctx, chain, en, raw)
+	if issue != snapOK {
+		return nil, err
+	}
+	return b, err
+}
+
+// snapIssue says why checkSnapshot returned no base (or, for snapCutoff,
+// a base that must not be used).
+type snapIssue int
+
+const (
+	snapOK snapIssue = iota
+	// snapInvalid: the snapshot fails a check of §15.1.
+	snapInvalid
+	// snapNoKey: this device does not hold the scope key of its epoch.
+	snapNoKey
+	// snapWaiting: the snapshot names an ACL version this device does not
+	// have yet, needs a newer app, or holds purges while their application
+	// is gated. None of these is a sign of an attack.
+	snapWaiting
+	// snapCutoff: the snapshot passes every check of §15.1 except that the
+	// header frontier of a revoked device lies beyond its cutoff (or names a
+	// stream the device has no cutoff for), or at it with another hash.
+	// checkSnapshot then returns the base anyway, for its header only; it
+	// is never used as a base.
+	snapCutoff
+)
+
+// checkSnapshot is verifySnapshot that also says why a snapshot is not used.
+func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, snapIssue, error) {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	h, err := f.SnapshotHeader()
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	if h.Scope != en.Scope || h.Epoch != en.Epoch || h.HLC != en.HLC || h.DeviceID != en.DeviceID ||
 		h.ClubID != e.Club.Genesis().ClubID {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	v := versionAt(chain, h.ACLVersion)
 	if v == nil {
-		return nil, nil
+		return nil, snapWaiting, nil
 	}
 	// The author is an active device with rw on admin and rw on the
 	// snapshot's scope, both in the named version and in the latest one
@@ -157,59 +426,81 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 	// provide it.
 	for _, a := range []*acl.Version{v, head} {
 		if !a.IsAdmin(h.DeviceID) || !a.Perm(h.DeviceID, h.Scope).CanWrite() {
-			return nil, nil
+			return nil, snapInvalid, nil
 		}
 	}
 	pub, err := wire.ParsePublicKey(head.Device(h.DeviceID).SignPub)
 	if err != nil || f.Verify(pub) != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
-	if h.Schema > segment.SchemaVersion || h.Epoch != v.Epochs[h.Scope] {
-		return nil, nil
+	if h.Schema > segment.SchemaVersion {
+		return nil, snapWaiting, nil
+	}
+	if h.Epoch != v.Epochs[h.Scope] {
+		return nil, snapInvalid, nil
 	}
 	// Frontiers: known devices, revoked ones not beyond their cutoff, and
-	// matching the segment files that are still there.
+	// matching the segment files that are still there. A frontier beyond a
+	// cutoff (or of a revoked device without a cutoff for the scope), or at
+	// a cutoff with another hash, fails §15.1 too, but is reported
+	// as snapCutoff once every other check passed (pinnedSnapshot and
+	// searchBase tell a later cutoff and a fork at a lowered floor apart).
+	// At a fork the segment file is not compared: the snapshot is refused
+	// either way, and the file holds the cutoff's segment.
+	beyond := false
 	for d, fr := range h.Streams {
 		dev := head.Device(d)
 		if dev == nil {
-			return nil, nil
+			return nil, snapInvalid, nil
 		}
-		if !dev.Active() {
+		if !dev.Active() && fr.Seq > 0 {
 			c, ok := dev.Cutoff[h.Scope]
-			if fr.Seq > 0 && (!ok || fr.Seq > c.Seq || (fr.Seq == c.Seq && *c.Hash != *fr.Hash)) {
-				return nil, nil
+			switch {
+			case !ok, fr.Seq > c.Seq:
+				// Without a cutoff for the scope nothing of the stream
+				// counts: beyond a cutoff at 0.
+				beyond = true
+			case fr.Seq == c.Seq && (c.Hash == nil || fr.Hash == nil || *c.Hash != *fr.Hash):
+				beyond = true
+				continue
 			}
 		}
 		if fr.Seq > 0 {
 			seg, err := e.Tr.Get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
 			if err == nil && wire.Hash(seg) != *fr.Hash {
-				return nil, nil
+				return nil, snapInvalid, nil
 			}
 			if err != nil && !errors.Is(err, transport.ErrNotExist) {
-				return nil, err
+				return nil, snapInvalid, err
 			}
 		}
 	}
 	key, err := e.key(ctx, h.Scope, h.Epoch)
-	if err != nil || key == nil {
-		return nil, err
+	if err != nil {
+		return nil, snapInvalid, err
+	}
+	if key == nil {
+		return nil, snapNoKey, nil
 	}
 	plain, err := f.Open(key, h.Nonce)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
 	if err != nil {
-		return nil, nil
+		return nil, snapInvalid, nil
 	}
 	// While application of purges is gated (applyPurges, #371–#374), a
 	// snapshot with purge marks or pending purges is not used: loading it
 	// would apply them silently. An older snapshot without them is taken
 	// instead, and the purges then wait in their segments.
 	if !applyPurges && state.HasPurges() {
-		return nil, nil
+		return nil, snapWaiting, nil
 	}
-	return &base{hash: f.Hash(), hdr: h, state: state}, nil
+	if beyond {
+		return &base{hash: f.Hash(), hdr: h, state: state}, snapCutoff, nil
+	}
+	return &base{hash: f.Hash(), hdr: h, state: state}, snapOK, nil
 }
 
 // revalidate re-evaluates the streams of revoked devices against their final
@@ -217,9 +508,23 @@ func (e *Engine) verifySnapshot(ctx context.Context, chain []*acl.Version, en la
 // different segment at the cutoff, the affected scopes are rebuilt from
 // their snapshot, the remaining accepted prefixes and this device's own
 // changes. members.core is referenced by every other scope, so rebuilding it
-// rebuilds all of them.
-func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Report) error {
+// rebuilds all of them. Each scope's snapshot is chosen as on joining
+// (chooseBase with the pinned checkpoint cp, or nil); for every scope it
+// must also reach, by its frontiers or by segments in the folder that
+// verify and chain from them, the positions this device verified and, for
+// a scope of the checkpoint, its floors, with the hashes verified there
+// (rebuildNeed, bridge).
+// Those segments are applied in the rebuild transaction (closeGap). If one
+// scope has no such base, nothing is rebuilt, only that scope's start is
+// reported, and every scope of the rebuild is kept as pending
+// (sync_rebuild_pending) with the reason: pull then applies none of their
+// segments, and the next sync tries again, also when no stream shows the
+// invalid segments anymore. The rebuild that succeeds removes the state in
+// its transaction.
+func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
+	self := e.self()
+	found := map[db.Scope]rebuildCause{}
 	var affected []db.Scope
 	for _, d := range head.Devices {
 		if d.Active() {
@@ -240,6 +545,13 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 			c, ok := d.Cutoff[s]
 			if seq > 0 && (!ok || seq > c.Seq || (seq == c.Seq && *c.Hash != hash)) {
 				affected = addScope(affected, s)
+				if _, seen := found[s]; !seen {
+					cause := rebuildCause{device: d.DeviceID, scope: s}
+					if ok {
+						cause.cutoff = &c
+					}
+					found[s] = cause
+				}
 			}
 		}
 		rows.Close()
@@ -247,10 +559,20 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 			return err
 		}
 	}
+	stored, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	// A pending scope this device can no longer read is left as it is: it
+	// has no key to rebuild with, and pull does not touch it.
+	for _, s := range readable(head, self) {
+		if _, ok := stored[s]; ok {
+			affected = addScope(affected, s)
+		}
+	}
 	if len(affected) == 0 {
 		return nil
 	}
-	self := e.self()
 	scopes := affected
 	for _, s := range affected {
 		if s == db.ScopeMembersCore {
@@ -259,16 +581,33 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 	}
 	scopes = sortedScopes(scopes)
 	bases := map[db.Scope]*base{}
+	// How each scope starts is reported only once the rebuild happened; if
+	// it does not, only the scope without a base is reported.
+	var starts []ScopeStart
 	for _, s := range scopes {
-		b, err := e.findSnapshot(ctx, chain, s)
+		// The same base as on joining: for a scope of the pinned checkpoint
+		// never an older snapshot than the rules of ADR 0005 sections 6 and 7
+		// allow, which a folder writer could otherwise bring back once the
+		// segments after it are compacted; and for every scope never one
+		// that falls behind its floors or the streams this device verified.
+		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
 		if err != nil {
 			return err
 		}
 		if b == nil {
-			// Without a starting state the scope cannot be rebuilt. It is
-			// reported incomplete and retried with the next sync.
-			rep.Incomplete = addScope(rep.Incomplete, s)
-			return nil
+			// Without a starting state the scope cannot be rebuilt. Nothing is
+			// reset (data, history and outbox stay); every scope of the
+			// rebuild is kept pending and incomplete, and retried with the
+			// next sync.
+			reason, warning := StartNoBase, false
+			if st != nil {
+				rep.Starts = append(rep.Starts, *st)
+				reason, warning = st.Reason, st.warns()
+			}
+			return e.keepPending(ctx, scopes, found, stored, reason, warning, rep)
+		}
+		if st != nil {
+			starts = append(starts, *st)
 		}
 		bases[s] = b
 	}
@@ -276,21 +615,104 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, rep *Repo
 	if err != nil {
 		return err
 	}
+	// The reset, the bases, own changes and the verified segments that
+	// close each base's gap to the positions this device verified form one
+	// transaction: if a stream would end short of them, nothing is reset.
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
-		return e.rebuild(ctx, tx, scopes, bases, outbox)
+		if err := e.rebuild(ctx, tx, head, scopes, bases, outbox); err != nil {
+			return err
+		}
+		for _, s := range scopes {
+			if err := e.closeGap(ctx, tx, s, bases[s]); err != nil {
+				return err
+			}
+		}
+		return clearPending(ctx, tx, scopes)
 	})
+	var lost errGapLost
+	if errors.As(err, &lost) {
+		// No security warning here: chooseBase already checked that every
+		// base chains from its frontier to the verified streams without a
+		// fork (a fork sets the warning there). Falling short now means the
+		// folder lacks segments (not yet synced or compacted), a state honest
+		// devices and folders produce; the next sync tries again.
+		rep.Starts = append(rep.Starts, ScopeStart{Scope: lost.scope, Reason: StartRebuildBehind})
+		return e.keepPending(ctx, scopes, found, stored, StartRebuildBehind, false, rep)
+	}
 	if err != nil {
 		return err
 	}
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
+	rep.Starts = append(rep.Starts, starts...)
 	return nil
+}
+
+// keepPending stores that the rebuild of scopes is pending after it failed
+// for reason, and reports them incomplete.
+func (e *Engine) keepPending(ctx context.Context, scopes []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
+	if err := e.markPending(ctx, scopes, found, stored, reason, warning); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		rep.Incomplete = addScope(rep.Incomplete, s)
+	}
+	return nil
+}
+
+// rowQuerier is a *sql.DB or a *sql.Tx.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// revokedUpTo maps every device revoked in head to the highest seq of its
+// stream of scope that still counts as verified for the last verified state
+// of a rebuild: its cutoff, one less when this device's stream stands at the
+// cutoff with another segment than the cutoff's, and 0 without a cutoff for
+// the scope. Ops beyond it are not taken as verified (§17.4).
+func revokedUpTo(ctx context.Context, tx rowQuerier, head *acl.Version, s db.Scope) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	for _, d := range head.Devices {
+		if d.Active() {
+			continue
+		}
+		c, ok := d.Cutoff[s]
+		if !ok || c.Seq == 0 {
+			out[d.DeviceID] = 0
+			continue
+		}
+		out[d.DeviceID] = c.Seq
+		var seq uint64
+		var hash string
+		err := tx.QueryRowContext(ctx, `SELECT seq, COALESCE(hash, '') FROM sync_streams WHERE device_id = ? AND scope = ?`,
+			d.DeviceID, s).Scan(&seq, &hash)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && seq == c.Seq && (c.Hash == nil || *c.Hash != hash) {
+			out[d.DeviceID] = c.Seq - 1
+		}
+	}
+	return out, nil
 }
 
 // rebuild resets the derived state of scopes and rebuilds it from their
 // snapshots and this device's own changes; the streams of other devices are
 // then replayed by the following pull from the snapshot frontiers.
-func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
+func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
 	self := e.self()
+	// Before anything is reset: the copy of this device's purge marks and its
+	// last verified state of each scope, which the snapshot's marks are
+	// compared with below (ADR 0004 section 2.1, "Rebuild and return"). If it
+	// cannot be written, the transaction fails and nothing is reset.
+	for _, s := range scopes {
+		upTo, err := revokedUpTo(ctx, tx, head, s)
+		if err != nil {
+			return err
+		}
+		if err := replica.SaveRebuildCopy(ctx, tx, s, self, upTo); err != nil {
+			return err
+		}
+	}
 	var tables []string
 	for _, t := range db.SyncedTables {
 		for _, s := range scopes {
@@ -327,6 +749,15 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bas
 	}
 	for _, s := range scopes {
 		if err := e.loadBase(ctx, tx, s, bases[s]); err != nil {
+			return err
+		}
+	}
+	// Every purge of the snapshots is listed and compared with the copy, not
+	// with the state just loaded; admin devices warn about each one this
+	// device did not hold. members.core is loaded by now, so the members of
+	// the other scopes resolve against the snapshot's state, as on joining.
+	for _, s := range scopes {
+		if err := replica.CompareRebuildMarks(ctx, tx, s, bases[s].hdr.DeviceID, bases[s].state); err != nil {
 			return err
 		}
 	}

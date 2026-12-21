@@ -75,9 +75,15 @@ func InviteMarker(version int, id, secret []byte) string {
 }
 
 func (c *Club) markerBytes(inv *Invite) []byte {
+	return encodeInviteMarker(c.genesis.ClubID, inv.ExpiresAt, inv.UsedAt != nil)
+}
+
+// encodeInviteMarker returns the content of invites/<marker>.json. The
+// format is frozen by the test vectors (package vectors).
+func encodeInviteMarker(clubID string, expiresAt time.Time, used bool) []byte {
 	raw, _ := json.Marshal(inviteMarker{
-		Type: inviteMarkerType, ClubID: c.genesis.ClubID,
-		ExpiresAt: inv.ExpiresAt.UTC().Format(time.RFC3339), Used: inv.UsedAt != nil,
+		Type: inviteMarkerType, ClubID: clubID,
+		ExpiresAt: expiresAt.UTC().Format(time.RFC3339), Used: used,
 	})
 	return raw
 }
@@ -181,6 +187,10 @@ type joinRejection struct {
 	By       string `json:"by"`
 }
 
+// encodeRejection returns the content of requests/<device_id>.rejected.json.
+// The format is frozen by the test vectors (package vectors).
+func encodeRejection(r joinRejection) ([]byte, error) { return json.MarshalIndent(r, "", "  ") }
+
 // writeRejection tells the device of a rejected request about the rejection.
 // Callers hold c.mu.
 func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
@@ -195,9 +205,9 @@ func (c *Club) writeRejection(ctx context.Context, deviceID string) error {
 	}
 	var req joinRequest
 	_ = json.Unmarshal(reqRaw, &req)
-	raw, err := json.MarshalIndent(joinRejection{
+	raw, err := encodeRejection(joinRejection{
 		Type: rejectionType, ClubID: c.genesis.ClubID, DeviceID: deviceID, InviteID: req.InviteID, By: c.dev.ID,
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}
@@ -273,7 +283,8 @@ func (c *Club) rejected(ctx context.Context, head *acl.Version) (bool, error) {
 var joinStateTables = []string{
 	"sync_acl", "sync_keys", "sync_key_drafts", "sync_streams", "sync_scopes", "sync_pending",
 	"sync_history", "sync_uploads", "sync_clock_epochs", "sync_clock_warnings", "sync_field_clock",
-	"sync_conflicts", "sync_outbox", "sync_club", "sync_restore_marks", "sync_purge_list",
+	"sync_conflicts", "sync_outbox", "sync_club", "sync_restore_marks", "sync_purge_list", "sync_rebuild_marks",
+	"sync_rebuild_pending", "sync_checkpoint_floors",
 }
 
 // AbandonJoin removes the local state of a pending join request, so the
@@ -285,9 +296,15 @@ func AbandonJoin(ctx context.Context, conn *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Only a pending join is removed: status "joining" with the duty to pin
+	// a checkpoint and none pinned. A device without that duty (it joined
+	// before the checkpoint and an older app set it back to "joining") was
+	// a member and keeps its keys and unsent changes.
 	var status string
-	err = tx.QueryRowContext(ctx, `SELECT status FROM sync_club WHERE id = 1`).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != StatusJoining) {
+	var pending bool
+	err = tx.QueryRowContext(ctx, `SELECT status, checkpoint_required = 1 AND checkpoint_pinned_at IS NULL FROM sync_club WHERE id = 1`).
+		Scan(&status, &pending)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (status != StatusJoining || !pending)) {
 		return ErrNotJoining
 	}
 	if err != nil {
@@ -312,18 +329,21 @@ func (c *Club) leave(ctx context.Context) error {
 	if err := AbandonJoin(ctx, c.db); err != nil {
 		return err
 	}
-	c.chain, c.status = nil, ""
+	c.chain, c.status, c.awaitsCheckpoint = nil, "", false
 	return nil
 }
 
 // CancelJoin withdraws this device's pending join request: the request file
 // is deleted and the local club state removed, so the device can join again
-// with another code. If the request was approved in the meantime, the device
-// stays a member and ErrNotJoining is returned.
+// with another code. An approved device that has not pinned its enrollment
+// checkpoint yet (ADR 0005, section 5) is still joining and can cancel. Only
+// if the device is no longer joining (it pinned its checkpoint and is a
+// member, or it was revoked) or never had to pin a checkpoint (it joined
+// before the checkpoint) does it stay and ErrNotJoining is returned.
 func (c *Club) CancelJoin(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.status != StatusJoining {
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
 		return ErrNotJoining
 	}
 	// Pick up an approval that is already there. A storage that cannot be
@@ -332,7 +352,7 @@ func (c *Club) CancelJoin(ctx context.Context) error {
 		errors.Is(err, ErrJoinDiscarded) {
 		return nil
 	}
-	if c.status != StatusJoining {
+	if c.status != StatusJoining || !c.awaitsCheckpoint {
 		return ErrNotJoining
 	}
 	return c.leave(ctx)

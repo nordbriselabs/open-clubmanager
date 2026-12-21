@@ -6,14 +6,15 @@ import CloudSyncOutlinedIcon from '@mui/icons-material/CloudSyncOutlined';
 import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { CollaborationStatus } from '../../api/collaboration';
+import { CollaborationStatus, purgeWarnings } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
 
 export function syncState(st: CollaborationStatus): State {
     if (st.syncing) return 'syncing';
-    if (st.locked || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0) {
+    if (st.locked || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
+        || purgeWarnings(st.purges, st.isAdmin) > 0) {
         return 'attention';
     }
     if (st.storageError || st.lastError) return 'offline';
@@ -37,6 +38,8 @@ export default function SyncStatusButton() {
     if (!status || status.mode === 'local') return null;
 
     const state = syncState(status);
+    const purgeCount = status.purges?.length ?? 0;
+    const purgeWarningCount = purgeWarnings(status.purges, status.isAdmin);
     const time = status.lastSync ? new Date(status.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     const tooltip =
         state === 'syncing' ? t('collaboration.status.syncing')
@@ -117,6 +120,16 @@ export default function SyncStatusButton() {
                     {status.badKeys > 0 && <Alert severity="error">{t('collaboration.popover.badKeys')}</Alert>}
                     {status.quarantinedStreams > 0 && <Alert severity="error">{t('collaboration.popover.quarantined', { count: status.quarantinedStreams })}</Alert>}
                     {status.clockWarnings > 0 && <Alert severity="warning">{t('collaboration.popover.clockWarnings', { count: status.clockWarnings })}</Alert>}
+                    {purgeWarningCount > 0 ? (
+                        <Alert severity="error" action={<Button size="small" color="inherit" onClick={() => go('/collaboration/purges')}>{t('collaboration.popover.view')}</Button>}>
+                            {t('collaboration.popover.purgeWarnings', { count: purgeWarningCount })}
+                        </Alert>
+                    ) : purgeCount > 0 && (
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                            <Typography variant="body2" color="text.secondary">{t('collaboration.popover.purges', { count: purgeCount })}</Typography>
+                            <Button size="small" onClick={() => go('/collaboration/purges')}>{t('collaboration.popover.view')}</Button>
+                        </Box>
+                    )}
                     <Box sx={{ display: 'flex', gap: 1, justifyContent: 'space-between', alignItems: 'center' }}>
                         <Button size="small" onClick={() => go('/collaboration')}>{t('collaboration.popover.settings')}</Button>
                         <Button variant="contained" size="small" onClick={sync} disabled={status.syncing || status.locked}>

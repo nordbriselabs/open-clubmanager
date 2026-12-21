@@ -299,10 +299,7 @@ func TestOpenKeepsLeftoverAsBackupAfterMigration(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	prev := previousVersion(t)
-	latest, err := LatestVersion()
-	if err != nil {
-		t.Fatal(err)
-	}
+	latest := prev + 1
 	writeDBAtVersion(t, path, latest)
 	backup := filepath.Join(dir, backupName(prev, "20261201-080000.000"))
 	tmp := backup + tempBackupSuffix

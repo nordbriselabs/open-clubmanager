@@ -165,17 +165,24 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 		for _, m := range e.Members {
 			members = append(members, openapi.PurgeListMember{Id: m.ID, Known: m.Known})
 		}
-		out = append(out, openapi.PurgeListEntry{
+		entry := openapi.PurgeListEntry{
 			Source:         openapi.PurgeListEntrySource(e.Source),
 			Table:          e.Table,
 			Scope:          openapi.PurgeListEntryScope(e.Scope),
 			AuthorDeviceId: e.Author,
 			Hlc:            e.HLC,
+			PurgeDeviceId:  e.PurgeDevice,
 			PurgedAt:       e.Time,
 			RowKnown:       e.RowKnown,
 			Members:        members,
 			Warning:        e.Warning,
-		})
+			NotReceived:    e.NotReceived,
+		}
+		if e.ClockVsVerified != "" {
+			order := e.ClockVsVerified
+			entry.ClockVsLastVerified = &order
+		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -217,8 +224,10 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		t := true
 		out.JoinRejected = &t
 	}
-	if st.JoinFailed != "" {
-		f := openapi.CollaborationStatusJoinFailed(st.JoinFailed)
+	// Only the reasons of the safety code exchange are part of the API yet;
+	// the reasons of a join that failed at the enrollment checkpoint (ADR
+	// 0005) come with its UI.
+	if f := openapi.CollaborationStatusJoinFailed(st.JoinFailed); f.Valid() {
 		out.JoinFailed = &f
 	}
 	if st.SyncBlocked != "" {

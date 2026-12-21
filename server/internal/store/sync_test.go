@@ -378,6 +378,28 @@ func detect(t *testing.T, conn *sql.DB, table string, pks ...string) {
 
 func memberPK(id string) string { return op.EncodePK(map[string]any{"id": id}) }
 
+// An infinite number in a unique column (SQLite stores 9e999 as +Inf) is an
+// error of the uniqueness check, not a panic, and records nothing (#423).
+func TestDetectUniqueConflictsNonFinite(t *testing.T) {
+	_, conn := newTestStore(t)
+	id := "0190f5d0-0000-7000-8000-00000000000d"
+	if _, err := conn.Exec(`INSERT INTO members (id, number, first_name, last_name) VALUES (?, 9e999, 'X', 'Y')`, id); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := DetectUniqueConflicts(context.Background(), tx, "members", []string{memberPK(id)}); !errors.Is(err, op.ErrNumber) {
+		t.Fatalf("DetectUniqueConflicts: %v; want op.ErrNumber", err)
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_conflicts`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("sync_conflicts has %d rows (%v)", n, err)
+	}
+}
+
 func TestDetectUniqueConflicts(t *testing.T) {
 	ctx := context.Background()
 	s, conn := newTestStore(t)

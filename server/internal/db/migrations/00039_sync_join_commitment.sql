@@ -14,11 +14,11 @@ ALTER TABLE sync_invites ADD COLUMN challenge_issued INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_invites ADD COLUMN contested INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_invites ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0;
 
--- Joining device: hash of its own request bytes, the secret nonce n_N (until
--- the join ends), the exact bytes of the challenge it fixed, whether it wrote
--- its reveal, and whether a restore discarded the join (the device then
--- removes its files and the person starts again).
-ALTER TABLE sync_club ADD COLUMN join_request_hash BLOB;
+-- Joining device: the secret nonce n_N (until the join ends), the exact
+-- bytes of the challenge it fixed, whether it wrote its reveal, and whether a
+-- restore discarded the join (the device then removes its files and the
+-- person starts again). The hash of its own request bytes is
+-- join_request_hash from migration 32.
 ALTER TABLE sync_club ADD COLUMN join_nonce BLOB;
 ALTER TABLE sync_club ADD COLUMN join_challenge BLOB;
 ALTER TABLE sync_club ADD COLUMN join_reveal_written INTEGER NOT NULL DEFAULT 0;
@@ -49,7 +49,6 @@ ALTER TABLE sync_club DROP COLUMN join_discarded;
 ALTER TABLE sync_club DROP COLUMN join_reveal_written;
 ALTER TABLE sync_club DROP COLUMN join_challenge;
 ALTER TABLE sync_club DROP COLUMN join_nonce;
-ALTER TABLE sync_club DROP COLUMN join_request_hash;
 ALTER TABLE sync_invites DROP COLUMN withdrawn;
 ALTER TABLE sync_invites DROP COLUMN contested;
 ALTER TABLE sync_invites DROP COLUMN challenge_issued;

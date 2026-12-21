@@ -26,6 +26,9 @@ type craft struct {
 	clubID     string
 	// signer overrides the signing device (forgeries).
 	signer *node
+	// plain overrides the encoded ops, for content json.Marshal cannot
+	// write; ops still give the header's HLC range.
+	plain []byte
 }
 
 func (n *node) craft(c craft) []byte {
@@ -48,6 +51,9 @@ func (n *node) craft(c craft) []byte {
 		n.t.Fatal(err)
 	}
 	plain, _ := segment.EncodeOps(c.ops)
+	if c.plain != nil {
+		plain = c.plain
+	}
 	nonce, _ := segment.NewNonce()
 	hdr := segment.Header{
 		ClubID: c.clubID, DeviceID: n.dev.ID, Scope: c.scope, Seq: c.seq, Prev: c.prev,
@@ -273,6 +279,13 @@ func TestVerificationRules(t *testing.T) {
 		{name: "§12: ops out of HLC order", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.ops = []op.Op{memberOp("m1", "0000019a1b2c-0002", 1), memberOp("m2", "0000019a1b2c-0001", 2), memberOp("m3", "0000019a1b2c-0003", 3)}
 		}, want: StatusQuarantined, reason: "order"},
+		// §10, issue #423: numbers beyond float64 would read as ±Inf.
+		{name: "§10: number beyond float64 in set", scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.plain = []byte(`[{"t":"members","pk":{"id":"m1"},"hlc":"` + ts + `","set":{"id":"m1","number":1e700,"first_name":"X","last_name":"Y","created_at":"2026-01-01T00:00:00.000Z"}}]`)
+		}, want: StatusQuarantined, reason: "neither an int64 nor a finite float64"},
+		{name: "§10: number beyond float64 in pk", scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.plain = []byte(`[{"t":"members","pk":{"id":-1e700},"hlc":"` + ts + `","set":{"first_name":"X"}}]`)
+		}, want: StatusQuarantined, reason: "neither an int64 nor a finite float64"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -293,8 +293,11 @@ Sicherheitscode – am besten am Telefon. Erst dann bekommt sie Zugriff.
   risk). E-mail or messenger can be changed on the way.
 - The screen offers **no e-mail, messenger or other sending action**, under
   no condition. „Kopieren“ only copies the code, for example to read it out
-  from another screen. Whether an e-mail path can come back is decided in
-  a separate issue (#402).
+  from another screen. This stays so after all admin devices are updated:
+  no device can establish that state from authenticated data, so there is
+  no „Per E-Mail senden“, not even as a secondary action, and the screen
+  shows no state like „alle Admin-Geräte aktualisiert“
+  ([ADR 0006](../adr/0006-safety-code-commitment.md), addendum #402).
 - The open invite appears under Einladungen with its expiry date and
   „Zurückziehen“.
 - The screen notes that the new device needs the current app version;

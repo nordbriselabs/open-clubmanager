@@ -441,16 +441,18 @@ func (c *Club) joinProgress(ctx context.Context) error {
 	return nil
 }
 
-// finishJoin runs once the device found itself in an accepted ACL version:
-// it stops republishing and deletes its reveal and leftover request from the
-// folder, then forgets the join state. If the folder cannot be reached the
-// state is kept and the next refresh tries again. Callers hold c.mu.
-func (c *Club) finishJoin(ctx context.Context) error {
+// finishHandshake runs once the device found itself in an accepted ACL
+// version: it stops republishing and deletes its reveal and leftover request
+// from the folder, then forgets the handshake state. join_request_hash stays:
+// the enrollment checkpoint is checked against it (ADR 0005, section 5,
+// check 2). If the folder cannot be reached the state is kept and the next
+// refresh tries again. Callers hold c.mu.
+func (c *Club) finishHandshake(ctx context.Context) error {
 	s, err := c.loadJoinState(ctx)
 	if err != nil {
 		return err
 	}
-	if s.hash == nil && s.nonce == nil && s.challenge == nil {
+	if s.nonce == nil && s.challenge == nil && !s.revealed && !s.discarded {
 		return nil
 	}
 	req := layout.RequestPath(c.dev.ID)
@@ -460,7 +462,7 @@ func (c *Club) finishJoin(ctx context.Context) error {
 		}
 	}
 	_, err = c.db.ExecContext(ctx,
-		`UPDATE sync_club SET join_request_hash = NULL, join_nonce = NULL, join_challenge = NULL,
+		`UPDATE sync_club SET join_nonce = NULL, join_challenge = NULL,
 		   join_reveal_written = 0, join_discarded = 0 WHERE id = 1`)
 	return err
 }
@@ -491,6 +493,11 @@ func (c *Club) JoinState(ctx context.Context) (*JoinState, error) {
 	defer c.mu.Unlock()
 	if c.status != StatusJoining {
 		return nil, ErrNotJoining
+	}
+	if head := c.head(); head != nil && head.Device(c.dev.ID) != nil {
+		// Admitted, the enrollment checkpoint is still pending (ADR 0005):
+		// the exchange is over and its state forgotten, nothing is outdated.
+		return &JoinState{Waiting: true, ChallengeFixed: true}, nil
 	}
 	s, err := c.loadJoinState(ctx)
 	if err != nil {

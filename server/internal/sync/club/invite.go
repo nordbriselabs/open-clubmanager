@@ -177,7 +177,7 @@ func (c *Club) CreateInvite(ctx context.Context, role, person string, ttl time.D
 		return nil, ErrSyncBlocked
 	}
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return nil, ErrNotAdmin
 	}
 	if _, ok := head.Roles[role]; !ok {
@@ -332,6 +332,10 @@ const (
 	joinTypeV1 = "ocm.join"
 )
 
+// encodeJoinRequest returns the content of requests/<device_id>.json. The
+// format is frozen by the test vectors (package vectors).
+func encodeJoinRequest(req joinRequest) ([]byte, error) { return json.MarshalIndent(req, "", "  ") }
+
 // Domain strings of ADR 0006 (sections 2 and 3).
 const (
 	proofDomain  = "ocm.join.v2\x00"
@@ -415,7 +419,7 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		Commit: wire.EncodeB64(commit),
 		Proof:  wire.EncodeB64(Proof(secret, inviteID, dev.SignPub(), commit, dev.AgeRecipient())),
 	}
-	raw, err := json.MarshalIndent(req, "", "  ")
+	raw, err := encodeJoinRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -426,11 +430,14 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		return nil, fmt.Errorf("club: remove earlier join request: %w", err)
 	}
 	// n_N and the request hash are stored before the request is written
-	// (ADR 0006, section 4); n_N leaves the device only in the reveal.
+	// (ADR 0006, section 4); n_N leaves the device only in the reveal. The
+	// hash is also what the enrollment checkpoint names in request_hash
+	// (ADR 0005, section 5, check 2). The device has to pin that checkpoint
+	// before it is a member (checkpoint_required).
 	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status, join_invite_id,
-		   join_request_hash, join_nonce)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   join_request_hash, join_nonce, checkpoint_required)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining, req.InviteID, hash[:], nN); err != nil {
 		return nil, err
 	}
@@ -449,7 +456,7 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	if err := forgetRestoreMarks(ctx, conn); err != nil {
 		return nil, err
 	}
-	return &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, Now: time.Now}, nil
+	return &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, awaitsCheckpoint: true, Now: time.Now}, nil
 }
 
 // deleteOwnJoinFiles removes the request, challenge, reveal and rejection
@@ -526,7 +533,7 @@ func (c *Club) JoinRequests(ctx context.Context) ([]JoinRequest, error) {
 
 func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return nil, ErrNotAdmin
 	}
 	files, err := c.tr.List(ctx, layout.RequestsDir)
@@ -726,7 +733,7 @@ func (c *Club) RejectRequest(ctx context.Context, deviceID string) error {
 		return ErrSyncBlocked
 	}
 	head := c.head()
-	if head == nil || !head.IsAdmin(c.dev.ID) {
+	if !c.isAdmin(head) {
 		return ErrNotAdmin
 	}
 	if !layout.ValidDeviceID(deviceID) {

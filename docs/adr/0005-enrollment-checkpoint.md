@@ -523,9 +523,11 @@ For each scope of the checkpoint:
   snapshot's header frontier never exceeds the floor (section 2); if it
   does, the checkpoint contradicts itself and the snapshot is treated as one
   that fails §15.1 (section 7). For a device revoked in the latest
-  unambiguous ACL, the floor of its stream is the lower of the pinned `seq`
-  and its cutoff, with the cutoff's hash when the cutoff is lower (another
-  admin may have revoked it at a lower position). Until every floor is
+  unambiguous ACL, in a version after `acl.version`, the floor of its stream
+  is the lower of the pinned `seq` and its cutoff, with the cutoff's hash
+  when the cutoff is lower (another admin may have revoked it at a lower
+  position). A floor beyond a cutoff `acl.version` already knew is never
+  lowered (section 7). Until every floor is
   reached the scope shows "unvollständig: der Ordner enthält noch nicht
   alles, was das freigebende Admin-Gerät hatte" (translated with the UI); the
   device shows the data it has and may write, as any device that is behind.
@@ -567,7 +569,7 @@ For each scope of the checkpoint:
 | A different file at `acl.version`, a chain that does not verify, or the device, author or scopes do not match (checks 5–6) | Security warning, the join fails. |
 | The checkpoint is valid but the folder later offers a lower or different ACL chain | §8.4: refused; only a root-signed fork resolution (§8.3) may select another branch. If the selected branch does not admit the device, it is not a member and is told so. |
 | Pinned snapshot missing | The scope stays incomplete (the file may still be syncing). Fallback only as ADR 0004 section 7 says: to a valid, usable snapshot that passes the acceptance rules of section 6 (`kind: "streams"`), whose ACL version extends `acl` and whose stream frontiers are at or beyond the checkpoint's `frontiers`; the sync status names the replacement. Never an older snapshot. Without such a snapshot the scope stays incomplete and the device asks for a new invitation, as §15.1 and ADR 0004 section 7 say. Here "the checkpoint's frontiers" means the floors (section 2). This is stricter than §15.1 and ADR 0004 section 7, which compare with the frontiers a checkpoint names (by §8.4 literally, the snapshot's): the device never saw the missing snapshot, so it does not know its header frontiers, and the floors are the only frontiers it can compare with. The floors of the fallback count as reached by rule 2 of section 6 (or rule 1 where a frontier equals the floor). |
-| A file at the pinned snapshot path with another hash, a pinned snapshot that fails §15.1, or one whose header frontier exceeds a floor | Not used; security warning; the scope stays incomplete and falls back only as in the previous row. |
+| A file at the pinned snapshot path with another hash, a pinned snapshot that fails §15.1, or one whose header frontier exceeds a floor | Not used; security warning; the scope stays incomplete and falls back only as in the previous row. Exception (#414): a pinned snapshot whose only failure of §15.1 is a frontier beyond the cutoff of a device revoked in an ACL version after `acl.version` (another admin had seen less of its stream) is not used **without** a security warning, and falls back as in the previous row against the floors lowered to the cutoffs (section 6). A revoked device without a cutoff for the scope counts as a cutoff at 0. The exception does not hold when the segment files from the cutoff to the pinned frontier are all in the folder, chain from that frontier, are signed by the revoked device and name another hash at the cutoff's `seq` than the cutoff (the device signed two branches below the cutoff): then a security warning naming that device, as for an invalid pinned snapshot. The same check runs from the signed floor down to the cutoff for every floor lowered to a cutoff when no pinned snapshot header is checked (kind `streams`, or a pinned snapshot that is missing or refused): a fork gives an invalid pinned start with a security warning naming that device, and only a replacement may follow; a missing file gives no warning. The check also runs for a swapped pinned snapshot and beside any other deviation that already warns (such as a floor hash naming the snapshot author); that deviation keeps its own reason, warning and author, and the fork is reported beside it, naming the device (#453). The check also runs when the pinned snapshot passes every check and its header frontier of that device lies at or below the cutoff (#453): on a fork the pinned snapshot **stays the base**, and the start reports a security warning naming the device. Reasons: the base holds nothing of the device's stream beyond the cutoff's `seq`. When the two branches split at or above the header frontier `h`, it holds nothing of the fork at all; when they split below `h`, it may hold the pinning admin's branch from the split up to `h`, but §13.2 rule 6 never extends that branch (no segment of the device chains from `h` to the cutoff's hash, so the stream waits and nothing more of it is applied); every replacement would have to reach the floors lowered to the cutoff and so follow the same cutoff branch, which the signed ACL sets; discarding the base would only replace the state the admin pinned by a less verified one and leave the scope incomplete without making it safer; §13.2 rule 6 still refuses every segment of the device beyond the cutoff. Choosing between the branches is up to the admins (the revocation and its cutoff), not to the joining device. A floor beyond a cutoff that `acl.version` or an earlier version already set, or at it with another hash, is never lowered: the checkpoint contradicts itself, security warning, the scope stays incomplete. |
 | After pinning, a scope key cannot be unwrapped: the wrapped key is missing, does not decrypt with the device's own key, or was replaced | The scope stays incomplete; security warning. The message explicitly asks the person to inform the admin device. |
 | Segments up to a floor are missing (withheld or still syncing) and no base reaches the floor | The stream waits (§13.1); the scope stays incomplete and is not reported converged. |
 | A segment at a floor `seq` has another hash | The stream is quarantined from that `seq` (§13.2 handling of rejected segments) with a security warning. |
@@ -594,7 +596,8 @@ which byte.
 ### 8. Local state and restore
 
 - `sync_club` (§20) holds the pinned checkpoint (the decrypted body and the
-  author), which floors are reached, and while joining: the hash of the own
+  author), which floors are reached (in the table `sync_checkpoint_floors`
+  beside it, one row per scope and stream), and while joining: the hash of the own
   join request, the fixed file (path, SHA-256 of its ciphertext and its
   decrypted plaintext, section 4), the time the device first saw itself
   `active` in an ACL version and the time it fixed the file (for the two
@@ -609,7 +612,17 @@ which byte.
   section 3, until the device is revoked.
 - **Restore** (§8.4): a floor not yet reached is high-water state; it is
   carried over from the replaced database like the other marks (the higher
-  value wins), so a backup from before the join does not lift it.
+  value wins), so a backup from before the join does not lift it. So is a
+  fork seen at a floor (a segment at its `seq` signed by the stream's device
+  with another hash, stored as `fork_seen_at`): such a floor is never reached
+  again, by any rule of section 6, and the security warning is repeated on
+  every sync from the stored finding, also once the file is gone from the
+  folder. Loading a new base keeps it; only a floor lowered to a revocation's
+  cutoff below it drops it. The same holds for a fork after the pinned
+  snapshot (the row of section 7 on `prev`, stored as `base_fork_seq` with
+  the snapshot author): the floor is never reached, every sync warns again
+  naming the snapshot author, and only a floor lowered below that `seq`
+  drops it.
 
 ### 9. Old devices and versioning
 

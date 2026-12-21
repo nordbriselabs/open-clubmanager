@@ -151,6 +151,10 @@ const SHOTS = [
     ['collaboration', '/collaboration'],
     ['collaboration-create', '/collaboration/create'],
     ['collaboration-join', '/collaboration/join'],
+    // The purge list of the sync status; the docs database has no club, so it is empty.
+    ['collaboration-purges', '/collaboration/purges', async (page) => {
+        await page.getByText(t('collaboration.purges.none')).waitFor();
+    }],
     ['settings', '/settings'],
     // Own profile with the form to change the password (Erste Schritte → Anmelden).
     ['profile', '/profile', async (page) => {

@@ -3382,8 +3382,10 @@ paths:
         Deletes this device's join request from the storage location and its local
         club state, so it can join again (for example with a corrected invite code).
         If the storage location is not reachable, only the local state is removed.
-        Fails with NOT_JOINING when no request is pending, including when the request
-        was approved in the meantime.
+        An approved device that has not pinned its enrollment checkpoint yet is still
+        joining and can cancel. Fails with NOT_JOINING when no request is pending,
+        including when the device pinned its checkpoint (it is a member) or was
+        revoked in the meantime.
       operationId: cancelCollaborationJoin
       security:
         - bearerAuth: []

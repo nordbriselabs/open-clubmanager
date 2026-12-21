@@ -95,9 +95,7 @@ func TestInviteChecks(t *testing.T) {
 		b, c := newNode(t, "b", mem), newNode(t, "c", mem)
 		code := a.invite(acl.RoleCoach)
 		b.join(code)
-		if _, err := a.approve(b); err != nil {
-			t.Fatal(err)
-		}
+		a.approveOnly(b)
 		c.joinUnchecked(code)
 		if err := requestErr(t, a, c.dev.ID); !errors.Is(err, ErrInviteUsed) {
 			t.Fatalf("got %v", err)

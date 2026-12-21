@@ -81,8 +81,26 @@ type Report struct {
 	Rebuilt []db.Scope
 	// Incomplete lists readable scopes that have no verified starting state
 	// (no valid snapshot yet, or a rebuild could not be done). They must not
-	// be reported as converged.
+	// be reported as converged. A scope whose rebuild after a revocation is
+	// pending (sync_rebuild_pending) is listed on every sync until the
+	// rebuild succeeds.
 	Incomplete []db.Scope
+	// Starts explains, for every scope of the pinned enrollment checkpoint
+	// that this run tried to start and could not start from the pinned base
+	// as planned, why it is incomplete or which replacement it started
+	// from (ADR 0005, sections 6 and 7).
+	Starts []ScopeStart
+	// FloorForks lists the streams this run quarantined because a verified
+	// segment at the seq of a floor of the pinned enrollment checkpoint has
+	// another hash than the checkpoint names (ADR 0005, section 7). Each is a
+	// security warning naming the device that signed it.
+	FloorForks []FloorFork
+	// BaseForks lists the streams quarantined because the segment right
+	// after the pinned snapshot's frontier, signed by the stream's device,
+	// names another predecessor than the snapshot's header while the floor
+	// lies beyond it (ADR 0005, section 7). Each is a security warning naming
+	// the snapshot author; it is reported on every sync from the stored state.
+	BaseForks []BaseFork
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, or the app is below min_schema.
 	Unwritten int
@@ -127,10 +145,21 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err != nil {
 		rep.UploadErr = err
 	}
-	if err := e.revalidate(ctx, chain, rep); err != nil {
+	// The pinned enrollment checkpoint chooses the bases of its scopes, on
+	// joining and when rebuilding after a revocation (ADR 0005, section 6).
+	cp, err := e.Club.PinnedCheckpoint(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: pinned checkpoint: %w", err)
+	}
+	// The floors as every check uses them, before a rebuild or a base load
+	// checks them anew (ADR 0005, section 6).
+	if err := e.syncFloors(ctx, head, cp); err != nil {
+		return nil, fmt.Errorf("engine: checkpoint floors: %w", err)
+	}
+	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
-	if err := e.pull(ctx, chain, rep); err != nil {
+	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
 	}
 	return rep, nil

@@ -69,8 +69,19 @@ type Club struct {
 	// joinWarning is set by a refresh of a joining device that found a
 	// challenge or reveal with other bytes than its fixed ones (ADR 0006).
 	joinWarning bool
+	// aclSeen maps the SHA-256 of every ACL file the last Refresh found in
+	// the storage to its version, so pinning can tell a named file that does
+	// not verify from one still syncing.
+	aclSeen map[[32]byte]uint64
+	// awaitsCheckpoint is set while this device joined with an invite
+	// (sync_club.checkpoint_required) and has not pinned its enrollment
+	// checkpoint (ADR 0005, section 5). It does not depend on the status:
+	// a revoked or reorged device that never pinned still waits for one.
+	awaitsCheckpoint bool
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
+	// CheckpointRereads replaces DefaultCheckpointRereads in tests.
+	CheckpointRereads []time.Duration
 }
 
 // Genesis returns the pinned club.json.
@@ -91,6 +102,13 @@ func (c *Club) head() *acl.Version {
 	return c.chain[len(c.chain)-1]
 }
 
+// isAdmin reports whether this device may act as an admin device: a member
+// (a joining device has not pinned its checkpoint yet, ADR 0005 section 5)
+// with rw on admin in head. Callers hold c.mu.
+func (c *Club) isAdmin(head *acl.Version) bool {
+	return head != nil && c.status == StatusMember && head.IsAdmin(c.dev.ID)
+}
+
 // Chain returns the accepted ACL chain, version 1 first.
 func (c *Club) Chain() []*acl.Version {
 	c.mu.Lock()
@@ -103,6 +121,16 @@ func (c *Club) Status() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.status
+}
+
+// AwaitsCheckpoint reports whether this device joined with an invite and has
+// not pinned its enrollment checkpoint yet (ADR 0005, section 5). Only such
+// a device runs JoinStep; a device that created its club, recovered with the
+// root key or joined before the checkpoint never does.
+func (c *Club) AwaitsCheckpoint() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.awaitsCheckpoint
 }
 
 // Device returns this device.
@@ -263,8 +291,10 @@ func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	var gRaw, gSig []byte
 	var status string
 	var blocked sql.NullString
-	err := conn.QueryRowContext(ctx, `SELECT genesis, genesis_sig, status, restore_blocked FROM sync_club WHERE id = 1`).
-		Scan(&gRaw, &gSig, &status, &blocked)
+	var awaits bool
+	err := conn.QueryRowContext(ctx, `SELECT genesis, genesis_sig, status, restore_blocked,
+		  checkpoint_required = 1 AND checkpoint_pinned_at IS NULL FROM sync_club WHERE id = 1`).
+		Scan(&gRaw, &gSig, &status, &blocked, &awaits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoClub
 	}
@@ -275,7 +305,7 @@ func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	if err != nil {
 		return nil, err
 	}
-	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: status, Now: time.Now}
+	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: status, awaitsCheckpoint: awaits, Now: time.Now}
 	if blocked.String != "" {
 		// After a restore that could not be checked (§8.4): no file is
 		// read from or written to the storage location.
@@ -412,12 +442,42 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	chain, rejected := acl.Resolve(c.genesis, append(cands, cached...))
 
 	var accepted uint64
-	var acceptedHash sql.NullString
-	if err := c.db.QueryRowContext(ctx, `SELECT acl_version, acl_hash FROM sync_club WHERE id = 1`).Scan(&accepted, &acceptedHash); err != nil {
+	var acceptedHash, pinnedAt sql.NullString
+	var pinnedBody []byte
+	var required bool
+	if err := c.db.QueryRowContext(ctx, `SELECT acl_version, acl_hash, checkpoint_required = 1, checkpoint_pinned_at, checkpoint_body FROM sync_club WHERE id = 1`).
+		Scan(&accepted, &acceptedHash, &required, &pinnedAt, &pinnedBody); err != nil {
 		return nil, err
 	}
 	if err := acl.CheckRollback(chain, accepted); err != nil {
 		return nil, err
+	}
+	pinned := pinnedAt.Valid
+	if pinned {
+		// After pinning the checkpoint, its ACL version is kept unless the
+		// root key selects another branch (§8.4).
+		version, sum, err := pinnedACL(pinnedBody)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkPinnedChain(c.chain, chain, version, sum); err != nil {
+			return nil, err
+		}
+	}
+	// A device that joined with an invite stays "joining" until it pinned
+	// its checkpoint (ADR 0005, section 5), also once an ACL version lists
+	// it active. The duty is stored when joining and does not depend on the
+	// status, so a device that was revoked before pinning and then sees an
+	// ACL version that lists it active again (e.g. after a reorg) still
+	// waits: there is no trust-on-first-use fallback (section 9). A device
+	// that created the club, recovered with the root key or joined before
+	// the checkpoint has no duty.
+	awaitsCheckpoint := required && !pinned
+	seen := map[[32]byte]uint64{}
+	for _, cand := range cands {
+		if e, ok := layout.Parse(cand.Path); ok && e.Kind == layout.KindACL {
+			seen[sha256.Sum256(cand.Raw)] = e.Version
+		}
 	}
 
 	res := &RefreshResult{Rejected: rejected}
@@ -444,10 +504,30 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			if !d.Active() {
 				status = StatusRevoked
 			}
+		} else if pinned || !awaitsCheckpoint {
+			// A root-signed fork resolution selected a branch that does not
+			// admit this device (§8.4), or a device without a checkpoint duty
+			// (it created the club, recovered with the root key or joined
+			// before the checkpoint; also one an older app already set back
+			// to "joining") is missing from a competing ACL version: it is
+			// not a member. It never falls back to "joining", which would
+			// let a join step remove its local club state and unsent
+			// changes. A later version that lists it active makes it a
+			// member again.
+			status = StatusRevoked
 		}
 	}
+	// The device is in the ACL (or was revoked or left out by a fork
+	// resolution): the safety code exchange is over, whether or not the
+	// checkpoint is pinned yet (ADR 0006, section 4, new device step 5).
+	admitted := status != StatusJoining
+	if awaitsCheckpoint && status == StatusMember {
+		status = StatusJoining
+	}
 	res.Head = head
-	if status == StatusJoining && c.status == StatusJoining {
+	// Only a device with a pending join (the duty, nothing pinned) can have
+	// its request rejected; leaving removes its local club state.
+	if awaitsCheckpoint && status == StatusJoining && c.status == StatusJoining {
 		rejected, err := c.rejected(ctx, head)
 		if err != nil {
 			return nil, err
@@ -458,9 +538,12 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			}
 			return nil, ErrJoinRejected
 		}
-		// Challenge and reveal of the safety code (ADR 0006, section 4).
-		if err := c.joinProgress(ctx); err != nil {
-			return nil, err
+		// Challenge and reveal of the safety code (ADR 0006, section 4),
+		// until the device is admitted.
+		if !admitted {
+			if err := c.joinProgress(ctx); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -490,16 +573,19 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	c.chain, c.status = chain, status
+	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
 
-	if status != StatusJoining {
-		// Admitted (and maybe revoked since): remove the reveal and a leftover request (ADR 0006,
+	if admitted {
+		// Admitted (and maybe revoked since; the checkpoint may still be
+		// pending): remove the reveal and a leftover request (ADR 0006,
 		// section 4, new device step 5).
-		if err := c.finishJoin(ctx); err != nil {
+		if err := c.finishHandshake(ctx); err != nil {
 			return nil, err
 		}
 	}
-	if head != nil {
+	// No scope key is fetched or unwrapped before the checkpoint is pinned,
+	// whatever the status.
+	if head != nil && status != StatusJoining && !awaitsCheckpoint {
 		if err := c.syncKeys(ctx, head, res); err != nil {
 			return nil, err
 		}

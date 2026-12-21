@@ -764,6 +764,8 @@
             "badKeys": "Some key files in the storage location are damaged or do not match. Ask the board to check.",
             "quarantined": "Changes from {{count}} device(s) failed verification and were stopped. Ask the board to check.",
             "clockWarnings": "{{count}} device(s) sent changes with a clock far in the future. Ask the board to check the device clocks.",
+            "purges": "Final erasures: {{count}}",
+            "purgeWarnings": "Security warning: please check {{count}} final erasure(s).",
             "settings": "Settings"
         },
         "folder": {
@@ -1047,6 +1049,48 @@
                 "groups": "Group",
                 "roles": "Role",
                 "sections": "Section"
+            }
+        },
+        "purges": {
+            "title": "Final erasures",
+            "intro": "This list shows every final erasure this device took over from another device, from a change or from a snapshot. Erased values are not shown: they no longer exist on this device.",
+            "none": "This device has not taken over any final erasure yet.",
+            "time": "Time",
+            "table": "What",
+            "member": "Member",
+            "author": "From device",
+            "source": "Source",
+            "sourceOp": "Change",
+            "sourceSnapshot": "Snapshot",
+            "memberDeleted": "deleted",
+            "memberUnknown": "unknown",
+            "unknownDevice": "Unknown device {{id}}",
+            "removedDevice": "{{name}} (removed)",
+            "claimedBy": "Erased according to the snapshot by: {{device}} (not verified)",
+            "warningSummary": "{{count}} security warning(s): please check the marked erasures with the person who owns the named device. If they cannot explain an erasure, remove the device from the club.",
+            "toDevices": "People & devices",
+            "warningOp": "Security warning: {{device}} erased this entry for good, although the member was not known here as having left or been deleted, or the entry is unknown on this device.",
+            "warningSnapshot": "Security warning: the snapshot of {{device}} contains this erasure (according to the snapshot by {{purgeDevice}}). The member was not known here as having left or been deleted, or this device could not compare the erasure with its own state.",
+            "warningNotReceived": {
+                "newer": "This device did not receive this erasure itself. It comes from the snapshot of {{device}} (erased according to the snapshot by {{purgeDevice}}) and is newer than this device's last verified state.",
+                "older": "This device did not receive this erasure itself. It comes from the snapshot of {{device}} (erased according to the snapshot by {{purgeDevice}}) and is older than this device's last verified state.",
+                "unknown": "This device did not receive this erasure itself. It comes from the snapshot of {{device}} (erased according to the snapshot by {{purgeDevice}}). This device's last verified state is not known."
+            },
+            "tables": {
+                "members": "Member (master data)",
+                "member_roles": "Roles of a member",
+                "member_groups": "Groups of a member",
+                "member_sections": "Sections of a member",
+                "member_honors": "Honor",
+                "member_membership": "Membership",
+                "member_qualifications": "Qualification",
+                "household_members": "Household membership",
+                "event_attendance": "Attendance",
+                "member_contacts": "Contact details",
+                "member_guardians": "Guardians",
+                "member_bank_details": "Bank details",
+                "member_sepa_mandates": "SEPA mandate",
+                "inventory_loans": "Loan"
             }
         },
         "setup": {

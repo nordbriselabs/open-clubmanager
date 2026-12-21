@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -81,11 +82,55 @@ func (l *LocalFolder) Get(_ context.Context, p string) ([]byte, error) {
 	if err := CheckPath(p); err != nil {
 		return nil, err
 	}
-	b, err := l.root.ReadFile(p)
+	f, err := l.openRegular(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// GetLimited reads from the open file, not by its reported size, so a file
+// that grows meanwhile is still cut off after limit+1 bytes.
+func (l *LocalFolder) GetLimited(_ context.Context, p string, limit int64) ([]byte, error) {
+	if err := CheckPath(p); err != nil {
+		return nil, err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("transport: negative limit %d", limit)
+	}
+	f, err := l.openRegular(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readLimited(f, limit)
+}
+
+// openRegular opens p for reading only if it is a regular file. Anyone with
+// access to the folder can swap a file for a named pipe between List and
+// open; a plain open would then wait for a writer forever. On Unix the open
+// does not block (O_NONBLOCK), and the type is checked on the open file, so
+// the check and the read see the same file. Anything but a regular file is
+// reported as ErrNotExist, like a file that vanished after List.
+func (l *LocalFolder) openRegular(p string) (*os.File, error) {
+	f, err := l.root.OpenFile(p, os.O_RDONLY|openNonblock, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", ErrNotExist, p)
 	}
-	return b, err
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrNotExist, p)
+	}
+	return f, nil
 }
 
 // Create writes the file as required by §18.2: into a ".tmp-<random>" file in

@@ -1657,6 +1657,52 @@
         }
     },
     "collaboration": {
+        "popover": {
+            "purges": "Effacements définitifs : {{count}}",
+            "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s)."
+        },
+        "purges": {
+            "title": "Effacements définitifs",
+            "intro": "Cette liste montre chaque effacement définitif que cet appareil a repris d'un autre appareil, à partir d'une modification ou d'un instantané. Les valeurs effacées ne sont pas affichées : elles n'existent plus sur cet appareil.",
+            "none": "Cet appareil n'a encore repris aucun effacement définitif.",
+            "time": "Date",
+            "table": "Quoi",
+            "member": "Membre",
+            "author": "De l'appareil",
+            "source": "Source",
+            "sourceOp": "Modification",
+            "sourceSnapshot": "Instantané",
+            "memberDeleted": "supprimé",
+            "memberUnknown": "inconnu",
+            "unknownDevice": "Appareil inconnu {{id}}",
+            "removedDevice": "{{name}} (retiré)",
+            "claimedBy": "Effacé selon l'instantané par : {{device}} (non vérifié)",
+            "warningSummary": "{{count}} avertissement(s) de sécurité : vérifiez les effacements marqués avec la personne à qui appartient l'appareil indiqué. Si elle ne peut pas expliquer un effacement, retirez l'appareil de l'association.",
+            "toDevices": "Personnes et appareils",
+            "warningOp": "Avertissement de sécurité : {{device}} a effacé définitivement cette entrée, alors que le membre n'était pas connu ici comme sorti ou supprimé, ou que l'entrée est inconnue sur cet appareil.",
+            "warningSnapshot": "Avertissement de sécurité : l'instantané de {{device}} contient cet effacement (selon l'instantané par {{purgeDevice}}). Le membre n'était pas connu ici comme sorti ou supprimé, ou cet appareil n'a pas pu comparer l'effacement avec son propre état.",
+            "warningNotReceived": {
+                "newer": "Cet appareil n'a pas reçu lui-même cet effacement. Il provient de l'instantané de {{device}} (effacé selon l'instantané par {{purgeDevice}}) et est plus récent que le dernier état vérifié de cet appareil.",
+                "older": "Cet appareil n'a pas reçu lui-même cet effacement. Il provient de l'instantané de {{device}} (effacé selon l'instantané par {{purgeDevice}}) et est plus ancien que le dernier état vérifié de cet appareil.",
+                "unknown": "Cet appareil n'a pas reçu lui-même cet effacement. Il provient de l'instantané de {{device}} (effacé selon l'instantané par {{purgeDevice}}). Le dernier état vérifié de cet appareil n'est pas connu."
+            },
+            "tables": {
+                "members": "Membre (données de base)",
+                "member_roles": "Rôles d'un membre",
+                "member_groups": "Groupes d'un membre",
+                "member_sections": "Sections d'un membre",
+                "member_honors": "Distinction",
+                "member_membership": "Adhésion",
+                "member_qualifications": "Qualification",
+                "household_members": "Appartenance au foyer",
+                "event_attendance": "Présence",
+                "member_contacts": "Coordonnées",
+                "member_guardians": "Représentants légaux",
+                "member_bank_details": "Coordonnées bancaires",
+                "member_sepa_mandates": "Mandat SEPA",
+                "inventory_loans": "Prêt"
+            }
+        },
         "status": {
             "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },

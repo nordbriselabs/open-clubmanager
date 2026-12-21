@@ -1,0 +1,112 @@
+{
+  "type": "ocm.acl",
+  "club_id": "0190f5c2-7b1e-7c3a-9d2e-4b8a1f6e3c21",
+  "version": 3,
+  "prev": "sha256:ZD9S0zp7-KakpFWWi9t5IcYWkOL29FGRGXq-bvReHEA",
+  "author": "5efgxsgi3ix3bpeqqdba6cwzwi",
+  "created_hlc": "019a00050000-0000",
+  "roles": {
+    "board": {
+      "admin": "rw",
+      "finance": "rw",
+      "inventory": "rw",
+      "members.bank": "rw",
+      "members.contact": "rw",
+      "members.core": "rw"
+    },
+    "coach": {
+      "inventory": "r",
+      "members.core": "r"
+    },
+    "equipment_manager": {
+      "inventory": "rw",
+      "members.core": "r"
+    },
+    "secretary": {
+      "inventory": "r",
+      "members.contact": "rw",
+      "members.core": "rw"
+    },
+    "treasurer": {
+      "finance": "rw",
+      "inventory": "r",
+      "members.bank": "rw",
+      "members.contact": "r",
+      "members.core": "r"
+    }
+  },
+  "devices": [
+    {
+      "device_id": "5efgxsgi3ix3bpeqqdba6cwzwi",
+      "sign_pub": "NLO6JChZziw76J1Gab5CIUSGuheqk3ZSQ-sxEiNV9Fc",
+      "age_recipient": "age1nayw6l5q9pc0t9pqe6hrj6cjzergex5al877z68pnl2lptjd940snk8gvt",
+      "person": "Testperson A",
+      "device_name": "Laptop",
+      "role": "board",
+      "status": "active",
+      "added_in": 1
+    },
+    {
+      "device_id": "r7tmwwcd57cbzwnxz6eunmc4my",
+      "sign_pub": "EgsxAawcM0d0xEuf6fvuawpa7g-_f7OGHKlNuryk6MY",
+      "age_recipient": "age1arh6xwegfvfzexklx8auzurk8d9e7l5w00q9jfatt7m8r9ktm9ms5gc6g9",
+      "person": "Testperson B",
+      "role": "treasurer",
+      "status": "revoked",
+      "added_in": 2,
+      "revoked_in": 3,
+      "cutoff": {
+        "finance": {
+          "seq": 1,
+          "hash": "sha256:CFPn49n7TlgnIaGltSOi7B7AUeh_pX6Guri2Wz3zmCU"
+        },
+        "members.bank": {
+          "seq": 0,
+          "hash": null
+        }
+      }
+    }
+  ],
+  "epochs": {
+    "admin": 1,
+    "finance": 2,
+    "inventory": 2,
+    "members.bank": 2,
+    "members.contact": 2,
+    "members.core": 2
+  },
+  "clock_epochs": {
+    "admin": 1,
+    "finance": 1,
+    "inventory": 1,
+    "members.bank": 1,
+    "members.contact": 1,
+    "members.core": 1
+  },
+  "key_checks": {
+    "admin": [
+      "sha256:bJFKS-Xruj9kPkj96WbhrkF79rQ60ESyFJfVbUrOvzA"
+    ],
+    "finance": [
+      "sha256:hPiHKNJLa_LpuaGa-dKMVmeSkGfLeA2vPi-7qpDBQS8",
+      "sha256:XlUU6xMSi3dB7Z0rPpmr_RGsxk7zHXT3mSedbR-tViE"
+    ],
+    "inventory": [
+      "sha256:Tbts2xu8exV7oyPOxubmTThJfFyyYRJuLWzbWIClImU",
+      "sha256:fLhqlNcQw-AMIc9cqqkH_ObwpcVWRJOSrvEDPrYP0-A"
+    ],
+    "members.bank": [
+      "sha256:OGT8n8ahaGinFV7vzAXoED-fbBxhxzQiL6MpWSrU4rE",
+      "sha256:oezXtZx4a_LAwbhKECEksrvvhgFBPheNQie9TwQQFv4"
+    ],
+    "members.contact": [
+      "sha256:HvKhO68bZm1SF4FH1zJVAibWBLsADndLlDXITJukEho",
+      "sha256:RygIU5epixgxNuD2fv3uLevENovEgEEXVZKvvQibrWQ"
+    ],
+    "members.core": [
+      "sha256:M1GpVWzGQwqRX24XZqrUgV8RZh7d3XkvDy85c46e_WY",
+      "sha256:SYBxnZhWfVrIqZ9PQn2jRXmhqol1a4HK4ncqMMIpfXY"
+    ]
+  },
+  "min_schema": 1
+}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -45,35 +44,17 @@ func writeDBAtVersion(t *testing.T, path string, version int64) {
 	}
 }
 
-// previousVersion returns the version of the migration just before the
-// newest one. Version numbers may have gaps, so it is not always latest-1.
+// previousVersion returns the schema version just before the newest one.
 func previousVersion(t *testing.T) int64 {
 	t.Helper()
-	entries, err := embedMigrations.ReadDir("migrations")
+	latest, err := LatestVersion()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var latest, prev int64
-	for _, e := range entries {
-		prefix, _, ok := strings.Cut(e.Name(), "_")
-		if !ok || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		v, err := strconv.ParseInt(prefix, 10, 64)
-		if err != nil {
-			t.Fatalf("migration %s: %v", e.Name(), err)
-		}
-		switch {
-		case v > latest:
-			latest, prev = v, latest
-		case v > prev && v < latest:
-			prev = v
-		}
+	if latest < 2 {
+		t.Fatalf("need at least two migrations, have %d", latest)
 	}
-	if prev == 0 {
-		t.Fatalf("need at least two migrations, newest is %d", latest)
-	}
-	return prev
+	return latest - 1
 }
 
 // schemaVersion reads the schema version of the database file at path.

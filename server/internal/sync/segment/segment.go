@@ -42,6 +42,9 @@ const (
 
 	prefixLen = 8
 	sigLen    = ed25519.SignatureSize
+
+	// MaxFile is the size of the largest file that Parse accepts.
+	MaxFile = prefixLen + MaxHeader + MaxCiphertext + sigLen
 )
 
 // SnapshotType is the "type" of a snapshot header.
@@ -343,18 +346,20 @@ func Seal(header any, nonceB64 string, plaintext, key []byte, priv ed25519.Priva
 func EncodeOps(ops []op.Op) ([]byte, error) { return json.Marshal(ops) }
 
 // DecodeOps parses the plaintext of a segment strictly (§3): invalid UTF-8,
-// duplicate keys, unknown fields and trailing data are rejected.
+// duplicate keys, unknown fields and trailing data are rejected, and so is
+// a number in pk or set that is neither an int64 nor a finite float64 (§10,
+// op.ErrNumber).
 func DecodeOps(plain []byte) ([]op.Op, error) {
 	var ops []op.Op
 	if err := wire.DecodeStrict(plain, &ops); err != nil {
 		return nil, fmt.Errorf("%w: ops: %v", ErrMalformed, err)
 	}
 	for i := range ops {
-		for k, v := range ops[i].PK {
-			ops[i].PK[k] = op.Normalize(v)
+		if err := op.NormalizeMap(ops[i].PK); err != nil {
+			return nil, fmt.Errorf("%w: op %d pk: %w", ErrMalformed, i, err)
 		}
-		for k, v := range ops[i].Set {
-			ops[i].Set[k] = op.Normalize(v)
+		if err := op.NormalizeMap(ops[i].Set); err != nil {
+			return nil, fmt.Errorf("%w: op %d set: %w", ErrMalformed, i, err)
 		}
 	}
 	return ops, nil

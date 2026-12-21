@@ -157,9 +157,7 @@ func TestRestoreOfOlderBackupKeepsHighWaterMarks(t *testing.T) {
 	// writes more segments, the last one not yet uploaded.
 	m := newNode(t, "m", tr)
 	m.join(used.Code)
-	if _, err := a.approve(m); err != nil {
-		t.Fatal(err)
-	}
+	a.approveOnly(m)
 	if err := a.club.WithdrawInvite(ctx, wire.EncodeB64(withdrawn.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -642,6 +640,9 @@ func TestBlockedClubAdminActionsWriteNothing(t *testing.T) {
 	}
 	if _, err := c.ChangeRole(ctx, m.dev.ID, acl.RoleBoard); !errors.Is(err, ErrSyncBlocked) {
 		t.Errorf("change role: %v", err)
+	}
+	if _, err := c.ReceiveCheckpoint(ctx); !errors.Is(err, ErrSyncBlocked) {
+		t.Errorf("receive checkpoint: %v", err)
 	}
 	if after := queryString(t, blocked, `SELECT group_concat(invite_id || coalesce(used_at, '')) FROM sync_invites`); after != before {
 		t.Errorf("invites changed: %q -> %q", before, after)

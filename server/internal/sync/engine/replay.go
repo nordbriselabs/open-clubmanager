@@ -1,0 +1,243 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+)
+
+// ReplayVerdict is the outcome of the replay check of a snapshot (ADR 0004
+// section 8, condition 2; ADR 0005 section 6). Only ReplayEqual says that the
+// snapshot matches its history; its zero value is not ReplayEqual.
+type ReplayVerdict int
+
+const (
+	// ReplayNotApplicable: there is no usable valid snapshot S0 other than
+	// C that C covers, so there is nothing to replay from.
+	ReplayNotApplicable ReplayVerdict = iota
+	// ReplaySegmentMissing: a segment between S0's and C's frontiers is not
+	// in the folder.
+	ReplaySegmentMissing
+	// ReplaySegmentInvalid: a segment between S0's and C's frontiers fails
+	// or cannot yet pass verification (§13.2), or the stream does not end at
+	// the hash C names for it (also when S0 and C name the same position of
+	// a stream with different hashes).
+	ReplaySegmentInvalid
+	// ReplayDifferent: the replay yields another state than C.
+	ReplayDifferent
+	// ReplayEqual: the replay yields the state of C.
+	ReplayEqual
+)
+
+// ReplayResult is the outcome of compareReplay. It names files, streams and,
+// for a difference, table, primary key and column; never a value.
+type ReplayResult struct {
+	Verdict ReplayVerdict
+	// Base is the path of S0, if one was found.
+	Base string
+	// Device and Seq name the segment for ReplaySegmentMissing and
+	// ReplaySegmentInvalid.
+	Device string
+	Seq    uint64
+	// Diff is set for ReplayDifferent.
+	Diff *replica.Difference
+	// FloorConflicts lists, oldest first, the snapshots replayBase skipped
+	// as S0 because they name a floor's seq with another hash; nil without
+	// floors.
+	FloorConflicts []FloorConflict
+}
+
+// FloorConflict names a validly signed snapshot that names the seq of a
+// floor of the pinned enrollment checkpoint with another hash than the
+// floor: a fork or equivocation by a key holder.
+type FloorConflict struct {
+	// Path is the snapshot's path.
+	Path string
+	// Author is the snapshot's author.
+	Author string
+}
+
+// compareReplay checks the verified snapshot c of scope s against the replay
+// of its history (ADR 0004 section 8, condition 2; ADR 0005 section 6). As
+// replay base S0 it takes the oldest valid usable snapshot other than c that
+// c covers (S0.frontier[d] ≤ c.frontier[d] for every stream d). It verifies
+// every segment after S0's frontiers up to c's frontiers (§13.2) and
+// compares the normalized states in memory (replica.CompareReplay). Without
+// S0, or with a covered segment missing or failing verification, the result
+// is never ReplayEqual. It reads the folder and the local database but
+// writes neither. It runs within a sync run (scope keys of the run).
+func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
+	return e.compareReplayFrom(ctx, chain, s, c, false, nil)
+}
+
+// compareReplayFrom is compareReplay; with older set, S0 must also be older
+// than c by its HLC, as on joining (ADR 0005 section 6: "an older usable
+// snapshot S0 that it covers"). floors are the floors of the scope's entry
+// in the pinned enrollment checkpoint, or nil without one (replayBase).
+func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor) (ReplayResult, error) {
+	files, err := e.listSegments(ctx)
+	if err != nil {
+		return ReplayResult{}, err
+	}
+	segs := map[string]map[uint64]string{}
+	for d, byScope := range files {
+		if len(byScope[s]) > 0 {
+			segs[d] = byScope[s]
+		}
+	}
+	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors)
+	if err != nil {
+		return ReplayResult{}, err
+	}
+	if s0 == nil {
+		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
+	}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts}
+	var changes []replica.Change
+	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
+		to := c.hdr.Streams[d]
+		from := s0.hdr.Streams[d]
+		prev := frontierHash(from)
+		for seq := from.Seq + 1; seq <= to.Seq; seq++ {
+			res.Device, res.Seq = d, seq
+			path, ok := segs[d][seq]
+			if !ok {
+				res.Verdict = ReplaySegmentMissing
+				return res, nil
+			}
+			raw, err := e.Tr.Get(ctx, path)
+			if errors.Is(err, transport.ErrNotExist) {
+				res.Verdict = ReplaySegmentMissing
+				return res, nil
+			}
+			if err != nil {
+				return ReplayResult{}, err
+			}
+			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
+			if err != nil {
+				return ReplayResult{}, err
+			}
+			if chk.verdict != accept {
+				res.Verdict = ReplaySegmentInvalid
+				return res, nil
+			}
+			for _, o := range chk.ops {
+				changes = append(changes, replica.FromOp(o, chk.clockEpoch, d))
+			}
+			prev = chk.hash
+		}
+		// Also with no segment between them: S0 and C at the same position
+		// of a stream must name the same segment there.
+		if to.Seq > 0 && prev != frontierHash(to) {
+			res.Device, res.Seq = d, to.Seq
+			res.Verdict = ReplaySegmentInvalid
+			return res, nil
+		}
+	}
+	res.Device, res.Seq = "", 0
+	diff, err := replica.CompareReplay(ctx, s, c.state, s0.state, changes)
+	if err != nil {
+		return ReplayResult{}, err
+	}
+	if diff != nil {
+		res.Verdict, res.Diff = ReplayDifferent, diff
+		return res, nil
+	}
+	res.Verdict = ReplayEqual
+	return res, nil
+}
+
+// replayBase returns S0 for c: the oldest snapshot of s other than c that
+// passes every check of §15.1, is covered by c and is usable with the
+// segments segs of the scope; with older, also older than c by its HLC; nil
+// if there is none. With floors (a scope of the pinned enrollment
+// checkpoint, on joining and on a rebuild), a snapshot that names a floor's
+// seq with another hash (floorConflict) is never S0: it contradicts the
+// state the admin verified, and as S0 it would make every honest base fail
+// the comparison at that seq (ADR 0005 sections 6 and 7). Skipping it is
+// the same as its file being gone, which any folder writer can cause; a
+// base it was refused as is never used either (searchBase, pinnedSnapshot).
+// A skipped snapshot is still a signed contradiction of the verified state:
+// replayBase returns those it skipped before S0, oldest first, and the
+// caller reports them with a security warning (replayAccepts).
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor) (*base, []FloorConflict, error) {
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	var conflicts []FloorConflict
+	for _, cand := range cands {
+		if cand.path == c.path || (older && cand.en.HLC >= c.hdr.HLC) {
+			continue
+		}
+		raw, err := e.Tr.Get(ctx, cand.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		// b is also set for a snapshot that fails §15.1 only at the cutoff of
+		// a revoked device (snapCutoff): never S0, but reported like a valid
+		// one when it names a floor lowered to that cutoff with another hash.
+		b, issue, err := e.checkSnapshot(ctx, chain, cand.en, raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		if b == nil || !covers(c.hdr.Streams, b.hdr.Streams) || !usable(b.hdr.Streams, segs) {
+			continue
+		}
+		if floorConflict(b.hdr.Streams, floors) {
+			conflicts = append(conflicts, FloorConflict{Path: cand.path, Author: b.hdr.DeviceID})
+			continue
+		}
+		if issue != snapOK {
+			continue
+		}
+		b.path = cand.path
+		return b, conflicts, nil
+	}
+	return nil, conflicts, nil
+}
+
+// covers reports whether frontiers c are at or beyond frontiers s for every
+// stream; a missing frontier counts as 0.
+func covers(c, s map[string]segment.Frontier) bool {
+	for d, fr := range s {
+		if fr.Seq > c[d].Seq {
+			return false
+		}
+	}
+	return true
+}
+
+// usable reports whether, for every stream of the scope, the segments after
+// frontiers are present without gap up to the newest one (ADR 0004 section
+// 7).
+func usable(frontiers map[string]segment.Frontier, segs map[string]map[uint64]string) bool {
+	for d, seqs := range segs {
+		newest := slices.Max(slices.Collect(maps.Keys(seqs)))
+		for q := frontiers[d].Seq + 1; q <= newest; q++ {
+			if _, ok := seqs[q]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// frontierHash returns the hash of the segment at a frontier, "" at 0.
+func frontierHash(fr segment.Frontier) string {
+	if fr.Seq == 0 || fr.Hash == nil {
+		return ""
+	}
+	return *fr.Hash
+}

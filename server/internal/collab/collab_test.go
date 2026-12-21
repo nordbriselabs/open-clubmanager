@@ -13,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club/clubtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -73,6 +74,46 @@ func exchange(t *testing.T, a, b *node) string {
 		t.Fatalf("b after the challenge: %+v, %v", st, err)
 	}
 	return st.Code
+}
+
+// approve approves the request of deviceID on admin a with the safety code
+// and writes the enrollment checkpoint that the admin side (#379) will
+// write. It returns the confirmation code.
+func (a *node) approve(t *testing.T, deviceID, safety string) string {
+	t.Helper()
+	ctx := context.Background()
+	h, err := clubtest.RequestHash(ctx, a.svc.tr, deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.svc.Approve(ctx, deviceID, safety); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := clubtest.Checkpoint(a.svc.club, deviceID, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := clubtest.Write(ctx, a.svc.club, a.svc.tr, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+// confirm lets the approved device n fix its checkpoint, types the code and
+// syncs again. It returns the status after that sync.
+func (n *node) confirm(t *testing.T, code string) *Status {
+	t.Helper()
+	st := n.sync(t)
+	if st.Mode != "joining" || st.Checkpoint == nil || st.Checkpoint.State != club.CheckpointFixed || st.Checkpoint.Receipt == "" ||
+		st.Permissions[db.ScopeMembersCore] != PermNone {
+		t.Fatalf("approved device before the code: %+v (checkpoint %+v)", st, st.Checkpoint)
+	}
+	cs, err := n.svc.EnterCheckpointCode(context.Background(), code)
+	if err != nil || cs.State != club.CheckpointPinned {
+		t.Fatalf("code: %+v, %v", cs, err)
+	}
+	return n.sync(t)
 }
 
 func TestCreateInviteJoinApprove(t *testing.T) {
@@ -138,11 +179,9 @@ func TestCreateInviteJoinApprove(t *testing.T) {
 	if err := a.svc.Approve(ctx, reqs[0].DeviceID, wrong); !errors.Is(err, ErrWrongSafetyCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if err := a.svc.Approve(ctx, reqs[0].DeviceID, safety[:3]+" "+safety[3:]); err != nil {
-		t.Fatal(err)
-	}
+	code := a.approve(t, reqs[0].DeviceID, safety[:3]+" "+safety[3:])
 
-	st = b.sync(t)
+	st = b.confirm(t, code)
 	if st.Mode != "member" || st.Role != acl.RoleTreasurer || st.IsAdmin ||
 		st.Permissions[db.ScopeMembersBank] != PermWrite || st.Permissions[db.ScopeMembersCore] != PermRead ||
 		st.Permissions[db.ScopeAdmin] != PermNone {
@@ -203,6 +242,80 @@ func TestTooManyWrongCodesRejects(t *testing.T) {
 	}
 	if err := a.svc.Approve(ctx, id, safety); !errors.Is(err, club.ErrNoRequest) {
 		t.Fatalf("approve after rejection: %v", err)
+	}
+}
+
+// A scope whose rebuild after a revocation is pending counts as incomplete
+// from the stored state, also after a restart, when no sync report is held
+// (§17.4).
+func TestIncompleteAreasFromPendingRebuilds(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.status(t); st.IncompleteAreas != 0 {
+		t.Fatalf("incomplete areas before any pending rebuild: %d", st.IncompleteAreas)
+	}
+	for _, sc := range []db.Scope{db.ScopeMembersCore, db.ScopeFinance} {
+		if _, err := a.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES (?, 'dev-x', 'members.core', 'no_base')`, sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := restarted.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.IncompleteAreas != 2 {
+		t.Fatalf("incomplete areas after restart = %d, want 2", st.IncompleteAreas)
+	}
+	// The same scope reported by the last sync is counted once.
+	restarted.mu.Lock()
+	restarted.incomplete = []db.Scope{db.ScopeFinance, db.ScopeInventory}
+	restarted.mu.Unlock()
+	if st, err := restarted.Status(ctx); err != nil || st.IncompleteAreas != 3 {
+		t.Fatalf("incomplete areas with a report = %+v, %v, want 3", st, err)
+	}
+}
+
+// A scope with a floor of the pinned enrollment checkpoint not reached
+// counts as incomplete from the stored state, also after a restart; a
+// reached floor does not, and a scope also pending a rebuild counts once
+// (ADR 0005, section 6).
+func TestIncompleteAreasFromUnreachedFloors(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []struct {
+		scope   db.Scope
+		reached any
+	}{{db.ScopeMembersCore, nil}, {db.ScopeFinance, nil}, {db.ScopeInventory, "2025-03-01T08:15:00.000Z"}} {
+		if _, err := a.conn.Exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, reached_at) VALUES (?, 'dev-x', 2, 'sha256:floor', ?)`,
+			f.scope, f.reached); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES (?, 'dev-x', 'members.core', 'no_base')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := restarted.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.IncompleteAreas != 2 {
+		t.Fatalf("incomplete areas after restart = %d, want 2", st.IncompleteAreas)
 	}
 }
 
@@ -354,10 +467,7 @@ func TestSyncExchangesData(t *testing.T) {
 		t.Fatal(err)
 	}
 	safety := exchange(t, a, b)
-	if err := a.svc.Approve(ctx, a.svc.Requests()[0].DeviceID, safety); err != nil {
-		t.Fatal(err)
-	}
-	st := b.sync(t)
+	st := b.confirm(t, a.approve(t, a.svc.Requests()[0].DeviceID, safety))
 	if st.Mode != "member" || st.IncompleteAreas != 0 || st.LastError != "" {
 		t.Fatalf("b status %+v", st)
 	}
@@ -453,10 +563,7 @@ func TestJoinOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	safety := exchange(t, a, b)
-	if err := a.svc.Approve(ctx, a.svc.Requests()[0].DeviceID, safety); err != nil {
-		t.Fatal(err)
-	}
-	if st := b.sync(t); st.Mode != "member" || st.Role != acl.RoleCoach {
+	if st := b.confirm(t, a.approve(t, a.svc.Requests()[0].DeviceID, safety)); st.Mode != "member" || st.Role != acl.RoleCoach {
 		t.Fatalf("after approval: %+v", st)
 	}
 
@@ -473,5 +580,59 @@ func TestJoinOutcomes(t *testing.T) {
 	}
 	if st := c.sync(t); st.Mode != "local" || st.JoinFailed != JoinFailedForeignChallenge || st.JoinRejected {
 		t.Fatalf("after a foreign challenge: %+v", st)
+	}
+}
+
+func TestJoinFailsAtTheCheckpoint(t *testing.T) {
+	// Three wrong confirmation codes: the device leaves the club, and the
+	// status names the reason with a security warning until the next join.
+	ctx := context.Background()
+	shared := t.TempDir()
+	a, b := newNode(t), newNode(t)
+	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "B", "PC", "pw-b", false); err != nil {
+		t.Fatal(err)
+	}
+	safety := exchange(t, a, b)
+	code := a.approve(t, a.svc.Requests()[0].DeviceID, safety)
+	if _, err := b.svc.EnterCheckpointCode(ctx, code); !errors.Is(err, club.ErrNoCheckpointFixed) {
+		t.Fatalf("code before the file is fixed: %v", err)
+	}
+	if st := b.sync(t); st.Checkpoint == nil || st.Checkpoint.State != club.CheckpointFixed {
+		t.Fatalf("not fixed: %+v", st)
+	}
+	wrong := []byte(code)
+	wrong[0] = '0' + (wrong[0]-'0'+1)%10
+	for i := 1; i < club.MaxCodeAttempts; i++ {
+		if cs, err := b.svc.EnterCheckpointCode(ctx, string(wrong)); err != nil || !cs.WrongCode {
+			t.Fatalf("wrong code %d: %+v, %v", i, cs, err)
+		}
+	}
+	if _, err := b.svc.EnterCheckpointCode(ctx, string(wrong)); !errors.Is(err, club.ErrJoinFailed) {
+		t.Fatalf("third wrong code: %v", err)
+	}
+	st := b.status(t)
+	if st.Mode != "local" || st.JoinFailed != club.JoinFailedWrongCode || !st.JoinFailedWarning || st.ClubName != "" || st.Checkpoint != nil {
+		t.Fatalf("after the failed join: %+v", st)
+	}
+	if st := b.sync(t); st.JoinFailed != club.JoinFailedWrongCode {
+		t.Fatalf("reason lost after sync: %+v", st)
+	}
+	// A new join clears it.
+	inv, err = a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "B", "PC", "pw-b", false); err != nil {
+		t.Fatal(err)
+	}
+	if st := b.status(t); st.JoinFailed != "" || st.Mode != "joining" {
+		t.Fatalf("joining again: %+v", st)
 	}
 }

@@ -9,6 +9,7 @@ import (
 const (
 	dev   = "abcdefghijklmnopqrstuvwxyz"
 	hex64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	hex32 = "0123456789abcdef0123456789abcdef"
 )
 
 func TestParse(t *testing.T) {
@@ -28,6 +29,8 @@ func TestParse(t *testing.T) {
 		"invites/" + hex64 + ".json":                           {Kind: KindInvite, Marker: hex64},
 		"segments/" + dev + "/inventory/000000000001.seg":      {Kind: KindSegment, DeviceID: dev, Scope: db.ScopeInventory, Seq: 1},
 		"snapshots/admin/1/0000019a1b2c-0003-" + dev + ".snap": {Kind: KindSnapshot, Scope: db.ScopeAdmin, Epoch: 1, HLC: "0000019a1b2c-0003", DeviceID: dev},
+		"checkpoints/" + dev + "/" + hex32 + ".ckp":            {Kind: KindCheckpoint, DeviceID: dev, CheckpointID: hex32},
+		"checkpoints/" + dev + "/" + hex32 + ".done":           {Kind: KindCheckpointDone, DeviceID: dev, CheckpointID: hex32},
 	}
 	for p, want := range valid {
 		got, ok := Parse(p)
@@ -79,6 +82,30 @@ func TestParse(t *testing.T) {
 		"segments/" + dev + "/inventory/sub/000000000001.seg",
 		"segments/ABCDEFGHIJKLMNOPQRSTUVWXYZ/inventory/000000000001.seg",
 		"snapshots/admin/1/0000019a1b2c-0003.snap",
+		// Checkpoint files: only 32 lowercase hex characters plus the
+		// extension count (ADR 0005, sections 3 and 5).
+		"checkpoints/" + dev + "/" + hex32 + " (1).ckp",
+		"checkpoints/" + dev + "/" + hex32 + " (conflicted copy).ckp",
+		"checkpoints/" + dev + "/" + hex32 + "-Konflikt.ckp",
+		"checkpoints/" + dev + "/" + hex32 + ".ckp.tmp",
+		"checkpoints/" + dev + "/.tmp-" + hex32,
+		"checkpoints/" + dev + "/~" + hex32 + ".ckp",
+		"checkpoints/" + dev + "/.DS_Store",
+		"checkpoints/" + dev + "/Thumbs.db",
+		"checkpoints/" + dev + "/desktop.ini",
+		"checkpoints/.DS_Store",
+		"checkpoints/" + dev + "/" + hex32[:31] + ".ckp",
+		"checkpoints/" + dev + "/" + hex32 + "0.ckp",
+		"checkpoints/" + dev + "/0123456789ABCDEF0123456789abcdef.ckp",
+		"checkpoints/" + dev + "/" + hex32 + ".CKP",
+		"checkpoints/" + dev + "/" + hex32 + ".json",
+		"checkpoints/" + dev + "/" + hex32 + ".done.sig",
+		"checkpoints/" + dev + "/" + hex32,
+		"checkpoints/" + dev + "/sub/" + hex32 + ".ckp",
+		"checkpoints/" + dev + ".ckp",
+		"checkpoints/" + dev[:25] + "/" + hex32 + ".ckp",
+		"checkpoints/ABCDEFGHIJKLMNOPQRSTUVWXYZ/" + hex32 + ".ckp",
+		"checkpoints/" + hex32 + ".ckp",
 		"/club.json",
 		"./club.json",
 		"",
@@ -103,6 +130,14 @@ func TestPathsRoundTrip(t *testing.T) {
 		RevealPath(dev):                                            {Kind: KindReveal, DeviceID: dev},
 		SegmentPath(dev, db.ScopeFinance, 42):                      {Kind: KindSegment, DeviceID: dev, Scope: db.ScopeFinance, Seq: 42},
 		SnapshotPath(db.ScopeFinance, 2, "0000019a1b2c-0003", dev): {Kind: KindSnapshot, Scope: db.ScopeFinance, Epoch: 2, HLC: "0000019a1b2c-0003", DeviceID: dev},
+		CheckpointPath(dev, hex32):                                 {Kind: KindCheckpoint, DeviceID: dev, CheckpointID: hex32},
+		CheckpointDonePath(dev, hex32):                             {Kind: KindCheckpointDone, DeviceID: dev, CheckpointID: hex32},
+	}
+	if CheckpointPath(dev, hex32) != CheckpointDir(dev)+hex32+".ckp" || CheckpointDir(dev) != "checkpoints/"+dev+"/" {
+		t.Errorf("checkpoint paths %q, %q", CheckpointPath(dev, hex32), CheckpointDir(dev))
+	}
+	if !ValidCheckpointID(hex32) || ValidCheckpointID(hex32[:31]) || ValidCheckpointID("0123456789ABCDEF0123456789abcdef") {
+		t.Error("ValidCheckpointID")
 	}
 	for p, want := range cases {
 		if got, ok := Parse(p); !ok || got != want {

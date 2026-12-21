@@ -764,6 +764,8 @@
             "badKeys": "Einige Schlüsseldateien im Speicherort sind beschädigt oder passen nicht. Bitte den Vorstand, das zu prüfen.",
             "quarantined": "Änderungen von {{count}} Gerät(en) haben die Prüfung nicht bestanden und wurden angehalten. Bitte den Vorstand, das zu prüfen.",
             "clockWarnings": "{{count}} Gerät(e) haben Änderungen mit einer weit vorgehenden Uhr geschickt. Bitte den Vorstand, die Geräteuhren zu prüfen.",
+            "purges": "Endgültige Löschungen: {{count}}",
+            "purgeWarnings": "Sicherheitswarnung: {{count}} endgültige Löschung(en) bitte prüfen.",
             "settings": "Einstellungen"
         },
         "folder": {
@@ -1047,6 +1049,48 @@
                 "groups": "Gruppe",
                 "roles": "Rolle",
                 "sections": "Abteilung"
+            }
+        },
+        "purges": {
+            "title": "Endgültige Löschungen",
+            "intro": "Hier steht jede endgültige Löschung, die dieses Gerät von einem anderen Gerät übernommen hat – aus einer Änderung oder aus einer Momentaufnahme. Gelöschte Werte werden nicht angezeigt: Sie sind auf diesem Gerät nicht mehr vorhanden.",
+            "none": "Dieses Gerät hat noch keine endgültige Löschung übernommen.",
+            "time": "Zeitpunkt",
+            "table": "Was",
+            "member": "Mitglied",
+            "author": "Von Gerät",
+            "source": "Quelle",
+            "sourceOp": "Änderung",
+            "sourceSnapshot": "Momentaufnahme",
+            "memberDeleted": "gelöscht",
+            "memberUnknown": "unbekannt",
+            "unknownDevice": "Unbekanntes Gerät {{id}}",
+            "removedDevice": "{{name}} (entfernt)",
+            "claimedBy": "Löschung laut Momentaufnahme von: {{device}} (nicht geprüft)",
+            "warningSummary": "{{count}} Sicherheitswarnung(en): Bitte prüfe die markierten Löschungen mit der Person, der das genannte Gerät gehört. Kann sie eine Löschung nicht erklären, entferne das Gerät aus dem Verein.",
+            "toDevices": "Personen & Geräte",
+            "warningOp": "Sicherheitswarnung: {{device}} hat diesen Eintrag endgültig gelöscht, obwohl das Mitglied hier nicht als ausgetreten oder gelöscht bekannt war oder der Eintrag auf diesem Gerät unbekannt ist.",
+            "warningSnapshot": "Sicherheitswarnung: Die Momentaufnahme von {{device}} enthält diese Löschung (laut Momentaufnahme von {{purgeDevice}}). Das Mitglied war hier nicht als ausgetreten oder gelöscht bekannt, oder dieses Gerät konnte die Löschung nicht mit seinem eigenen Stand abgleichen.",
+            "warningNotReceived": {
+                "newer": "Dieses Gerät hat diese Löschung nicht selbst erhalten. Sie stammt aus der Momentaufnahme von {{device}} (Löschung laut Momentaufnahme von {{purgeDevice}}) und ist neuer als der letzte geprüfte Stand dieses Geräts.",
+                "older": "Dieses Gerät hat diese Löschung nicht selbst erhalten. Sie stammt aus der Momentaufnahme von {{device}} (Löschung laut Momentaufnahme von {{purgeDevice}}) und ist älter als der letzte geprüfte Stand dieses Geräts.",
+                "unknown": "Dieses Gerät hat diese Löschung nicht selbst erhalten. Sie stammt aus der Momentaufnahme von {{device}} (Löschung laut Momentaufnahme von {{purgeDevice}}). Der letzte geprüfte Stand dieses Geräts ist nicht bekannt."
+            },
+            "tables": {
+                "members": "Mitglied (Stammdaten)",
+                "member_roles": "Rollen eines Mitglieds",
+                "member_groups": "Gruppen eines Mitglieds",
+                "member_sections": "Abteilungen eines Mitglieds",
+                "member_honors": "Ehrung",
+                "member_membership": "Mitgliedschaft",
+                "member_qualifications": "Qualifikation",
+                "household_members": "Haushaltszugehörigkeit",
+                "event_attendance": "Anwesenheit",
+                "member_contacts": "Kontaktdaten",
+                "member_guardians": "Erziehungsberechtigte",
+                "member_bank_details": "Bankdaten",
+                "member_sepa_mandates": "SEPA-Mandat",
+                "inventory_loans": "Ausleihe"
             }
         },
         "setup": {

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,15 +101,17 @@ type Service struct {
 	busy   int
 	paused bool
 	idle   *sync.Cond
-	// incomplete is the number of readable scopes without a starting
-	// snapshot after the last sync.
-	incomplete int
+	// incomplete are the readable scopes without a starting snapshot after
+	// the last sync; Status adds the stored pending rebuilds.
+	incomplete []db.Scope
 	// joinRejected is set when an admin rejected this device's join request
 	// and the device left the club; cleared by the next join attempt.
 	joinRejected bool
-	// joinFailed is why a pending join ended otherwise (JoinFailed*), or "";
-	// cleared by the next join attempt.
-	joinFailed string
+	// joinFailed is set when this device's join failed at the enrollment
+	// checkpoint (ADR 0005, section 7) or in the safety code exchange
+	// (JoinFailedForeignChallenge, JoinFailedRestored; ADR 0006) and the
+	// device left the club; cleared by the next join attempt.
+	joinFailed *club.JoinFailedError
 }
 
 // New returns a service. Call Run to start background refreshes.
@@ -235,9 +239,9 @@ func (s *Service) closeLocked() {
 		_ = s.tr.Close()
 	}
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
+	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
 	s.lastSync = time.Time{}
-	s.joinRejected, s.joinFailed = false, ""
+	s.joinRejected, s.joinFailed = false, nil
 }
 
 // dropClubLocked forgets the open club after this device left it (join
@@ -247,7 +251,7 @@ func (s *Service) dropClubLocked() {
 		_ = s.tr.Close()
 	}
 	s.club, s.engine, s.tr, s.path = nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", 0
+	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
 	s.lastSync = time.Time{}
 }
 
@@ -415,18 +419,33 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	s.mu.Unlock()
 
 	// Refresh the ACL and keys, then exchange data (spec §13: flush the
-	// outbox, upload, pull and apply).
+	// outbox, upload, pull and apply). A joining device receives its
+	// enrollment checkpoint and pins it once its code was typed (ADR 0005);
+	// the engine exchanges nothing before that.
 	res, err := c.Refresh(ctx)
+	if err == nil && c.Status() == club.StatusJoining && c.AwaitsCheckpoint() {
+		_, err = c.JoinStep(ctx)
+	}
 	var rep *engine.Report
-	if err == nil {
-		rep, err = eng.Sync(ctx)
-	}
-	if err == nil && rep.UploadErr != nil {
-		err = rep.UploadErr
-	}
 	var reqs []club.JoinRequest
-	if err == nil && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
-		reqs, err = c.JoinRequests(ctx)
+	reqsRead := false
+	if err == nil {
+		var syncErr, finishErr, reqErr error
+		rep, syncErr = eng.Sync(ctx)
+		if syncErr == nil && rep.UploadErr != nil {
+			syncErr = rep.UploadErr
+		}
+		// A device that pinned its checkpoint writes its completion note
+		// until it read it back, then deletes the checkpoint file, on every
+		// sync (ADR 0005, section 3), also after a failed data exchange.
+		// The first attempt was made right after pinning.
+		finishErr = c.FinishJoin(ctx)
+		// Neither error keeps an admin device from seeing join requests.
+		if c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
+			reqs, reqErr = c.JoinRequests(ctx)
+		}
+		reqsRead = reqErr == nil
+		err = joinSyncErrors(syncErr, finishErr, reqErr)
 	}
 
 	s.mu.Lock()
@@ -440,27 +459,110 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		case errors.Is(err, club.ErrJoinRejected):
 			s.joinRejected = true
 		case errors.Is(err, club.ErrJoinForeignChallenge):
-			s.joinFailed = JoinFailedForeignChallenge
+			s.joinFailed = &club.JoinFailedError{Reason: JoinFailedForeignChallenge, SecurityWarning: true}
 		default:
-			s.joinFailed = JoinFailedRestored
+			s.joinFailed = &club.JoinFailedError{Reason: JoinFailedRestored}
 		}
 		s.mu.Unlock()
 		return s.Status(ctx)
 	}
+	if s.club == c && s.joinFailedLocked(err) {
+		s.mu.Unlock()
+		return s.Status(ctx)
+	}
 	if s.club == c {
+		if reqsRead {
+			s.requests = reqs
+		}
 		if err != nil {
 			s.lastErr = err.Error()
 		} else {
 			s.lastErr = ""
 			s.lastSync = s.Now()
-			s.requests = reqs
 			s.lostOwn += len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
-			s.incomplete = len(rep.Incomplete)
+			s.incomplete = slices.Clone(rep.Incomplete)
 		}
 	}
 	s.mu.Unlock()
 	return s.Status(ctx)
+}
+
+// syncErrors are the errors of several steps of one sync. Its message names
+// each distinct message once, since several steps often fail for the same
+// reason (a blocked club, an unreachable folder) and the message is shown
+// in the UI; Unwrap keeps every error for errors.Is and errors.As.
+type syncErrors []error
+
+func (e syncErrors) Error() string {
+	var b strings.Builder
+	seen := make(map[string]bool, len(e))
+	for _, err := range e {
+		msg := err.Error()
+		if seen[msg] {
+			continue
+		}
+		seen[msg] = true
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(msg)
+	}
+	return b.String()
+}
+
+func (e syncErrors) Unwrap() []error { return e }
+
+// joinSyncErrors is errors.Join with a de-duplicated message: nil for no
+// error, the error itself for one, else a syncErrors.
+func joinSyncErrors(errs ...error) error {
+	var out syncErrors
+	for _, err := range errs {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	switch len(out) {
+	case 0:
+		return nil
+	case 1:
+		return out[0]
+	}
+	return out
+}
+
+// joinFailedLocked forgets the club if err says the join failed at the
+// enrollment checkpoint; the club package already removed the local club
+// state. It reports whether it did. Callers hold s.mu.
+func (s *Service) joinFailedLocked(err error) bool {
+	var jf *club.JoinFailedError
+	if !errors.As(err, &jf) {
+		return false
+	}
+	s.dropClubLocked()
+	s.joinFailed = jf
+	return true
+}
+
+// EnterCheckpointCode checks the confirmation code the new member typed on
+// a joining device (ADR 0005, section 4) and pins the checkpoint once the
+// checks pass. The returned status says whether the code matched, how many
+// attempts are left and whether the device waits for the ACL version. If the
+// join failed, the club is forgotten and the error is a
+// *club.JoinFailedError; Status reports it.
+func (s *Service) EnterCheckpointCode(ctx context.Context, code string) (*club.CheckpointStatus, error) {
+	c, done, err := s.useClub()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	st, err := c.EnterCheckpointCode(ctx, code)
+	s.mu.Lock()
+	if s.club == c {
+		s.joinFailedLocked(err)
+	}
+	s.mu.Unlock()
+	return st, err
 }
 
 // Area permissions as the UI uses them.
@@ -477,9 +579,15 @@ type Status struct {
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
 	JoinRejected bool
-	// JoinFailed is set in local mode when a pending join ended otherwise
-	// (JoinFailedForeignChallenge, JoinFailedRestored).
-	JoinFailed string
+	// JoinFailed is the reason in local mode after this device's join failed
+	// at the enrollment checkpoint (club.JoinFailed*) or in the safety code
+	// exchange (JoinFailedForeignChallenge, JoinFailedRestored), or "".
+	// JoinFailedWarning is set when that failure is a security warning.
+	JoinFailed        string
+	JoinFailedWarning bool
+	// Checkpoint is the state of receiving the enrollment checkpoint while
+	// joining (receipt, attempts left), or nil.
+	Checkpoint *club.CheckpointStatus
 	// SyncBlocked is why sync is blocked after restoring a backup whose sync
 	// state could not be checked (club.Block*), or "". Until a database the
 	// block can be checked against is restored, nothing is exchanged with
@@ -525,7 +633,10 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Status{Mode: "local", Permissions: map[db.Scope]string{}, JoinRejected: s.joinRejected, JoinFailed: s.joinFailed}
+	st := &Status{Mode: "local", Permissions: map[db.Scope]string{}, JoinRejected: s.joinRejected}
+	if s.joinFailed != nil {
+		st.JoinFailed, st.JoinFailedWarning = s.joinFailed.Reason, s.joinFailed.SecurityWarning
+	}
 	for _, sc := range db.Scopes {
 		st.Permissions[sc] = PermWrite
 	}
@@ -540,6 +651,13 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
+	if status == club.StatusJoining {
+		// Without a stored request (an older app) there is no checkpoint
+		// state; the next sync fails the join.
+		if cs, err := club.StoredCheckpointStatus(ctx, conn); err == nil {
+			st.Checkpoint = cs
+		}
+	}
 	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = len(conflicts)
@@ -564,7 +682,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	st.StorageError = s.club == nil
 	st.LastError, st.Syncing = s.lastErr, s.syncing
 	st.LostChanges, st.BadKeys = s.lostOwn, s.badKeys
-	st.IncompleteAreas = s.incomplete
+	st.IncompleteAreas = len(s.incomplete)
 	if !s.lastSync.IsZero() {
 		t := s.lastSync
 		st.LastSync = &t
@@ -588,6 +706,11 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if d := head.Device(s.dev.ID); d != nil {
 		st.Person, st.DeviceName, st.Role = d.Person, d.DeviceName, d.Role
 	}
+	if st.Mode == club.StatusJoining {
+		// An approved device has no rights before it pinned its enrollment
+		// checkpoint (ADR 0005, section 5).
+		return st, nil
+	}
 	st.IsAdmin = head.IsAdmin(s.dev.ID)
 	if st.IsAdmin {
 		if st.Purges, err = engine.PurgeList(ctx, conn, true); err != nil {
@@ -603,6 +726,27 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			st.Permissions[sc] = PermRead
 		}
 	}
+	// A readable scope whose rebuild is pending (§17.4) stays incomplete
+	// until a rebuild succeeds; the stored state counts also after a restart
+	// or a failed sync, when the last report is gone or old.
+	pending, err := engine.PendingRebuildScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	// So does a scope with a floor of the pinned enrollment checkpoint not
+	// reached yet (ADR 0005, section 6).
+	floors, err := engine.UnreachedFloorScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	incomplete := slices.Clone(s.incomplete)
+	for _, sc := range append(pending, floors...) {
+		p := st.Permissions[sc]
+		if (p == PermRead || p == PermWrite) && !slices.Contains(incomplete, sc) {
+			incomplete = append(incomplete, sc)
+		}
+	}
+	st.IncompleteAreas = len(incomplete)
 	return st, nil
 }
 

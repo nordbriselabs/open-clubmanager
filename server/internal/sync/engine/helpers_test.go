@@ -12,6 +12,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club/clubtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -85,21 +86,17 @@ func (n *node) admit(m *node, role string) {
 	m.attach(c)
 	// Safety code exchange (ADR 0006): the admin pins and challenges, the new
 	// device fixes the challenge and reveals, the admin verifies the reveal.
-	if _, err := n.club.JoinRequests(ctx); err != nil {
-		n.t.Fatal(err)
-	}
-	m.refresh()
-	if _, err := n.club.JoinRequests(ctx); err != nil {
-		n.t.Fatal(err)
-	}
-	st, err := c.JoinState(ctx)
+	safety, err := clubtest.Exchange(ctx, n.club, c)
 	if err != nil {
-		n.t.Fatal(err)
+		n.t.Fatalf("%s exchange: %v", m.name, err)
 	}
-	if _, err := n.club.Approve(ctx, m.dev.ID, st.Code); err != nil {
+	code, err := clubtest.Approve(ctx, n.club, n.tr, m.dev.ID, safety)
+	if err != nil {
 		n.t.Fatalf("approve %s: %v", m.name, err)
 	}
-	m.refresh()
+	if _, err := clubtest.Complete(ctx, m.club, code); err != nil {
+		n.t.Fatalf("%s checkpoint: %v", m.name, err)
+	}
 	if m.club.Status() != club.StatusMember {
 		n.t.Fatalf("%s is %s after approval", m.name, m.club.Status())
 	}
