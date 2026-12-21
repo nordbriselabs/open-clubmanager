@@ -303,3 +303,109 @@ func TestCheckStored(t *testing.T) {
 		}
 	}
 }
+
+// progressiveJPEG builds a grayscale progressive JPEG of w×h pixels (w and
+// h multiples of 8, 16384 to 32767 blocks) with one DC scan and acScans AC
+// scans. Every block is zero: the DC scan codes a difference of 0 per
+// block, each AC scan is a single end-of-band run over all blocks. Such a
+// file stays small, yet the decoder walks every block once per scan.
+func progressiveJPEG(w, h, acScans int) []byte {
+	blocks := (w / 8) * (h / 8)
+	if blocks < 1<<14 || blocks >= 1<<15 {
+		panic("the block count must fit one EOB run with 14 extra bits")
+	}
+	var b bytes.Buffer
+	b.Write([]byte{0xff, 0xd8})
+	// DQT: table 0, all ones.
+	b.Write([]byte{0xff, 0xdb, 0x00, 0x43, 0x00})
+	b.Write(bytes.Repeat([]byte{0x01}, 64))
+	// SOF2: 8 bit, h×w, one component (id 1, 1×1 sampling, table 0).
+	b.Write([]byte{0xff, 0xc2, 0x00, 0x0b, 0x08, byte(h >> 8), byte(h), byte(w >> 8), byte(w), 0x01, 0x01, 0x11, 0x00})
+	// DHT DC 0: one code of length 1 for symbol 0 (difference 0).
+	b.Write([]byte{0xff, 0xc4, 0x00, 0x14, 0x00, 0x01})
+	b.Write(make([]byte, 16))
+	// DHT AC 0: one code of length 1 for symbol 0xE0 (EOB run, 14 extra bits).
+	b.Write([]byte{0xff, 0xc4, 0x00, 0x14, 0x10, 0x01})
+	b.Write(make([]byte, 15))
+	b.WriteByte(0xe0)
+	// DC scan: one zero bit per block, padded with ones.
+	b.Write([]byte{0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00})
+	b.Write(make([]byte, blocks/8))
+	if rest := blocks % 8; rest > 0 {
+		b.WriteByte(byte(0xff >> rest))
+	}
+	// AC scan: code 0, 14 extra bits so that the run covers all blocks,
+	// one padding bit.
+	bits := uint16(blocks-1<<14)<<1 | 1
+	ac := []byte{0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x01, 0x3f, 0x00, byte(bits >> 8), byte(bits)}
+	for range acScans {
+		b.Write(ac)
+	}
+	b.Write([]byte{0xff, 0xd9})
+	return b.Bytes()
+}
+
+// TestProcessUploadBoundsProgressiveScans: a progressive JPEG with tens of
+// thousands of scans fits in 1 MiB and passes the header checks, but would
+// keep the decoder busy for about a minute. It is refused within the time
+// bound of ADR 0007 section 8; a file at the scan limit is still accepted
+// within the same bound.
+func TestProcessUploadBoundsProgressiveScans(t *testing.T) {
+	const bound = 5 * time.Second
+	bomb := progressiveJPEG(1000, 2000, 87044)
+	if len(bomb) > MaxUploadBytes {
+		t.Fatalf("test file has %d bytes", len(bomb))
+	}
+	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(bomb)); err != nil || cfg.Width != 1000 || cfg.Height != 2000 {
+		t.Fatalf("test file header: %+v %v", cfg, err)
+	}
+	start := time.Now()
+	if _, err := ProcessUpload(context.Background(), bomb); !errors.Is(err, ErrLogoUnreadable) {
+		t.Fatalf("err = %v, want ErrLogoUnreadable", err)
+	}
+	if d := time.Since(start); d > bound {
+		t.Fatalf("refusal took %v", d)
+	}
+
+	// One DC scan plus MaxJPEGScans-1 AC scans: exactly at the limit.
+	start = time.Now()
+	logo, err := ProcessUpload(context.Background(), progressiveJPEG(1000, 2000, MaxJPEGScans-1))
+	if err != nil {
+		t.Fatalf("%d scans: %v", MaxJPEGScans, err)
+	}
+	if d := time.Since(start); d > bound {
+		t.Fatalf("accepting took %v", d)
+	}
+	if logo.Width != 400 || logo.Height != MaxStoredSide {
+		t.Fatalf("stored size %d×%d", logo.Width, logo.Height)
+	}
+
+	if _, err := ProcessUpload(context.Background(), progressiveJPEG(1000, 2000, MaxJPEGScans)); !errors.Is(err, ErrLogoUnreadable) {
+		t.Fatalf("one scan over the limit: err = %v", err)
+	}
+}
+
+// TestLogoSlotWaitIsBounded: a request without a deadline does not wait for
+// the slot forever; it gives up after the fixed wait bound with ErrLogoBusy.
+func TestLogoSlotWaitIsBounded(t *testing.T) {
+	old := logoWaitLimit
+	logoWaitLimit = 50 * time.Millisecond
+	t.Cleanup(func() { logoWaitLimit = old })
+
+	release, err := acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	data := encodePNG(t, testImage(10, 10, false))
+	start := time.Now()
+	if _, err := ProcessUpload(context.Background(), data); !errors.Is(err, ErrLogoBusy) {
+		t.Fatalf("ProcessUpload err = %v, want ErrLogoBusy", err)
+	}
+	if err := CheckStored(context.Background(), Logo{PNG: data, Width: 10, Height: 10}); !errors.Is(err, ErrLogoBusy) {
+		t.Fatalf("CheckStored err = %v, want ErrLogoBusy", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("waiting took %v", d)
+	}
+}

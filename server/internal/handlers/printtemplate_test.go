@@ -171,6 +171,26 @@ func TestPrintTemplateLogoFirstKeepsConfigName(t *testing.T) {
 	}
 }
 
+// TestPrintTemplateIgnoresBadConfigName: a club name in the config file
+// that fails the template's check (here one character too long, as a
+// hand-edited config could hold) is neither shown nor stored by the first
+// logo upload; the template starts without a name.
+func TestPrintTemplateIgnoresBadConfigName(t *testing.T) {
+	long := strings.Repeat("x", printtemplate.MaxClubNameLen+1)
+	pt := newPrintTemplateTest(t, &config.Config{AppPreferences: map[string]any{PrintClubNameKey: long}})
+	if got := pt.get(openapi.ADMIN); got.Saved || got.ClubName != "" {
+		t.Fatalf("defaults: %+v", got)
+	}
+	rec := pt.upload(openapi.ADMIN, logoPNG(t, 16, 16), "image/png")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body)
+	}
+	got := pt.get(openapi.ADMIN)
+	if !got.Saved || got.ClubName != "" || len(got.InvalidFields) != 0 || got.LogoStatus != logoStatusOK {
+		t.Fatalf("after logo upload: %+v", got)
+	}
+}
+
 func TestPrintTemplateRejectsInvalidInput(t *testing.T) {
 	pt := newPrintTemplateTest(t, &config.Config{})
 	valid := map[string]any{"clubName": "Verein", "accentColor": "#112233", "font": "helvetica", "footer": "", "pageNumbers": false}

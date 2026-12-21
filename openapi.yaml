@@ -4776,7 +4776,9 @@ paths:
         Every logged-in role. Without a saved template the defaults are
         returned (`saved` false) with the club name of the app preference
         `printClubName`, which stays readable until the template has its
-        own name. The JSON never carries logo bytes.
+        own name. The JSON never carries logo bytes. The stored logo is
+        checked again under the logo slot; when another logo holds it for
+        more than 10 seconds, the answer is 503 `LOGO_BUSY`.
       operationId: getPrintTemplate
       security:
         - bearerAuth: []
@@ -4788,6 +4790,11 @@ paths:
               schema: { $ref: '#/components/schemas/PrintTemplate' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
     put:
       tags: [reports]
       summary: Save the print template (without logo)
@@ -4824,7 +4831,8 @@ paths:
         pixels, matching the stored size), always as `image/png` with
         `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A
         missing or invalid logo answers 404 `LOGO_NOT_FOUND`; the template's
-        `logoStatus` tells the two apart.
+        `logoStatus` tells the two apart. When another logo holds the logo
+        slot for more than 10 seconds, the answer is 503 `LOGO_BUSY`.
       operationId: getPrintTemplateLogo
       security:
         - bearerAuth: []
@@ -4836,6 +4844,11 @@ paths:
               schema: { type: string, format: binary }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
     put:
       tags: [reports]
       summary: Upload the logo of the print template
@@ -4846,12 +4859,14 @@ paths:
         `LOGO_UNSUPPORTED_FORMAT`. A file over 1 MiB gets 413
         `LOGO_TOO_LARGE`. Width and height are read from the header before
         any pixel is decoded and must each be 1 to 2000 pixels (400
-        `LOGO_TOO_MANY_PIXELS`); a damaged file gets 400 `LOGO_INVALID`. The
+        `LOGO_TOO_MANY_PIXELS`); a damaged file, and a JPEG with more than 64
+        scans, gets 400 `LOGO_INVALID`. The
         image is decoded, converted to 8-bit RGB(A), scaled down to at most
         800 pixels on its longer side and stored as a new PNG; the original
         file and its metadata (EXIF, GPS, colour profiles, text chunks) are
         never stored. Logos are processed one at a time; when the request
-        ends while it waits, the answer is 503 `LOGO_BUSY`. A refused upload
+        ends while it waits, or after 10 seconds of waiting, the answer is
+        503 `LOGO_BUSY`. A refused upload
         leaves the stored template unchanged. Without a saved template the
         upload creates it with the defaults and the club name of
         `printClubName`.
@@ -4888,7 +4903,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503':
-          description: The request ended while another logo was processed (`LOGO_BUSY`).
+          description: The request ended, or 10 seconds passed, while another logo was processed (`LOGO_BUSY`).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

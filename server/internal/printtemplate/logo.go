@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"time"
 )
 
 // Limits of the logo (ADR 0007 section 3).
@@ -22,6 +23,12 @@ const (
 	MaxStoredSide = 800
 	// MaxStoredBytes bounds the stored PNG.
 	MaxStoredBytes = 3 << 20
+	// MaxJPEGScans is the largest number of scans (SOS markers) a JPEG may
+	// have. The decoder walks every block once per scan, so a progressive
+	// JPEG with tens of thousands of tiny scans fits in MaxUploadBytes yet
+	// costs about a minute of CPU (ADR 0007 section 8). Ordinary
+	// progressive JPEGs have about ten scans, baseline JPEGs one to three.
+	MaxJPEGScans = 64
 )
 
 // Reasons an uploaded or stored logo is refused.
@@ -31,6 +38,9 @@ var (
 	ErrLogoDimensions  = errors.New("logo dimensions out of range")
 	ErrLogoUnreadable  = errors.New("logo cannot be read")
 	ErrLogoStoredLarge = errors.New("stored logo too large")
+	// ErrLogoBusy means another logo held the slot for longer than the
+	// fixed wait bound.
+	ErrLogoBusy = errors.New("another logo is being processed")
 )
 
 // Logo is a re-encoded logo as it is stored: a PNG built from decoded pixels
@@ -45,13 +55,22 @@ type Logo struct {
 // (ADR 0007 section 3 step 0): the pixel limits bound memory, not CPU.
 var logoSlot = make(chan struct{}, 1)
 
-// acquire takes the logo slot, or fails when ctx ends first.
+// logoWaitLimit bounds how long a caller waits for the logo slot, also when
+// its context has no deadline. A variable only so that tests can shorten it.
+var logoWaitLimit = 10 * time.Second
+
+// acquire takes the logo slot. It fails with ctx's error when ctx ends
+// first, and with ErrLogoBusy after logoWaitLimit.
 func acquire(ctx context.Context) (func(), error) {
+	timer := time.NewTimer(logoWaitLimit)
+	defer timer.Stop()
 	select {
 	case logoSlot <- struct{}{}:
 		return func() { <-logoSlot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, ErrLogoBusy
 	}
 }
 
@@ -77,6 +96,9 @@ func ProcessUpload(ctx context.Context, data []byte) (Logo, error) {
 		decodeConfig = func(b []byte) (image.Config, error) { return png.DecodeConfig(bytes.NewReader(b)) }
 		decode = func(b []byte) (image.Image, error) { return png.Decode(bytes.NewReader(b)) }
 	case bytes.HasPrefix(data, jpegMagic):
+		if jpegScanBound(data) > MaxJPEGScans {
+			return Logo{}, ErrLogoUnreadable
+		}
 		decodeConfig = func(b []byte) (image.Config, error) { return jpeg.DecodeConfig(bytes.NewReader(b)) }
 		decode = func(b []byte) (image.Image, error) { return jpeg.Decode(bytes.NewReader(b)) }
 	default:
@@ -114,6 +136,18 @@ func ProcessUpload(ctx context.Context, data []byte) (Logo, error) {
 		return Logo{}, ErrLogoStoredLarge
 	}
 	return Logo{PNG: buf.Bytes(), Width: out.Rect.Dx(), Height: out.Rect.Dy()}, nil
+}
+
+// jpegScanBound returns an upper bound of the number of scans a JPEG
+// decoder can start in data: every occurrence of the SOS marker bytes
+// 0xFF 0xDA. Each scan the decoder starts is such a pair (fill bytes 0xFF
+// before a marker still end in 0xFF 0xDA), and entropy-coded data never
+// contains it (a 0xFF there is followed by 0x00). Counting the raw bytes
+// instead of walking the segments cannot be steered by how a parser treats
+// malformed segments; a stray pair inside metadata only counts against
+// the limit, which keeps the bound conservative.
+func jpegScanBound(data []byte) int {
+	return bytes.Count(data, []byte{0xff, 0xda})
 }
 
 // CheckStored checks a logo read from the database before it is served or

@@ -88,7 +88,7 @@ type loadedPrintTemplate struct {
 func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPrintTemplate, error) {
 	stored, err := st.GetPrintTemplate(ctx)
 	if errors.Is(err, store.ErrNotFound) {
-		return loadedPrintTemplate{template: printtemplate.Default(a.printClubName()), logoStatus: logoStatusNone, invalidFields: []string{}}, nil
+		return loadedPrintTemplate{template: printtemplate.Default(a.templateDefaultClubName()), logoStatus: logoStatusNone, invalidFields: []string{}}, nil
 	}
 	if err != nil {
 		return loadedPrintTemplate{}, err
@@ -146,6 +146,10 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return loadedPrintTemplate{}, ctxErr
 			}
+			if errors.Is(err, printtemplate.ErrLogoBusy) {
+				// Not checked, so neither served nor reported as invalid.
+				return loadedPrintTemplate{}, err
+			}
 			log.Printf("print template: stored logo refused: %v; left out", err)
 			out.logoStatus = logoStatusInvalid
 			break
@@ -154,6 +158,26 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 		out.logoStatus = logoStatusOK
 	}
 	return out, nil
+}
+
+// templateDefaultClubName is the club name of the app preference
+// printClubName for a template that is not saved yet, after the same check
+// as a saved name; a name that fails it is left out ("").
+func (a *API) templateDefaultClubName() string {
+	name, err := printtemplate.CheckText(a.printClubName(), printtemplate.MaxClubNameLen)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// writeLoadError answers a failed loadPrintTemplate.
+func writeLoadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, printtemplate.ErrLogoBusy) {
+		logoError(w, http.StatusServiceUnavailable, "LOGO_BUSY", "another logo is being processed; try again")
+		return
+	}
+	writeStoreError(w, err, "", "failed to load the print template")
 }
 
 // checkStoredText checks a text value read with the guarded query.
@@ -200,7 +224,7 @@ func (l loadedPrintTemplate) response() printTemplateResponse {
 func (a *API) writePrintTemplate(w http.ResponseWriter, r *http.Request, st *store.Store, status int) {
 	loaded, err := a.loadPrintTemplate(r.Context(), st)
 	if err != nil {
-		writeStoreError(w, err, "", "failed to load the print template")
+		writeLoadError(w, err)
 		return
 	}
 	writeJSON(w, status, loaded.response())
@@ -276,7 +300,7 @@ func (a *API) GetPrintTemplateLogo(w http.ResponseWriter, r *http.Request) {
 	}
 	loaded, err := a.loadPrintTemplate(r.Context(), st)
 	if err != nil {
-		writeStoreError(w, err, "", "failed to load the print template")
+		writeLoadError(w, err)
 		return
 	}
 	if loaded.logo == nil {
@@ -330,12 +354,13 @@ func (a *API) UploadPrintTemplateLogo(w http.ResponseWriter, r *http.Request) {
 		logoError(w, http.StatusBadRequest, "LOGO_INVALID", "the logo file is damaged or cannot be read")
 		return
 	default:
-		// The request ended while another logo was being processed.
+		// ErrLogoBusy, or the request ended while another logo was being
+		// processed.
 		logoError(w, http.StatusServiceUnavailable, "LOGO_BUSY", "another logo is being processed; try again")
 		return
 	}
 	if err := st.SetPrintTemplateLogo(r.Context(), logo.PNG, logo.Width, logo.Height,
-		store.PrintTemplateFields(printtemplate.Default(a.printClubName()))); err != nil {
+		store.PrintTemplateFields(printtemplate.Default(a.templateDefaultClubName()))); err != nil {
 		writeStoreError(w, err, "", "failed to save the logo")
 		return
 	}
