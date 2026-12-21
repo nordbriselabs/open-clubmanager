@@ -92,10 +92,6 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 	if err != nil {
 		return err
 	}
-	floors, err := e.floors(ctx)
-	if err != nil {
-		return err
-	}
 	var ready []db.Scope
 	for _, s := range readable(head, self) {
 		// A scope whose rebuild after a revocation is pending still holds
@@ -114,6 +110,15 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 			continue
 		}
 		ready = append(ready, s)
+		author, err := e.pinnedBaseAuthor(ctx, cp, s)
+		if err != nil {
+			return err
+		}
+		// Read after ensureBase: loading the base sets each floor's base_seq.
+		floors, err := e.floors(ctx)
+		if err != nil {
+			return err
+		}
 		devices := make([]string, 0, len(files))
 		for d, byScope := range files {
 			if d != self && len(byScope[s]) > 0 {
@@ -126,7 +131,7 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 			if f, ok := floors[s][d]; ok {
 				fl = &f
 			}
-			if err := e.pullStream(ctx, chain, d, s, files[d][s], fl, rep); err != nil {
+			if err := e.pullStream(ctx, chain, d, s, files[d][s], fl, author, rep); err != nil {
 				return err
 			}
 		}
@@ -177,12 +182,31 @@ type checked struct {
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
 // fl is the stream's floor of the pinned enrollment checkpoint, or nil: a
 // verified segment at its seq with another hash quarantines the stream from
-// there with a security warning (ADR 0005, section 7).
-func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, fl *floor, rep *Report) error {
+// there with a security warning (ADR 0005, section 7). author is the author
+// of the pinned snapshot when it is the scope's base, or "": a segment right
+// after its frontier that forks from the header quarantines the stream too
+// (baseFork).
+func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, fl *floor, author string, rep *Report) error {
 	head := chain[len(chain)-1]
 	pos, err := e.position(ctx, device, s)
 	if err != nil {
 		return err
+	}
+
+	// ADR 0005 section 7: the pinning admin was beyond the pinned snapshot's
+	// header on another branch. The finding is stored first, so that it is
+	// never lost behind the quarantine.
+	forked, err := e.baseFork(ctx, head, device, s, pos, fl, author, seqs)
+	if err != nil {
+		return err
+	}
+	if forked {
+		next := pos.seq + 1
+		if err := e.baseForked(ctx, s, device, next, author); err != nil {
+			return err
+		}
+		return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
+			fmt.Sprintf("segment %d: prev is not the pinned snapshot's frontier", next))
 	}
 
 	// §13.2 rule 6: a device revoked in the latest ACL is accepted only up
@@ -275,6 +299,74 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		rep.Applied++
 		pos = position{seq: next, hash: c.hash, status: StatusOK}
 	}
+}
+
+// pinnedBaseAuthor returns the author of the snapshot the pinned enrollment
+// checkpoint cp names for scope s when the scope's base is that snapshot,
+// and "" otherwise (kind "streams", a replacement, no checkpoint).
+func (e *Engine) pinnedBaseAuthor(ctx context.Context, cp *checkpoint.Checkpoint, s db.Scope) (string, error) {
+	sc, ok := pinnedScope(cp, s)
+	if !ok || sc.Kind != checkpoint.KindSnapshot || sc.Snapshot == nil {
+		return "", nil
+	}
+	var path, hash string
+	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil || path != sc.Snapshot.Path || hash != wire.FormatHash(sc.Snapshot.Hash) {
+		return "", err
+	}
+	en, ok := layout.Parse(path)
+	if !ok || en.Kind != layout.KindSnapshot {
+		return "", nil
+	}
+	return en.DeviceID, nil
+}
+
+// baseFork reports whether the segment right after pos, the pinned
+// snapshot's frontier of device's stream of scope s, signed by device in
+// head, names another predecessor than the snapshot's header while the floor
+// fl lies beyond that frontier (ADR 0005, section 7: the snapshot and the
+// pinning admin's position belong to different forks). author is the pinned
+// snapshot's author when it is the scope's base, or "". Only a segment
+// signed by device counts: a folder writer cannot blame a snapshot author,
+// and a file still being synced fails the signature. A revoked device's
+// segment beyond its cutoff is never accepted and proves nothing about the
+// snapshot. Other files take the usual way of §13.2.
+func (e *Engine) baseFork(ctx context.Context, head *acl.Version, device string, s db.Scope, pos position, fl *floor, author string, seqs map[uint64]string) (bool, error) {
+	if author == "" || fl == nil || fl.baseSeq == 0 || pos.seq != fl.baseSeq || fl.seq <= fl.baseSeq || pos.status == StatusQuarantined {
+		return false, nil
+	}
+	next := pos.seq + 1
+	d := head.Device(device)
+	if d == nil {
+		return false, nil
+	}
+	if !d.Active() {
+		if c, ok := d.Cutoff[s]; !ok || c.Seq < next {
+			return false, nil
+		}
+	}
+	path, ok := seqs[next]
+	if !ok {
+		return false, nil
+	}
+	raw, err := e.Tr.GetLimited(ctx, path, segment.MaxFile)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return false, ctx.Err()
+	case err != nil:
+		// Gone, too large for a segment or unreadable now: the stream takes
+		// the usual way.
+		return false, nil
+	}
+	pub, err := wire.ParsePublicKey(d.SignPub)
+	if err != nil {
+		return false, nil
+	}
+	prev, ok := e.linkBack(pub, device, s, next, raw)
+	return ok && prev != pos.hash, nil
 }
 
 // fail counts a rejection of the next segment and quarantines the stream

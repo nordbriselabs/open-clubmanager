@@ -618,7 +618,11 @@ which byte.
   again, by any rule of section 6, and the security warning is repeated on
   every sync from the stored finding, also once the file is gone from the
   folder. Loading a new base keeps it; only a floor lowered to a revocation's
-  cutoff below it drops it.
+  cutoff below it drops it. The same holds for a fork after the pinned
+  snapshot (the row of section 7 on `prev`, stored as `base_fork_seq` with
+  the snapshot author): the floor is never reached, every sync warns again
+  naming the snapshot author, and only a floor lowered below that `seq`
+  drops it.
 
 ### 9. Old devices and versioning
 
