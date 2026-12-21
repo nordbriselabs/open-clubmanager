@@ -52,9 +52,18 @@ type Engine struct {
 	Now func() time.Time
 	// MaxAttempts overrides DefaultMaxAttempts.
 	MaxAttempts int
+	// SnapshotSegments and SnapshotAge override DefaultSnapshotSegments and
+	// DefaultSnapshotAge when positive (periodic snapshots, §15.1).
+	SnapshotSegments int
+	SnapshotAge      time.Duration
 
 	mu   sync.Mutex
 	keys map[keyRef][]byte // scope keys fetched during one sync
+	// seen caches the checks of snapshot files for periodic snapshots, by
+	// path. It only decides whether a periodic snapshot is due and must never
+	// be used to choose a base, pin a snapshot or skip a check of §15.1:
+	// those always verify the file itself.
+	seen map[string]snapSeen
 }
 
 type keyRef struct {
@@ -79,6 +88,9 @@ type Report struct {
 	Loaded []db.Scope
 	// Rebuilt lists scopes rebuilt after a revocation (§17.4).
 	Rebuilt []db.Scope
+	// Snapshots lists scopes this admin device wrote a periodic snapshot of
+	// (§15.1 "Periodic snapshots").
+	Snapshots []db.Scope
 	// Incomplete lists readable scopes that have no verified starting state
 	// (no valid snapshot yet, or a rebuild could not be done). They must not
 	// be reported as converged. A scope whose rebuild after a revocation is
@@ -161,6 +173,16 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
+	}
+	if err := e.periodicSnapshots(ctx, chain, rep); err != nil {
+		return nil, fmt.Errorf("engine: periodic snapshots: %w", err)
+	}
+	if len(rep.Snapshots) > 0 {
+		n, err := replica.Upload(ctx, e.DB, e.Tr)
+		rep.Uploaded += n
+		if err != nil {
+			rep.UploadErr = errors.Join(rep.UploadErr, err)
+		}
 	}
 	return rep, nil
 }
