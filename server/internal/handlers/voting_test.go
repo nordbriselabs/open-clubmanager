@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 // addVoters creates members numbered 1 to 6 around the day of the test
@@ -157,6 +158,16 @@ func TestVotingRollDownload(t *testing.T) {
 	if req.Code != http.StatusOK || !strings.HasPrefix(req.Body.String(), "%PDF") ||
 		req.Header().Get("Content-Type") != "application/pdf" {
 		t.Errorf("pdf: %d %v", req.Code, req.Header())
+	}
+	checkPlainPDF(t, "voting roll", req.Body.String())
+	saveTestTemplate(t, store.New(at.conn))
+	styled := at.call(openapi.ADMIN, http.MethodGet, path+"?format=pdf", "")
+	if styled.Code != http.StatusOK {
+		t.Fatalf("pdf with template: %d", styled.Code)
+	}
+	checkTemplatePDF(t, "voting roll", styled.Body.String(), tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
+	if _, err := at.conn.Exec(`DELETE FROM print_template`); err != nil {
+		t.Fatal(err)
 	}
 
 	for name, p := range map[string]string{

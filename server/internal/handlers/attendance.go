@@ -14,6 +14,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/report"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -376,14 +377,21 @@ func (a *API) ExportAttendance(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	style, ok := a.pdfStyle(w, r, st, false)
+	if !ok {
+		return
+	}
+	pageLabel := report.PageLabel(report.Labels(requestLanguage(r)))
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.pdf"`)
-	_, _ = w.Write(attendancePDF(l, from, to, filterName, records))
+	_, _ = w.Write(attendancePDF(l, from, to, filterName, records, style, pageLabel))
 }
 
-// attendancePDF renders the summary per member and the list per occurrence.
-func attendancePDF(l map[string]string, from, to time.Time, filterName string, records []store.AttendanceRecord) []byte {
-	d := pdfdoc.New(false)
+// attendancePDF renders the summary per member and the list per occurrence in
+// the print template s; pageLabel numbers the pages in the list's language.
+func attendancePDF(l map[string]string, from, to time.Time, filterName string, records []store.AttendanceRecord,
+	s pdfdoc.Style, pageLabel func(page, total int) string) []byte {
+	d := pdfdoc.NewStyled(false, s, pageLabel)
 	date := func(t time.Time) string { return t.Format(l["date"]) }
 	d.Line(16, true, l["title"])
 	d.Line(10, false, l["period"]+": "+date(from)+" – "+date(to))
@@ -400,6 +408,7 @@ func attendancePDF(l map[string]string, from, to time.Time, filterName string, r
 	d.Row(9, true, pdfdoc.Cell{X: cols[0], Text: l["number"]}, pdfdoc.Cell{X: cols[1], Text: l["name"]},
 		pdfdoc.Cell{X: cols[2], Text: l["present"]}, pdfdoc.Cell{X: cols[3], Text: l["excused"]},
 		pdfdoc.Cell{X: cols[4], Text: l["unexcused"]}, pdfdoc.Cell{X: cols[5], Text: l["rate"]})
+	d.Rule()
 	for _, m := range store.SummarizeByMember(records) {
 		d.Row(9, false, pdfdoc.Cell{X: cols[0], Text: strconv.Itoa(m.Member.Number)},
 			pdfdoc.Cell{X: cols[1], Text: pdfdoc.Fit(m.Member.LastName+", "+m.Member.FirstName, 40)},

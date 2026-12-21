@@ -10,6 +10,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/dsar"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 )
 
 // ExportMemberData creates the data subject access report (GDPR Art. 15/20)
@@ -45,6 +46,15 @@ func (a *API) ExportMemberData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The style is read first, so that a failure answers before the export
+	// is built and written to the audit log.
+	var style pdfdoc.Style
+	if format == "pdf" {
+		if style, ok = a.pdfStyle(w, r, st, false); !ok {
+			return
+		}
+	}
+
 	id := chi.URLParam(r, "id")
 	report, err := dsar.Build(r.Context(), st, id, claims.Email)
 	if err != nil {
@@ -64,5 +74,5 @@ func (a *API) ExportMemberData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")
-	_, _ = w.Write(report.PDF())
+	_, _ = w.Write(report.PDF(style))
 }

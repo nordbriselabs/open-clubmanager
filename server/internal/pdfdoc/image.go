@@ -28,12 +28,50 @@ type Image struct {
 	rgb, alpha []byte
 }
 
-// AddImage converts an already decoded and checked image into 8-bit RGB plus
-// an 8-bit alpha channel when any pixel is not fully opaque, compresses both
-// with zlib (FlateDecode) and returns it for DrawImage and SetLogo. Only the
-// pixels are kept; nothing of an original file can reach the PDF. An image
-// that is never drawn is not written.
+// EncodedImage is a picture converted to 8-bit RGB plus an optional 8-bit
+// alpha channel and compressed with zlib (FlateDecode), ready to be added to
+// any number of documents. It is never changed after EncodeImage; documents
+// only share its bytes.
+type EncodedImage struct {
+	w, h int
+	// rgb and alpha hold the zlib-compressed pixel rows; alpha is nil for an
+	// image without any transparent pixel.
+	rgb, alpha []byte
+}
+
+// Size returns the width and height of the image in pixels.
+func (e *EncodedImage) Size() (int, int) { return e.w, e.h }
+
+// AddImage encodes an already decoded and checked image (EncodeImage) and
+// adds it to the document for DrawImage and SetLogo. An image that is never
+// drawn is not written.
 func (d *Doc) AddImage(img image.Image) (*Image, error) {
+	e, err := EncodeImage(img)
+	if err != nil {
+		return nil, err
+	}
+	return d.AddEncodedImage(e), nil
+}
+
+// AddEncodedImage adds an image encoded by EncodeImage to the document for
+// DrawImage and SetLogo without touching its pixels again. nil adds nothing
+// and returns nil, which DrawImage and SetLogo ignore.
+func (d *Doc) AddEncodedImage(e *EncodedImage) *Image {
+	if e == nil {
+		return nil
+	}
+	im := &Image{doc: d, name: fmt.Sprintf("Im%d", len(d.images)+1), w: e.w, h: e.h, rgb: e.rgb, alpha: e.alpha}
+	d.images = append(d.images, im)
+	return im
+}
+
+// EncodeImage converts an already decoded and checked image into 8-bit RGB
+// plus an 8-bit alpha channel when any pixel is not fully opaque and
+// compresses both with zlib. This is all the pixel work of embedding an
+// image: callers that must bound it, like the logo slot of ADR 0007 section
+// 3, run it under their lock and pass the result to AddEncodedImage. Only
+// the pixels are kept; nothing of an original file can reach the PDF.
+func EncodeImage(img image.Image) (*EncodedImage, error) {
 	if img == nil {
 		return nil, errors.New("pdfdoc: no image")
 	}
@@ -55,18 +93,17 @@ func (d *Doc) AddImage(img image.Image) (*Image, error) {
 			}
 		}
 	}
-	im := &Image{doc: d, name: fmt.Sprintf("Im%d", len(d.images)+1), w: w, h: h}
+	e := &EncodedImage{w: w, h: h}
 	var err error
-	if im.rgb, err = deflate(rgb); err != nil {
+	if e.rgb, err = deflate(rgb); err != nil {
 		return nil, err
 	}
 	if !opaque {
-		if im.alpha, err = deflate(alpha); err != nil {
+		if e.alpha, err = deflate(alpha); err != nil {
 			return nil, err
 		}
 	}
-	d.images = append(d.images, im)
-	return im, nil
+	return e, nil
 }
 
 func deflate(raw []byte) ([]byte, error) {

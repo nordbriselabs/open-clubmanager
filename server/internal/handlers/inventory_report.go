@@ -65,5 +65,9 @@ func (a *API) InventoryReport(w http.ResponseWriter, r *http.Request) {
 		writeRendered(w, name, format, func(w io.Writer) error { return list.XLSX(w, l) })
 		return
 	}
-	writeReport(w, name, format, list.PDF(l, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, list.PDF(l, style))
 }

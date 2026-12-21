@@ -220,9 +220,32 @@ func TestReports(t *testing.T) {
 		}
 		admin(http.MethodPut, "/api/v2/preferences/app/printClubName", `{"value":""}`)
 		for _, path := range pdfs {
-			if body := admin(http.MethodGet, path, ""); strings.Contains(body, "Musterstadt") {
+			body := admin(http.MethodGet, path, "")
+			if strings.Contains(body, "Musterstadt") {
 				t.Errorf("%s: club name printed after it was cleared", path)
 			}
+			checkPlainPDF(t, path, body)
+		}
+	})
+
+	t.Run("print template in every report PDF", func(t *testing.T) {
+		pdfs := []string{
+			"/api/v2/reports/members?" + period + "&status=all&columns=number,name&format=pdf",
+			"/api/v2/reports/cash?" + period + "&format=pdf",
+			"/api/v2/reports/outstanding-fees?" + period + "&format=pdf",
+			"/api/v2/reports/inventory?format=pdf",
+			"/api/v2/reports/census?year=2027&format=pdf",
+		}
+		useTestTemplate(t, api)
+		for _, path := range pdfs {
+			body := admin(http.MethodGet, path, "")
+			checkTemplatePDF(t, path, body, tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
+			if !strings.Contains(body, "(Seite 1 von ") {
+				t.Errorf("%s: no page number", path)
+			}
+		}
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM print_template`); err != nil {
+			t.Fatal(err)
 		}
 	})
 

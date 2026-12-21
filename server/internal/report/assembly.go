@@ -19,10 +19,11 @@ const (
 
 // Invitation renders the invitation to a general meeting on A4: title, date,
 // time and place of the meeting in the event's time zone and the agenda,
-// numbered by its order. club heads every page. It is a letter to print or
-// attach in the club's own mail program; it is never sent from the app.
-func Invitation(a store.Assembly, l Text, club string) []byte {
-	d := newDoc(false, club)
+// numbered by its order. The print template s heads every page. It is a
+// letter to print or attach in the club's own mail program; it is never sent
+// from the app.
+func Invitation(a store.Assembly, l Text, s pdfdoc.Style) []byte {
+	d := newDoc(false, s, l)
 	loc, err := time.LoadLocation(a.Event.TimeZone)
 	if err != nil {
 		loc = time.UTC
@@ -81,8 +82,9 @@ func Invitation(a store.Assembly, l Text, club string) []byte {
 }
 
 // indentedChars is how many characters of the given size fit right of the
-// agenda indent. Helvetica Bold averages about 0.58 em per character; the
-// plain description uses the same measure and so stays a little narrower.
+// agenda indent, measured with the bold width of the document's font
+// (Helvetica or Times); the plain description uses the same measure and so
+// stays a little narrower.
 func indentedChars(d *pdfdoc.Doc, size int) int {
-	return (d.Width() - agendaIndent) * 100 / (size * 58)
+	return d.Chars(d.Width()-agendaIndent, size, true)
 }

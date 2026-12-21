@@ -106,17 +106,21 @@ func (r VotingRollReport) CSV(w io.Writer, l Text) error {
 
 // PDF renders the voting roll on A4 with a line to sign per member: the
 // members entitled to vote, then those without birthday under a heading of
-// their own. club, when set, heads each page.
-func (r VotingRollReport) PDF(l Text, club string) []byte {
-	d := newDoc(false, club)
+// their own. The print template s heads each page.
+func (r VotingRollReport) PDF(l Text, s pdfdoc.Style) []byte {
+	d := newDoc(false, s, l)
 	const size = 10
 	const signX = 300
 	header := []pdfdoc.Cell{{X: 0, Text: l.T("voting.col.number")}, {X: 45, Text: l.T("voting.col.name")},
 		{X: signX, Text: l.T("voting.col.signature")}}
 	line := strings.Repeat("_", 34)
 	table := func(list []VotingRollEntry) {
-		d.Row(size, true, header...)
-		d.OnNewPage(func() { d.Row(size, true, header...) })
+		head := func() {
+			d.Row(size, true, header...)
+			d.Rule()
+		}
+		head()
+		d.OnNewPage(head)
 		for _, e := range list {
 			// Room above each line to sign.
 			d.NeedSpace(2, size+4)

@@ -106,9 +106,9 @@ func (r CashReport) CSV(w io.Writer) error {
 }
 
 // PDF renders the report on one A4 page (more if there are many categories),
-// with the club name (if not empty) at the top of each page.
-func (r CashReport) PDF(l Text, club string) []byte {
-	d := newDoc(false, club)
+// with the print template s at the top of each page.
+func (r CashReport) PDF(l Text, s pdfdoc.Style) []byte {
+	d := newDoc(false, s, l)
 	const amountX = 380
 	row := func(size int, bold bool, label string, cents int64) {
 		d.Row(size, bold, pdfdoc.Cell{X: 10, Text: pdfdoc.Fit(label, 60)}, pdfdoc.Cell{X: amountX, Text: l.Money(cents)})
