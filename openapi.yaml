@@ -2015,6 +2015,19 @@ components:
         allDay: { type: boolean }
         removed: { type: boolean }
       required: [id, allDay, removed]
+    TaskInventoryLink:
+      type: object
+      description: >-
+        The inventory item a task is linked to. `removed` is true when the
+        item was deleted or is not on this device (sync has not delivered it
+        yet, or the device's role lacks the scope `inventory`); `name` is then
+        missing, so deleted content does not reappear. The task keeps the link
+        until it is released.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        removed: { type: boolean }
+      required: [id, removed]
     Task:
       type: object
       properties:
@@ -2028,6 +2041,7 @@ components:
         assigneeRole: { $ref: '#/components/schemas/NamedEntity' }
         linkedMember: { $ref: '#/components/schemas/TaskMemberRef' }
         linkedEvent: { $ref: '#/components/schemas/TaskEventLink' }
+        linkedInventoryItem: { $ref: '#/components/schemas/TaskInventoryLink' }
         overdue:
           type: boolean
           description: Not done and due before today.
@@ -2039,9 +2053,9 @@ components:
         400 when the title is empty or longer than 200 characters, the
         description is longer than 4000 characters, both a member and a role
         are assigned, a recurring task has no due date, or a referenced
-        member, role or event does not exist or is deleted. A link to an
-        event that was deleted after it was set may be kept unchanged, so
-        the task stays editable; it cannot be set anew.
+        member, role, event or inventory item does not exist or is deleted.
+        A link to an event or item that was deleted after it was set may be
+        kept unchanged, so the task stays editable; it cannot be set anew.
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: ['string', 'null'], maxLength: 4000 }
@@ -2054,6 +2068,14 @@ components:
         linkedEventId:
           type: ['string', 'null']
           description: Event (series) whose preparation the task belongs to.
+        linkedInventoryItemId:
+          type: ['string', 'null']
+          description: >-
+            Inventory item the task is about. Unlike the other fields, leaving
+            it out of an update keeps the stored link, so a client that does
+            not know the field never releases a link set on another device;
+            `null` or `""` releases it. On create, leaving it out means no
+            link.
       required: [title]
     PrintTemplate:
       type: object
@@ -4589,8 +4611,10 @@ paths:
       description: >-
         Open tasks first, ordered by due date (undated last). Needs read access
         to the scope `members.core`. With `eventId` the list holds all tasks
-        linked to that event (series), finished ones included; `eventId`
-        cannot be combined with a `filter` other than `all`.
+        linked to that event (series), finished ones included; with
+        `inventoryItemId` all tasks linked to that inventory item, finished
+        ones included. `eventId` and `inventoryItemId` cannot be combined with
+        each other or with a `filter` other than `all`.
       operationId: listTasks
       security:
         - bearerAuth: []
@@ -4604,6 +4628,7 @@ paths:
             today; `done`: finished tasks.
           schema: { type: string, enum: [all, mine, overdue, done], default: all }
         - { name: eventId, in: query, required: false, description: Only tasks linked to this event., schema: { type: string } }
+        - { name: inventoryItemId, in: query, required: false, description: Only tasks linked to this inventory item., schema: { type: string } }
       responses:
         '200':
           description: The tasks.
@@ -4642,7 +4667,7 @@ paths:
     put:
       tags: [tasks]
       summary: Replace a task
-      description: Only data editors on a device that may write `members.core`. Omitting `linkedEventId` releases the link.
+      description: Only data editors on a device that may write `members.core`. Omitting `linkedEventId` releases the link; omitting `linkedInventoryItemId` keeps it.
       operationId: updateTask
       security:
         - bearerAuth: []

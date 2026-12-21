@@ -163,6 +163,27 @@ when the event is not on this device) until the user releases it. Segments of sc
 (and older) are applied unchanged (their tasks have no link); a schema 2 (or
 older) op that names the column is refused (`docs/sync-protocol.md` §16).
 
+### Tasks linked to an inventory item
+
+`tasks.linked_inventory_id` (migration 41, sync schema version 10) optionally
+links a task to the inventory item it is about (repair, inspection,
+purchase). The task stays in `members.core`; the item is in `inventory`, so a
+device with `members.core` learns only the item's id, never its data. NULL
+means no link; tasks from before the migration keep NULL. As for
+`linked_event_id`, the column has no foreign key: changes from other devices
+are applied without the store's checks, and a link to an item that has not
+arrived yet, or that this device never gets because its role lacks
+`inventory`, must not stop the stream. The store checks on every local write
+that a new link names a live item; a link that is kept unchanged may point
+to an item deleted since. Deleting an item does not touch its tasks: the API
+returns the link with `removed: true` and without the name (also when the
+item is not on this device) until the user releases it. An update through
+`PUT /tasks/{id}` without the field `linkedInventoryItemId` keeps the stored
+link, so a client that does not know the field never releases a link set on
+another device; `null` or `""` releases it. Segments of schema version 9 (and
+older) are applied unchanged (their tasks have no item link); a schema 9 (or
+older) op that names the column is refused (`docs/sync-protocol.md` §16).
+
 ## Sync bookkeeping
 
 All writes to synced tables go through the store's `writer`

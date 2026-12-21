@@ -25,7 +25,30 @@ type taskJSON struct {
 	AssigneeRole   *taskRoleJSON    `json:"assigneeRole,omitempty"`
 	LinkedMember   *honorMemberJSON `json:"linkedMember,omitempty"`
 	LinkedEvent    *taskEventJSON   `json:"linkedEvent,omitempty"`
-	Overdue        bool             `json:"overdue"`
+	// LinkedInventoryItem is the inventory item the task belongs to.
+	LinkedInventoryItem *taskInventoryJSON `json:"linkedInventoryItem,omitempty"`
+	Overdue             bool               `json:"overdue"`
+}
+
+// taskInventoryJSON is the inventory item a task is linked to. removed: the
+// item was deleted or is not on this device; the name is then left out.
+type taskInventoryJSON struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Removed bool   `json:"removed"`
+}
+
+// optionalID is a JSON id field that tells "not sent" (Set false) from null
+// or a string (Set true; Value nil for null).
+type optionalID struct {
+	Set   bool
+	Value *string
+}
+
+// UnmarshalJSON is only called for a field that is present, also for null.
+func (o *optionalID) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	return json.Unmarshal(b, &o.Value)
 }
 
 // taskEventJSON is the event a task is linked to. removed: the event was
@@ -53,6 +76,9 @@ type taskRequest struct {
 	AssigneeRoleID   *string `json:"assigneeRoleId"`
 	LinkedMemberID   *string `json:"linkedMemberId"`
 	LinkedEventID    *string `json:"linkedEventId"`
+	// LinkedInventoryItemID: a missing field keeps the stored link, so
+	// clients that do not know it do not release a link set elsewhere.
+	LinkedInventoryItemID optionalID `json:"linkedInventoryItemId"`
 }
 
 func toTaskJSON(t store.Task, now time.Time) taskJSON {
@@ -81,6 +107,9 @@ func toTaskJSON(t store.Task, now time.Time) taskJSON {
 			j.LinkedEvent.StartsAt = &s
 		}
 	}
+	if it := t.LinkedInventoryItem; it != nil {
+		j.LinkedInventoryItem = &taskInventoryJSON{ID: it.ID, Name: it.Name, Removed: it.Removed}
+	}
 	return j
 }
 
@@ -102,7 +131,8 @@ func (a *API) taskAccess(w http.ResponseWriter, r *http.Request, write bool) boo
 }
 
 // ListTasks: GET /api/v2/tasks?filter=all|mine|overdue|done, or
-// GET /api/v2/tasks?eventId=… for all tasks linked to an event.
+// GET /api/v2/tasks?eventId=… for all tasks linked to an event, or
+// GET /api/v2/tasks?inventoryItemId=… for all tasks linked to an item.
 func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.taskAccess(w, r, false) {
@@ -118,17 +148,25 @@ func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	eventID := r.URL.Query().Get("eventId")
-	if eventID != "" && filter != store.TaskFilterAll {
-		badRequest(w, "eventId cannot be combined with a filter")
+	itemID := r.URL.Query().Get("inventoryItemId")
+	if (eventID != "" || itemID != "") && filter != store.TaskFilterAll {
+		badRequest(w, "eventId and inventoryItemId cannot be combined with a filter")
+		return
+	}
+	if eventID != "" && itemID != "" {
+		badRequest(w, "eventId cannot be combined with inventoryItemId")
 		return
 	}
 	now := time.Now().UTC()
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var list []store.Task
 	var err error
-	if eventID != "" {
+	switch {
+	case eventID != "":
 		list, err = st.ListEventTasks(r.Context(), eventID)
-	} else {
+	case itemID != "":
+		list, err = st.ListInventoryItemTasks(r.Context(), itemID)
+	default:
 		list, err = st.ListTasks(r.Context(), filter, claims.Email, now)
 	}
 	if err != nil {
@@ -164,11 +202,13 @@ func decodeTask(w http.ResponseWriter, r *http.Request) (store.TaskInput, bool) 
 	empty(&req.AssigneeRoleID)
 	empty(&req.LinkedMemberID)
 	empty(&req.LinkedEventID)
+	empty(&req.LinkedInventoryItemID.Value)
 	empty(&req.DueDate)
 	in := store.TaskInput{
 		Title: req.Title, Description: req.Description, Status: req.Status, Recurrence: req.Recurrence,
 		AssigneeMemberID: req.AssigneeMemberID, AssigneeRoleID: req.AssigneeRoleID, LinkedMemberID: req.LinkedMemberID,
-		LinkedEventID: req.LinkedEventID,
+		LinkedEventID: req.LinkedEventID, LinkedInventoryItemID: req.LinkedInventoryItemID.Value,
+		KeepLinkedInventoryItem: !req.LinkedInventoryItemID.Set,
 	}
 	switch {
 	case req.Title == "" || len(req.Title) > 200:

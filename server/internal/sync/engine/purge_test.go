@@ -221,8 +221,10 @@ func TestPurgeRule11(t *testing.T) {
 // An app writes segments with the purge schema; an app of the previous
 // version waits at them and asks for an update (rule 10), and keeps its data.
 func TestOlderAppWaitsAtPurgeSchema(t *testing.T) {
-	if segment.SchemaVersion != replica.PurgeSchema {
-		t.Fatalf("SchemaVersion %d, want %d", segment.SchemaVersion, replica.PurgeSchema)
+	// Later versions (10: tasks.linked_inventory_id) keep the rule: every
+	// app since the purge schema waits at segments one version ahead.
+	if segment.SchemaVersion < replica.PurgeSchema {
+		t.Fatalf("SchemaVersion %d, want at least %d", segment.SchemaVersion, replica.PurgeSchema)
 	}
 	mem := transport.NewMemory()
 	a, w, r := newNode(t, "a", mem), newNode(t, "w", mem), newNode(t, "r", mem)

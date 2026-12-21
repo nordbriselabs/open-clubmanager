@@ -21,8 +21,9 @@ import (
 // Schema history (segment.SchemaVersion): 2 members.gender, 3
 // tasks.linked_event_id, 4 group_qualification_rules, 5 assemblies with the
 // event category assembly, 6 assemblies.voting_min_age, 7 quorum, 8
-// assembly_resolutions, 9 purge ops. Purge ops themselves are covered by
-// purge_test.go; schema 9 segments here carry ordinary ops.
+// assembly_resolutions, 9 purge ops, 10 tasks.linked_inventory_id. Purge ops
+// themselves are covered by purge_test.go; schema 9 segments here carry
+// ordinary ops.
 
 // compatOps returns the ops that an app of schema version v writes when a
 // user enters the synthetic test data: everything that version supports. The
@@ -49,6 +50,11 @@ func compatOps(v int) []op.Op {
 		Set: map[string]any{"id": "t1", "title": "Zelt aufbauen", "status": "open", "recurrence": "none", "created_at": created}}
 	if v >= 3 {
 		task.Set["linked_event_id"] = "e1"
+	}
+	if v >= taskInventorySchema {
+		// The item itself lives in the scope inventory; the link has no
+		// foreign key and is applied without it.
+		task.Set["linked_inventory_id"] = "i1"
 	}
 	ops = append(ops, task)
 	if v >= groupQualificationRulesSchema {
@@ -111,6 +117,8 @@ func checkCompatState(t *testing.T, r *node, v int) {
 		{"task", `SELECT COUNT(*) FROM tasks WHERE id = 't1' AND title = 'Zelt aufbauen' AND status = 'open'`, 1},
 		{"task link", `SELECT COUNT(*) FROM tasks WHERE id = 't1' AND linked_event_id = 'e1'`, ifSince(3, 1, 0)},
 		{"task without link", `SELECT COUNT(*) FROM tasks WHERE id = 't1' AND linked_event_id IS NULL`, ifSince(3, 0, 1)},
+		{"task item link", `SELECT COUNT(*) FROM tasks WHERE id = 't1' AND linked_inventory_id = 'i1'`, ifSince(taskInventorySchema, 1, 0)},
+		{"task without item link", `SELECT COUNT(*) FROM tasks WHERE id = 't1' AND linked_inventory_id IS NULL`, ifSince(taskInventorySchema, 0, 1)},
 		{"qualification rule", `SELECT COUNT(*) FROM group_qualification_rules WHERE id = 'r1' AND group_id = 'g1' AND type_id = 'q1'`,
 			ifSince(groupQualificationRulesSchema, 1, 0)},
 		{"assembly event", `SELECT COUNT(*) FROM events WHERE id = 'e2' AND category = 'assembly'`, ifSince(assembliesSchema, 1, 0)},
@@ -145,7 +153,7 @@ func streamDetail(r, w *node) string {
 // applied with all the data that version could write; what it did not know
 // gets its default.
 func TestApplySegmentOfEverySchemaVersion(t *testing.T) {
-	if segment.SchemaVersion != purgeSchema {
+	if segment.SchemaVersion != taskInventorySchema {
 		t.Fatalf("SchemaVersion %d: add the new version to compatOps and checkCompatState", segment.SchemaVersion)
 	}
 	for v := 1; v <= segment.SchemaVersion; v++ {
