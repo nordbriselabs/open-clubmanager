@@ -2055,6 +2055,61 @@ components:
           type: ['string', 'null']
           description: Event (series) whose preparation the task belongs to.
       required: [title]
+    PrintTemplate:
+      type: object
+      description: >-
+        The print template of the open database (ADR 0007), stored in the
+        local table `print_template` and never synchronised. Every value is
+        checked again when it is read; a stored value that fails its check is
+        returned as its default and named in `invalidFields`.
+      properties:
+        clubName:
+          type: string
+          description: >-
+            Club name, at most 120 characters, may be empty. While `saved` is
+            false it is the app preference `printClubName`.
+        accentColor:
+          type: ['string', 'null']
+          pattern: '^#[0-9a-f]{6}$'
+          description: Accent colour `#rrggbb` in lower case, or null for none.
+        font: { type: string, enum: [helvetica, times] }
+        footer: { type: string, description: 'Footer line, at most 200 characters, may be empty.' }
+        pageNumbers: { type: boolean }
+        logoStatus:
+          type: string
+          enum: [none, ok, invalid]
+          description: >-
+            `invalid` when a stored logo fails its checks (wrong type, larger
+            than 3 MiB, not a PNG of at most 800 × 800 pixels matching the
+            stored size); it is then neither served nor printed.
+        logoWidth: { type: ['integer', 'null'], description: 'Pixel width of a valid logo.' }
+        logoHeight: { type: ['integer', 'null'], description: 'Pixel height of a valid logo.' }
+        saved:
+          type: boolean
+          description: False while this database has no template; the values are then the defaults.
+        invalidFields:
+          type: array
+          items: { type: string, enum: [clubName, footer, accentColor, font, pageNumbers] }
+        updatedAt: { type: ['string', 'null'], format: date-time }
+      required: [clubName, accentColor, font, footer, pageNumbers, logoStatus, logoWidth, logoHeight, saved, invalidFields, updatedAt]
+    PrintTemplateInput:
+      type: object
+      description: >-
+        Fields of the print template without the logo. Texts are single
+        lines (no control characters) and stored trimmed. Invalid values get
+        400 `VALIDATION_FAILED` with the field and the code `required`,
+        `too_long` (with `limit`) or `invalid`.
+      properties:
+        clubName: { type: string, maxLength: 120 }
+        accentColor:
+          type: ['string', 'null']
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: '`#RRGGBB` (any case, stored lower case); null or empty for no accent colour.'
+        font: { type: string, enum: [helvetica, times] }
+        footer: { type: string, maxLength: 200 }
+        pageNumbers: { type: boolean }
+      required: [clubName, font, footer, pageNumbers]
+      additionalProperties: false
   responses:
     NoContent:
       description: Request completed successfully. No response body is returned.
@@ -4710,6 +4765,163 @@ paths:
             text/csv:
               schema: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /print-template:
+    get:
+      tags: [reports]
+      summary: Get the print template for report PDFs
+      description: >-
+        Every logged-in role. Without a saved template the defaults are
+        returned (`saved` false) with the club name of the app preference
+        `printClubName`, which stays readable until the template has its
+        own name. The JSON never carries logo bytes. The stored logo is
+        checked again under the logo slot; when another logo holds it for
+        more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+      operationId: getPrintTemplate
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [reports]
+      summary: Save the print template (without logo)
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN` otherwise), as for
+        `printClubName`, because the template applies to everyone who prints
+        with this database. The first save creates the template; the logo
+        stays as it is. The config value `printClubName` is not changed.
+      operationId: savePrintTemplate
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrintTemplateInput' }
+      responses:
+        '200':
+          description: The saved template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /print-template/logo:
+    get:
+      tags: [reports]
+      summary: Get the logo of the print template
+      description: >-
+        Every logged-in role. Serves the stored, re-encoded logo only after
+        it passed the checks again (PNG, at most 3 MiB, at most 800 × 800
+        pixels, matching the stored size), always as `image/png` with
+        `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A
+        missing or invalid logo answers 404 `LOGO_NOT_FOUND`; the template's
+        `logoStatus` tells the two apart. When another logo holds the logo
+        slot for more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+      operationId: getPrintTemplateLogo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The logo.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [reports]
+      summary: Upload the logo of the print template
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN`). The body is the raw file.
+        Only PNG and JPEG are accepted, recognised by their content, not by
+        `Content-Type` or file name; anything else gets 415
+        `LOGO_UNSUPPORTED_FORMAT`. A file over 1 MiB gets 413
+        `LOGO_TOO_LARGE`. Width and height are read from the header before
+        any pixel is decoded and must each be 1 to 2000 pixels (400
+        `LOGO_TOO_MANY_PIXELS`); a damaged file, and a JPEG with more than 64
+        scans, gets 400 `LOGO_INVALID`. The
+        image is decoded, converted to 8-bit RGB(A), scaled down to at most
+        800 pixels on its longer side and stored as a new PNG; the original
+        file and its metadata (EXIF, GPS, colour profiles, text chunks) are
+        never stored. Logos are processed one at a time; when the request
+        ends while it waits, or after 10 seconds of waiting, the answer is
+        503 `LOGO_BUSY`. A refused upload
+        leaves the stored template unchanged. Without a saved template the
+        upload creates it with the defaults and the club name of
+        `printClubName`.
+      operationId: uploadPrintTemplateLogo
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+          image/jpeg:
+            schema: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The template with the new logo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: The file is larger than 1 MiB (`LOGO_TOO_LARGE`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: The file is neither PNG nor JPEG (`LOGO_UNSUPPORTED_FORMAT`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: The request ended, or 10 seconds passed, while another logo was processed (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [reports]
+      summary: Remove the logo of the print template
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN`). The other fields stay;
+        without a saved template nothing is created.
+      operationId: deletePrintTemplateLogo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The template without logo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }

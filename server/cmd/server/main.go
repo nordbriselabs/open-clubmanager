@@ -158,6 +158,13 @@ func main() {
 	router.Get("/api/v2/reports/outstanding-fees", bearerAuthRequired(jwtAuth, api.OutstandingFeesReport))
 	router.Get("/api/v2/reports/census", bearerAuthRequired(jwtAuth, api.CensusReport))
 
+	// Print template for report PDFs (ADR 0007), local to this database.
+	router.Get("/api/v2/print-template", bearerAuthRequired(jwtAuth, api.GetPrintTemplate))
+	router.Put("/api/v2/print-template", bearerAuthRequired(jwtAuth, api.SavePrintTemplate))
+	router.Get("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.GetPrintTemplateLogo))
+	router.Put("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.UploadPrintTemplateLogo))
+	router.Delete("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.DeletePrintTemplateLogo))
+
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))
 	router.Post("/api/v2/households", bearerAuthRequired(jwtAuth, api.CreateHousehold))
