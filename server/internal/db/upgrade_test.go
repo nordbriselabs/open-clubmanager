@@ -335,6 +335,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	41: {
 		{table: "tasks", where: map[string]any{"id": uid(56)}, set: map[string]any{"linked_inventory_id": itemBall}},
 	},
+	42: {
+		{table: "assembly_resolutions", where: map[string]any{"id": uid(140)}, set: map[string]any{"election_role_id": roleBoard, "election_member_id": memberErika}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

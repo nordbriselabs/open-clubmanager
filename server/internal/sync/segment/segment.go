@@ -377,5 +377,6 @@ func DecodeOps(plain []byte) ([]op.Op, error) {
 // 7 adds assemblies.quorum_kind and quorum_value (#321); 8 adds
 // assembly_resolutions (#322); 9 adds purge ops and purge marks in
 // snapshots (#337, ADR 0004; replica.PurgeSchema); 10 adds
-// tasks.linked_inventory_id (#472).
-const SchemaVersion = 10
+// tasks.linked_inventory_id (#472); 11 adds
+// assembly_resolutions.election_role_id and election_member_id (#323).
+const SchemaVersion = 11

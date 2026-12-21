@@ -108,6 +108,28 @@ resolution with more votes than present voters, counted as for the quorum
 (below): members on the voting roll recorded `present` in `event_attendance`
 for the assembly on its day.
 
+A resolution can be an election (migration 42, #323):
+`assembly_resolutions.election_role_id` and `election_member_id` name the
+club office (`roles`) and the elected member; both NULL means no election,
+and resolutions from before the migration keep NULL. A row with only one of
+the two set (possible only through sync) reads as no election. As for
+`tasks.linked_event_id`, the columns have no foreign keys: changes from other
+devices are applied without the store's checks, and a reference to a row
+that has not arrived yet must not stop the stream. The store checks on every
+local write that a new election names a live role and a live member; an
+update through `PUT` without the field `election` keeps the stored election,
+`null` clears it. Marking an election writes nothing else. Taking it over
+(`POST .../apply-election`) is a separate step that needs `confirm: true`
+and an `adopted` outcome, and refuses an election whose role or member is
+deleted: it then revives or inserts the `member_roles` link of the elected
+member and, only with `removePreviousHolders`, tombstones the live links of
+every other member to that role. It never touches user accounts, app roles
+or the sync ACL. Whether the member holds the office is read from
+`member_roles` and never stored. Segments of schema version 10 (and older)
+are applied unchanged (their resolutions are no elections); a schema 10 (or
+older) op that names one of the columns is refused
+(`docs/sync-protocol.md` §16).
+
 The voting roll is computed when reading and never stored: a member may vote
 when the entry date is on or before the day of the meeting (or not set), the
 exit date on or after it (or not set), and the age in full years that day is

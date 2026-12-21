@@ -24,6 +24,7 @@ import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
     AgendaItem,
+    applyElection,
     Assembly,
     AssemblyQuorum,
     canEditAssemblies,
@@ -54,7 +55,7 @@ import ReportDownloadButtons from '../reports/ReportDownloadButtons';
 import { canEditData } from '../../api/types';
 import { reportErrorKey } from '../reports/reportErrorKey';
 import AttendanceSheetView from '../attendance/AttendanceSheetView';
-import { ResolutionDialog, ResolutionItems } from './Resolutions';
+import { ApplyElectionDialog, ResolutionDialog, ResolutionItems } from './Resolutions';
 
 // Same limits as the server (maxNoticeDays, maxVotingMinAge).
 const MAX_NOTICE_DAYS = 365;
@@ -91,6 +92,8 @@ export default function Assemblies() {
     const [resolutions, setResolutions] = useState<Resolutions | null>(null);
     // The agenda item whose resolution is being recorded, with the resolution when it is changed.
     const [resolving, setResolving] = useState<{ item: AgendaItem; resolution?: Resolution } | null>(null);
+    // The election whose takeover as a club office waits for confirmation.
+    const [applying, setApplying] = useState<Resolution | null>(null);
     const [quorumKind, setQuorumKind] = useState<QuorumKind>('none');
     const [quorumValue, setQuorumValue] = useState('');
     const [quorum, setQuorum] = useState<AssemblyQuorum | null>(null);
@@ -346,6 +349,7 @@ export default function Assemblies() {
                                         <ResolutionItems resolutions={shownResolutions.resolutions.filter((r) => r.agendaItemId === item.id)}
                                                          presentCount={shownResolutions.presentCount} canEdit={canEdit}
                                                          onEdit={(resolution) => setResolving({ item, resolution })}
+                                                         onApply={setApplying}
                                                          onDelete={(resolution) => {
                                                              if (window.confirm(t('assemblies.resolutions.confirmDelete', { text: resolution.text }))) {
                                                                  void run(() => deleteResolution(selected.eventId, resolution.id));
@@ -491,6 +495,20 @@ export default function Assemblies() {
                                           ? updateResolution(selected.eventId, resolution.id, input)
                                           : createResolution(selected.eventId, item.id, input)));
                                   }} />
+            )}
+
+            {applying && selected && (
+                <ApplyElectionDialog resolution={applying} onClose={() => setApplying(null)}
+                                     onConfirm={async (removePreviousHolders) => {
+                                         try {
+                                             await applyElection(selected.eventId, applying.id, removePreviousHolders);
+                                             addNotification(t('assemblies.elections.applied'));
+                                         } catch {
+                                             addNotification(t('assemblies.elections.applyFailed'));
+                                         }
+                                         setApplying(null);
+                                         refreshResolutions();
+                                     }} />
             )}
         </Box>
     );
