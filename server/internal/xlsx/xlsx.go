@@ -57,8 +57,12 @@ func NewDate(year int, month time.Month, day int) (Date, error) {
 	return Date{year: year, month: month, day: day}, nil
 }
 
-// DateOf returns the calendar date of t in t's own location.
+// DateOf returns the calendar date of t in t's own location. The zero time
+// gives the zero Date, so an unknown date stays an empty cell.
 func DateOf(t time.Time) Date {
+	if t.IsZero() {
+		return Date{}
+	}
 	y, m, d := t.Date()
 	return Date{year: y, month: m, day: d}
 }

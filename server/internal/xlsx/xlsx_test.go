@@ -480,6 +480,15 @@ func TestDates(t *testing.T) {
 	if d := DateOf(time.Date(2026, time.December, 21, 23, 30, 0, 0, time.FixedZone("x", 5*3600))); d != mustDate(t, 2026, time.December, 21) {
 		t.Errorf("DateOf ignored the calendar date: %+v", d)
 	}
+	// The zero time means "not known", like a nil date: an empty cell, not
+	// 0001-01-01.
+	if d := DateOf(time.Time{}); d != (Date{}) {
+		t.Errorf("DateOf(zero time) = %+v, want the zero Date", d)
+	}
+	f := unpack(t, write(t, Sheet{Name: "D", Rows: [][]Cell{{DateCell(DateOf(time.Time{})), TextCell("x")}}}))
+	if cells := sheetOf(t, f).Rows[0].Cells; len(cells) != 1 || cells[0].R != "B1" {
+		t.Errorf("zero time written as %+v, want only B1", cells)
+	}
 
 	cases := []struct {
 		d      Date
@@ -705,6 +714,8 @@ func TestSheetName(t *testing.T) {
 		{"'" + strings.Repeat("a", 31), strings.Repeat("a", 31)},
 		{"Bell\x07 & <Co>", "Bell\uFFFD & <Co>"},
 		{"_x0041_", "_x0041_"},
+		// Tab and line breaks are allowed in XML but not in a sheet name.
+		{"Kasse\tbericht\r\n2026", "Kasse-bericht--2026"},
 	}
 	for _, c := range cases {
 		f := unpack(t, write(t, Sheet{Name: c.in}))
