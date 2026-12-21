@@ -338,6 +338,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	42: {
 		{table: "assembly_resolutions", where: map[string]any{"id": uid(140)}, set: map[string]any{"election_role_id": roleBoard, "election_member_id": memberErika}},
 	},
+	43: {
+		{table: "sync_issued_checkpoints", set: map[string]any{"device_id": uid(205), "checkpoint_id": "00112233445566778899aabbccddeeff", "invite_id": uid(202), "request_hash": []byte("request-hash"), "planned_at": tsMar, "acl_version": 2, "acl_hash": "sha256:synthetic", "ciphertext": []byte("age"), "code": "07314402", "written_at": tsMar, "uploaded_at": tsMar, "receipt_mismatches": 1, "released_at": tsMar}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

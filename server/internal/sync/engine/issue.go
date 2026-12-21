@@ -1,0 +1,343 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
+)
+
+// This file derives the content of the enrollment checkpoint on the
+// approving admin device (ADR 0005, section 2): per scope the newest valid
+// snapshot and one floor per stream, both from state this device verified.
+// Package club writes the checkpoint and calls back for it.
+
+// Why an approval fails before anything is written, wrapped in a
+// ScopeNotReadyError that names the scope.
+var (
+	// ErrScopeNotStarted: this device has no starting state of the scope.
+	ErrScopeNotStarted = errors.New("this device has not received the area yet")
+	// ErrSnapshotConflict: the newest signed snapshot contradicts a stream
+	// position this device verified. Security warning naming the author.
+	ErrSnapshotConflict = errors.New("the newest snapshot contradicts the verified state of this device")
+	// ErrSnapshotPurges: the newest snapshot carries purges this app version
+	// does not apply yet (section 2: never skipped for an older one).
+	ErrSnapshotPurges = errors.New("the newest snapshot contains erasures this app version cannot apply yet; update the app")
+	// ErrSnapshotNewer: the newest snapshot was written by a newer app.
+	ErrSnapshotNewer = errors.New("the newest snapshot needs a newer app version; update the app")
+	// ErrSnapshotACLPending: the newest snapshot names an ACL version that
+	// has not arrived here yet.
+	ErrSnapshotACLPending = errors.New("the newest snapshot names an access list this device has not received yet")
+)
+
+// ScopeNotReadyError says why the checkpoint of an approval cannot name a
+// scope.
+type ScopeNotReadyError struct {
+	Scope db.Scope
+	// Author is the snapshot author ErrSnapshotConflict warns about, or "".
+	Author string
+	Err    error
+}
+
+func (e *ScopeNotReadyError) Error() string {
+	if e.Author != "" {
+		return fmt.Sprintf("engine: scope %s, snapshot by device %s: %v", e.Scope, e.Author, e.Err)
+	}
+	return fmt.Sprintf("engine: scope %s: %v", e.Scope, e.Err)
+}
+
+func (e *ScopeNotReadyError) Unwrap() error { return e.Err }
+
+// Approve admits the device of a pinned join request and writes its
+// enrollment checkpoint (club.ApproveWithCheckpoint). The Approval may be
+// returned together with an error: the device is then in the ACL, and a
+// further call or ResumeApprovals finishes what is left.
+func (e *Engine) Approve(ctx context.Context, deviceID, code string) (*club.Approval, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	defer e.withKeys()()
+	return e.Club.ApproveWithCheckpoint(ctx, deviceID, code, e.scopeStarts)
+}
+
+// ResumeApprovals finishes approvals interrupted after their ACL version was
+// published (club.ResumeCheckpoints).
+func (e *Engine) ResumeApprovals(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	defer e.withKeys()()
+	return e.Club.ResumeCheckpoints(ctx, e.scopeStarts)
+}
+
+// scopeStarts is the club.ScopeStarts of this engine. It runs with e.mu and
+// the club's lock held, so scope keys come from the view.
+func (e *Engine) scopeStarts(ctx context.Context, v club.CheckpointView) (map[db.Scope]checkpoint.Scope, error) {
+	e.scopeKey = v.ScopeKey
+	defer func() { e.scopeKey = nil }()
+	out := map[db.Scope]checkpoint.Scope{}
+	for _, s := range db.Scopes {
+		if !v.ACL.Perm(v.DeviceID, s).CanRead() {
+			continue
+		}
+		sc, err := e.scopeStart(ctx, v.Chain, s)
+		if err != nil {
+			return nil, err
+		}
+		out[s] = sc
+	}
+	return out, nil
+}
+
+// scopeStart returns the checkpoint entry of scope s: the newest valid
+// snapshot with its floors, or kind "streams" with the own positions when
+// the folder holds no valid snapshot.
+func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scope) (checkpoint.Scope, error) {
+	none := checkpoint.Scope{}
+	head := chain[len(chain)-1]
+	ok, err := e.hasBase(ctx, s)
+	if err != nil {
+		return none, err
+	}
+	if !ok {
+		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeNotStarted}
+	}
+	own, err := e.ownPositions(ctx, head, s)
+	if err != nil {
+		return none, err
+	}
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return none, err
+	}
+	for _, c := range slices.Backward(cands) {
+		raw, err := e.Tr.Get(ctx, c.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return none, err
+		}
+		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
+		if err != nil {
+			return none, err
+		}
+		var hdr *segment.SnapshotHeader
+		switch issue {
+		case snapOK:
+			hdr = b.hdr
+		case snapNoKey:
+			return none, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
+		case snapWaiting:
+			// Only a snapshot an admin device really signed may stop the
+			// approval; any other file is not a valid snapshot.
+			h := e.signedSnapshot(chain, c.en, raw)
+			switch {
+			case h == nil:
+				continue
+			case versionAt(chain, h.ACLVersion) == nil:
+				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotACLPending}
+			case h.Schema > segment.SchemaVersion:
+				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotNewer}
+			}
+			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotPurges}
+		case snapInvalid:
+			// A signed snapshot also fails §15.1 when its frontier names
+			// another hash than the segment in the folder. If this device
+			// verified that segment, the author forked: a warning, not a
+			// file to skip.
+			if hdr = e.signedSnapshot(chain, c.en, raw); hdr == nil || versionAt(chain, hdr.ACLVersion) == nil {
+				continue
+			}
+		default:
+			continue
+		}
+		conflict, err := e.contradicts(ctx, head, s, own, hdr.Streams)
+		if err != nil {
+			return none, err
+		}
+		if conflict {
+			return none, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
+		}
+		if issue != snapOK {
+			continue
+		}
+		// Per stream the higher of the own position and the header's.
+		for d, fr := range hdr.Streams {
+			if o, ok := own[d]; !ok || fr.Seq > o.Seq {
+				own[d] = fr
+			}
+		}
+		fl, err := floorsOf(own)
+		return checkpoint.Scope{Kind: checkpoint.KindSnapshot,
+			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, err
+	}
+	fl, err := floorsOf(own)
+	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, err
+}
+
+// signedSnapshot returns the header of the snapshot raw at en if it is
+// signed by a device that may author it in the head, and also in the version
+// it names if that is known; nil otherwise. It checks nothing else.
+func (e *Engine) signedSnapshot(chain []*acl.Version, en layout.Entry, raw []byte) *segment.SnapshotHeader {
+	head := chain[len(chain)-1]
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	h, err := f.SnapshotHeader()
+	if err != nil || h.Scope != en.Scope || h.Epoch != en.Epoch || h.HLC != en.HLC || h.DeviceID != en.DeviceID ||
+		h.ClubID != e.Club.Genesis().ClubID {
+		return nil
+	}
+	for _, v := range []*acl.Version{head, versionAt(chain, h.ACLVersion)} {
+		if v != nil && (!v.IsAdmin(h.DeviceID) || !v.Perm(h.DeviceID, h.Scope).CanWrite()) {
+			return nil
+		}
+	}
+	pub, err := wire.ParsePublicKey(head.Device(h.DeviceID).SignPub)
+	if err != nil || f.Verify(pub) != nil {
+		return nil
+	}
+	return h
+}
+
+// contradicts reports whether snapshot frontiers hdr contradict the own
+// positions of scope s (section 2, "Same seq, different hash"): the same seq
+// with another hash, or, with the own position beyond the frontier, a
+// segment right after it, signed by the stream's device, that names another
+// predecessor. Without that segment, or with one that does not verify,
+// nothing is contradicted: a folder writer must not be able to blame a
+// snapshot author.
+func (e *Engine) contradicts(ctx context.Context, head *acl.Version, s db.Scope, own, hdr map[string]segment.Frontier) (bool, error) {
+	for d, fr := range hdr {
+		o := own[d]
+		if fr.Seq == 0 || o.Seq < fr.Seq {
+			continue
+		}
+		if o.Seq == fr.Seq {
+			if frontierHash(o) != frontierHash(fr) {
+				return true, nil
+			}
+			continue
+		}
+		raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, s, fr.Seq+1))
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if o.Seq == fr.Seq+1 && wire.Hash(raw) != frontierHash(o) {
+			// Not the segment this device verified at that seq.
+			continue
+		}
+		pub, err := wire.ParsePublicKey(head.Device(d).SignPub)
+		if err != nil {
+			return false, err
+		}
+		if prev, ok := e.linkBack(pub, d, s, fr.Seq+1, raw); ok && prev != frontierHash(fr) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ownPositions returns this device's verified position in every stream of
+// scope s of a device in head: the last applied segment, for its own stream
+// the last one uploaded, and for a revoked device at most its cutoff (0
+// without one for the scope).
+func (e *Engine) ownPositions(ctx context.Context, head *acl.Version, s db.Scope) (map[string]segment.Frontier, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ?`, s)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]segment.Frontier{}
+	for rows.Next() {
+		var d, hash string
+		var seq uint64
+		if err := rows.Scan(&d, &seq, &hash); err != nil {
+			return nil, err
+		}
+		dev := head.Device(d)
+		if dev == nil {
+			continue
+		}
+		fr := segment.Frontier{}
+		if seq > 0 {
+			fr = segment.Frontier{Seq: seq, Hash: &hash}
+		}
+		if !dev.Active() {
+			if c, ok := dev.Cutoff[s]; !ok {
+				fr = segment.Frontier{}
+			} else if seq >= c.Seq {
+				// At the cutoff the signed ACL sets the hash.
+				fr = segment.Frontier{Seq: c.Seq, Hash: c.Hash}
+			}
+		}
+		out[d] = fr
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, e.capAtUploaded(ctx, s, out)
+}
+
+// capAtUploaded lowers this device's own position in pos to the last
+// segment before the first one still waiting for upload.
+func (e *Engine) capAtUploaded(ctx context.Context, s db.Scope, pos map[string]segment.Frontier) error {
+	self := e.self()
+	rows, err := e.DB.QueryContext(ctx, `SELECT path, data FROM sync_uploads`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path string
+		var data []byte
+		if err := rows.Scan(&path, &data); err != nil {
+			return err
+		}
+		en, ok := layout.Parse(path)
+		if !ok || en.Kind != layout.KindSegment || en.DeviceID != self || en.Scope != s || en.Seq > pos[self].Seq {
+			continue
+		}
+		f, err := segment.Parse(data)
+		if err != nil {
+			return err
+		}
+		h, err := f.SegmentHeader()
+		if err != nil {
+			return err
+		}
+		pos[self] = segment.Frontier{Seq: en.Seq - 1, Hash: h.Prev}
+	}
+	return rows.Err()
+}
+
+// floorsOf converts positions to the floors of a checkpoint.
+func floorsOf(pos map[string]segment.Frontier) (map[string]checkpoint.Floor, error) {
+	out := make(map[string]checkpoint.Floor, len(pos))
+	for d, fr := range pos {
+		f := checkpoint.Floor{Seq: fr.Seq}
+		if fr.Seq > 0 {
+			sum, err := wire.ParseHash(frontierHash(fr))
+			if err != nil {
+				return nil, fmt.Errorf("engine: position of device %s: %w", d, err)
+			}
+			f.Hash = &sum
+		}
+		out[d] = f
+	}
+	return out, nil
+}

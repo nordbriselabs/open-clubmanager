@@ -212,7 +212,10 @@ func (c *Club) EnterCheckpointCode(ctx context.Context, typed string) (*Checkpoi
 
 // codeShape reports whether typed is eight digits once spaces and hyphens
 // are removed.
-func codeShape(typed string) bool {
+func codeShape(typed string) bool { return digitShape(typed, checkpoint.CodeDigits) }
+
+// digitShape is codeShape for want digits.
+func digitShape(typed string, want int) bool {
 	n := 0
 	for _, r := range typed {
 		switch {
@@ -223,7 +226,7 @@ func codeShape(typed string) bool {
 			return false
 		}
 	}
-	return n == checkpoint.CodeDigits
+	return n == want
 }
 
 // checkCodeWait fails the join when no matching code was typed within

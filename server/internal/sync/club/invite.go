@@ -23,6 +23,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -680,14 +681,45 @@ var errPinMismatch = errors.New("club: join request differs from the pinned one"
 // deleting the request files) fails: the device is in the ACL and the pin
 // is gone, so the returned RequestHash is the only source for its
 // enrollment checkpoint.
+//
+// Approve writes no enrollment checkpoint, without which the device cannot
+// finish its join. The app approves with engine.Engine.Approve, which uses
+// ApproveWithCheckpoint; Approve alone is for tests that write their own.
 func (c *Club) Approve(ctx context.Context, deviceID, code string) (*Approval, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.approve(ctx, deviceID, code, nil)
+}
+
+// ApproveWithCheckpoint is Approve that also writes the device's enrollment
+// checkpoint (ADR 0005) with the scopes starts returns. If starts fails,
+// nothing is approved. If an earlier attempt failed or crashed after its ACL
+// version was published, the device is already listed: that approval is then
+// finished from its record, without asking for the code again. Whatever an
+// error leaves open, a further call or ResumeCheckpoints completes.
+func (c *Club) ApproveWithCheckpoint(ctx context.Context, deviceID, code string, starts ScopeStarts) (*Approval, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.approve(ctx, deviceID, code, starts)
+}
+
+// approve is Approve (starts nil) and ApproveWithCheckpoint. Callers hold
+// c.mu.
+func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeStarts) (*Approval, error) {
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
 	}
 	if _, err := c.refresh(ctx); err != nil {
 		return nil, err
+	}
+	if head := c.head(); starts != nil && c.isAdmin(head) && head.Device(deviceID) != nil {
+		r, err := c.loadIssued(ctx, deviceID)
+		if err != nil {
+			return nil, err
+		}
+		if r != nil && !r.uploaded.Valid {
+			return c.completeApproval(ctx, r, nil, starts)
+		}
 	}
 	reqs, err := c.joinRequests(ctx)
 	if err != nil {
@@ -737,6 +769,7 @@ func (c *Club) Approve(ctx context.Context, deviceID, code string) (*Approval, e
 	// The role comes from the invite the pinned request names (req.Role was
 	// read for req.InviteID, which equals p.inviteID).
 	entry.Role = req.Role
+	var scopes map[db.Scope]checkpoint.Scope
 	v, err := c.mutate(ctx, nil, func(next *acl.ACL) error {
 		if _, ok := next.Roles[entry.Role]; !ok {
 			return fmt.Errorf("%w: %s", ErrUnknownRole, entry.Role)
@@ -744,10 +777,30 @@ func (c *Club) Approve(ctx context.Context, deviceID, code string) (*Approval, e
 		d := entry
 		d.AddedIn = next.Version
 		next.Devices = append(next.Devices, d)
-		return nil
+		if starts == nil {
+			return nil
+		}
+		// Before anything is written to the folder: the checkpoint's content,
+		// so that an approval it cannot be built for fails here, and then its
+		// planned id with the pinned request hash.
+		var err error
+		if scopes, err = starts(ctx, c.checkpointView(next, d.DeviceID)); err != nil {
+			return err
+		}
+		return c.planCheckpoint(ctx, p)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if starts != nil {
+		r, err := c.loadIssued(ctx, deviceID)
+		if err == nil && r == nil {
+			err = errors.New("club: the planned checkpoint is gone")
+		}
+		if err != nil {
+			return &Approval{Version: v, RequestHash: p.hash}, err
+		}
+		return c.completeApproval(ctx, r, scopes, starts)
 	}
 	out := &Approval{Version: v, RequestHash: p.hash}
 	if _, err := c.db.ExecContext(ctx, `UPDATE sync_invites SET used_at = ?, used_by = ? WHERE invite_id = ?`,

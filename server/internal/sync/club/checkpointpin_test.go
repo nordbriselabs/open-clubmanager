@@ -19,9 +19,9 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
-// The helpers below write the checkpoint an approving admin device writes
-// (the admin side, #379, does not exist yet), with the encoding functions of
-// package checkpoint.
+// The helpers below write a checkpoint whose content the test chooses, with
+// the encoding functions of package checkpoint (the app writes it in
+// ApproveWithCheckpoint).
 
 // honestCheckpoint returns the checkpoint n writes for m from its head: the
 // head's ACL version and hash and every scope m can read there.

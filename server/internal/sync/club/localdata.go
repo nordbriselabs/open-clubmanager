@@ -91,10 +91,11 @@ func adoptLocalData(ctx context.Context, tx *sql.Tx, deviceID string, created hl
 // the first segment of every scope has seq 1 and prev null. The files are
 // queued for upload in tx.
 func initialSnapshots(ctx context.Context, tx *sql.Tx, clubID string, dev *identity.Device, created hlc.Timestamp, scopeKeys map[db.Scope][]byte) error {
-	// Marks remembered from a restore (§8.4), the purge list and the copy of
-	// a rebuild belong to an earlier club.
+	// Marks remembered from a restore (§8.4), the purge list, the copy of a
+	// rebuild and issued checkpoints belong to an earlier club.
 	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs",
-		"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending", "sync_checkpoint_floors"} {
+		"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending", "sync_checkpoint_floors",
+		"sync_issued_checkpoints"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

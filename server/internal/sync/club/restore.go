@@ -71,6 +71,15 @@ type RestoreMarks struct {
 	// section 8). A restore never marks one reached: the restored data may
 	// lack what the pinning admin had.
 	UnreachedFloors []markFloor `json:"unreached_floors,omitempty"`
+	// Issued are the enrollment checkpoints this admin device wrote or
+	// planned (sync_issued_checkpoints; ADR 0005, section 8). A restore
+	// neither lets one be built a second time nor gives a rejected receipt
+	// new attempts.
+	Issued []markIssued `json:"issued_checkpoints,omitempty"`
+
+	// remembered is set for marks read from sync_restore_marks, which hold no
+	// secrets (forRemembering).
+	remembered bool
 }
 
 // markFloor is a row of sync_checkpoint_floors whose floor is not reached.
@@ -364,6 +373,9 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read checkpoint floors: %w", err)
 	}
+	if m.Issued, err = readIssuedMarks(ctx, q); err != nil {
+		return nil, "", fmt.Errorf("club: read issued checkpoints: %w", err)
+	}
 	return m, blocked.String, nil
 }
 
@@ -380,6 +392,7 @@ func readRemembered(ctx context.Context, q queryer) (*RestoreMarks, error) {
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
 		return nil, fmt.Errorf("club: remembered marks are unreadable: %w", err)
 	}
+	m.remembered = true
 	return &m, nil
 }
 
@@ -699,6 +712,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			return err
 		}
 	}
+	if err := applyIssued(ctx, tx, trusted, res); err != nil {
+		return err
+	}
 	return applyJoin(ctx, tx, trusted, res)
 }
 
@@ -941,8 +957,9 @@ func forgetRestoreMarks(ctx context.Context, conn *sql.DB) error {
 }
 
 // forRemembering returns the part of m that is kept in sync_restore_marks:
-// invites only with their id and used state, so that no invite secret or
-// name stays in that table. The ACL chain, wrapped scope keys and pending
+// invites only with their id and used state and issued checkpoints without
+// their confirmation code, so that no invite secret, code or name stays in
+// that table. The ACL chain, wrapped scope keys and pending
 // uploads are kept as they are: they are needed to raise a later restore,
 // and they are the signed or encrypted files the storage location also sees.
 func forRemembering(m *RestoreMarks) *RestoreMarks {
@@ -950,6 +967,11 @@ func forRemembering(m *RestoreMarks) *RestoreMarks {
 	out.Invites = make([]markInvite, 0, len(m.Invites))
 	for _, i := range m.Invites {
 		out.Invites = append(out.Invites, markInvite{InviteID: i.InviteID, UsedAt: i.UsedAt, UsedBy: i.UsedBy})
+	}
+	out.Issued = make([]markIssued, 0, len(m.Issued))
+	for _, i := range m.Issued {
+		i.Code = nil
+		out.Issued = append(out.Issued, i)
 	}
 	return &out
 }

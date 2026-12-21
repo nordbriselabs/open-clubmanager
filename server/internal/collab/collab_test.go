@@ -12,8 +12,9 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club/clubtest"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -76,21 +77,33 @@ func exchange(t *testing.T, a, b *node) string {
 	return st.Code
 }
 
-// approve approves the request of deviceID on admin a with the safety code
-// and writes the enrollment checkpoint that the admin side (#379) will
-// write. It returns the confirmation code.
+// approve approves the request of deviceID on admin a with the safety code,
+// which writes the enrollment checkpoint, and releases its confirmation code
+// with the receipt of the one checkpoint file in the folder. It returns the
+// code.
 func (a *node) approve(t *testing.T, deviceID, safety string) string {
 	t.Helper()
 	ctx := context.Background()
-	ap, err := a.svc.approve(ctx, deviceID, safety)
+	if err := a.svc.Approve(ctx, deviceID, safety); err != nil {
+		t.Fatal(err)
+	}
+	return a.release(t, deviceID)
+}
+
+// release releases the confirmation code of deviceID's checkpoint on admin a
+// with the receipt of the one checkpoint file in the folder.
+func (a *node) release(t *testing.T, deviceID string) string {
+	t.Helper()
+	ctx := context.Background()
+	files, err := a.svc.tr.List(ctx, layout.CheckpointDir(deviceID))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("checkpoint files %v, %v", files, err)
+	}
+	raw, err := a.svc.tr.Get(ctx, files[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp, err := clubtest.Checkpoint(a.svc.club, deviceID, ap.RequestHash)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := clubtest.Write(ctx, a.svc.club, a.svc.tr, cp)
+	code, err := a.svc.ReleaseCheckpointCode(ctx, deviceID, checkpoint.Receipt(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,8 +588,60 @@ func TestJoinOutcomes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "requests", cid+".challenge.json"), []byte(`{"type":"ocm.join.challenge"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if st := c.sync(t); st.Mode != "local" || st.JoinFailed != JoinFailedForeignChallenge || st.JoinRejected {
+	if st := c.sync(t); st.Mode != "local" || st.JoinFailed != JoinFailedForeignChallenge || !st.JoinFailedWarning || st.JoinRejected {
 		t.Fatalf("after a foreign challenge: %+v", st)
+	}
+}
+
+// An approval whose checkpoint file cannot be written is reported with an
+// error, but the device is admitted: the request is no longer offered, and
+// the next sync writes the checkpoint.
+func TestApproveFinishedByNextSync(t *testing.T) {
+	ctx := context.Background()
+	shared := t.TempDir()
+	a, b := newNode(t), newNode(t)
+	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "B", "PC", "pw-b", false); err != nil {
+		t.Fatal(err)
+	}
+	safety := exchange(t, a, b)
+	id := a.svc.Requests()[0].DeviceID
+
+	// A file where the folder checkpoints/ has to go.
+	blocker := filepath.Join(shared, ClubFolderName("TSV"), "checkpoints")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ap, err := a.svc.approve(ctx, id, safety); err == nil || ap == nil {
+		t.Fatalf("approve: %+v, %v", ap, err)
+	}
+	if reqs := a.svc.Requests(); len(reqs) != 0 {
+		t.Fatalf("handled request still offered: %+v", reqs)
+	}
+	if _, err := a.svc.ReleaseCheckpointCode(ctx, id, "1234"); !errors.Is(err, club.ErrCheckpointPending) {
+		t.Fatalf("release: %v", err)
+	}
+	if st := a.sync(t); st.LastError == "" {
+		t.Fatal("open approval not shown")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.sync(t); st.LastError != "" {
+		t.Fatalf("sync: %s", st.LastError)
+	}
+	code := a.release(t, id)
+	if again, err := a.svc.ShowCheckpointCode(ctx, id); err != nil || again != code {
+		t.Fatalf("shown again: %q, %v", again, err)
+	}
+	if st := b.confirm(t, code); st.Mode != "member" || st.IncompleteAreas != 0 {
+		t.Fatalf("after the code: %+v", st)
 	}
 }
 
