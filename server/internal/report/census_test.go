@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -195,7 +196,7 @@ func TestCensusCSV(t *testing.T) {
 
 func TestCensusPDF(t *testing.T) {
 	members := []store.Member{person("a", "2015-05-05", store.GenderFemale, store.NamedEntity{ID: "s1", Name: "Tennis"})}
-	pdf := string(Census(members, 2027).PDF(Labels("de"), "TV Muster"))
+	pdf := string(Census(members, 2027).PDF(Labels("de"), pdfdoc.Style{Header: "TV Muster"}))
 	for _, want := range []string{"Bestandserhebung", "Stichtag: 01.01.2027", "Tennis", "ohne Geburtstag", "(TV Muster) Tj"} {
 		if !strings.Contains(pdf, want) {
 			t.Errorf("PDF lacks %q", want)

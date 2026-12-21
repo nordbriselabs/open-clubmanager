@@ -7,6 +7,7 @@ package printtemplate
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -85,6 +86,21 @@ func CheckAccentColor(value string) (string, error) {
 		}
 	}
 	return strings.ToLower(value), nil
+}
+
+// AccentRGB returns the three channels of a colour that passes
+// CheckAccentColor. ok is false for no colour or an invalid one, so only
+// these numbers, never the stored text, reach a PDF.
+func AccentRGB(value string) (r, g, b uint8, ok bool) {
+	v, err := CheckAccentColor(value)
+	if err != nil || v == "" {
+		return 0, 0, 0, false
+	}
+	n, err := strconv.ParseUint(v[1:], 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return uint8(n >> 16), uint8(n >> 8), uint8(n), true
 }
 
 // CheckFont accepts only the two standard font families, exactly as stored.

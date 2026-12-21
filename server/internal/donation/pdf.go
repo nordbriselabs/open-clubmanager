@@ -41,9 +41,13 @@ func check(on bool) string {
 	return "[  ]"
 }
 
-// PDF renders receipts into one document, each starting on a new page.
-func PDF(receipts []Receipt) []byte {
-	d := pdfdoc.New(false)
+// PDF renders receipts into one document, each starting on a new page. Of the
+// print template s only the head (logo and club name) and the footer line are
+// used, both in the page margins; the receipt itself keeps the layout and the
+// font of the official template, so accent colour, font and page numbers of s
+// are ignored.
+func PDF(receipts []Receipt, s pdfdoc.Style) []byte {
+	d := pdfdoc.NewStyled(false, pdfdoc.Style{Header: s.Header, Logo: s.Logo, Footer: s.Footer}, nil)
 	for i, r := range receipts {
 		if i > 0 {
 			d.NewPage()

@@ -56,3 +56,17 @@ func TestNormalizeRefusesBadValues(t *testing.T) {
 		}
 	}
 }
+
+func TestAccentRGB(t *testing.T) {
+	if r, g, b, ok := AccentRGB("#1A2b3C"); !ok || r != 0x1a || g != 0x2b || b != 0x3c {
+		t.Errorf("got %d %d %d %v", r, g, b, ok)
+	}
+	if r, g, b, ok := AccentRGB("#ffffff"); !ok || r != 255 || g != 255 || b != 255 {
+		t.Errorf("white: got %d %d %d %v", r, g, b, ok)
+	}
+	for _, bad := range []string{"", "red", "#12345", "#1234567", "#12345g", "123456", "#-12345"} {
+		if _, _, _, ok := AccentRGB(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 type assemblyTest struct {
@@ -385,6 +386,24 @@ func TestAssemblyInvitation(t *testing.T) {
 	}
 	if body := at.invitation(openapi.READONLY, id, "fr").Body.String(); !strings.Contains(body, "Ordre du jour") {
 		t.Error("no French invitation")
+	}
+
+	// Without a template the invitation is plain; with one it carries all of
+	// it, and the template's club name replaces the one of printClubName.
+	checkPlainPDF(t, "invitation", at.invitation(openapi.ADMIN, id, "de").Body.String())
+	saveTestTemplate(t, store.New(at.conn))
+	styled := at.invitation(openapi.ADMIN, id, "de").Body.String()
+	checkTemplatePDF(t, "invitation", styled, tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
+	if strings.Contains(styled, "Musterstadt") || !strings.Contains(styled, "(Seite 1 von 1) Tj") {
+		t.Error("invitation with template: config club name printed or page number missing")
+	}
+	// A template without a club name leaves the invitation without sender,
+	// even though printClubName is set.
+	if _, err := at.conn.Exec(`UPDATE print_template SET club_name = ''`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := at.invitation(openapi.ADMIN, id, "de"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "CLUB_NAME_MISSING") {
+		t.Errorf("template without club name: %d %s", rec.Code, rec.Body)
 	}
 
 	if rec := at.invitation(openapi.ADMIN, "missing", "de"); rec.Code != http.StatusNotFound {

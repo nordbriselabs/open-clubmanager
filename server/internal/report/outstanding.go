@@ -80,9 +80,9 @@ func (r OutstandingReport) CSV(w io.Writer, l Text) error {
 }
 
 // PDF renders the report on A4; the table header repeats on every page and
-// club, when set, heads each page.
-func (r OutstandingReport) PDF(l Text, club string) []byte {
-	d := newDoc(false, club)
+// the print template s heads each page.
+func (r OutstandingReport) PDF(l Text, s pdfdoc.Style) []byte {
+	d := newDoc(false, s, l)
 	const size = 9
 	cells := func(number, name, amount, paid, open string) []pdfdoc.Cell {
 		return []pdfdoc.Cell{{X: 0, Text: number}, {X: 40, Text: pdfdoc.Fit(name, 40)},
@@ -100,6 +100,7 @@ func (r OutstandingReport) PDF(l Text, club string) []byte {
 	}
 	header := func() {
 		d.Row(size, true, cells(l.T("col.number"), l.T("col.name"), l.T("col.claim"), l.T("col.paid"), l.T("col.open"))...)
+		d.Rule()
 	}
 	header()
 	d.OnNewPage(header)

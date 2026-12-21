@@ -60,7 +60,7 @@ Erfasst werden nur die ausgezählten Ergebnisse, keine einzelnen Stimmen. Geheim
 
 **Einladung als PDF** erstellt die Einladung direkt auf deinem Rechner: mit Vereinsname, Titel, Datum, Uhrzeit (nicht bei ganztägigen Versammlungen), Ort und der durchnummerierten Tagesordnung samt Erläuterungen. Der Vereinsname steht oben auf jeder Seite. Ist noch keine Tagesordnung angelegt, steht dort „Die Tagesordnung folgt.“ Die Einladung entsteht in der Sprache der App (Deutsch, Englisch oder Französisch).
 
-Für die Einladung braucht die App den **Vereinsnamen für Ausdrucke**. Fehlt er, meldet sie das; ein Administrator trägt ihn unter **Einstellungen › Ausdrucke** ein. Der Name gilt nur auf dem jeweiligen Gerät.
+Für die Einladung braucht die App den **Vereinsnamen** der [Druckvorlage](druckvorlage.md). Fehlt er, meldet sie das; ein Administrator trägt ihn unter **Einstellungen › Ausdrucke › Druckvorlage** ein. Die Druckvorlage gilt nur für die Datenbank auf dem jeweiligen Gerät.
 
 Open ClubManager verschickt die Einladung nicht. Drucke sie aus oder hänge das PDF in deinem eigenen Mailprogramm an.
 

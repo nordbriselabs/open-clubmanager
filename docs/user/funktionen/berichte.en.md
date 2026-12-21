@@ -11,7 +11,7 @@ Under **Reports** you create formatted reports for the general meeting, the audi
 
 At the top you choose the **period** (From/To). It applies to all reports on the page except the membership census and the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
-If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV and Excel files do not contain the name.
+How the report PDFs look – logo, club name, accent colour, font, footer and page numbers – is set in the [print template](druckvorlage.md). Without a club name, the PDFs have no header. The CSV and Excel files contain none of this.
 
 ### CSV or Excel?
 
@@ -102,6 +102,3 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 - Everyone whose device may see the inventory sees the **inventory list**. Without collaboration that is everyone; in collaboration all default roles have inventory rights, and a role without them does not see the card.
 
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
-
-!!! note "Not included yet"
-    The club logo in the PDF will follow in a later version.

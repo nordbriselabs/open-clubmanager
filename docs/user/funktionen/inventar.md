@@ -38,3 +38,13 @@ In der Liste zeigt eine Markierung den Prüfstatus: **Im Plan**, **Bald fällig*
 Die **Wartungshistorie** zeigt alle bisherigen Prüfungen – nützlich als Nachweis, z. B. gegenüber Versicherungen.
 
 Eine **Inventarliste** mit Zustand, Ausleihen und Gesamtwert als PDF, CSV oder Excel-Datei, z. B. für die Versicherung, erstellst du unter [Berichte](berichte.md#inventarliste).
+
+## Aufgaben zu einem Gegenstand
+
+Was an einem Gegenstand noch zu tun ist, z. B. eine Reparatur, eine Prüfung beim TÜV oder eine Neuanschaffung, hältst du als [Aufgabe](aufgaben.md#aufgaben-zu-einem-inventargegenstand) fest. Unter **Prüfung & Wartung** stehen bei **Aufgaben zu diesem Gegenstand** alle verknüpften Aufgaben mit Status und Fälligkeit, auch erledigte.
+
+![Aufgaben zu einem Gegenstand](../assets/screenshots/inventory-tasks.png){ .screenshot }
+
+Mit **Aufgabe anlegen** öffnest du den Aufgabendialog, in dem der Gegenstand schon ausgewählt ist. Über das Stift-Symbol bearbeitest du eine verknüpfte Aufgabe.
+
+Aufgaben gehören zu den Mitgliederdaten: Anlegen und bearbeiten darf nur, wer Mitgliederdaten bearbeiten darf. Mit den Standardrollen sieht der **Gerätewart** die Aufgaben, die Schaltfläche **Aufgabe anlegen** ist für ihn aber ausgegraut, mit einem Hinweis darunter.

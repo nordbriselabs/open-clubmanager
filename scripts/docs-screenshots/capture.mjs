@@ -132,6 +132,28 @@ const SHOTS = [
         await page.getByText('Surfshop Nordwind GmbH').first().waitFor();
     }],
     ['inventory', '/inventory'],
+    // Inspection & maintenance of the rescue boat with its linked tasks; adds one
+    // task through the item's own button on the first run (the demo data has none).
+    // The task then also shows on the tasks page, in the column "Item".
+    ['inventory-tasks', '/inventory', async (page) => {
+        await page.getByRole('row').filter({ hasText: 'Rettungsboot' })
+            .getByRole('button', { name: t('inventory.maintenance.open') }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByText(t('inventory.tasks.title')).waitFor();
+        await page.waitForLoadState('networkidle');
+        if (await dialog.getByText(t('inventory.tasks.empty')).isVisible()) {
+            await dialog.getByRole('button', { name: exact('tasks.add') }).click();
+            const taskDialog = page.getByRole('dialog').last();
+            await taskDialog.getByLabel(exact('tasks.columns.title')).fill(
+                LANG === 'de' ? 'Außenborder zur Inspektion bringen' : 'Take the outboard motor for service');
+            // Far enough ahead that the server (which uses the real date, not the
+            // frozen browser clock) does not mark it overdue.
+            await taskDialog.getByLabel(exact('tasks.columns.due')).fill('2030-03-31');
+            await taskDialog.getByRole('button', { name: exact('buttons.save') }).click();
+        }
+        // The saved task shows in the item's list once the task dialog has closed.
+        await page.getByRole('dialog').getByText(LANG === 'de' ? 'Außenborder' : 'outboard motor').waitFor();
+    }],
     ['honors', '/honors'],
     ['qualifications', '/qualifications'],
     ['tasks', '/tasks'],
@@ -156,6 +178,17 @@ const SHOTS = [
         await page.getByText(t('collaboration.purges.none')).waitFor();
     }],
     ['settings', '/settings'],
+    // The print template, filled in as an example but not saved, so that no
+    // other shot changes; the docs database has no logo.
+    ['settings-print-template', '/settings/print-template', async (page) => {
+        await page.getByRole('heading', { name: t('printTemplate.logo.title') }).waitFor();
+        await page.getByLabel(t('printTemplate.fields.clubName')).fill(LANG === 'de' ? 'TV Musterstadt 1880 e.V.' : 'Sample Town Sports Club');
+        await page.getByLabel(t('printTemplate.fields.footer')).fill(LANG === 'de'
+            ? 'Hauptstraße 1 · 12345 Musterstadt · IBAN DE02 1203 0000 0000 2020 51'
+            : '1 High Street · Sample Town · IBAN DE02 1203 0000 0000 2020 51');
+        await page.getByLabel(t('printTemplate.accentEnabled')).check();
+        await page.getByLabel(t('printTemplate.fields.pageNumbers')).check();
+    }, { fullPage: true }],
     // Own profile with the form to change the password (Erste Schritte → Anmelden).
     ['profile', '/profile', async (page) => {
         await page.getByRole('heading', { name: t('profile.changePassword.title') }).waitFor();

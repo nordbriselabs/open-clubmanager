@@ -60,7 +60,7 @@ Only counted results are recorded, no single votes. Open ClubManager offers no s
 
 **Invitation as PDF** creates the invitation right on your computer: with club name, title, date, time (not for all-day meetings), venue and the numbered agenda with its explanations. The club name heads every page. If there is no agenda yet, the invitation says "The agenda will follow." It is written in the language of the app (German, English or French).
 
-The invitation needs the **club name for printouts**. If it is missing, the app tells you; an administrator enters it under **Settings › Printouts**. The name applies to that device only.
+The invitation needs the **club name** of the [print template](druckvorlage.md). If it is missing, the app tells you; an administrator enters it under **Settings › Printouts › Print template**. The print template applies only to the database on that device.
 
 Open ClubManager does not send the invitation. Print it or attach the PDF in your own mail program.
 

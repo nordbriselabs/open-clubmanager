@@ -225,7 +225,8 @@ func (a *API) GetAssembly(w http.ResponseWriter, r *http.Request) {
 }
 
 // AssemblyInvitation downloads the invitation to an assembly as PDF, in the
-// language of Accept-Language and headed by the club name for printouts:
+// language of Accept-Language and in the print template, headed by the club
+// name for printouts:
 // GET /api/v2/assemblies/{eventId}/invitation. It needs the same rights as
 // reading the assembly. Without a club name for printouts it answers 409
 // CLUB_NAME_MISSING, since an invitation must name the club.
@@ -239,15 +240,18 @@ func (a *API) AssemblyInvitation(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "assembly not found", "failed to load assembly")
 		return
 	}
-	club := a.printClubName()
-	if club == "" {
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	if style.Header == "" {
 		code := "CLUB_NAME_MISSING"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
 			Error: "set the club name for printouts before creating the invitation"})
 		return
 	}
 	name := "invitation-" + as.Day().Format(dateLayout)
-	writeReport(w, name, "pdf", report.Invitation(as, report.Labels(requestLanguage(r)), club))
+	writeReport(w, name, "pdf", report.Invitation(as, report.Labels(requestLanguage(r)), style))
 }
 
 // UpdateAssembly sets the details of an assembly that the request names

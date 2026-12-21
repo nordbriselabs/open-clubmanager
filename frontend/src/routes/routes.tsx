@@ -6,6 +6,7 @@ import Members from "../pages/members/Members";
 import MemberMail from "../pages/members/MemberMail";
 import {Finance} from "../pages/finance/Finance";
 import { Settings } from "../pages/settings/Settings";
+import PrintTemplateSettings from "../pages/settings/PrintTemplateSettings";
 import Profile from "../pages/profile/Profile";
 import {EntitiesPage} from "../pages/entities/EntitiesPage";
 import Login from "../pages/login/Login";
@@ -94,6 +95,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <Settings />
+          </RequireAuth>
+        ),
+            },
+            {
+        path: "settings/print-template",
+        element: (
+          <RequireAuth>
+            <PrintTemplateSettings />
           </RequireAuth>
         ),
             },

@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-    Autocomplete,
     Box,
     Button,
     Chip,
-    Dialog,
-    DialogActions,
-    DialogContent,
-    DialogTitle,
     IconButton,
     MenuItem,
     Select,
-    TextField,
     ToggleButton,
     ToggleButtonGroup,
 } from '@mui/material';
@@ -22,43 +16,22 @@ import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
-import { fetchMembers } from '../../api/members';
-import { fetchRoles } from '../../api/roles';
-import { Member, Role, canEditData } from '../../api/types';
-import { addDays, fetchOccurrences, ymd } from '../../api/events';
+import { canEditData } from '../../api/types';
 import {
     createTask,
     deleteTask,
     eventLinkLabel,
     fetchTasks,
+    inventoryLinkLabel,
     Task,
-    TaskEventLink,
     TaskFilter,
-    TaskInput,
-    TaskRecurrence,
     TaskStatus,
     taskToInput,
     updateTask,
 } from '../../api/tasks';
+import TaskDialog, { STATUSES } from './TaskDialog';
 
-const STATUSES: TaskStatus[] = ['open', 'in_progress', 'done'];
-const RECURRENCES: TaskRecurrence[] = ['none', 'weekly', 'monthly', 'yearly'];
 const FILTERS: TaskFilter[] = ['all', 'mine', 'overdue', 'done'];
-// Events offered for a link: from a month ago to a year ahead (the API
-// expands at most 400 days).
-const EVENT_PAST_DAYS = 30;
-const EVENT_FUTURE_DAYS = 365;
-
-/** Events that can be linked, one entry per event (series), by next start. */
-async function fetchLinkableEvents(): Promise<TaskEventLink[]> {
-    const today = new Date();
-    const occurrences = await fetchOccurrences(ymd(addDays(today, -EVENT_PAST_DAYS)), ymd(addDays(today, EVENT_FUTURE_DAYS)));
-    const seen = new Map<string, TaskEventLink>();
-    for (const o of occurrences) {
-        if (!seen.has(o.eventId)) seen.set(o.eventId, { id: o.eventId, title: o.title, startsAt: o.start, allDay: o.allDay, removed: false });
-    }
-    return [...seen.values()];
-}
 
 export default function Tasks() {
     const { t, i18n } = useTranslation();
@@ -93,13 +66,13 @@ export default function Tasks() {
 
     const cols: GridColDef<Task>[] = [
         {
-            field: 'title', headerName: t('tasks.columns.title'), flex: 1, minWidth: 220,
+            field: 'title', headerName: t('tasks.columns.title'), flex: 1.5, minWidth: 170,
             renderCell: ({ row }) => (
                 <Box sx={{ textDecoration: row.status === 'done' ? 'line-through' : 'none' }}>{row.title}</Box>
             ),
         },
         {
-            field: 'status', headerName: t('tasks.columns.status'), width: 160,
+            field: 'status', headerName: t('tasks.columns.status'), width: 130,
             renderCell: ({ row }) => canEdit ? (
                 <Select size="small" variant="standard" value={row.status} disableUnderline
                         onChange={(e) => run(() => updateTask(row.id, { ...taskToInput(row), status: e.target.value as TaskStatus }))}>
@@ -108,7 +81,7 @@ export default function Tasks() {
             ) : t(`tasks.status.${row.status}`),
         },
         {
-            field: 'dueDate', headerName: t('tasks.columns.due'), width: 170,
+            field: 'dueDate', headerName: t('tasks.columns.due'), width: 160,
             renderCell: ({ row }) => (
                 <>
                     {row.dueDate ? new Date(`${row.dueDate}T00:00:00`).toLocaleDateString(i18n.language) : '–'}
@@ -117,23 +90,30 @@ export default function Tasks() {
             ),
         },
         {
-            field: 'assignee', headerName: t('tasks.columns.assignee'), flex: 1, minWidth: 170,
+            field: 'assignee', headerName: t('tasks.columns.assignee'), flex: 1, minWidth: 130,
             valueGetter: (_v, r) => r.assigneeMember ? `${r.assigneeMember.firstName} ${r.assigneeMember.lastName}` : (r.assigneeRole?.name ?? '–'),
         },
         {
-            field: 'recurrence', headerName: t('tasks.columns.recurrence'), width: 130,
+            field: 'recurrence', headerName: t('tasks.columns.recurrence'), width: 110,
             valueGetter: (_v, r) => r.recurrence === 'none' ? '' : t(`tasks.recurrence.${r.recurrence}`),
         },
         {
-            field: 'event', headerName: t('tasks.columns.event'), flex: 1, minWidth: 170,
+            field: 'event', headerName: t('tasks.columns.event'), flex: 1, minWidth: 130,
             valueGetter: (_v, r) => r.linkedEvent ? eventLinkLabel(r.linkedEvent, t('tasks.eventRemoved'), i18n.language) : '',
             renderCell: ({ row }) => row.linkedEvent?.removed
                 ? <Chip size="small" variant="outlined" color="warning"
                         label={eventLinkLabel(row.linkedEvent, t('tasks.eventRemoved'), i18n.language)} />
                 : (row.linkedEvent ? eventLinkLabel(row.linkedEvent, t('tasks.eventRemoved'), i18n.language) : ''),
         },
+        {
+            field: 'inventoryItem', headerName: t('tasks.columns.inventoryItem'), flex: 1, minWidth: 120,
+            valueGetter: (_v, r) => r.linkedInventoryItem ? inventoryLinkLabel(r.linkedInventoryItem, t('tasks.inventoryItemRemoved')) : '',
+            renderCell: ({ row, value }) => row.linkedInventoryItem?.removed
+                ? <Chip size="small" variant="outlined" color="warning" label={value as string} />
+                : value as string,
+        },
         ...(canEdit ? [{
-            field: 'actions', headerName: '', width: 110, sortable: false, filterable: false,
+            field: 'actions', headerName: '', width: 100, sortable: false, filterable: false,
             renderCell: ({ row }) => (
                 <>
                     <IconButton aria-label={t('tasks.edit')} onClick={() => setEditing(row)}><Edit /></IconButton>
@@ -171,103 +151,5 @@ export default function Tasks() {
                 }} />
             )}
         </Box>
-    );
-}
-
-function TaskDialog({ task, onClose, onSave }: { task: Partial<Task>; onClose: () => void; onSave: (t: TaskInput) => Promise<void> }) {
-    const { t, i18n } = useTranslation();
-    const [members, setMembers] = useState<Member[]>([]);
-    const [roles, setRoles] = useState<Role[]>([]);
-    const [events, setEvents] = useState<TaskEventLink[]>([]);
-    const [eventId, setEventId] = useState(task.linkedEvent?.id ?? '');
-    const [title, setTitle] = useState(task.title ?? '');
-    const [description, setDescription] = useState(task.description ?? '');
-    const [due, setDue] = useState(task.dueDate ?? '');
-    const [status, setStatus] = useState<TaskStatus>(task.status ?? 'open');
-    const [recurrence, setRecurrence] = useState<TaskRecurrence>(task.recurrence ?? 'none');
-    const [assigneeType, setAssigneeType] = useState<'none' | 'member' | 'role'>(
-        task.assigneeMember ? 'member' : task.assigneeRole ? 'role' : 'none');
-    const [memberId, setMemberId] = useState(task.assigneeMember?.id ?? '');
-    const [roleId, setRoleId] = useState(task.assigneeRole?.id ?? '');
-    const [linkedId, setLinkedId] = useState(task.linkedMember?.id ?? '');
-
-    useEffect(() => {
-        fetchMembers().then(setMembers).catch(() => undefined);
-        fetchRoles().then(setRoles).catch(() => undefined);
-        fetchLinkableEvents().then(setEvents).catch(() => undefined);
-    }, []);
-
-    const memberLabel = (m: Member) => `${m.firstName} ${m.lastName} (${m.number})`;
-    const recurrenceNeedsDue = recurrence !== 'none' && !due;
-    // The current link stays selectable even when its event was deleted or
-    // lies outside the offered range.
-    const current = task.linkedEvent;
-    const eventOptions = current && !events.some((e) => e.id === current.id) ? [current, ...events] : events;
-    const selectedEvent = eventOptions.find((e) => e.id === eventId) ?? null;
-    const eventLabel = (e: TaskEventLink) => eventLinkLabel(e, t('tasks.eventRemoved'), i18n.language);
-
-    return (
-        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-            <DialogTitle>{task.id ? t('tasks.edit') : t('tasks.add')}</DialogTitle>
-            <DialogContent>
-                <Box display="flex" flexDirection="column" gap={2} mt={1}>
-                    <TextField autoFocus required label={t('tasks.columns.title')} value={title} onChange={(e) => setTitle(e.target.value)} />
-                    <TextField multiline minRows={2} label={t('tasks.description')} value={description} onChange={(e) => setDescription(e.target.value)} />
-                    <Box display="flex" gap={2}>
-                        <TextField type="date" label={t('tasks.columns.due')} value={due} onChange={(e) => setDue(e.target.value)}
-                                   slotProps={{ inputLabel: { shrink: true } }} sx={{ flex: 1 }} />
-                        <TextField select label={t('tasks.columns.status')} value={status} onChange={(e) => setStatus(e.target.value as TaskStatus)} sx={{ flex: 1 }}>
-                            {STATUSES.map((s) => <MenuItem key={s} value={s}>{t(`tasks.status.${s}`)}</MenuItem>)}
-                        </TextField>
-                    </Box>
-                    <TextField select label={t('tasks.columns.recurrence')} value={recurrence} error={recurrenceNeedsDue}
-                               helperText={recurrenceNeedsDue ? t('tasks.recurrenceNeedsDue') : undefined}
-                               onChange={(e) => setRecurrence(e.target.value as TaskRecurrence)}>
-                        {RECURRENCES.map((r) => <MenuItem key={r} value={r}>{r === 'none' ? t('tasks.recurrence.none') : t(`tasks.recurrence.${r}`)}</MenuItem>)}
-                    </TextField>
-                    <TextField select label={t('tasks.assignTo')} value={assigneeType} onChange={(e) => setAssigneeType(e.target.value as 'none' | 'member' | 'role')}>
-                        <MenuItem value="none">{t('tasks.assignNone')}</MenuItem>
-                        <MenuItem value="member">{t('tasks.assignMember')}</MenuItem>
-                        <MenuItem value="role">{t('tasks.assignRole')}</MenuItem>
-                    </TextField>
-                    {assigneeType === 'member' && (
-                        <Autocomplete options={members} value={members.find((m) => m.id === memberId) ?? null}
-                                      onChange={(_e, v) => setMemberId(v?.id ?? '')} getOptionLabel={memberLabel}
-                                      renderInput={(p) => <TextField {...p} label={t('tasks.assignMember')} />} />
-                    )}
-                    {assigneeType === 'role' && (
-                        <Autocomplete options={roles} value={roles.find((r) => r.id === roleId) ?? null}
-                                      onChange={(_e, v) => setRoleId(v?.id ?? '')} getOptionLabel={(r) => r.name}
-                                      renderInput={(p) => <TextField {...p} label={t('tasks.assignRole')} />} />
-                    )}
-                    <Autocomplete options={members} value={members.find((m) => m.id === linkedId) ?? null}
-                                  onChange={(_e, v) => setLinkedId(v?.id ?? '')} getOptionLabel={memberLabel}
-                                  renderInput={(p) => <TextField {...p} label={t('tasks.linkedMember')} />} />
-                    <Autocomplete options={eventOptions} value={selectedEvent} getOptionLabel={eventLabel}
-                                  isOptionEqualToValue={(a, b) => a.id === b.id}
-                                  getOptionDisabled={(e) => e.removed}
-                                  onChange={(_e, v) => setEventId(v?.id ?? '')}
-                                  renderInput={(p) => (
-                                      <TextField {...p} label={t('tasks.linkedEvent')}
-                                                 error={selectedEvent?.removed}
-                                                 helperText={selectedEvent?.removed ? t('tasks.eventRemovedHelp') : undefined} />
-                                  )} />
-                </Box>
-            </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!title.trim() || recurrenceNeedsDue ||
-                    (assigneeType === 'member' && !memberId) || (assigneeType === 'role' && !roleId)}
-                        onClick={() => onSave({
-                            title: title.trim(), description: description.trim() || undefined, dueDate: due || undefined, status, recurrence,
-                            assigneeMemberId: assigneeType === 'member' ? memberId : undefined,
-                            assigneeRoleId: assigneeType === 'role' ? roleId : undefined,
-                            linkedMemberId: linkedId || undefined,
-                            linkedEventId: eventId || undefined,
-                        })}>
-                    {t('buttons.save')}
-                </Button>
-            </DialogActions>
-        </Dialog>
     );
 }

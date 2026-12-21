@@ -45,7 +45,12 @@ export interface MemberListParams {
 // The PDF is written in the app's language, which may differ from the system's.
 async function download(path: string, params: Record<string, string | undefined>, name: string, format: ReportFormat, lang: string) {
     const res = await api.get(path, { params: { ...params, format }, responseType: 'blob', headers: { 'Accept-Language': lang } });
-    const href = URL.createObjectURL(new Blob([res.data], { type: MIME_TYPES[format] }));
+    saveReportFile(res.data, name, format);
+}
+
+/** Saves a downloaded report the way every report is saved (a download named `<name>.<format>`). */
+export function saveReportFile(data: BlobPart, name: string, format: ReportFormat) {
+    const href = URL.createObjectURL(new Blob([data], { type: MIME_TYPES[format] }));
     const anchor = document.createElement('a');
     anchor.href = href;
     anchor.download = `${name}.${format}`;

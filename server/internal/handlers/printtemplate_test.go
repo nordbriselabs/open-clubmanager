@@ -46,6 +46,7 @@ func newPrintTemplateTest(t *testing.T, cfg *config.Config) *printTemplateTest {
 	router.Get("/api/v2/print-template/logo", mw(http.HandlerFunc(api.GetPrintTemplateLogo)).ServeHTTP)
 	router.Put("/api/v2/print-template/logo", mw(http.HandlerFunc(api.UploadPrintTemplateLogo)).ServeHTTP)
 	router.Delete("/api/v2/print-template/logo", mw(http.HandlerFunc(api.DeletePrintTemplateLogo)).ServeHTTP)
+	router.Get("/api/v2/print-template/sample.pdf", mw(http.HandlerFunc(api.PrintTemplateSample)).ServeHTTP)
 	return &printTemplateTest{t: t, api: api, router: router}
 }
 

@@ -237,9 +237,9 @@ func (r CensusReport) CSV(w io.Writer, l Text) error {
 }
 
 // PDF renders the census on A4: the whole club first, then one table per
-// section. club, when set, heads each page.
-func (r CensusReport) PDF(l Text, club string) []byte {
-	d := newDoc(false, club)
+// section. The print template s heads each page.
+func (r CensusReport) PDF(l Text, s pdfdoc.Style) []byte {
+	d := newDoc(false, s, l)
 	const size = 9
 	cells := func(label string, values []string) []pdfdoc.Cell {
 		out := []pdfdoc.Cell{{X: 0, Text: pdfdoc.Fit(label, 28)}}
@@ -260,6 +260,7 @@ func (r CensusReport) PDF(l Text, club string) []byte {
 		d.Row(10, false)
 		d.Line(12, true, pdfdoc.Fit(b.title(l, i == 0), 70))
 		d.Row(size, true, cells(l.T("census.col.ageGroup"), l.censusHeader())...)
+		d.Rule()
 		for j, label := range labels {
 			d.Row(size, j == len(labels)-1, cells(label, countCells(counts[j]))...)
 		}

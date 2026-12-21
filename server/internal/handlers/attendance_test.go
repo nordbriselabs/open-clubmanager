@@ -138,6 +138,19 @@ func TestAttendanceAccess(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "%PDF-1.4") || !strings.Contains(rec.Body.String(), "Anwesenheitsliste") {
 		t.Errorf("pdf: %d %.80q", rec.Code, rec.Body.String())
 	}
+	checkPlainPDF(t, "attendance", rec.Body.String())
+	useTestTemplate(t, api)
+	rec = call("admin@example.org", openapi.ADMIN, http.MethodGet, "/api/v2/attendance/export?from=2026-10-01&to=2026-10-31&format=pdf", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf with template: %d", rec.Code)
+	}
+	checkTemplatePDF(t, "attendance", rec.Body.String(), tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
+	if !strings.Contains(rec.Body.String(), "(Seite 1 von ") {
+		t.Error("no page number in the attendance list")
+	}
+	if _, err := conn.ExecContext(context.Background(), `DELETE FROM print_template`); err != nil {
+		t.Fatal(err)
+	}
 	if rec := call("admin@example.org", openapi.ADMIN, http.MethodGet, "/api/v2/attendance/export?from=2026-10-01&to=2026-10-31&format=xls", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown format: %d", rec.Code)
 	}

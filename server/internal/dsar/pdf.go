@@ -28,9 +28,12 @@ func display(v any) string {
 	}
 }
 
-// PDF renders the report as a readable A4 document.
-func (r *Report) PDF() []byte {
-	d := pdfdoc.New(false)
+// pageLabel numbers the pages in English, the language of the report.
+func pageLabel(page, total int) string { return fmt.Sprintf("Page %d of %d", page, total) }
+
+// PDF renders the report as a readable A4 document in the print template s.
+func (r *Report) PDF(s pdfdoc.Style) []byte {
+	d := pdfdoc.NewStyled(false, s, pageLabel)
 	d.Line(16, true, "Data subject access report (GDPR Art. 15 / 20)")
 	d.Line(10, false, "Member ID: "+r.MemberID)
 	d.Line(10, false, "Created: "+r.GeneratedAt.Format(time.RFC3339)+" by "+r.GeneratedBy)

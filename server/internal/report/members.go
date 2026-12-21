@@ -246,8 +246,8 @@ func (t MemberTable) CSV(w io.Writer) error {
 }
 
 // PDF renders the table on A4, in landscape when the columns need it, with
-// the club name (if not empty) at the top of each page.
-func (t MemberTable) PDF(l Text, from, to time.Time, filterName, club string) []byte {
+// the print template style at the top of each page.
+func (t MemberTable) PDF(l Text, from, to time.Time, filterName string, style pdfdoc.Style) []byte {
 	widths := make([]int, len(t.Columns))
 	total, fixed := 0, 0
 	for i, c := range t.Columns {
@@ -257,7 +257,7 @@ func (t MemberTable) PDF(l Text, from, to time.Time, filterName, club string) []
 			fixed += widths[i]
 		}
 	}
-	d := newDoc(total > pdfdoc.New(false).Width(), club)
+	d := newDoc(total > pdfdoc.New(false).Width(), style, l)
 	// Too wide even in landscape: shrink the text columns, keep numbers,
 	// dates and IBAN readable.
 	if avail := d.Width(); total > avail && total > fixed {
@@ -272,8 +272,8 @@ func (t MemberTable) PDF(l Text, from, to time.Time, filterName, club string) []
 		out := make([]pdfdoc.Cell, len(texts))
 		x := 0
 		for i, s := range texts {
-			// Helvetica averages about 0.54 em per character; keep a small gap.
-			chars := (widths[i] - 6) * 100 / (size * 54)
+			// Estimated in the document's font; keep a small gap.
+			chars := d.Chars(widths[i]-6, size, false)
 			out[i] = pdfdoc.Cell{X: x, Text: pdfdoc.Fit(s, chars)}
 			x += widths[i]
 		}
@@ -293,7 +293,10 @@ func (t MemberTable) PDF(l Text, from, to time.Time, filterName, club string) []
 		d.Line(10, false, l.T("none"))
 		return d.Bytes()
 	}
-	header := func() { d.Row(size, true, cells(t.Header)...) }
+	header := func() {
+		d.Row(size, true, cells(t.Header)...)
+		d.Rule()
+	}
 	header()
 	d.OnNewPage(header)
 	for _, r := range t.Rows {

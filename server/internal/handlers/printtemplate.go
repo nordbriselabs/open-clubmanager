@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"image"
 	"io"
 	"log"
 	"net/http"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/printtemplate"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/report"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -77,8 +80,10 @@ type loadedPrintTemplate struct {
 	saved         bool
 	invalidFields []string
 	logo          *printtemplate.Logo
-	logoStatus    string
-	updatedAt     time.Time
+	// logoPDF is the logo encoded for PDFs, set together with logo.
+	logoPDF    *pdfdoc.EncodedImage
+	logoStatus string
+	updatedAt  time.Time
 }
 
 // loadPrintTemplate reads the template with the guarded query and checks
@@ -142,7 +147,15 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 		out.logoStatus = logoStatusInvalid
 	default:
 		logo := printtemplate.Logo{PNG: stored.Logo, Width: int(*stored.LogoWidth), Height: int(*stored.LogoHeight)}
-		if err := printtemplate.CheckStored(ctx, logo); err != nil {
+		// The logo is encoded for PDFs while the logo slot is held, so no
+		// pixel work on it runs outside the slot (ADR 0007 section 3 step 0).
+		var encoded *pdfdoc.EncodedImage
+		err := printtemplate.UseStored(ctx, logo, func(img image.Image) error {
+			var err error
+			encoded, err = pdfdoc.EncodeImage(img)
+			return err
+		})
+		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return loadedPrintTemplate{}, ctxErr
 			}
@@ -155,6 +168,7 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 			break
 		}
 		out.logo = &logo
+		out.logoPDF = encoded
 		out.logoStatus = logoStatusOK
 	}
 	return out, nil
@@ -381,6 +395,24 @@ func (a *API) DeletePrintTemplateLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writePrintTemplate(w, r, st, http.StatusOK)
+}
+
+// PrintTemplateSample renders a sample page with the saved print template
+// as PDF: GET /api/v2/print-template/sample.pdf. It is built with the same
+// style and document start as every report (pdfStyle, report.Sample) and
+// holds only placeholder text, no club data, so every logged-in role may
+// fetch it, as it may read the template. Values that fail their checks are
+// left out as in the reports; a busy logo slot answers 503 LOGO_BUSY.
+func (a *API) PrintTemplateSample(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok {
+		return
+	}
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, "print-template-sample", "pdf", report.Sample(report.Labels(requestLanguage(r)), style))
 }
 
 func logoError(w http.ResponseWriter, status int, code, msg string) {

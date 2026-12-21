@@ -385,6 +385,37 @@ func TestProcessUploadBoundsProgressiveScans(t *testing.T) {
 	}
 }
 
+// TestUseStoredRunsUnderTheSlot: the caller's work on the decoded pixels
+// (e.g. encoding the logo for a PDF) runs while the slot is held, so no
+// other logo can be processed at the same time (ADR 0007 section 3 step 0);
+// afterwards the slot is free again, also when use fails.
+func TestUseStoredRunsUnderTheSlot(t *testing.T) {
+	t.Cleanup(SetWaitLimitForTesting(20 * time.Millisecond))
+	data := encodePNG(t, testImage(10, 10, false))
+	l := Logo{PNG: data, Width: 10, Height: 10}
+	called := false
+	err := UseStored(context.Background(), l, func(img image.Image) error {
+		called = true
+		if b := img.Bounds(); b.Dx() != 10 || b.Dy() != 10 {
+			t.Errorf("pixels %v", b)
+		}
+		if err := CheckStored(context.Background(), l); !errors.Is(err, ErrLogoBusy) {
+			t.Errorf("second logo inside use: err = %v, want ErrLogoBusy", err)
+		}
+		return nil
+	})
+	if err != nil || !called {
+		t.Fatalf("UseStored err = %v, called = %v", err, called)
+	}
+	failed := errors.New("encode failed")
+	if err := UseStored(context.Background(), l, func(image.Image) error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("error of use: %v", err)
+	}
+	if err := CheckStored(context.Background(), l); err != nil {
+		t.Fatalf("slot not released: %v", err)
+	}
+}
+
 // TestLogoSlotWaitIsBounded: a request without a deadline does not wait for
 // the slot forever; it gives up after the fixed wait bound with ErrLogoBusy.
 func TestLogoSlotWaitIsBounded(t *testing.T) {
