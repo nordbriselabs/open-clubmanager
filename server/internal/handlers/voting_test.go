@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -133,6 +135,25 @@ func TestVotingRollDownload(t *testing.T) {
 		}
 	}
 
+	book := readXLSXResponse(t, at.call(openapi.TRAINER, http.MethodGet, path+"?format=xlsx", ""), "voting-roll-2026-03-20.xlsx")
+	if book.Sheet != "Voting roll" || len(book.Rows) < 2 {
+		t.Fatalf("book = %+v", book)
+	}
+	if got, want := book.Rows[0], []string{"s:No.", "s:Last name", "s:First name", "s:Right to vote", "s:Signature"}; !slices.Equal(got, want) {
+		t.Errorf("header = %v", got)
+	}
+	rows := fmt.Sprint(book.Rows)
+	for _, want := range []string{"[i:1 s:Genau s:Tag s:yes]", "[i:6 s:Datum s:Ohne s:check: no birthday]"} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("XLSX lacks %s:\n%s", want, rows)
+		}
+	}
+	for _, leak := range []string{"example.org", "DE02", "Tagzuspät", "Austritt"} {
+		if strings.Contains(rows, leak) {
+			t.Errorf("XLSX contains %q", leak)
+		}
+	}
+
 	req := at.call(openapi.ADMIN, http.MethodGet, path+"?format=pdf", "")
 	if req.Code != http.StatusOK || !strings.HasPrefix(req.Body.String(), "%PDF") ||
 		req.Header().Get("Content-Type") != "application/pdf" {
@@ -151,7 +172,7 @@ func TestVotingRollDownload(t *testing.T) {
 
 	for name, p := range map[string]string{
 		"no format":      path,
-		"unknown format": path + "?format=xlsx",
+		"unknown format": path + "?format=ods",
 	} {
 		if rec := at.call(openapi.ADMIN, http.MethodGet, p, ""); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", name, rec.Code)

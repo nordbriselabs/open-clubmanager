@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,7 +17,32 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/xlsx/xlsxtest"
 )
+
+// readXLSXResponse checks the download headers of an XLSX report and reads
+// the file back.
+func readXLSXResponse(t *testing.T, rec *httptest.ResponseRecorder, filename string) xlsxtest.Book {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	h := rec.Header()
+	if got := h.Get("Content-Type"); got != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := h.Get("Content-Disposition"); got != `attachment; filename="`+filename+`"` {
+		t.Errorf("Content-Disposition = %q, want %q", got, filename)
+	}
+	if got := h.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+	book, err := xlsxtest.Read(rec.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return book
+}
 
 func TestReports(t *testing.T) {
 	conn, err := dbpkg.Open(context.Background(), filepath.Join(t.TempDir(), "club.db"))
@@ -89,6 +116,17 @@ func TestReports(t *testing.T) {
 		}
 	})
 
+	t.Run("member list as XLSX", func(t *testing.T) {
+		rec := call(openapi.SECRETARY, http.MethodGet, "/api/v2/reports/members?"+period+"&status=active&columns=number,name,email,entryDate&format=xlsx", "")
+		book := readXLSXResponse(t, rec, "members-2026-01-01-2026-12-31.xlsx")
+		if book.Sheet != "Mitgliederliste" || len(book.Rows) != 2 || book.Rows[0][0] != "s:Nr." {
+			t.Fatalf("book = %+v", book)
+		}
+		if got, want := book.Rows[1], []string{"i:1", "s:Kite, Ida", "s:ida@example.org", "d:2020-01-01"}; !slices.Equal(got, want) {
+			t.Fatalf("row = %v, want %v", got, want)
+		}
+	})
+
 	t.Run("member list as PDF with group filter", func(t *testing.T) {
 		rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/members?"+period+"&status=all&groupId="+group.ID+"&columns=name,iban&format=pdf", "")
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/pdf" {
@@ -102,9 +140,11 @@ func TestReports(t *testing.T) {
 
 	t.Run("no bank data for trainers", func(t *testing.T) {
 		for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.SECRETARY, openapi.READONLY} {
-			rec := call(role, http.MethodGet, "/api/v2/reports/members?"+period+"&status=all&columns=name,iban&format=csv", "")
-			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "DE02") {
-				t.Fatalf("%s: %d %s", role, rec.Code, rec.Body)
+			for _, format := range []string{"csv", "xlsx"} {
+				rec := call(role, http.MethodGet, "/api/v2/reports/members?"+period+"&status=all&columns=name,iban&format="+format, "")
+				if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "DE02") {
+					t.Fatalf("%s %s: %d %s", role, format, rec.Code, rec.Body)
+				}
 			}
 		}
 		rec := call(openapi.TRAINER, http.MethodGet, "/api/v2/reports/members?"+period+"&status=all&columns=name&format=csv", "")
@@ -115,7 +155,7 @@ func TestReports(t *testing.T) {
 
 	t.Run("bad member list requests", func(t *testing.T) {
 		for _, q := range []string{
-			period + "&status=all&columns=name&format=xlsx",
+			period + "&status=all&columns=name&format=ods",
 			period + "&status=gone&columns=name&format=csv",
 			period + "&status=all&columns=password&format=csv",
 			period + "&status=all&columns=&format=csv",
@@ -142,6 +182,20 @@ func TestReports(t *testing.T) {
 		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Kassenbericht") {
 			t.Fatalf("pdf: %d", rec.Code)
+		}
+	})
+
+	t.Run("cash report as XLSX", func(t *testing.T) {
+		rec := call(openapi.TREASURER, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=xlsx", "")
+		book := readXLSXResponse(t, rec, "cash-report-2026-01-01-2026-12-31.xlsx")
+		want := [][]string{
+			{"s:type", "s:category", "s:amount"},
+			{"s:opening", "", "a:100.00"},
+			{"s:expense", "s:Hallenmiete", "a:40.00"},
+			{"s:closing", "", "a:60.00"},
+		}
+		if book.Sheet != "Kassenbericht" || !slices.EqualFunc(book.Rows, want, slices.Equal) {
+			t.Fatalf("book = %+v", book)
 		}
 	})
 
@@ -197,8 +251,10 @@ func TestReports(t *testing.T) {
 
 	t.Run("cash report only for finance roles", func(t *testing.T) {
 		for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.SECRETARY, openapi.READONLY} {
-			if rec := call(role, http.MethodGet, "/api/v2/reports/cash?"+period+"&format=pdf", ""); rec.Code != http.StatusForbidden {
-				t.Errorf("%s: %d", role, rec.Code)
+			for _, format := range []string{"pdf", "xlsx"} {
+				if rec := call(role, http.MethodGet, "/api/v2/reports/cash?"+period+"&format="+format, ""); rec.Code != http.StatusForbidden {
+					t.Errorf("%s %s: %d", role, format, rec.Code)
+				}
 			}
 		}
 	})
@@ -244,18 +300,38 @@ func TestReports(t *testing.T) {
 		}
 	})
 
+	t.Run("outstanding fees as XLSX", func(t *testing.T) {
+		rec := call(openapi.TREASURER, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=xlsx", "")
+		book := readXLSXResponse(t, rec, "outstanding-fees-2026-01-01-2026-12-31.xlsx")
+		want := [][]string{
+			{"s:Nr.", "s:Name", "s:Forderung", "s:bezahlt", "s:offen"},
+			{"i:1", "s:Kite, Ida", "a:85.50", "a:0.00", "a:85.50"},
+			{"", "s:Summe", "a:85.50", "a:0.00", "a:85.50"},
+		}
+		if book.Sheet != "Offene Beiträge" || !slices.EqualFunc(book.Rows, want, slices.Equal) {
+			t.Fatalf("book = %+v", book)
+		}
+		for _, bank := range []string{"DE02120300000000202051", "GENODEF1XXX", "Ida Kite"} {
+			if strings.Contains(fmt.Sprint(book.Rows), bank) {
+				t.Fatalf("XLSX contains bank data %q", bank)
+			}
+		}
+	})
+
 	t.Run("outstanding fees only for finance roles", func(t *testing.T) {
 		for _, role := range []openapi.AppRole{openapi.TRAINER, openapi.SECRETARY, openapi.READONLY} {
-			rec := call(role, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=csv", "")
-			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
-				t.Errorf("%s: %d %s", role, rec.Code, rec.Body)
+			for _, format := range []string{"csv", "xlsx"} {
+				rec := call(role, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format="+format, "")
+				if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
+					t.Errorf("%s %s: %d %s", role, format, rec.Code, rec.Body)
+				}
 			}
 		}
 	})
 
 	t.Run("bad outstanding fees requests", func(t *testing.T) {
 		for _, q := range []string{
-			period + "&format=xlsx",
+			period + "&format=ods",
 			"from=2026-12-31&to=2026-01-01&format=csv",
 			"from=2000-01-01&to=2026-12-31&format=csv",
 			"to=2026-12-31&format=csv",
@@ -310,10 +386,26 @@ func TestReports(t *testing.T) {
 			t.Fatalf("pdf: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 		}
 		noNames(t, "PDF", rec.Body.String())
+
+		book := readXLSXResponse(t, call(openapi.SECRETARY, http.MethodGet, "/api/v2/reports/census?year=2027&format=xlsx", ""), "census-2027.xlsx")
+		noNames(t, "XLSX", fmt.Sprint(book.Rows))
+		if book.Sheet != "Bestandserhebung 2027" || len(book.Rows) != 28 {
+			t.Fatalf("sheet %q with %d rows", book.Sheet, len(book.Rows))
+		}
+		for i, want := range map[int][]string{
+			0:  {"s:Bereich", "s:Altersgruppe", "s:weiblich", "s:männlich", "s:divers", "s:ohne Angabe", "s:gesamt"},
+			2:  {"s:Gesamt", "s:7–14", "i:0", "i:0", "i:1", "i:0", "i:1"},
+			9:  {"s:Gesamt", "s:Summe", "i:0", "i:0", "i:1", "i:1", "i:2"},
+			11: {"s:Surfen", "s:7–14", "i:0", "i:0", "i:1", "i:0", "i:1"},
+		} {
+			if !slices.Equal(book.Rows[i], want) {
+				t.Errorf("row %d = %v, want %v", i, book.Rows[i], want)
+			}
+		}
 	})
 
 	t.Run("bad census requests", func(t *testing.T) {
-		for _, q := range []string{"year=2027&format=xlsx", "format=csv", "year=27&format=csv", "year=abc&format=csv", "year=3001&format=csv"} {
+		for _, q := range []string{"year=2027&format=ods", "year=2027&format=XLSX", "format=csv", "year=27&format=csv", "year=abc&format=csv", "year=3001&format=csv"} {
 			if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?"+q, ""); rec.Code != http.StatusBadRequest {
 				t.Errorf("%s: %d", q, rec.Code)
 			}
@@ -352,10 +444,15 @@ func TestReports(t *testing.T) {
 		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Kite") {
 			t.Fatalf("%d %s", rec.Code, rec.Body)
 		}
+		if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/outstanding-fees?"+period+"&format=xlsx", ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("xlsx: %d", rec.Code)
+		}
 		// The census needs the member scope like the member list.
-		rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?year=2027&format=csv", "")
-		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Gesamt") {
-			t.Fatalf("census: %d %s", rec.Code, rec.Body)
+		for _, format := range []string{"csv", "xlsx"} {
+			rec = call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/census?year=2027&format="+format, "")
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Gesamt") {
+				t.Fatalf("census %s: %d %s", format, rec.Code, rec.Body)
+			}
 		}
 	})
 }
