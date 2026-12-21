@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
     Alert,
     Box,
-    Button,
     Checkbox,
     FormControlLabel,
     FormGroup,
@@ -13,7 +12,7 @@ import {
     TextField,
     Typography,
 } from '@mui/material';
-import { Download, SummarizeOutlined } from '@mui/icons-material';
+import { SummarizeOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
@@ -24,6 +23,7 @@ import { fetchSections } from '../../api/sections';
 import { NamedRef } from '../../api/events';
 import CensusReportCard from './CensusReportCard';
 import InventoryReportCard from './InventoryReportCard';
+import DownloadButtons from './ReportDownloadButtons';
 import { reportErrorKey } from './reportErrorKey';
 import {
     downloadCashReport,
@@ -83,15 +83,6 @@ export default function Reports() {
                     <InventoryReportCard />
                 </Box>
             )}
-        </Box>
-    );
-}
-
-function DownloadButtons({ disabled, onDownload }: { disabled: boolean; onDownload: (format: ReportFormat) => void }) {
-    return (
-        <Box display="flex" gap={1}>
-            <Button variant="outlined" startIcon={<Download />} disabled={disabled} onClick={() => onDownload('pdf')}>PDF</Button>
-            <Button variant="outlined" startIcon={<Download />} disabled={disabled} onClick={() => onDownload('csv')}>CSV</Button>
         </Box>
     );
 }

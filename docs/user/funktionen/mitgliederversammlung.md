@@ -79,7 +79,7 @@ Der Versammlungstag ist das Datum des Termins in seiner Zeitzone. Unter **Stimml
 
 **Mitglieder ohne Geburtstag** (oder mit einem Geburtstag nach dem Versammlungstag) lässt Open ClubManager nicht stillschweigend weg: Sie werden gesondert angezeigt und stehen auf der Stimmliste in einem eigenen Abschnitt „Ohne Geburtstag – Stimmrecht prüfen“. Trage den Geburtstag beim Mitglied nach oder prüfe das Alter vor Ort.
 
-Mit **PDF** und **CSV** lädst du die Stimmliste herunter. Sie enthält Mitgliedsnummer, Name und eine Spalte zum Unterschreiben, aber keine Geburtstage, Kontakt- oder Bankdaten. In der CSV-Datei werden Zellen, die eine Tabellenkalkulation als Formel ausführen würde, mit einem Apostroph entschärft.
+Mit **PDF**, **CSV** und **Als Excel** lädst du die Stimmliste herunter. Sie enthält Mitgliedsnummer, Name und eine Spalte zum Unterschreiben, aber keine Geburtstage, Kontakt- oder Bankdaten. In der CSV-Datei werden Zellen, die eine Tabellenkalkulation als Formel ausführen würde, mit einem Apostroph entschärft. In der Excel-Datei (`.xlsx`) sind Mitgliedsnummern Zahlen und Namen Text; ein Apostroph ist dort nicht nötig.
 
 !!! note "Satzung beachten"
     Open ClubManager prüft nur Mitgliedschaft und Alter. Weitere Regeln eurer Satzung (z. B. kein Stimmrecht für Fördermitglieder oder bei Beitragsrückstand) musst du selbst auf der Liste berücksichtigen.

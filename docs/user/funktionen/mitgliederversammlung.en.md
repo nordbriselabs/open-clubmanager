@@ -79,7 +79,7 @@ The day of the meeting is the date of the event in its time zone. Under **Voting
 
 **Members without birthday** (or with a birthday after the day of the meeting) are not silently left out: they are shown separately and appear on the voting roll in a section of their own, "Without birthday – check the right to vote". Add the birthday to the member or check the age at the meeting.
 
-**PDF** and **CSV** download the voting roll. It holds member number, name and a column to sign, but no birthdays, contact or bank data. In the CSV file, cells that a spreadsheet would run as a formula are defused with an apostrophe.
+**PDF**, **CSV** and **As Excel** download the voting roll. It holds member number, name and a column to sign, but no birthdays, contact or bank data. In the CSV file, cells that a spreadsheet would run as a formula are defused with an apostrophe. In the Excel file (`.xlsx`), member numbers are numbers and names are text; no apostrophe is needed there.
 
 !!! note "Mind your statutes"
     Open ClubManager only checks membership and age. Further rules of your statutes (e.g. no vote for supporting members or members in arrears) you have to apply to the list yourself.

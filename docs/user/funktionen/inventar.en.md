@@ -37,7 +37,7 @@ In the list, a badge shows the inspection status: **On schedule**, **Due soon** 
 
 The **maintenance history** lists all past inspections, useful as evidence for insurers, for example.
 
-You create an **inventory list** with condition, loans and total value as PDF or CSV, e.g. for the insurance, under [Reports](berichte.md#inventory-list).
+You create an **inventory list** with condition, loans and total value as PDF, CSV or Excel file, e.g. for the insurance, under [Reports](berichte.md#inventory-list).
 
 ## Tasks for an item
 

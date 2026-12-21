@@ -2094,7 +2094,8 @@
     },
     "reports": {
         "title": "Berichte",
-        "subtitle": "Auswertungen für Versammlung, Kassenprüfung und Versicherung als PDF oder CSV",
+        "subtitle": "Auswertungen für Versammlung, Kassenprüfung und Versicherung als PDF, CSV oder Excel",
+        "excel": "Als Excel",
         "from": "Von",
         "to": "Bis",
         "invalidPeriod": "Der Zeitraum ist ungültig.",

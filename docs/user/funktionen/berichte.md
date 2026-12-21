@@ -5,13 +5,20 @@ routes:
 
 # Berichte
 
-Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederversammlung, Kassenprüfung oder Versicherung, als **PDF** zum Ausdrucken oder als **CSV** für die Tabellenkalkulation. Die Berichte entstehen auf deinem Rechner; es werden keine Daten an einen Dienst geschickt.
+Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederversammlung, Kassenprüfung oder Versicherung, als **PDF** zum Ausdrucken oder als **CSV** bzw. **Excel-Datei** für die Tabellenkalkulation. Die Berichte entstehen auf deinem Rechner; es werden keine Daten an einen Dienst geschickt.
 
 ![Die Seite Berichte mit dem Zeitraum oben und je einer Karte pro Bericht](../assets/screenshots/reports.png){ .screenshot }
 
 Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite außer der Bestandserhebung und der Inventarliste; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
-Wie die Berichts-PDFs aussehen – Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen –, legst du in der [Druckvorlage](druckvorlage.md) fest. Ohne Vereinsname haben die PDFs keinen Kopf. In den CSV- und XLSX-Dateien steht nichts davon.
+Wie die Berichts-PDFs aussehen – Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen –, legst du in der [Druckvorlage](druckvorlage.md) fest. Ohne Vereinsname haben die PDFs keinen Kopf. In den CSV- und Excel-Dateien steht nichts davon.
+
+### CSV oder Excel?
+
+Jeder Bericht hat drei Schaltflächen: **PDF**, **CSV** und **Als Excel**. CSV- und Excel-Datei enthalten dieselben Zeilen und Spalten. Der Unterschied:
+
+- Die **Excel-Datei** (`.xlsx`) öffnest du direkt in Excel oder LibreOffice Calc, ohne Fragen nach Trennzeichen oder Zeichensatz. Die Zellen haben schon den richtigen Typ: Mitgliedsnummern, Anzahlen und Mengen sind ganze Zahlen, Beträge sind Zahlen mit zwei Nachkommastellen, Datumsangaben sind echte Datumswerte. Du kannst also sofort sortieren, filtern und rechnen. Das Tabellenblatt heißt wie der Bericht.
+- Die **CSV-Datei** ist reiner Text und eignet sich, wenn du die Daten in ein anderes Programm übernehmen willst. Beträge stehen dort mit Dezimalpunkt (`85.50`).
 
 ## Mitgliederliste
 
@@ -21,12 +28,12 @@ Wie die Berichts-PDFs aussehen – Logo, Vereinsname, Akzentfarbe, Schrift, Fuß
     - **Alle Mitglieder (auch ausgetretene)**: der Zeitraum spielt keine Rolle
 2. Grenze bei Bedarf auf eine **Gruppe oder Abteilung** ein.
 3. Hake die **Spalten** an, die in der Liste stehen sollen, z. B. Nr., Name, Eintritt, Gruppen, E-Mail oder Anschrift.
-4. Klicke auf **PDF** oder **CSV**.
+4. Klicke auf **PDF**, **CSV** oder **Als Excel**.
 
 Das PDF nennt Zeitraum, Auswahl, Filter und die Anzahl der Mitglieder. Bei vielen Spalten wird es im Querformat erstellt; bei mehreren Seiten steht die Kopfzeile der Tabelle auf jeder Seite.
 
 !!! info "Apostroph vor manchen Einträgen in der CSV-Datei"
-    Beginnt ein Eintrag mit `+`, `-`, `=` oder `@`, setzt Open ClubManager in der CSV-Datei ein `'` davor. Das betrifft vor allem **Telefonnummern im internationalen Format** wie `'+49 170 1234567`. So führt die Tabellenkalkulation den Eintrag nicht als Formel aus. Im PDF steht die Nummer ohne Apostroph.
+    Beginnt ein Eintrag mit `+`, `-`, `=` oder `@`, setzt Open ClubManager in der CSV-Datei ein `'` davor. Das betrifft vor allem **Telefonnummern im internationalen Format** wie `'+49 170 1234567`. So führt die Tabellenkalkulation den Eintrag nicht als Formel aus. Im PDF und in der Excel-Datei steht die Nummer ohne Apostroph; in der Excel-Datei ist sie als Text gespeichert und wird deshalb ebenfalls nicht als Formel ausgeführt.
 
 ## Kassenbericht
 
@@ -95,6 +102,3 @@ Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.m
 - Die **Inventarliste** sieht jeder, dessen Gerät das Inventar sehen darf. Ohne Zusammenarbeit sind das alle; in der Zusammenarbeit haben alle Standardrollen Inventarrechte, eine Rolle ohne sie sieht die Karte nicht.
 
 In der [Zusammenarbeit](../zusammenarbeit/index.md) gilt zusätzlich, welche Bereiche die Rolle des Geräts sehen darf.
-
-!!! note "Noch nicht enthalten"
-    Excel-Ausgabe (XLSX) sowie das Vereinslogo im PDF folgen in einer späteren Version.

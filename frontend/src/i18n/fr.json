@@ -1666,7 +1666,8 @@
     },
     "reports": {
         "title": "Rapports",
-        "subtitle": "Rapports pour l’assemblée générale, la vérification des comptes et l’assurance en PDF ou CSV",
+        "subtitle": "Rapports pour l’assemblée générale, la vérification des comptes et l’assurance en PDF, CSV ou Excel",
+        "excel": "En Excel",
         "from": "Du",
         "to": "Au",
         "invalidPeriod": "La période n’est pas valide.",

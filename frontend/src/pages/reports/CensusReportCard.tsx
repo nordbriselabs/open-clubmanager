@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Box, Button, Paper, TextField, Typography } from '@mui/material';
-import { Download } from '@mui/icons-material';
+import { Paper, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import ReportDownloadButtons from './ReportDownloadButtons';
 import { useNotification } from '../../context/NotificationContext';
 import { downloadCensusReport, ReportFormat } from '../../api/reports';
 import { reportErrorKey } from './reportErrorKey';
@@ -30,10 +30,7 @@ export default function CensusReportCard() {
                        onChange={(e) => setYear(e.target.value)} error={!valid}
                        helperText={valid ? t('reports.census.referenceDate', { date: referenceDate }) : t('reports.census.invalidYear')}
                        slotProps={{ htmlInput: { min: MIN_YEAR, max: MAX_YEAR } }} sx={{ mb: 2, width: 200 }} />
-            <Box display="flex" gap={1}>
-                <Button variant="outlined" startIcon={<Download />} disabled={!valid} onClick={() => download('pdf')}>PDF</Button>
-                <Button variant="outlined" startIcon={<Download />} disabled={!valid} onClick={() => download('csv')}>CSV</Button>
-            </Box>
+            <ReportDownloadButtons disabled={!valid} onDownload={download} />
         </Paper>
     );
 }
