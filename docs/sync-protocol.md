@@ -670,7 +670,17 @@ checks the others again on every sync. It also stores a segment at a floor's
 `seq` signed by the stream's device with another hash (the device signed two
 segments at one `seq`): that floor is then never reached and the warning is
 repeated on every sync, also once the file is gone from the folder; only a
-floor lowered to a revocation's cutoff below it drops the finding. A snapshot that
+floor lowered to a revocation's cutoff below it drops the finding. When the
+base is the pinned snapshot and a stream's floor lies beyond its frontier,
+the segment right after that frontier, signed by the stream's device, that
+names in `prev` another hash than the header shows that the snapshot and the
+pinning admin's position belong to different forks: the stream is
+quarantined from that `seq` at once, with a security warning naming the
+snapshot author, and the finding is stored like a fork at a floor (the floor
+is never reached, the warning is repeated on every sync, and only a floor
+lowered below the finding's `seq` drops it). A file there that is not signed
+by the stream's device, or a revoked device's segment beyond its cutoff,
+takes the usual way of [§13.2](#132-verification) without that warning. A snapshot that
 names a floor's `seq` with a different hash is never used as base, and also
 never as replay base S0 for the replay comparison of a base of that scope
 (on joining and when rebuilding from the pinned checkpoint): S0 is then the
@@ -1660,7 +1670,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
 | `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
-| `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it ([§8.4](#84-rollback-protection)) |
+| `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 

@@ -95,6 +95,12 @@ type Report struct {
 	// another hash than the checkpoint names (ADR 0005, section 7). Each is a
 	// security warning naming the device that signed it.
 	FloorForks []FloorFork
+	// BaseForks lists the streams quarantined because the segment right
+	// after the pinned snapshot's frontier, signed by the stream's device,
+	// names another predecessor than the snapshot's header while the floor
+	// lies beyond it (ADR 0005, section 7). Each is a security warning naming
+	// the snapshot author; it is reported on every sync from the stored state.
+	BaseForks []BaseFork
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, or the app is below min_schema.
 	Unwritten int

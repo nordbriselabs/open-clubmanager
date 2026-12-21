@@ -82,6 +82,11 @@ type markFloor struct {
 	// ForkSeenAt is set when the stream's device signed another segment at
 	// seq (fork_seen_at): the floor is never reached and every sync warns.
 	ForkSeenAt *string `json:"fork_seen_at,omitempty"`
+	// BaseForkSeq and BaseForkAuthor are set when the segment right after
+	// the pinned snapshot's frontier forks from its header (base_fork_seq,
+	// base_fork_author): the floor is never reached and every sync warns.
+	BaseForkSeq    *int64  `json:"base_fork_seq,omitempty"`
+	BaseForkAuthor *string `json:"base_fork_author,omitempty"`
 }
 
 // markPending is a row of sync_rebuild_pending.
@@ -346,10 +351,10 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read pending rebuilds: %w", err)
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, device_id, seq, hash, fork_seen_at FROM sync_checkpoint_floors WHERE reached_at IS NULL ORDER BY scope, device_id`,
+		`SELECT scope, device_id, seq, hash, fork_seen_at, base_fork_seq, base_fork_author FROM sync_checkpoint_floors WHERE reached_at IS NULL ORDER BY scope, device_id`,
 		func(r scanner) error {
 			var f markFloor
-			if err := r.Scan(&f.Scope, &f.DeviceID, &f.Seq, &f.Hash, &f.ForkSeenAt); err != nil {
+			if err := r.Scan(&f.Scope, &f.DeviceID, &f.Seq, &f.Hash, &f.ForkSeenAt, &f.BaseForkSeq, &f.BaseForkAuthor); err != nil {
 				return err
 			}
 			m.UnreachedFloors = append(m.UnreachedFloors, f)
@@ -659,7 +664,10 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	// restored database's own unreached floors stay. A fork seen at a floor
 	// (fork_seen_at) is carried over with it, so that the floor stays
 	// unreached and every sync warns again, also when the backup predates
-	// the finding and the file is gone from the folder by now.
+	// the finding and the file is gone from the folder by now. A base fork
+	// (base_fork_seq: the segment after the pinned snapshot's frontier forks
+	// from its header) is carried over the same way; the restored row's own
+	// base fork stays while its seq lies at or below the floor taken over.
 	//
 	// The floor's seq and hash are taken over too: the replaced database is
 	// the newer state, and a fork belongs to the floor it was seen at. If
@@ -673,11 +681,15 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	// one reached.
 	for _, f := range trusted.UnreachedFloors {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, fork_seen_at) VALUES (?, ?, ?, ?, ?)
+			`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, fork_seen_at, base_fork_seq, base_fork_author) VALUES (?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (scope, device_id) DO UPDATE SET reached_at = NULL, seq = excluded.seq, hash = excluded.hash,
 			     fork_seen_at = CASE WHEN excluded.fork_seen_at IS NOT NULL THEN excluded.fork_seen_at
-			                         WHEN seq = excluded.seq AND hash = excluded.hash THEN fork_seen_at END`,
-			f.Scope, f.DeviceID, f.Seq, f.Hash, f.ForkSeenAt); err != nil {
+			                         WHEN seq = excluded.seq AND hash = excluded.hash THEN fork_seen_at END,
+			     base_fork_author = CASE WHEN excluded.base_fork_seq IS NOT NULL THEN excluded.base_fork_author
+			                             WHEN base_fork_seq <= excluded.seq THEN base_fork_author END,
+			     base_fork_seq = CASE WHEN excluded.base_fork_seq IS NOT NULL THEN excluded.base_fork_seq
+			                          WHEN base_fork_seq <= excluded.seq THEN base_fork_seq END`,
+			f.Scope, f.DeviceID, f.Seq, f.Hash, f.ForkSeenAt, f.BaseForkSeq, f.BaseForkAuthor); err != nil {
 			return err
 		}
 	}
