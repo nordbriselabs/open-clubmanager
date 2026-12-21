@@ -33,6 +33,21 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 	if err != nil {
 		return "", "", err
 	}
+	path, hash, err := QueueSnapshot(ctx, tx, spec, state)
+	if err != nil {
+		return "", "", err
+	}
+	if err := SetBase(ctx, tx, spec.Scope, path, hash); err != nil {
+		return "", "", err
+	}
+	return path, hash, nil
+}
+
+// QueueSnapshot seals state into a snapshot file (§15.1) and queues it for
+// upload in tx, without recording it as the scope's base: a periodic
+// snapshot does not change the snapshot this device started from. It
+// returns the path and the complete-file hash.
+func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Snapshot) (string, string, error) {
 	plain, err := state.Encode()
 	if err != nil {
 		return "", "", err
@@ -57,9 +72,6 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 	path := layout.SnapshotPath(spec.Scope, spec.Epoch, hdr.HLC, spec.DeviceID)
 	hash := wire.Hash(data)
 	if err := QueueUpload(ctx, tx, path, data); err != nil {
-		return "", "", err
-	}
-	if err := SetBase(ctx, tx, spec.Scope, path, hash); err != nil {
 		return "", "", err
 	}
 	return path, hash, nil

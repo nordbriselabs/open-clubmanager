@@ -91,6 +91,23 @@ func unpinnedRevocation(t *testing.T) (a, b, c *node, x, y string, cut acl.Cutof
 	return a, b, c, x, y, cut
 }
 
+// syncWithoutSnapshot is sync for an admin device whose periodic snapshot
+// has not reached the folder yet: the files of periodic snapshots it wrote
+// are removed again, so that the scope keeps no readable snapshot.
+func (n *node) syncWithoutSnapshot() {
+	n.t.Helper()
+	rep := n.sync()
+	for _, s := range rep.Snapshots {
+		for _, p := range n.snapshotsBy(s, n.dev.ID) {
+			if p != n.initialSnapshot(s) {
+				if err := n.tr.Delete(ctx, p); err != nil {
+					n.t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
 // wantPending checks that c holds members.core as pending with reason, and
 // every other scope it reads as pending for the same cause (members.core
 // rebuilds every scope).
@@ -137,7 +154,7 @@ func TestRebuildPendingHoldsScope(t *testing.T) {
 	// a writes on; c applies none of it while the rebuild is pending.
 	_, before := c.stream(a.dev.ID, db.ScopeMembersCore)
 	z := a.member(7, "After", "Pending").ID
-	a.sync()
+	a.syncWithoutSnapshot()
 	for _, restart := range []bool{false, true} {
 		if restart {
 			c.eng = New(c.conn, c.club, c.tr)
@@ -188,7 +205,7 @@ func TestRebuildPendingWithoutAffectedStream(t *testing.T) {
 	wantPending(t, c, b, nil, cut, StartNoBase, false)
 	c.exec(`UPDATE sync_streams SET seq = 1, hash = ? WHERE device_id = ? AND scope = ?`, *cut.Hash, b.dev.ID, db.ScopeMembersCore)
 	z := a.member(7, "After", "Pending").ID
-	a.sync()
+	a.syncWithoutSnapshot()
 	rep := c.sync()
 	wantPending(t, c, b, rep, cut, StartNoBase, false)
 	if n := c.count(`SELECT COUNT(*) FROM members WHERE id = ?`, z); n != 0 {
