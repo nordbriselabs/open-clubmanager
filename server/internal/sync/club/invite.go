@@ -1,6 +1,7 @@
 package club
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -645,6 +646,23 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 	return out
 }
 
+// Approval is the outcome of Approve.
+type Approval struct {
+	// Version is the ACL version that added the device.
+	Version *acl.Version
+	// RequestHash is the SHA-256 of the pinned request bytes the safety code
+	// was confirmed for. The enrollment checkpoint names it in request_hash
+	// (ADR 0005, section 5, check 2). It must never be read from the folder
+	// instead: someone with access to the folder may have replaced the
+	// request file by then.
+	RequestHash [32]byte
+}
+
+// errPinMismatch is returned by Approve if the request that handshake
+// marked ready is not the pinned one. handshake rules this out; Approve
+// checks it again because it builds the ACL entry from the pin.
+var errPinMismatch = errors.New("club: join request differs from the pinned one")
+
 // Approve admits the device of a pinned join request (§17.2 step 5) if code
 // is the safety code the new member read out: a new ACL version adds it with
 // the invite's role, the scope keys of all epochs it may read are wrapped for
@@ -653,7 +671,16 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 // after the reveal was verified (ErrRevealPending). A wrong code returns
 // ErrWrongSafetyCode; after MaxApproveAttempts wrong codes the request is
 // rejected and ErrTooManyAttempts returned.
-func (c *Club) Approve(ctx context.Context, deviceID, code string) (*acl.Version, error) {
+//
+// The ACL entry is built from the pinned request bytes the code was computed
+// from (§17.2 step 4). If the request in the folder differs from them, the
+// approval is aborted (ErrContested, ErrBadRequest or ErrNoRequest) before
+// anything is written. Once the ACL version is accepted, the Approval is
+// returned even if a later step (marking the invite used, its marker,
+// deleting the request files) fails: the device is in the ACL and the pin
+// is gone, so the returned RequestHash is the only source for its
+// enrollment checkpoint.
+func (c *Club) Approve(ctx context.Context, deviceID, code string) (*Approval, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.blocked != "" {
@@ -681,11 +708,22 @@ func (c *Club) Approve(ctx context.Context, deviceID, code string) (*acl.Version
 	if !req.Ready {
 		return nil, ErrRevealPending
 	}
-	if subtle.ConstantTimeCompare([]byte(code), []byte(req.SafetyCode)) != 1 {
+	p, err := c.loadPin(ctx, req.InviteID)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil || p.deviceID != deviceID || p.failed != "" || p.reveal == nil || !bytes.Equal(p.request, req.raw) {
+		return nil, errPinMismatch
+	}
+	entry, err := pinnedDevice(p)
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare([]byte(code), []byte(identity.SafetyCode(p.hash, p.challenge, p.reveal))) != 1 {
 		var n int
 		if err := c.db.QueryRowContext(ctx,
 			`UPDATE sync_join_pins SET wrong_codes = wrong_codes + 1 WHERE invite_id = ? RETURNING wrong_codes`,
-			req.InviteID).Scan(&n); err != nil {
+			p.inviteID).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n >= MaxApproveAttempts {
@@ -696,32 +734,53 @@ func (c *Club) Approve(ctx context.Context, deviceID, code string) (*acl.Version
 		}
 		return nil, fmt.Errorf("%w (%d of %d attempts)", ErrWrongSafetyCode, n, MaxApproveAttempts)
 	}
-	// req holds the pinned request: handshake serves only the request whose
-	// bytes equal the pinned ones.
+	// The role comes from the invite the pinned request names (req.Role was
+	// read for req.InviteID, which equals p.inviteID).
+	entry.Role = req.Role
 	v, err := c.mutate(ctx, nil, func(next *acl.ACL) error {
-		if _, ok := next.Roles[req.Role]; !ok {
-			return fmt.Errorf("%w: %s", ErrUnknownRole, req.Role)
+		if _, ok := next.Roles[entry.Role]; !ok {
+			return fmt.Errorf("%w: %s", ErrUnknownRole, entry.Role)
 		}
-		next.Devices = append(next.Devices, acl.Device{
-			DeviceID: req.DeviceID, SignPub: req.SignPub, AgeRecipient: req.AgeRecipient,
-			Person: req.Person, DeviceName: req.DeviceName, Role: req.Role, Status: acl.StatusActive, AddedIn: next.Version,
-		})
+		d := entry
+		d.AddedIn = next.Version
+		next.Devices = append(next.Devices, d)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	out := &Approval{Version: v, RequestHash: p.hash}
 	if _, err := c.db.ExecContext(ctx, `UPDATE sync_invites SET used_at = ?, used_by = ? WHERE invite_id = ?`,
-		db.FormatTime(c.Now().UTC()), req.DeviceID, req.InviteID); err != nil {
-		return nil, err
+		db.FormatTime(c.Now().UTC()), entry.DeviceID, p.inviteID); err != nil {
+		return out, err
 	}
-	if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_join_pins WHERE invite_id = ?`, req.InviteID); err != nil {
-		return nil, err
+	if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_join_pins WHERE invite_id = ?`, p.inviteID); err != nil {
+		return out, err
 	}
-	if err := c.publishInviteMarkerByID(ctx, req.InviteID); err != nil {
-		return nil, err
+	if err := c.publishInviteMarkerByID(ctx, p.inviteID); err != nil {
+		return out, err
 	}
-	return v, c.deleteRequest(ctx, req.DeviceID)
+	return out, c.deleteRequest(ctx, entry.DeviceID)
+}
+
+// pinnedDevice returns the ACL entry for the pinned request p, decoded from
+// the pinned bytes (without role and AddedIn). The bytes passed
+// checkRequest when they were pinned; the fields that name the device are
+// checked again so an entry can never name another device than the pin.
+func pinnedDevice(p *pin) (acl.Device, error) {
+	var req joinRequest
+	if err := wire.DecodeStrict(p.request, &req); err != nil || req.Type != joinType ||
+		req.DeviceID != p.deviceID || req.InviteID != p.inviteID {
+		return acl.Device{}, errPinMismatch
+	}
+	pub, err := wire.ParsePublicKey(req.SignPub)
+	if err != nil || identity.DeviceID(pub) != req.DeviceID {
+		return acl.Device{}, errPinMismatch
+	}
+	return acl.Device{
+		DeviceID: req.DeviceID, SignPub: req.SignPub, AgeRecipient: req.AgeRecipient,
+		Person: req.Person, DeviceName: req.DeviceName, Status: acl.StatusActive,
+	}, nil
 }
 
 // RejectRequest deletes a join request without admitting the device. The

@@ -23,17 +23,6 @@ import (
 // (the admin side, #379, does not exist yet), with the encoding functions of
 // package checkpoint.
 
-// requestHashIn returns the SHA-256 of the exact request bytes of deviceID,
-// as the admin reads them before approving.
-func requestHashIn(t *testing.T, tr transport.Transport, deviceID string) [32]byte {
-	t.Helper()
-	raw, err := tr.Get(ctx, layout.RequestPath(deviceID))
-	if err != nil {
-		t.Fatalf("read request: %v", err)
-	}
-	return sha256.Sum256(raw)
-}
-
 // honestCheckpoint returns the checkpoint n writes for m from its head: the
 // head's ACL version and hash and every scope m can read there.
 func (n *node) honestCheckpoint(m *node, reqHash [32]byte) *checkpoint.Checkpoint {
@@ -93,9 +82,7 @@ func writeSignedCheckpoint(t *testing.T, tr transport.Transport, c *checkpoint.C
 // the confirmation code.
 func (n *node) approve(m *node) string {
 	n.t.Helper()
-	h := requestHashIn(n.t, n.tr, m.dev.ID)
-	n.approveOnly(m)
-	return n.writeCheckpoint(n.honestCheckpoint(m, h))
+	return n.writeCheckpoint(n.honestCheckpoint(m, n.approveOnly(m).RequestHash))
 }
 
 // complete finishes m's join: refresh, fix the file, type the code, refresh.
@@ -138,8 +125,7 @@ func newPinSetup(t *testing.T) *pinSetup {
 	t.Cleanup(s.kit.Wipe)
 	s.b.join(s.a.invite(acl.RoleCoach))
 	s.b.club.Now = func() time.Time { return s.now }
-	s.reqHash = requestHashIn(t, mem, s.b.dev.ID)
-	s.a.approveOnly(s.b)
+	s.reqHash = s.a.approveOnly(s.b).RequestHash
 	s.b.refresh()
 	if st := s.b.club.Status(); st != StatusJoining {
 		t.Fatalf("approved b is %s before the checkpoint", st)

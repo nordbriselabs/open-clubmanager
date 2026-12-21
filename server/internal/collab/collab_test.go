@@ -82,14 +82,11 @@ func exchange(t *testing.T, a, b *node) string {
 func (a *node) approve(t *testing.T, deviceID, safety string) string {
 	t.Helper()
 	ctx := context.Background()
-	h, err := clubtest.RequestHash(ctx, a.svc.tr, deviceID)
+	ap, err := a.svc.approve(ctx, deviceID, safety)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.svc.Approve(ctx, deviceID, safety); err != nil {
-		t.Fatal(err)
-	}
-	cp, err := clubtest.Checkpoint(a.svc.club, deviceID, h)
+	cp, err := clubtest.Checkpoint(a.svc.club, deviceID, ap.RequestHash)
 	if err != nil {
 		t.Fatal(err)
 	}

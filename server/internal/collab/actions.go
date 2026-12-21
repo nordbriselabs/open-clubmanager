@@ -381,16 +381,23 @@ func normalizeCode(code string) string {
 // pinned request (club.Approve compares in constant time and counts wrong
 // codes). After MaxApproveAttempts wrong codes the request is rejected.
 func (s *Service) Approve(ctx context.Context, deviceID, safetyCode string) error {
+	_, err := s.approve(ctx, deviceID, safetyCode)
+	return err
+}
+
+// approve is Approve; it also returns the approval with the pinned request
+// hash that the device's enrollment checkpoint names (#379).
+func (s *Service) approve(ctx context.Context, deviceID, safetyCode string) (*club.Approval, error) {
 	c, done, err := s.useClub()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer done()
-	_, err = c.Approve(ctx, deviceID, normalizeCode(safetyCode))
+	ap, err := c.Approve(ctx, deviceID, normalizeCode(safetyCode))
 	if err == nil || errors.Is(err, club.ErrTooManyAttempts) {
 		s.dropRequest(deviceID)
 	}
-	return err
+	return ap, err
 }
 
 // Reject deletes a join request.

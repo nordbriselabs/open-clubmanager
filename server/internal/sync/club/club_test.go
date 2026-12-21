@@ -138,13 +138,13 @@ func (n *node) exchange(m *node) string {
 
 // approveOnly runs the exchange and approves m with the code m shows. It
 // writes no enrollment checkpoint (see approve).
-func (n *node) approveOnly(m *node) *acl.Version {
+func (n *node) approveOnly(m *node) *Approval {
 	n.t.Helper()
-	v, err := n.club.Approve(ctx, m.dev.ID, n.exchange(m))
+	ap, err := n.club.Approve(ctx, m.dev.ID, n.exchange(m))
 	if err != nil {
 		n.t.Fatalf("approve %s: %v", m.name, err)
 	}
-	return v
+	return ap
 }
 
 func (n *node) refresh() *RefreshResult {
@@ -253,11 +253,11 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 	if _, err := b.club.JoinRequests(ctx); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("non-admin lists requests: %v", err)
 	}
-	reqHash := requestHashIn(t, a.tr, b.dev.ID)
-	v2, err := a.club.Approve(ctx, b.dev.ID, safety)
+	ap, err := a.club.Approve(ctx, b.dev.ID, safety)
 	if err != nil {
 		t.Fatal(err)
 	}
+	v2, reqHash := ap.Version, ap.RequestHash
 	if v2.ACL.Version != 2 || v2.Device(b.dev.ID).Role != acl.RoleCoach || v2.Device(b.dev.ID).AddedIn != 2 {
 		t.Fatalf("version 2: %+v", v2.Device(b.dev.ID))
 	}
