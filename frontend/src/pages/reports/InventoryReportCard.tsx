@@ -1,9 +1,9 @@
-import { Box, Button, Paper, Typography } from '@mui/material';
-import { Download } from '@mui/icons-material';
+import { Paper, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import { useNotification } from '../../context/NotificationContext';
 import { downloadInventoryReport, ReportFormat } from '../../api/reports';
+import ReportDownloadButtons from './ReportDownloadButtons';
 
 function errorKey(e: unknown): string {
     const status = isAxiosError(e) ? e.response?.status : undefined;
@@ -20,10 +20,7 @@ export default function InventoryReportCard() {
         <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="h6">{t('reports.inventory.title')}</Typography>
             <Typography variant="body2" color="text.secondary" mb={2}>{t('reports.inventory.description')}</Typography>
-            <Box display="flex" gap={1}>
-                <Button variant="outlined" startIcon={<Download />} onClick={() => download('pdf')}>PDF</Button>
-                <Button variant="outlined" startIcon={<Download />} onClick={() => download('csv')}>CSV</Button>
-            </Box>
+            <ReportDownloadButtons onDownload={download} />
         </Paper>
     );
 }

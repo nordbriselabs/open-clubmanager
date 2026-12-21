@@ -37,4 +37,4 @@ In der Liste zeigt eine Markierung den Prüfstatus: **Im Plan**, **Bald fällig*
 
 Die **Wartungshistorie** zeigt alle bisherigen Prüfungen – nützlich als Nachweis, z. B. gegenüber Versicherungen.
 
-Eine **Inventarliste** mit Zustand, Ausleihen und Gesamtwert als PDF oder CSV, z. B. für die Versicherung, erstellst du unter [Berichte](berichte.md#inventarliste).
+Eine **Inventarliste** mit Zustand, Ausleihen und Gesamtwert als PDF, CSV oder Excel-Datei, z. B. für die Versicherung, erstellst du unter [Berichte](berichte.md#inventarliste).

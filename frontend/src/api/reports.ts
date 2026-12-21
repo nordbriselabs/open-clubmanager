@@ -25,7 +25,13 @@ export const MEMBER_COLUMNS: { key: MemberColumn; area: 'membersCore' | 'members
 export type MemberStatus = 'active' | 'joined' | 'left' | 'all';
 export const MEMBER_STATUSES: MemberStatus[] = ['active', 'joined', 'left', 'all'];
 
-export type ReportFormat = 'pdf' | 'csv';
+export type ReportFormat = 'pdf' | 'csv' | 'xlsx';
+
+const MIME_TYPES: Record<ReportFormat, string> = {
+    pdf: 'application/pdf',
+    csv: 'text/csv',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
 
 export interface MemberListParams {
     from: string;
@@ -39,7 +45,7 @@ export interface MemberListParams {
 // The PDF is written in the app's language, which may differ from the system's.
 async function download(path: string, params: Record<string, string | undefined>, name: string, format: ReportFormat, lang: string) {
     const res = await api.get(path, { params: { ...params, format }, responseType: 'blob', headers: { 'Accept-Language': lang } });
-    const href = URL.createObjectURL(new Blob([res.data], { type: format === 'pdf' ? 'application/pdf' : 'text/csv' }));
+    const href = URL.createObjectURL(new Blob([res.data], { type: MIME_TYPES[format] }));
     const anchor = document.createElement('a');
     anchor.href = href;
     anchor.download = `${name}.${format}`;

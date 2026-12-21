@@ -15,7 +15,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Add, ArrowDownward, ArrowUpward, Delete, Download, Edit, GavelOutlined, HowToVoteOutlined, PictureAsPdfOutlined, PlaceOutlined } from '@mui/icons-material';
+import { Add, ArrowDownward, ArrowUpward, Delete, Edit, GavelOutlined, HowToVoteOutlined, PictureAsPdfOutlined, PlaceOutlined } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
@@ -50,6 +50,7 @@ import {
     VotingRoll,
 } from '../../api/assemblies';
 import { downloadVotingRoll, ReportFormat } from '../../api/reports';
+import ReportDownloadButtons from '../reports/ReportDownloadButtons';
 import { canEditData } from '../../api/types';
 import { reportErrorKey } from '../reports/reportErrorKey';
 import AttendanceSheetView from '../attendance/AttendanceSheetView';
@@ -381,10 +382,7 @@ export default function Assemblies() {
 
                     <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                         <Typography variant="h6" component="h2" flexGrow={1}>{t('assemblies.votingRoll')}</Typography>
-                        <Button variant="outlined" startIcon={<Download />} disabled={roll?.eventId !== selected.eventId}
-                                onClick={() => download('pdf')}>PDF</Button>
-                        <Button variant="outlined" startIcon={<Download />} disabled={roll?.eventId !== selected.eventId}
-                                onClick={() => download('csv')}>CSV</Button>
+                        <ReportDownloadButtons disabled={roll?.eventId !== selected.eventId} onDownload={download} />
                     </Box>
                     <Typography variant="body2" color="text.secondary">{t('assemblies.votingRollHint')}</Typography>
                     {roll && roll.eventId === selected.eventId && (

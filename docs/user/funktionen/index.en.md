@@ -15,7 +15,7 @@ All areas of Open ClubManager at a glance. Which ones you see depends on your [r
 | [Anniversaries & honors](ehrungen.md) | Membership anniversaries, round birthdays, honors |
 | [Qualifications](qualifikationen.md) | Licences, first aid, police clearance certificates with expiry warnings |
 | [Tasks](aufgaben.md) | Who takes care of what |
-| [Reports](berichte.md) | Member list and cash report as PDF or CSV |
+| [Reports](berichte.md) | Member list, cash report and more reports as PDF, CSV or Excel |
 | [Club structure](vereinsstruktur.md) | Sections, groups and roles |
 | [History](verlauf.md) | Who changed what and when |
 | [User management](benutzer.md) | Accounts and user roles |

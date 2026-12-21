@@ -15,7 +15,7 @@ Alle Bereiche von Open ClubManager im Überblick. Welche du siehst, hängt von d
 | [Jubiläen & Ehrungen](ehrungen.md) | Mitgliedsjubiläen, runde Geburtstage, Ehrungen |
 | [Qualifikationen](qualifikationen.md) | Lizenzen, Erste Hilfe, Führungszeugnisse mit Ablaufwarnung |
 | [Aufgaben](aufgaben.md) | Wer kümmert sich um was |
-| [Berichte](berichte.md) | Mitgliederliste und Kassenbericht als PDF oder CSV |
+| [Berichte](berichte.md) | Mitgliederliste, Kassenbericht und weitere Auswertungen als PDF, CSV oder Excel |
 | [Vereinsstruktur](vereinsstruktur.md) | Abteilungen, Gruppen und Rollen |
 | [Verlauf](verlauf.md) | Wer hat wann was geändert |
 | [Benutzerverwaltung](benutzer.md) | Konten und Benutzerrollen |

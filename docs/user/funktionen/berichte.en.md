@@ -5,13 +5,20 @@ routes:
 
 # Reports
 
-Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
+Under **Reports** you create formatted reports for the general meeting, the audit or the insurance, as **PDF** for printing or as **CSV** or **Excel file** for a spreadsheet. The reports are created on your computer; no data is sent to any service.
 
 ![The reports page with the period at the top and one card per report](../assets/screenshots/reports.png){ .screenshot }
 
 At the top you choose the **period** (From/To). It applies to all reports on the page except the membership census and the inventory list; the current calendar year is preset. A period may be at most 3660 days (about ten years) long.
 
-If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV files do not contain the name.
+If you have entered a **club name for printouts** in the [settings](einstellungen.md#printouts), it appears at the top of every page of all report PDFs. Without it, the PDFs have no header. The CSV and Excel files do not contain the name.
+
+### CSV or Excel?
+
+Every report has three buttons: **PDF**, **CSV** and **As Excel**. The CSV and the Excel file hold the same rows and columns. The difference:
+
+- You open the **Excel file** (`.xlsx`) directly in Excel or LibreOffice Calc, without questions about separators or character sets. The cells already have the right type: member numbers, counts and quantities are whole numbers, amounts are numbers with two decimal places, dates are real date values. So you can sort, filter and calculate right away. The worksheet is named after the report.
+- The **CSV file** is plain text and suits you when you want to take the data into another program. Amounts appear there with a decimal point (`85.50`).
 
 ## Member list
 
@@ -21,12 +28,12 @@ If you have entered a **club name for printouts** in the [settings](einstellunge
     - **All members (including former)**: the period does not matter
 2. If needed, limit the list to a **group or section**.
 3. Tick the **columns** you want in the list, e.g. No., Name, Joined, Groups, Email or Address.
-4. Click **PDF** or **CSV**.
+4. Click **PDF**, **CSV** or **As Excel**.
 
 The PDF states the period, selection, filter and the number of members. With many columns it is created in landscape format; on several pages, the table header is repeated on every page.
 
 !!! info "Apostrophe before some entries in the CSV file"
-    If an entry starts with `+`, `-`, `=` or `@`, Open ClubManager puts a `'` in front of it in the CSV file. This mainly affects **phone numbers in international format** such as `'+49 170 1234567`. This keeps the spreadsheet from running the entry as a formula. The PDF shows the number without the apostrophe.
+    If an entry starts with `+`, `-`, `=` or `@`, Open ClubManager puts a `'` in front of it in the CSV file. This mainly affects **phone numbers in international format** such as `'+49 170 1234567`. This keeps the spreadsheet from running the entry as a formula. The PDF and the Excel file show the number without the apostrophe; in the Excel file it is stored as text and so is not run as a formula either.
 
 ## Cash report
 
@@ -97,4 +104,4 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
 
 !!! note "Not included yet"
-    Excel output (XLSX) and the club logo in the PDF will follow in a later version.
+    The club logo in the PDF will follow in a later version.

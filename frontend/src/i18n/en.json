@@ -2024,7 +2024,8 @@
     },
     "reports": {
         "title": "Reports",
-        "subtitle": "Reports for the general meeting, the audit and insurance as PDF or CSV",
+        "subtitle": "Reports for the general meeting, the audit and insurance as PDF, CSV or Excel",
+        "excel": "As Excel",
         "from": "From",
         "to": "To",
         "invalidPeriod": "The period is invalid.",
