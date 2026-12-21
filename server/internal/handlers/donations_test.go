@@ -281,6 +281,21 @@ func TestDonationReceipts(t *testing.T) {
 	if both.Code != http.StatusOK || strings.Count(both.Body.String(), "/Type /Page ") < 2 {
 		t.Errorf("combined PDF: %d", both.Code)
 	}
+	checkPlainPDF(t, "receipts", both.Body.String())
+	// With a print template the receipts get logo, club name and footer in
+	// the margins; colour, font and page numbers stay off the official form.
+	useTestTemplate(t, api)
+	styled := kasse(http.MethodGet, "/api/v2/donations/receipts/pdf?ids="+annualID+","+renewed.ID, nil, nil)
+	if styled.Code != http.StatusOK {
+		t.Fatalf("combined PDF with template: %d", styled.Code)
+	}
+	checkTemplatePDF(t, "receipts", styled.Body.String(), tplClubName, tplFooter, tplLogo)
+	if strings.Contains(styled.Body.String(), "(Seite ") {
+		t.Error("page numbers on the receipts")
+	}
+	if _, err := conn.ExecContext(context.Background(), `DELETE FROM print_template`); err != nil {
+		t.Fatal(err)
+	}
 	if rec := kasse(http.MethodGet, "/api/v2/donations/receipts/pdf?ids=", nil, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("PDF without ids: %d", rec.Code)
 	}

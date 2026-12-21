@@ -37,7 +37,7 @@ func pdfHas(pdf []byte, s string) bool {
 
 func TestInvitationPDF(t *testing.T) {
 	a := invitationFixture(t)
-	pdf := Invitation(a, Labels("de"), "TV Muster e.V.")
+	pdf := Invitation(a, Labels("de"), pdfdoc.Style{Header: "TV Muster e.V."})
 	for _, want := range []string{
 		"TV Muster e.V.", "Einladung zur Mitgliederversammlung", "Jahreshauptversammlung",
 		"Datum: Samstag, 20.03.2027", "Uhrzeit: 19:00 Uhr", "Ort: Vereinsheim (Saal)", "Tagesordnung",
@@ -54,13 +54,13 @@ func TestInvitationPDF(t *testing.T) {
 		t.Error("items numbered by stored position")
 	}
 
-	en := Invitation(a, Labels("en"), "Club")
+	en := Invitation(a, Labels("en"), pdfdoc.Style{Header: "Club"})
 	for _, want := range []string{"Invitation to the general meeting", "Date: Saturday, 2027-03-20", "Time: 19:00", "Venue: Vereinsheim (Saal)", "Agenda", "Item 3"} {
 		if !pdfHas(en, want) {
 			t.Errorf("English invitation lacks %q", want)
 		}
 	}
-	fr := Invitation(a, Labels("fr"), "Club")
+	fr := Invitation(a, Labels("fr"), pdfdoc.Style{Header: "Club"})
 	for _, want := range []string{"Convocation à l'assemblée générale", "Date : samedi 20/03/2027", "Heure : 19:00", "Lieu : Vereinsheim (Saal)", "Ordre du jour", "Point 3"} {
 		if !pdfHas(fr, want) {
 			t.Errorf("French invitation lacks %q", want)
@@ -72,7 +72,7 @@ func TestInvitationPDF(t *testing.T) {
 func TestInvitationUsesEventTimeZone(t *testing.T) {
 	a := invitationFixture(t)
 	a.Event.Start = time.Date(2027, 3, 19, 23, 30, 0, 0, time.UTC) // 00:30 on 20 March in Berlin
-	pdf := Invitation(a, Labels("de"), "Club")
+	pdf := Invitation(a, Labels("de"), pdfdoc.Style{Header: "Club"})
 	if !pdfHas(pdf, "Datum: Samstag, 20.03.2027") || !pdfHas(pdf, "Uhrzeit: 00:30 Uhr") {
 		t.Errorf("not in the event's time zone: %s", pdf)
 	}
@@ -83,7 +83,7 @@ func TestInvitationUsesEventTimeZone(t *testing.T) {
 func TestInvitationWithoutOptionalParts(t *testing.T) {
 	a := invitationFixture(t)
 	a.Event.AllDay, a.Event.Location, a.Agenda = true, nil, nil
-	pdf := Invitation(a, Labels("de"), "Club")
+	pdf := Invitation(a, Labels("de"), pdfdoc.Style{Header: "Club"})
 	if bytes.Contains(pdf, []byte("Uhrzeit")) || bytes.Contains(pdf, []byte("Ort:")) {
 		t.Errorf("time or place printed: %s", pdf)
 	}
@@ -101,7 +101,7 @@ func TestInvitationClubNameOnEveryPage(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		a.Agenda = append(a.Agenda, store.AgendaItem{ID: strconv.Itoa(i), Position: i, Title: long, Description: &long})
 	}
-	pdf := Invitation(a, Labels("de"), "TV Musterstadt e.V.")
+	pdf := Invitation(a, Labels("de"), pdfdoc.Style{Header: "TV Musterstadt e.V."})
 	pages := bytes.Count(pdf, []byte("/Type /Page "))
 	if pages < 3 {
 		t.Fatalf("expected several pages, got %d", pages)
@@ -116,5 +116,19 @@ func TestInvitationClubNameOnEveryPage(t *testing.T) {
 		if bytes.HasSuffix(line, []byte(") Tj ET")) && len(line) > 160 {
 			t.Fatalf("line not wrapped: %s", line)
 		}
+	}
+}
+
+// TestInvitationWrapsWithTheTemplateFont: the agenda indent is measured in
+// the template's font, so Times (narrower) needs fewer lines than Helvetica.
+func TestInvitationWrapsWithTheTemplateFont(t *testing.T) {
+	a := invitationFixture(t)
+	long := strings.Repeat("Satzungsänderung zu Paragraf sieben ", 8)
+	a.Agenda = []store.AgendaItem{{ID: "1", Position: 1, Title: long, Description: &long}}
+	lines := func(f pdfdoc.Font) int {
+		return bytes.Count(Invitation(a, Labels("de"), pdfdoc.Style{Font: f}), []byte(") Tj ET"))
+	}
+	if helv, times := lines(pdfdoc.Helvetica), lines(pdfdoc.Times); times >= helv {
+		t.Errorf("Times wraps like Helvetica: %d lines, Helvetica %d", times, helv)
 	}
 }

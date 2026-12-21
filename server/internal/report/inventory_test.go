@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -83,13 +84,13 @@ func TestInventoryCSV(t *testing.T) {
 
 func TestInventoryPDF(t *testing.T) {
 	items, conditions, loans, names := inventoryFixture()
-	pdf := string(Inventory(items, conditions, loans, names).PDF(Labels("de"), ""))
+	pdf := string(Inventory(items, conditions, loans, names).PDF(Labels("de"), pdfdoc.Style{}))
 	for _, s := range []string{"Inventarliste", "Gesamtwert", "650,49", "Kite, Ida", "seit 05.03.2026", "ohne Kaufpreis: 1"} {
 		if !strings.Contains(pdf, s) {
 			t.Errorf("PDF lacks %q", s)
 		}
 	}
-	if empty := string(Inventory(nil, nil, nil, nil).PDF(Labels("en"), "")); !strings.Contains(empty, "No inventory items.") {
+	if empty := string(Inventory(nil, nil, nil, nil).PDF(Labels("en"), pdfdoc.Style{})); !strings.Contains(empty, "No inventory items.") {
 		t.Error("empty PDF lacks the note")
 	}
 }

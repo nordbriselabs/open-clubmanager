@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -155,7 +156,7 @@ func TestVotingRollPDF(t *testing.T) {
 	adult := voter("a", 1, "Adler", "1990-01-01", "", "")
 	adult.Contact.Email, adult.Bank.IBAN = str("eva@example.org"), str("DE02120300000000202051")
 	members := []store.Member{adult, voter("b", 2, "Berg", "", "", "")}
-	pdf := string(VotingRoll(members, "Jahreshauptversammlung", day("2027-03-20"), 16).PDF(Labels("de"), "TV Muster"))
+	pdf := string(VotingRoll(members, "Jahreshauptversammlung", day("2027-03-20"), 16).PDF(Labels("de"), pdfdoc.Style{Header: "TV Muster"}))
 	for _, want := range []string{"Stimmliste", "Jahreshauptversammlung", "20.03.2027", "Mindestalter: 16",
 		"Adler, a", "Berg, b", "Unterschrift", "(TV Muster) Tj"} {
 		if !strings.Contains(pdf, want) {
@@ -167,7 +168,7 @@ func TestVotingRollPDF(t *testing.T) {
 			t.Errorf("PDF contains %q", leak)
 		}
 	}
-	empty := string(VotingRoll(nil, "Leer", day("2027-03-20"), 16).PDF(Labels("en"), ""))
+	empty := string(VotingRoll(nil, "Leer", day("2027-03-20"), 16).PDF(Labels("en"), pdfdoc.Style{}))
 	if !strings.Contains(empty, "No members entitled to vote") {
 		t.Errorf("empty PDF lacks the note")
 	}

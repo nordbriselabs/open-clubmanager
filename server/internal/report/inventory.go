@@ -116,10 +116,10 @@ func (r InventoryReport) CSV(w io.Writer, l Text) error {
 }
 
 // PDF renders the list on A4 landscape; the table header repeats on every
-// page and the total value closes the list. The club name (if not empty)
-// stands at the top of each page.
-func (r InventoryReport) PDF(l Text, club string) []byte {
-	d := newDoc(true, club)
+// page and the total value closes the list. The print template style heads
+// each page.
+func (r InventoryReport) PDF(l Text, style pdfdoc.Style) []byte {
+	d := newDoc(true, style, l)
 	const size = 8
 	// Column offsets (points from the left margin) and widths in characters.
 	xs := []int{0, 140, 225, 320, 395, 430, 490, 560}
@@ -144,6 +144,7 @@ func (r InventoryReport) PDF(l Text, club string) []byte {
 		d.Row(size, true, cells(l.T("inventory.col.name"), l.T("inventory.col.category"), l.T("inventory.col.location"),
 			l.T("inventory.col.condition"), l.T("inventory.col.quantity"), l.T("inventory.col.purchaseDate"),
 			l.T("inventory.col.price"), l.T("inventory.col.loan"))...)
+		d.Rule()
 	}
 	header()
 	d.OnNewPage(header)

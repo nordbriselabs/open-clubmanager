@@ -94,6 +94,10 @@ func TestExportMemberData(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "%PDF-") || !strings.Contains(rec.Body.String(), "Lovelace") {
 		t.Errorf("pdf: %d, %.20q", rec.Code, rec.Body.String())
 	}
+	checkPlainPDF(t, "data export", rec.Body.String())
+	if strings.Contains(rec.Body.String(), "TV Vorlage") {
+		t.Error("club name in the data export without a template")
+	}
 
 	entries, err := api.store().ListAudit(context.Background())
 	if err != nil {
@@ -107,5 +111,17 @@ func TestExportMemberData(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("audit entries for exports = %d, want 2", n)
+	}
+
+	// With a print template the export carries all of it, page numbers in
+	// English like the report.
+	useTestTemplate(t, api)
+	rec = get(openapi.ADMIN, "/api/v2/members/"+m.Id+"/data-export")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf with template: %d", rec.Code)
+	}
+	checkTemplatePDF(t, "data export", rec.Body.String(), tplClubName, tplFooter, tplLogo, tplAccent, tplFont)
+	if !strings.Contains(rec.Body.String(), "(Page 1 of ") {
+		t.Error("no page number in the data export")
 	}
 }

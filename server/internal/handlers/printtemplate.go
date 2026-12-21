@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"image"
 	"io"
 	"log"
 	"net/http"
@@ -77,8 +78,10 @@ type loadedPrintTemplate struct {
 	saved         bool
 	invalidFields []string
 	logo          *printtemplate.Logo
-	logoStatus    string
-	updatedAt     time.Time
+	// logoImage is the decoded logo, set together with logo.
+	logoImage  image.Image
+	logoStatus string
+	updatedAt  time.Time
 }
 
 // loadPrintTemplate reads the template with the guarded query and checks
@@ -142,7 +145,8 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 		out.logoStatus = logoStatusInvalid
 	default:
 		logo := printtemplate.Logo{PNG: stored.Logo, Width: int(*stored.LogoWidth), Height: int(*stored.LogoHeight)}
-		if err := printtemplate.CheckStored(ctx, logo); err != nil {
+		img, err := printtemplate.DecodeStored(ctx, logo)
+		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return loadedPrintTemplate{}, ctxErr
 			}
@@ -155,6 +159,7 @@ func (a *API) loadPrintTemplate(ctx context.Context, st *store.Store) (loadedPri
 			break
 		}
 		out.logo = &logo
+		out.logoImage = img
 		out.logoStatus = logoStatusOK
 	}
 	return out, nil

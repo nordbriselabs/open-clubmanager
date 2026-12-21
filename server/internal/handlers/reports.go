@@ -127,7 +127,11 @@ func (a *API) MemberListReport(w http.ResponseWriter, r *http.Request) {
 	if len(filter) > 0 {
 		filterName = strings.Join(filter, ", ")
 	}
-	writeReport(w, name, format, table.PDF(l, from, to, filterName, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, table.PDF(l, from, to, filterName, style))
 }
 
 // CashReport downloads the cash report (income and expense by category with
@@ -163,7 +167,11 @@ func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, cash.PDF(l, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, cash.PDF(l, style))
 }
 
 // OutstandingFeesReport downloads the members who still owe fees due in a
@@ -201,7 +209,11 @@ func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, outstanding.PDF(l, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, outstanding.PDF(l, style))
 }
 
 // Years the census accepts.
@@ -247,5 +259,9 @@ func (a *API) CensusReport(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, census.PDF(l, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, census.PDF(l, style))
 }

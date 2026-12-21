@@ -136,7 +136,7 @@ func (a *API) GetQuorum(w http.ResponseWriter, r *http.Request) {
 // It holds no contact or bank data.
 func (a *API) DownloadVotingRoll(w http.ResponseWriter, r *http.Request) {
 	var format string
-	_, _, roll, ok := a.votingRoll(w, r, func() bool {
+	st, _, roll, ok := a.votingRoll(w, r, func() bool {
 		var ok bool
 		format, ok = reportFormat(w, r)
 		return ok
@@ -155,5 +155,9 @@ func (a *API) DownloadVotingRoll(w http.ResponseWriter, r *http.Request) {
 		writeReport(w, name, format, buf.Bytes())
 		return
 	}
-	writeReport(w, name, format, roll.PDF(l, a.printClubName()))
+	style, ok := a.pdfStyle(w, r, st, true)
+	if !ok {
+		return
+	}
+	writeReport(w, name, format, roll.PDF(l, style))
 }

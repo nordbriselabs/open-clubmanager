@@ -155,33 +155,40 @@ func jpegScanBound(data []byte) int {
 // most MaxStoredSide pixels per side from the header, decodable, and of the
 // stored size.
 func CheckStored(ctx context.Context, l Logo) error {
+	_, err := DecodeStored(ctx, l)
+	return err
+}
+
+// DecodeStored runs the checks of CheckStored and returns the decoded pixels,
+// e.g. to embed the logo in a PDF without decoding it a second time.
+func DecodeStored(ctx context.Context, l Logo) (image.Image, error) {
 	if len(l.PNG) > MaxStoredBytes {
-		return ErrLogoStoredLarge
+		return nil, ErrLogoStoredLarge
 	}
 	if !bytes.HasPrefix(l.PNG, pngMagic) {
-		return ErrLogoFormat
+		return nil, ErrLogoFormat
 	}
 	release, err := acquire(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	cfg, err := png.DecodeConfig(bytes.NewReader(l.PNG))
 	if err != nil {
-		return ErrLogoUnreadable
+		return nil, ErrLogoUnreadable
 	}
 	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > MaxStoredSide || cfg.Height > MaxStoredSide ||
 		cfg.Width != l.Width || cfg.Height != l.Height {
-		return ErrLogoDimensions
+		return nil, ErrLogoDimensions
 	}
 	img, err := png.Decode(bytes.NewReader(l.PNG))
 	if err != nil {
-		return ErrLogoUnreadable
+		return nil, ErrLogoUnreadable
 	}
 	if b := img.Bounds(); b.Dx() != l.Width || b.Dy() != l.Height {
-		return ErrLogoUnreadable
+		return nil, ErrLogoUnreadable
 	}
-	return nil
+	return img, nil
 }
 
 // toNRGBA converts any decoded image to 8-bit, non-premultiplied RGBA at

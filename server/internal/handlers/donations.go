@@ -712,7 +712,11 @@ func (a *API) DownloadDonationReceipts(w http.ResponseWriter, r *http.Request) {
 	if len(docs) > 1 {
 		name = time.Now().Format(dateLayout)
 	}
+	style, ok := a.pdfStyle(w, r, st, false)
+	if !ok {
+		return
+	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="zuwendungsbestaetigung-`+name+`.pdf"`)
-	_, _ = w.Write(donation.PDF(docs))
+	_, _ = w.Write(donation.PDF(docs, style))
 }

@@ -107,7 +107,7 @@ func TestPDF(t *testing.T) {
 		PeriodStart: day(3, 1), PeriodEnd: day(3, 1), IssueDate: day(12, 30), Issuer: issuer,
 		Items: []Item{{Date: day(3, 1), Kind: ItemDonation, AmountCents: 15000}}}
 
-	pdf := PDF([]Receipt{single})
+	pdf := PDF([]Receipt{single}, pdfdoc.Style{})
 	if !bytes.HasPrefix(pdf, []byte("%PDF-1.4")) {
 		t.Fatal("not a PDF")
 	}
@@ -128,7 +128,7 @@ func TestPDF(t *testing.T) {
 		{Date: day(4, 1), Kind: ItemMembershipFee, AmountCents: 9050},
 		{Date: day(11, 15), Kind: ItemDonation, AmountCents: 4000, ExpenseWaiver: true},
 	}
-	pdf = PDF([]Receipt{collective})
+	pdf = PDF([]Receipt{collective}, pdfdoc.Style{})
 	contains(t, pdf, "DUPLIKAT", titleCollective, "Gesamtbetrag der Zuwendung", "280,50 €",
 		"01.01.2026 - 15.11.2026", "Anlage zur Sammelbestätigung", "Mitgliedsbeitrag", "Geldzuwendung", "ja", "40,00 €",
 		"nach § 60a AO gesondert festgestellt", "keine weiteren Bestätigungen")
