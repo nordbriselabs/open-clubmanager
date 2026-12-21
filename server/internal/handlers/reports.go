@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,10 +18,17 @@ import (
 // maxReportRangeDays limits the period of a report (about ten years).
 const maxReportRangeDays = 3660
 
+// reportContentTypes are the download formats of the reports.
+var reportContentTypes = map[string]string{
+	"pdf":  "application/pdf",
+	"csv":  "text/csv; charset=utf-8",
+	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
 func reportFormat(w http.ResponseWriter, r *http.Request) (string, bool) {
 	format := r.URL.Query().Get("format")
-	if format != "csv" && format != "pdf" {
-		badRequest(w, "format must be csv or pdf")
+	if _, ok := reportContentTypes[format]; !ok {
+		badRequest(w, "format must be csv, pdf or xlsx")
 		return "", false
 	}
 	return format, true
@@ -28,15 +36,22 @@ func reportFormat(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // writeReport sends a rendered report as download.
 func writeReport(w http.ResponseWriter, name, format string, body []byte) {
-	if format == "pdf" {
-		w.Header().Set("Content-Type", "application/pdf")
-	} else {
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	}
+	w.Header().Set("Content-Type", reportContentTypes[format])
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.`+format+`"`)
 	// Reports carry member and finance data; never keep them in a cache.
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(body)
+}
+
+// writeRendered renders a CSV or XLSX report into memory and sends it; a
+// failed render sends an error and no partial file.
+func writeRendered(w http.ResponseWriter, name, format string, render func(io.Writer) error) {
+	var buf bytes.Buffer
+	if err := render(&buf); err != nil {
+		writeStoreError(w, err, "", "failed to write report")
+		return
+	}
+	writeReport(w, name, format, buf.Bytes())
 }
 
 // mayReadColumn reports whether the login may see a member list column. Bank
@@ -63,9 +78,9 @@ func namedEntityName(r *http.Request, st *store.Store, kind store.NamedKind, id 
 	return ""
 }
 
-// MemberListReport downloads the member list as CSV or PDF:
+// MemberListReport downloads the member list as CSV, XLSX or PDF:
 // GET /api/v2/reports/members?from=&to=&status=active|joined|left|all
-// &groupId=&sectionId=&columns=number,name,...&format=csv|pdf.
+// &groupId=&sectionId=&columns=number,name,...&format=csv|xlsx|pdf.
 func (a *API) MemberListReport(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.scopeAccess(w, r, false, "members", db.ScopeMembersCore) {
@@ -107,13 +122,12 @@ func (a *API) MemberListReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name := "members-" + from.Format(dateLayout) + "-" + to.Format(dateLayout)
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := table.CSV(&buf); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, table.CSV)
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return table.XLSX(w, l) })
 		return
 	}
 	var filter []string
@@ -131,8 +145,8 @@ func (a *API) MemberListReport(w http.ResponseWriter, r *http.Request) {
 }
 
 // CashReport downloads the cash report (income and expense by category with
-// opening and closing balance) of a period as CSV or PDF:
-// GET /api/v2/reports/cash?from=&to=&format=csv|pdf.
+// opening and closing balance) of a period as CSV, XLSX or PDF:
+// GET /api/v2/reports/cash?from=&to=&format=csv|xlsx|pdf.
 func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.financeAccess(w, r, false) {
@@ -154,13 +168,12 @@ func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 	l := report.Labels(requestLanguage(r))
 	cash := report.Cash(list, from, to, l)
 	name := "cash-report-" + from.Format(dateLayout) + "-" + to.Format(dateLayout)
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := cash.CSV(&buf); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, cash.CSV)
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return cash.XLSX(w, l) })
 		return
 	}
 	writeReport(w, name, format, cash.PDF(l, a.printClubName()))
@@ -168,7 +181,7 @@ func (a *API) CashReport(w http.ResponseWriter, r *http.Request) {
 
 // OutstandingFeesReport downloads the members who still owe fees due in a
 // period, with amount due, paid and outstanding per member and in total, as
-// CSV or PDF: GET /api/v2/reports/outstanding-fees?from=&to=&format=csv|pdf.
+// CSV, XLSX or PDF: GET /api/v2/reports/outstanding-fees?from=&to=&format=csv|xlsx|pdf.
 // Only finance roles on a device that may read finances get it; it holds no
 // bank data.
 func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
@@ -192,13 +205,12 @@ func (a *API) OutstandingFeesReport(w http.ResponseWriter, r *http.Request) {
 	l := report.Labels(requestLanguage(r))
 	outstanding := report.Outstanding(list, from, to)
 	name := "outstanding-fees-" + from.Format(dateLayout) + "-" + to.Format(dateLayout)
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := outstanding.CSV(&buf, l); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, func(w io.Writer) error { return outstanding.CSV(w, l) })
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return outstanding.XLSX(w, l) })
 		return
 	}
 	writeReport(w, name, format, outstanding.PDF(l, a.printClubName()))
@@ -212,8 +224,8 @@ const (
 
 // CensusReport downloads the membership census for the sports federations:
 // the members on 1 January of year by DOSB age group and gender, for the
-// whole club and per section, as CSV or PDF:
-// GET /api/v2/reports/census?year=&format=csv|pdf. It needs the same rights
+// whole club and per section, as CSV, XLSX or PDF:
+// GET /api/v2/reports/census?year=&format=csv|xlsx|pdf. It needs the same rights
 // as the member list and names no member.
 func (a *API) CensusReport(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
@@ -238,13 +250,12 @@ func (a *API) CensusReport(w http.ResponseWriter, r *http.Request) {
 	l := report.Labels(requestLanguage(r))
 	census := report.Census(members, year)
 	name := "census-" + raw
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := census.CSV(&buf, l); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, func(w io.Writer) error { return census.CSV(w, l) })
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return census.XLSX(w, l) })
 		return
 	}
 	writeReport(w, name, format, census.PDF(l, a.printClubName()))

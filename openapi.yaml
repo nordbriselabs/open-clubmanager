@@ -3812,7 +3812,7 @@ paths:
   /reports/inventory:
     get:
       tags: [inventory]
-      summary: Download the inventory list (PDF or CSV)
+      summary: Download the inventory list (PDF, CSV or XLSX)
       description: |
         All inventory items with name, category, location, condition,
         quantity, purchase date and purchase price, and the loans not yet
@@ -3824,13 +3824,16 @@ paths:
         device that may read the `inventory` scope (and `members.core`, which
         every role with inventory rights may read) gets it; others get 403.
         The CSV has a localized header, prices with a decimal point and
-        several open loans of one item separated by `; `. PDF and CSV carry
-        `Cache-Control: no-store`.
+        several open loans of one item separated by `; `. The XLSX holds the
+        same rows and columns as the CSV in one sheet, with the quantity as an
+        integer, the purchase date (and the loan date of an item with one
+        open loan) as a date and prices as amounts; several open loans of one
+        item are text. All formats carry `Cache-Control: no-store`.
       operationId: downloadInventoryReport
       security:
         - bearerAuth: []
       parameters:
-        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
       responses:
         '200':
           description: The report as a download (`Content-Disposition` attachment `inventory-<today>.<format>`).
@@ -3839,6 +3842,8 @@ paths:
               schema: { type: string, format: binary }
             text/csv:
               schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -4643,7 +4648,7 @@ paths:
   /reports/outstanding-fees:
     get:
       tags: [reports]
-      summary: Download the outstanding fees report (PDF or CSV)
+      summary: Download the outstanding fees report (PDF, CSV or XLSX)
       description: |
         Members who still owe fees due in the period (`from` to `to`, both
         inclusive, compared as calendar days), with the amount of their open
@@ -4653,15 +4658,17 @@ paths:
         (de, en, fr; others fall back to English) and holds no bank data.
         Only the app roles ADMIN and TREASURER on a device that may read the
         `finance` scope get it; others get 403. The CSV has a localized header
-        and amounts with a decimal point. The period may be at most 3660 days
-        long. Responses carry `Cache-Control: no-store`.
+        and amounts with a decimal point. The XLSX holds the same rows and
+        columns as the CSV in one sheet, with member numbers as integers and
+        amounts as numbers. The period may be at most 3660 days long.
+        Responses carry `Cache-Control: no-store`.
       operationId: downloadOutstandingFeesReport
       security:
         - bearerAuth: []
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
       responses:
         '200':
           description: The report as a download (`Content-Disposition` attachment `outstanding-fees-<from>-<to>.<format>`).
@@ -4670,6 +4677,8 @@ paths:
               schema: { type: string, format: binary }
             text/csv:
               schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -4677,7 +4686,7 @@ paths:
   /reports/census:
     get:
       tags: [reports]
-      summary: Download the membership census (PDF or CSV)
+      summary: Download the membership census (PDF, CSV or XLSX)
       description: |
         The yearly membership census for the sports federations: the members
         on the reference date 1 January of `year`, counted by DOSB age group
@@ -4694,13 +4703,15 @@ paths:
         locally in the language of `Accept-Language` (de, en, fr; others fall
         back to English) and needs the same rights as the member list: the
         device must be able to read the `membersCore` scope, otherwise 403.
-        Responses carry `Cache-Control: no-store`.
+        The XLSX holds the same rows and columns as the CSV in one sheet
+        (whole club first, then the sections below it), with the counts as
+        integers. Responses carry `Cache-Control: no-store`.
       operationId: downloadCensusReport
       security:
         - bearerAuth: []
       parameters:
         - { name: year, in: query, required: true, schema: { type: integer, minimum: 1900, maximum: 2999 } }
-        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
       responses:
         '200':
           description: The report as a download (`Content-Disposition` attachment `census-<year>.<format>`).
@@ -4709,6 +4720,8 @@ paths:
               schema: { type: string, format: binary }
             text/csv:
               schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -5131,14 +5144,17 @@ paths:
       - { name: eventId, in: path, required: true, schema: { type: string } }
     get:
       tags: [assemblies]
-      summary: Download the voting roll to sign (PDF or CSV)
+      summary: Download the voting roll to sign (PDF, CSV or XLSX)
       description: |
         The voting roll of `GET /assemblies/{eventId}/voting-roll` with an
         empty signature column: number, last name and first name of the
         members entitled to vote, then the members without birthday, marked
         for a check (PDF: a section of its own; CSV: column "right to vote").
         It holds no birthday, contact or bank data. CSV cells that a
-        spreadsheet would run as a formula get a leading apostrophe. Built
+        spreadsheet would run as a formula get a leading apostrophe. The XLSX
+        holds the same rows and columns as the CSV in one sheet, with the
+        member number as an integer; text stays unchanged (no apostrophe) and
+        is always a string cell, never a formula. Built
         locally in the language of `Accept-Language` (de, en, fr; others fall
         back to English); same rights as the voting roll. Responses carry
         `Cache-Control: no-store`.
@@ -5146,7 +5162,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
       responses:
         '200':
           description: The voting roll as a download (`Content-Disposition` attachment `voting-roll-<date>.<format>`).
@@ -5155,6 +5171,8 @@ paths:
               schema: { type: string, format: binary }
             text/csv:
               schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -101,9 +103,24 @@ func TestInventoryReport(t *testing.T) {
 		}
 	})
 
+	t.Run("XLSX", func(t *testing.T) {
+		rec := call(openapi.TRAINER, http.MethodGet, "/api/v2/reports/inventory?format=xlsx", "")
+		book := readXLSXResponse(t, rec, "inventory-"+time.Now().Format("2006-01-02")+".xlsx")
+		want := [][]string{
+			{"s:Bezeichnung", "s:Kategorie", "s:Standort", "s:Zustand", "s:Menge", "s:Kaufdatum", "s:Kaufpreis", "s:Ausgeliehen an", "s:Ausgeliehen seit"},
+			{"s:Ball", "s:Sport", "s:Halle", "s:Einsatzbereit", "i:10", "d:2024-03-01", "a:199.99", "s:Kite, Ida", "d:2026-03-05"},
+			{"s:Beamer", "s:Technik", "s:Büro", "s:Beschädigt", "i:1", "", "a:450.50"},
+			{"s:Zelt", "s:Lager", "s:Keller", "s:Einsatzbereit", "i:1"},
+			{"s:Gesamtwert", "", "", "", "", "", "a:650.49"},
+		}
+		if book.Sheet != "Inventarliste" || !slices.EqualFunc(book.Rows, want, slices.Equal) {
+			t.Fatalf("book = %+v", book)
+		}
+	})
+
 	t.Run("bad format", func(t *testing.T) {
-		if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/inventory?format=xlsx", ""); rec.Code != http.StatusBadRequest {
-			t.Errorf("xlsx: %d", rec.Code)
+		if rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/inventory?format=ods", ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("ods: %d", rec.Code)
 		}
 	})
 
@@ -114,7 +131,7 @@ func TestInventoryReport(t *testing.T) {
 			VALUES (1, 'club', 'Testverein', 'pub', 'age', x'00', x'00', 'member')`); err != nil {
 			t.Fatal(err)
 		}
-		for _, format := range []string{"csv", "pdf"} {
+		for _, format := range []string{"csv", "pdf", "xlsx"} {
 			rec := call(openapi.ADMIN, http.MethodGet, "/api/v2/reports/inventory?format="+format, "")
 			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Ball") {
 				t.Errorf("%s without inventory rights: %d %s", format, rec.Code, rec.Body)

@@ -89,6 +89,8 @@ type MemberTable struct {
 	Columns []Column
 	Header  []string
 	Rows    [][]string
+	// members are the selected members in row order, for typed output.
+	members []store.Member
 }
 
 const dayLayout = "2006-01-02"
@@ -214,6 +216,7 @@ func MemberList(members []store.Member, o MemberListOptions, l Text) (MemberTabl
 			row[i] = cell(m, c, l)
 		}
 		t.Rows = append(t.Rows, row)
+		t.members = append(t.members, m)
 	}
 	return t, nil
 }

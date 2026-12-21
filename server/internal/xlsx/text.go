@@ -144,7 +144,8 @@ func formulaLike(s string) bool {
 }
 
 // sheetName sanitises a sheet name: invalid characters replaced, the
-// characters Excel forbids in sheet names replaced by "-", apostrophes at
+// characters Excel forbids in sheet names and tab, line feed and carriage
+// return replaced by "-", apostrophes at
 // the start and end removed, cut to 31 UTF-16 code units, apostrophes at the
 // end removed again, and "Report" if nothing is left or the name is
 // Excel's reserved "History".
@@ -152,7 +153,7 @@ func sheetName(s string) string {
 	s = replaceInvalid(s)
 	s = strings.Map(func(r rune) rune {
 		switch r {
-		case ':', '\\', '/', '?', '*', '[', ']':
+		case ':', '\\', '/', '?', '*', '[', ']', '\t', '\n', '\r':
 			return '-'
 		}
 		return r

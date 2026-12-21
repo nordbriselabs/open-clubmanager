@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -132,7 +132,7 @@ func (a *API) GetQuorum(w http.ResponseWriter, r *http.Request) {
 }
 
 // DownloadVotingRoll downloads the voting roll with a signature column as
-// CSV or PDF: GET /api/v2/assemblies/{eventId}/voting-roll/download?format=csv|pdf.
+// CSV, XLSX or PDF: GET /api/v2/assemblies/{eventId}/voting-roll/download?format=csv|xlsx|pdf.
 // It holds no contact or bank data.
 func (a *API) DownloadVotingRoll(w http.ResponseWriter, r *http.Request) {
 	var format string
@@ -146,13 +146,12 @@ func (a *API) DownloadVotingRoll(w http.ResponseWriter, r *http.Request) {
 	}
 	l := report.Labels(requestLanguage(r))
 	name := "voting-roll-" + roll.Date.Format(dateLayout)
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := roll.CSV(&buf, l); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, func(w io.Writer) error { return roll.CSV(w, l) })
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return roll.XLSX(w, l) })
 		return
 	}
 	writeReport(w, name, format, roll.PDF(l, a.printClubName()))

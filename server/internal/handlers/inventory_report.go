@@ -1,7 +1,7 @@
 package handlers
 
 import (
-	"bytes"
+	"io"
 	"net/http"
 	"time"
 
@@ -11,8 +11,8 @@ import (
 )
 
 // InventoryReport downloads the inventory list (all items with condition,
-// purchase data, open loans and the total value) as CSV or PDF:
-// GET /api/v2/reports/inventory?format=csv|pdf. It shows the state of today,
+// purchase data, open loans and the total value) as CSV, XLSX or PDF:
+// GET /api/v2/reports/inventory?format=csv|xlsx|pdf. It shows the state of today,
 // so it takes no period. Only a device that may read the inventory gets it;
 // the borrowers' names come from the member core data, which every role with
 // inventory rights may read (acl.Requires).
@@ -57,13 +57,12 @@ func (a *API) InventoryReport(w http.ResponseWriter, r *http.Request) {
 	l := report.Labels(requestLanguage(r))
 	list := report.Inventory(items, conditions, loans, names)
 	name := "inventory-" + time.Now().Format(dateLayout)
-	if format == "csv" {
-		var buf bytes.Buffer
-		if err := list.CSV(&buf, l); err != nil {
-			writeStoreError(w, err, "", "failed to write report")
-			return
-		}
-		writeReport(w, name, format, buf.Bytes())
+	switch format {
+	case "csv":
+		writeRendered(w, name, format, func(w io.Writer) error { return list.CSV(w, l) })
+		return
+	case "xlsx":
+		writeRendered(w, name, format, func(w io.Writer) error { return list.XLSX(w, l) })
 		return
 	}
 	writeReport(w, name, format, list.PDF(l, a.printClubName()))
