@@ -1,4 +1,61 @@
 {
+    "printTemplate": {
+        "title": "Druckvorlage",
+        "subtitle": "So sehen die PDFs aus, die du mit dieser Datenbank erstellst. Die Vorlage wird nicht mit anderen Geräten geteilt.",
+        "back": "Zurück zu den Einstellungen",
+        "retry": "Erneut versuchen",
+        "loadFailed": "Die Druckvorlage konnte nicht geladen werden.",
+        "adminOnly": "Nur Administratoren können die Druckvorlage ändern.",
+        "notSaved": "Für diese Datenbank ist noch keine Druckvorlage gespeichert. Die PDFs sehen aus wie bisher; der Vereinsname ist der bisherige Vereinsname für Ausdrucke.",
+        "invalidFields": "Diese gespeicherten Angaben sind ungültig und werden in den PDFs weggelassen: {{fields}}. Bitte korrigieren und speichern.",
+        "saved": "Druckvorlage gespeichert.",
+        "saveInvalid": "Bitte prüfe die markierten Angaben.",
+        "saveFailed": "Die Druckvorlage konnte nicht gespeichert werden.",
+        "layout": "Kopf, Fußzeile und Aussehen",
+        "clubNameHelp": "Steht oben auf jeder Seite. Leer lassen, wenn die PDFs keinen Vereinsnamen tragen sollen.",
+        "footerHelp": "Eine Zeile unten auf jeder Seite, z. B. Anschrift oder Bankverbindung des Vereins. Leer lassen für keine Fußzeile.",
+        "accentEnabled": "Akzentfarbe verwenden",
+        "accentHelp": "Färbt die Linie unter dem Kopf und die Linien der Tabellenköpfe. Ohne Akzentfarbe werden keine Linien gezeichnet.",
+        "fields": {
+            "clubName": "Vereinsname",
+            "footer": "Fußzeile",
+            "accentColor": "Akzentfarbe",
+            "font": "Schrift",
+            "pageNumbers": "Seitenzahlen („Seite 1 von 3“)"
+        },
+        "fonts": {
+            "helvetica": "Helvetica (ohne Serifen)",
+            "times": "Times (mit Serifen)"
+        },
+        "problems": {
+            "required": "Pflichtangabe.",
+            "tooLong": "Höchstens {{limit}} Zeichen.",
+            "invalid": "Ungültiger Wert (z. B. ein Zeilenumbruch oder Steuerzeichen)."
+        },
+        "logo": {
+            "title": "Logo",
+            "description": "PNG oder JPEG, höchstens {{maxMb}} MB und 2000 × 2000 Pixel. Open ClubManager verkleinert das Bild auf höchstens 800 Pixel und speichert nur eine neu erstellte Kopie; Angaben wie Aufnahmeort oder Kamera werden dabei entfernt.",
+            "alt": "Logo der Druckvorlage",
+            "none": "Kein Logo",
+            "invalidShort": "Logo ungültig",
+            "invalid": "Das gespeicherte Logo ist ungültig und wird nicht gedruckt. Bitte ersetze oder entferne es.",
+            "size": "{{width}} × {{height}} Pixel",
+            "choose": "Logo hochladen",
+            "replace": "Logo ersetzen",
+            "remove": "Logo entfernen",
+            "uploaded": "Logo gespeichert.",
+            "removed": "Logo entfernt.",
+            "errors": {
+                "LOGO_TOO_LARGE": "Die Datei ist zu groß. Erlaubt sind höchstens {{maxMb}} MB.",
+                "LOGO_UNSUPPORTED_FORMAT": "Das Dateiformat wird nicht unterstützt. Bitte wähle eine PNG- oder JPEG-Datei.",
+                "LOGO_TOO_MANY_PIXELS": "Das Bild ist zu groß. Breite und Höhe dürfen höchstens 2000 Pixel betragen.",
+                "LOGO_INVALID": "Die Datei ist beschädigt oder lässt sich nicht lesen.",
+                "LOGO_BUSY": "Gerade wird ein anderes Logo verarbeitet. Bitte versuche es gleich noch einmal.",
+                "FORBIDDEN": "Nur Administratoren können das Logo ändern.",
+                "unknown": "Das Logo konnte nicht verarbeitet werden."
+            }
+        }
+    },
     "databaseTooNew": {
         "title": "Bitte aktualisiere Open ClubManager",
         "message": "Die Vereinsdaten wurden schon mit einer neueren Version von Open ClubManager geöffnet. Diese Version kann sie nicht lesen. Damit nichts verloren geht, wurden sie nicht verändert. Installiere die neueste Version und starte das Programm neu. In den Einstellungen kannst du stattdessen eine andere Datenbank wählen oder eine Sicherung wiederherstellen.",
@@ -430,13 +487,8 @@
         },
         "print": {
             "title": "Ausdrucke",
-            "description": "Der Vereinsname steht oben auf jeder Seite der Berichts-PDFs (Mitgliederliste, Kassenbericht) und der Einladung zur Mitgliederversammlung; ohne ihn lässt sich die Einladung nicht erstellen. Er gilt nur auf diesem Gerät und wird nicht synchronisiert.",
-            "clubName": "Vereinsname für Ausdrucke",
-            "clubNameHelp": "Leer lassen, wenn die PDFs keinen Kopf haben sollen.",
-            "adminOnly": "Nur Administratoren können den Vereinsnamen für Ausdrucke ändern.",
-            "saved": "Vereinsname für Ausdrucke gespeichert.",
-            "saveFailed": "Der Vereinsname konnte nicht gespeichert werden. {{reason}}",
-            "loadFailed": "Der Vereinsname für Ausdrucke konnte nicht geladen werden."
+            "description": "Vereinsname, Logo, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen der PDFs legst du in der Druckvorlage fest.",
+            "open": "Druckvorlage öffnen"
         },
         "backup": {
             "title": "Datensicherung",
@@ -1517,7 +1569,7 @@
         "votingRollFailed": "Die Stimmliste konnte nicht geladen werden.",
         "invitation": "Einladung als PDF",
         "invitationFailed": "Die Einladung konnte nicht erstellt werden.",
-        "clubNameMissing": "Für die Einladung fehlt der Vereinsname. Ein Administrator trägt ihn unter Einstellungen › Ausdrucke ein.",
+        "clubNameMissing": "Für die Einladung fehlt der Vereinsname. Ein Administrator trägt ihn unter Einstellungen › Ausdrucke › Druckvorlage ein.",
         "deadline": "Einladung spätestens am {{deadline}} verschicken.",
         "noticeShort_one": "Die Ladungsfrist von {{count}} Tag ist nicht mehr einzuhalten: Die Einladung hätte bis zum {{deadline}} verschickt werden müssen.",
         "noticeShort_other": "Die Ladungsfrist von {{count}} Tagen ist nicht mehr einzuhalten: Die Einladung hätte bis zum {{deadline}} verschickt werden müssen.",

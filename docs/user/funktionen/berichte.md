@@ -11,7 +11,7 @@ Unter **Berichte** erstellst du fertig formatierte Auswertungen für Mitgliederv
 
 Oben wählst du den **Zeitraum** (Von/Bis). Er gilt für alle Berichte der Seite außer der Bestandserhebung und der Inventarliste; voreingestellt ist das laufende Kalenderjahr. Ein Zeitraum darf höchstens 3660 Tage (etwa zehn Jahre) lang sein.
 
-Hast du in den [Einstellungen](einstellungen.md#ausdrucke) einen **Vereinsnamen für Ausdrucke** eingetragen, steht er oben auf jeder Seite aller Berichts-PDFs. Ohne Eintrag haben die PDFs keinen Kopf. In den CSV-Dateien steht der Name nicht.
+Wie die Berichts-PDFs aussehen – Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen –, legst du in der [Druckvorlage](druckvorlage.md) fest. Ohne Vereinsname haben die PDFs keinen Kopf. In den CSV- und XLSX-Dateien steht nichts davon.
 
 ## Mitgliederliste
 

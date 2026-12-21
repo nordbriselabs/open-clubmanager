@@ -317,12 +317,18 @@ type taken from the stored data. A missing logo answers `404`; a stored
 logo that fails a check answers `404` as well, and the template JSON carries
 a field `logoStatus` (`none`, `ok`, `invalid`) so the settings page can say
 "Logo ungültig, bitte ersetzen" without receiving any of its bytes. The
-frontend shows the logo only through an `<img>` element whose `src` is the
-endpoint (fetched with the session's token and turned into an object URL);
-it is never inserted via `innerHTML`, `dangerouslySetInnerHTML`,
-`<object>`, `<embed>` or `<iframe>`. The UI frees the object URL with
-`URL.revokeObjectURL` when the logo is replaced or removed and when the
-settings page is left, so no stale logo stays referenced in the webview.
+frontend fetches the endpoint with the session's token and reads the answer
+with `FileReader.readAsDataURL` into a `data:image/png` URL; the type is set
+to `image/png` again in the frontend before reading, never taken from the
+answer. The logo is shown only through an `<img>` element with that URL as
+`src`; it is never inserted via `innerHTML`, `dangerouslySetInnerHTML`,
+`<object>`, `<embed>` or `<iframe>`. A `data:` URL and not an object URL
+(`URL.createObjectURL`), because the CSP of the Tauri app allows
+`img-src 'self' data:` but not `blob:`; widening the CSP for a preview is
+not worth it. A `data:` URL holds no browser resource, so nothing has to be
+revoked: it goes away with the component's state. Answers that arrive after
+a newer request or after the settings page was left are discarded, so no
+stale logo is shown.
 
 Endpoints, OpenAPI and UI are part of the
 implementation issue "Druckvorlage: Speicherung und API", including tests at

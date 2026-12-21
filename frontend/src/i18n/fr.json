@@ -1,4 +1,61 @@
 {
+    "printTemplate": {
+        "title": "Modèle d’impression",
+        "subtitle": "L’apparence des PDF que vous créez avec cette base de données. Le modèle n’est pas partagé avec d’autres appareils.",
+        "back": "Retour aux paramètres",
+        "retry": "Réessayer",
+        "loadFailed": "Le modèle d’impression n’a pas pu être chargé.",
+        "adminOnly": "Seuls les administrateurs peuvent modifier le modèle d’impression.",
+        "notSaved": "Aucun modèle d’impression n’est encore enregistré pour cette base de données. Les PDF restent comme avant ; le nom de l’association est l’ancien nom pour les impressions.",
+        "invalidFields": "Ces valeurs enregistrées ne sont pas valides et sont omises des PDF : {{fields}}. Veuillez les corriger et enregistrer.",
+        "saved": "Modèle d’impression enregistré.",
+        "saveInvalid": "Veuillez vérifier les valeurs signalées.",
+        "saveFailed": "Le modèle d’impression n’a pas pu être enregistré.",
+        "layout": "En-tête, pied de page et apparence",
+        "clubNameHelp": "Figure en haut de chaque page. Laissez vide si les PDF ne doivent pas afficher de nom d’association.",
+        "footerHelp": "Une ligne en bas de chaque page, p. ex. l’adresse ou les coordonnées bancaires de l’association. Laissez vide pour aucun pied de page.",
+        "accentEnabled": "Utiliser une couleur d’accent",
+        "accentHelp": "Colore le trait sous l’en-tête et les lignes des en-têtes de tableau. Sans couleur d’accent, aucun trait n’est dessiné.",
+        "fields": {
+            "clubName": "Nom de l’association",
+            "footer": "Pied de page",
+            "accentColor": "Couleur d’accent",
+            "font": "Police",
+            "pageNumbers": "Numéros de page (« Page 1 sur 3 »)"
+        },
+        "fonts": {
+            "helvetica": "Helvetica (sans empattement)",
+            "times": "Times (avec empattement)"
+        },
+        "problems": {
+            "required": "Champ obligatoire.",
+            "tooLong": "{{limit}} caractères au maximum.",
+            "invalid": "Valeur non valide (p. ex. un saut de ligne ou un caractère de contrôle)."
+        },
+        "logo": {
+            "title": "Logo",
+            "description": "PNG ou JPEG, au plus {{maxMb}} Mo et 2000 × 2000 pixels. Open ClubManager réduit l’image à 800 pixels au plus et n’enregistre qu’une copie recréée ; les informations comme le lieu de prise de vue ou l’appareil photo sont supprimées.",
+            "alt": "Logo du modèle d’impression",
+            "none": "Aucun logo",
+            "invalidShort": "Logo non valide",
+            "invalid": "Le logo enregistré n’est pas valide et n’est pas imprimé. Veuillez le remplacer ou le supprimer.",
+            "size": "{{width}} × {{height}} pixels",
+            "choose": "Téléverser un logo",
+            "replace": "Remplacer le logo",
+            "remove": "Supprimer le logo",
+            "uploaded": "Logo enregistré.",
+            "removed": "Logo supprimé.",
+            "errors": {
+                "LOGO_TOO_LARGE": "Le fichier est trop volumineux. {{maxMb}} Mo au maximum sont autorisés.",
+                "LOGO_UNSUPPORTED_FORMAT": "Ce format de fichier n’est pas pris en charge. Veuillez choisir un fichier PNG ou JPEG.",
+                "LOGO_TOO_MANY_PIXELS": "L’image est trop grande. La largeur et la hauteur ne doivent pas dépasser 2000 pixels.",
+                "LOGO_INVALID": "Le fichier est endommagé ou illisible.",
+                "LOGO_BUSY": "Un autre logo est en cours de traitement. Veuillez réessayer dans un instant.",
+                "FORBIDDEN": "Seuls les administrateurs peuvent modifier le logo.",
+                "unknown": "Le logo n’a pas pu être traité."
+            }
+        }
+    },
     "databaseTooNew": {
         "title": "Veuillez mettre à jour Open ClubManager",
         "message": "Les données de l'association ont déjà été ouvertes avec une version plus récente d'Open ClubManager. Cette version ne peut pas les lire. Pour qu'elles restent intactes, elles n'ont pas été modifiées. Installez la dernière version et redémarrez le programme. Vous pouvez aussi choisir une autre base de données ou restaurer une sauvegarde dans les paramètres.",
@@ -430,13 +487,8 @@
         },
         "print": {
             "title": "Impressions",
-            "description": "Le nom de l’association figure en haut de chaque page des rapports PDF (liste des membres, rapport de caisse) et de la convocation à l’assemblée générale ; la convocation ne peut pas être créée sans lui. Il s’applique uniquement à cet appareil et n’est pas synchronisé.",
-            "clubName": "Nom de l’association pour les impressions",
-            "clubNameHelp": "Laissez vide si les PDF ne doivent pas avoir d’en-tête.",
-            "adminOnly": "Seuls les administrateurs peuvent modifier le nom de l’association pour les impressions.",
-            "saved": "Nom de l’association pour les impressions enregistré.",
-            "saveFailed": "Le nom de l’association n’a pas pu être enregistré. {{reason}}",
-            "loadFailed": "Le nom de l’association pour les impressions n’a pas pu être chargé."
+            "description": "Le nom de l’association, le logo, la couleur d’accent, la police, le pied de page et la numérotation des pages des PDF se définissent dans le modèle d’impression.",
+            "open": "Ouvrir le modèle d’impression"
         },
         "backup": {
             "title": "Sauvegarde des données",
@@ -1089,7 +1141,7 @@
         "votingRollFailed": "La liste des votants n'a pas pu être chargée.",
         "invitation": "Convocation en PDF",
         "invitationFailed": "La convocation n'a pas pu être créée.",
-        "clubNameMissing": "La convocation nécessite le nom de l’association. Un administrateur le saisit sous Paramètres › Impressions.",
+        "clubNameMissing": "La convocation nécessite le nom de l’association. Un administrateur le saisit sous Paramètres › Impressions › Modèle d’impression.",
         "deadline": "Envoyer la convocation au plus tard le {{deadline}}.",
         "noticeShort_one": "Le délai de convocation de {{count}} jour ne peut plus être respecté : la convocation aurait dû partir au plus tard le {{deadline}}.",
         "noticeShort_other": "Le délai de convocation de {{count}} jours ne peut plus être respecté : la convocation aurait dû partir au plus tard le {{deadline}}.",

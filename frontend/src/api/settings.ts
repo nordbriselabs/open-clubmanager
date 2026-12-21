@@ -19,26 +19,6 @@ export async function getDatabaseSettings(): Promise<DatabaseSettings> {
     return res.data;
 }
 
-/** App preference with the club name printed at the top of report PDFs. */
-const PRINT_CLUB_NAME_KEY = 'printClubName';
-
-/** Maximum length of the club name for printouts (checked by the server too). */
-export const PRINT_CLUB_NAME_MAX_LENGTH = 120;
-
-/** The club name for printouts of this device, or '' if none is set. */
-export async function getPrintClubName(): Promise<string> {
-    const res = await api.get<Record<string, unknown>>('/preferences/app');
-    const value = res.data?.[PRINT_CLUB_NAME_KEY];
-    return typeof value === 'string' ? value : '';
-}
-
-/** Saves the club name for printouts and returns it as stored (trimmed). */
-export async function savePrintClubName(name: string): Promise<string> {
-    const res = await api.put<Record<string, unknown>>(`/preferences/app/${PRINT_CLUB_NAME_KEY}`, { value: name });
-    const value = res.data?.[PRINT_CLUB_NAME_KEY];
-    return typeof value === 'string' ? value : name.trim();
-}
-
 export async function saveDbPath(dbPath: string) {
     return saveDatabaseSettings({
         mode: 'sqlite-local',

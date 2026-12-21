@@ -123,6 +123,7 @@ plugins:
             Verlauf: History
             Benutzerverwaltung: User management
             Einstellungen & Datensicherung: Settings & backup
+            Druckvorlage: Print template
             Zusammenarbeit: Collaboration
             Verein einrichten: Set up a club
             Einem Verein beitreten: Join a club
@@ -179,6 +180,7 @@ nav:
       - Verlauf: funktionen/verlauf.md
       - Benutzerverwaltung: funktionen/benutzer.md
       - Einstellungen & Datensicherung: funktionen/einstellungen.md
+      - Druckvorlage: funktionen/druckvorlage.md
   - Zusammenarbeit:
       - zusammenarbeit/index.md
       - Verein einrichten: zusammenarbeit/einrichten.md
