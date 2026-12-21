@@ -436,7 +436,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			// A received purge may have erased values; they must not stay
 			// in the WAL file (ADR 0004 section 2.2). A failure is retried
 			// after the next such sync and on the next start (db.Open).
-			if err := db.CheckpointWAL(ctx, eng.DB); err != nil {
+			if err := db.CheckpointWALAfterCommit(ctx, eng.DB); err != nil {
 				log.Printf("collab: after sync: %v; retried after the next sync or on the next start", err)
 			}
 		}

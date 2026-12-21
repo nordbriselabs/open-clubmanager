@@ -107,6 +107,61 @@ func TestPurgeClearsAuditData(t *testing.T) {
 	}
 }
 
+// A purge clears audit_log.data only for the entity names of its table. A
+// purge of a members row whose id another entity's entries carry (a sender
+// that chose the id of a synced finance transaction) leaves those entries
+// unchanged: finance data is never erasable (§ 147 AO, ADR 0004).
+func TestPurgeClearsAuditDataOnlyOfItsEntities(t *testing.T) {
+	conn := open(t)
+	apply(t, conn,
+		member("m1", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m1", "number": int64(1), "first_name": "Erika", "last_name": "Muster"}),
+	)
+	kept := []string{"FinanceTransaction", "MemberFee", "InventoryItem", "InventoryLoan", "Role", "Group", "ClubSection", "MemberHonor"}
+	cleared := []string{"Member", "MemberFeeModel", "SepaMandate", "MemberDataExport", "MemberErasure"}
+	for _, entity := range append(append([]string{}, kept...), cleared...) {
+		if _, err := conn.Exec(`INSERT INTO audit_log (id, action, entity, entity_id, user_id, data) VALUES (?, 'UPDATE', ?, 'm1', 'u', ?)`,
+			"a-"+entity, entity, `{"amount":"12.50"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	purgeOnly(t, conn, purgeChange("m1", "0000019a1b2c-0002", devA, tombstone))
+
+	for _, entity := range kept {
+		var d sql.NullString
+		if err := conn.QueryRow(`SELECT data FROM audit_log WHERE id = ?`, "a-"+entity).Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		if d.String != `{"amount":"12.50"}` {
+			t.Errorf("audit entry of %s with the purged row's id changed: %v", entity, d)
+		}
+	}
+	for _, entity := range cleared {
+		var d sql.NullString
+		if err := conn.QueryRow(`SELECT data FROM audit_log WHERE id = ?`, "a-"+entity).Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Valid {
+			t.Errorf("audit entry %s of the purged member keeps data %q", entity, d.String)
+		}
+	}
+}
+
+// Every table on the purge allowlist whose rows the audit log names by id
+// has its entity names; a table without one leaves the audit log alone.
+func TestAuditEntitiesOfPurgeTables(t *testing.T) {
+	for table := range auditEntitiesOf {
+		if _, ok := PurgeAllowlist(PurgeSchema)[table]; !ok {
+			t.Errorf("audit entities for %s, which is not on the purge allowlist", table)
+		}
+	}
+	for _, table := range []string{"members", "inventory_loans"} {
+		if len(auditEntitiesOf[table]) == 0 {
+			t.Errorf("no audit entities for %s", table)
+		}
+	}
+}
+
 // Applying a purge deletes the uniqueness conflicts that name the purged row
 // (as pk or kept_pk) and re-runs §14.2 for the old value among the remaining
 // live rows, in the purge itself (§15.3 rule 5).

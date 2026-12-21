@@ -1215,7 +1215,9 @@ rationale and the list of tables and columns erased for a member:
    local table that copies synced values: it replaces them with the erased
    value in `sync_history`, `sync_outbox` and `sync_pending` (and records
    later ops for purged columns there with the erased value), sets
-   `audit_log.data` to `NULL` for entries of the purged row, and deletes the
+   `audit_log.data` to `NULL` for entries of the purged row (named by an
+   `entity` of the row's table and the row's id as `entity_id`; a matching
+   id under another entity is not touched), and deletes the
    `sync_conflicts` entries of purged columns that name the row (as `pk` or
    `kept_pk`) and re-runs [§14.2](#142-unique-values) for the old value.
    Segments in `sync_uploads` are not rewritten (they must be retried with

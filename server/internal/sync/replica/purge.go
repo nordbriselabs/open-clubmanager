@@ -308,15 +308,33 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 	return scrubLocalCopies(a.ctx, a.tx, m.Name, pkText)
 }
 
+// auditEntitiesOf maps a table on the purge allowlist to the entity names
+// under which the audit log names one of its rows by the row's id: the
+// names the handlers write (store.Audit) and the Prisma names of imported
+// entries (importLegacy in package db). It is a fixed list, like the
+// allowlist; a table without an entry has no audit entries named by its
+// row id.
+var auditEntitiesOf = map[string][]string{
+	"members":               {"Member", "MemberFeeModel", "SepaMandate", "MemberDataExport", "MemberErasure"},
+	"member_honors":         {"MemberHonor"},
+	"member_qualifications": {"MemberQualification"},
+	"member_guardians":      {"MemberGuardian"},
+	"inventory_loans":       {"InventoryLoan"},
+}
+
 // scrubLocalCopies removes the values of a purged row from the local tables
 // that are not op copies (§15.3 rule 5, ADR 0004 section 2.2). It runs in
 // the transaction of the purge, after the row was erased and tombstoned:
 //
-//   - audit_log: data is set to NULL for every entry that names the row. The
-//     audit log names rows by their id, a UUIDv7 unique across tables, so
-//     a row without an "id" key has no entries. Legacy entries whose id
-//     could not be mapped ("legacy:<n>") name no row and keep their data.
-//     This is the only update ever made to the append-only table.
+//   - audit_log: data is set to NULL for every entry that names the row:
+//     entity is one of the table's names in auditEntitiesOf and entity_id
+//     is the row's id. The id alone is not enough: a received purge comes
+//     from another device, which could give a member the id of a finance
+//     transaction, and entries of tables off the allowlist (finance, § 147
+//     AO) must keep their data. A table without names, or a row without an
+//     "id" key, leaves the audit log alone. Legacy entries whose id could
+//     not be mapped ("legacy:<n>") name no row and keep their data. This is
+//     the only update ever made to the append-only table.
 //   - sync_conflicts: the uniqueness check of §14.2 runs again for the row.
 //     The row is no longer live, so every entry that names it (as pk or
 //     kept_pk) goes away, and the values it was flagged for or kept are
@@ -326,9 +344,16 @@ func scrubLocalCopies(ctx context.Context, tx *sql.Tx, table, pkText string) err
 	if err != nil {
 		return err
 	}
-	if id, ok := pk["id"].(string); ok && len(pk) == 1 && id != "" {
+	entities := auditEntitiesOf[table]
+	if id, ok := pk["id"].(string); ok && len(pk) == 1 && id != "" && len(entities) > 0 {
+		args := make([]any, 0, len(entities)+1)
+		for _, e := range entities {
+			args = append(args, e)
+		}
+		args = append(args, id)
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE audit_log SET data = NULL WHERE data IS NOT NULL AND entity_id = ?`, id); err != nil {
+			`UPDATE audit_log SET data = NULL WHERE data IS NOT NULL AND entity IN (?`+strings.Repeat(`, ?`, len(entities)-1)+`) AND entity_id = ?`,
+			args...); err != nil {
 			return fmt.Errorf("replica: erase %s %s in the audit log: %w", table, pkText, err)
 		}
 	}

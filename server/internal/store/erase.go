@@ -210,8 +210,8 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 // on the next start (db.Open). A reader that blocks a full checkpoint (a
 // running backup) only delays it.
 func (s *Store) checkpointAfterErasure(ctx context.Context, id string) {
-	if err := db.CheckpointWAL(ctx, s.db); err != nil {
-		log.Printf("store: erasure of member %s: %v; retried after the next erasure or on the next start", id, err)
+	if err := db.CheckpointWALAfterCommit(ctx, s.db); err != nil {
+		log.Printf("store: erasure of member %s: %v; retried after the next erasure, the next sync that applies changes, or on the next start", id, err)
 	}
 }
 

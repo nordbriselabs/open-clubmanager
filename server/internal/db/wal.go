@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrCheckpointIncomplete is returned by CheckpointWAL when a reader (for
@@ -29,4 +30,17 @@ func CheckpointWAL(ctx context.Context, conn *sql.DB) error {
 		return fmt.Errorf("%w: %d of %d frames copied", ErrCheckpointIncomplete, checkpointed, logFrames)
 	}
 	return nil
+}
+
+// checkpointAfterCommitTimeout bounds CheckpointWALAfterCommit.
+const checkpointAfterCommitTimeout = 30 * time.Second
+
+// CheckpointWALAfterCommit runs CheckpointWAL after a committed purge. It
+// ignores the cancellation of ctx: a sync that was cancelled after it
+// applied a purge, or a request whose client went away, must still get the
+// erased values out of the WAL. It is bounded by its own short timeout.
+func CheckpointWALAfterCommit(ctx context.Context, conn *sql.DB) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointAfterCommitTimeout)
+	defer cancel()
+	return CheckpointWAL(cctx, conn)
 }

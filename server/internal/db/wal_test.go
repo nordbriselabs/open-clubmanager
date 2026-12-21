@@ -68,6 +68,26 @@ func TestCheckpointWALRemovesDeletedValues(t *testing.T) {
 	}
 }
 
+// CheckpointWALAfterCommit runs even when the caller's context is already
+// cancelled (a cancelled sync or a closed request after a committed purge).
+func TestCheckpointWALAfterCommitIgnoresCancel(t *testing.T) {
+	conn, path := openTemp(t)
+	if _, err := conn.Exec(`INSERT INTO roles (id, name) VALUES ('r1', ?)`, walValue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`DELETE FROM roles WHERE id = 'r1'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := CheckpointWALAfterCommit(ctx, conn); err != nil {
+		t.Fatalf("CheckpointWALAfterCommit with a cancelled context: %v", err)
+	}
+	if left := walHolds(t, path, walValue); len(left) > 0 {
+		t.Errorf("deleted value still in %v", left)
+	}
+}
+
 // A checkpoint that a reader blocks is reported as ErrCheckpointIncomplete,
 // not as success.
 func TestCheckpointWALReportsIncomplete(t *testing.T) {
