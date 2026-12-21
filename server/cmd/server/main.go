@@ -164,6 +164,7 @@ func main() {
 	router.Get("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.GetPrintTemplateLogo))
 	router.Put("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.UploadPrintTemplateLogo))
 	router.Delete("/api/v2/print-template/logo", bearerAuthRequired(jwtAuth, api.DeletePrintTemplateLogo))
+	router.Get("/api/v2/print-template/sample.pdf", bearerAuthRequired(jwtAuth, api.PrintTemplateSample))
 
 	// Households (families) and guardians.
 	router.Get("/api/v2/households", bearerAuthRequired(jwtAuth, api.ListHouseholds))

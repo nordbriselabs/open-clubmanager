@@ -11,6 +11,13 @@
         "saved": "Modèle d’impression enregistré.",
         "saveInvalid": "Veuillez vérifier les valeurs signalées.",
         "saveFailed": "Le modèle d’impression n’a pas pu être enregistré.",
+        "sample": {
+            "title": "Page d’exemple",
+            "description": "Crée en PDF une page de texte fictif qui ressemble exactement aux rapports avec le modèle enregistré. Elle ne contient aucune donnée de l’association.",
+            "button": "Page d’exemple en PDF",
+            "unsaved": "Vous avez des modifications non enregistrées. La page d’exemple montre le modèle enregistré ; enregistrez d’abord pour y voir vos modifications.",
+            "failed": "La page d’exemple n’a pas pu être créée."
+        },
         "layout": "En-tête, pied de page et apparence",
         "clubNameHelp": "Figure en haut de chaque page. Laissez vide si les PDF ne doivent pas afficher de nom d’association.",
         "footerHelp": "Une ligne en bas de chaque page, p. ex. l’adresse ou les coordonnées bancaires de l’association. Laissez vide pour aucun pied de page.",
