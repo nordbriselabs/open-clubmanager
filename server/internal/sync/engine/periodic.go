@@ -1,0 +1,441 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
+)
+
+// Thresholds of periodic snapshots (§15.1 "Periodic snapshots", ADR 0004
+// section 7). Engine.SnapshotSegments and Engine.SnapshotAge override them.
+const (
+	// DefaultSnapshotSegments: a scope is due when more segments than this
+	// were accepted since its newest valid snapshot.
+	DefaultSnapshotSegments = 1000
+	// DefaultSnapshotAge: a scope is also due when its newest valid snapshot
+	// is at least this old (by its HLC) and a segment was accepted since.
+	DefaultSnapshotAge = 30 * 24 * time.Hour
+)
+
+func (e *Engine) snapshotLimit() int {
+	if e.SnapshotSegments > 0 {
+		return e.SnapshotSegments
+	}
+	return DefaultSnapshotSegments
+}
+
+func (e *Engine) snapshotAge() time.Duration {
+	if e.SnapshotAge > 0 {
+		return e.SnapshotAge
+	}
+	return DefaultSnapshotAge
+}
+
+// parseSnapshotScope returns the scope of a snapshot path.
+func parseSnapshotScope(p string) (db.Scope, bool) {
+	en, ok := layout.Parse(p)
+	if !ok || en.Kind != layout.KindSnapshot {
+		return "", false
+	}
+	return en.Scope, true
+}
+
+// snapSeen is what the periodic check learned about one snapshot file, so
+// that a file is decrypted and checked once per ACL head, not on every sync.
+type snapSeen struct {
+	hash string   // complete-file hash the result belongs to
+	head [32]byte // hash of the ACL head it was checked under
+	// valid: the snapshot passes every check of §15.1.
+	valid bool
+	// revokedAt is set for a snapshot signed by its author, who was allowed
+	// to author it in the ACL version it names but no longer is in the head
+	// (ADR 0004 section 7, "Replacement after an ACL change"): the first ACL
+	// version after the named one in which the author lost that right. It is
+	// 0 otherwise.
+	revokedAt uint64
+	// acl is the ACL version a valid snapshot names.
+	acl     uint64
+	hlc     string
+	streams map[string]segment.Frontier
+	// marks holds the ["*"] purge marks of a valid snapshot by table and key.
+	marks map[markRef]bool
+}
+
+type markRef struct{ table, pk string }
+
+// periodicSnapshots writes, after a sync run, a snapshot of every scope that
+// is due (snapshotDue) and that this device may author (ADR 0004 section 6:
+// active, rw on admin and rw on the scope in the head, which the snapshot
+// names). It runs only from a state that is derived from verified stream
+// prefixes alone: no file of this device waits for upload (its frontier
+// segments are in the folder), the scope's starting state is present, its
+// rebuild is not pending, it is complete (floors reached), no stream of it
+// waits or is quarantined, and its outbox is empty (writePeriodic). A sync
+// blocked after a restore never gets here. The scopes written are added to
+// rep.Snapshots; the caller uploads them.
+func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
+	head := chain[len(chain)-1]
+	self := e.self()
+	if !head.IsAdmin(self) {
+		return nil
+	}
+	var queued int
+	if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_uploads`).Scan(&queued); err != nil {
+		return err
+	}
+	if queued > 0 {
+		return nil
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range readable(head, self) {
+		if !head.Perm(self, s).CanWrite() || slices.Contains(rep.Incomplete, s) {
+			continue
+		}
+		if _, ok := pending[s]; ok {
+			continue
+		}
+		ok, err := e.hasBase(ctx, s)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		var unsettled int
+		if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_streams WHERE scope = ? AND status != ?`, s, StatusOK).Scan(&unsettled); err != nil {
+			return err
+		}
+		if unsettled > 0 {
+			continue
+		}
+		due, err := e.snapshotDue(ctx, chain, s)
+		if err != nil {
+			return err
+		}
+		if !due {
+			continue
+		}
+		key, err := e.key(ctx, s, head.Epochs[s])
+		if err != nil {
+			return err
+		}
+		if key == nil {
+			continue
+		}
+		wrote, err := e.writePeriodic(ctx, head, s, key)
+		if err != nil {
+			return err
+		}
+		if wrote {
+			rep.Snapshots = append(rep.Snapshots, s)
+		}
+	}
+	return nil
+}
+
+// snapshotDue reports whether scope s needs a new snapshot (§15.1 "Periodic
+// snapshots"): counted from the newest valid snapshot of the scope in the
+// folder, by any admin, either more than SnapshotSegments segments were
+// accepted since (the sum over streams of this device's position minus the
+// snapshot's frontier), or the snapshot is at least SnapshotAge old by its
+// HLC and a segment was accepted since, or this device holds a purge mark
+// the snapshot lacks (a purge applied here, written or received). A scope
+// without any valid snapshot is due, and so is one with a newer snapshot
+// that became invalid because its author lost the right to author it, as
+// long as the newest valid snapshot names an ACL version before the one in
+// which that author lost it (a replacement names a later one, so a revoked
+// device cannot make the scope due again with further files). A snapshot
+// file whose HLC lies more than hlc.MaxDrift ahead of the wall clock is
+// not counted as newer: it is skipped here.
+func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return false, err
+	}
+	if e.seen == nil {
+		e.seen = map[string]snapSeen{}
+	}
+	listed := map[string]bool{}
+	for _, c := range cands {
+		listed[c.path] = true
+	}
+	for p := range e.seen {
+		if sc, ok := parseSnapshotScope(p); ok && sc == s && !listed[p] {
+			delete(e.seen, p)
+		}
+	}
+	latest := e.Now().Add(hlc.MaxDrift)
+	var newest *snapSeen
+	var revokedAt uint64
+	for i := len(cands) - 1; i >= 0 && newest == nil; i-- {
+		if ts, err := hlc.Parse(cands[i].en.HLC); err != nil || ts.Time().After(latest) {
+			continue
+		}
+		seen, err := e.seeSnapshot(ctx, chain, cands[i])
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case seen == nil:
+		case seen.valid:
+			newest = seen
+		case seen.revokedAt > 0:
+			revokedAt = max(revokedAt, seen.revokedAt)
+		}
+	}
+	if newest == nil || newest.acl < revokedAt {
+		return true, nil
+	}
+
+	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq FROM sync_streams WHERE scope = ?`, s)
+	if err != nil {
+		return false, err
+	}
+	var since uint64
+	for rows.Next() {
+		var d string
+		var seq uint64
+		if err := rows.Scan(&d, &seq); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if fr := newest.streams[d].Seq; seq > fr {
+			since += seq - fr
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if since > uint64(e.snapshotLimit()) {
+		return true, nil
+	}
+	ts, err := hlc.Parse(newest.hlc)
+	if err != nil {
+		return false, err
+	}
+	if since > 0 && e.Now().Sub(ts.Time()) >= e.snapshotAge() {
+		return true, nil
+	}
+	return e.newMarks(ctx, s, newest.marks)
+}
+
+// newMarks reports whether this device holds a ["*"] purge mark on a table
+// of scope s that is not in marks.
+func (e *Engine) newMarks(ctx context.Context, s db.Scope, marks map[markRef]bool) (bool, error) {
+	for _, t := range db.SyncedTables {
+		if t.Scope != s {
+			continue
+		}
+		rows, err := e.DB.QueryContext(ctx, `SELECT pk FROM sync_field_clock WHERE tbl = ? AND col = ? AND purged = 1`, t.Name, replica.PurgeAll)
+		if err != nil {
+			return false, err
+		}
+		found := false
+		for rows.Next() {
+			var pk string
+			if err := rows.Scan(&pk); err != nil {
+				rows.Close()
+				return false, err
+			}
+			if !marks[markRef{t.Name, pk}] {
+				found = true
+				break
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// seeSnapshot checks one snapshot file for snapshotDue, or returns what an
+// earlier run learned about the same bytes under the same ACL head. It
+// returns nil for a file that vanished.
+func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapshotFile) (*snapSeen, error) {
+	head := chain[len(chain)-1]
+	raw, err := e.Tr.Get(ctx, c.path)
+	if errors.Is(err, transport.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	hash := wire.Hash(raw)
+	if seen, ok := e.seen[c.path]; ok && seen.hash == hash && seen.head == head.Sum {
+		return &seen, nil
+	}
+	b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
+	if err != nil {
+		return nil, err
+	}
+	seen := snapSeen{hash: hash, head: head.Sum}
+	if issue == snapOK {
+		seen.valid, seen.acl, seen.hlc, seen.streams = true, b.hdr.ACLVersion, b.hdr.HLC, b.hdr.Streams
+		seen.marks = map[markRef]bool{}
+		for i := range b.state.Rows {
+			r := &b.state.Rows[i]
+			if _, ok := r.PurgeMark(); ok {
+				seen.marks[markRef{r.T, op.EncodePK(r.PK)}] = true
+			}
+		}
+	} else {
+		seen.revokedAt = authorRevoked(chain, raw)
+	}
+	e.seen[c.path] = seen
+	return &seen, nil
+}
+
+// authorRevoked returns, for a snapshot raw signed by its author, who was
+// allowed to author it in the ACL version it names (active, rw on admin and
+// on the scope) and is no longer in the head of chain, the first ACL version
+// after the named one in which the author lost that right. It returns 0 for
+// any other file.
+func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
+	head := chain[len(chain)-1]
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return 0
+	}
+	h, err := f.SnapshotHeader()
+	if err != nil {
+		return 0
+	}
+	allowed := func(v *acl.Version) bool {
+		return v.IsAdmin(h.DeviceID) && v.Perm(h.DeviceID, h.Scope).CanWrite()
+	}
+	v := versionAt(chain, h.ACLVersion)
+	if v == nil || !allowed(v) || allowed(head) {
+		return 0
+	}
+	d := head.Device(h.DeviceID)
+	if d == nil {
+		return 0
+	}
+	if pub, err := wire.ParsePublicKey(d.SignPub); err != nil || f.Verify(pub) != nil {
+		return 0
+	}
+	for n := h.ACLVersion + 1; n <= uint64(len(chain)); n++ {
+		if !allowed(versionAt(chain, n)) {
+			return n
+		}
+	}
+	return 0
+}
+
+// writePeriodic writes a snapshot of scope s from the local state, in one
+// transaction: its frontiers are this device's stream positions of the
+// scope (snapshotFrontiers), its HLC a new tick of the device clock, its
+// ACL version the head and its epoch the head's. It writes nothing, and
+// returns false, while the outbox holds changes of the scope (the local
+// state then has changes that are in no segment), when a frontier is not
+// allowed, or while purges are gated and the state holds one (no device of
+// this version would use the snapshot).
+func (e *Engine) writePeriodic(ctx context.Context, head *acl.Version, s db.Scope, key []byte) (bool, error) {
+	wrote := false
+	err := e.inTx(ctx, func(tx *sql.Tx) error {
+		var unsent int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE scope = ?`, s).Scan(&unsent); err != nil {
+			return err
+		}
+		if unsent > 0 {
+			return nil
+		}
+		streams, ok, err := snapshotFrontiers(ctx, tx, head, s)
+		if err != nil || !ok {
+			return err
+		}
+		state, err := replica.ReadState(ctx, tx, s)
+		if err != nil {
+			return err
+		}
+		if !applyPurges && state.HasPurges() {
+			return nil
+		}
+		ts, err := e.tick(ctx, tx)
+		if err != nil {
+			return err
+		}
+		dev := e.Club.Device()
+		if _, _, err := replica.QueueSnapshot(ctx, tx, replica.SnapshotSpec{
+			ClubID: e.Club.Genesis().ClubID, DeviceID: dev.ID, Sign: dev.Sign, Scope: s,
+			Epoch: head.Epochs[s], Key: key, ACLVersion: head.ACL.Version, HLC: ts, Streams: streams,
+		}, state); err != nil {
+			return err
+		}
+		wrote = true
+		return nil
+	})
+	return wrote, err
+}
+
+// snapshotFrontiers returns the frontiers of a snapshot of scope s: the
+// position and hash of every stream of the scope this device holds,
+// including its own. It returns false if one is not allowed in a snapshot
+// under head (§15.1): a stream of a device the head does not list, or of a
+// revoked device beyond its cutoff (any position without a cutoff for the
+// scope), or at its cutoff with another hash.
+func snapshotFrontiers(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope) (map[string]segment.Frontier, bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ? AND seq > 0`, s)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := map[string]segment.Frontier{}
+	for rows.Next() {
+		var d, hash string
+		var seq uint64
+		if err := rows.Scan(&d, &seq, &hash); err != nil {
+			return nil, false, err
+		}
+		dev := head.Device(d)
+		if dev == nil || hash == "" {
+			return nil, false, nil
+		}
+		if !dev.Active() {
+			c, ok := dev.Cutoff[s]
+			if !ok || seq > c.Seq || (seq == c.Seq && (c.Hash == nil || *c.Hash != hash)) {
+				return nil, false, nil
+			}
+		}
+		out[d] = segment.Frontier{Seq: seq, Hash: &hash}
+	}
+	return out, true, rows.Err()
+}
+
+// tick advances the device's persisted HLC (§12) in tx for a local event.
+func (e *Engine) tick(ctx context.Context, tx *sql.Tx) (hlc.Timestamp, error) {
+	var stored string
+	if err := tx.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&stored); err != nil {
+		return hlc.Timestamp{}, err
+	}
+	last, err := hlc.Parse(stored)
+	if err != nil {
+		return hlc.Timestamp{}, err
+	}
+	ts := hlc.NewWithSource(last, e.Now, time.Sleep).Now()
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_device SET hlc = ? WHERE id = 1`, ts.String()); err != nil {
+		return hlc.Timestamp{}, err
+	}
+	return ts, nil
+}

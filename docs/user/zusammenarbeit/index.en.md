@@ -28,6 +28,7 @@ With collaboration, several board members work with the same club data, each on 
 - **Changes are exchanged, not the database.** Every change is encrypted, signed by the device and stored as a file in the shared folder. The other devices pick it up from there.
 - **The folder only sees encrypted data.** Neither your cloud provider nor anyone opening the folder can read member or bank data.
 - **Permissions are enforced technically.** A device with the coach role never receives the key for bank details, so it can't read them even if someone opens the files directly.
+- **Regular snapshots.** Devices with admin rights regularly store an encrypted complete state in the folder on their own: when more than 1,000 change files were added since the last one, or when it is older than a month and there were changes since. They are the basis for new devices starting faster in the future and for tidying up the folder. You don't have to do anything for this.
 - **No server needed.** You use a folder the club already has.
 
 ## What you need

@@ -1024,6 +1024,29 @@ prevents duplicates whenever it can see them.
   frontier), or at least 30 days passed by the snapshot's HLC and at least one
   segment was accepted. A purge applied on the device (written there or
   received) also triggers a snapshot of its scope in the next sync run.
+  Implemented at the end of every sync run, after the pull: an active
+  device with `rw` on `admin` and on the scope in the head writes it only
+  when the scope is complete (starting state present, floors reached, no
+  rebuild pending), no stream of the scope is `waiting` or `quarantined`,
+  no file of this device waits for upload (so the segments its own frontier
+  names are in the folder) and the outbox holds no change of the scope (the
+  local state would otherwise contain changes that are in no segment). The
+  frontiers are this device's stream positions with their hashes, its own
+  stream included; a stream of a device the head does not list, or of a
+  revoked device beyond its cutoff or at it with another hash, stops the
+  snapshot. The header names the head and its epoch; the HLC is a new tick
+  of the device clock. "Newest valid snapshot" is the newest by HLC that
+  passes every check of this section; a scope without one is due as well.
+  A purge counts as applied since when this device holds a `["*"]` mark
+  the snapshot lacks. While purges are gated, a state with a purge is not
+  written. The file is queued in the transaction that reads the state and
+  uploaded like a segment (temporary file, then link, [§18.2](#182-localfoldertransport));
+  a failed upload stays queued with the same bytes. The periodic snapshot
+  does not change the base the device itself started from. The thresholds
+  are constants (1,000 segments, 30 days) that tests can override. As long
+  as no join checkpoint names a periodic snapshot, a joining device still
+  starts from the oldest valid snapshot per "Choice of snapshot"; periodic
+  snapshots do not yet shorten a join.
 - **Replacement after a revocation.** A snapshot becomes invalid when its
   author is revoked ([§17.3](#173-changing-a-role): losing `rw` means
   revocation). The admin action that revokes a snapshot author writes, right
@@ -1032,7 +1055,18 @@ prevents duplicates whenever it can see them.
   dialog names scopes for which another admin must write one. Every device
   that may author a snapshot of a scope also writes one in its next sync run
   when an ACL change made the newest usable valid snapshot of that scope
-  invalid.
+  invalid. Implemented for the next sync run: a scope is due when a
+  snapshot newer than its newest valid one is signed by an author who was
+  allowed to author it in the ACL version it names and no longer is in the
+  head, and the newest valid one names an ACL version before the first one
+  in which that author lost the right (a replacement names a later version,
+  so further files of a revoked device that still reaches the folder never
+  make the scope due again). A snapshot file whose name carries an HLC more
+  than the maximum drift of [§12](#12-hybrid-logical-clock) ahead of the
+  wall clock does not count as newer for this check. Usability (gaps after
+  the frontier) is not checked for this. The
+  snapshot written by the revoking admin action and the dialog naming the
+  scopes are not implemented yet.
 - **Concurrent snapshots** of several admins are valid side by side; their
   file names never collide, and compaction does not rely on an order between
   them.
