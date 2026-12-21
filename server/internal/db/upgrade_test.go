@@ -329,6 +329,9 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "sync_club", where: map[string]any{"id": 1}, set: map[string]any{"join_nonce": []byte("nonce"), "join_challenge": []byte(`{"type":"ocm.join.challenge"}`), "join_reveal_written": 1, "join_discarded": 1}},
 		{table: "sync_join_pins", set: map[string]any{"invite_id": uid(204), "device_id": uid(203), "request": []byte(`{"type":"ocm.join.v2"}`), "request_hash": []byte("request-hash"), "challenge": []byte("n_A"), "reveal": []byte("n_N"), "wrong_codes": 1, "failed": "bad_reveal", "created_at": tsMar}},
 	},
+	40: {
+		{table: "print_template", set: map[string]any{"id": 1, "club_name": "TV Musterstadt e.V.", "accent_color": "#1a2b3c", "font": "times", "footer": "VR 1234", "page_numbers": 1, "logo_png": []byte("\x89PNG synthetic"), "logo_width": 10, "logo_height": 5, "updated_at": tsMar}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
