@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -124,7 +125,7 @@ func writeRecipientsCSV(w http.ResponseWriter, out mailRecipientsJSON, list stri
 		if s == nil {
 			return ""
 		}
-		return csvSafe(*s)
+		return csvsafe.Cell(*s)
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+list+`-list.csv"`)
@@ -132,12 +133,12 @@ func writeRecipientsCSV(w http.ResponseWriter, out mailRecipientsJSON, list stri
 	if list == "email" {
 		_ = cw.Write([]string{"number", "firstName", "lastName", "email"})
 		for _, m := range out.WithEmail {
-			_ = cw.Write([]string{strconv.Itoa(m.Number), csvSafe(m.FirstName), csvSafe(m.LastName), csvSafe(m.Email)})
+			_ = cw.Write([]string{strconv.Itoa(m.Number), csvsafe.Cell(m.FirstName), csvsafe.Cell(m.LastName), csvsafe.Cell(m.Email)})
 		}
 	} else {
 		_ = cw.Write([]string{"number", "firstName", "lastName", "street", "postalCode", "city"})
 		for _, m := range out.WithoutEmail {
-			_ = cw.Write([]string{strconv.Itoa(m.Number), csvSafe(m.FirstName), csvSafe(m.LastName),
+			_ = cw.Write([]string{strconv.Itoa(m.Number), csvsafe.Cell(m.FirstName), csvsafe.Cell(m.LastName),
 				deref(m.Street), deref(m.PostalCode), deref(m.City)})
 		}
 	}

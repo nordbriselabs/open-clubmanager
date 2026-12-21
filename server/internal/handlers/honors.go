@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -157,7 +158,7 @@ func (a *API) ListJubilees(w http.ResponseWriter, r *http.Request) {
 		_ = cw.Write([]string{"date", "kind", "milestone", "number", "firstName", "lastName"})
 		for _, j := range list {
 			_ = cw.Write([]string{j.Date.Format(dateLayout), j.Kind, strconv.Itoa(j.Milestone),
-				strconv.Itoa(j.Member.Number), csvSafe(j.Member.FirstName), csvSafe(j.Member.LastName)})
+				strconv.Itoa(j.Member.Number), csvsafe.Cell(j.Member.FirstName), csvsafe.Cell(j.Member.LastName)})
 		}
 		cw.Flush()
 		return
@@ -167,17 +168,6 @@ func (a *API) ListJubilees(w http.ResponseWriter, r *http.Request) {
 		out = append(out, jubileeJSON{Member: memberRefJSON(j.Member), Kind: j.Kind, Milestone: j.Milestone, Date: j.Date.Format(dateLayout)})
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// csvSafe neutralises spreadsheet formulas in exported text. Spreadsheets
-// may skip leading whitespace, so a formula character after it counts too.
-func csvSafe(s string) string {
-	t := strings.TrimLeft(s, " \t\r\n")
-	if (s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0]))) ||
-		(t != "" && strings.ContainsRune("=+-@", rune(t[0]))) {
-		return "'" + s
-	}
-	return s
 }
 
 // ListHonors returns all honors, or those of one member with ?memberId=.

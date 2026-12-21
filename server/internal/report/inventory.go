@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -106,9 +107,9 @@ func (r InventoryReport) CSV(w io.Writer, l Text) error {
 			who = append(who, borrower(loan, l))
 			since = append(since, l.Date(loan.Since))
 		}
-		rows = append(rows, []string{csvSafe(it.Name), csvSafe(it.Category), csvSafe(it.Location),
+		rows = append(rows, []string{csvsafe.Cell(it.Name), csvsafe.Cell(it.Category), csvsafe.Cell(it.Location),
 			l.T("condition." + it.Condition), strconv.Itoa(it.Quantity), date, cost,
-			csvSafe(strings.Join(who, "; ")), strings.Join(since, "; ")})
+			csvsafe.Cell(strings.Join(who, "; ")), strings.Join(since, "; ")})
 	}
 	rows = append(rows, []string{l.T("inventory.total"), "", "", "", "", "", plain(r.TotalCents), "", ""})
 	return writeCSV(w, rows)

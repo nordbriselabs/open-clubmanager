@@ -92,26 +92,3 @@ func TestJubileesAndHonors(t *testing.T) {
 		t.Errorf("bad years: %d, want 400", rec.Code)
 	}
 }
-
-func TestCSVSafe(t *testing.T) {
-	for in, want := range map[string]string{
-		"":                   "",
-		"Pia":                "Pia",
-		" Pia":               " Pia",
-		"   ":                "   ",
-		"=SUM(A1)":           "'=SUM(A1)",
-		"+49 431":            "'+49 431",
-		"-1":                 "'-1",
-		"@cmd":               "'@cmd",
-		"\tPia":              "'\tPia",
-		"\rPia":              "'\rPia",
-		" =HYPERLINK(\"x\")": "' =HYPERLINK(\"x\")",
-		"  \t+1":             "'  \t+1",
-		"\n@x":               "'\n@x",
-		" - Pia":             "' - Pia",
-	} {
-		if got := csvSafe(in); got != want {
-			t.Errorf("csvSafe(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

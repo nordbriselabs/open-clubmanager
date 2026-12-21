@@ -141,4 +141,14 @@ func TestAttendanceAccess(t *testing.T) {
 	if rec := call("admin@example.org", openapi.ADMIN, http.MethodGet, "/api/v2/attendance/export?from=2026-10-01&to=2026-10-31&format=xls", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown format: %d", rec.Code)
 	}
+
+	// A status that bypassed the API check (as a synced change would) is
+	// neutralised in the CSV, not run as a formula.
+	if _, err := conn.ExecContext(context.Background(), `UPDATE event_attendance SET status = '=1+1' WHERE event_id = ?`, youthTraining); err != nil {
+		t.Fatal(err)
+	}
+	rec = trainer(http.MethodGet, "/api/v2/attendance/export?from=2026-10-01&to=2026-10-31&format=csv", "")
+	if csv := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(csv, ",Ida,Kite,'=1+1\n") {
+		t.Errorf("status not neutralised: %d %q", rec.Code, csv)
+	}
 }
