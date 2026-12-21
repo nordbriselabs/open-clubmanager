@@ -57,6 +57,6 @@ Spaces at the start and end of the texts are removed. Finally click **Save**. A 
 - The template is stored **in the database**, so it is part of every [backup](einstellungen.md#backup).
 - If you work with several databases, each has its own template.
 - In the [collaboration](../zusammenarbeit/index.md) the template is **not** passed on to other devices. Each board member sets it up on their own device.
-- As long as no template has been saved for a database, the PDFs look as before, and the field shows the previous **club name for printouts**. The first save takes it over into the template.
+- As long as no template has been saved for a database, the PDFs look as before, and the field shows the previous **club name for printouts**. The first save or the first uploaded logo takes it over into the template.
 - If you restore a backup from a version **without** print template, the restored database has no template. Set it up again; the previous club name for printouts is still printed.
 - If a saved value is invalid (for example after restoring an altered backup), the page names it in a notice. It is left out of the PDF, and the PDF is still created. Correct it and save.

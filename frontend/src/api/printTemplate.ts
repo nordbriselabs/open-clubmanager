@@ -62,7 +62,8 @@ export async function savePrintTemplate(input: PrintTemplateInput): Promise<Prin
 
 /**
  * The stored logo as a blob, or null when there is none or it is invalid
- * (404). The caller turns it into an object URL for an <img> only.
+ * (404). The caller reads it as a data:image/png URL for an <img> only
+ * (ADR 0007 section 8).
  */
 export async function getPrintTemplateLogo(): Promise<Blob | null> {
     const res = await api.get<Blob>('/print-template/logo', {

@@ -57,6 +57,6 @@ Leerzeichen am Anfang und Ende der Texte werden entfernt. Klicke zum Schluss auf
 - Die Vorlage wird **in der Datenbank** gespeichert und ist damit in jeder [Datensicherung](einstellungen.md#datensicherung) enthalten.
 - Arbeitest du mit mehreren Datenbanken, hat jede ihre eigene Vorlage.
 - Bei der [Zusammenarbeit](../zusammenarbeit/index.md) wird die Vorlage **nicht** an andere Geräte weitergegeben. Jedes Vorstandsmitglied richtet sie auf seinem Gerät selbst ein.
-- Solange für eine Datenbank noch keine Vorlage gespeichert ist, sehen die PDFs aus wie bisher, und als Vereinsname steht der bisherige **Vereinsname für Ausdrucke** im Feld. Mit dem ersten Speichern wird er in die Vorlage übernommen.
+- Solange für eine Datenbank noch keine Vorlage gespeichert ist, sehen die PDFs aus wie bisher, und als Vereinsname steht der bisherige **Vereinsname für Ausdrucke** im Feld. Mit dem ersten Speichern oder dem ersten hochgeladenen Logo wird er in die Vorlage übernommen.
 - Spielst du eine Sicherung aus einer Version **ohne** Druckvorlage ein, hat die eingespielte Datenbank keine Vorlage. Richte sie dann neu ein; der bisherige Vereinsname für Ausdrucke wird weiter gedruckt.
 - Ist eine gespeicherte Angabe ungültig (etwa nach dem Einspielen einer veränderten Sicherung), nennt die Seite sie in einem Hinweis. Sie wird im PDF weggelassen, das PDF entsteht trotzdem. Korrigiere sie und speichere.

@@ -99,7 +99,9 @@ export default function PrintTemplateSettings() {
     const editable = appRole === 'ADMIN';
 
     const [template, setTemplate] = useState<PrintTemplate | null>(null);
-    const [loadError, setLoadError] = useState<string | null>(null);
+    // Error state holds codes, translated when rendered, so that loading does
+    // not depend on the language and a language switch keeps unsaved input.
+    const [loadError, setLoadError] = useState<'LOGO_BUSY' | 'failed' | null>(null);
     const [clubName, setClubName] = useState('');
     const [footer, setFooter] = useState('');
     const [accentColor, setAccentColor] = useState<string | null>(null);
@@ -110,16 +112,17 @@ export default function PrintTemplateSettings() {
 
     const [logoUrl, setLogoUrl] = useState<string | null>(null);
     const [logoBusy, setLogoBusy] = useState(false);
+    /** Error code of the last logo action; '' stands for an unknown error. */
     const [logoError, setLogoError] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     // Ignores logo answers that arrive after a newer one or after the page was left.
     const logoRequest = useRef(0);
 
-    const logoErrorMessage = useCallback((code: string | undefined) => {
-        return code && (LOGO_ERROR_CODES as readonly string[]).includes(code)
+    const logoErrorMessage = (code: string) => {
+        return (LOGO_ERROR_CODES as readonly string[]).includes(code)
             ? t(`printTemplate.logo.errors.${code}`, { maxMb: LOGO_MAX_BYTES / (1024 * 1024) })
             : t('printTemplate.logo.errors.unknown');
-    }, [t]);
+    };
 
     /** Loads the logo for the preview, or clears it when there is none. */
     const showLogo = useCallback(async (status: PrintTemplate['logoStatus']) => {
@@ -135,9 +138,9 @@ export default function PrintTemplateSettings() {
         } catch (e) {
             if (request !== logoRequest.current) return;
             setLogoUrl(null);
-            setLogoError(logoErrorMessage(await errorCode(e)));
+            setLogoError((await errorCode(e)) ?? '');
         }
-    }, [logoErrorMessage]);
+    }, []);
 
     // Drops the preview when the page is left.
     useEffect(() => () => {
@@ -160,11 +163,12 @@ export default function PrintTemplateSettings() {
             applyFields(tpl);
             void showLogo(tpl.logoStatus);
         } catch (e) {
-            const code = await errorCode(e);
-            setLoadError(code === 'LOGO_BUSY' ? t('printTemplate.logo.errors.LOGO_BUSY') : t('printTemplate.loadFailed'));
+            setLoadError((await errorCode(e)) === 'LOGO_BUSY' ? 'LOGO_BUSY' : 'failed');
         }
-    }, [showLogo, t]);
+    }, [showLogo]);
 
+    // Loads once on mount; load is stable, so a language switch does not
+    // reload and discard unsaved input.
     useEffect(() => {
         void load();
     }, [load]);
@@ -179,11 +183,17 @@ export default function PrintTemplateSettings() {
             addNotification(t('printTemplate.saved'));
         } catch (e) {
             const fieldProblems = serverFieldProblems(e);
+            const code = fieldProblems ? undefined : await errorCode(e);
             if (fieldProblems) {
                 setProblems(fieldProblems);
                 addNotification(t('printTemplate.saveInvalid'));
-            } else if ((await errorCode(e)) === 'FORBIDDEN') {
+            } else if (code === 'FORBIDDEN') {
                 addNotification(t('printTemplate.adminOnly'));
+            } else if (code === 'LOGO_BUSY') {
+                // The server answers LOGO_BUSY only when reloading the template
+                // after it was saved, so the input is stored; show the stored state.
+                addNotification(t('printTemplate.logo.errors.LOGO_BUSY'));
+                void load();
             } else {
                 addNotification(t('printTemplate.saveFailed'));
             }
@@ -200,6 +210,15 @@ export default function PrintTemplateSettings() {
         void showLogo(tpl.logoStatus);
     };
 
+    /** Takes the logo part of the stored template again, keeping unsaved fields. */
+    const refreshLogo = async () => {
+        try {
+            applyLogoAnswer(await getPrintTemplate());
+        } catch {
+            // The error shown already asks to try again.
+        }
+    };
+
     const handleLogoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         // Reset so that the same file can be chosen again after an error.
@@ -208,7 +227,7 @@ export default function PrintTemplateSettings() {
         setLogoError(null);
         if (file.size > LOGO_MAX_BYTES) {
             // Refused here to spare the upload; the server checks it too.
-            setLogoError(logoErrorMessage('LOGO_TOO_LARGE'));
+            setLogoError('LOGO_TOO_LARGE');
             return;
         }
         setLogoBusy(true);
@@ -216,7 +235,11 @@ export default function PrintTemplateSettings() {
             applyLogoAnswer(await uploadPrintTemplateLogo(file));
             addNotification(t('printTemplate.logo.uploaded'));
         } catch (err) {
-            setLogoError(logoErrorMessage(await errorCode(err)));
+            const code = (await errorCode(err)) ?? '';
+            setLogoError(code);
+            // LOGO_BUSY may also come after the logo was stored, while the
+            // template is reloaded; show what is stored now.
+            if (code === 'LOGO_BUSY') await refreshLogo();
         } finally {
             setLogoBusy(false);
         }
@@ -229,7 +252,7 @@ export default function PrintTemplateSettings() {
             applyLogoAnswer(await deletePrintTemplateLogo());
             addNotification(t('printTemplate.logo.removed'));
         } catch (err) {
-            setLogoError(logoErrorMessage(await errorCode(err)));
+            setLogoError((await errorCode(err)) ?? '');
         } finally {
             setLogoBusy(false);
         }
@@ -259,7 +282,9 @@ export default function PrintTemplateSettings() {
             <Box sx={{ p: 4 }}>
                 {header}
                 {loadError
-                    ? <Alert severity="error" action={<Button color="inherit" onClick={() => void load()}>{t('printTemplate.retry')}</Button>}>{loadError}</Alert>
+                    ? <Alert severity="error" action={<Button color="inherit" onClick={() => void load()}>{t('printTemplate.retry')}</Button>}>
+                        {loadError === 'LOGO_BUSY' ? t('printTemplate.logo.errors.LOGO_BUSY') : t('printTemplate.loadFailed')}
+                    </Alert>
                     : <CircularProgress />}
             </Box>
         );
@@ -311,7 +336,7 @@ export default function PrintTemplateSettings() {
                 {template.logoStatus === 'invalid' && (
                     <Alert severity="warning" sx={{ mt: 2 }}>{t('printTemplate.logo.invalid')}</Alert>
                 )}
-                {logoError && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setLogoError(null)}>{logoError}</Alert>}
+                {logoError !== null && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setLogoError(null)}>{logoErrorMessage(logoError)}</Alert>}
                 {editable && (
                     <Box sx={{ mt: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
                         <input
