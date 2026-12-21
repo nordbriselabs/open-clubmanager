@@ -1373,7 +1373,9 @@ Steps:
    - The admin pins the exact request bytes, their SHA-256 hash
      (`request_hash`), and public keys being reviewed. Approval MUST build the
      ACL entry from that same pinned request, without rereading a replaceable
-     shared-folder path. Pinning happens on refresh, without a user action.
+     shared-folder path; if the request in the folder no longer has the
+     pinned bytes when the code is typed, approval is aborted and nothing is
+     written. Pinning happens on refresh, without a user action.
    - **Challenge and reveal.** Only after pinning, the admin draws a 32-byte
      nonce `n_A`, stores it, and writes `requests/<device_id>.challenge.json`
      (`type: "ocm.join.challenge"`, `club_id`, `device_id`, `request_hash`,
@@ -1416,7 +1418,8 @@ Steps:
    is deleted together with its challenge and reveal. The invite is marked
    used. The admin device writes the
    enrollment checkpoint of [§8.4](#84-rollback-protection), encrypted to the
-   pinned request's `age_recipient`, and shows an eight-digit confirmation
+   pinned request's `age_recipient`, with the pinned `request_hash` (never a
+   hash of the request file read again from the folder), and shows an eight-digit confirmation
    code only after the new device has fixed the file and the four-digit
    receipt it then shows ("Datei empfangen") has been read out and typed in
    on the admin device and matches the file it wrote. The admin reads the

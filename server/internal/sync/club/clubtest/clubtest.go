@@ -7,7 +7,6 @@ package clubtest
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -20,16 +19,6 @@ import (
 
 // CreatedHLC is the created_hlc of the checkpoints written here.
 const CreatedHLC = "0000019a1b2c-0005"
-
-// RequestHash returns the SHA-256 of the exact join request bytes of a
-// device, as the admin reads them before approving.
-func RequestHash(ctx context.Context, tr transport.Transport, deviceID string) ([32]byte, error) {
-	raw, err := tr.Get(ctx, layout.RequestPath(deviceID))
-	if err != nil {
-		return [32]byte{}, err
-	}
-	return sha256.Sum256(raw), nil
-}
 
 // Checkpoint returns the honest checkpoint content for deviceID from the
 // admin's current head: its ACL version and hash, and every scope the
@@ -109,17 +98,15 @@ func Exchange(ctx context.Context, admin, joiner *club.Club) (string, error) {
 }
 
 // Approve approves the join request of deviceID on admin with the safety
-// code the joining device shows and writes its checkpoint. It returns the
-// confirmation code.
+// code the joining device shows and writes its checkpoint with the pinned
+// request hash that Approve returns, as the admin side (#379) must: never a
+// hash read from the folder. It returns the confirmation code.
 func Approve(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID, safetyCode string) (string, error) {
-	h, err := RequestHash(ctx, tr, deviceID)
+	ap, err := admin.Approve(ctx, deviceID, safetyCode)
 	if err != nil {
-		return "", fmt.Errorf("clubtest: read request: %w", err)
-	}
-	if _, err := admin.Approve(ctx, deviceID, safetyCode); err != nil {
 		return "", err
 	}
-	c, err := Checkpoint(admin, deviceID, h)
+	c, err := Checkpoint(admin, deviceID, ap.RequestHash)
 	if err != nil {
 		return "", err
 	}

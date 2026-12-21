@@ -42,14 +42,11 @@ func (n *node) admitPinned(m *node, role string, edit func(cp *checkpoint.Checkp
 	if err != nil {
 		n.t.Fatalf("%s exchange: %v", m.name, err)
 	}
-	h, err := clubtest.RequestHash(ctx, n.tr, m.dev.ID)
+	ap, err := n.club.Approve(ctx, m.dev.ID, safety)
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	if _, err := n.club.Approve(ctx, m.dev.ID, safety); err != nil {
-		n.t.Fatal(err)
-	}
-	cp, err := clubtest.Checkpoint(n.club, m.dev.ID, h)
+	cp, err := clubtest.Checkpoint(n.club, m.dev.ID, ap.RequestHash)
 	if err != nil {
 		n.t.Fatal(err)
 	}

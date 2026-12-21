@@ -148,10 +148,11 @@ func TestSafetyCodeExchange(t *testing.T) {
 			t.Fatalf("code changed to %s", got)
 		}
 	}
-	reqHash := requestHashIn(t, mem, b.dev.ID)
-	if _, err := a.club.Approve(ctx, b.dev.ID, st.Code); err != nil {
+	ap, err := a.club.Approve(ctx, b.dev.ID, st.Code)
+	if err != nil {
 		t.Fatal(err)
 	}
+	reqHash := ap.RequestHash
 	for _, p := range []string{layout.RequestPath(b.dev.ID), layout.ChallengePath(b.dev.ID), layout.RevealPath(b.dev.ID)} {
 		if exists(t, mem, p) {
 			t.Errorf("%s left after approval", p)
