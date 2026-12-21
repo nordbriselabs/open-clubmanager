@@ -432,6 +432,14 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	if err == nil {
 		var syncErr, finishErr, reqErr error
 		rep, syncErr = eng.Sync(ctx)
+		if mayHaveAppliedPurges(rep, syncErr) {
+			// A received purge may have erased values; they must not stay
+			// in the WAL file (ADR 0004 section 2.2). A failure is retried
+			// after the next such sync and on the next start (db.Open).
+			if err := db.CheckpointWAL(ctx, eng.DB); err != nil {
+				log.Printf("collab: after sync: %v; retried after the next sync or on the next start", err)
+			}
+		}
 		if syncErr == nil && rep.UploadErr != nil {
 			syncErr = rep.UploadErr
 		}
@@ -512,6 +520,17 @@ func (e syncErrors) Error() string {
 }
 
 func (e syncErrors) Unwrap() []error { return e }
+
+// mayHaveAppliedPurges reports whether a sync may have applied changes of
+// other devices, and with them purges: it applied segments, loaded a
+// starting snapshot or rebuilt a scope, or it failed after it may have
+// committed some of that. A sync the club blocked applied nothing.
+func mayHaveAppliedPurges(rep *engine.Report, err error) bool {
+	if err != nil {
+		return !errors.Is(err, club.ErrSyncBlocked)
+	}
+	return rep != nil && (rep.Applied > 0 || len(rep.Loaded) > 0 || len(rep.Rebuilt) > 0)
+}
 
 // joinSyncErrors is errors.Join with a de-duplicated message: nil for no
 // error, the error itself for one, else a syncErrors.

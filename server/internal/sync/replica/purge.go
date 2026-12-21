@@ -209,8 +209,10 @@ func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 }
 
 // scrubTraces removes the values of a purged row from the local tables that
-// copy synced values: sync_history, sync_outbox and sync_pending (§15.3
-// rule 5). It runs in the transaction that applies the purge.
+// copy synced values: sync_history, sync_outbox and sync_pending, then
+// audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). It runs in
+// the transaction that applies the purge, for received purges and for the
+// erasure of a member (PurgeOwn) alike; any error fails the whole purge.
 //
 // Only entries of the purged row are read and decoded: sync_history is
 // filtered by its tbl and pk columns, sync_outbox and sync_pending by the
@@ -303,13 +305,44 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 			return err
 		}
 	}
+	return scrubLocalCopies(a.ctx, a.tx, m.Name, pkText)
+}
+
+// scrubLocalCopies removes the values of a purged row from the local tables
+// that are not op copies (§15.3 rule 5, ADR 0004 section 2.2). It runs in
+// the transaction of the purge, after the row was erased and tombstoned:
+//
+//   - audit_log: data is set to NULL for every entry that names the row. The
+//     audit log names rows by their id, a UUIDv7 unique across tables, so
+//     a row without an "id" key has no entries. Legacy entries whose id
+//     could not be mapped ("legacy:<n>") name no row and keep their data.
+//     This is the only update ever made to the append-only table.
+//   - sync_conflicts: the uniqueness check of §14.2 runs again for the row.
+//     The row is no longer live, so every entry that names it (as pk or
+//     kept_pk) goes away, and the values it was flagged for or kept are
+//     re-decided among the remaining live rows.
+func scrubLocalCopies(ctx context.Context, tx *sql.Tx, table, pkText string) error {
+	pk, err := op.DecodePK(pkText)
+	if err != nil {
+		return err
+	}
+	if id, ok := pk["id"].(string); ok && len(pk) == 1 && id != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE audit_log SET data = NULL WHERE data IS NOT NULL AND entity_id = ?`, id); err != nil {
+			return fmt.Errorf("replica: erase %s %s in the audit log: %w", table, pkText, err)
+		}
+	}
+	if err := store.DetectUniqueConflicts(ctx, tx, table, []string{pkText}); err != nil {
+		return fmt.Errorf("replica: erase %s %s in the uniqueness conflicts: %w", table, pkText, err)
+	}
 	return nil
 }
 
 // PurgeOwn applies a ["*"] purge op written on this device (the erasure of
 // a member, ADR 0004 section 1) to its row in tx, as a received purge is
 // applied: erased values, purge marks and the removal of the values from
-// sync_history, sync_outbox and sync_pending. The op must pass the checks of
+// sync_history, sync_outbox, sync_pending, audit_log and sync_conflicts
+// (scrubTraces). The op must pass the checks of
 // a received op of this app's schema version (allowlist and form), and its
 // row must exist. device is this device's id, "" before it has one; the
 // field clocks then carry no device id, like every clock the store writes
