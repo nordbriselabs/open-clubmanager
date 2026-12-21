@@ -173,6 +173,13 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 		db.Close()
 		return nil, backup, err
 	}
+	// A WAL file left by a crash, or by a checkpoint after a purge that a
+	// reader blocked, may still hold erased values (ADR 0004 section 2.2).
+	// Truncate it on every start; a failure does not keep the app from
+	// starting and is retried after the next purge or on the next start.
+	if err := CheckpointWAL(ctx, db); err != nil {
+		log.Printf("open sqlite: %v; retried after the next erasure or on the next start", err)
+	}
 	return db, backup, nil
 }
 

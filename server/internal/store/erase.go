@@ -178,22 +178,15 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 		if err := w.QueryRowContext(ctx, `SELECT COALESCE(device_id, '') FROM sync_device WHERE id = 1`).Scan(&device); err != nil {
 			return err
 		}
-		ids := []any{id}
+		// purge applies each op like a received purge, which also clears
+		// the local copies of the row: op copies, audit_log.data and the
+		// uniqueness conflicts (replica.PurgeOwn, ADR 0004 section 2.2).
 		scopes := map[db.Scope]bool{}
 		for _, r := range rows {
 			if err := w.recordPurge(r, device, purge); err != nil {
 				return err
 			}
 			scopes[r.t.Scope] = true
-			if v, ok := r.pk["id"].(string); ok && v != id {
-				ids = append(ids, v)
-			}
-		}
-		// The audit log names rows by id; only the import of a legacy
-		// database wrote values into data (ADR 0004 section 2.2).
-		if _, err := w.ExecContext(ctx,
-			`UPDATE audit_log SET data = NULL WHERE data IS NOT NULL AND entity_id IN (`+placeholders(len(ids))+`)`, ids...); err != nil {
-			return err
 		}
 		res.Rows = len(rows)
 		for sc := range scopes {
@@ -213,18 +206,12 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 // it, so the old values of an erasure do not stay in the WAL file (ADR 0004
 // section 2.2; the connection zeroes deleted content, see db.Open). The
 // erasure is committed already, so a failure is only logged, by the member's
-// id: the next checkpoint (automatic, or after the next erasure) copies the
-// pages, and a reader that blocks a full checkpoint (a running backup) only
-// delays it.
+// id: it is retried after the next erasure or sync that applies changes, and
+// on the next start (db.Open). A reader that blocks a full checkpoint (a
+// running backup) only delays it.
 func (s *Store) checkpointAfterErasure(ctx context.Context, id string) {
-	var busy, logFrames, checkpointed int
-	err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed)
-	switch {
-	case err != nil:
-		log.Printf("store: erasure of member %s: wal checkpoint failed: %v", id, err)
-	case busy != 0:
-		log.Printf("store: erasure of member %s: wal checkpoint incomplete (%d of %d frames), the WAL is truncated by a later checkpoint",
-			id, checkpointed, logFrames)
+	if err := db.CheckpointWALAfterCommit(ctx, s.db); err != nil {
+		log.Printf("store: erasure of member %s: %v; retried after the next erasure, the next sync that applies changes, or on the next start", id, err)
 	}
 }
 

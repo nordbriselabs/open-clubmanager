@@ -1215,7 +1215,9 @@ rationale and the list of tables and columns erased for a member:
    local table that copies synced values: it replaces them with the erased
    value in `sync_history`, `sync_outbox` and `sync_pending` (and records
    later ops for purged columns there with the erased value), sets
-   `audit_log.data` to `NULL` for entries of the purged row, and deletes the
+   `audit_log.data` to `NULL` for entries of the purged row (named by an
+   `entity` of the row's table and the row's id as `entity_id`; a matching
+   id under another entity is not touched), and deletes the
    `sync_conflicts` entries of purged columns that name the row (as `pk` or
    `kept_pk`) and re-runs [§14.2](#142-unique-values) for the old value.
    Segments in `sync_uploads` are not rewritten (they must be retried with
@@ -1240,17 +1242,26 @@ pending purges is not used. Application is switched on (one switch in the
 sync engine) only together with the list of applied purges and the admin
 warning of rule 2 (issues #371 to #374; the list and warning for purge ops
 and for the marks and pending purges of a snapshot taken over on joining
-or by a rebuild are in place, #371, #372, #373). The removal of traces in
-`audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
-restored database (rule 7, #376) land before or with it.
+or by a rebuild are in place, #371, #372, #373). The carry-over to a
+restored database (rule 7, #376) lands before or with it. The removal of
+traces of rule 5 is in place (#375): applying a `["*"]` purge, received or
+written by an erasure, clears the op copies, sets `audit_log.data` to `NULL`
+for entries whose `entity_id` is the row's `id`, and re-runs
+[§14.2](#142-unique-values) for the row in the same transaction, so that
+its `sync_conflicts` entries go away and the other rows' flags are decided
+anew. A failure in any of it rolls the whole purge back. After a sync that
+applied segments, loaded a snapshot or rebuilt a scope (or failed after it
+may have), the device runs `PRAGMA wal_checkpoint(TRUNCATE)`; it also runs
+it on every start, so a checkpoint a reader blocked is retried.
 
 **Implementation status: erasing a member** (`POST /members/{id}/erasure`,
 #338). The server erases a member in one transaction: it tombstones the
 member and its dependants (if not done yet), writes one `["*"]` purge op per
 row of the member in the tables of ADR 0004 section 3, applies it locally
 like a received purge (erased values, marks, rule 5 for `sync_history`,
-`sync_outbox` and `sync_pending`) and sets `audit_log.data` to `NULL` for
-entries that name the member or one of its purged rows. If the device cannot
+`sync_outbox`, `sync_pending`, `audit_log` and `sync_conflicts`), so
+`audit_log.data` is `NULL` for entries that name the member or one of its
+purged rows. If the device cannot
 write a scope the erasure would write (one that holds rows of the member on
 this device, or that the tombstones touch), nothing is written and the answer
 names the scope; rows of scopes the device cannot read are not on it and stay
@@ -1264,10 +1275,11 @@ the same transaction ([§14.2](#142-unique-values)); entries for the old value
 of the member go away with it. The connection runs with
 `PRAGMA secure_delete = ON`, and after the erasure the server runs
 `PRAGMA wal_checkpoint(TRUNCATE)` (a failure, for example while a backup
-reads the file, is logged by the member's id; the next checkpoint copies the
-pages). A member without a last name (legacy import) is confirmed with its
-id. While application of purges is gated, a database with purge marks cannot
-be turned into a club (409 `CLUB_CREATE_NOT_AVAILABLE`): the first snapshots
+reads the file, is logged by the member's id without values; it is retried
+after the next erasure or sync that applies changes, and on the next start).
+A member without a last name (legacy import) is confirmed with its id. While
+application of purges is gated, a database with purge marks cannot be turned
+into a club (409 `CLUB_CREATE_NOT_AVAILABLE`): the first snapshots
 would carry the marks, and joining devices would not use them.
 
 Not covered yet: legacy audit entries whose id could not be mapped
