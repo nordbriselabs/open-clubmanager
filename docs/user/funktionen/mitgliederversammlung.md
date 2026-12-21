@@ -5,9 +5,16 @@ routes:
 
 # Mitgliederversammlung
 
-Bereite die Mitgliederversammlung vor, leite sie und halte ihre Ergebnisse fest: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste, Beschlussfähigkeit und Beschlüsse an einem Ort.
+Bereite die Mitgliederversammlung vor, leite sie und halte ihre Ergebnisse fest: Termin, Ladungsfrist, Tagesordnung, Einladung, Stimmliste, Beschlussfähigkeit, Beschlüsse und Protokoll an einem Ort.
 
 ![Mitgliederversammlung mit Ladungsfrist und Tagesordnung](../assets/screenshots/assemblies.png){ .screenshot }
+
+## Ablauf im Überblick
+
+1. **Vorbereiten:** [Versammlung anlegen](#versammlung-anlegen), [Ladungsfrist](#ladungsfrist), [Stimmrecht](#stimmrecht-und-stimmliste) und [Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit) nach eurer Satzung eintragen, die [Tagesordnung](#tagesordnung) aufstellen.
+2. **Einladen:** die [Einladung als PDF](#einladung-als-pdf) erstellen und vor Ablauf der Ladungsfrist verschicken.
+3. **Durchführen:** die [Stimmliste](#stimmrecht-und-stimmliste) ausdrucken und unterschreiben lassen, die [Anwesenheit erfassen](#anwesenheit-und-beschlussfahigkeit) und die Beschlussfähigkeit ablesen, zu jedem Tagesordnungspunkt die [Beschlüsse und Stimmen](#beschlusse-und-abstimmungsergebnisse) festhalten und [Wahlen als Vereinsamt übernehmen](#wahlen-als-vereinsamt-ubernehmen).
+4. **Protokollieren:** das [Protokoll als PDF](#protokoll-als-pdf) erstellen, ausdrucken und von Versammlungsleitung und Protokollführung unterschreiben lassen.
 
 ## Versammlung anlegen
 
@@ -130,9 +137,27 @@ Wer „entschuldigt“ oder „unentschuldigt“ ist, zählt nicht als anwesend.
 !!! note "Nur eine Rechenhilfe"
     Open ClubManager rechnet nur mit den eingetragenen Werten und prüft sie nicht gegen eure Satzung. Ob die Versammlung wirklich beschlussfähig ist, stellt die Versammlungsleitung fest.
 
+## Protokoll als PDF
+
+**Protokoll als PDF** erstellt das Protokoll der Versammlung direkt auf deinem Rechner. Es enthält:
+
+- Vereinsname (oben auf jeder Seite), Titel, Datum, Uhrzeit (nicht bei ganztägigen Versammlungen) und Ort,
+- die Zahl der stimmberechtigten Mitglieder, der Anwesenden und der anwesenden Stimmberechtigten, gezählt wie unter [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit); Anwesende ohne Geburtstag werden eigens genannt,
+- die Beschlussfähigkeit: die nötige Zahl anwesender Stimmberechtigter und ob die Versammlung beschlussfähig ist,
+- zu jedem Tagesordnungspunkt, in der Reihenfolge der Tagesordnung, den Wortlaut jedes Beschlusses mit Ja-, Nein-Stimmen und Enthaltungen und dem Ergebnis; ohne Beschluss steht dort „Kein Beschluss.“,
+- Unterschriftszeilen für **Versammlungsleitung** und **Protokollführung**.
+
+Namen von Mitgliedern stehen nicht im Protokoll, nur Zahlen. Ist keine Anwesenheit erfasst, steht dort „Keine Anwesenheit erfasst.“ Das Protokoll entsteht in der Sprache der App (Deutsch, Englisch oder Französisch).
+
+Wie die Einladung braucht das Protokoll den **Vereinsnamen** der [Druckvorlage](druckvorlage.md); fehlt er, meldet die App das.
+
+Das Protokoll wird nicht gespeichert, sondern bei jedem Klick aus den aktuellen Daten neu erstellt. Änderst du danach einen Beschluss oder die Anwesenheit, erstelle es neu. Bewahre das unterschriebene Protokoll so auf, wie es eure Satzung verlangt.
+
+Das Protokoll dürfen alle Rollen erstellen, die die Versammlung sehen dürfen.
+
 ## Wer darf was?
 
-| Rolle | Versammlung, Tagesordnung, Beschlüsse, Mindestalter und Quorum | Einladung und Stimmliste | Anwesenheit der Versammlung |
+| Rolle | Versammlung, Tagesordnung, Beschlüsse, Mindestalter und Quorum | Einladung, Stimmliste und Protokoll | Anwesenheit der Versammlung |
 |---|---|---|---|
 | **Administrator**, **Schriftführer** | anlegen, ändern, löschen | ansehen, herunterladen | erfassen |
 | **Kassenwart** | ansehen | ansehen, herunterladen | erfassen |

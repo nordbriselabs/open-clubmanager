@@ -1,9 +1,9 @@
 // Package report builds the printable reports of the club (member list, cash
 // report, outstanding fees, inventory list, membership census, invitation to
-// the general meeting, voting roll) from store data and renders them as PDF (via
-// pdfdoc) or CSV. It does no access checks: the caller passes only data the
-// login may see and asks only for columns its role may read (see
-// Column.Scope).
+// the general meeting, voting roll, minutes of the general meeting) from
+// store data and renders them as PDF (via pdfdoc) or CSV. It does no access
+// checks: the caller passes only data the login may see and asks only for
+// columns its role may read (see Column.Scope).
 package report
 
 import (
@@ -100,9 +100,19 @@ var texts = map[string]Text{
 		"assembly.intro":  "Hiermit laden wir alle Mitglieder herzlich zur Mitgliederversammlung ein.",
 		"assembly.agenda": "Tagesordnung", "assembly.agendaFollows": "Die Tagesordnung folgt.", "assembly.item": "TOP {n}",
 		"assembly.signature": "Der Vorstand",
-		"sample.title":       "Beispielseite der Druckvorlage",
-		"sample.intro":       "Diese Seite zeigt, wie Berichte mit der gespeicherten Druckvorlage aussehen: Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen. Alle Inhalte sind Platzhalter.",
-		"sample.heading":     "Beispieltabelle", "sample.col.item": "Position", "sample.col.note": "Bemerkung",
+		"minutes.title":      "Protokoll der Mitgliederversammlung", "minutes.attendance": "Anwesenheit und Beschlussfähigkeit",
+		"minutes.eligible": "Stimmberechtigte Mitglieder:", "minutes.present": "Anwesend:",
+		"minutes.presentEligible": "davon stimmberechtigt:", "minutes.presentNoBirthday": "davon ohne Geburtstag (Stimmrecht prüfen):",
+		"minutes.noAttendance": "Keine Anwesenheit erfasst.", "minutes.required": "Erforderlich: {n} anwesende Stimmberechtigte",
+		"minutes.percent": " ({v} %)", "minutes.noQuorum": "Keine Mindestzahl festgelegt.",
+		"minutes.quorate": "Die Versammlung ist beschlussfähig.", "minutes.notQuorate": "Die Versammlung ist nicht beschlussfähig.",
+		"minutes.resolutions": "Beschlüsse", "minutes.noAgenda": "Keine Tagesordnung erfasst.", "minutes.noResolution": "Kein Beschluss.",
+		"minutes.votes": "Ja: {yes}, Nein: {no}, Enthaltungen: {abstain}", "minutes.result": "Ergebnis: {outcome}",
+		"minutes.outcome.adopted": "angenommen", "minutes.outcome.rejected": "abgelehnt",
+		"minutes.chair": "Versammlungsleitung", "minutes.keeper": "Protokollführung",
+		"sample.title":   "Beispielseite der Druckvorlage",
+		"sample.intro":   "Diese Seite zeigt, wie Berichte mit der gespeicherten Druckvorlage aussehen: Logo, Vereinsname, Akzentfarbe, Schrift, Fußzeile und Seitenzahlen. Alle Inhalte sind Platzhalter.",
+		"sample.heading": "Beispieltabelle", "sample.col.item": "Position", "sample.col.note": "Bemerkung",
 		"sample.col.amount": "Betrag", "sample.row.1": "Beispielposition A", "sample.row.2": "Beispielposition B",
 		"sample.row.3": "Beispielposition C", "sample.note": "Platzhaltertext",
 		"sample.text": "Hier steht in einem Bericht der eigentliche Inhalt. Dieser Absatz ist nur ein Platzhalter und enthält keine Daten des Vereins.",
@@ -148,9 +158,19 @@ var texts = map[string]Text{
 		"assembly.intro":  "We cordially invite all members to the general meeting.",
 		"assembly.agenda": "Agenda", "assembly.agendaFollows": "The agenda will follow.", "assembly.item": "Item {n}",
 		"assembly.signature": "The board",
-		"sample.title":       "Sample page of the print template",
-		"sample.intro":       "This page shows how reports look with the saved print template: logo, club name, accent colour, font, footer and page numbers. All content is placeholder text.",
-		"sample.heading":     "Sample table", "sample.col.item": "Item", "sample.col.note": "Note",
+		"minutes.title":      "Minutes of the general meeting", "minutes.attendance": "Attendance and quorum",
+		"minutes.eligible": "Members entitled to vote:", "minutes.present": "Present:",
+		"minutes.presentEligible": "of them entitled to vote:", "minutes.presentNoBirthday": "of them without birthday (check the right to vote):",
+		"minutes.noAttendance": "No attendance recorded.", "minutes.required": "Required: {n} members entitled to vote present",
+		"minutes.percent": " ({v}%)", "minutes.noQuorum": "No quorum set.",
+		"minutes.quorate": "The meeting has a quorum.", "minutes.notQuorate": "The meeting does not have a quorum.",
+		"minutes.resolutions": "Resolutions", "minutes.noAgenda": "No agenda recorded.", "minutes.noResolution": "No resolution.",
+		"minutes.votes": "Yes: {yes}, No: {no}, Abstentions: {abstain}", "minutes.result": "Result: {outcome}",
+		"minutes.outcome.adopted": "adopted", "minutes.outcome.rejected": "rejected",
+		"minutes.chair": "Chair of the meeting", "minutes.keeper": "Keeper of the minutes",
+		"sample.title":   "Sample page of the print template",
+		"sample.intro":   "This page shows how reports look with the saved print template: logo, club name, accent colour, font, footer and page numbers. All content is placeholder text.",
+		"sample.heading": "Sample table", "sample.col.item": "Item", "sample.col.note": "Note",
 		"sample.col.amount": "Amount", "sample.row.1": "Sample item A", "sample.row.2": "Sample item B",
 		"sample.row.3": "Sample item C", "sample.note": "Placeholder text",
 		"sample.text": "In a report, the actual content goes here. This paragraph is only a placeholder and contains no club data.",
@@ -197,9 +217,19 @@ var texts = map[string]Text{
 		"assembly.intro":  "Nous invitons cordialement tous les membres à l'assemblée générale.",
 		"assembly.agenda": "Ordre du jour", "assembly.agendaFollows": "L'ordre du jour suivra.", "assembly.item": "Point {n}",
 		"assembly.signature": "Le comité directeur",
-		"sample.title":       "Page d'exemple du modèle d'impression",
-		"sample.intro":       "Cette page montre l'aspect des rapports avec le modèle d'impression enregistré : logo, nom du club, couleur d'accent, police, pied de page et numéros de page. Tout le contenu est fictif.",
-		"sample.heading":     "Tableau d'exemple", "sample.col.item": "Poste", "sample.col.note": "Remarque",
+		"minutes.title":      "Procès-verbal de l'assemblée générale", "minutes.attendance": "Présence et quorum",
+		"minutes.eligible": "Membres ayant le droit de vote :", "minutes.present": "Présents :",
+		"minutes.presentEligible": "dont ayant le droit de vote :", "minutes.presentNoBirthday": "dont sans date de naissance (droit de vote à vérifier) :",
+		"minutes.noAttendance": "Aucune présence enregistrée.", "minutes.required": "Requis : {n} membres présents ayant le droit de vote",
+		"minutes.percent": " ({v} %)", "minutes.noQuorum": "Aucun quorum fixé.",
+		"minutes.quorate": "L'assemblée peut valablement délibérer.", "minutes.notQuorate": "L'assemblée ne peut pas valablement délibérer.",
+		"minutes.resolutions": "Résolutions", "minutes.noAgenda": "Aucun ordre du jour enregistré.", "minutes.noResolution": "Aucune résolution.",
+		"minutes.votes": "Pour : {yes}, contre : {no}, abstentions : {abstain}", "minutes.result": "Résultat : {outcome}",
+		"minutes.outcome.adopted": "adoptée", "minutes.outcome.rejected": "rejetée",
+		"minutes.chair": "Président de séance", "minutes.keeper": "Secrétaire de séance",
+		"sample.title":   "Page d'exemple du modèle d'impression",
+		"sample.intro":   "Cette page montre l'aspect des rapports avec le modèle d'impression enregistré : logo, nom du club, couleur d'accent, police, pied de page et numéros de page. Tout le contenu est fictif.",
+		"sample.heading": "Tableau d'exemple", "sample.col.item": "Poste", "sample.col.note": "Remarque",
 		"sample.col.amount": "Montant", "sample.row.1": "Poste d'exemple A", "sample.row.2": "Poste d'exemple B",
 		"sample.row.3": "Poste d'exemple C", "sample.note": "Texte fictif",
 		"sample.text": "Dans un rapport, le contenu proprement dit figure ici. Ce paragraphe n'est qu'un texte fictif et ne contient aucune donnée du club.",

@@ -125,6 +125,7 @@ func main() {
 	router.Get("/api/v2/assemblies/{eventId}/voting-roll", bearerAuthRequired(jwtAuth, api.GetVotingRoll))
 	router.Get("/api/v2/assemblies/{eventId}/voting-roll/download", bearerAuthRequired(jwtAuth, api.DownloadVotingRoll))
 	router.Get("/api/v2/assemblies/{eventId}/invitation", bearerAuthRequired(jwtAuth, api.AssemblyInvitation))
+	router.Get("/api/v2/assemblies/{eventId}/minutes", bearerAuthRequired(jwtAuth, api.AssemblyMinutes))
 	router.Get("/api/v2/assemblies/{eventId}/quorum", bearerAuthRequired(jwtAuth, api.GetQuorum))
 	router.Get("/api/v2/assemblies/{eventId}/resolutions", bearerAuthRequired(jwtAuth, api.ListResolutions))
 	router.Post("/api/v2/assemblies/{eventId}/agenda-items/{itemId}/resolutions", bearerAuthRequired(jwtAuth, api.CreateResolution))

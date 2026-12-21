@@ -5220,6 +5220,44 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /assemblies/{eventId}/minutes:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the minutes of a general meeting (PDF)
+      description: |
+        The minutes (Protokoll) as PDF on A4: title, date, time (not for
+        all-day meetings) and place in the time zone of the event; the number
+        of members entitled to vote, of members present and of present
+        members entitled to vote, and whether the meeting has a quorum, all
+        counted as for `GET /assemblies/{eventId}/quorum`; then per agenda
+        item, numbered by its order, the text, votes and outcome of each of
+        its resolutions (`GET /assemblies/{eventId}/resolutions`); and lines
+        to sign for the chair and the keeper of the minutes. It holds no
+        names of members. The club name for printouts (app preference
+        `printClubName`, or the print template) heads every page; without it
+        the server answers 409 with code `CLUB_NAME_MISSING`. It is built
+        locally on every request in the language of `Accept-Language` (de,
+        en, fr; others fall back to English), never stored and never sent by
+        the app. Same rights as reading the assembly: every app role on a
+        device that may read `members.core`, otherwise 403. 404 when the
+        event does not exist, is deleted or is not of category `assembly`.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadAssemblyMinutes
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The PDF as a download (`Content-Disposition` attachment `minutes-<meeting day>.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /assemblies/{eventId}/agenda-items:
     parameters:
       - { name: eventId, in: path, required: true, schema: { type: string } }
