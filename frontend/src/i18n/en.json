@@ -1,4 +1,61 @@
 {
+    "printTemplate": {
+        "title": "Print template",
+        "subtitle": "How the PDFs you create with this database look. The template is not shared with other devices.",
+        "back": "Back to settings",
+        "retry": "Try again",
+        "loadFailed": "The print template could not be loaded.",
+        "adminOnly": "Only administrators can change the print template.",
+        "notSaved": "No print template has been saved for this database yet. The PDFs look as before; the club name is the previous club name for printouts.",
+        "invalidFields": "These saved values are invalid and are left out of the PDFs: {{fields}}. Please correct them and save.",
+        "saved": "Print template saved.",
+        "saveInvalid": "Please check the marked values.",
+        "saveFailed": "The print template could not be saved.",
+        "layout": "Header, footer and look",
+        "clubNameHelp": "Appears at the top of every page. Leave empty if the PDFs should not show a club name.",
+        "footerHelp": "One line at the bottom of every page, e.g. the club's address or bank details. Leave empty for no footer.",
+        "accentEnabled": "Use an accent colour",
+        "accentHelp": "Colours the rule below the header and the lines of table headers. Without an accent colour no lines are drawn.",
+        "fields": {
+            "clubName": "Club name",
+            "footer": "Footer",
+            "accentColor": "Accent colour",
+            "font": "Font",
+            "pageNumbers": "Page numbers (\"Page 1 of 3\")"
+        },
+        "fonts": {
+            "helvetica": "Helvetica (sans serif)",
+            "times": "Times (serif)"
+        },
+        "problems": {
+            "required": "Required.",
+            "tooLong": "At most {{limit}} characters.",
+            "invalid": "Invalid value (e.g. a line break or control character)."
+        },
+        "logo": {
+            "title": "Logo",
+            "description": "PNG or JPEG, at most {{maxMb}} MB and 2000 × 2000 pixels. Open ClubManager scales the image down to at most 800 pixels and stores only a newly created copy; details such as location or camera are removed.",
+            "alt": "Logo of the print template",
+            "none": "No logo",
+            "invalidShort": "Logo invalid",
+            "invalid": "The saved logo is invalid and is not printed. Please replace or remove it.",
+            "size": "{{width}} × {{height}} pixels",
+            "choose": "Upload logo",
+            "replace": "Replace logo",
+            "remove": "Remove logo",
+            "uploaded": "Logo saved.",
+            "removed": "Logo removed.",
+            "errors": {
+                "LOGO_TOO_LARGE": "The file is too large. At most {{maxMb}} MB are allowed.",
+                "LOGO_UNSUPPORTED_FORMAT": "This file format is not supported. Please choose a PNG or JPEG file.",
+                "LOGO_TOO_MANY_PIXELS": "The image is too large. Width and height may be at most 2000 pixels.",
+                "LOGO_INVALID": "The file is damaged or cannot be read.",
+                "LOGO_BUSY": "Another logo is being processed right now. Please try again in a moment.",
+                "FORBIDDEN": "Only administrators can change the logo.",
+                "unknown": "The logo could not be processed."
+            }
+        }
+    },
     "databaseTooNew": {
         "title": "Please update Open ClubManager",
         "message": "The club data has already been opened with a newer version of Open ClubManager. This version cannot read it. To keep it safe, it was not changed. Install the latest version and start the program again. Instead, you can choose another database or restore a backup in the settings.",
@@ -430,13 +487,8 @@
         },
         "print": {
             "title": "Printouts",
-            "description": "The club name appears at the top of every page of the report PDFs (member list, cash report) and of the invitation to the general meeting, which cannot be created without it. It applies to this device only and is not synchronised.",
-            "clubName": "Club name for printouts",
-            "clubNameHelp": "Leave empty if the PDFs should have no header.",
-            "adminOnly": "Only administrators can change the club name for printouts.",
-            "saved": "Club name for printouts saved.",
-            "saveFailed": "The club name could not be saved. {{reason}}",
-            "loadFailed": "The club name for printouts could not be loaded."
+            "description": "Club name, logo, accent colour, font, footer and page numbers of the PDFs are set in the print template.",
+            "open": "Open print template"
         },
         "backup": {
             "title": "Data Backup",
@@ -1517,7 +1569,7 @@
         "votingRollFailed": "The voting roll could not be loaded.",
         "invitation": "Invitation as PDF",
         "invitationFailed": "The invitation could not be created.",
-        "clubNameMissing": "The invitation needs the club name. An administrator enters it under Settings › Printouts.",
+        "clubNameMissing": "The invitation needs the club name. An administrator enters it under Settings › Printouts › Print template.",
         "deadline": "Send the invitation by {{deadline}} at the latest.",
         "noticeShort_one": "The period of notice of {{count}} day can no longer be kept: the invitation should have gone out by {{deadline}}.",
         "noticeShort_other": "The period of notice of {{count}} days can no longer be kept: the invitation should have gone out by {{deadline}}.",
