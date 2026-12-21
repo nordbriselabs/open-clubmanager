@@ -97,4 +97,6 @@ Jeder Bericht hält sich an die Rechte deiner [Rolle](../erste-schritte/rollen.m
 In der [Zusammenarbeit](../zusammenarbeit/index.md) gilt zusätzlich, welche Bereiche die Rolle des Geräts sehen darf.
 
 !!! note "Noch nicht enthalten"
-    Excel-Ausgabe (XLSX) sowie das Vereinslogo im PDF folgen in einer späteren Version.
+    Die Schaltfläche für die Excel-Ausgabe (XLSX) folgt in einer späteren Version; bis dahin bietet die Seite **PDF** und **CSV**.
+
+Das Vereinslogo im PDF ist schon enthalten: Du lädst es in der [Druckvorlage](druckvorlage.md#logo) hoch.

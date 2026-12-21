@@ -97,4 +97,6 @@ Every report follows the rights of your [role](../erste-schritte/rollen.md):
 In [collaboration](../zusammenarbeit/index.md), the areas the device's role may see apply on top.
 
 !!! note "Not included yet"
-    Excel output (XLSX) and the club logo in the PDF will follow in a later version.
+    The button for Excel output (XLSX) will follow in a later version; until then the page offers **PDF** and **CSV**.
+
+The club logo in the PDF is already included: you upload it in the [print template](druckvorlage.md#logo).
