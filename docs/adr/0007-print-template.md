@@ -86,7 +86,10 @@ lines: control characters are refused, the value is stored trimmed.
 - **Accent colour:** exactly `#` followed by six hex digits, stored lower
   case. Used for the header rule and table header lines. It is parsed into
   three numbers, and only these numbers are written into the content stream
-  (`r g b RG`); the stored string itself never reaches the PDF.
+  (`r g b RG`); the stored string itself never reaches the PDF. `pdfdoc`
+  draws no lines today; rules and lines are drawn **only when an accent
+  colour is set**. Without one (`NULL`, no row, or a value that fails the
+  check of section 6) no line is drawn, so the output stays exactly as today.
 - **Font:** only the built-in PDF standard fonts, which need no font file in
   the PDF and no font file in the app: `helvetica` (Helvetica,
   Helvetica-Bold) or `times` (Times-Roman, Times-Bold), both with
@@ -110,8 +113,19 @@ The server accepts the logo as an upload of raw bytes and handles it in this
 order. Each step fails closed: the upload is refused with a message the UI
 translates, and the stored template stays unchanged.
 
+0. **One at a time.** Logo processing (steps 3 to 7 here, and the logo
+   checks of section 6) is serialised by one process-wide semaphore
+   (a buffered channel of size 1): at most one logo is decoded, scaled or
+   encoded at any moment. A second upload waits for the first, bounded by the
+   request context. The pixel limits below bound memory, not CPU; a
+   progressive JPEG with many scans or an interlaced PNG costs CPU per pass,
+   and the semaphore keeps such files from adding up in parallel.
 1. **Size.** The request body is read through `http.MaxBytesReader` with a
-   limit of **1 MiB**; a larger file is refused before it is fully read.
+   limit of **1 MiB**, fully into a byte buffer, before anything is parsed; a
+   larger file is refused before it is fully read. All later steps work on
+   `bytes.NewReader(buf)`, never on the network stream, so a slow or stalled
+   client cannot hold the semaphore of step 0 (it is taken only after the
+   buffer is complete).
 2. **Format by content.** Only **PNG** and **JPEG** are accepted, recognised
    by their magic bytes (`\x89PNG\r\n\x1a\n`, `\xff\xd8\xff`), not by file
    name or `Content-Type`. SVG, GIF, WebP, TIFF, HEIC, PDF and everything else
@@ -146,8 +160,10 @@ does not write the upload to disk; it is held in memory for the request and
 dropped.
 
 Removing the logo sets `logo_png`, `logo_width` and `logo_height` to `NULL`.
-Thanks to `secure_delete=ON` the old bytes are overwritten in the database
-file; copies in earlier backups stay, as for all data.
+With `secure_delete=ON` SQLite zeroes the freed pages in the database file
+once they are written back. In WAL mode older page images can remain in the
+`-wal` file until the next checkpoint; copies in earlier backups stay, as
+for all data.
 
 ### 4. Embedding in the PDF
 
@@ -164,10 +180,14 @@ file; copies in earlier backups stay, as for all data.
   `/BitsPerComponent 8`, `/Filter /FlateDecode`, referenced as `/SMask` from
   the colour image. An opaque logo has no SMask. Soft masks are part of PDF
   1.4, the version `pdfdoc` already writes, so the header does not change.
-- The logo is drawn with `q w 0 0 h x y cm /Im1 Do Q` in the top margin, scaled
-  to a fixed maximum height in points and keeping its aspect ratio; the club
-  name moves to its right. Only numbers computed by `pdfdoc` go into the
-  operators.
+- The logo is drawn with `q w 0 0 h x y cm /Im1 Do Q` in the top margin,
+  scaled to a maximum height of **36 pt** (about 12.7 mm) and a maximum width
+  of 144 pt, keeping its aspect ratio. Its lower edge sits at
+  `h - Margin + 4` (4 pt above the first body line, which starts below
+  `h - Margin`), so its upper edge is at most `h - 10`, inside the 50 pt top
+  margin. The club name keeps its baseline at `h - Margin + 18` and moves to
+  the right of the logo (logo width + 8 pt). Only numbers computed by
+  `pdfdoc` go into the operators.
 - No JPEG is passed through as `DCTDecode`: that would carry the original's
   bytes, and with them any data hidden in them, into the PDF.
 
@@ -196,11 +216,41 @@ template, so the update needs no manual step and no update note.
 ### 6. Values read from the database are checked again
 
 A database can come from a restored backup made by someone else, or be
-edited by hand. Before a PDF is rendered, every template value is checked
-with the functions of section 2; the logo additionally runs through steps 3
-to 5 of section 3 on the stored bytes (PNG magic bytes, `png.DecodeConfig`
-with at most 800 × 800 pixels, size at most 3 MiB, decode, bounds match the
-stored width and height). A value that fails is **left out** of the PDF (no
+edited by hand.
+
+**Sizes are checked in SQL, before any value is loaded into memory.** A
+crafted backup can put a blob of many megabytes into `logo_png` or a huge
+text into `club_name` or `footer`; reading the row as is would already
+allocate it. The query therefore never selects the raw columns unguarded:
+
+```sql
+SELECT
+  CASE WHEN length(club_name) <= 480 THEN club_name END,
+  CASE WHEN length(footer)    <= 800 THEN footer    END,
+  CASE WHEN length(accent_color) <= 7 THEN accent_color END,
+  CASE WHEN length(font)      <= 16  THEN font      END,
+  page_numbers,
+  length(logo_png),
+  CASE WHEN length(logo_png) <= 3145728 THEN logo_png END,
+  logo_width, logo_height
+FROM print_template WHERE id = 1
+```
+
+The SQL limits are generous upper bounds (four times the character limits
+of section 2, since `length` counts characters of text but a column of the
+wrong type may hold bytes); the exact limits of section 2 are checked
+afterwards in Go. A column that exceeds its SQL bound comes back as `NULL`
+and is treated as invalid. `length(logo_png)` is read separately so that an
+oversized logo is logged as "too large" and not mistaken for "no logo". The
+same guarded query serves the settings page and the logo endpoint, so no
+path reads the raw columns.
+
+Before a PDF is rendered, every template value is then checked with the
+functions of section 2; the logo additionally runs, under the semaphore of
+section 3 step 0, through steps 3 to 5 of section 3 on the stored bytes (PNG
+magic bytes, `png.DecodeConfig` with at most 800 × 800 pixels, size at most
+3 MiB, decode, bounds match the stored width and height). A value that fails
+is **left out** of the PDF (no
 logo, black instead of the colour, Helvetica, no footer) and logged without
 its content; the report itself is still produced, because a broken template
 must not stop the treasurer from printing. The settings page shows the
@@ -216,7 +266,9 @@ template as stored and offers to replace or remove the broken part.
   page numbers). The template of the replaced database is not carried over:
   the backup may be of another club, and a wrong logo on official letters is
   worse than none. The template stays in the pre-restore copy
-  (`club.pre-restore-….db`) for 30 days. The user guide says that a template
+  (`club.pre-restore-….db`) until the next restore, at most 30 days (the
+  next restore removes older copies with `removeOtherPreRestoreCopies`).
+  The user guide says that a template
   has to be set again after restoring a backup from before this version.
 - **Restoring a backup with a template:** the restored template is used,
   checked as in section 6.
@@ -229,9 +281,24 @@ template as stored and offers to replace or remove the broken part.
 
 Only `ADMIN` may change the template, as for `printClubName` today, because
 it applies to everyone who prints on this device; every logged-in role may
-read it for the preview. The logo has its own endpoints (upload, remove), so
-the template's JSON never carries image bytes. The API listens on
-`127.0.0.1` as always. Endpoints, OpenAPI and UI are part of the
+read it for the preview. The logo has its own endpoints (read, upload,
+remove), so the template's JSON never carries image bytes. The API listens on
+`127.0.0.1` as always.
+
+**How the logo reaches the UI.** The read endpoint loads the logo with the
+guarded query of section 6 and runs the same checks (PNG magic bytes,
+`DecodeConfig`, size, decode, bounds). Only bytes that pass are served, with
+`Content-Type: image/png` and `X-Content-Type-Options: nosniff`, never a
+type taken from the stored data. A missing logo answers `404`; a stored
+logo that fails a check answers `404` as well, and the template JSON carries
+a field `logoStatus` (`none`, `ok`, `invalid`) so the settings page can say
+"Logo ungültig, bitte ersetzen" without receiving any of its bytes. The
+frontend shows the logo only through an `<img>` element whose `src` is the
+endpoint (fetched with the session's token and turned into an object URL);
+it is never inserted via `innerHTML`, `dangerouslySetInnerHTML`,
+`<object>`, `<embed>` or `<iframe>`.
+
+Endpoints, OpenAPI and UI are part of the
 implementation issue "Druckvorlage: Speicherung und API", including tests at
 least for: each refused format (GIF, SVG, WebP, a PNG renamed to `.jpg` is
 accepted by content, a text file renamed to `.png` is refused), a file of
@@ -241,14 +308,22 @@ dimensions), a JPEG with EXIF GPS data (the stored PNG and the PDF contain
 neither the EXIF block nor the original bytes), a PNG with alpha (SMask
 present) and without (no SMask), scaling of a 2000-pixel image to 800, a
 broken logo and an invalid colour written directly into the table (report
-produced without them), an older backup restored (table empty, config name
-printed), and the fallback order of section 5.
+produced without them), a `logo_png` blob of 3 MiB + 1 byte and a
+`club_name` and `footer` far beyond their SQL bounds written directly into
+the table (the guarded query returns `NULL` for them, the report is produced
+without them, and the logo endpoint answers `404` with `logoStatus`
+`invalid`), a progressive JPEG of 2000 × 2000 pixels with many scans
+(refused or accepted within a fixed time bound, e.g. 5 s, checked in the
+test), two concurrent uploads (processed one after the other), the logo
+endpoint's headers (`image/png`, `nosniff`), an older backup restored
+(table empty, config name printed), and the fallback order of section 5.
 
 ## Alternatives considered
 
 | Alternative | Why rejected |
 | --- | --- |
 | Keep the template in the config file, like `printClubName` | Not in backups, and the same template for every database on the device; a logo in a JSON config file would also need base64 and a size rule of its own. |
+| Store the template in the existing local `user_preferences` table | That table holds per-user key/value text (`user_id`, `key`, `value`); the template belongs to the club database as a whole, not to one user, and a logo blob plus typed fields with `CHECK` constraints do not fit a text value column. |
 | Logo as a file next to the database | A second file that backup, restore, the database switch and the cleanup of copies would all have to know; the backup format would change. |
 | Synced table in the `admin` scope | Needs a sync schema change, an upcaster and the security review of a new synced blob for a cosmetic setting; out of scope for this milestone (#463 "Nicht dabei"). Can be added later as its own decision. |
 | Store the original file and strip metadata | Stripping means parsing every metadata variant of two formats correctly; re-encoding from pixels keeps only what the encoder writes, so nothing can be missed. |
@@ -288,8 +363,9 @@ printed), and the fallback order of section 5.
   network traffic is added. The metadata of the logo file is dropped before
   storage.
 - **Security first.** Only two formats, checked by content; dimensions and
-  size are checked before decoding; the original bytes are never kept or
-  embedded; stored values are checked again before use, and a bad value is
-  left out rather than written into the PDF.
+  size are checked before decoding, and logo processing runs one at a time;
+  the original bytes are never kept or embedded; stored values are
+  size-checked in SQL before loading and checked again before use, and a bad
+  value is left out rather than written into the PDF or served to the UI.
 - **No cost.** No service, account or new dependency: `image/png`,
   `image/jpeg`, `compress/zlib` and `net/http` are in the Go standard library.
