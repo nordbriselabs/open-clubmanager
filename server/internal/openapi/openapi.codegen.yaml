@@ -1692,6 +1692,25 @@ components:
           format: date
       required: [date]
       additionalProperties: false
+    MemberErasureRequest:
+      type: object
+      properties:
+        confirmLastName:
+          type: string
+          description: The member's last name, typed by the user to confirm the erasure; the member's id if the last name is empty.
+      required: [confirmLastName]
+      additionalProperties: false
+    MemberErasureResult:
+      type: object
+      properties:
+        rows:
+          type: integer
+          description: Number of rows purged.
+        scopes:
+          type: array
+          description: Data scopes that received purge ops.
+          items: { type: string }
+      required: [rows, scopes]
   responses:
     NoContent:
       description: Request completed successfully. No response body is returned.
@@ -2167,6 +2186,52 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+  /members/{id}/erasure:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [members]
+      summary: Erase the personal data of a member who has left
+      description: >-
+        Erases the personal data of a member for good (GDPR Art. 17, ADR 0004).
+        The member must have an exit date on or before today or be deleted
+        already; `confirmLastName` must repeat the member's last name (the
+        member's id if the last name is empty). The
+        member and its dependants are deleted (if not done yet), and every row
+        of the member in the tables of ADR 0004 section 3 is purged with
+        `["*"]`: ids, foreign keys and timestamps stay, every other column is
+        cleared, also in the local change history and in the audit log.
+        Finance and SEPA records, app users, app roles and the collaboration
+        ACL are not changed. There is no undo. Only the app role ADMIN on a
+        device that may write `admin` may erase (403 `FORBIDDEN`). If the
+        device may not write a scope the erasure would write, nothing is
+        written and the answer is 403 `READ_ONLY_AREA` naming the scopes in
+        `error`. 409 `MEMBER_NOT_LEFT`: no exit date on or before today and
+        not deleted; 409 `MEMBER_ALREADY_ERASED`; 400
+        `ERASURE_NOT_CONFIRMED`: the confirmation is missing or does not
+        match. 409 `ERASURE_NOT_AVAILABLE`: the device is in a club and this
+        app version does not apply purges yet, so other devices could not
+        receive the purge ops.
+      operationId: eraseMember
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberErasureRequest' }
+      responses:
+        '200':
+          description: The member was erased.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberErasureResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /roles:
     get:
       tags:
@@ -3567,6 +3632,12 @@ paths:
     post:
       tags: [collaboration]
       summary: Create a club for collaboration
+      description: >-
+        Creates a club in a subfolder of the chosen folder. 409
+        `CLUB_EXISTS`: the folder already holds a club. 409
+        `CLUB_CREATE_NOT_AVAILABLE`: members were erased on this device and
+        this app version does not apply purges yet, so devices could not join
+        a club made from this database; nothing is written.
       operationId: createCollaborationClub
       security:
         - bearerAuth: []

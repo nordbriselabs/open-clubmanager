@@ -533,21 +533,29 @@ func writeMemberParts(w *writer, id string, in MemberInput, now string, writable
 // fees, the fee model assignment and inventory loans. A household the member paid for loses its payer.
 func (s *Store) DeleteMember(ctx context.Context, id string) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
-		tombstone := row{"deleted_at": db.Now()}
-		if err := affected(w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, tombstone)); err != nil {
-			return err
-		}
-		for _, table := range []string{"member_contacts", "member_bank_details", "member_roles", "member_groups",
-			"member_sections", "member_honors", "member_membership", "member_qualifications", "household_members",
-			"member_guardians", "event_attendance", "member_fees", "fee_charges", "member_fee_models", "inventory_loans", "member_sepa_mandates"} {
-			if _, err := w.update(table, `member_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
-				return err
-			}
-		}
-		if _, err := w.update("member_guardians", `guardian_member_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
-			return err
-		}
-		_, err := w.update("households", `payer_member_id = ? AND deleted_at IS NULL`, []any{id}, row{"payer_member_id": nil})
-		return err
+		return affected(tombstoneMember(w, id))
 	})
+}
+
+// tombstoneMember tombstones the live rows of a member and of everything that
+// belongs to it (see DeleteMember) and returns the number of member rows it
+// tombstoned (0 if the member was already deleted or does not exist).
+func tombstoneMember(w *writer, id string) (int, error) {
+	tombstone := row{"deleted_at": db.Now()}
+	n, err := w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, tombstone)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	for _, table := range []string{"member_contacts", "member_bank_details", "member_roles", "member_groups",
+		"member_sections", "member_honors", "member_membership", "member_qualifications", "household_members",
+		"member_guardians", "event_attendance", "member_fees", "fee_charges", "member_fee_models", "inventory_loans", "member_sepa_mandates"} {
+		if _, err := w.update(table, `member_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
+			return n, err
+		}
+	}
+	if _, err := w.update("member_guardians", `guardian_member_id = ? AND deleted_at IS NULL`, []any{id}, tombstone); err != nil {
+		return n, err
+	}
+	_, err = w.update("households", `payer_member_id = ? AND deleted_at IS NULL`, []any{id}, row{"payer_member_id": nil})
+	return n, err
 }

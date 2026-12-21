@@ -2,6 +2,7 @@ package collab
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -19,6 +21,29 @@ import (
 // ErrClubExists is returned by Create when the target folder already holds a
 // club; the user probably wants to join it instead (UX F2 step 1).
 var ErrClubExists = errors.New("collab: the folder already contains a club")
+
+// ErrClubCreateNotAvailable is returned by Create while the database holds
+// purge marks (a member was erased in local mode) and this app version does
+// not apply purges yet: the first snapshots of the club would carry the
+// marks, and every joining device would refuse them (engine.PurgesApplied).
+var ErrClubCreateNotAvailable = errors.New("collab: a club cannot be created from a database with erased members in this app version")
+
+// refuseCreateWithPurges returns ErrClubCreateNotAvailable if a club created
+// from conn now could not be joined (see ErrClubCreateNotAvailable).
+func refuseCreateWithPurges(ctx context.Context, conn *sql.DB) error {
+	if engine.PurgesApplied() {
+		return nil
+	}
+	var marks bool
+	if err := conn.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sync_field_clock WHERE purged = 1)`).Scan(&marks); err != nil {
+		return err
+	}
+	if marks {
+		return ErrClubCreateNotAvailable
+	}
+	return nil
+}
 
 // ClubFolderName is the subfolder Create makes inside the chosen folder.
 func ClubFolderName(clubName string) string {
@@ -60,7 +85,11 @@ type CreateResult struct {
 func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceName, password string) (*CreateResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.current(); err != nil {
+	conn, err := s.current()
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseCreateWithPurges(ctx, conn); err != nil {
 		return nil, err
 	}
 	info, err := CheckFolder(folder)

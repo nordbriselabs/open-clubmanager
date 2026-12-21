@@ -1110,6 +1110,7 @@
             "WRONG_PASSWORD": "The password is not correct.",
             "LOCAL_DATA": "There is already club data on this device.",
             "CLUB_EXISTS": "There is already a club in this folder. Choose “I have an invite” to join it.",
+            "CLUB_CREATE_NOT_AVAILABLE": "Members were erased for good on this device. This app version cannot set up a shared club from it yet, because other devices could not join it. Nothing was changed. Please update the app once a new version is available.",
             "FOLDER_MISSING": "This folder does not exist.",
             "FOLDER_NOT_WRITABLE": "Open ClubManager cannot write to this folder.",
             "NO_CLUB_IN_FOLDER": "There is no club in this folder.",

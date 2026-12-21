@@ -1210,6 +1210,39 @@ or by a rebuild are in place, #371, #372, #373). The removal of traces in
 `audit_log` and `sync_conflicts` (rule 5, #375) and the carry-over to a
 restored database (rule 7, #376) land before or with it.
 
+**Implementation status: erasing a member** (`POST /members/{id}/erasure`,
+#338). The server erases a member in one transaction: it tombstones the
+member and its dependants (if not done yet), writes one `["*"]` purge op per
+row of the member in the tables of ADR 0004 section 3, applies it locally
+like a received purge (erased values, marks, rule 5 for `sync_history`,
+`sync_outbox` and `sync_pending`) and sets `audit_log.data` to `NULL` for
+entries that name the member or one of its purged rows. If the device cannot
+write a scope the erasure would write (one that holds rows of the member on
+this device, or that the tombstones touch), nothing is written and the answer
+names the scope; rows of scopes the device cannot read are not on it and stay
+for "erasure incomplete" (not built yet). In a club the erasure is refused
+while application of purges is gated, because other devices would stop at
+the purge ops (the switch above); in local mode it is available. From then on
+the store refuses local writes that would reference the erased member (a new
+row, a foreign key naming it, or reviving a tombstoned row that names it).
+Uniqueness conflicts (`sync_conflicts`) of the purged rows are re-checked in
+the same transaction ([§14.2](#142-unique-values)); entries for the old value
+of the member go away with it. The connection runs with
+`PRAGMA secure_delete = ON`, and after the erasure the server runs
+`PRAGMA wal_checkpoint(TRUNCATE)` (a failure, for example while a backup
+reads the file, is logged by the member's id; the next checkpoint copies the
+pages). A member without a last name (legacy import) is confirmed with its
+id. While application of purges is gated, a database with purge marks cannot
+be turned into a club (409 `CLUB_CREATE_NOT_AVAILABLE`): the first snapshots
+would carry the marks, and joining devices would not use them.
+
+Not covered yet: legacy audit entries whose id could not be mapped
+(`entity_id` `legacy:<n>`) keep their `data`, the opt-in choice of ADR 0004
+section 2.2 is not built; backups written before the erasure still hold the
+values, and the carry-over of purges to a restored database (rule 7, #376) is
+open; "erasure incomplete" for rows of scopes the device cannot read is not
+built; copies outside the protocol (below) are out of reach.
+
 Erasing a member requires that the member has left (exit date on or before
 today) or is already deleted, the app role ADMIN on a device with `rw` on
 `admin`, and an explicit confirmation; the app never erases by itself. A

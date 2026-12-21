@@ -36,6 +36,12 @@ func TestOpenConfiguresConnection(t *testing.T) {
 	if err := conn.QueryRow(`PRAGMA busy_timeout`).Scan(&timeout); err != nil || timeout != int(busyTimeout.Milliseconds()) {
 		t.Errorf("busy_timeout = %d (%v), want %d", timeout, err, busyTimeout.Milliseconds())
 	}
+	// Deleted content is overwritten, so erased values do not stay in free
+	// pages (ADR 0004 section 2.2).
+	var secureDelete int
+	if err := conn.QueryRow(`PRAGMA secure_delete`).Scan(&secureDelete); err != nil || secureDelete != 1 {
+		t.Errorf("secure_delete = %d (%v), want 1", secureDelete, err)
+	}
 
 	// Foreign keys are enforced.
 	_, err := conn.Exec(`INSERT INTO member_contacts (member_id) VALUES ('missing')`)

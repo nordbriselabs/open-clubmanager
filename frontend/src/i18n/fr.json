@@ -1707,6 +1707,7 @@
             "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
         "errors": {
+            "CLUB_CREATE_NOT_AVAILABLE": "Des membres ont été effacés définitivement sur cet appareil. Cette version de l'application ne peut pas encore en faire une association partagée, car les autres appareils ne pourraient pas la rejoindre. Rien n'a été modifié. Veuillez mettre l'application à jour dès qu'une nouvelle version est disponible.",
             "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage.",
             "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",
             "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour.",

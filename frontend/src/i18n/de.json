@@ -1110,6 +1110,7 @@
             "WRONG_PASSWORD": "Das Passwort stimmt nicht.",
             "LOCAL_DATA": "Auf diesem Gerät gibt es schon Vereinsdaten.",
             "CLUB_EXISTS": "In diesem Ordner gibt es schon einen Verein. Wähle „Ich habe eine Einladung“, um ihm beizutreten.",
+            "CLUB_CREATE_NOT_AVAILABLE": "Auf diesem Gerät wurden Mitglieder endgültig gelöscht. Mit dieser App-Version kann daraus noch kein gemeinsamer Verein eingerichtet werden, weil andere Geräte ihm sonst nicht beitreten könnten. Es wurde nichts geändert. Bitte aktualisiere die App, sobald eine neue Version verfügbar ist.",
             "FOLDER_MISSING": "Diesen Ordner gibt es nicht.",
             "FOLDER_NOT_WRITABLE": "Auf diesen Ordner kann Open ClubManager nicht schreiben.",
             "NO_CLUB_IN_FOLDER": "In diesem Ordner ist kein Verein.",

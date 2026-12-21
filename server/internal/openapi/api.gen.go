@@ -1053,6 +1053,21 @@ type MemberCreateRequest struct {
 	Street          *string                 `json:"street,omitempty"`
 }
 
+// MemberErasureRequest defines model for MemberErasureRequest.
+type MemberErasureRequest struct {
+	// ConfirmLastName The member's last name, typed by the user to confirm the erasure; the member's id if the last name is empty.
+	ConfirmLastName string `json:"confirmLastName"`
+}
+
+// MemberErasureResult defines model for MemberErasureResult.
+type MemberErasureResult struct {
+	// Rows Number of rows purged.
+	Rows int `json:"rows"`
+
+	// Scopes Data scopes that received purge ops.
+	Scopes []string `json:"scopes"`
+}
+
 // MemberFee defines model for MemberFee.
 type MemberFee struct {
 	Amount      float32       `json:"amount"`
@@ -1541,6 +1556,9 @@ type CreateMemberJSONRequestBody = MemberCreateRequest
 // UpdateMemberJSONRequestBody defines body for UpdateMember for application/json ContentType.
 type UpdateMemberJSONRequestBody = MemberUpdateRequest
 
+// EraseMemberJSONRequestBody defines body for EraseMember for application/json ContentType.
+type EraseMemberJSONRequestBody = MemberErasureRequest
+
 // UpsertPreferenceJSONRequestBody defines body for UpsertPreference for application/json ContentType.
 type UpsertPreferenceJSONRequestBody = UpsertUserPreferenceRequest
 
@@ -1880,6 +1898,9 @@ type ServerInterface interface {
 	// Update a member
 	// (PUT /members/{id})
 	UpdateMember(w http.ResponseWriter, r *http.Request, id string)
+	// Erase the personal data of a member who has left
+	// (POST /members/{id}/erasure)
+	EraseMember(w http.ResponseWriter, r *http.Request, id string)
 	// List stored user preferences
 	// (GET /preferences)
 	ListPreferences(w http.ResponseWriter, r *http.Request)
@@ -2402,6 +2423,12 @@ func (_ Unimplemented) GetMemberById(w http.ResponseWriter, r *http.Request, id 
 // Update a member
 // (PUT /members/{id})
 func (_ Unimplemented) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Erase the personal data of a member who has left
+// (POST /members/{id}/erasure)
+func (_ Unimplemented) EraseMember(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4526,6 +4553,38 @@ func (siw *ServerInterfaceWrapper) UpdateMember(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// EraseMember operation middleware
+func (siw *ServerInterfaceWrapper) EraseMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EraseMember(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPreferences operation middleware
 func (siw *ServerInterfaceWrapper) ListPreferences(w http.ResponseWriter, r *http.Request) {
 
@@ -5683,6 +5742,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/members/{id}", wrapper.UpdateMember)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/members/{id}/erasure", wrapper.EraseMember)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/preferences", wrapper.ListPreferences)
@@ -9779,6 +9841,113 @@ func (response UpdateMember500JSONResponse) VisitUpdateMemberResponse(w http.Res
 	return err
 }
 
+type EraseMemberRequestObject struct {
+	Id   string `json:"id"`
+	Body *EraseMemberJSONRequestBody
+}
+
+type EraseMemberResponseObject interface {
+	VisitEraseMemberResponse(w http.ResponseWriter) error
+}
+
+type EraseMember200JSONResponse MemberErasureResult
+
+func (response EraseMember200JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response EraseMember400JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response EraseMember401JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response EraseMember403JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response EraseMember404JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember409JSONResponse struct{ ConflictJSONResponse }
+
+func (response EraseMember409JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseMember500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response EraseMember500JSONResponse) VisitEraseMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPreferencesRequestObject struct {
 }
 
@@ -11371,6 +11540,9 @@ type StrictServerInterface interface {
 	// Update a member
 	// (PUT /members/{id})
 	UpdateMember(ctx context.Context, request UpdateMemberRequestObject) (UpdateMemberResponseObject, error)
+	// Erase the personal data of a member who has left
+	// (POST /members/{id}/erasure)
+	EraseMember(ctx context.Context, request EraseMemberRequestObject) (EraseMemberResponseObject, error)
 	// List stored user preferences
 	// (GET /preferences)
 	ListPreferences(ctx context.Context, request ListPreferencesRequestObject) (ListPreferencesResponseObject, error)
@@ -13421,6 +13593,39 @@ func (sh *strictHandler) UpdateMember(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMemberResponseObject); ok {
 		if err := validResponse.VisitUpdateMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EraseMember operation middleware
+func (sh *strictHandler) EraseMember(w http.ResponseWriter, r *http.Request, id string) {
+	var request EraseMemberRequestObject
+
+	request.Id = id
+
+	var body EraseMemberJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EraseMember(ctx, request.(EraseMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EraseMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EraseMemberResponseObject); ok {
+		if err := validResponse.VisitEraseMemberResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

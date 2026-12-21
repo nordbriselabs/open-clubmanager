@@ -24,3 +24,10 @@ package engine
 // It is a variable, not a constant, only so that the tests of this package
 // can run application end to end; no production code assigns it.
 var applyPurges = false
+
+// PurgesApplied reports whether this app applies received purges
+// (applyPurges). While it does not, a device in a club must not write purge
+// ops either: every other device of the same version would stop at the
+// segment that carries them, and with it at every later change of this
+// device in that scope.
+func PurgesApplied() bool { return applyPurges }
