@@ -36,6 +36,10 @@ const purgeSchema = replica.PurgeSchema
 // tasks.linked_inventory_id (#472).
 const taskInventorySchema = 10
 
+// resolutionElectionSchema is the schema version that adds the columns
+// assembly_resolutions.election_role_id and election_member_id (#323).
+const resolutionElectionSchema = 11
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
@@ -56,6 +60,9 @@ var upcasters = map[int]func([]op.Op) ([]op.Op, error){
 	purgeSchema - 1:       upcastNoPurge,
 	// A missing column keeps its value, on insert NULL (no link).
 	taskInventorySchema - 1: upcastAddedColumns(map[string][]string{"tasks": {"linked_inventory_id"}}),
+	// Missing columns keep their values, on insert NULL (no election).
+	resolutionElectionSchema - 1: upcastAddedColumns(map[string][]string{
+		"assembly_resolutions": {"election_role_id", "election_member_id"}}),
 }
 
 // upcastNoPurge is the upcaster to the version that introduces purges: ops

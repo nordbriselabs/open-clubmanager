@@ -1,29 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     Alert,
+    Autocomplete,
     Box,
     Button,
+    Checkbox,
     Chip,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControlLabel,
     IconButton,
     MenuItem,
     TextField,
     Tooltip,
     Typography,
 } from '@mui/material';
-import { Delete, Edit, WarningAmber } from '@mui/icons-material';
+import { Delete, Edit, HowToRegOutlined, WarningAmber } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import {
     MAX_RESOLUTION_TEXT,
     MAX_VOTES,
     Resolution,
+    ResolutionElection,
     ResolutionInput,
     ResolutionOutcome,
     suggestOutcome,
 } from '../../api/assemblies';
+import { fetchMembers } from '../../api/members';
+import { fetchRoleMembers, fetchRoles } from '../../api/roles';
+import { Member, MemberSummary, Role } from '../../api/types';
 
 /** Whether text is a whole number of votes (0 to MAX_VOTES). */
 const validVotes = (text: string) => {
@@ -31,13 +38,54 @@ const validVotes = (text: string) => {
     return text.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_VOTES;
 };
 
-/** The resolutions of one agenda item, each with votes, outcome and the warning on too many votes. */
-export function ResolutionItems({ resolutions, presentCount, canEdit, onEdit, onDelete }: {
+/** The elected member's name, or a note when the member is gone. */
+function electedName(e: ResolutionElection, removed: string) {
+    return e.memberRemoved ? removed : `${e.memberFirstName} ${e.memberLastName}`.trim();
+}
+
+/** The office of an election, or a note when the role is gone. */
+function officeName(e: ResolutionElection, removed: string) {
+    return e.roleRemoved ? removed : e.roleName;
+}
+
+/** The election of a resolution: who was elected to which office, and whether it was taken over. */
+function ElectionLine({ resolution, canEdit, onApply }: {
+    resolution: Resolution;
+    canEdit: boolean;
+    onApply: (r: Resolution) => void;
+}) {
+    const { t } = useTranslation();
+    const e = resolution.election;
+    if (!e) return null;
+    const gone = e.roleRemoved || e.memberRemoved;
+    return (
+        <Box display="flex" flexWrap="wrap" alignItems="center" gap={1} mt={0.5}>
+            <Typography variant="body2" display="flex" alignItems="center" gap={0.5}>
+                <HowToRegOutlined fontSize="small" />
+                {t('assemblies.elections.summary', {
+                    member: electedName(e, t('assemblies.elections.memberRemoved')),
+                    role: officeName(e, t('assemblies.elections.roleRemoved')),
+                })}
+            </Typography>
+            {e.held && <Chip size="small" color="success" variant="outlined" label={t('assemblies.elections.held')} />}
+            {!e.held && gone && (
+                <Typography variant="body2" color="text.secondary">{t('assemblies.elections.gone')}</Typography>
+            )}
+            {!e.held && !gone && canEdit && resolution.outcome === 'adopted' && (
+                <Button size="small" onClick={() => onApply(resolution)}>{t('assemblies.elections.apply')}</Button>
+            )}
+        </Box>
+    );
+}
+
+/** The resolutions of one agenda item, each with votes, outcome, election and the warning on too many votes. */
+export function ResolutionItems({ resolutions, presentCount, canEdit, onEdit, onDelete, onApply }: {
     resolutions: Resolution[];
     presentCount: number | null;
     canEdit: boolean;
     onEdit: (r: Resolution) => void;
     onDelete: (r: Resolution) => void;
+    onApply: (r: Resolution) => void;
 }) {
     const { t } = useTranslation();
     if (resolutions.length === 0) return null;
@@ -71,9 +119,76 @@ export function ResolutionItems({ resolutions, presentCount, canEdit, onEdit, on
                             </Typography>
                         )}
                     </Box>
+                    <ElectionLine resolution={r} canEdit={canEdit} onApply={onApply} />
                 </Box>
             ))}
         </Box>
+    );
+}
+
+/**
+ * Asks for the explicit confirmation before an adopted election is taken over
+ * as a club office, and whether previous holders leave the office.
+ */
+export function ApplyElectionDialog({ resolution, onClose, onConfirm }: {
+    resolution: Resolution;
+    onClose: () => void;
+    onConfirm: (removePreviousHolders: boolean) => Promise<void>;
+}) {
+    const { t } = useTranslation();
+    const e = resolution.election;
+    const [holders, setHolders] = useState<MemberSummary[] | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [removePrevious, setRemovePrevious] = useState(false);
+    const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        if (!e) return;
+        let current = true;
+        fetchRoleMembers(e.roleId)
+            .then((list) => { if (current) setHolders(list.filter((m) => m.id !== e.memberId)); })
+            .catch(() => { if (current) setFailed(true); });
+        return () => { current = false; };
+    }, [e]);
+
+    if (!e) return null;
+    const member = electedName(e, t('assemblies.elections.memberRemoved'));
+    const role = officeName(e, t('assemblies.elections.roleRemoved'));
+    return (
+        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+            <DialogTitle>{t('assemblies.elections.applyTitle')}</DialogTitle>
+            <DialogContent>
+                <Box display="flex" flexDirection="column" gap={2} mt={1}>
+                    <Typography>{t('assemblies.elections.applyText', { member, role })}</Typography>
+                    {failed && <Alert severity="warning">{t('assemblies.elections.holdersFailed')}</Alert>}
+                    {holders && holders.length === 0 && (
+                        <Typography variant="body2" color="text.secondary">{t('assemblies.elections.noPreviousHolders', { role })}</Typography>
+                    )}
+                    {holders && holders.length > 0 && (
+                        <Box>
+                            <Typography variant="body2">{t('assemblies.elections.previousHolders', { role })}</Typography>
+                            <Typography variant="body2" component="ul" sx={{ mt: 0.5, mb: 1, pl: 3 }}>
+                                {holders.map((m) => <li key={m.id}>{`${m.firstName} ${m.lastName} (${m.number})`}</li>)}
+                            </Typography>
+                            <FormControlLabel
+                                control={<Checkbox checked={removePrevious} onChange={(ev) => setRemovePrevious(ev.target.checked)} />}
+                                label={t('assemblies.elections.removePrevious', { count: holders.length })} />
+                        </Box>
+                    )}
+                    <Typography variant="body2" color="text.secondary">{t('assemblies.elections.appRolesUnchanged')}</Typography>
+                </Box>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>{t('buttons.abort')}</Button>
+                <Button variant="contained" disabled={busy || (holders === null && !failed)}
+                        onClick={() => {
+                            setBusy(true);
+                            void onConfirm(removePrevious && (holders?.length ?? 0) > 0).finally(() => setBusy(false));
+                        }}>
+                    {t('assemblies.elections.confirm')}
+                </Button>
+            </DialogActions>
+        </Dialog>
     );
 }
 
@@ -92,13 +207,36 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
     const [abstain, setAbstain] = useState(resolution ? String(resolution.votesAbstain) : '0');
     // An existing resolution keeps its confirmed outcome; a new one follows the suggestion until the user picks one.
     const [chosen, setChosen] = useState<ResolutionOutcome | null>(resolution?.outcome ?? null);
+    const stored = resolution?.election ?? null;
+    const [isElection, setIsElection] = useState(stored !== null);
+    const [roleId, setRoleId] = useState(stored?.roleId ?? '');
+    const [memberId, setMemberId] = useState(stored?.memberId ?? '');
+    const [roles, setRoles] = useState<Role[]>([]);
+    const [members, setMembers] = useState<Member[]>([]);
+
+    useEffect(() => {
+        let current = true;
+        fetchRoles().then((r) => { if (current) setRoles(r); }).catch(() => undefined);
+        fetchMembers().then((m) => { if (current) setMembers(m); }).catch(() => undefined);
+        return () => { current = false; };
+    }, []);
 
     const votesValid = [yes, no, abstain].every(validVotes);
     const suggestion = suggestOutcome(Number(yes) || 0, Number(no) || 0);
     const outcome = chosen ?? suggestion;
     const total = (Number(yes) || 0) + (Number(no) || 0) + (Number(abstain) || 0);
     const exceeds = votesValid && presentCount !== null && total > presentCount;
-    const valid = text.trim() !== '' && text.trim().length <= MAX_RESOLUTION_TEXT && votesValid;
+    const electionValid = !isElection || (roleId !== '' && memberId !== '');
+    const valid = text.trim() !== '' && text.trim().length <= MAX_RESOLUTION_TEXT && votesValid && electionValid;
+    // An unchanged election is left out, so the server keeps it even when its
+    // role or member was deleted since; null clears it.
+    const election = (): ResolutionInput['election'] => {
+        if (!isElection) return null;
+        if (stored && stored.roleId === roleId && stored.memberId === memberId) return undefined;
+        return { roleId, memberId };
+    };
+    const memberLabel = (m: Member) => `${m.firstName ?? ''} ${m.lastName ?? ''} (${m.number ?? ''})`;
+    const storedGone = stored !== null && stored.roleId === roleId && stored.memberId === memberId && (stored.roleRemoved || stored.memberRemoved);
 
     const votesField = (label: string, value: string, set: (v: string) => void) => (
         <TextField size="small" type="number" required label={label} value={value} onChange={(e) => set(e.target.value)}
@@ -128,6 +266,23 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
                         <MenuItem value="adopted">{t('assemblies.resolutions.adopted')}</MenuItem>
                         <MenuItem value="rejected">{t('assemblies.resolutions.rejected')}</MenuItem>
                     </TextField>
+                    <FormControlLabel
+                        control={<Checkbox checked={isElection} onChange={(e) => setIsElection(e.target.checked)} />}
+                        label={t('assemblies.elections.isElection')} />
+                    {isElection && (
+                        <Box display="flex" flexDirection="column" gap={2}>
+                            <Autocomplete options={roles} value={roles.find((r) => r.id === roleId) ?? null}
+                                          onChange={(_e, v) => setRoleId(v?.id ?? '')} getOptionLabel={(r) => r.name}
+                                          renderInput={(p) => <TextField {...p} required label={t('assemblies.elections.role')} />} />
+                            <Autocomplete options={members} value={members.find((m) => m.id === memberId) ?? null}
+                                          onChange={(_e, v) => setMemberId(v?.id ?? '')} getOptionLabel={memberLabel}
+                                          renderInput={(p) => <TextField {...p} required label={t('assemblies.elections.member')} />} />
+                            {storedGone && (
+                                <Typography variant="body2" color="text.secondary">{t('assemblies.elections.gone')}</Typography>
+                            )}
+                            <Typography variant="body2" color="text.secondary">{t('assemblies.elections.markHint')}</Typography>
+                        </Box>
+                    )}
                     {exceeds && (
                         <Alert severity="warning">{t('assemblies.resolutions.exceedsPresent', { votes: total, present: presentCount })}</Alert>
                     )}
@@ -139,7 +294,8 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button variant="contained" disabled={!valid}
-                        onClick={() => void onSave({ text: text.trim(), votesYes: Number(yes), votesNo: Number(no), votesAbstain: Number(abstain), outcome })}>
+                        onClick={() => void onSave({ text: text.trim(), votesYes: Number(yes), votesNo: Number(no), votesAbstain: Number(abstain), outcome,
+                            election: election() })}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

@@ -1646,6 +1646,31 @@
             "noAttendance": "Without attendance recorded on the day of the meeting, the votes cannot be compared with the voters present.",
             "loadFailed": "The resolutions could not be loaded."
         },
+        "elections": {
+            "isElection": "This resolution is an election",
+            "role": "Office",
+            "member": "Elected member",
+            "markHint": "The office is only assigned when you explicitly take the election over after saving.",
+            "summary": "Election: {{member}} as {{role}}",
+            "memberRemoved": "deleted member",
+            "roleRemoved": "deleted office",
+            "gone": "The office or the member was deleted; the election cannot be taken over.",
+            "held": "Office assigned",
+            "apply": "Take over as office",
+            "applyTitle": "Take over the election result as office",
+            "applyText": "{{member}} will be assigned the office {{role}}.",
+            "previousHolders": "Currently holding the office {{role}}:",
+            "noPreviousHolders": "Nobody holds the office {{role}} yet.",
+            "removePrevious_one": "Remove the previous holder from the office",
+            "removePrevious_other": "Remove the previous holders ({{count}}) from the office",
+            "holdersFailed": "The previous holders could not be loaded; they keep the office.",
+            "appRolesUnchanged": "User accounts, app roles and collaboration permissions stay unchanged.",
+            "confirm": "Take over",
+            "applied": "The election result was assigned as office.",
+            "appliedRemoved_one": "The election result was assigned as office; {{count}} previous holder was removed from the office.",
+            "appliedRemoved_other": "The election result was assigned as office; {{count}} previous holders were removed from the office.",
+            "applyFailed": "The election result could not be taken over."
+        },
         "fields": {
             "title": "Title",
             "description": "Explanation"

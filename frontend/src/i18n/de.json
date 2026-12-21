@@ -1646,6 +1646,31 @@
             "noAttendance": "Ohne erfasste Anwesenheit am Versammlungstag kann die Stimmenzahl nicht mit den anwesenden Stimmberechtigten verglichen werden.",
             "loadFailed": "Die Beschlüsse konnten nicht geladen werden."
         },
+        "elections": {
+            "isElection": "Dieser Beschluss ist eine Wahl",
+            "role": "Amt",
+            "member": "Gewähltes Mitglied",
+            "markHint": "Das Amt wird erst eingetragen, wenn du die Wahl nach dem Speichern ausdrücklich übernimmst.",
+            "summary": "Wahl: {{member}} als {{role}}",
+            "memberRemoved": "gelöschtes Mitglied",
+            "roleRemoved": "gelöschtes Amt",
+            "gone": "Amt oder Mitglied wurde gelöscht; die Wahl kann nicht übernommen werden.",
+            "held": "Im Amt eingetragen",
+            "apply": "Als Amt übernehmen",
+            "applyTitle": "Wahlergebnis als Amt übernehmen",
+            "applyText": "{{member}} wird beim Mitglied als {{role}} eingetragen.",
+            "previousHolders": "Bisher im Amt {{role}}:",
+            "noPreviousHolders": "Bisher hat niemand das Amt {{role}}.",
+            "removePrevious_one": "Bisherigen Inhaber aus dem Amt entfernen",
+            "removePrevious_other": "Bisherige Inhaber ({{count}}) aus dem Amt entfernen",
+            "holdersFailed": "Die bisherigen Inhaber konnten nicht geladen werden; sie behalten das Amt.",
+            "appRolesUnchanged": "Benutzerkonten, App-Rollen und Rechte im Abgleich bleiben unverändert.",
+            "confirm": "Übernehmen",
+            "applied": "Das Wahlergebnis wurde als Amt eingetragen.",
+            "appliedRemoved_one": "Das Wahlergebnis wurde als Amt eingetragen; {{count}} bisheriger Inhaber wurde aus dem Amt entfernt.",
+            "appliedRemoved_other": "Das Wahlergebnis wurde als Amt eingetragen; {{count}} bisherige Inhaber wurden aus dem Amt entfernt.",
+            "applyFailed": "Das Wahlergebnis konnte nicht übernommen werden."
+        },
         "fields": {
             "title": "Titel",
             "description": "Erläuterung"

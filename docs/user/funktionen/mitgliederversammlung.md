@@ -63,6 +63,20 @@ Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfass
 
 Erfasst werden nur die ausgezählten Ergebnisse, keine einzelnen Stimmen. Geheime oder elektronische Abstimmungen bietet Open ClubManager nicht an.
 
+## Wahlen als Vereinsamt übernehmen
+
+Wählt die Versammlung jemanden in ein Amt (z. B. Kassenwart), kannst du das Ergebnis beim Mitglied eintragen lassen:
+
+1. Erfasse den Beschluss wie oben und hake **Dieser Beschluss ist eine Wahl** an.
+2. Wähle das **Amt** (eine Rolle der [Vereinsstruktur](vereinsstruktur.md)) und das **gewählte Mitglied** und speichere. Damit ist die Wahl nur festgehalten; am Mitglied ändert sich noch nichts.
+3. Ist die Wahl **angenommen**, steht beim Beschluss **Als Amt übernehmen**. Ein Klick öffnet eine Rückfrage: Sie zeigt, wer das Amt bisher hat. Hake **Bisherige Inhaber aus dem Amt entfernen** nur an, wenn sie das Amt abgeben; sonst behalten sie es.
+4. Mit **Übernehmen** wird das Amt beim Mitglied eingetragen. Der Beschluss zeigt dann **Im Amt eingetragen**.
+
+Ohne deine Bestätigung wird nichts eingetragen. Abgelehnte Wahlen lassen sich nicht übernehmen. Wurde das Amt oder das Mitglied inzwischen gelöscht, zeigt der Beschluss das an, und die Wahl kann nicht übernommen werden.
+
+!!! note "Nur das Vereinsamt"
+    Übernommen wird nur das Amt in der Mitgliederverwaltung. Benutzerkonten, App-Rollen (z. B. Kassierer) und die Rechte in der [Zusammenarbeit](../zusammenarbeit/index.md) ändern sich dadurch nicht. Soll die neue Kassenwartin auch in der App arbeiten, richtet ein Administrator das wie gewohnt ein.
+
 ## Einladung als PDF
 
 **Einladung als PDF** erstellt die Einladung direkt auf deinem Rechner: mit Vereinsname, Titel, Datum, Uhrzeit (nicht bei ganztägigen Versammlungen), Ort und der durchnummerierten Tagesordnung samt Erläuterungen. Der Vereinsname steht oben auf jeder Seite. Ist noch keine Tagesordnung angelegt, steht dort „Die Tagesordnung folgt.“ Die Einladung entsteht in der Sprache der App (Deutsch, Englisch oder Französisch).
@@ -149,6 +163,8 @@ Das Protokoll dürfen alle Rollen erstellen, die die Versammlung sehen dürfen.
 | **Kassenwart** | ansehen | ansehen, herunterladen | erfassen |
 | **Nur lesen** | ansehen | ansehen, herunterladen | ansehen |
 | **Trainer** | ansehen | ansehen, herunterladen | nur die Beschlussfähigkeit sehen |
+
+Wahlen als Vereinsamt übernehmen dürfen wie Beschlüsse nur **Administrator** und **Schriftführer**.
 
 Bei [Zusammenarbeit](../zusammenarbeit/index.md) braucht das Gerät außerdem Schreibrecht auf die Mitgliederdaten; sonst ist die Seite nur lesbar. Versammlungen, Tagesordnung, Beschlüsse, Mindestalter, Quorum und Anwesenheit werden wie Termine verschlüsselt zwischen den Geräten abgeglichen. Ein Gerät mit einer älteren Version von Open ClubManager sieht sie erst nach seinem Update (siehe [Versionshinweise](../migration/versionshinweise.md)).
 

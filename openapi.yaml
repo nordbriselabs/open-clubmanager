@@ -1953,7 +1953,62 @@ components:
             members entitled to vote are recorded present at the meeting
             (`presentCount`). Never true while no one is recorded present. A
             warning only; the votes are saved.
-      required: [id, agendaItemId, text, votesYes, votesNo, votesAbstain, outcome, suggestedOutcome, exceedsPresent]
+        election:
+          allOf: [{ $ref: '#/components/schemas/ResolutionElection' }]
+          nullable: true
+          description: Set when the resolution elects a member to a club office; null otherwise.
+      required: [id, agendaItemId, text, votesYes, votesNo, votesAbstain, outcome, suggestedOutcome, exceedsPresent, election]
+    ResolutionElection:
+      type: object
+      description: >-
+        The election of a resolution: a club office (role of the club
+        structure, never an app role) and the elected member. Names are empty
+        and `roleRemoved` or `memberRemoved` is true when the role or member
+        is deleted or not on this device.
+      properties:
+        roleId: { type: string }
+        roleName: { type: string }
+        roleRemoved: { type: boolean }
+        memberId: { type: string }
+        memberFirstName: { type: string }
+        memberLastName: { type: string }
+        memberRemoved: { type: boolean }
+        held:
+          type: boolean
+          description: True when the member currently holds the role.
+      required: [roleId, roleName, roleRemoved, memberId, memberFirstName, memberLastName, memberRemoved, held]
+    ElectionInput:
+      type: object
+      properties:
+        roleId: { type: string, minLength: 1 }
+        memberId: { type: string, minLength: 1 }
+      required: [roleId, memberId]
+      additionalProperties: false
+    ApplyElectionRequest:
+      type: object
+      properties:
+        confirm:
+          type: boolean
+          description: Must be true; the user explicitly confirmed taking the election over.
+        removePreviousHolders:
+          type: boolean
+          default: false
+          description: Remove every other member from the role. Otherwise previous holders keep it.
+      required: [confirm]
+      additionalProperties: false
+    ElectionResult:
+      type: object
+      properties:
+        roleId: { type: string }
+        memberId: { type: string }
+        alreadyHeld:
+          type: boolean
+          description: The member held the role before.
+        removedMemberIds:
+          type: array
+          items: { type: string }
+          description: Previous holders removed from the role.
+      required: [roleId, memberId, alreadyHeld, removedMemberIds]
     ResolutionList:
       type: object
       properties:
@@ -1973,13 +2028,21 @@ components:
       required: [eventId, presentCount, resolutions]
     ResolutionInput:
       type: object
-      description: The server trims the text. All fields are required.
+      description: The server trims the text. All fields but `election` are required.
       properties:
         text: { type: string, minLength: 1, maxLength: 5000 }
         votesYes: { type: integer, minimum: 0, maximum: 1000000 }
         votesNo: { type: integer, minimum: 0, maximum: 1000000 }
         votesAbstain: { type: integer, minimum: 0, maximum: 1000000 }
         outcome: { $ref: '#/components/schemas/ResolutionOutcome' }
+        election:
+          allOf: [{ $ref: '#/components/schemas/ElectionInput' }]
+          nullable: true
+          description: >-
+            Marks the resolution as an election of a live member to a live
+            role (400 otherwise). Left out: a change keeps the stored
+            election, a new resolution has none. Null: no election. Marking
+            an election does not change who holds the role.
       required: [text, votesYes, votesNo, votesAbstain, outcome]
       additionalProperties: false
     TaskStatus:
@@ -5392,6 +5455,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/resolutions/{resolutionId}/apply-election:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: resolutionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [assemblies]
+      summary: Take an election over as club office
+      description: >-
+        Assigns the role of an adopted election to the elected member
+        (`member_roles`). Previous holders keep the role unless
+        `removePreviousHolders` is true. Changes no user accounts, app roles
+        or collaboration permissions. Only the app roles ADMIN and SECRETARY
+        on a device that may write `members.core`. 400 with code
+        `CONFIRMATION_REQUIRED` without `confirm: true`; 409 with code
+        `NOT_AN_ELECTION`, `ELECTION_NOT_ADOPTED` or `ELECTION_TARGET_GONE`
+        (role or member deleted). Nothing is written then. Repeating it
+        changes nothing.
+      operationId: applyElection
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyElectionRequest' }
+      responses:
+        '200':
+          description: The election was taken over.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ElectionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /assemblies/{eventId}/voting-roll:
     parameters:
       - { name: eventId, in: path, required: true, schema: { type: string } }

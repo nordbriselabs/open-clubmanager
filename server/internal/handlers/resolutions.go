@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
@@ -30,6 +33,29 @@ type resolutionJSON struct {
 	// entitled to vote are recorded present at the meeting. Never true
 	// without attendance.
 	ExceedsPresent bool `json:"exceedsPresent"`
+	// Election is set when the resolution elects a member to a club office;
+	// null otherwise.
+	Election *electionJSON `json:"election"`
+}
+
+// electionJSON is the election of a resolution: club office (roles) and
+// elected member. Names are empty and *Removed true when the role or member
+// is deleted or not on this device.
+type electionJSON struct {
+	RoleID          string `json:"roleId"`
+	RoleName        string `json:"roleName"`
+	RoleRemoved     bool   `json:"roleRemoved"`
+	MemberID        string `json:"memberId"`
+	MemberFirstName string `json:"memberFirstName"`
+	MemberLastName  string `json:"memberLastName"`
+	MemberRemoved   bool   `json:"memberRemoved"`
+	// Held reports whether the member currently holds the office.
+	Held bool `json:"held"`
+}
+
+type electionRequest struct {
+	RoleID   string `json:"roleId"`
+	MemberID string `json:"memberId"`
 }
 
 type resolutionListJSON struct {
@@ -47,12 +73,39 @@ type resolutionRequest struct {
 	VotesNo      *int   `json:"votesNo"`
 	VotesAbstain *int   `json:"votesAbstain"`
 	Outcome      string `json:"outcome"`
+	// Election is absent to keep the stored election (on create: none),
+	// null to clear it, or an object to set it.
+	Election json.RawMessage `json:"election"`
 }
 
 func toResolutionJSON(r store.Resolution, present *int) resolutionJSON {
-	return resolutionJSON{ID: r.ID, AgendaItemID: r.AgendaItemID, Text: r.Text, VotesYes: r.VotesYes, VotesNo: r.VotesNo,
+	out := resolutionJSON{ID: r.ID, AgendaItemID: r.AgendaItemID, Text: r.Text, VotesYes: r.VotesYes, VotesNo: r.VotesNo,
 		VotesAbstain: r.VotesAbstain, Outcome: r.Outcome, SuggestedOutcome: store.SuggestOutcome(r.VotesYes, r.VotesNo),
 		ExceedsPresent: present != nil && r.Votes() > *present}
+	if e := r.Election; e != nil {
+		out.Election = &electionJSON{RoleID: e.RoleID, RoleName: e.RoleName, RoleRemoved: e.RoleRemoved, MemberID: e.MemberID,
+			MemberFirstName: e.MemberFirstName, MemberLastName: e.MemberLastName, MemberRemoved: e.MemberRemoved, Held: e.Held}
+	}
+	return out
+}
+
+// decodeElection reads the election field of a resolution request into in.
+func decodeElection(raw json.RawMessage, in *store.ResolutionInput) bool {
+	switch {
+	case len(raw) == 0:
+		in.KeepElection = true
+		return true
+	case string(raw) == "null":
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var e electionRequest
+	if err := dec.Decode(&e); err != nil {
+		return false
+	}
+	in.Election = &store.Election{RoleID: strings.TrimSpace(e.RoleID), MemberID: strings.TrimSpace(e.MemberID)}
+	return in.Election.RoleID != "" && in.Election.MemberID != ""
 }
 
 // presentVoters returns the number of members entitled to vote recorded
@@ -98,17 +151,36 @@ func decodeResolution(w http.ResponseWriter, r *http.Request) (store.ResolutionI
 		badRequest(w, "outcome must be adopted or rejected")
 		return in, false
 	}
+	if !decodeElection(req.Election, &in) {
+		badRequest(w, "election must be null or name roleId and memberId")
+		return in, false
+	}
 	return in, true
 }
 
-// writeResolutionError maps the resolution errors of the store and falls
-// back to writeStoreError.
+// writeResolutionError maps the resolution and election errors of the store
+// and falls back to writeStoreError.
 func writeResolutionError(w http.ResponseWriter, err error, notFound, failure string) {
-	if errors.Is(err, store.ErrInvalidResolution) {
-		badRequest(w, "invalid resolution")
-		return
+	conflict := func(code, msg string) {
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: msg})
 	}
-	writeStoreError(w, err, notFound, failure)
+	switch {
+	case errors.Is(err, store.ErrInvalidResolution):
+		badRequest(w, "invalid resolution")
+	case errors.Is(err, store.ErrInvalidElection):
+		badRequest(w, "the election must name a live role and a live member")
+	case errors.Is(err, store.ErrElectionNotConfirmed):
+		code := "CONFIRMATION_REQUIRED"
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code, Error: "taking over an election needs confirm: true"})
+	case errors.Is(err, store.ErrNotAnElection):
+		conflict("NOT_AN_ELECTION", "the resolution is no election")
+	case errors.Is(err, store.ErrElectionNotAdopted):
+		conflict("ELECTION_NOT_ADOPTED", "only an adopted election can be taken over")
+	case errors.Is(err, store.ErrElectionTargetGone):
+		conflict("ELECTION_TARGET_GONE", "the role or the member of the election is deleted")
+	default:
+		writeStoreError(w, err, notFound, failure)
+	}
 }
 
 // ListResolutions: GET /api/v2/assemblies/{eventId}/resolutions.
@@ -208,4 +280,40 @@ func (a *API) DeleteResolution(w http.ResponseWriter, r *http.Request) {
 	}
 	st.Audit(r.Context(), "DELETE", "Resolution", id, currentUserID(r))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type applyElectionRequest struct {
+	Confirm               bool `json:"confirm"`
+	RemovePreviousHolders bool `json:"removePreviousHolders"`
+}
+
+type electionResultJSON struct {
+	RoleID           string   `json:"roleId"`
+	MemberID         string   `json:"memberId"`
+	AlreadyHeld      bool     `json:"alreadyHeld"`
+	RemovedMemberIDs []string `json:"removedMemberIds"`
+}
+
+// ApplyElection takes an adopted election over as a club office:
+// POST /api/v2/assemblies/{eventId}/resolutions/{resolutionId}/apply-election.
+// It sets member_roles only, never user accounts, app roles or the sync ACL.
+func (a *API) ApplyElection(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.assemblyAccess(w, r, true) {
+		return
+	}
+	var req applyElectionRequest
+	if !decodeStrict(w, r, 1<<10, &req) {
+		return
+	}
+	id := chi.URLParam(r, "resolutionId")
+	res, err := st.ApplyElection(r.Context(), chi.URLParam(r, "eventId"), id,
+		store.ApplyElectionInput{Confirm: req.Confirm, RemovePreviousHolders: req.RemovePreviousHolders})
+	if err != nil {
+		writeResolutionError(w, err, "resolution not found", "failed to take over the election")
+		return
+	}
+	st.Audit(r.Context(), "UPDATE", "Role", res.RoleID, currentUserID(r))
+	writeJSON(w, http.StatusOK, electionResultJSON{RoleID: res.RoleID, MemberID: res.MemberID,
+		AlreadyHeld: res.AlreadyHeld, RemovedMemberIDs: res.RemovedMemberIDs})
 }

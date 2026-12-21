@@ -199,6 +199,33 @@ export interface Resolution {
     suggestedOutcome: ResolutionOutcome;
     /** More votes recorded than members entitled to vote recorded present; never true without attendance. */
     exceedsPresent: boolean;
+    /** Set when the resolution elects a member to a club office. */
+    election: ResolutionElection | null;
+}
+
+/** The election of a resolution: club office (role) and elected member. */
+export interface ResolutionElection {
+    roleId: string;
+    /** Empty when roleRemoved. */
+    roleName: string;
+    /** The role is deleted or not on this device. */
+    roleRemoved: boolean;
+    memberId: string;
+    /** Empty when memberRemoved. */
+    memberFirstName: string;
+    memberLastName: string;
+    /** The member is deleted or not on this device. */
+    memberRemoved: boolean;
+    /** The member currently holds the office. */
+    held: boolean;
+}
+
+/** What taking over an election changed. */
+export interface ElectionResult {
+    roleId: string;
+    memberId: string;
+    alreadyHeld: boolean;
+    removedMemberIds: string[];
 }
 
 /** The resolutions of an assembly. */
@@ -216,6 +243,8 @@ export interface ResolutionInput {
     votesNo: number;
     votesAbstain: number;
     outcome: ResolutionOutcome;
+    /** Left out: the stored election stays; null: no election. */
+    election?: { roleId: string; memberId: string } | null;
 }
 
 /** Same limits as the server (maxResolutionText, store.MaxVotes). */
@@ -241,6 +270,15 @@ export async function updateResolution(eventId: string, resolutionId: string, da
 
 export async function deleteResolution(eventId: string, resolutionId: string): Promise<void> {
     await api.delete(`${base(eventId)}/resolutions/${encodeURIComponent(resolutionId)}`);
+}
+
+/**
+ * Takes an adopted election over as a club office after the user confirmed it.
+ * Previous holders keep the office unless removePreviousHolders is set.
+ */
+export async function applyElection(eventId: string, resolutionId: string, removePreviousHolders: boolean): Promise<ElectionResult> {
+    return (await api.post<ElectionResult>(`${base(eventId)}/resolutions/${encodeURIComponent(resolutionId)}/apply-election`,
+        { confirm: true, removePreviousHolders })).data;
 }
 
 /** Puts the agenda into the given order; itemIds must list every item once (409 otherwise). */
