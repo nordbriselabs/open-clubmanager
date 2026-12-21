@@ -125,7 +125,10 @@ deleted: it then revives or inserts the `member_roles` link of the elected
 member and, only with `removePreviousHolders`, tombstones the live links of
 every other member to that role. It never touches user accounts, app roles
 or the sync ACL. Whether the member holds the office is read from
-`member_roles` and never stored. Segments of schema version 10 (and older)
+`member_roles` and never stored. Erasing a member (ADR 0004) leaves
+`election_member_id` as a pure id reference, like `tasks.linked_member_id`:
+the resolution is club data of the minutes and holds no name; the purge
+list of ADR 0004 §3 names it as not erased on purpose. Segments of schema version 10 (and older)
 are applied unchanged (their resolutions are no elections); a schema 10 (or
 older) op that names one of the columns is refused
 (`docs/sync-protocol.md` §16).

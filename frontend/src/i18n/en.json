@@ -1664,6 +1664,8 @@
             "appRolesUnchanged": "User accounts, app roles and collaboration permissions stay unchanged.",
             "confirm": "Take over",
             "applied": "The election result was assigned as office.",
+            "appliedRemoved_one": "The election result was assigned as office; {{count}} previous holder was removed from the office.",
+            "appliedRemoved_other": "The election result was assigned as office; {{count}} previous holders were removed from the office.",
             "applyFailed": "The election result could not be taken over."
         },
         "fields": {

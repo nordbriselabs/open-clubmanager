@@ -1664,6 +1664,8 @@
             "appRolesUnchanged": "Benutzerkonten, App-Rollen und Rechte im Abgleich bleiben unverändert.",
             "confirm": "Übernehmen",
             "applied": "Das Wahlergebnis wurde als Amt eingetragen.",
+            "appliedRemoved_one": "Das Wahlergebnis wurde als Amt eingetragen; {{count}} bisheriger Inhaber wurde aus dem Amt entfernt.",
+            "appliedRemoved_other": "Das Wahlergebnis wurde als Amt eingetragen; {{count}} bisherige Inhaber wurden aus dem Amt entfernt.",
             "applyFailed": "Das Wahlergebnis konnte nicht übernommen werden."
         },
         "fields": {

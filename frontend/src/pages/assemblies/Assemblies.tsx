@@ -501,8 +501,11 @@ export default function Assemblies() {
                 <ApplyElectionDialog resolution={applying} onClose={() => setApplying(null)}
                                      onConfirm={async (removePreviousHolders) => {
                                          try {
-                                             await applyElection(selected.eventId, applying.id, removePreviousHolders);
-                                             addNotification(t('assemblies.elections.applied'));
+                                             const result = await applyElection(selected.eventId, applying.id, removePreviousHolders);
+                                             const removed = result.removedMemberIds.length;
+                                             addNotification(removed > 0
+                                                 ? t('assemblies.elections.appliedRemoved', { count: removed })
+                                                 : t('assemblies.elections.applied'));
                                          } catch {
                                              addNotification(t('assemblies.elections.applyFailed'));
                                          }

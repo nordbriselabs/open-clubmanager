@@ -1236,6 +1236,9 @@
             "appRolesUnchanged": "Les comptes utilisateurs, les rôles de l'application et les droits de synchronisation restent inchangés.",
             "confirm": "Reprendre",
             "applied": "Le résultat de l'élection a été attribué comme fonction.",
+            "appliedRemoved_one": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personne qui occupait la fonction en a été retirée.",
+            "appliedRemoved_many": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personnes qui occupaient la fonction en ont été retirées.",
+            "appliedRemoved_other": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personnes qui occupaient la fonction en ont été retirées.",
             "applyFailed": "Le résultat de l'élection n'a pas pu être repris."
         },
         "fields": {
