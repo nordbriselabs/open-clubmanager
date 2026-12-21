@@ -12,6 +12,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
 // PurgeSchema is the sync schema version that introduces purge ops and
@@ -299,6 +300,45 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 			return err
 		}
 		if _, err := a.tx.ExecContext(a.ctx, `UPDATE sync_pending SET op = ? WHERE id = ?`, string(data), e.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PurgeOwn applies a ["*"] purge op written on this device (the erasure of
+// a member, ADR 0004 section 1) to its row in tx, as a received purge is
+// applied: erased values, purge marks and the removal of the values from
+// sync_history, sync_outbox and sync_pending. The op must pass the checks of
+// a received op of this app's schema version (allowlist and form), and its
+// row must exist. device is this device's id, "" before it has one; the
+// field clocks then carry no device id, like every clock the store writes
+// in local mode. It is a store.RowPurger.
+func PurgeOwn(ctx context.Context, tx *sql.Tx, o op.Op, clockEpoch int64, device string) error {
+	t, ok := db.SyncedTable(o.T)
+	if !ok {
+		return fmt.Errorf("%w: %s is not a synced table", ErrInvalidPurge, o.T)
+	}
+	if o.Purge == nil {
+		return fmt.Errorf("%w: %s: op without purge", ErrInvalidPurge, o.T)
+	}
+	if err := Validate(ctx, tx, segment.SchemaVersion, t.Scope, &o); err != nil {
+		return err
+	}
+	if clockEpoch < 1 {
+		return fmt.Errorf("replica: purge %s: clock epoch %d", o.T, clockEpoch)
+	}
+	a := NewApplier(ctx, tx)
+	res, err := a.Apply(FromOp(o, uint64(clockEpoch), device))
+	if err != nil {
+		return err
+	}
+	if res.Pending != "" {
+		return fmt.Errorf("replica: purge %s %s: %s", o.T, op.EncodePK(o.PK), res.Pending)
+	}
+	if device == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_field_clock SET device_id = NULL WHERE tbl = ? AND pk = ? AND device_id = ''`,
+			o.T, op.EncodePK(o.PK)); err != nil {
 			return err
 		}
 	}

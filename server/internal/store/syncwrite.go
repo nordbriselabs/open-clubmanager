@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
@@ -28,7 +29,8 @@ type writer struct {
 	ctx     context.Context
 	clock   *hlc.Clock
 	ticked  bool
-	touched map[string]bool // synced tables written in this transaction
+	touched map[string]bool   // synced tables written in this transaction
+	scopes  map[db.Scope]bool // scopes written in this transaction
 }
 
 // inWriteTx runs fn in a transaction with a writer, committing when it
@@ -45,7 +47,7 @@ func (s *Store) inWriteTx(ctx context.Context, fn func(w *writer) error) error {
 		}
 		s.clock.Restore(last)
 
-		w := &writer{Tx: tx, ctx: ctx, clock: s.clock, touched: map[string]bool{}}
+		w := &writer{Tx: tx, ctx: ctx, clock: s.clock, touched: map[string]bool{}, scopes: map[db.Scope]bool{}}
 		if err := fn(w); err != nil {
 			return err
 		}
@@ -152,20 +154,93 @@ func (w *writer) refuseErased(t db.Table, pkText string, set row) error {
 	return nil
 }
 
+var (
+	memberRefsMu sync.Mutex
+	memberRefs   = map[string][]string{}
+)
+
+// memberRefCols returns the columns of a synced table that reference
+// members.id. The schema is fixed for the life of the process (migrations
+// run at db.Open), so the result is cached.
+func (w *writer) memberRefCols(table string) ([]string, error) {
+	memberRefsMu.Lock()
+	defer memberRefsMu.Unlock()
+	if cols, ok := memberRefs[table]; ok {
+		return cols, nil
+	}
+	rows, err := w.QueryContext(w.ctx, `SELECT "from" FROM pragma_foreign_key_list(?) WHERE "table" = 'members'`, table)
+	if err != nil {
+		return nil, err
+	}
+	cols := []string{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		cols = append(cols, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	memberRefs[table] = cols
+	return cols, nil
+}
+
+// refuseErasedMember refuses a local write that would make a row reference a
+// member whose row was erased with ["*"] (ADR 0004 section 2.2): an insert
+// that names the member in a key or foreign key column, or an update that
+// sets such a column to it. Columns the write leaves unchanged are not in set,
+// so existing rows that already reference the member stay editable.
+func (w *writer) refuseErasedMember(t db.Table, set row) error {
+	cols, err := w.memberRefCols(t.Name)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		id, ok := set[c].(string)
+		if !ok || id == "" {
+			continue
+		}
+		marks, err := PurgeMarks(w.ctx, w.Tx, "members", op.EncodePK(row{"id": id}))
+		if err != nil {
+			return err
+		}
+		if marks["*"] {
+			return fmt.Errorf("%w: member %s was erased", ErrInvalidReference, id)
+		}
+	}
+	return nil
+}
+
+// clockEpoch returns the current clock epoch of a scope (1 before the first
+// change of epochs, §12).
+func (w *writer) clockEpoch(s db.Scope) (int64, error) {
+	var epoch int64
+	err := w.QueryRowContext(w.ctx,
+		`SELECT COALESCE((SELECT clock_epoch FROM sync_clock_epochs WHERE scope = ?), 1)`, s).Scan(&epoch)
+	return epoch, err
+}
+
 // record writes the field clocks and the outbox entry of one op and returns
 // the updated_at value for the row.
 func (w *writer) record(t db.Table, pk row, set row) (string, error) {
 	ts := w.clock.Now()
 	w.ticked = true
 	w.touched[t.Name] = true
+	w.scopes[t.Scope] = true
 
 	pkText := op.EncodePK(pk)
 	if err := w.refuseErased(t, pkText, set); err != nil {
 		return "", err
 	}
-	var epoch int64
-	if err := w.QueryRowContext(w.ctx,
-		`SELECT COALESCE((SELECT clock_epoch FROM sync_clock_epochs WHERE scope = ?), 1)`, t.Scope).Scan(&epoch); err != nil {
+	if err := w.refuseErasedMember(t, set); err != nil {
+		return "", err
+	}
+	epoch, err := w.clockEpoch(t.Scope)
+	if err != nil {
 		return "", err
 	}
 	for col := range set {

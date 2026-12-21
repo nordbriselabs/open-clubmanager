@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
@@ -107,6 +108,65 @@ func TestPurgedRowKeepsKeyColumnsWritable(t *testing.T) {
 	s.db.QueryRow(`SELECT household_id FROM household_members WHERE member_id = ?`, m.ID).Scan(&hid)
 	if hid != h2.ID || hid == h1.ID {
 		t.Errorf("household_id %s, want %s", hid, h2.ID)
+	}
+}
+
+// A local write that would make a row reference an erased member is refused
+// (ADR 0004 section 2.2): an insert with a new primary key that names the
+// member, and an update that sets a foreign key to it. Nothing is written.
+// Rows that already reference the member stay editable in their other
+// columns, and other members are referenced as before.
+func TestWriteReferencingErasedMemberIsRefused(t *testing.T) {
+	ctx := context.Background()
+	s, conn := newTestStore(t)
+	erased, err := s.CreateMember(ctx, MemberInput{Number: 1, FirstName: "Erika", LastName: "Muster"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateMember(ctx, MemberInput{Number: 2, FirstName: "Max", LastName: "Muster"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := s.CreateEvent(ctx, EventInput{Title: "Training", Category: "training",
+		Start: time.Date(2026, 3, 1, 18, 0, 0, 0, time.UTC), End: time.Date(2026, 3, 1, 19, 0, 0, 0, time.UTC),
+		TimeZone: "Europe/Berlin", Recurrence: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateTask(ctx, TaskInput{Title: "Aufräumen", Status: "open", Recurrence: "none", AssigneeMemberID: &erased.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markPurged(t, s, "members", map[string]any{"id": erased.ID}, "*")
+	count := func() (n int) {
+		conn.QueryRow(`SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM event_attendance)`).Scan(&n)
+		return n
+	}
+	before := count()
+
+	attend := func(memberID string) error {
+		return s.inWriteTx(ctx, func(w *writer) error {
+			return w.upsert("event_attendance",
+				row{"event_id": ev.ID, "occurrence_date": "2026-03-01", "member_id": memberID}, row{"status": "present"})
+		})
+	}
+	if err := attend(erased.ID); !errors.Is(err, ErrInvalidReference) {
+		t.Errorf("attendance of an erased member: %v, want ErrInvalidReference", err)
+	}
+	if err := writeRow(s, "tasks", `id = ?`, []any{task.ID}, row{"linked_member_id": erased.ID}); !errors.Is(err, ErrInvalidReference) {
+		t.Errorf("task linked to an erased member: %v, want ErrInvalidReference", err)
+	}
+	if after := count(); after != before {
+		t.Errorf("refused writes left traces: %d -> %d rows", before, after)
+	}
+
+	// The task that already names the member keeps its other columns
+	// writable; other members are referenced as before.
+	if err := writeRow(s, "tasks", `id = ?`, []any{task.ID}, row{"title": "Neu"}); err != nil {
+		t.Errorf("unrelated column of a row that references the member: %v", err)
+	}
+	if err := attend(other.ID); err != nil {
+		t.Errorf("attendance of another member: %v", err)
 	}
 }
 
