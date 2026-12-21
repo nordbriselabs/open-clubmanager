@@ -161,7 +161,9 @@ var (
 
 // memberRefCols returns the columns of a synced table that reference
 // members.id. The schema is fixed for the life of the process (migrations
-// run at db.Open), so the result is cached.
+// run at db.Open), so the result is cached. The cache is shared by every
+// Store of the process on purpose: every database this binary opens is
+// migrated to the same schema version, or refused (db.ErrSchemaTooNew).
 func (w *writer) memberRefCols(table string) ([]string, error) {
 	memberRefsMu.Lock()
 	defer memberRefsMu.Unlock()
@@ -191,16 +193,33 @@ func (w *writer) memberRefCols(table string) ([]string, error) {
 
 // refuseErasedMember refuses a local write that would make a row reference a
 // member whose row was erased with ["*"] (ADR 0004 section 2.2): an insert
-// that names the member in a key or foreign key column, or an update that
-// sets such a column to it. Columns the write leaves unchanged are not in set,
-// so existing rows that already reference the member stay editable.
-func (w *writer) refuseErasedMember(t db.Table, set row) error {
+// that names the member in a key or foreign key column, an update that sets
+// such a column to it, or an update that revives a tombstoned row (deleted_at
+// set to NULL) that names it in a column the update leaves unchanged.
+// Otherwise columns the write leaves unchanged are not in set, so live rows
+// that already reference the member stay editable.
+func (w *writer) refuseErasedMember(t db.Table, pk, set row) error {
 	cols, err := w.memberRefCols(t.Name)
 	if err != nil {
 		return err
 	}
+	dv, hasDeleted := set["deleted_at"]
+	revives := hasDeleted && dv == nil
 	for _, c := range cols {
-		id, ok := set[c].(string)
+		v, ok := set[c]
+		switch {
+		case ok:
+		case !revives:
+			continue
+		default:
+			if v, ok = pk[c]; !ok {
+				if err := w.QueryRowContext(w.ctx,
+					`SELECT `+c+` FROM `+t.Name+` WHERE `+pkWhere(t), pkArgs(t, pk)...).Scan(&v); err != nil && err != sql.ErrNoRows {
+					return err
+				}
+			}
+		}
+		id, ok := op.Normalize(v).(string)
 		if !ok || id == "" {
 			continue
 		}
@@ -236,7 +255,7 @@ func (w *writer) record(t db.Table, pk row, set row) (string, error) {
 	if err := w.refuseErased(t, pkText, set); err != nil {
 		return "", err
 	}
-	if err := w.refuseErasedMember(t, set); err != nil {
+	if err := w.refuseErasedMember(t, pk, set); err != nil {
 		return "", err
 	}
 	epoch, err := w.clockEpoch(t.Scope)

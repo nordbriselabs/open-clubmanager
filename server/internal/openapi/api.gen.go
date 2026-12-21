@@ -1055,7 +1055,7 @@ type MemberCreateRequest struct {
 
 // MemberErasureRequest defines model for MemberErasureRequest.
 type MemberErasureRequest struct {
-	// ConfirmLastName The member's last name, typed by the user to confirm the erasure.
+	// ConfirmLastName The member's last name, typed by the user to confirm the erasure; the member's id if the last name is empty.
 	ConfirmLastName string `json:"confirmLastName"`
 }
 

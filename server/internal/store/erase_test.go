@@ -1,12 +1,14 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +48,7 @@ func ptr[T any](v T) *T { return &v }
 type eraseFixture struct {
 	s      *store.Store
 	conn   *sql.DB
+	path   string       // the database file
 	member store.Member // the member to erase
 	child  store.Member // a member whose guardian is the erased member
 	feeID  string
@@ -56,7 +59,8 @@ type eraseFixture struct {
 func newEraseFixture(t *testing.T, exitDate *time.Time) eraseFixture {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "club.db"))
+	path := filepath.Join(t.TempDir(), "club.db")
+	conn, err := db.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +116,7 @@ func newEraseFixture(t *testing.T, exitDate *time.Time) eraseFixture {
 			t.Fatal(err)
 		}
 	}
-	return eraseFixture{s: s, conn: conn, member: m, child: child, feeID: fee.ID}
+	return eraseFixture{s: s, conn: conn, path: path, member: m, child: child, feeID: fee.ID}
 }
 
 func allWritable(db.Scope) bool { return true }
@@ -162,7 +166,7 @@ func (f eraseFixture) state(t *testing.T) string {
 // holds reports which tables or local copies still hold needle.
 func holds(t *testing.T, conn *sql.DB, needle string) []string {
 	t.Helper()
-	tables := []string{"sync_outbox", "sync_history", "sync_pending", "audit_log"}
+	tables := []string{"sync_outbox", "sync_history", "sync_pending", "sync_conflicts", "audit_log"}
 	for _, tb := range db.SyncedTables {
 		tables = append(tables, tb.Name)
 	}
@@ -198,6 +202,20 @@ func TestEraseMember(t *testing.T) {
 	f := newEraseFixture(t, day("2025-12-31"))
 	var users int
 	f.conn.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users)
+	// A uniqueness conflict (§14.2) records the e-mail address of the member,
+	// once as the flagged row and once as the row that keeps the value.
+	emailValue, err := op.EncodeValue(erasedEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contactPK := op.EncodePK(map[string]any{"member_id": f.member.ID})
+	childPK := op.EncodePK(map[string]any{"member_id": f.child.ID})
+	for _, c := range [][2]string{{contactPK, childPK}, {childPK, contactPK}} {
+		if _, err := f.conn.Exec(`INSERT INTO sync_conflicts (tbl, pk, col, value, kept_pk) VALUES ('member_contacts', ?, 'email', ?, ?)`,
+			c[0], emailValue, c[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	res, err := f.erase(" "+erasedLast+" ", allWritable, replica.PurgeOwn)
 	if err != nil {
@@ -279,6 +297,74 @@ func TestEraseMember(t *testing.T) {
 	// Nothing can reference the erased member again.
 	if _, err := f.s.CreateGuardian(context.Background(), f.child.ID, store.GuardianInput{GuardianMemberID: &f.member.ID}); err == nil {
 		t.Error("a new guardian row naming the erased member was written")
+	}
+}
+
+// The erased values are not left in the database file either: not in free
+// pages or cells (secure_delete) and not in the WAL file, which the erasure
+// checkpoints and truncates (ADR 0004 section 2.2).
+func TestEraseMemberLeavesNoValuesInFiles(t *testing.T) {
+	f := newEraseFixture(t, day("2025-12-31"))
+	needles := []string{erasedEmail, erasedIBAN, "Musterweg 1", "mag Kuchen", guardianOf}
+	found := func() []string {
+		var out []string
+		for _, name := range []string{f.path, f.path + "-wal"} {
+			data, err := os.ReadFile(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range needles {
+				if bytes.Contains(data, []byte(n)) {
+					out = append(out, filepath.Base(name)+": "+n)
+				}
+			}
+		}
+		return out
+	}
+	// The fixture holds the values somewhere in the files, so the search
+	// below can find them.
+	if len(found()) == 0 {
+		t.Fatal("the values of the fixture are not in the database files")
+	}
+
+	if _, err := f.erase(erasedLast, allWritable, replica.PurgeOwn); err != nil {
+		t.Fatal(err)
+	}
+	if left := found(); len(left) > 0 {
+		t.Errorf("erased values still in the files: %v", left)
+	}
+	if info, err := os.Stat(f.path + "-wal"); err == nil && info.Size() != 0 {
+		t.Errorf("WAL file has %d bytes after the erasure, want 0", info.Size())
+	}
+}
+
+// A member without a last name (possible after a legacy import) can be
+// erased by confirming with the member's id instead; a member with a last
+// name cannot.
+func TestEraseMemberWithoutLastNameConfirmsByID(t *testing.T) {
+	f := newEraseFixture(t, day("2025-12-31"))
+	if _, err := f.conn.Exec(`UPDATE members SET last_name = '' WHERE id = ?`, f.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, confirm := range []string{"", " "} {
+		if _, err := f.erase(confirm, allWritable, replica.PurgeOwn); !errors.Is(err, store.ErrErasureConfirmation) {
+			t.Errorf("confirmation %q: %v, want ErrErasureConfirmation", confirm, err)
+		}
+	}
+	if _, err := f.erase(" "+f.member.ID+" ", allWritable, replica.PurgeOwn); err != nil {
+		t.Fatalf("confirmation by id: %v", err)
+	}
+
+	g := newEraseFixture(t, day("2025-12-31"))
+	before := g.state(t)
+	if _, err := g.erase(g.member.ID, allWritable, replica.PurgeOwn); !errors.Is(err, store.ErrErasureConfirmation) {
+		t.Errorf("id of a member with a last name: %v, want ErrErasureConfirmation", err)
+	}
+	if g.state(t) != before {
+		t.Error("a refused erasure changed the database")
 	}
 }
 

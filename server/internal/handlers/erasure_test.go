@@ -206,3 +206,13 @@ func TestErasureRefusal(t *testing.T) {
 		}
 	}
 }
+
+// A club creation refused because of the purge marks of an erasure answers
+// 409 CLUB_CREATE_NOT_AVAILABLE, which the setup wizard translates.
+func TestCollabErrorClubCreateNotAvailable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	collabError(rec, fmt.Errorf("create: %w", collab.ErrClubCreateNotAvailable))
+	if rec.Code != http.StatusConflict || erasureCode(t, rec) != "CLUB_CREATE_NOT_AVAILABLE" {
+		t.Errorf("answer %d %s, want 409 CLUB_CREATE_NOT_AVAILABLE", rec.Code, rec.Body)
+	}
+}

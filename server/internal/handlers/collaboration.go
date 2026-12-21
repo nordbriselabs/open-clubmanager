@@ -54,6 +54,7 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrNotJoining, http.StatusConflict, "NOT_JOINING"},
 		{club.ErrLocalData, http.StatusConflict, "LOCAL_DATA"},
 		{collab.ErrClubExists, http.StatusConflict, "CLUB_EXISTS"},
+		{collab.ErrClubCreateNotAvailable, http.StatusConflict, "CLUB_CREATE_NOT_AVAILABLE"},
 		{collab.ErrFolderMissing, http.StatusNotFound, "FOLDER_MISSING"},
 		{collab.ErrNotWritable, http.StatusBadRequest, "FOLDER_NOT_WRITABLE"},
 		{collab.ErrNoClubInFolder, http.StatusBadRequest, "NO_CLUB_IN_FOLDER"},

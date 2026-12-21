@@ -1224,7 +1224,24 @@ for "erasure incomplete" (not built yet). In a club the erasure is refused
 while application of purges is gated, because other devices would stop at
 the purge ops (the switch above); in local mode it is available. From then on
 the store refuses local writes that would reference the erased member (a new
-row or a foreign key naming it).
+row, a foreign key naming it, or reviving a tombstoned row that names it).
+Uniqueness conflicts (`sync_conflicts`) of the purged rows are re-checked in
+the same transaction ([§14.2](#142-unique-values)); entries for the old value
+of the member go away with it. The connection runs with
+`PRAGMA secure_delete = ON`, and after the erasure the server runs
+`PRAGMA wal_checkpoint(TRUNCATE)` (a failure, for example while a backup
+reads the file, is logged by the member's id; the next checkpoint copies the
+pages). A member without a last name (legacy import) is confirmed with its
+id. While application of purges is gated, a database with purge marks cannot
+be turned into a club (409 `CLUB_CREATE_NOT_AVAILABLE`): the first snapshots
+would carry the marks, and joining devices would not use them.
+
+Not covered yet: legacy audit entries whose id could not be mapped
+(`entity_id` `legacy:<n>`) keep their `data`, the opt-in choice of ADR 0004
+section 2.2 is not built; backups written before the erasure still hold the
+values, and the carry-over of purges to a restored database (rule 7, #376) is
+open; "erasure incomplete" for rows of scopes the device cannot read is not
+built; copies outside the protocol (below) are out of reach.
 
 Erasing a member requires that the member has left (exit date on or before
 today) or is already deleted, the app role ADMIN on a device with `rw` on

@@ -70,7 +70,7 @@ func (a *API) EraseMember(w http.ResponseWriter, r *http.Request, id string) {
 	case errors.Is(err, store.ErrErasureConfirmation):
 		code := "ERASURE_NOT_CONFIRMED"
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code,
-			Error: "the confirmation does not match the member's last name; nothing was changed"})
+			Error: "the confirmation does not match the member's last name (or its id, if the last name is empty); nothing was changed"})
 		return
 	case errors.Is(err, store.ErrMemberNotLeft):
 		conflict("MEMBER_NOT_LEFT", "only a member with an exit date on or before today, or a deleted member, can be erased")

@@ -132,6 +132,11 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Deleted and overwritten content is zeroed instead of left in free
+	// pages and cells, so values an erasure removed do not stay in the file
+	// (ADR 0004 section 2.2). The cost is some extra writing on deletes,
+	// which the small databases of a club do not notice.
+	q.Add("_pragma", "secure_delete(1)")
 	// No migration or query relies on functions with side effects in the
 	// schema; a restored backup must not be able to call them from a trigger
 	// or view.

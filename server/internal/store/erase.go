@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -83,7 +84,8 @@ type RowPurger func(ctx context.Context, tx *sql.Tx, o op.Op, clockEpoch int64, 
 
 // EraseInput is the confirmed request to erase a member.
 type EraseInput struct {
-	// ConfirmLastName must repeat the member's last name.
+	// ConfirmLastName must repeat the member's last name, or the member's id
+	// if the last name is empty.
 	ConfirmLastName string
 	// Today is the current local date; an exit date on or before it counts
 	// as left.
@@ -141,8 +143,13 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 		if !left {
 			return ErrMemberNotLeft
 		}
-		confirm := strings.TrimSpace(in.ConfirmLastName)
-		if confirm == "" || confirm != strings.TrimSpace(lastName) {
+		// A member without a last name (a legacy import may leave it empty)
+		// is confirmed with its id instead.
+		want := strings.TrimSpace(lastName)
+		if want == "" {
+			want = id
+		}
+		if confirm := strings.TrimSpace(in.ConfirmLastName); confirm == "" || confirm != want {
 			return ErrErasureConfirmation
 		}
 
@@ -198,7 +205,27 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 	if err != nil {
 		return ErasureResult{}, err
 	}
+	s.checkpointAfterErasure(ctx, id)
 	return res, nil
+}
+
+// checkpointAfterErasure copies the WAL into the database file and truncates
+// it, so the old values of an erasure do not stay in the WAL file (ADR 0004
+// section 2.2; the connection zeroes deleted content, see db.Open). The
+// erasure is committed already, so a failure is only logged, by the member's
+// id: the next checkpoint (automatic, or after the next erasure) copies the
+// pages, and a reader that blocks a full checkpoint (a running backup) only
+// delays it.
+func (s *Store) checkpointAfterErasure(ctx context.Context, id string) {
+	var busy, logFrames, checkpointed int
+	err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed)
+	switch {
+	case err != nil:
+		log.Printf("store: erasure of member %s: wal checkpoint failed: %v", id, err)
+	case busy != 0:
+		log.Printf("store: erasure of member %s: wal checkpoint incomplete (%d of %d frames), the WAL is truncated by a later checkpoint",
+			id, checkpointed, logFrames)
+	}
 }
 
 // erasureRowsOf tombstones the rows of the member in the erasure tables that

@@ -137,6 +137,18 @@ func TestWriteReferencingErasedMemberIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A tombstoned attendance row of the member from before the erasure
+	// (its own row is not marked, as on a device that cannot read it yet).
+	oldAttendance := row{"event_id": ev.ID, "occurrence_date": "2026-02-01", "member_id": erased.ID}
+	if err := s.inWriteTx(ctx, func(w *writer) error {
+		if err := w.upsert("event_attendance", oldAttendance, row{"status": "present"}); err != nil {
+			return err
+		}
+		_, err := w.update("event_attendance", `member_id = ?`, []any{erased.ID}, row{"deleted_at": "2026-02-02T00:00:00Z"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	markPurged(t, s, "members", map[string]any{"id": erased.ID}, "*")
 	count := func() (n int) {
 		conn.QueryRow(`SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM event_attendance)`).Scan(&n)
@@ -152,6 +164,22 @@ func TestWriteReferencingErasedMemberIsRefused(t *testing.T) {
 	}
 	if err := attend(erased.ID); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("attendance of an erased member: %v, want ErrInvalidReference", err)
+	}
+	// Reviving the existing row references the member again, although its
+	// key columns are unchanged.
+	revive := s.inWriteTx(ctx, func(w *writer) error {
+		return w.upsert("event_attendance", oldAttendance, row{"status": "absent", "deleted_at": nil})
+	})
+	if !errors.Is(revive, ErrInvalidReference) {
+		t.Errorf("revived attendance of an erased member: %v, want ErrInvalidReference", revive)
+	}
+	// So does reviving a row whose foreign key names the member.
+	if err := writeRow(s, "tasks", `id = ?`, []any{task.ID}, row{"deleted_at": "2026-02-02T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	before = count()
+	if err := writeRow(s, "tasks", `id = ?`, []any{task.ID}, row{"deleted_at": nil}); !errors.Is(err, ErrInvalidReference) {
+		t.Errorf("revived task of an erased member: %v, want ErrInvalidReference", err)
 	}
 	if err := writeRow(s, "tasks", `id = ?`, []any{task.ID}, row{"linked_member_id": erased.ID}); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("task linked to an erased member: %v, want ErrInvalidReference", err)

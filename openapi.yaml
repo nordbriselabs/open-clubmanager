@@ -1693,7 +1693,7 @@ components:
       properties:
         confirmLastName:
           type: string
-          description: The member's last name, typed by the user to confirm the erasure.
+          description: The member's last name, typed by the user to confirm the erasure; the member's id if the last name is empty.
       required: [confirmLastName]
       additionalProperties: false
     MemberErasureResult:
@@ -2573,7 +2573,8 @@ paths:
       description: >-
         Erases the personal data of a member for good (GDPR Art. 17, ADR 0004).
         The member must have an exit date on or before today or be deleted
-        already; `confirmLastName` must repeat the member's last name. The
+        already; `confirmLastName` must repeat the member's last name (the
+        member's id if the last name is empty). The
         member and its dependants are deleted (if not done yet), and every row
         of the member in the tables of ADR 0004 section 3 is purged with
         `["*"]`: ids, foreign keys and timestamps stay, every other column is
@@ -4041,6 +4042,12 @@ paths:
     post:
       tags: [collaboration]
       summary: Create a club for collaboration
+      description: >-
+        Creates a club in a subfolder of the chosen folder. 409
+        `CLUB_EXISTS`: the folder already holds a club. 409
+        `CLUB_CREATE_NOT_AVAILABLE`: members were erased on this device and
+        this app version does not apply purges yet, so devices could not join
+        a club made from this database; nothing is written.
       operationId: createCollaborationClub
       security:
         - bearerAuth: []
