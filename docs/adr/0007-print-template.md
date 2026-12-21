@@ -218,32 +218,56 @@ template, so the update needs no manual step and no update note.
 A database can come from a restored backup made by someone else, or be
 edited by hand.
 
-**Sizes are checked in SQL, before any value is loaded into memory.** A
-crafted backup can put a blob of many megabytes into `logo_png` or a huge
-text into `club_name` or `footer`; reading the row as is would already
-allocate it. The query therefore never selects the raw columns unguarded:
+**Types and sizes are checked in SQL, before any value is loaded into
+memory.** A crafted backup can put a blob of many megabytes into `logo_png`,
+`page_numbers` or `logo_width`, or a huge text into `club_name` or `footer`;
+reading the row as is would already allocate it. The query therefore never
+selects a raw column unguarded: every column is read only through a `CASE`
+that checks its type with `typeof` (which looks only at the record header and
+does not load the content) and, for text and blobs, its length:
 
 ```sql
 SELECT
-  CASE WHEN length(club_name) <= 480 THEN club_name END,
-  CASE WHEN length(footer)    <= 800 THEN footer    END,
-  CASE WHEN length(accent_color) <= 7 THEN accent_color END,
-  CASE WHEN length(font)      <= 16  THEN font      END,
-  page_numbers,
-  length(logo_png),
-  CASE WHEN length(logo_png) <= 3145728 THEN logo_png END,
-  logo_width, logo_height
+  CASE WHEN typeof(club_name)    = 'text' AND length(club_name)    <= 480 THEN club_name    END,
+  CASE WHEN typeof(footer)       = 'text' AND length(footer)       <= 800 THEN footer       END,
+  CASE WHEN typeof(accent_color) = 'text' AND length(accent_color) <= 7   THEN accent_color END,
+  CASE WHEN typeof(font)         = 'text' AND length(font)         <= 16  THEN font         END,
+  CASE WHEN typeof(page_numbers) = 'integer' THEN page_numbers END,
+  typeof(logo_png),
+  CASE WHEN typeof(logo_png) = 'blob' THEN length(logo_png) END,
+  CASE WHEN typeof(logo_png) = 'blob' AND length(logo_png) <= 3145728 THEN logo_png END,
+  CASE WHEN typeof(logo_width)  = 'integer' THEN logo_width  END,
+  CASE WHEN typeof(logo_height) = 'integer' THEN logo_height END
 FROM print_template WHERE id = 1
 ```
 
-The SQL limits are generous upper bounds (four times the character limits
-of section 2, since `length` counts characters of text but a column of the
-wrong type may hold bytes); the exact limits of section 2 are checked
-afterwards in Go. A column that exceeds its SQL bound comes back as `NULL`
-and is treated as invalid. `length(logo_png)` is read separately so that an
-oversized logo is logged as "too large" and not mistaken for "no logo". The
-same guarded query serves the settings page and the logo endpoint, so no
-path reads the raw columns.
+The SQL bounds of the two free text fields are generous upper bounds (four
+times the character limits of section 2: 480 for `club_name`, 800 for
+`footer`). `accent_color` (7) and `font` (16) do not follow that rule; they
+are bounded by the length of the longest valid value. The exact limits of
+section 2 are checked afterwards in Go.
+
+- **Blobs.** `logo_png` must be of type `blob`. `length` of a blob counts
+  bytes, and SQLite takes it from the record header without reading the
+  blob, so the 3 MiB bound holds before any byte is loaded. A `text` value in
+  `logo_png` is refused by its type: `length` of text counts characters, so
+  with a length check alone up to about 12 MiB of UTF-8 could pass.
+- **Text.** Text columns must be of type `text` before their length is
+  checked. To count characters, SQLite has to read the text value itself, so
+  for a huge text the SQL bound does **not** prevent SQLite's own read of it
+  inside the statement. What it bounds is the handoff to Go: no oversized
+  string is copied into the Go process, a log line or a PDF. What SQLite
+  reads is bounded only by its own limit (`SQLITE_MAX_LENGTH`) and by the
+  size of the restored database file.
+- **Integers.** `page_numbers`, `logo_width` and `logo_height` must be of
+  type `integer`; a value of any other type (blob, text, real) comes back as
+  `NULL` without being loaded.
+
+A column that fails its check comes back as `NULL` and is treated as
+invalid. `typeof(logo_png)` and `length(logo_png)` are read separately so
+that an oversized or wrongly typed logo is logged as "too large" or "wrong
+type" and not mistaken for "no logo". The same guarded query serves the
+settings page and the logo endpoint, so no path reads a raw column.
 
 Before a PDF is rendered, every template value is then checked with the
 functions of section 2; the logo additionally runs, under the semaphore of
@@ -296,7 +320,9 @@ a field `logoStatus` (`none`, `ok`, `invalid`) so the settings page can say
 frontend shows the logo only through an `<img>` element whose `src` is the
 endpoint (fetched with the session's token and turned into an object URL);
 it is never inserted via `innerHTML`, `dangerouslySetInnerHTML`,
-`<object>`, `<embed>` or `<iframe>`.
+`<object>`, `<embed>` or `<iframe>`. The UI frees the object URL with
+`URL.revokeObjectURL` when the logo is replaced or removed and when the
+settings page is left, so no stale logo stays referenced in the webview.
 
 Endpoints, OpenAPI and UI are part of the
 implementation issue "Druckvorlage: Speicherung und API", including tests at
@@ -308,7 +334,9 @@ dimensions), a JPEG with EXIF GPS data (the stored PNG and the PDF contain
 neither the EXIF block nor the original bytes), a PNG with alpha (SMask
 present) and without (no SMask), scaling of a 2000-pixel image to 800, a
 broken logo and an invalid colour written directly into the table (report
-produced without them), a `logo_png` blob of 3 MiB + 1 byte and a
+produced without them), a `logo_png` blob of 3 MiB + 1 byte, a TEXT value
+in `logo_png` (refused by its type, even when its character count is below
+the bound), a large blob in `page_numbers` and in `logo_width`, and a
 `club_name` and `footer` far beyond their SQL bounds written directly into
 the table (the guarded query returns `NULL` for them, the report is produced
 without them, and the logo endpoint answers `404` with `logoStatus`
@@ -355,6 +383,10 @@ endpoint's headers (`image/png`, `nosniff`), an older backup restored
 - Re-encoding loses colour profiles and turns photos into larger PNGs; with
   the 800-pixel limit this stays below 3 MiB per logo.
 - Only two font families; clubs with a house font cannot use it.
+- The logo semaphore of section 3 step 0 also serialises PDF generation with
+  a logo: a report with a logo waits while an upload is being processed.
+  For a desktop app used by one person at a time this short wait is
+  acceptable.
 
 ## Hard limits
 
@@ -365,7 +397,7 @@ endpoint's headers (`image/png`, `nosniff`), an older backup restored
 - **Security first.** Only two formats, checked by content; dimensions and
   size are checked before decoding, and logo processing runs one at a time;
   the original bytes are never kept or embedded; stored values are
-  size-checked in SQL before loading and checked again before use, and a bad
+  type- and size-checked in SQL before they reach Go and checked again before use, and a bad
   value is left out rather than written into the PDF or served to the UI.
 - **No cost.** No service, account or new dependency: `image/png`,
   `image/jpeg`, `compress/zlib` and `net/http` are in the Go standard library.
