@@ -21,7 +21,8 @@ import (
 // Schema history (segment.SchemaVersion): 2 members.gender, 3
 // tasks.linked_event_id, 4 group_qualification_rules, 5 assemblies with the
 // event category assembly, 6 assemblies.voting_min_age, 7 quorum, 8
-// assembly_resolutions, 9 purge ops, 10 tasks.linked_inventory_id. Purge ops
+// assembly_resolutions, 9 purge ops, 10 tasks.linked_inventory_id, 11
+// assembly_resolutions.election_role_id and election_member_id. Purge ops
 // themselves are covered by purge_test.go; schema 9 segments here carry
 // ordinary ops.
 
@@ -74,7 +75,13 @@ func compatOps(v int) []op.Op {
 		ops = append(ops, as, agendaOp("i1", "e2", next()))
 	}
 	if v >= resolutionsSchema {
-		ops = append(ops, resolutionOp("res1", "i1", next()))
+		res := resolutionOp("res1", "i1", next())
+		if v >= resolutionElectionSchema {
+			// Role and member have no foreign key and are applied without
+			// them.
+			res.Set["election_role_id"], res.Set["election_member_id"] = "role1", "m1"
+		}
+		ops = append(ops, res)
 	}
 	return ops
 }
@@ -133,6 +140,10 @@ func checkCompatState(t *testing.T, r *node, v int) {
 			ifSince(quorumSchema, 0, ifSince(assembliesSchema, 1, 0))},
 		{"resolution", `SELECT COUNT(*) FROM assembly_resolutions WHERE id = 'res1' AND agenda_item_id = 'i1' AND outcome = 'adopted' AND votes_yes = 20`,
 			ifSince(resolutionsSchema, 1, 0)},
+		{"election", `SELECT COUNT(*) FROM assembly_resolutions WHERE id = 'res1' AND election_role_id = 'role1' AND election_member_id = 'm1'`,
+			ifSince(resolutionElectionSchema, 1, 0)},
+		{"resolution without election", `SELECT COUNT(*) FROM assembly_resolutions WHERE id = 'res1' AND election_role_id IS NULL AND election_member_id IS NULL`,
+			ifSince(resolutionElectionSchema, 0, ifSince(resolutionsSchema, 1, 0))},
 	}
 	for _, c := range checks {
 		if got := r.count(c.query); got != c.want {
@@ -153,7 +164,7 @@ func streamDetail(r, w *node) string {
 // applied with all the data that version could write; what it did not know
 // gets its default.
 func TestApplySegmentOfEverySchemaVersion(t *testing.T) {
-	if segment.SchemaVersion != taskInventorySchema {
+	if segment.SchemaVersion != resolutionElectionSchema {
 		t.Fatalf("SchemaVersion %d: add the new version to compatOps and checkCompatState", segment.SchemaVersion)
 	}
 	for v := 1; v <= segment.SchemaVersion; v++ {

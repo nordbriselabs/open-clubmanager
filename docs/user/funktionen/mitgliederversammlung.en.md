@@ -56,6 +56,20 @@ Vote counts are whole numbers from 0. Once the attendance of the meeting is reco
 
 Only counted results are recorded, no single votes. Open ClubManager offers no secret or electronic voting.
 
+## Take over elections as club office
+
+When the meeting elects someone to an office (e.g. treasurer), you can have the result assigned to the member:
+
+1. Record the resolution as above and tick **This resolution is an election**.
+2. Choose the **Office** (a role of the [club structure](vereinsstruktur.md)) and the **Elected member** and save. This only records the election; nothing changes at the member yet.
+3. If the election was **adopted**, the resolution shows **Take over as office**. A click opens a confirmation that shows who currently holds the office. Tick **Remove the previous holders from the office** only if they hand it over; otherwise they keep it.
+4. **Take over** assigns the office to the member. The resolution then shows **Office assigned**.
+
+Nothing is assigned without your confirmation. Rejected elections cannot be taken over. If the office or the member was deleted in the meantime, the resolution says so and the election cannot be taken over.
+
+!!! note "Only the club office"
+    Only the office in the member records is taken over. User accounts, app roles (e.g. Treasurer) and the permissions in [collaboration](../zusammenarbeit/index.md) do not change. If the new treasurer is also to work in the app, an administrator sets that up as usual.
+
 ## Invitation as PDF
 
 **Invitation as PDF** creates the invitation right on your computer: with club name, title, date, time (not for all-day meetings), venue and the numbered agenda with its explanations. The club name heads every page. If there is no agenda yet, the invitation says "The agenda will follow." It is written in the language of the app (German, English or French).
@@ -124,6 +138,8 @@ Members recorded as "excused" or "unexcused" do not count as present.
 | **Treasurer** | view | view, download | record |
 | **Read Only** | view | view, download | view |
 | **Trainer** | view | view, download | see the quorum only |
+
+Like resolutions, elections can be taken over as club office only by **Administrator** and **Secretary**.
 
 With [collaboration](../zusammenarbeit/index.md) the device also needs write permission on member data; otherwise the page is read-only. Meetings, agenda, resolutions, minimum age, quorum and attendance are synchronised between devices encrypted, like events. A device with an older version of Open ClubManager only sees them after its update (see [Release notes](../migration/versionshinweise.md)).
 

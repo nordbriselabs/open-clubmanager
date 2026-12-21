@@ -322,7 +322,9 @@ Not erased, on purpose:
   does not block.
 - **Club data that mentions M:** `households.name` (the payer reference is
   already cleared when M is deleted), `tasks.assignee_member_id` and
-  `tasks.linked_member_id`, `event_audiences.target_id` (ids only), and free
+  `tasks.linked_member_id`, `event_audiences.target_id`,
+  `assembly_resolutions.election_member_id` (added with migration 42, #323:
+  the elected member in the club's minutes) (ids only), and free
   text anywhere (task and event descriptions, finance descriptions, comments
   of other members, `inventory_maintenance.performed_by`). The app cannot
   find a name in free text; the dialog says so.

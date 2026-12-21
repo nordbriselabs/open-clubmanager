@@ -1215,6 +1215,32 @@
             "noAttendance": "Sans présences saisies le jour de l'assemblée, les voix ne peuvent pas être comparées aux votants présents.",
             "loadFailed": "Les résolutions n'ont pas pu être chargées."
         },
+        "elections": {
+            "isElection": "Cette résolution est une élection",
+            "role": "Fonction",
+            "member": "Membre élu",
+            "markHint": "La fonction n'est attribuée que lorsque vous reprenez explicitement l'élection après l'enregistrement.",
+            "summary": "Élection : {{member}} comme {{role}}",
+            "memberRemoved": "membre supprimé",
+            "roleRemoved": "fonction supprimée",
+            "gone": "La fonction ou le membre a été supprimé ; l'élection ne peut pas être reprise.",
+            "held": "Fonction attribuée",
+            "apply": "Reprendre comme fonction",
+            "applyTitle": "Reprendre le résultat de l'élection comme fonction",
+            "applyText": "La fonction {{role}} sera attribuée à {{member}}.",
+            "previousHolders": "Occupent actuellement la fonction {{role}} :",
+            "noPreviousHolders": "Personne n'occupe encore la fonction {{role}}.",
+            "removePrevious_one": "Retirer la personne qui occupait la fonction",
+            "removePrevious_other": "Retirer les personnes ({{count}}) qui occupaient la fonction",
+            "holdersFailed": "Les titulaires actuels n'ont pas pu être chargés ; ils conservent la fonction.",
+            "appRolesUnchanged": "Les comptes utilisateurs, les rôles de l'application et les droits de synchronisation restent inchangés.",
+            "confirm": "Reprendre",
+            "applied": "Le résultat de l'élection a été attribué comme fonction.",
+            "appliedRemoved_one": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personne qui occupait la fonction en a été retirée.",
+            "appliedRemoved_many": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personnes qui occupaient la fonction en ont été retirées.",
+            "appliedRemoved_other": "Le résultat de l'élection a été attribué comme fonction ; {{count}} personnes qui occupaient la fonction en ont été retirées.",
+            "applyFailed": "Le résultat de l'élection n'a pas pu être repris."
+        },
         "fields": {
             "title": "Titre",
             "description": "Explication"
