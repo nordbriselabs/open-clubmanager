@@ -1,7 +1,10 @@
 // Package pdfdoc writes simple text documents as PDF: lines of text, optionally
-// in columns, paginated on A4 with the standard Helvetica fonts. It needs no
-// external dependency and no embedded font; text is encoded as WinAnsi, which
-// covers German and French.
+// in columns, paginated on A4 with the standard Helvetica or Times fonts. It
+// needs no external dependency and no embedded font; text is encoded as
+// WinAnsi, which covers German and French. Optional styling (ADR 0007): an
+// accent colour for rules, a footer line, "page x of y", and images (e.g. a
+// logo) embedded as FlateDecode image XObjects with an alpha soft mask.
+// Without these options the output is the same as before they existed.
 package pdfdoc
 
 import (
@@ -34,6 +37,17 @@ type Doc struct {
 	inPageStart bool
 	// header is printed in the top margin of every page; empty prints nothing.
 	header string
+	// Optional style; the zero values print as before they existed.
+	font      Font
+	accent    *RGB
+	footer    string
+	pageLabel func(page, total int) string
+	logo      *Image
+	// images are all images added; pageImages and curImages record which of
+	// them each finished page and the current page draw.
+	images     []*Image
+	pageImages [][]*Image
+	curImages  []*Image
 }
 
 // headerSize is the font size of the page header.
@@ -83,8 +97,8 @@ func (d *Doc) Row(size int, bold bool, cells ...Cell) {
 
 // Line writes text at the left margin, wrapped to the page width.
 func (d *Doc) Line(size int, bold bool, text string) {
-	// Helvetica averages about 0.54 em per character.
-	chars := d.Width() * 100 / (size * 54)
+	// Helvetica averages about 0.54 em per character, Times about 0.48.
+	chars := d.Width() * 100 / (size * d.font.avgWidth(false))
 	for _, l := range Wrap(text, chars) {
 		d.Row(size, bold, Cell{Text: l})
 	}
@@ -101,6 +115,8 @@ func (d *Doc) NeedSpace(rows, size int) {
 // NewPage ends the current page.
 func (d *Doc) NewPage() {
 	d.pages = append(d.pages, d.cur.String())
+	d.pageImages = append(d.pageImages, d.curImages)
+	d.curImages = nil
 	d.cur.Reset()
 	d.y = d.h - Margin
 	d.started = false
@@ -114,16 +130,44 @@ func (d *Doc) NewPage() {
 // Bytes renders the document.
 func (d *Doc) Bytes() []byte {
 	pages := append(append([]string(nil), d.pages...), d.cur.String())
-	if d.header != "" {
-		// Helvetica Bold averages about 0.58 em per character.
-		text := WinAnsi(Fit(d.header, d.Width()*100/(headerSize*58)))
-		head := fmt.Sprintf("BT /F2 %d Tf %d %d Td (%s) Tj ET\n", headerSize, Margin, d.h-Margin+18, text)
+	pageImages := append(append([][]*Image(nil), d.pageImages...), d.curImages)
+	if head := d.head(); head != "" {
 		for i := range pages {
 			pages[i] = head + pages[i]
 		}
 	}
+	if d.footer != "" || d.pageLabel != nil {
+		for i := range pages {
+			pages[i] += d.foot(i+1, len(pages))
+		}
+	}
 
-	// Objects: 1 catalog, 2 pages, 3 F1, 4 F2, then page/content pairs.
+	// Images drawn on any page, in the order they were added; each gets one
+	// object, plus one for its soft mask.
+	used := map[*Image]bool{}
+	for _, list := range pageImages {
+		for _, im := range list {
+			used[im] = true
+		}
+	}
+	if d.logo != nil {
+		used[d.logo] = true
+	}
+	imageObj := map[*Image]int{}
+	next := 5 + 2*len(pages)
+	for _, im := range d.images {
+		if used[im] {
+			imageObj[im] = next
+			next++
+			if im.alpha != nil {
+				next++
+			}
+		}
+	}
+
+	// Objects: 1 catalog, 2 pages, 3 F1, 4 F2, then page/content pairs, then
+	// images.
+	regular, bold := d.font.fontNames()
 	var objs []string
 	objs = append(objs, "<< /Type /Catalog /Pages 2 0 R >>")
 	kids := make([]string, len(pages))
@@ -131,11 +175,30 @@ func (d *Doc) Bytes() []byte {
 		kids[i] = fmt.Sprintf("%d 0 R", 5+2*i)
 	}
 	objs = append(objs, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages)))
-	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
-	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+	objs = append(objs, fmt.Sprintf("<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", regular))
+	objs = append(objs, fmt.Sprintf("<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", bold))
 	for i, p := range pages {
-		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>", d.w, d.h, 6+2*i))
+		shown := pageImages[i]
+		if d.logo != nil {
+			shown = append([]*Image{d.logo}, shown...)
+		}
+		xobj := xObjects(shown, imageObj)
+		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>%s >> /Contents %d 0 R >>", d.w, d.h, xobj, 6+2*i))
 		objs = append(objs, fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(p), p))
+	}
+	for _, im := range d.images {
+		n, ok := imageObj[im]
+		if !ok {
+			continue
+		}
+		smask := ""
+		if im.alpha != nil {
+			smask = fmt.Sprintf(" /SMask %d 0 R", n+1)
+		}
+		objs = append(objs, imageStream(im.w, im.h, "DeviceRGB", smask, im.rgb))
+		if im.alpha != nil {
+			objs = append(objs, imageStream(im.w, im.h, "DeviceGray", "", im.alpha))
+		}
 	}
 
 	var buf bytes.Buffer
