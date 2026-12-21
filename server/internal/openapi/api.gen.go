@@ -93,6 +93,24 @@ func (e AuditLogAction) Valid() bool {
 	}
 }
 
+// Defines values for CollaborationStatusJoinFailed.
+const (
+	ForeignChallenge CollaborationStatusJoinFailed = "foreign_challenge"
+	Restored         CollaborationStatusJoinFailed = "restored"
+)
+
+// Valid indicates whether the value is a known member of the CollaborationStatusJoinFailed enum.
+func (e CollaborationStatusJoinFailed) Valid() bool {
+	switch e {
+	case ForeignChallenge:
+		return true
+	case Restored:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CollaborationStatusMode.
 const (
 	CollaborationStatusModeJoining CollaborationStatusMode = "joining"
@@ -357,6 +375,27 @@ func (e PurgeListEntrySource) Valid() bool {
 	}
 }
 
+// Defines values for SafetyCodeResponseState.
+const (
+	Outdated SafetyCodeResponseState = "outdated"
+	Ready    SafetyCodeResponseState = "ready"
+	Waiting  SafetyCodeResponseState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the SafetyCodeResponseState enum.
+func (e SafetyCodeResponseState) Valid() bool {
+	switch e {
+	case Outdated:
+		return true
+	case Ready:
+		return true
+	case Waiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessTokenResponse defines model for AccessTokenResponse.
 type AccessTokenResponse struct {
 	AccessToken string `json:"accessToken"`
@@ -480,13 +519,16 @@ type ClubDevice struct {
 // ClubInvite defines model for ClubInvite.
 type ClubInvite struct {
 	// Code Only returned when the invite is created.
-	Code      *string    `json:"code,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	ExpiresAt time.Time  `json:"expiresAt"`
-	Id        string     `json:"id"`
-	Person    string     `json:"person"`
-	Role      string     `json:"role"`
-	UsedAt    *time.Time `json:"usedAt,omitempty"`
+	Code      *string   `json:"code,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Id        string    `json:"id"`
+
+	// Outdated Unused invite of an older app version, or withdrawn by a restore; it can no longer be used.
+	Outdated bool       `json:"outdated"`
+	Person   string     `json:"person"`
+	Role     string     `json:"role"`
+	UsedAt   *time.Time `json:"usedAt,omitempty"`
 }
 
 // ClubJoinRequest defines model for ClubJoinRequest.
@@ -494,10 +536,16 @@ type ClubJoinRequest struct {
 	DeviceId   string  `json:"deviceId"`
 	DeviceName *string `json:"deviceName,omitempty"`
 
-	// Error Set if the request cannot be approved (unknown, expired or used invite, contested, forged).
+	// Error Set if the request cannot be approved: INVITE_UNKNOWN, INVITE_EXPIRED,
+	// INVITE_USED, INVITE_CONTESTED, BAD_PROOF, BAD_REQUEST, ALREADY_LISTED,
+	// OUTDATED_REQUEST (older app version) or FOREIGN_FILE (a challenge or reveal
+	// in the folder that the safety code exchange did not produce).
 	Error  *string `json:"error,omitempty"`
 	Person string  `json:"person"`
 	Role   *string `json:"role,omitempty"`
+
+	// Waiting The new device has not revealed its nonce yet; no safety code can be typed.
+	Waiting bool `json:"waiting"`
 }
 
 // ClubRole defines model for ClubRole.
@@ -521,6 +569,12 @@ type CollaborationStatus struct {
 	// IncompleteAreas Readable areas without a verified starting snapshot yet.
 	IncompleteAreas int  `json:"incompleteAreas"`
 	IsAdmin         bool `json:"isAdmin"`
+
+	// JoinFailed Only in mode local: the pending join ended without admission because a
+	// foreign challenge was in the folder (foreign_challenge), or because the
+	// database was restored from a backup (restored). The person starts again
+	// with a new invitation. Reset by the next join attempt.
+	JoinFailed *CollaborationStatusJoinFailed `json:"joinFailed,omitempty"`
 
 	// JoinRejected Only in mode local: an admin rejected this device's join request, and
 	// the device left the club. Reset by the next join attempt.
@@ -565,6 +619,12 @@ type CollaborationStatus struct {
 	// WaitingStreams Change streams of other devices waiting for a missing file, key, ACL version or app update.
 	WaitingStreams int `json:"waitingStreams"`
 }
+
+// CollaborationStatusJoinFailed Only in mode local: the pending join ended without admission because a
+// foreign challenge was in the folder (foreign_challenge), or because the
+// database was restored from a backup (restored). The person starts again
+// with a new invitation. Reset by the next join attempt.
+type CollaborationStatusJoinFailed string
 
 // CollaborationStatusMode defines model for CollaborationStatus.Mode.
 type CollaborationStatusMode string
@@ -1195,10 +1255,28 @@ type ResetPasswordRequest struct {
 	Token       string `json:"token"`
 }
 
-// SafetyCodeResponse defines model for SafetyCodeResponse.
+// SafetyCodeResponse State of this device's pending join (ADR 0006). The safety code appears only
+// after the admin device's challenge has arrived and was fixed.
 type SafetyCodeResponse struct {
+	// ChallengeFixed The admin device issued its one challenge for the invite; a new attempt needs a new invitation.
+	ChallengeFixed bool `json:"challengeFixed"`
+
+	// SafetyCode Six digits to read out to the admin; empty unless state is ready.
 	SafetyCode string `json:"safetyCode"`
+
+	// State waiting: no challenge from the admin device yet. ready: safetyCode is set.
+	// outdated: the request is from an older app version or was discarded by a
+	// restore; cancel and join again with a new invitation.
+	State SafetyCodeResponseState `json:"state"`
+
+	// Warning A challenge or reveal with other bytes than the fixed ones was found in the folder.
+	Warning bool `json:"warning"`
 }
+
+// SafetyCodeResponseState waiting: no challenge from the admin device yet. ready: safetyCode is set.
+// outdated: the request is from an older app version or was discarded by a
+// restore; cancel and join again with a new invitation.
+type SafetyCodeResponseState string
 
 // SetDbPathRequest defines model for SetDbPathRequest.
 type SetDbPathRequest struct {

@@ -16,6 +16,8 @@ export interface CollaborationStatus {
     locked: boolean;
     /** Only in local mode: an admin rejected this device's join request. */
     joinRejected?: boolean;
+    /** Only in local mode: the join ended because of a foreign challenge in the folder or a database restore. */
+    joinFailed?: 'foreign_challenge' | 'restored';
     clubName?: string;
     clubId?: string;
     storagePath?: string;
@@ -102,6 +104,8 @@ export interface ClubInvite {
     expiresAt: string;
     usedAt?: string;
     code?: string;
+    /** Unused invite of an older app version, or withdrawn by a restore. */
+    outdated: boolean;
 }
 
 export interface ClubJoinRequest {
@@ -110,6 +114,8 @@ export interface ClubJoinRequest {
     deviceName?: string;
     role?: string;
     error?: string;
+    /** The new device has not answered the challenge yet; no code can be typed. */
+    waiting: boolean;
 }
 
 export interface ClubDevice {
@@ -163,14 +169,29 @@ export const getLocalData = () => call(() => api.get<{ hasLocalData: boolean }>(
 export const createClub = (req: { folder: string; clubName: string; person: string; deviceName: string; password: string }) =>
     call(() => api.post<{ path: string; recoveryKit: string }>('/collaboration/club', req));
 
+/**
+ * State of this device's pending join (ADR 0006). The safety code appears
+ * only after the admin device's challenge has arrived.
+ */
+export interface JoinState {
+    /** Six digits to read out; empty unless state is ready. */
+    safetyCode: string;
+    /** waiting: no challenge yet; ready: code shown; outdated: request of an older app version or discarded by a restore. */
+    state: 'waiting' | 'ready' | 'outdated';
+    /** The admin device issued its one challenge: a new attempt needs a new invitation. */
+    challengeFixed: boolean;
+    /** A challenge or reveal with other bytes than the fixed ones was found in the folder. */
+    warning: boolean;
+}
+
 export const joinClub = (req: {
     folder: string; code: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;
-}) => call(() => api.post<{ safetyCode: string }>('/collaboration/join', req));
+}) => call(() => api.post<JoinState>('/collaboration/join', req));
 
 /** Withdraws the pending join request; the device is then no longer in a club. */
 export const cancelJoin = () => call(() => api.post<void>('/collaboration/join/cancel'));
 
-export const getSafetyCode = () => call(() => api.get<{ safetyCode: string }>('/collaboration/join/safety-code'));
+export const getJoinState = () => call(() => api.get<JoinState>('/collaboration/join/safety-code'));
 
 export const recoverClub = (req: {
     folder?: string; recoveryKit: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;

@@ -36,9 +36,7 @@ func newReceiveSetup(t *testing.T, approve bool) *receiveSetup {
 	s.b.join(s.a.invite("board"))
 	s.b.club.Now = func() time.Time { return s.now }
 	if approve {
-		if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
-			t.Fatal(err)
-		}
+		s.a.approveOnly(s.b)
 		s.refreshJoining()
 	}
 	return s
@@ -506,9 +504,7 @@ func TestCheckpointFileDeadline(t *testing.T) {
 		t.Fatalf("active seen before approval: %v, %v", seen, err)
 	}
 
-	if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.a.approveOnly(s.b)
 	s.refreshJoining()
 	activeAt := s.now
 	s.expect(s.receive(), CheckpointWaiting, "")
@@ -605,8 +601,6 @@ func TestCheckpointReceiveLeavesJoinFlow(t *testing.T) {
 	if _, err := s.mem.Get(ctx, layout.RequestPath(s.b.dev.ID)); err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	if _, err := s.a.club.Approve(ctx, s.b.dev.ID); err != nil {
-		t.Fatal(err)
-	}
+	s.a.approveOnly(s.b)
 	s.refreshJoining()
 }

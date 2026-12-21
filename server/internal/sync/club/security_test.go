@@ -54,7 +54,7 @@ func TestInviteChecks(t *testing.T) {
 		if err := requestErr(t, a, b.dev.ID); !errors.Is(err, ErrBadProof) {
 			t.Fatalf("got %v", err)
 		}
-		if _, err := a.club.Approve(ctx, b.dev.ID); !errors.Is(err, ErrBadProof) {
+		if _, err := a.club.Approve(ctx, b.dev.ID, ""); !errors.Is(err, ErrBadProof) {
 			t.Fatalf("approve: %v", err)
 		}
 		a.club.RejectRequest(ctx, b.dev.ID)
@@ -85,7 +85,7 @@ func TestInviteChecks(t *testing.T) {
 		if err := requestErr(t, a, b.dev.ID); !errors.Is(err, ErrInviteExpired) {
 			t.Fatalf("got %v", err)
 		}
-		if _, err := a.club.Approve(ctx, b.dev.ID); !errors.Is(err, ErrInviteExpired) {
+		if _, err := a.club.Approve(ctx, b.dev.ID, ""); !errors.Is(err, ErrInviteExpired) {
 			t.Fatalf("approve: %v", err)
 		}
 		a.club.RejectRequest(ctx, b.dev.ID)
@@ -95,9 +95,7 @@ func TestInviteChecks(t *testing.T) {
 		b, c := newNode(t, "b", mem), newNode(t, "c", mem)
 		code := a.invite(acl.RoleCoach)
 		b.join(code)
-		if _, err := a.club.Approve(ctx, b.dev.ID); err != nil {
-			t.Fatal(err)
-		}
+		a.approveOnly(b)
 		c.joinUnchecked(code)
 		if err := requestErr(t, a, c.dev.ID); !errors.Is(err, ErrInviteUsed) {
 			t.Fatalf("got %v", err)
@@ -115,7 +113,7 @@ func TestInviteChecks(t *testing.T) {
 				t.Fatalf("%s: %v", n.name, err)
 			}
 		}
-		if _, err := a.club.Approve(ctx, b.dev.ID); !errors.Is(err, ErrContested) {
+		if _, err := a.club.Approve(ctx, b.dev.ID, ""); !errors.Is(err, ErrContested) {
 			t.Fatalf("approve: %v", err)
 		}
 		a.club.RejectRequest(ctx, b.dev.ID)
@@ -154,9 +152,11 @@ func TestInviteChecks(t *testing.T) {
 		code := a.invite(acl.RoleBoard)
 		id, secret, _ := ParseInviteCode(code)
 		// b re-sends a request for another invite, hoping for board.
-		raw := []byte(`{"type":"ocm.join","club_id":"` + a.club.Genesis().ClubID + `","invite_id":"` + wire.EncodeB64(id) +
+		commit := Commitment(make([]byte, nonceSize))
+		raw := []byte(`{"type":"ocm.join.v2","club_id":"` + a.club.Genesis().ClubID + `","invite_id":"` + wire.EncodeB64(id) +
 			`","device_id":"` + b.dev.ID + `","sign_pub":"` + b.dev.SignPubB64() + `","age_recipient":"` + b.dev.AgeRecipient() +
-			`","person":"b","proof":"` + wire.EncodeB64(Proof(secret, id, b.dev.SignPub(), b.dev.AgeRecipient())) + `"}`)
+			`","person":"b","commit":"` + wire.EncodeB64(commit) +
+			`","proof":"` + wire.EncodeB64(Proof(secret, id, b.dev.SignPub(), commit, b.dev.AgeRecipient())) + `"}`)
 		mem.Put(layout.RequestPath(b.dev.ID), raw)
 		mem.Put(layout.SigPath(layout.RequestPath(b.dev.ID)), wire.Sign(b.dev.Sign, raw))
 		if err := requestErr(t, a, b.dev.ID); !errors.Is(err, ErrAlreadyListed) {
@@ -183,7 +183,7 @@ func TestInviteChecks(t *testing.T) {
 
 	t.Run("invite codes", func(t *testing.T) {
 		code := a.invite(acl.RoleCoach)
-		if !regexp.MustCompile(`^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}$`).MatchString(code) {
+		if !regexp.MustCompile(`^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}$`).MatchString(code) {
 			t.Fatalf("code %q", code)
 		}
 		id, secret, err := ParseInviteCode(code)

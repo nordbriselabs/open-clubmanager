@@ -6,18 +6,32 @@ Unter **Zusammenarbeit** findest du die Reiter **Übersicht**, **Personen & Ger�
 
 1. **Wer und welche Rolle:** Name der Person und ihre Rolle (Vorstand, Kassierer, Schriftführer, Übungsleiter, Gerätewart). Open ClubManager zeigt, was die Rolle darf.
 2. **Zugang zum Ordner:** Gib der Person bei eurem Cloud-Anbieter Schreibzugriff auf den gemeinsamen Ordner. Das geht nicht über Open ClubManager – du bekommst aber eine Schritt-für-Schritt-Anleitung für Nextcloud, OneDrive, Dropbox oder Google Drive.
-3. **Einladungscode:** Schicke der Person den Code, z. B. per E-Mail oder Messenger. Mit **E-Mail-Text anzeigen** bekommst du einen fertigen Text zum Kopieren.
+3. **Einladungscode:** Gib der Person den 26-stelligen Code **nur persönlich oder lies ihn am Telefon vor**. Schicke ihn nicht per E-Mail, Messenger oder SMS: Wer den Code unterwegs verändern kann, könnte sonst den Beitritt angreifen. Open ClubManager bietet deshalb keinen E-Mail-Text an.
 
-Der Code ist **7 Tage** gültig und funktioniert **einmal**. Offene Einladungen siehst du im Reiter **Einladungen** und kannst sie dort **zurückziehen**.
+Der Code ist **7 Tage** gültig und funktioniert **einmal**. Die Person braucht die **aktuelle Version** von Open ClubManager. Offene Einladungen siehst du im Reiter **Einladungen** und kannst sie dort **zurückziehen**.
+
+!!! tip "Zuerst alle Vorstandsgeräte aktualisieren"
+    Aktualisiert Open ClubManager zuerst auf allen Geräten mit der Rolle Vorstand, bevor ihr neue Personen einladet. Ein Vorstandsgerät mit einer älteren Version erstellt Einladungen mit dem alten, schwächeren Sicherheitscode.
+
+Einladungen, die mit einer älteren App-Version oder vor der Wiederherstellung einer Sicherung erstellt wurden, zeigt der Reiter **Einladungen** als **veraltet**. Sie funktionieren nicht mehr; erstelle bei Bedarf eine neue.
 
 ## Beitrittsanfrage bestätigen
 
 Wenn die eingeladene Person beitritt, erscheint bei dir eine **Beitrittsanfrage**.
 
-1. Ruf die Person an und frag nach dem **Sicherheitscode**, den sie auf ihrem Bildschirm sieht.
-2. Gib ihn ein und klicke auf **Zugriff geben**.
+1. Steht dort **„Warte auf das neue Gerät“**, tauschen beide Geräte gerade über den gemeinsamen Ordner je eine kleine Datei aus. Das dauert je nach Sync-Programm einige Sekunden bis Minuten; der Dialog aktualisiert sich von selbst.
+2. Ruf die Person an (oder sprich persönlich mit ihr) und frag nach dem **Sicherheitscode**, den sie auf ihrem Bildschirm sieht.
+3. Gib ihn ein und klicke auf **Zugriff geben**.
 
 Stimmt der Code nicht, **lehne die Anfrage ab** – dann hat jemand anderes die Einladung benutzt. Nach drei falschen Codes wird die Anfrage automatisch abgelehnt.
+
+Für jede Einladung gibt es nur **einen** Versuch: Zieht die Person ihre Anfrage zurück, nachdem ihr Sicherheitscode angezeigt wurde, oder benutzt noch jemand denselben Code, brauchst du eine **neue Einladung**.
+
+| Hinweis bei der Anfrage | Bedeutung |
+|---|---|
+| „Mehrere Anfragen haben denselben Einladungscode benutzt“ | Jemand anderes kennt den Code. Alle Anfragen ablehnen, neue Einladung erstellen |
+| „Diese Anfrage stammt von einer älteren App-Version“ | Die Person aktualisiert Open ClubManager auf ihrem Gerät und tritt mit einer neuen Einladung neu bei |
+| „Sicherheitswarnung: Eine fremde Datei liegt im Ordner“ | Im Ordner liegt eine Datei zu diesem Beitritt, die keines der beiden Geräte geschrieben hat. Anfrage ablehnen, neue Einladung erstellen |
 
 ## Rollen
 

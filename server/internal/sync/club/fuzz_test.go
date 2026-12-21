@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/vectors"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -20,6 +18,7 @@ import (
 
 func FuzzParseInviteCode(f *testing.F) {
 	f.Add(strings.TrimSpace(string(vectors.Read(f, "invite/code.txt"))))
+	f.Add(strings.TrimSpace(string(vectors.Read(f, "join-v1/invite-code.txt"))))
 	f.Add(FormatInviteCode(make([]byte, inviteIDSize), make([]byte, inviteSecretSize)))
 	f.Add("abcd efgh\nijkl-mnop qrst-uvwx")
 	f.Add("AAAA-AAAA-AAAA-AAAA-AAAA-AAA1")
@@ -47,29 +46,25 @@ func FuzzJoinRequest(f *testing.F) {
 	joiner := vectors.Device(vectors.Joiner)
 	path := layout.RequestPath(joiner.ID)
 	f.Add(vectors.Read(f, "folder/"+path))
+	f.Add(vectors.Read(f, "join-v1/request.json"))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"type":"ocm.join"}`))
+	f.Add([]byte(`{"type":"ocm.join.v2"}`))
 
 	c, head := vecClub(f, vectors.Device(vectors.Admin))
 	id := vectors.InviteID()
-	if _, err := c.db.ExecContext(ctx,
-		`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		wire.EncodeB64(id), vectors.InviteSecret(), vecInviteRole, vecJoinPerson,
-		db.FormatTime(vecInviteCreated), db.FormatTime(vecInviteExpires)); err != nil {
-		f.Fatal(err)
-	}
+	vecInsertInvite(f, c)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		got := c.checkRequest(ctx, head, joiner.ID, raw, wire.Sign(joiner.Sign, raw))
 		if got.Err != nil {
 			return
 		}
-		want := JoinRequest{
-			DeviceID: joiner.ID, SignPub: joiner.SignPubB64(), AgeRecipient: joiner.AgeRecipient(),
-			Person: got.Person, DeviceName: got.DeviceName, InviteID: wire.EncodeB64(id), Role: vecInviteRole,
-			SafetyCode: identity.SafetyCode(joiner.SignPub(), joiner.AgeRecipient()),
-		}
-		if got != want {
-			t.Fatalf("request %q reads as %+v, want %+v", raw, got, want)
+		// checkRequest only reads: Ready and the safety code come from the
+		// exchange (ADR 0006, section 4).
+		if got.DeviceID != joiner.ID || got.SignPub != joiner.SignPubB64() || got.AgeRecipient != joiner.AgeRecipient() ||
+			got.InviteID != wire.EncodeB64(id) || got.Role != vecInviteRole || got.Ready || got.SafetyCode != "" ||
+			!bytes.Equal(got.raw, raw) || len(got.commit) != nonceSize {
+			t.Fatalf("request %q reads as %+v", raw, got)
 		}
 		if other := c.checkRequest(ctx, head, joiner.ID, raw, raw); other.Err == nil {
 			t.Fatal("request accepted with a wrong signature")

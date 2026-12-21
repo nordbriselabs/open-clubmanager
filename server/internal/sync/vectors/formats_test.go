@@ -311,8 +311,9 @@ func TestFolderLayout(t *testing.T) {
 	want = append(want, snapshotPath(hdr))
 	joiner := vectors.Device(vectors.Joiner)
 	want = append(want,
-		layout.InvitePath(club.InviteMarker(vectors.InviteID(), vectors.InviteSecret())),
+		layout.InvitePath(club.InviteMarker(club.InviteVersion, vectors.InviteID(), vectors.InviteSecret())),
 		layout.RequestPath(joiner.ID), layout.SigPath(layout.RequestPath(joiner.ID)),
+		layout.ChallengePath(joiner.ID), layout.RevealPath(joiner.ID),
 		layout.RejectionPath(joiner.ID), layout.SigPath(layout.RejectionPath(joiner.ID)),
 	)
 	slices.Sort(want)

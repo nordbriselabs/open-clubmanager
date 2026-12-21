@@ -79,12 +79,18 @@ func (n *node) admit(m *node, role string) {
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	c, _, err := club.Join(ctx, m.conn, m.dev, m.tr, inv.Code, "Person "+m.name, "Laptop")
+	c, err := club.Join(ctx, m.conn, m.dev, m.tr, inv.Code, "Person "+m.name, "Laptop")
 	if err != nil {
 		n.t.Fatalf("%s join: %v", m.name, err)
 	}
 	m.attach(c)
-	code, err := clubtest.Approve(ctx, n.club, n.tr, m.dev.ID)
+	// Safety code exchange (ADR 0006): the admin pins and challenges, the new
+	// device fixes the challenge and reveals, the admin verifies the reveal.
+	safety, err := clubtest.Exchange(ctx, n.club, c)
+	if err != nil {
+		n.t.Fatalf("%s exchange: %v", m.name, err)
+	}
+	code, err := clubtest.Approve(ctx, n.club, n.tr, m.dev.ID, safety)
 	if err != nil {
 		n.t.Fatalf("approve %s: %v", m.name, err)
 	}

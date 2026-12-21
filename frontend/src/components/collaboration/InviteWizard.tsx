@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
     Alert, Box, Button, Checkbox, FormControlLabel, Stack, Step, StepLabel, Stepper, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { ClubInvite, ClubRole, createInvite } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
-import { ChoiceCard, copyText, PermissionRow, useErrorText, useRoleName } from './common';
+import { ChoiceCard, PermissionRow, useErrorText, useRoleName } from './common';
 
 const PROVIDERS = ['Nextcloud', 'OneDrive', 'Dropbox', 'Google Drive', 'other'] as const;
 
@@ -45,18 +45,12 @@ export default function InviteWizard({ roles, onDone }: Props) {
     const [provider, setProvider] = useState<(typeof PROVIDERS)[number]>(providerFromPath(status?.storagePath));
     const [shared, setShared] = useState(false);
     const [invite, setInvite] = useState<ClubInvite | null>(null);
-    const [showMail, setShowMail] = useState(false);
     const [error, setError] = useState('');
-    const [copyMsg, setCopyMsg] = useState('');
     const [busy, setBusy] = useState(false);
 
     const first = name.trim().split(/\s+/)[0] || t('collaboration.invite.thePerson');
     const selectedRole = roles.find((r) => r.id === role);
     const guide = t(`collaboration.invite.guides.${provider}`, { returnObjects: true, name: first }) as string[];
-
-    const mail = useMemo(() => invite ? t('collaboration.invite.mail', {
-        name: first, role: roleName(invite.role), club: status?.clubName ?? '', code: invite.code, sender: status?.person ?? '',
-    }) : '', [invite, first, roleName, status, t]);
 
     const create = async () => {
         if (!role) return;
@@ -71,8 +65,6 @@ export default function InviteWizard({ roles, onDone }: Props) {
             setBusy(false);
         }
     };
-
-    const copy = async (text: string) => setCopyMsg((await copyText(text)) ? t('collaboration.invite.copied') : t('collaboration.invite.copyFailed'));
 
     const steps = ['who', 'access', 'code'].map((s) => t(`collaboration.invite.steps.${s}`));
 
@@ -153,25 +145,9 @@ export default function InviteWizard({ roles, onDone }: Props) {
                     >
                         {invite.code}
                     </Typography>
-                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                        <Button variant="outlined" onClick={() => copy(invite.code ?? '')}>{t('collaboration.invite.copyCode')}</Button>
-                        <Button variant="outlined" onClick={() => setShowMail((s) => !s)}>
-                            {showMail ? t('collaboration.invite.hideMail') : t('collaboration.invite.showMail')}
-                        </Button>
-                        {copyMsg && <Typography variant="body2" sx={{ alignSelf: 'center' }}>{copyMsg}</Typography>}
-                    </Box>
-                    {showMail && (
-                        <>
-                            <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 2, bgcolor: 'action.hover', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
-                                {mail}
-                            </Box>
-                            <Button variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => copy(mail)}>
-                                {t('collaboration.invite.copyMail')}
-                            </Button>
-                        </>
-                    )}
-                    <Typography>{t('collaboration.invite.codeHint', { name: first })}</Typography>
-                    <Alert severity="warning">{t('collaboration.invite.safetyHint', { name: first })}</Alert>
+                    <Alert severity="warning">{t('collaboration.invite.codeHint', { name: first })}</Alert>
+                    <Typography>{t('collaboration.invite.versionHint', { name: first })}</Typography>
+                    <Alert severity="info">{t('collaboration.invite.safetyHint', { name: first })}</Alert>
                     <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
                         <Button variant="contained" onClick={() => onDone(invite)}>{t('collaboration.invite.done')}</Button>
                     </Box>

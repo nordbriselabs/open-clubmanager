@@ -66,6 +66,9 @@ type Club struct {
 	// blocked is why sync is blocked after a restore, or "" (see
 	// CarryOverSyncState).
 	blocked string
+	// joinWarning is set by a refresh of a joining device that found a
+	// challenge or reveal with other bytes than its fixed ones (ADR 0006).
+	joinWarning bool
 	// aclSeen maps the SHA-256 of every ACL file the last Refresh found in
 	// the storage to its version, so pinning can tell a named file that does
 	// not verify from one still syncing.
@@ -514,6 +517,10 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 			status = StatusRevoked
 		}
 	}
+	// The device is in the ACL (or was revoked or left out by a fork
+	// resolution): the safety code exchange is over, whether or not the
+	// checkpoint is pinned yet (ADR 0006, section 4, new device step 5).
+	admitted := status != StatusJoining
 	if awaitsCheckpoint && status == StatusMember {
 		status = StatusJoining
 	}
@@ -530,6 +537,13 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 				return nil, err
 			}
 			return nil, ErrJoinRejected
+		}
+		// Challenge and reveal of the safety code (ADR 0006, section 4),
+		// until the device is admitted.
+		if !admitted {
+			if err := c.joinProgress(ctx); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -561,6 +575,14 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	}
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
 
+	if admitted {
+		// Admitted (and maybe revoked since; the checkpoint may still be
+		// pending): remove the reveal and a leftover request (ADR 0006,
+		// section 4, new device step 5).
+		if err := c.finishHandshake(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// No scope key is fetched or unwrapped before the checkpoint is pinned,
 	// whatever the status.
 	if head != nil && status != StatusJoining && !awaitsCheckpoint {

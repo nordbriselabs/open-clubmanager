@@ -59,11 +59,10 @@ func TestOldMemberMissingFromCompetingVersionKeepsItsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false)
-	if err != nil {
+	if _, err := b.svc.Join(ctx, shared, inv.Code, "Max", "PC", "pw-b", false); err != nil {
 		t.Fatal(err)
 	}
-	a.sync(t)
+	safety := exchange(t, a, b)
 	if st := b.confirm(t, a.approve(t, a.svc.Requests()[0].DeviceID, safety)); st.Mode != club.StatusMember {
 		t.Fatalf("b: %+v", st)
 	}

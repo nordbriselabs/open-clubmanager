@@ -1,6 +1,8 @@
 package club
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -16,7 +18,8 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
-// Format test vectors of the invite and join files (§17.2, issue #382). The
+// Format test vectors of the invite and join files (§17.2, issue #382; join
+// request v2, challenge and reveal of ADR 0006). The
 // other formats are checked in package vectors; the files here are written
 // by unexported encoders, so their tests live in this package. Inputs are
 // literals, see testdata/README.md in package vectors.
@@ -90,11 +93,23 @@ func TestInviteCodeVector(t *testing.T) {
 	if string(gotID) != string(id) || string(gotSecret) != string(secret) {
 		t.Fatal("invite code reads as another invite")
 	}
+
+	// The 24-character code of the same invite as older app versions wrote
+	// it (protocol before ADR 0006) is refused before anything is written.
+	if _, _, err := ParseInviteCode(string(vectors.Read(t, "join-v1/invite-code.txt"))); !errors.Is(err, ErrOutdatedInviteCode) {
+		t.Fatalf("v1 invite code: %v", err)
+	}
 }
 
 func TestInviteMarkerVector(t *testing.T) {
 	id, secret := vectors.InviteID(), vectors.InviteSecret()
-	path := layout.InvitePath(InviteMarker(id, secret))
+	// The marker name of a v1 invite stays what older app versions wrote, so
+	// an updated admin device still finds and removes it (ADR 0006,
+	// section 6).
+	if got := InviteMarker(1, id, secret); got != "f99099ae3959f45a11314d9acff0842be8a16c6ce444bf6386678a70814b9047" {
+		t.Fatalf("v1 marker name %s", got)
+	}
+	path := layout.InvitePath(InviteMarker(InviteVersion, id, secret))
 	vectors.Golden(t, vecFolder(path), encodeInviteMarker(vectors.ClubID, vecInviteExpires, false))
 	vectors.Golden(t, "invite/marker-used.json", encodeInviteMarker(vectors.ClubID, vecInviteExpires, true))
 
@@ -112,13 +127,32 @@ func TestInviteMarkerVector(t *testing.T) {
 	}
 }
 
+// vecJoinNonce and vecChallengeNonce are n_N of the joining device and n_A
+// of the admin device (ADR 0006, sections 3 and 4).
+func vecJoinNonce() []byte      { return vectors.Bytes("join nonce", nonceSize) }
+func vecChallengeNonce() []byte { return vectors.Bytes("challenge nonce", nonceSize) }
+
+// vecInsertInvite stores the vector invite on the admin device c.
+func vecInsertInvite(t testing.TB, c *Club) {
+	t.Helper()
+	if _, err := c.db.ExecContext(ctx,
+		`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at, version) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		wire.EncodeB64(vectors.InviteID()), vectors.InviteSecret(), vecInviteRole, vecJoinPerson,
+		db.FormatTime(vecInviteCreated), db.FormatTime(vecInviteExpires), InviteVersion); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestJoinRequestVector(t *testing.T) {
 	id, secret := vectors.InviteID(), vectors.InviteSecret()
 	joiner := vectors.Device(vectors.Joiner)
+	nN, nA := vecJoinNonce(), vecChallengeNonce()
+	commit := Commitment(nN)
 	req := joinRequest{
 		Type: joinType, ClubID: vectors.ClubID, InviteID: wire.EncodeB64(id), DeviceID: joiner.ID,
 		SignPub: joiner.SignPubB64(), AgeRecipient: joiner.AgeRecipient(), Person: vecJoinPerson, DeviceName: vecJoinDevName,
-		Proof: wire.EncodeB64(Proof(secret, id, joiner.SignPub(), joiner.AgeRecipient())),
+		Commit: wire.EncodeB64(commit),
+		Proof:  wire.EncodeB64(Proof(secret, id, joiner.SignPub(), commit, joiner.AgeRecipient())),
 	}
 	raw, err := encodeJoinRequest(req)
 	if err != nil {
@@ -127,23 +161,52 @@ func TestJoinRequestVector(t *testing.T) {
 	path := layout.RequestPath(joiner.ID)
 	vectors.Golden(t, vecFolder(path), raw)
 	vectors.Golden(t, vecFolder(layout.SigPath(path)), wire.Sign(joiner.Sign, raw))
-	vectors.Golden(t, "invite/safety-code.txt", []byte(identity.SafetyCode(joiner.SignPub(), joiner.AgeRecipient())+"\n"))
 
 	// The admin device reads the request with the invite in its database.
 	c, head := vecClub(t, vectors.Device(vectors.Admin))
-	if _, err := c.db.ExecContext(ctx,
-		`INSERT INTO sync_invites (invite_id, secret, role, person, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		wire.EncodeB64(id), secret, vecInviteRole, vecJoinPerson, db.FormatTime(vecInviteCreated), db.FormatTime(vecInviteExpires)); err != nil {
-		t.Fatal(err)
+	vecInsertInvite(t, c)
+	stored := vectors.Read(t, vecFolder(path))
+	got := c.checkRequest(ctx, head, joiner.ID, stored, vectors.Read(t, vecFolder(layout.SigPath(path))))
+	if got.Err != nil || got.DeviceID != joiner.ID || got.SignPub != joiner.SignPubB64() || got.AgeRecipient != joiner.AgeRecipient() ||
+		got.Person != vecJoinPerson || got.DeviceName != vecJoinDevName || got.InviteID != wire.EncodeB64(id) ||
+		got.Role != vecInviteRole || got.Ready || got.SafetyCode != "" || !bytes.Equal(got.commit, commit) || !bytes.Equal(got.raw, stored) {
+		t.Fatalf("join request reads as %+v", got)
 	}
-	got := c.checkRequest(ctx, head, joiner.ID, vectors.Read(t, vecFolder(path)), vectors.Read(t, vecFolder(layout.SigPath(path))))
-	want := JoinRequest{
-		DeviceID: joiner.ID, SignPub: joiner.SignPubB64(), AgeRecipient: joiner.AgeRecipient(), Person: vecJoinPerson,
-		DeviceName: vecJoinDevName, InviteID: wire.EncodeB64(id), Role: vecInviteRole,
-		SafetyCode: string(vectors.Read(t, "invite/safety-code.txt")[:6]),
+
+	// Challenge (written by the admin device) and reveal (written by the
+	// joining device) name the SHA-256 of the exact request bytes.
+	hash := sha256.Sum256(stored)
+	vectors.Golden(t, vecFolder(layout.ChallengePath(joiner.ID)), c.handBytes(challengeType, joiner.ID, hash, nA))
+	vectors.Golden(t, vecFolder(layout.RevealPath(joiner.ID)), c.handBytes(revealType, joiner.ID, hash, nN))
+	vectors.Golden(t, "invite/safety-code.txt", []byte(identity.SafetyCode(hash, nA, nN)+"\n"))
+
+	gotA, ok := c.readHandFile(vectors.Read(t, vecFolder(layout.ChallengePath(joiner.ID))), challengeType, joiner.ID, hash)
+	if !ok || !bytes.Equal(gotA, nA) {
+		t.Fatal("challenge does not read back")
 	}
-	if got != want {
-		t.Fatalf("join request reads as %+v, want %+v", got, want)
+	gotN, ok := c.readHandFile(vectors.Read(t, vecFolder(layout.RevealPath(joiner.ID))), revealType, joiner.ID, hash)
+	if !ok || !bytes.Equal(gotN, nN) || !bytes.Equal(Commitment(gotN), got.commit) {
+		t.Fatal("reveal does not read back or does not match the commitment")
+	}
+	if code := identity.SafetyCode(hash, gotA, gotN); code != string(vectors.Read(t, "invite/safety-code.txt")[:6]) {
+		t.Fatalf("safety code %s differs from the vector", code)
+	}
+	// A challenge is never accepted as a reveal and the other way round.
+	if _, ok := c.readHandFile(vectors.Read(t, vecFolder(layout.ChallengePath(joiner.ID))), revealType, joiner.ID, hash); ok {
+		t.Fatal("challenge read as a reveal")
+	}
+}
+
+// TestJoinRequestV1Vector checks that the join request older app versions
+// wrote (type "ocm.join", without commitment) is refused as outdated, never
+// approved (ADR 0006, section 6).
+func TestJoinRequestV1Vector(t *testing.T) {
+	joiner := vectors.Device(vectors.Joiner)
+	c, head := vecClub(t, vectors.Device(vectors.Admin))
+	vecInsertInvite(t, c)
+	got := c.checkRequest(ctx, head, joiner.ID, vectors.Read(t, "join-v1/request.json"), vectors.Read(t, "join-v1/request.json.sig"))
+	if !errors.Is(got.Err, ErrOutdatedRequest) || got.Ready || got.SafetyCode != "" {
+		t.Fatalf("v1 request reads as %+v", got)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/binary"
 	"fmt"
 	"strings"
 
@@ -71,18 +72,24 @@ type Device struct {
 // NewDevice wraps a key pair and derives its id.
 func NewDevice(k *KeyPair) *Device { return &Device{ID: DeviceID(k.SignPub()), KeyPair: k} }
 
+// sasDomain separates the safety code from every other hash of the protocol.
+const sasDomain = "ocm.join-sas.v2\x00"
+
 // SafetyCode is the 6-digit code of §17.2 that admin and new member compare
-// out of band. It is derived from SHA-256(sign_pub || age_recipient); the
-// spec does not fix the mapping to digits, so the first 8 bytes of the hash
-// are read as a big-endian integer modulo 10^6 (bias below 2^-40).
-func SafetyCode(signPub ed25519.PublicKey, ageRecipient string) string {
+// over an authenticated channel (ADR 0006, section 3):
+//
+//	sas  = SHA-256("ocm.join-sas.v2\0" || request_hash || n_A || n_N)
+//	code = u32be(sas[0:4]) mod 1,000,000, six digits with leading zeros
+//
+// requestHash is the raw SHA-256 of the pinned join request bytes, nA the
+// admin's challenge nonce and nN the new device's revealed nonce (32 bytes
+// each). Neither side can steer the code once the other has committed.
+func SafetyCode(requestHash [32]byte, nA, nN []byte) string {
 	h := sha256.New()
-	h.Write(signPub)
-	h.Write([]byte(ageRecipient))
+	h.Write([]byte(sasDomain))
+	h.Write(requestHash[:])
+	h.Write(nA)
+	h.Write(nN)
 	sum := h.Sum(nil)
-	var n uint64
-	for _, b := range sum[:8] {
-		n = n<<8 | uint64(b)
-	}
-	return fmt.Sprintf("%06d", n%1_000_000)
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(sum[:4])%1_000_000)
 }

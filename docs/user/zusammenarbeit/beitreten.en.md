@@ -5,7 +5,7 @@ routes:
 
 # Joining a club
 
-You were invited and received an **invite code**? Here's how to join.
+You were invited and received an **invite code** – in person or on the phone? Here's how to join.
 
 ![Join a club](../assets/screenshots/collaboration-join.png){ .screenshot }
 
@@ -16,7 +16,9 @@ You were invited and received an **invite code**? Here's how to join.
 
 ## 1. Invite code
 
-Type or paste the 24-character code. Hyphens, spaces and upper/lower case don't matter. The code is valid for 7 days and works only once.
+Type the 26-character code. Hyphens, spaces and upper/lower case don't matter. The code is valid for 7 days and works only once.
+
+If the code has only 24 characters, the invite comes from an older app version. The person who invited you must first update Open ClubManager and give you a new invite.
 
 ## 2. Storage location
 
@@ -31,14 +33,16 @@ Your name and the name of this device, so the others recognise you. Plus your pa
 
 ## 4. Safety code
 
-You see a **6-digit safety code**. Tell it to the person who invited you, ideally **by phone**. You only get access once they confirm it.
+First you see **"Waiting for the admin device"**. The device of the person who invited you must have seen your request once; for this both devices exchange one small file each through the shared folder. Depending on the sync app this takes a few seconds to minutes.
+
+Then you see a **6-digit safety code**. Tell it to the person who invited you – in person or **on the phone**. You only get access once they enter it.
 
 You can close Open ClubManager in the meantime. As soon as you are approved, you see "Welcome! You're in" and your role.
 
-Wrong code or wrong folder? **Cancel joining** withdraws your request – on this screen or under *Collaboration*. You can try again right away.
+Wrong folder? **Cancel joining** withdraws your request – on this screen or under *Collaboration*. As long as no safety code is shown yet, trying again with the same code may still work. If the board sees "Several requests used the same invite code", you need a **new invite** – this can happen when their device had already seen your first request. Once the safety code is shown, a new attempt always needs a **new invite**.
 
 !!! info "Why a safety code?"
-    The code makes sure that it really is **you** who used the invite, and not someone who intercepted the invite email.
+    The code makes sure that it really is **you** who used the invite, and not someone who overheard the invite code and has access to the shared folder. It is made from random values of both devices that are revealed one after the other, so nobody can produce a matching code in advance. If the code does not match, the board rejects the request.
 
 ## If it doesn't work
 
@@ -48,3 +52,8 @@ Wrong code or wrong folder? **Cancel joining** withdraws your request – on thi
 | "There is no club in this folder" | Check that you accepted the share and your sync app is running |
 | "The invite has expired / was already used" | Ask for a new invite |
 | "This device was not admitted to the club" | The board rejected the request. Contact them; "Try again" lets you join anew |
+| "This invitation comes from an older app version" | The person who invited you updates Open ClubManager and gives you a new invite |
+| "This invitation needs a newer app version" | Update Open ClubManager on this device. If the message stays, check the code for typos |
+| "Waiting for the admin device" does not go away | The sync app must run on both devices. The person who invited you opens *Collaboration* or clicks "Sync now" |
+| "This join request comes from an older app version …" | The request was made before an update or before a backup was restored. Cancel the join and join again with a new invite |
+| "Security warning: a foreign file for your join is in the shared folder …" | Someone else put a file for your join into the folder. Compare the code with extra care; if it does not match, cancel and ask for a new invite. Tell the board |

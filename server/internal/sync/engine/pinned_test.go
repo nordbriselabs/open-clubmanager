@@ -33,16 +33,20 @@ func (n *node) admitPinned(m *node, role string, edit func(cp *checkpoint.Checkp
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	c, _, err := club.Join(ctx, m.conn, m.dev, m.tr, inv.Code, "Person "+m.name, "Laptop")
+	c, err := club.Join(ctx, m.conn, m.dev, m.tr, inv.Code, "Person "+m.name, "Laptop")
 	if err != nil {
 		n.t.Fatalf("%s join: %v", m.name, err)
 	}
 	m.attach(c)
+	safety, err := clubtest.Exchange(ctx, n.club, c)
+	if err != nil {
+		n.t.Fatalf("%s exchange: %v", m.name, err)
+	}
 	h, err := clubtest.RequestHash(ctx, n.tr, m.dev.ID)
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	if _, err := n.club.Approve(ctx, m.dev.ID); err != nil {
+	if _, err := n.club.Approve(ctx, m.dev.ID, safety); err != nil {
 		n.t.Fatal(err)
 	}
 	cp, err := clubtest.Checkpoint(n.club, m.dev.ID, h)

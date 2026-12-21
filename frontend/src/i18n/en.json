@@ -836,7 +836,7 @@
             },
             "codeLabel": "Invite code",
             "codeHelp": "Pasting works. Dashes, spaces and lowercase letters do not matter.",
-            "codeShort": "The code is too short. It has 24 characters.",
+            "codeShort": "The code is too short. It has 26 characters.",
             "codeInvalid": "The code may only contain letters and the digits 2 to 7.",
             "storageQuestion": "Where is your club's data?",
             "storageIntro": "Choose the folder that was shared with you.",
@@ -851,16 +851,27 @@
             "welcome": "Welcome! You are in – your role: {{role}}.",
             "rejected": "This device was not admitted to the club or was removed again. Please contact the board.",
             "toApp": "Go to overview",
-            "codeLong": "The code is too long. It has 24 characters – was it pasted twice?",
+            "codeLong": "The code is too long. It has 26 characters – was it pasted twice?",
             "cancel": "Cancel joining",
             "cancelHint": "Wrong code or wrong folder? Cancel joining and try again.",
-            "cancelled": "Your join request was withdrawn. You can now try again with another code.",
+            "cancelled": "Your join request was withdrawn. You can try again; the same code may still work. If the board sees “Several requests”, you need a new invitation.",
             "notAdmitted": "This device was not admitted to the club. Please contact the board.",
             "retry": "Try again",
             "errors": {
                 "INVITE_UNKNOWN": "We do not know this invite code. Check it or ask for a new invite. If the invite was created just now, wait until your sync client has updated the folder and try again.",
                 "INVITE_EXPIRED": "The invite has expired. Ask for a new invite.",
-                "INVITE_USED": "The invite has already been used. Ask for a new invite."
+                "INVITE_USED": "The invite has already been used. Ask for a new invite.",
+                "OUTDATED_INVITE_CODE": "This invitation comes from an older app version. The admin app must be updated, then please create a new invitation.",
+                "NEWER_INVITE_CODE": "This invitation needs a newer app version. Please update Open ClubManager."
+            },
+            "waitingForAdmin": "Waiting for the admin device … As soon as it has seen your request, the safety code appears here. You can close the app in the meantime.",
+            "outdatedRequest": "This join request comes from an older app version or became invalid when a backup was restored. Cancel the join and start again with a new invitation.",
+            "foreignFile": "Security warning: a foreign file for your join is in the shared folder. Compare the safety code with extra care. If it does not match, cancel and ask for a new invitation.",
+            "cancelHintNewInvite": "Wrong folder, or the code does not match? Cancel the join. For the next attempt you then need a new invitation.",
+            "cancelledNewInvite": "The join request was withdrawn. For a new attempt you need a new invitation.",
+            "failed": {
+                "foreign_challenge": "Security warning: a foreign file for your join was in the shared folder. The join was stopped. Please ask for a new invitation.",
+                "restored": "The join was stopped after a backup was restored. Please ask for a new invitation."
             }
         },
         "recover": {
@@ -951,15 +962,9 @@
             "otherProvider": "Other",
             "providerHelp": "Open {{provider}} help",
             "codeTitle": "Invite for {{name}} ({{role}})",
-            "copyCode": "Copy code",
-            "showMail": "Show e-mail text",
-            "hideMail": "Hide e-mail text",
-            "copyMail": "Copy e-mail text",
-            "copied": "Copied",
             "copyFailed": "Copying is not possible – please select and copy.",
-            "codeHint": "Send {{name}} this code, e.g. by e-mail or messenger. It is valid for 7 days and can be used once.",
+            "codeHint": "Give {{name}} this code only in person or read it out on the phone – not by e-mail, messenger or text message. It is valid for 7 days and can be used only once.",
             "safetyHint": "Important: when {{name}} joins, you will be told a 6-digit safety code – ideally by phone. {{name}} only gets access once you enter it.",
-            "mail": "Hello {{name}},\n\nyou are now {{role}} at {{club}}. We manage the club with Open ClubManager.\n\n1. Install Open ClubManager.\n2. On start, choose “Together with others – I have an invite”.\n3. Enter this invite code: {{code}}\n\nI already shared the folder with you. When you are done, I will give you a quick call to compare the safety code.\n\nBest regards\n{{sender}}",
             "validUntil": "Valid until",
             "status": "Status",
             "statusOpen": "open",
@@ -967,7 +972,10 @@
             "statusExpired": "expired",
             "withdraw": "Withdraw",
             "withdrawn": "Invite withdrawn",
-            "done": "Done"
+            "done": "Done",
+            "versionHint": "{{name}} needs the current version of Open ClubManager. Tip: update the app on all board devices first.",
+            "statusOutdated": "outdated",
+            "outdatedHint": "Invitations created with an older app version or before a backup was restored are no longer valid. Create a new invitation if needed."
         },
         "request": {
             "title": "Join request",
@@ -986,9 +994,13 @@
                 "INVITE_EXPIRED": "The invite has expired.",
                 "INVITE_USED": "The invite was already used.",
                 "INVITE_UNKNOWN": "This device has no invite for this request.",
-                "INVITE_CONTESTED": "Several devices used the same invite code. Reject all of them and create a new invite.",
-                "default": "This request cannot be approved."
-            }
+                "INVITE_CONTESTED": "Several requests used the same invite code – someone else knows it. Reject them all and create a new invitation.",
+                "default": "This request cannot be approved.",
+                "OUTDATED_REQUEST": "This request comes from an older app version. Please update the app on the new device and start the join again.",
+                "FOREIGN_FILE": "Security warning: a foreign file is in the folder. This request cannot be approved. Reject it and create a new invitation."
+            },
+            "waitingForDevice": "Waiting for the new device … As soon as it has answered, you can enter the safety code {{name}} reads out to you.",
+            "waitingChip": "waiting for the new device"
         },
         "people": {
             "me": "(you)",
@@ -1088,7 +1100,7 @@
             "create": "Together with others – set up a new club",
             "createDesc": "You are on the board and set up the club.",
             "join": "Together with others – I have an invite",
-            "joinDesc": "Someone from the club sent you an invite code.",
+            "joinDesc": "Someone from the club gave you an invite code.",
             "recover": "Use the emergency key",
             "accountFirst": "First create your user account on this device. Then you set up collaboration.",
             "demoOnlyLocal": "Demo data is only available for “Only on this device”, so that no fake members are shared with everyone.",
@@ -1116,7 +1128,12 @@
             "NETWORK": "No connection to the program. Is Open ClubManager still running?",
             "DUPLICATE_VALUE": "This value is already taken. Please choose another one.",
             "default": "That did not work: {{message}}",
-            "NOT_JOINING": "No join request is pending any more. Maybe you were just admitted."
+            "NOT_JOINING": "No join request is pending any more. Maybe you were just admitted.",
+            "OUTDATED_INVITE_CODE": "This invitation comes from an older app version. The admin app must be updated, then please create a new invitation.",
+            "NEWER_INVITE_CODE": "This invitation needs a newer app version. Please update Open ClubManager.",
+            "REVEAL_PENDING": "The new device has not answered yet. Wait a moment and try again.",
+            "OUTDATED_REQUEST": "This request comes from an older app version. Please update the app on the new device and start the join again.",
+            "FOREIGN_FILE": "Security warning: a foreign file is in the folder. This request cannot be approved."
         }
     },
     "auth": {
