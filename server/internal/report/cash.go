@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -95,10 +96,10 @@ func plain(cents int64) string { return strconv.FormatFloat(db.FromCents(cents),
 func (r CashReport) CSV(w io.Writer) error {
 	rows := [][]string{{"type", "category", "amount"}, {"opening", "", plain(r.Opening)}}
 	for _, c := range r.IncomeByCategory {
-		rows = append(rows, []string{"income", csvSafe(c.Name), plain(c.Cents)})
+		rows = append(rows, []string{"income", csvsafe.Cell(c.Name), plain(c.Cents)})
 	}
 	for _, c := range r.ExpenseByCategory {
-		rows = append(rows, []string{"expense", csvSafe(c.Name), plain(c.Cents)})
+		rows = append(rows, []string{"expense", csvsafe.Cell(c.Name), plain(c.Cents)})
 	}
 	rows = append(rows, []string{"closing", "", plain(r.Closing)})
 	return writeCSV(w, rows)

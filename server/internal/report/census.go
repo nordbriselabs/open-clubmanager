@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -226,7 +227,7 @@ func countCells(c CensusCounts) []string {
 func (r CensusReport) CSV(w io.Writer, l Text) error {
 	rows := [][]string{append([]string{l.T("census.col.area"), l.T("census.col.ageGroup")}, l.censusHeader()...)}
 	for i, b := range r.blocks() {
-		area := csvSafe(b.title(l, i == 0))
+		area := csvsafe.Cell(b.title(l, i == 0))
 		labels, counts := b.rows(l)
 		for j, label := range labels {
 			rows = append(rows, append([]string{area, label}, countCells(counts[j])...))

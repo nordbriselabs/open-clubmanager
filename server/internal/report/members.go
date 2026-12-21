@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -218,25 +218,8 @@ func MemberList(members []store.Member, o MemberListOptions, l Text) (MemberTabl
 	return t, nil
 }
 
-// csvSafe keeps spreadsheet programs from running a cell as a formula. A cell
-// gets a leading apostrophe when it starts with a tab or line break, or when
-// its first character after leading whitespace starts a formula: spreadsheet
-// programs skip that whitespace before they look for "=", "+", "-" or "@".
-func csvSafe(s string) string {
-	if s == "" {
-		return s
-	}
-	if strings.ContainsRune("\t\r\n", rune(s[0])) {
-		return "'" + s
-	}
-	if t := strings.TrimLeftFunc(s, unicode.IsSpace); t != "" && strings.ContainsRune("=+-@", rune(t[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 // writeCSV writes the rows as they are; callers neutralise user text with
-// csvSafe first.
+// csvsafe.Cell first.
 func writeCSV(w io.Writer, rows [][]string) error {
 	cw := csv.NewWriter(w)
 	if err := cw.WriteAll(rows); err != nil {
@@ -252,7 +235,7 @@ func (t MemberTable) CSV(w io.Writer) error {
 	for _, r := range append([][]string{t.Header}, t.Rows...) {
 		safe := make([]string, len(r))
 		for i, s := range r {
-			safe[i] = csvSafe(s)
+			safe[i] = csvsafe.Cell(s)
 		}
 		rows = append(rows, safe)
 	}

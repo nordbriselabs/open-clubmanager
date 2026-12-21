@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -72,7 +73,7 @@ func Outstanding(list []store.ReconcileFee, from, to time.Time) OutstandingRepor
 func (r OutstandingReport) CSV(w io.Writer, l Text) error {
 	rows := [][]string{{l.T("col.number"), l.T("col.name"), l.T("col.claim"), l.T("col.paid"), l.T("col.open")}}
 	for _, m := range r.Rows {
-		rows = append(rows, []string{strconv.Itoa(m.Number), csvSafe(m.Name), plain(m.AmountCents), plain(m.PaidCents), plain(m.OpenCents)})
+		rows = append(rows, []string{strconv.Itoa(m.Number), csvsafe.Cell(m.Name), plain(m.AmountCents), plain(m.PaidCents), plain(m.OpenCents)})
 	}
 	rows = append(rows, []string{"", l.T("total"), plain(r.AmountCents), plain(r.PaidCents), plain(r.OpenCents)})
 	return writeCSV(w, rows)

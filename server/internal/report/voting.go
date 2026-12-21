@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -95,7 +96,7 @@ func (r VotingRollReport) CSV(w io.Writer, l Text) error {
 		l.T("voting.col.right"), l.T("voting.col.signature")}}
 	add := func(list []VotingRollEntry, right string) {
 		for _, e := range list {
-			rows = append(rows, []string{strconv.Itoa(e.Number), csvSafe(e.LastName), csvSafe(e.FirstName), right, ""})
+			rows = append(rows, []string{strconv.Itoa(e.Number), csvsafe.Cell(e.LastName), csvsafe.Cell(e.FirstName), right, ""})
 		}
 	}
 	add(r.Eligible, l.T("voting.right.yes"))

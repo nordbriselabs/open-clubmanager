@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/csvsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/pdfdoc"
@@ -352,8 +353,9 @@ func (a *API) ExportAttendance(w http.ResponseWriter, r *http.Request) {
 			if !o.Event.AllDay {
 				start = o.Start.Format("15:04")
 			}
-			_ = cw.Write([]string{o.Date, start, csvSafe(o.Event.Title), strconv.Itoa(rec.Member.Number),
-				csvSafe(rec.Member.FirstName), csvSafe(rec.Member.LastName), rec.Status})
+			// Status is synced data without a CHECK, so it is neutralised too.
+			_ = cw.Write([]string{o.Date, start, csvsafe.Cell(o.Event.Title), strconv.Itoa(rec.Member.Number),
+				csvsafe.Cell(rec.Member.FirstName), csvsafe.Cell(rec.Member.LastName), csvsafe.Cell(rec.Status)})
 		}
 		cw.Flush()
 		return
