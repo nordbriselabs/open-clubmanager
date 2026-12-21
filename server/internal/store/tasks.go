@@ -36,8 +36,10 @@ type Task struct {
 	AssigneeRole   *NamedEntity
 	LinkedMember   *MemberRef
 	LinkedEvent    *EventLink
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// LinkedInventoryItem is the inventory item the task belongs to.
+	LinkedInventoryItem *InventoryLink
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // EventLink is the event a task is linked to. Removed is set when the event
@@ -51,6 +53,16 @@ type EventLink struct {
 	Removed  bool
 }
 
+// InventoryLink is the inventory item a task is linked to. Removed is set
+// when the item was deleted (the task keeps the link) or is not on this
+// device (not synced yet, or the device lacks the scope inventory); Name is
+// then empty, so deleted content does not reappear.
+type InventoryLink struct {
+	ID      string
+	Name    string
+	Removed bool
+}
+
 // TaskInput is the writable part of a task.
 type TaskInput struct {
 	Title            string
@@ -62,6 +74,13 @@ type TaskInput struct {
 	AssigneeRoleID   *string
 	LinkedMemberID   *string
 	LinkedEventID    *string
+	// LinkedInventoryItemID is the inventory item the task belongs to.
+	LinkedInventoryItemID *string
+	// KeepLinkedInventoryItem keeps the stored item link on update and
+	// ignores LinkedInventoryItemID, for clients that do not send the field
+	// (they must not release a link set on another device). On create it
+	// means no link.
+	KeepLinkedInventoryItem bool
 }
 
 // Task list filters.
@@ -74,12 +93,13 @@ const (
 
 const taskSelect = `SELECT t.id, t.title, t.description, t.due_date, t.status, t.recurrence, t.created_at, t.updated_at,
        am.id, am.number, am.first_name, am.last_name, r.id, r.name, lm.id, lm.number, lm.first_name, lm.last_name,
-       t.linked_event_id, e.id, e.title, e.starts_at, e.all_day
+       t.linked_event_id, e.id, e.title, e.starts_at, e.all_day, t.linked_inventory_id, ii.id, ii.name
 FROM tasks t
 LEFT JOIN members am ON am.id = t.assignee_member_id AND am.deleted_at IS NULL
 LEFT JOIN roles r ON r.id = t.assignee_role_id AND r.deleted_at IS NULL
 LEFT JOIN members lm ON lm.id = t.linked_member_id AND lm.deleted_at IS NULL
 LEFT JOIN events e ON e.id = t.linked_event_id AND e.deleted_at IS NULL
+LEFT JOIN inventory_items ii ON ii.id = t.linked_inventory_id AND ii.deleted_at IS NULL
 WHERE t.deleted_at IS NULL`
 
 const taskOrder = ` ORDER BY (t.status = 'done'), t.due_date IS NULL, t.due_date, t.title`
@@ -93,9 +113,10 @@ func scanTask(r scanner) (Task, error) {
 	var amFirst, amLast, lmFirst, lmLast sql.NullString
 	var linkedEvent, evID, evTitle, evStart sql.NullString
 	var evAllDay sql.NullBool
+	var linkedItem, itemID, itemName sql.NullString
 	err := r.Scan(&t.ID, &t.Title, &desc, &due, &t.Status, &t.Recurrence, &created, &updated,
 		&amID, &amNum, &amFirst, &amLast, &roleID, &roleName, &lmID, &lmNum, &lmFirst, &lmLast,
-		&linkedEvent, &evID, &evTitle, &evStart, &evAllDay)
+		&linkedEvent, &evID, &evTitle, &evStart, &evAllDay, &linkedItem, &itemID, &itemName)
 	if err != nil {
 		return t, mapErr(err)
 	}
@@ -104,6 +125,9 @@ func scanTask(r scanner) (Task, error) {
 			ID: linkedEvent.String, Title: evTitle.String, StartsAt: nullTime(evStart), AllDay: evAllDay.Bool,
 			Removed: !evID.Valid,
 		}
+	}
+	if linkedItem.Valid && linkedItem.String != "" {
+		t.LinkedInventoryItem = &InventoryLink{ID: linkedItem.String, Name: itemName.String, Removed: !itemID.Valid}
 	}
 	t.Description, t.DueDate = nullStr(desc), nullTime(due)
 	t.CreatedAt, t.UpdatedAt = parseTime(created), parseTime(updated)
@@ -166,6 +190,12 @@ func (s *Store) ListEventTasks(ctx context.Context, eventID string) ([]Task, err
 	return s.queryTasks(ctx, taskSelect+` AND t.linked_event_id = ?`+taskOrder, eventID)
 }
 
+// ListInventoryItemTasks returns the live tasks linked to the inventory item
+// with the given id, finished ones included, in the order of ListTasks.
+func (s *Store) ListInventoryItemTasks(ctx context.Context, itemID string) ([]Task, error) {
+	return s.queryTasks(ctx, taskSelect+` AND t.linked_inventory_id = ?`+taskOrder, itemID)
+}
+
 func (s *Store) queryTasks(ctx context.Context, query string, args ...any) ([]Task, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -210,14 +240,16 @@ func taskColumns(in TaskInput) row {
 		"status": in.Status, "recurrence": in.Recurrence,
 		"assignee_member_id": strArg(in.AssigneeMemberID), "assignee_role_id": strArg(in.AssigneeRoleID),
 		"linked_member_id": strArg(in.LinkedMemberID), "linked_event_id": strArg(in.LinkedEventID),
+		"linked_inventory_id": strArg(in.LinkedInventoryItemID),
 	}
 }
 
-// requireRefs checks the references of a task. currentEvent is the event the
-// task is linked to now ("" for a new task): keeping that link is allowed
-// even when the event has been deleted since, so the task stays editable; a
-// new link must name a live event.
-func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent string) error {
+// requireRefs checks the references of a task. currentEvent and currentItem
+// are the event and inventory item the task is linked to now ("" for a new
+// task): keeping such a link is allowed even when its target has been
+// deleted since, so the task stays editable; a new link must name a live
+// event or item.
+func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent, currentItem string) error {
 	for _, id := range []*string{in.AssigneeMemberID, in.LinkedMemberID} {
 		if id != nil {
 			if err := requireLiveMember(ctx, w.Tx, *id); err != nil {
@@ -228,6 +260,16 @@ func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent stri
 	if in.LinkedEventID != nil && *in.LinkedEventID != currentEvent {
 		var one int
 		err := w.QueryRowContext(ctx, `SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL`, *in.LinkedEventID).Scan(&one)
+		if err == sql.ErrNoRows {
+			return ErrInvalidReference
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if in.LinkedInventoryItemID != nil && *in.LinkedInventoryItemID != currentItem {
+		var one int
+		err := w.QueryRowContext(ctx, `SELECT 1 FROM inventory_items WHERE id = ? AND deleted_at IS NULL`, *in.LinkedInventoryItemID).Scan(&one)
 		if err == sql.ErrNoRows {
 			return ErrInvalidReference
 		}
@@ -249,8 +291,11 @@ func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent stri
 // CreateTask inserts a task.
 func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 	id := db.NewID()
+	if in.KeepLinkedInventoryItem {
+		in.LinkedInventoryItemID, in.KeepLinkedInventoryItem = nil, false
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		if err := requireRefs(ctx, w, in, ""); err != nil {
+		if err := requireRefs(ctx, w, in, "", ""); err != nil {
 			return err
 		}
 		values := taskColumns(in)
@@ -270,15 +315,19 @@ func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		var prev string
-		var prevEvent sql.NullString
-		err := w.QueryRowContext(ctx, `SELECT status, linked_event_id FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).Scan(&prev, &prevEvent)
+		var prevEvent, prevItem sql.NullString
+		err := w.QueryRowContext(ctx, `SELECT status, linked_event_id, linked_inventory_id FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).
+			Scan(&prev, &prevEvent, &prevItem)
 		if err == sql.ErrNoRows {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if err := requireRefs(ctx, w, in, prevEvent.String); err != nil {
+		if in.KeepLinkedInventoryItem {
+			in.LinkedInventoryItemID, in.KeepLinkedInventoryItem = nullStr(prevItem), false
+		}
+		if err := requireRefs(ctx, w, in, prevEvent.String, prevItem.String); err != nil {
 			return err
 		}
 		if err := affected(w.update("tasks", `id = ? AND deleted_at IS NULL`, []any{id}, taskColumns(in))); err != nil {

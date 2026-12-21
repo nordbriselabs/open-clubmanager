@@ -332,6 +332,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	40: {
 		{table: "print_template", set: map[string]any{"id": 1, "club_name": "TV Musterstadt e.V.", "accent_color": "#1a2b3c", "font": "times", "footer": "VR 1234", "page_numbers": 1, "logo_png": []byte("\x89PNG synthetic"), "logo_width": 10, "logo_height": 5, "updated_at": tsMar}},
 	},
+	41: {
+		{table: "tasks", where: map[string]any{"id": uid(56)}, set: map[string]any{"linked_inventory_id": itemBall}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

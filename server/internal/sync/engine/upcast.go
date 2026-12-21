@@ -32,6 +32,10 @@ const resolutionsSchema = 8
 // snapshots (#337, ADR 0004).
 const purgeSchema = replica.PurgeSchema
 
+// taskInventorySchema is the schema version that adds the column
+// tasks.linked_inventory_id (#472).
+const taskInventorySchema = 10
+
 // upcasters[n] converts ops of schema version n to version n+1 (§16): rename
 // columns, set defaults, drop removed columns. Every migration that changes
 // a synced table raises segment.SchemaVersion and adds one here.
@@ -50,6 +54,8 @@ var upcasters = map[int]func([]op.Op) ([]op.Op, error){
 	quorumSchema - 1:      upcastAddedColumns(map[string][]string{"assemblies": {"quorum_kind", "quorum_value"}}),
 	resolutionsSchema - 1: upcastAddedTables("assembly_resolutions"),
 	purgeSchema - 1:       upcastNoPurge,
+	// A missing column keeps its value, on insert NULL (no link).
+	taskInventorySchema - 1: upcastAddedColumns(map[string][]string{"tasks": {"linked_inventory_id"}}),
 }
 
 // upcastNoPurge is the upcaster to the version that introduces purges: ops
