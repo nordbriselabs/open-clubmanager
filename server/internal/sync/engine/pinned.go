@@ -54,8 +54,10 @@ const (
 	// (effectiveFloors).
 	StartPinnedCutoff = "pinned_snapshot_beyond_cutoff"
 	// StartBaseWaiting: the pinned snapshot names an ACL version this device
-	// does not have yet, needs a newer app, or holds purges while their
-	// application is gated. No security warning; no fallback.
+	// does not have yet, needs a newer app, holds purges while their
+	// application is gated, or on a rebuild covers a segment that cannot be
+	// checked after an ACL fork (snapUnchecked). No security warning; no
+	// fallback.
 	StartBaseWaiting = "base_waiting"
 	// StartFloorHash: a base header names the seq of a floor with another
 	// hash than the checkpoint. Security warning naming Author.
@@ -85,6 +87,10 @@ const (
 	// position with another hash, or a revoked device's signed segments end
 	// at its cutoff with another hash than the cutoff's (a fork).
 	StartRebuildBehind = "rebuild_behind"
+	// StartRebuildFailed: the transaction of a rebuild failed, for example
+	// because the disk is full. Only stored as the reason of a pending
+	// rebuild; the sync reports the error itself.
+	StartRebuildFailed = "rebuild_failed"
 )
 
 // ScopeStart reports how a scope named by the pinned enrollment checkpoint
@@ -670,6 +676,14 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 	case snapWaiting:
 		st.Reason = StartBaseWaiting
 		return nil, nil
+	case snapUnchecked:
+		// On joining the approving admin vouches for its pinned snapshot: its
+		// device compared it with what it verified (scopeStart). A joining
+		// device has no positions of its own to do so.
+		if need != nil {
+			st.Reason = StartBaseWaiting
+			return nil, nil
+		}
 	case snapInvalid:
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil

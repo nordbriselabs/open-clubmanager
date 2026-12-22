@@ -112,8 +112,10 @@ type markPending struct {
 	CutoffHash      *string `json:"cutoff_hash"`
 	Reason          string  `json:"reason"`
 	SecurityWarning bool    `json:"security_warning"`
-	Since           string  `json:"since"`
-	UpdatedAt       string  `json:"updated_at"`
+	// Branch is sync_rebuild_pending.acl_branch.
+	Branch    bool   `json:"acl_branch,omitempty"`
+	Since     string `json:"since"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // markJoin is the enrollment checkpoint state of sync_club: the fixed file,
@@ -165,6 +167,9 @@ type markBranch struct {
 	markACL
 	SeenAt string  `json:"seen_at"`
 	LeftAt *string `json:"left_at,omitempty"`
+	// Accepted is set when data was applied under the version: the replaced
+	// database had left it, or the backup had it in its chain.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 type markStream struct {
@@ -290,10 +295,10 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read ACL chain: %w", err)
 	}
-	if err := scanAll(ctx, q, `SELECT version, hash, body, sig, seen_at, left_at FROM sync_acl_branches ORDER BY version, hash`, func(r scanner) error {
+	if err := scanAll(ctx, q, `SELECT version, hash, body, sig, seen_at, left_at, recheck IS NOT NULL FROM sync_acl_branches ORDER BY version, hash`, func(r scanner) error {
 		var b markBranch
 		var left sql.NullString
-		if err := r.Scan(&b.Version, &b.Hash, &b.Body, &b.Sig, &b.SeenAt, &left); err != nil {
+		if err := r.Scan(&b.Version, &b.Hash, &b.Body, &b.Sig, &b.SeenAt, &left, &b.Accepted); err != nil {
 			return err
 		}
 		b.LeftAt = nullPtr(left)
@@ -367,13 +372,13 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read clock epochs: %w", err)
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, since, updated_at
+		`SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, since, updated_at
 		 FROM sync_rebuild_pending ORDER BY scope`,
 		func(r scanner) error {
 			var p markPending
 			var seq sql.NullInt64
 			var hash sql.NullString
-			if err := r.Scan(&p.Scope, &p.DeviceID, &p.CauseScope, &seq, &hash, &p.Reason, &p.SecurityWarning, &p.Since, &p.UpdatedAt); err != nil {
+			if err := r.Scan(&p.Scope, &p.DeviceID, &p.CauseScope, &seq, &hash, &p.Reason, &p.SecurityWarning, &p.Branch, &p.Since, &p.UpdatedAt); err != nil {
 				return err
 			}
 			if seq.Valid {
@@ -546,25 +551,35 @@ func hadLeft(trusted *RestoreMarks, hash string) bool {
 // either database knows: those of the replaced one, and those of the backup's
 // chain that the replaced database's chain does not hold. They only decide
 // which fork is known; Refresh verifies each of them again.
+//
+// The restored data is not the data the replaced database had checked after
+// leaving a branch: it may come from the time on that branch. So every
+// version one of the databases had applied data under is due to be checked
+// again (recheck; §8.3), which changes nothing when the data is fine.
 func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	all := slices.Clone(trusted.Branches)
 	if trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash) {
 		for _, a := range res.ACL {
 			if !slices.ContainsFunc(trusted.ACL, func(t markACL) bool { return t.Hash == a.Hash }) {
-				all = append(all, markBranch{markACL: a})
+				all = append(all, markBranch{markACL: a, Accepted: true})
 			}
 		}
 	}
 	for _, b := range all {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at)
-			 VALUES (?, ?, ?, ?, COALESCE(NULLIF(?, ''), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?)
-			 ON CONFLICT (hash) DO UPDATE SET left_at = COALESCE(excluded.left_at, left_at), seen_at = MIN(seen_at, excluded.seen_at)`,
-			b.Hash, b.Version, b.Body, b.Sig, b.SeenAt, b.LeftAt); err != nil {
+			`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at, recheck)
+			 VALUES (?, ?, ?, ?, COALESCE(NULLIF(?, ''), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?, CASE WHEN ? THEN 'due' END)
+			 ON CONFLICT (hash) DO UPDATE SET left_at = COALESCE(excluded.left_at, left_at), seen_at = MIN(seen_at, excluded.seen_at),
+			   recheck = COALESCE(excluded.recheck, recheck)`,
+			b.Hash, b.Version, b.Body, b.Sig, b.SeenAt, b.LeftAt, b.Accepted || b.LeftAt != nil); err != nil {
 			return err
 		}
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1`)
+	return err
 }
 
 // continuesStream reports whether the own stream in the restored marks res
@@ -728,15 +743,17 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	}
 	// Pending rebuilds (§17.4): only a successful rebuild lifts one, never a
 	// restore. The replaced database's state wins for a scope both hold, and
-	// the restored database's own pending scopes stay.
+	// the restored database's own pending scopes stay. A scope that one of
+	// them holds for a revocation is never pending only for a branch left.
 	for _, p := range trusted.RebuildPending {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, since, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, since, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (scope) DO UPDATE SET device_id = excluded.device_id, cause_scope = excluded.cause_scope,
 			   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
-			   security_warning = excluded.security_warning, since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
-			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Since, p.UpdatedAt); err != nil {
+			   security_warning = excluded.security_warning, acl_branch = MIN(acl_branch, excluded.acl_branch),
+			   since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
+			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Branch, p.Since, p.UpdatedAt); err != nil {
 			return err
 		}
 	}

@@ -9,12 +9,13 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 )
 
-// A scope whose rebuild after a revocation could not be done is kept in
-// sync_rebuild_pending (§17.4, migration 36) until a rebuild succeeds: it is
-// incomplete and never reported as converged, pull applies none of its
-// segments (they would build on effects of invalidated segments), and every
-// sync tries the rebuild again. The state survives a restart and a restore
-// (§8.4, club.CarryOverSyncState).
+// A scope whose rebuild after a revocation, or after the device left a branch
+// of the ACL (branch.go), could not be done is kept in sync_rebuild_pending
+// (§17.4, migration 36) until a rebuild succeeds: it is incomplete and never
+// reported as converged, pull applies none of its segments (they would build
+// on effects of invalidated segments), and every sync tries the rebuild
+// again. The state survives a restart and a restore (§8.4,
+// club.CarryOverSyncState).
 
 // rebuildCause is the stream of a revoked device that invalidated a scope:
 // its device, the scope of the stream, and the device's cutoff there (nil
@@ -23,12 +24,16 @@ type rebuildCause struct {
 	device string
 	scope  db.Scope
 	cutoff *acl.Cutoff
+	// branch is set when nothing but the check after a branch of the ACL was
+	// left concerns the scope (branch.go): device is then the author of the
+	// stream or base snapshot that does not count under the selected chain.
+	branch bool
 }
 
 // pendingRebuilds returns the stored cause of every scope whose rebuild is
 // pending.
 func (e *Engine) pendingRebuilds(ctx context.Context) (map[db.Scope]rebuildCause, error) {
-	rows, err := e.DB.QueryContext(ctx, `SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash FROM sync_rebuild_pending`)
+	rows, err := e.DB.QueryContext(ctx, `SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, acl_branch FROM sync_rebuild_pending`)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +44,7 @@ func (e *Engine) pendingRebuilds(ctx context.Context) (map[db.Scope]rebuildCause
 		var c rebuildCause
 		var seq sql.NullInt64
 		var hash sql.NullString
-		if err := rows.Scan(&s, &c.device, &c.scope, &seq, &hash); err != nil {
+		if err := rows.Scan(&s, &c.device, &c.scope, &seq, &hash, &c.branch); err != nil {
 			return nil, err
 		}
 		if seq.Valid {
@@ -94,9 +99,13 @@ var errNoCause = errors.New("engine: pending rebuild without a cause")
 // markPending records, in one transaction, that the rebuild of scopes is
 // pending after an attempt that failed for reason (a Start* value), with a
 // security warning or not. A scope already pending keeps the time it became
-// pending.
-func (e *Engine) markPending(ctx context.Context, scopes []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool) error {
+// pending. The state of scopes in settled that stemmed only from an earlier
+// check after a branch was left is removed first.
+func (e *Engine) markPending(ctx context.Context, scopes, settled []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool) error {
 	return e.inTx(ctx, func(tx *sql.Tx) error {
+		if err := clearBranchPending(ctx, tx, settled); err != nil {
+			return err
+		}
 		for _, s := range scopes {
 			c, ok := causeOf(s, found, stored)
 			if !ok {
@@ -110,12 +119,13 @@ func (e *Engine) markPending(ctx context.Context, scopes []db.Scope, found, stor
 				}
 			}
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT (scope) DO UPDATE SET device_id = excluded.device_id, cause_scope = excluded.cause_scope,
 				   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
-				   security_warning = excluded.security_warning, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-				s, c.device, c.scope, seq, hash, reason, warning); err != nil {
+				   security_warning = excluded.security_warning, acl_branch = excluded.acl_branch,
+				   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+				s, c.device, c.scope, seq, hash, reason, warning, c.branch); err != nil {
 				return err
 			}
 		}

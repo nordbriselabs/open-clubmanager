@@ -27,6 +27,11 @@ import (
 var (
 	// ErrScopeNotStarted: this device has no starting state of the scope.
 	ErrScopeNotStarted = errors.New("this device has not received the area yet")
+	// ErrScopeUnchecked: this device left a branch of the ACL and has not
+	// checked or rebuilt the scope under the selected chain yet (§8.3), so its
+	// positions must not become floors. It is an ErrScopeNotStarted: the next
+	// sync, or a base snapshot, resolves it.
+	ErrScopeUnchecked = fmt.Errorf("%w: its data has to be checked again after the access list changed", ErrScopeNotStarted)
 	// ErrSnapshotConflict: the newest signed snapshot contradicts a stream
 	// position this device verified. Security warning naming the author.
 	ErrSnapshotConflict = errors.New("the newest snapshot contradicts the verified state of this device")
@@ -43,6 +48,11 @@ var (
 	// state. Either the file was replaced or the stream forked; nobody is
 	// blamed, since any folder writer can cause it.
 	ErrSnapshotSegment = errors.New("a change file in the folder does not match the newest snapshot")
+	// ErrSnapshotUnchecked: the newest snapshot may stem from a branch of the
+	// ACL the root key decided against (§8.3), and a change file it covers is
+	// missing, so that cannot be ruled out. It is an ErrSnapshotSegment: the
+	// file has to come back, or a newer snapshot be written.
+	ErrSnapshotUnchecked = fmt.Errorf("%w: a file it covers is missing, and the access list had competing versions", ErrSnapshotSegment)
 )
 
 // ScopeNotReadyError says why the checkpoint of an approval cannot name a
@@ -115,6 +125,17 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	if !ok {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeNotStarted}
 	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return none, err
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return none, err
+	}
+	if len(lost.due) > 0 || pending[s].branch {
+		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeUnchecked}
+	}
 	own, err := e.ownPositions(ctx, head, s)
 	if err != nil {
 		return none, err
@@ -141,6 +162,10 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			hdr = b.hdr
 		case snapNoKey:
 			return none, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
+		case snapUnchecked:
+			// Every other check passed, so an admin device signed it. As
+			// below, it is not skipped for an older one.
+			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotUnchecked}
 		case snapWaiting:
 			// Only a snapshot an admin device really signed may stop the
 			// approval; any other file is not a valid snapshot.

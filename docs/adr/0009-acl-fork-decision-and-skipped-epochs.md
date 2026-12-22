@@ -71,6 +71,22 @@ status.
 §8.2 rule 4 already allows epochs to grow by more than one, so older app
 versions accept these ACL versions.
 
+### 3. Data applied on a branch that lost (addendum, #513)
+
+A device that changes the branch checks every applied segment and its base
+snapshot again under the selected chain, and rebuilds the scopes concerned with
+the procedure after a revocation (§8.3, "Data after a change of branch").
+
+- The check reads the files again instead of recording the ACL version of each
+  applied segment. It then also works for devices that changed the branch
+  before this rule existed, and it covers the key and the purge rights.
+- What cannot be checked counts as invalid for the state of the scope (it
+  waits) but never lowers the position a rebuild has to reach. So a missing
+  file can delay the rebuild, but cannot make the device drop data.
+- Snapshots name the ACL version by number, which both branches have. They are
+  judged by the segments they cover, not by a new header field, which older app
+  versions would refuse.
+
 ## Consequences
 
 - A revocation can be repeated after any fork, and no existing key file is

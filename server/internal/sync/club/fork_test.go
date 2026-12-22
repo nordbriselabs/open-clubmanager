@@ -2,6 +2,7 @@ package club
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -625,6 +626,9 @@ func TestRestoreKeepsFork(t *testing.T) {
 	s.publish(rival)
 	s.c.refresh()
 	root := s.c.recover(s.kit, rival.Hash())
+	if _, err := s.a.conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, own_checked) VALUES (?, 'inventory', 1, 'sha256:x', 1)`, s.a.dev.ID); err != nil {
+		t.Fatal(err)
+	}
 	if r := s.a.refresh(); !r.Reorged {
 		t.Fatal("a did not follow the decision")
 	}
@@ -640,5 +644,95 @@ func TestRestoreKeepsFork(t *testing.T) {
 	}
 	if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_acl_branches WHERE hash IN (?, ?) AND left_at IS NOT NULL`, own.Hash(), own5.Hash()); n != 2 {
 		t.Errorf("%d of 2 old versions kept", n)
+	}
+	// The restored data comes from that branch: it has to be checked again,
+	// also when the replaced database had done so.
+	if n := queryInt(t, s.a.conn, `SELECT COUNT(*) FROM sync_streams WHERE own_checked = 1`); n != 0 {
+		t.Error("an own stream counts as checked after the branch was left")
+	}
+	for _, q := range []string{
+		`UPDATE sync_acl_branches SET recheck = 'done' WHERE recheck = 'due'`,
+		`UPDATE sync_streams SET own_checked = 1`,
+	} {
+		if _, err := s.a.conn.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, backup := range map[string]string{"on the lost branch": onOwn, "after it": backupOf(t, s.a.conn)} {
+		conn, reason := restoreOver(t, s.a.conn, backup)
+		if reason != "" {
+			t.Fatalf("%s: blocked %s", name, reason)
+		}
+		if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_acl_branches WHERE hash IN (?, ?) AND recheck = 'due'`, own.Hash(), own5.Hash()); n != 2 {
+			t.Errorf("%s: %d of 2 versions due", name, n)
+		}
+		if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_streams WHERE own_checked = 1`); n != 0 {
+			t.Errorf("%s: an own stream counts as checked", name)
+		}
+	}
+}
+
+// A device that sees a fork only after the kit decided it remembers one of
+// the versions that lost, however many there are, and has nothing to check.
+func TestDecidedForkIsRemembered(t *testing.T) {
+	s := newForkSetup(t)
+	chosen := s.signed(s.a, s.base, 5, nil)
+	s.publish(chosen)
+	s.a.refresh()
+	for ms := range uint64(12) {
+		s.publish(s.signed(s.c, s.base, 10+ms, nil))
+	}
+	s.a.refresh()
+	root := s.a.recover(s.kit, chosen.Hash())
+	for range 2 {
+		s.b.refresh()
+		s.b.mustFollow(root)
+		if n := queryInt(t, s.b.conn, `SELECT COUNT(*) * 100 + COUNT(recheck) * 10 + COUNT(left_at) FROM sync_acl_branches WHERE version = ? AND hash != ?`,
+			chosen.ACL.Version, chosen.Hash()); n != 100 {
+			t.Errorf("remembered versions: %d, want 100 (one, not accepted before)", n)
+		}
+	}
+}
+
+// A database whose chain another version of the same number replaces was on
+// that version without having left it: its data is due to be checked too. A
+// scope pending for a revocation in one database stays so in the restored one.
+func TestRestoreChecksReplacedChain(t *testing.T) {
+	s := newForkSetup(t)
+	backup := backupOf(t, s.a.conn)
+	other := s.signed(s.a, s.base, 5, nil)
+	mine := s.signed(s.a, s.base, 6, nil)
+	replace := func(conn *sql.DB, v *acl.Version, branch int) {
+		t.Helper()
+		for _, q := range []struct {
+			q    string
+			args []any
+		}{
+			{`INSERT INTO sync_acl (version, hash, body, sig) VALUES (?, ?, ?, ?)`, []any{v.ACL.Version, v.Hash(), v.Raw, v.Sig}},
+			{`UPDATE sync_club SET acl_version = ?, acl_hash = ?`, []any{v.ACL.Version, v.Hash()}},
+			{`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason, acl_branch) VALUES ('finance', 'dev-b', 'finance', 'no_base', ?)`, []any{branch}},
+		} {
+			if _, err := conn.Exec(q.q, q.args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	old, err := db.Open(ctx, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace(old, other, 0)
+	backup = backupOf(t, old)
+	old.Close()
+	replace(s.a.conn, mine, 1)
+	conn, reason := restoreOver(t, s.a.conn, backup)
+	if reason != "" {
+		t.Fatalf("blocked: %s", reason)
+	}
+	if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_acl_branches WHERE hash = ? AND recheck = 'due'`, other.Hash()); n != 1 {
+		t.Error("the replaced version is not due to be checked")
+	}
+	if n := queryInt(t, conn, `SELECT acl_branch FROM sync_rebuild_pending WHERE scope = 'finance'`); n != 0 {
+		t.Error("the pending rebuild after a revocation became one after a branch was left")
 	}
 }

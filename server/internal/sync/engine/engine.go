@@ -67,6 +67,13 @@ type Engine struct {
 	// be used to choose a base, pin a snapshot or skip a check of §15.1:
 	// those always verify the file itself.
 	seen map[string]snapSeen
+	// checked caches checkSegment under the ACL head checkedHead.
+	checked     map[segmentRef]segmentCheck
+	checkedHead [32]byte
+	// proven is set while revalidate rebuilds after a branch of the ACL was
+	// left: this device's own stream positions then do not vouch for a
+	// snapshot from after the fork (verifiedPosition).
+	proven bool
 }
 
 type keyRef struct {
@@ -89,7 +96,8 @@ type Report struct {
 	Applied int
 	// Loaded lists scopes whose starting snapshot was loaded.
 	Loaded []db.Scope
-	// Rebuilt lists scopes rebuilt after a revocation (§17.4).
+	// Rebuilt lists scopes rebuilt after a revocation (§17.4) or after the
+	// device left a branch of the ACL (§8.3).
 	Rebuilt []db.Scope
 	// Snapshots lists scopes this admin device wrote a periodic snapshot of
 	// (§15.1 "Periodic snapshots").
@@ -174,6 +182,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
+	}
+	if err := e.checkOwnStreams(ctx, chain); err != nil {
+		return nil, fmt.Errorf("engine: own streams: %w", err)
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)

@@ -13,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -30,6 +31,9 @@ type base struct {
 	// seq order.
 	need map[string]target
 	gap  map[string][]*checked
+	// own holds, on a rebuild of a device that knows a lost branch of the
+	// ACL, this device's ops by HLC as its segments hold them (ownOps).
+	own map[string]op.Op
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -97,6 +101,9 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 		// position this device verified.
 		var err error
 		if need, err = e.rebuildNeed(ctx, rebuild, s, sc); err != nil {
+			return nil, nil, err
+		}
+		if err := e.capNeed(ctx, chain, s, need); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -392,6 +399,11 @@ const (
 	// have yet, needs a newer app, or holds purges while their application
 	// is gated. None of these is a sign of an attack.
 	snapWaiting
+	// snapUnchecked: the snapshot passes every check of §15.1, but may stem
+	// from a branch of the ACL the root key decided against, and a segment it
+	// covers cannot be checked now (branchSnapshot). checkSnapshot then
+	// returns the base anyway; only pinnedSnapshot uses it, on joining.
+	snapUnchecked
 	// snapCutoff: the snapshot passes every check of §15.1 except that the
 	// header frontier of a revoked device lies beyond its cutoff (or names a
 	// stream the device has no cutoff for), or at it with another hash.
@@ -497,10 +509,17 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 	if !applyPurges && state.HasPurges() {
 		return nil, snapWaiting, nil
 	}
-	if beyond {
-		return &base{hash: f.Hash(), hdr: h, state: state}, snapCutoff, nil
+	b := &base{hash: f.Hash(), hdr: h, state: state}
+	// A snapshot derived on a branch of the ACL the root key decided against
+	// may hold changes that do not count (§8.3).
+	issue, err := e.branchSnapshot(ctx, chain, b)
+	if err != nil || issue == snapInvalid {
+		return nil, snapInvalid, err
 	}
-	return &base{hash: f.Hash(), hdr: h, state: state}, snapOK, nil
+	if beyond {
+		return b, snapCutoff, nil
+	}
+	return b, issue, nil
 }
 
 // revalidate re-evaluates the streams of revoked devices against their final
@@ -521,6 +540,12 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 // segments, and the next sync tries again, also when no stream shows the
 // invalid segments anymore. The rebuild that succeeds removes the state in
 // its transaction.
+//
+// A scope is also rebuilt when this device left a branch of the ACL (§8.3)
+// and something the scope was built from does not count under the selected
+// chain (recheckScope). The positions a base must reach are then lowered to
+// the segments that count (capNeed). While that check is due it runs on every
+// sync, and its pending state is found anew each time.
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -563,15 +588,47 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return err
 	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return err
+	}
+	due := len(lost.due) > 0
+	// The scopes the check covers, while it is due.
+	var rechecked []db.Scope
+	if due {
+		rechecked = readable(head, self)
+	}
+	e.proven = due
+	defer func() { e.proven = false }()
+	for _, s := range rechecked {
+		if stored[s].branch {
+			delete(stored, s)
+		}
+		cause, err := e.recheckScope(ctx, chain, lost.from, s)
+		if err != nil {
+			return err
+		}
+		if cause == nil {
+			continue
+		}
+		affected = addScope(affected, s)
+		if _, ok := stored[s]; !ok {
+			stored[s] = *cause
+		}
+	}
 	// A pending scope this device can no longer read is left as it is: it
 	// has no key to rebuild with, and pull does not touch it.
 	for _, s := range readable(head, self) {
-		if _, ok := stored[s]; ok {
+		if c, ok := stored[s]; ok {
 			affected = addScope(affected, s)
+			e.proven = e.proven || c.branch
 		}
 	}
 	if len(affected) == 0 {
-		return nil
+		if !due {
+			return nil
+		}
+		return e.inTx(ctx, func(tx *sql.Tx) error { return settleBranches(ctx, tx, rechecked, lost.due) })
 	}
 	scopes := affected
 	for _, s := range affected {
@@ -604,12 +661,30 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 				rep.Starts = append(rep.Starts, *st)
 				reason, warning = st.Reason, st.warns()
 			}
-			return e.keepPending(ctx, scopes, found, stored, reason, warning, rep)
+			return e.keepPending(ctx, scopes, rechecked, found, stored, reason, warning, rep)
 		}
 		if st != nil {
 			starts = append(starts, *st)
 		}
 		bases[s] = b
+	}
+	if lost.from > 0 {
+		for _, s := range scopes {
+			if bases[s].own, err = e.ownOps(ctx, s); err != nil {
+				return err
+			}
+			if !e.proven {
+				continue
+			}
+			missing, err := e.ownErasedMissing(ctx, s, bases[s].own)
+			if err != nil {
+				return err
+			}
+			if missing {
+				rep.Starts = append(rep.Starts, ScopeStart{Scope: s, Reason: StartRebuildBehind})
+				return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
+			}
+		}
 	}
 	outbox, err := e.readOutbox(ctx)
 	if err != nil {
@@ -627,20 +702,37 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 				return err
 			}
 		}
-		return clearPending(ctx, tx, scopes)
+		// Rows of scopes that are not rebuilt may refer to rows that are gone.
+		if err := replica.DetachOrphans(ctx, tx); err != nil {
+			return err
+		}
+		if err := clearPending(ctx, tx, scopes); err != nil {
+			return err
+		}
+		return settleBranches(ctx, tx, rechecked, lost.due)
 	})
-	var lost errGapLost
-	if errors.As(err, &lost) {
+	var short errGapLost
+	if errors.As(err, &short) {
 		// No security warning here: chooseBase already checked that every
 		// base chains from its frontier to the verified streams without a
 		// fork (a fork sets the warning there). Falling short now means the
 		// folder lacks segments (not yet synced or compacted), a state honest
 		// devices and folders produce; the next sync tries again.
-		rep.Starts = append(rep.Starts, ScopeStart{Scope: lost.scope, Reason: StartRebuildBehind})
-		return e.keepPending(ctx, scopes, found, stored, StartRebuildBehind, false, rep)
+		rep.Starts = append(rep.Starts, ScopeStart{Scope: short.scope, Reason: StartRebuildBehind})
+		return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
 	}
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		// Nothing was reset, but the data is known to be wrong: the scopes stay
+		// incomplete, also after a restart. One already pending keeps its state.
+		have, perr := e.pendingRebuilds(ctx)
+		if perr != nil {
+			return errors.Join(err, perr)
+		}
+		open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok })
+		return errors.Join(err, e.markPending(ctx, open, nil, found, stored, StartRebuildFailed, false))
 	}
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
 	rep.Starts = append(rep.Starts, starts...)
@@ -648,9 +740,11 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 }
 
 // keepPending stores that the rebuild of scopes is pending after it failed
-// for reason, and reports them incomplete.
-func (e *Engine) keepPending(ctx context.Context, scopes []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
-	if err := e.markPending(ctx, scopes, found, stored, reason, warning); err != nil {
+// for reason, and reports them incomplete. rechecked are the scopes checked
+// after a branch of the ACL was left; those not in scopes are fine.
+func (e *Engine) keepPending(ctx context.Context, scopes, rechecked []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
+	settled := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return slices.Contains(scopes, s) })
+	if err := e.markPending(ctx, scopes, settled, found, stored, reason, warning); err != nil {
 		return err
 	}
 	for _, s := range scopes {
@@ -708,6 +802,12 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 		upTo, err := revokedUpTo(ctx, tx, head, s)
 		if err != nil {
 			return err
+		}
+		// Neither do ops beyond what counts under the selected chain (capNeed).
+		for d, t := range bases[s].need {
+			if q, ok := upTo[d]; !ok || t.seq < q {
+				upTo[d] = t.seq
+			}
 		}
 		if err := replica.SaveRebuildCopy(ctx, tx, s, self, upTo); err != nil {
 			return err
@@ -801,6 +901,9 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 			parsed, err := decodeOp(o.raw)
 			if err != nil {
 				return fmt.Errorf("own history: %w", err)
+			}
+			if written, ok := bases[s].own[parsed.HLC]; ok {
+				restoreValues(&parsed, written)
 			}
 			if err := apply(s, replica.FromOp(parsed, o.epoch, self)); err != nil {
 				return err

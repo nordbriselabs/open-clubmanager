@@ -65,6 +65,9 @@ type snapSeen struct {
 	// version after the named one in which the author lost that right. It is
 	// 0 otherwise.
 	revokedAt uint64
+	// unchecked is set for a snapshot of a possibly lost branch with a covered
+	// segment that cannot be checked (snapUnchecked).
+	unchecked bool
 	// acl is the ACL version a valid snapshot names.
 	acl     uint64
 	hlc     string
@@ -137,7 +140,7 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if key == nil {
 			continue
 		}
-		wrote, err := e.writePeriodic(ctx, head, s, key)
+		wrote, err := e.writePeriodic(ctx, chain, s, key)
 		if err != nil {
 			return err
 		}
@@ -161,7 +164,8 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 // which that author lost it (a replacement names a later one, so a revoked
 // device cannot make the scope due again with further files). A snapshot
 // file whose HLC lies more than hlc.MaxDrift ahead of the wall clock is
-// not counted as newer: it is skipped here.
+// not counted as newer: it is skipped here. A scope is also due while a
+// newer snapshot cannot be checked after an ACL fork.
 func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -182,6 +186,7 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 	latest := e.Now().Add(hlc.MaxDrift)
 	var newest *snapSeen
 	var revokedAt uint64
+	unchecked := false
 	for i := len(cands) - 1; i >= 0 && newest == nil; i-- {
 		if ts, err := hlc.Parse(cands[i].en.HLC); err != nil || ts.Time().After(latest) {
 			continue
@@ -194,11 +199,15 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 		case seen == nil:
 		case seen.valid:
 			newest = seen
+		case seen.unchecked:
+			// It stops approvals (scopeStart) until a newer one can be
+			// checked, which this device writes if it verified the streams.
+			unchecked = true
 		case seen.revokedAt > 0:
 			revokedAt = max(revokedAt, seen.revokedAt)
 		}
 	}
-	if newest == nil || newest.acl < revokedAt {
+	if newest == nil || unchecked || newest.acl < revokedAt {
 		return true, nil
 	}
 
@@ -302,6 +311,11 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 	} else {
 		seen.revokedAt = authorRevoked(chain, raw)
 	}
+	if issue == snapUnchecked {
+		// Not cached: the missing segment may still arrive.
+		seen.unchecked = true
+		return &seen, nil
+	}
 	e.seen[c.path] = seen
 	return &seen, nil
 }
@@ -350,27 +364,51 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // returns false, while the outbox holds changes of the scope (the local
 // state then has changes that are in no segment), when a frontier is not
 // allowed, or while purges are gated and the state holds one (no device of
-// this version would use the snapshot).
-func (e *Engine) writePeriodic(ctx context.Context, head *acl.Version, s db.Scope, key []byte) (bool, error) {
-	wrote := false
-	err := e.inTx(ctx, func(tx *sql.Tx) error {
+// this version would use the snapshot). It also writes none that this device
+// would not use itself after an ACL fork (branchSnapshot), and none while a
+// snapshot it wrote before with the same frontiers and ACL version is in the
+// folder: another one would say the same, whatever keeps that one from
+// counting, and the scope would be due again on every sync.
+func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte) (bool, error) {
+	head := chain[len(chain)-1]
+	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
 		var unsent int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE scope = ?`, s).Scan(&unsent); err != nil {
-			return err
-		}
-		if unsent > 0 {
-			return nil
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE scope = ?`, s).Scan(&unsent); err != nil || unsent > 0 {
+			return nil, nil, err
 		}
 		streams, ok, err := snapshotFrontiers(ctx, tx, head, s)
 		if err != nil || !ok {
-			return err
+			return nil, nil, err
 		}
 		state, err := replica.ReadState(ctx, tx, s)
-		if err != nil {
-			return err
+		if err != nil || (!applyPurges && state.HasPurges()) {
+			return nil, nil, err
 		}
-		if !applyPurges && state.HasPurges() {
-			return nil
+		return streams, state, nil
+	}
+	// The checks need the folder and the database outside the transaction that
+	// writes. No other sync runs meanwhile, so the streams stay as they are.
+	var checked map[string]segment.Frontier
+	var state *replica.Snapshot
+	if err := e.inTx(ctx, func(tx *sql.Tx) (err error) {
+		checked, state, err = read(tx)
+		return err
+	}); err != nil || state == nil {
+		return false, err
+	}
+	issue, err := e.branchSnapshot(ctx, chain, &base{state: state, hdr: &segment.SnapshotHeader{
+		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}})
+	if err != nil || issue != snapOK {
+		return false, err
+	}
+	if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
+		return false, err
+	}
+	wrote := false
+	err = e.inTx(ctx, func(tx *sql.Tx) error {
+		streams, state, err := read(tx)
+		if err != nil || state == nil || !sameFrontiers(streams, checked) {
+			return err
 		}
 		ts, err := e.tick(ctx, tx)
 		if err != nil {
@@ -387,6 +425,45 @@ func (e *Engine) writePeriodic(ctx context.Context, head *acl.Version, s db.Scop
 		return nil
 	})
 	return wrote, err
+}
+
+// wroteSame reports whether the folder holds a snapshot of scope s signed by
+// this device that names the head of chain and the frontiers streams.
+func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier) (bool, error) {
+	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range cands {
+		if c.en.DeviceID != e.self() {
+			continue
+		}
+		raw, err := e.Tr.Get(ctx, c.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if h := e.signedSnapshot(chain, c.en, raw); h != nil && h.ACLVersion == uint64(len(chain)) && sameFrontiers(h.Streams, streams) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// sameFrontiers reports whether a and b name the same positions; a missing
+// frontier counts as 0.
+func sameFrontiers(a, b map[string]segment.Frontier) bool {
+	if !covers(a, b) || !covers(b, a) {
+		return false
+	}
+	for d, fr := range a {
+		if frontierHash(fr) != frontierHash(b[d]) {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshotFrontiers returns the frontiers of a snapshot of scope s: the

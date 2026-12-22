@@ -9,8 +9,10 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
@@ -81,58 +83,9 @@ func ReadState(ctx context.Context, tx *sql.Tx, scope db.Scope) (*Snapshot, erro
 		if t.Scope != scope {
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT * FROM `+t.Name+` ORDER BY `+commaJoin(t.PK))
+		batch, err := readRows(ctx, tx, t, "")
 		if err != nil {
 			return nil, err
-		}
-		cols, err := rows.Columns()
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		var batch []Row
-		for rows.Next() {
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			r := Row{T: t.Name, PK: map[string]any{}, Cells: map[string]Cell{}}
-			for i, c := range cols {
-				v := op.Normalize(vals[i])
-				if slices.Contains(t.PK, c) {
-					r.PK[c] = v
-				}
-				if c != "updated_at" {
-					r.Cells[c] = Cell{V: v}
-				}
-			}
-			batch = append(batch, r)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		for i := range batch {
-			clocks, marks, err := fieldClocks(ctx, tx, t.Name, op.EncodePK(batch[i].PK))
-			if err != nil {
-				return nil, err
-			}
-			if marks[PurgeAll] {
-				batch[i].Purge = []string{PurgeAll}
-			}
-			for c, cell := range batch[i].Cells {
-				if clk, ok := clocks[c]; ok {
-					cell.Clock = clk
-					batch[i].Cells[c] = cell
-				} else if cell.V == nil {
-					delete(batch[i].Cells, c)
-				}
-			}
 		}
 		snap.Rows = append(snap.Rows, batch...)
 	}
@@ -153,6 +106,153 @@ func ReadState(ctx context.Context, tx *sql.Tx, scope db.Scope) (*Snapshot, erro
 		snap.Pending = append(snap.Pending, ch)
 	}
 	return snap, rows.Err()
+}
+
+// readRows returns the rows of t that meet the condition where (all with ""),
+// with the clocks ReadState documents.
+func readRows(ctx context.Context, tx *sql.Tx, t db.Table, where string) ([]Row, error) {
+	if where != "" {
+		where = ` WHERE ` + where
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT * FROM `+t.Name+where+` ORDER BY `+commaJoin(t.PK))
+	if err != nil {
+		return nil, err
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		rows.Close()
+		return nil, err
+	}
+	var batch []Row
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r := Row{T: t.Name, PK: map[string]any{}, Cells: map[string]Cell{}}
+		for i, c := range cols {
+			v := op.Normalize(vals[i])
+			if slices.Contains(t.PK, c) {
+				r.PK[c] = v
+			}
+			if c != "updated_at" {
+				r.Cells[c] = Cell{V: v}
+			}
+		}
+		batch = append(batch, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range batch {
+		clocks, marks, err := fieldClocks(ctx, tx, t.Name, op.EncodePK(batch[i].PK))
+		if err != nil {
+			return nil, err
+		}
+		if marks[PurgeAll] {
+			batch[i].Purge = []string{PurgeAll}
+		}
+		for c, cell := range batch[i].Cells {
+			if clk, ok := clocks[c]; ok {
+				cell.Clock = clk
+				batch[i].Cells[c] = cell
+			} else if cell.V == nil {
+				delete(batch[i].Cells, c)
+			}
+		}
+	}
+	return batch, nil
+}
+
+// change returns the change that writes the row with its per-field clocks.
+func (r *Row) change() Change {
+	ch := Change{T: r.T, PK: r.PK, Set: map[string]any{}, Clocks: map[string]Clock{}}
+	for c, cell := range r.Cells {
+		ch.Set[c] = cell.V
+		ch.Clocks[c] = cell.Clock
+		if ch.Clock.Less(cell.Clock) {
+			ch.Clock = cell.Clock
+		}
+	}
+	// A purged row is applied as its purge (absorbing, §15.3): the cells of
+	// its purgeable columns are replaced with erased values.
+	if clk, ok := r.PurgeMark(); ok {
+		ch.Purge, ch.Clock = r.Purge, clk
+	}
+	return ch
+}
+
+// DetachOrphans moves every row that refers to a missing row out of its
+// table into sync_pending, with its field clocks, as if it had arrived
+// before the row it needs (§13.3 step 5). A rebuild runs it before it
+// commits: the scopes it rebuilt may have lost rows that rows of other
+// scopes refer to, also of scopes this device may no longer read. Without it
+// the foreign keys would refuse the rebuild for good.
+func DetachOrphans(ctx context.Context, tx *sql.Tx) error {
+	// Moving a row can leave another one without the row it needs.
+	for moved := true; moved; {
+		moved = false
+		for _, t := range db.SyncedTables {
+			m, err := meta(ctx, tx, t.Name)
+			if err != nil {
+				return err
+			}
+			var missing []string
+			for _, fk := range m.fks {
+				missing = append(missing, fmt.Sprintf(`(%[1]s.%[2]s IS NOT NULL AND NOT EXISTS (SELECT 1 FROM %[3]s p WHERE p.%[4]s = %[1]s.%[2]s))`,
+					t.Name, fk.from, fk.table, fk.to))
+			}
+			if len(missing) == 0 {
+				continue
+			}
+			orphans, err := readRows(ctx, tx, t, strings.Join(missing, ` OR `))
+			if err != nil {
+				return err
+			}
+			for i := range orphans {
+				if err := detach(ctx, tx, m, &orphans[i]); err != nil {
+					return fmt.Errorf("replica: detach %s %s: %w", t.Name, op.EncodePK(orphans[i].PK), err)
+				}
+				moved = true
+			}
+		}
+	}
+	return nil
+}
+
+func detach(ctx context.Context, tx *sql.Tx, m *tableMeta, r *Row) error {
+	for c, cell := range r.Cells {
+		// A column without a clock was never written by a change; it holds the
+		// default it gets again (such as the time of the insert), and a waiting
+		// change needs valid clocks. Another value than a constant default is
+		// kept.
+		if cell.Clock != (Clock{}) {
+			continue
+		}
+		col := m.columns[c]
+		d, constant := constantDefault(col.dflt.String)
+		if col.pk || (col.hasDefault && (!constant || op.Normalize(cell.V) == d)) {
+			delete(r.Cells, c)
+		}
+	}
+	if err := AddPending(ctx, tx, m.Scope, r.change(), "the row it refers to was removed by a rebuild"); err != nil {
+		return err
+	}
+	where, args := pkWhere(m.Table, r.PK)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+m.Name+` WHERE `+where, args...); err != nil {
+		return err
+	}
+	pkText := op.EncodePK(r.PK)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_field_clock WHERE tbl = ? AND pk = ?`, m.Name, pkText); err != nil {
+		return err
+	}
+	return store.DetectUniqueConflicts(ctx, tx, m.Name, []string{pkText})
 }
 
 func commaJoin(cols []string) string {
@@ -251,19 +351,7 @@ func checkClock(c Clock, zeroOK bool) error {
 // still missing go to sync_pending like any other change.
 func (a *Applier) Load(scope db.Scope, s *Snapshot) error {
 	for _, r := range s.Rows {
-		ch := Change{T: r.T, PK: r.PK, Set: map[string]any{}, Clocks: map[string]Clock{}}
-		for c, cell := range r.Cells {
-			ch.Set[c] = cell.V
-			ch.Clocks[c] = cell.Clock
-			if ch.Clock.Less(cell.Clock) {
-				ch.Clock = cell.Clock
-			}
-		}
-		// A purged row is applied as its purge (absorbing, §15.3): the
-		// cells of its purgeable columns are replaced with erased values.
-		if clk, ok := r.PurgeMark(); ok {
-			ch.Purge, ch.Clock = r.Purge, clk
-		}
+		ch := r.change()
 		res, err := a.Apply(ch)
 		if err != nil {
 			return err

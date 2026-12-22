@@ -89,18 +89,43 @@ const branchCandidates = `SELECT version, body, sig FROM sync_acl_branches`
 // saveBranches stores in tx, before sync_acl is replaced by chain, the
 // versions to remember for undecided forks and the accepted versions that
 // are not in chain: this device leaves them for a branch the root key
-// selected, and they are kept to check that later (§8.3).
-func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember []*acl.Version) error {
+// selected, and they are kept to check that later (§8.3). The data applied
+// under them has to be checked again before anything else is applied; the
+// engine does that on its next sync (recheck). lost are the valid versions
+// on branches the root key decided against.
+func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lost []*acl.Version) error {
 	hashes := make([]any, 0, len(chain))
 	for _, v := range chain {
 		hashes = append(hashes, v.Hash())
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at)
-		 SELECT hash, version, body, sig, ? FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?))
-		 ON CONFLICT (hash) DO UPDATE SET left_at = excluded.left_at`,
+		`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at, recheck)
+		 SELECT hash, version, body, sig, ?, 'due' FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?))
+		 ON CONFLICT (hash) DO UPDATE SET left_at = excluded.left_at, recheck = excluded.recheck`,
 		db.FormatTime(c.Now().UTC()), jsonList(hashes)); err != nil {
 		return err
+	}
+	// Own segments written under them may not count any more either.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1
+		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
+		return err
+	}
+	// Of a fork that was already decided when this device saw it, one version
+	// next to each of the chain's is enough: the engine only needs to know
+	// from which version number on a snapshot may stem from a lost branch. No
+	// data was applied under it here (recheck stays NULL).
+	for _, v := range lost {
+		n := v.ACL.Version
+		if n > uint64(len(chain)) || !slices.ContainsFunc(chain, func(p *acl.Version) bool { return v.Prev != nil && p.Hash() == *v.Prev }) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_acl_branches (hash, version, body, sig) SELECT ?, ?, ?, ?
+			 WHERE NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE version = ? AND hash != ?)`,
+			v.Hash(), n, v.Raw, v.Sig, n, chain[n-1].Hash()); err != nil {
+			return err
+		}
 	}
 	for _, v := range remember {
 		if _, err := tx.ExecContext(ctx,

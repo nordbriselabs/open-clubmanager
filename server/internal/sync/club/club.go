@@ -534,7 +534,11 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 	}
 
 	res := &RefreshResult{Rejected: resolved.Rejected, Fork: resolved.Fork}
+	var lost []*acl.Version
 	for _, r := range resolved.Rejected {
+		if r.Lost != nil {
+			lost = append(lost, r.Lost)
+		}
 		if r.Lost != nil && r.Lost.Author == c.dev.ID {
 			res.LostOwn = append(res.LostOwn, r.Lost)
 		}
@@ -605,7 +609,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := c.saveBranches(ctx, tx, chain, resolved.Remember); err != nil {
+	if err := c.saveBranches(ctx, tx, chain, resolved.Remember, lost); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {
