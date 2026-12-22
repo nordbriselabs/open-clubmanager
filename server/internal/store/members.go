@@ -215,34 +215,37 @@ func (s *Store) loadMemberLinks(ctx context.Context, members []Member) error {
 		ids[i] = m.ID
 	}
 	for _, k := range []NamedKind{Roles, Groups, Sections} {
-		rows, err := s.db.QueryContext(ctx,
-			`SELECT l.member_id, e.id, e.name FROM `+k.linkTable+` l
-			 JOIN `+k.table+` e ON e.id = l.`+k.linkCol+` AND e.deleted_at IS NULL
-			 WHERE l.deleted_at IS NULL AND l.member_id IN (`+placeholders(len(ids))+`)
-			 ORDER BY e.name`, stringArgs(ids)...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var memberID string
-			var e NamedEntity
-			if err := rows.Scan(&memberID, &e.ID, &e.Name); err != nil {
-				rows.Close()
+		// All links of a member are in one block, so they stay in order.
+		for part := range slices.Chunk(ids, listBlock) {
+			rows, err := s.db.QueryContext(ctx,
+				`SELECT l.member_id, e.id, e.name FROM `+k.linkTable+` l
+				 JOIN `+k.table+` e ON e.id = l.`+k.linkCol+` AND e.deleted_at IS NULL
+				 WHERE l.deleted_at IS NULL AND l.member_id IN (`+placeholders(len(part))+`)
+				 ORDER BY e.name`, stringArgs(part)...)
+			if err != nil {
 				return err
 			}
-			m := &members[index[memberID]]
-			switch k {
-			case Roles:
-				m.Roles = append(m.Roles, e)
-			case Groups:
-				m.Groups = append(m.Groups, e)
-			case Sections:
-				m.Sections = append(m.Sections, e)
+			for rows.Next() {
+				var memberID string
+				var e NamedEntity
+				if err := rows.Scan(&memberID, &e.ID, &e.Name); err != nil {
+					rows.Close()
+					return err
+				}
+				m := &members[index[memberID]]
+				switch k {
+				case Roles:
+					m.Roles = append(m.Roles, e)
+				case Groups:
+					m.Groups = append(m.Groups, e)
+				case Sections:
+					m.Sections = append(m.Sections, e)
+				}
 			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
