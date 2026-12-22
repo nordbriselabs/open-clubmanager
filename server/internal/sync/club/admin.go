@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -19,6 +20,10 @@ import (
 var (
 	ErrUnknownDevice = errors.New("club: device is not in the ACL")
 	ErrDeviceRevoked = errors.New("club: device is revoked; add a new device instead")
+	// ErrCutoffRecorded is returned if the device is revoked already with
+	// another cutoff than the one asked for: the recorded one stays (§8.2
+	// rule 9), so segments between the two are not discarded.
+	ErrCutoffRecorded = errors.New("club: device is already revoked with another cutoff, which cannot be changed")
 	// ErrLastAdmin protects against locking the club out by accident. The
 	// recovery kit could still restore administration.
 	ErrLastAdmin = errors.New("club: change would leave no active admin device")
@@ -151,7 +156,8 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
-	if _, err := c.refreshOwn(ctx, v); err != nil {
+	after, err := c.refreshOwn(ctx, v)
+	if err != nil {
 		return nil, err
 	}
 	if n := v.ACL.Version; uint64(len(c.chain)) < n || c.chain[n-1].Sum != v.Sum {
@@ -161,6 +167,14 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			return v, nil
 		}
 		return nil, acl.ErrLostConcurrent
+	}
+	if root != nil {
+		for _, r := range after.Rejected {
+			if r.Lost != nil && r.Lost.Author == acl.AuthorRoot &&
+				!slices.ContainsFunc(others, func(o *acl.Version) bool { return o.Sum == r.Lost.Sum }) {
+				c.outvoted = append(c.outvoted, r.Lost)
+			}
+		}
 	}
 	// A competing version that arrived meanwhile leaves v accepted here, but
 	// contested: Fork reports it.
@@ -212,17 +226,17 @@ func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]
 }
 
 func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
-	write := func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutate(ctx, nil, "", fn) }
-	if root != nil {
-		write = func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutateRoot(ctx, root, "", fn) }
-	}
-	return write(func(next *acl.ACL) error {
+	// Not mutateRoot: it would outweigh a root-signed version on another
+	// branch that arrives while this one is written.
+	return c.mutate(ctx, root, "", func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
 			return ErrUnknownDevice
 		case !d.Active():
 			return ErrDeviceRevoked
+		case root != nil && len(c.rootRivals(next)) > 0:
+			return &ForkError{c.fork}
 		}
 		if cutoff == nil {
 			// next still equals the version it follows here.
@@ -303,11 +317,36 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch 
 			d.Role = role
 		}
 		return nil
-	})
+	}, func(*acl.ACL) error { return nil })
 }
 
 // RevokeWithRoot revokes a device with the recovery kit, e.g. a compromised
 // admin device when no other admin device is left (§21).
+//
+// The revoked device can still sign a competitor of the version that revokes
+// it. So a second root-signed version without changes follows: it decides
+// for the revocation, whatever arrives later (§8.3, §17.4). That holds where
+// the second version is in the folder or known already: whoever may delete
+// files there can hide it, so the person must lose access to the folder too.
+//
+// A version returned together with an error is published and revokes the
+// device on this device's chain. Except with only the two reports below, the
+// second one is missing or, with a *ForkError, did not decide: calling
+// RevokeWithRoot again adds it, for any revoked device whose revocation no
+// root-signed version follows. If nothing is missing it returns
+// ErrDeviceRevoked and writes nothing.
+//
+// It never signs while a version the root key signed on a competing branch
+// is known that this device did not know before the call; then it returns a
+// *ForkError. It returns one too if this device's head is not the end of a
+// branch. Repeating the call decides against the other kit decision only if
+// this device knew that decision before and the root key signed the
+// revocation, so the caller has to show the fork first. In every other case
+// Recover decides, for the branch the person names.
+//
+// Two reports are joined to the result: ErrCutoffRecorded for a cutoff that
+// differs from the recorded one, and an *OutvotedError for a kit decision
+// that arrived while a version was written and lost to it.
 func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -316,7 +355,105 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 		return nil, err
 	}
 	defer kit.Wipe()
-	return c.revoke(ctx, kit.Root, deviceID, cutoff)
+	c.outvoted = nil
+	known := map[[32]byte]bool{}
+	if c.fork != nil {
+		for _, t := range c.fork.Tips {
+			for _, b := range t.Branch {
+				known[b.Sum] = true
+			}
+		}
+	}
+	v, err := c.revoke(ctx, kit.Root, deviceID, cutoff)
+	switch {
+	case v == nil && (errors.Is(err, ErrDeviceRevoked) || errors.Is(err, ErrACLFork)) && c.revocationFinal(deviceID):
+		err = ErrDeviceRevoked
+	case errors.Is(err, ErrDeviceRevoked):
+		confirm := c.confirmRevocation(deviceID, known)
+		v, err = c.mutateRoot(ctx, kit.Root, "", confirm, confirm)
+	case err == nil:
+		_, err = c.mutate(ctx, kit.Root, "", c.confirmRevocation(deviceID, nil))
+	}
+	if v != nil && errors.Is(err, ErrDeviceRevoked) {
+		err = nil // another root-signed version made it final meanwhile
+	}
+	if err == nil && c.fork != nil {
+		err = &ForkError{c.fork}
+	}
+	if len(c.outvoted) > 0 {
+		err = errors.Join(err, &OutvotedError{c.outvoted})
+	}
+	var d *acl.Device
+	if head := c.head(); head != nil {
+		d = head.Device(deviceID)
+	}
+	revoked := d != nil && !d.Active()
+	if errors.Is(err, acl.ErrLostConcurrent) && !revoked {
+		return nil, err // the revocation itself lost
+	}
+	if cutoff != nil && revoked && !maps.EqualFunc(d.Cutoff, cutoff, acl.Cutoff.Equal) {
+		err = errors.Join(err, ErrCutoffRecorded)
+	}
+	return v, err
+}
+
+// confirmRevocation returns the change for a root-signed version that only
+// confirms the revocation of a device: none. It refuses a chain that does
+// not revoke the device, which the version would confirm instead, and
+// returns ErrDeviceRevoked if the revocation is final already. If the root
+// key signed a version on a competing branch, it returns a *ForkError,
+// unless the root key signed the revocation and known, what this device knew
+// of the fork before the person repeated it, holds every such version.
+func (c *Club) confirmRevocation(deviceID string, known map[[32]byte]bool) func(next *acl.ACL) error {
+	return func(next *acl.ACL) error {
+		d := next.Device(deviceID)
+		if d == nil || d.Active() {
+			return acl.ErrLostConcurrent
+		}
+		if c.revocationFinal(deviceID) {
+			return ErrDeviceRevoked
+		}
+		for _, r := range c.rootRivals(next) {
+			if !known[r.Sum] || c.fork.Tip(*next.Prev).Line[d.RevokedIn-1].Author != acl.AuthorRoot {
+				return &ForkError{c.fork}
+			}
+		}
+		return nil
+	}
+}
+
+// revocationFinal reports whether a root-signed version follows the
+// revocation of a device, both before the undecided fork if there is one.
+func (c *Club) revocationFinal(deviceID string) bool {
+	line := c.chain
+	if c.fork != nil {
+		line = c.fork.Tips[0].Line[:c.fork.Version-1]
+	}
+	if len(line) == 0 {
+		return false
+	}
+	d := line[len(line)-1].Device(deviceID)
+	return d != nil && !d.Active() && slices.ContainsFunc(line, func(v *acl.Version) bool {
+		return v.ACL.Version > d.RevokedIn && v.Author == acl.AuthorRoot
+	})
+}
+
+// rootRivals returns, during a fork, the versions the root key signed that
+// are not on the branch the draft next continues.
+func (c *Club) rootRivals(next *acl.ACL) []*acl.Version {
+	if c.fork == nil {
+		return nil
+	}
+	var out []*acl.Version
+	line := c.fork.Tip(*next.Prev).Line
+	for _, t := range c.fork.Tips {
+		for _, v := range t.Branch {
+			if v.Author == acl.AuthorRoot && !slices.ContainsFunc(line, func(l *acl.Version) bool { return l.Sum == v.Sum }) {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
 
 // openKit parses a recovery kit and checks it against the pinned genesis.

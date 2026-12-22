@@ -87,6 +87,25 @@ the procedure after a revocation (§8.3, "Data after a change of branch").
   judged by the segments they cover, not by a new header field, which older app
   versions would refuse.
 
+### 4. A revocation with the kit is extended at once (addendum, #515)
+
+A root-signed revocation is itself only one of the competing versions if the
+revoked admin signs a competitor. By section 1 it then decides nothing, and
+the club stops. So the kit signs a second version without changes directly
+after it (§17.4). It uses the existing format, so older app versions accept it.
+
+- If the second version fails, the revocation stays valid and repeating the
+  call adds the missing version only.
+- If the device sees another use of the kit on a competing branch, it writes
+  nothing more and reports the fork: that use may be a revocation too, and
+  dropping it must be a decision of the person. Only repeating a root-signed
+  revocation when the device knew the other kit decision before, or naming the
+  branch, is such a decision.
+- It protects only where the second version is in the folder or already known.
+  The removed person's access to the folder has to be withdrawn too.
+- A concurrent change of an honest admin loses at once, is reported on that
+  admin's device and has to be repeated.
+
 ## Consequences
 
 - A revocation can be repeated after any fork, and no existing key file is
