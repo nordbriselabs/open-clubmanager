@@ -499,7 +499,9 @@ In detail (issue #497):
     A change of branch by file hash in still older versions is not recorded.
 - **Implementation status.** Own segments written under a losing branch may be
   rejected by others; the device then has to be replaced as in
-  [§17.4](#174-revoking-a-device).
+  [§17.4](#174-revoking-a-device). How its stream will go on instead is decided
+  in [ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), which is not
+  implemented yet; until then the rules of this document apply unchanged.
 
 ### 8.4 Rollback protection
 
