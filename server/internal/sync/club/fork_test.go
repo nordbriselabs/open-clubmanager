@@ -636,7 +636,7 @@ func TestRestoreKeepsFork(t *testing.T) {
 		t.Helper()
 		for _, q := range []string{
 			`INSERT INTO sync_own_snapshots (path, scope, hash) VALUES ('p', 'finance', 'h')`,
-			`INSERT OR REPLACE INTO sync_scopes (scope, snapshot, hash, accepted) VALUES ('finance', 'p', 'h', 'proven'), ('inventory', 'q', 'h', 'unproven')`,
+			`INSERT OR REPLACE INTO sync_scopes (scope, snapshot, hash, accepted, assumed) VALUES ('finance', 'p', 'h', 'proven', '{}'), ('inventory', 'q', 'h', 'unproven', '{"d":1}')`,
 		} {
 			if _, err := conn.Exec(q); err != nil {
 				t.Fatal(err)
@@ -654,6 +654,9 @@ func TestRestoreKeepsFork(t *testing.T) {
 	}
 	if n := queryInt(t, s.a.conn, vouched); n != 1 {
 		t.Errorf("after the change of branch: %d, want 1", n)
+	}
+	if n := queryInt(t, s.a.conn, `SELECT (SELECT assumed IS NULL FROM sync_scopes WHERE scope = 'finance') + (SELECT assumed = '{"d":1}' FROM sync_scopes WHERE scope = 'inventory')`); n != 2 {
+		t.Error("the proof of the branch left still counts, or what is known was forgotten")
 	}
 	conn, reason = restoreOver(t, s.a.conn, onOwn)
 	if reason != "" {

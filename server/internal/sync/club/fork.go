@@ -106,10 +106,11 @@ const releaseQuarantines = `UPDATE sync_streams SET status = 'waiting' WHERE sta
 // forgetAccepted drops the record of the snapshots this device wrote and how
 // it accepted the ones its scopes started from (§15.1): both hold only for
 // the branch of the ACL and the database they were made on. That nobody but
-// the approving device vouched for a base stays known.
+// the approving device vouched for a base stays known. A state built on a
+// proven or an own snapshot then rests on all that one covers again.
 var forgetAccepted = []string{
 	`DELETE FROM sync_own_snapshots WHERE 1`,
-	`UPDATE sync_scopes SET accepted = NULL WHERE accepted != 'unproven'`,
+	`UPDATE sync_scopes SET assumed = CASE WHEN accepted IN ('proven', 'own') THEN NULL ELSE assumed END, accepted = NULL WHERE accepted != 'unproven'`,
 }
 
 // saveBranches stores in tx, before sync_acl is replaced by chain, the

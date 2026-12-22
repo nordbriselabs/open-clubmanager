@@ -37,29 +37,63 @@ const (
 type ownBase struct {
 	path, hash string
 	accepted   string
-	// frontiers are the positions it covers; known is false when neither the
-	// record nor the folder tells them.
-	frontiers map[string]uint64
-	known     bool
+	// assumed says how far the state built on it rests on a snapshot this
+	// device neither derived nor proved itself.
+	assumed assumed
+}
+
+// assumed are the positions, by device, up to which a state may hold effects
+// of void segments that are not known yet; nil means that they are not known.
+type assumed map[string]uint64
+
+// assumedOf returns the positions a snapshot with the header frontiers covers.
+func assumedOf(streams map[string]segment.Frontier) assumed {
+	out := make(assumed, len(streams))
+	for d, fr := range streams {
+		out[d] = fr.Seq
+	}
+	return out
+}
+
+// vouches reports whether the state holds no effect of a void segment, given
+// the lowest one known in each stream: beyond a, this device passed over them
+// itself.
+func (a assumed) vouches(lowest map[string]uint64) bool {
+	for d, seq := range lowest {
+		if a == nil || seq <= a[d] {
+			return false
+		}
+	}
+	return true
+}
+
+// scanAssumed parses assumed as sync_scopes and sync_own_snapshots hold it.
+func scanAssumed(raw sql.NullString) (assumed, error) {
+	if !raw.Valid {
+		return nil, nil
+	}
+	var out assumed
+	err := json.Unmarshal([]byte(raw.String), &out)
+	return out, err
 }
 
 // ownBase returns the base of scope s, or nil without one.
 func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	b := &ownBase{}
-	var frontiers sql.NullString
-	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''), frontiers FROM sync_scopes WHERE scope = ?`, s).
-		Scan(&b.path, &b.hash, &b.accepted, &frontiers)
+	var stored sql.NullString
+	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''), assumed FROM sync_scopes WHERE scope = ?`, s).
+		Scan(&b.path, &b.hash, &b.accepted, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if frontiers.Valid {
-		b.known = true
-		return b, json.Unmarshal([]byte(frontiers.String), &b.frontiers)
+	if stored.Valid {
+		b.assumed, err = scanAssumed(stored)
+		return b, err
 	}
-	// Loaded before migration 47: only the file tells them.
+	// Not recorded, or forgotten: all the file covers.
 	raw, err := e.Tr.Get(ctx, b.path)
 	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != b.hash) {
 		return b, nil
@@ -75,29 +109,8 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	if err != nil {
 		return b, nil
 	}
-	b.known, b.frontiers = true, map[string]uint64{}
-	for d, fr := range h.Streams {
-		b.frontiers[d] = fr.Seq
-	}
+	b.assumed = assumedOf(h.Streams)
 	return b, nil
-}
-
-// vouches reports whether the state built on b holds no effect of a void
-// segment, given the lowest one of each stream it covers: this device passed
-// over those behind b itself, and b holds none of those before.
-func (b *ownBase) vouches(lowest map[string]uint64) bool {
-	if len(lowest) == 0 || b.accepted == baseProven || b.accepted == baseOwn {
-		return true
-	}
-	if !b.known {
-		return false
-	}
-	for d, seq := range lowest {
-		if seq <= b.frontiers[d] {
-			return false
-		}
-	}
-	return true
 }
 
 // settledState returns the base of scope s if this device derived its state of
@@ -137,11 +150,19 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 }
 
 // wroteSettled reports whether this device wrote the snapshot with the given
-// complete-file hash from a settled state (settledState).
-func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (bool, error) {
-	var n int
-	err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_own_snapshots WHERE scope = ? AND hash = ?`, s, hash).Scan(&n)
-	return n > 0, err
+// complete-file hash from a settled state (settledState), and what that state
+// rested on.
+func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (assumed, bool, error) {
+	var stored sql.NullString
+	err := e.DB.QueryRowContext(ctx, `SELECT assumed FROM sync_own_snapshots WHERE scope = ? AND hash = ?`, s, hash).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	a, err := scanAssumed(stored)
+	return a, err == nil, err
 }
 
 // onHead reports in tx whether head is still the accepted ACL version. What
@@ -154,12 +175,16 @@ func onHead(ctx context.Context, tx *sql.Tx, head string) (bool, error) {
 }
 
 // recordOwnSnapshot records in tx a snapshot this device writes from a
-// settled state under head.
-func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string) error {
+// settled state under head, with what that state rests on.
+func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string, a assumed) error {
 	if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO sync_own_snapshots (path, scope, hash) VALUES (?, ?, ?)`, path, s, hash)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO sync_own_snapshots (path, scope, hash, assumed) VALUES (?, ?, ?, NULLIF(?, 'null'))`, path, s, hash, string(raw))
 	return err
 }
 
@@ -168,7 +193,9 @@ func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.
 // other S0 its author may have lost the right to write it since: its state is
 // part of this device's own already. It must have been accepted under these
 // rules after the device last left a branch, or provably cover no void
-// segment; one known to cover any without proof by a replay is no S0.
+// segment. Whatever its files and the records show of the segments it covers
+// is read here again: one that covers any void segment is no S0, unless a
+// replay had proven it and that proof still holds.
 func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
 	own, err := e.ownBase(ctx, s)
 	if err != nil || own == nil {
@@ -185,14 +212,17 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 	if !ok || en.Kind != layout.KindSnapshot || en.Scope != s {
 		return nil, nil
 	}
-	use := snapUse{own: true, proven: own.accepted == baseProven}
+	use := snapUse{own: own}
 	// Not accepted under these rules: it has to be read in full.
 	use.s0 = own.accepted == "" || own.accepted == baseUnproven
 	b, issue, err := e.examineSnapshot(ctx, chain, en, raw, use)
 	if err != nil || issue != snapOK {
 		return nil, err
 	}
-	b.path = own.path
+	b.path, b.assumed = own.path, own.assumed
+	if use.s0 {
+		b.assumed = assumed{}
+	}
 	return b, nil
 }
 

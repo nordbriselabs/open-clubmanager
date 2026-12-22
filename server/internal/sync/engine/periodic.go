@@ -158,8 +158,16 @@ const maxOwnPinAge = 30 * 24 * time.Hour
 // writeToPin writes and uploads a snapshot of scope s for an approval while
 // newer ones of others cannot be checked. It returns false when this device
 // cannot vouch for its state of the scope now (settledState) or may not write
-// a snapshot of it.
+// a snapshot of it, or when its HLC runs so far ahead of its wall clock that
+// pinNewest would not take the snapshot.
 func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
+	var clock string
+	if err := e.DB.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&clock); err != nil {
+		return false, err
+	}
+	if ts, err := hlc.Parse(clock); err != nil || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
+		return false, err
+	}
 	open, err := UnreachedFloorScopes(ctx, e.DB)
 	if err != nil || slices.Contains(open, s) {
 		return false, err
@@ -231,8 +239,8 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 		case seen.valid:
 			newest = seen
 		case seen.unchecked:
-			// It stops approvals (scopeStart) until a newer one can be
-			// checked, which this device writes if it verified the streams.
+			// Approvals then need a usable snapshot of this device (pinNewest):
+			// below, the scope is due until there is one.
 			unchecked = true
 		case seen.revokedAt > 0:
 			revokedAt = max(revokedAt, seen.revokedAt)
@@ -458,8 +466,9 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil {
 		return false, err
 	}
-	issue, err := e.branchSnapshot(ctx, chain, &base{hash: "unwritten " + string(s) + string(id), state: state, settled: settled, hdr: &segment.SnapshotHeader{
-		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}, snapUse{})
+	next := &base{hash: "unwritten " + string(s) + string(id), state: state, settled: settled, hdr: &segment.SnapshotHeader{
+		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}
+	issue, err := e.branchSnapshot(ctx, chain, next, snapUse{})
 	if err != nil || issue != snapOK {
 		return false, err
 	}
@@ -487,7 +496,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			return err
 		}
 		if settled != nil {
-			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash); err != nil {
+			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed); err != nil {
 				return err
 			}
 		}

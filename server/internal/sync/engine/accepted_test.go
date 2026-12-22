@@ -13,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -123,10 +124,10 @@ func TestStateNotSettled(t *testing.T) {
 			c.r.exec(`INSERT INTO sync_void_runs (device_id, scope, first_seq, last_seq, last_hash, causes) VALUES (?, 'finance', 1, 1, 'h', '[]')`, c.r.dev.ID)
 		}},
 		{"base with a void segment, no proof", func(c *voidClub) {
-			c.r.exec(`UPDATE sync_scopes SET accepted = 'accepted', frontiers = ? WHERE scope = ?`, `{"`+c.w.dev.ID+`":3}`, core)
+			c.r.exec(`UPDATE sync_scopes SET accepted = 'accepted', assumed = ? WHERE scope = ?`, `{"`+c.w.dev.ID+`":3}`, core)
 		}},
 		{"base from before the update is gone", func(c *voidClub) {
-			c.r.exec(`UPDATE sync_scopes SET accepted = NULL, frontiers = NULL WHERE scope = ?`, core)
+			c.r.exec(`UPDATE sync_scopes SET accepted = NULL, assumed = NULL WHERE scope = ?`, core)
 		}},
 		{"floor not reached", func(c *voidClub) {
 			c.r.exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash) VALUES (?, ?, 9, 'h')`, core, c.a.dev.ID)
@@ -272,6 +273,172 @@ func TestReplayFromOwnBase(t *testing.T) {
 				t.Errorf("with an unproven base: issue %d, want unchecked", got)
 			}
 		})
+	}
+}
+
+// A base in which the device finds a void segment only while it checks another
+// snapshot is no S0: two snapshots with the same effects of that segment would
+// confirm each other.
+func TestReplayFromTaintedBase(t *testing.T) {
+	s := newBranchClub(t, acl.RoleBoard)
+	c := &voidClub{t: t, mem: s.mem, a: s.a, r: s.b, w: s.c}
+	c.write("cvc")
+	syncAll(s.a, s.b)
+	// The effect of segment 2: every member but m4 is renamed.
+	taint := func(st *replica.Snapshot) {
+		for i := range st.Rows {
+			if cell, ok := st.Rows[i].Cells["last_name"]; ok && st.Rows[i].PK["id"] != "m4" {
+				cell.V = "Changed"
+				st.Rows[i].Cells["last_name"] = cell
+			}
+		}
+	}
+	fr := s.b.frontiers(core)
+	first, _ := s.b.sealSnapshot(core, hlcAt(time.Now(), 1), taint, fr)
+	s.remove(s.a.initialSnapshot(core))
+	e := newNode(t, "e", s.mem)
+	s.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, s.mem, &base{path: first, hdr: &segment.SnapshotHeader{Streams: fr}}, nil))
+	e.sync()
+	if got := e.rows(`SELECT snapshot, accepted FROM sync_scopes WHERE scope = ?`, core); !strings.Contains(got, first) || !strings.Contains(got, "accepted=accepted") || e.voids(s.c, core) != "" {
+		t.Fatalf("e started from %s, void segments %q", got, e.voids(s.c, core))
+	}
+	c.write("c")
+	s.b.sync()
+	v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.choose([]*acl.Version{v}, s.unchanged)
+	s.b.refresh()
+	e.refresh()
+	for name, mutate := range map[string]func(*replica.Snapshot){"same effects": taint, "honest": nil} {
+		path, _ := s.b.sealSnapshot(core, hlcAt(time.Now(), 2), mutate, s.b.frontiers(core))
+		if got := e.issueOf(path); got != snapUnchecked {
+			t.Errorf("%s: issue %d, want unchecked", name, got)
+		}
+		s.remove(path)
+	}
+}
+
+// An own snapshot rests on the base of its state: once a void segment in that
+// base becomes known, it needs a replay like any other.
+func TestOwnSnapshotTaintedBase(t *testing.T) {
+	c := unprovable(t)
+	c.r.exec(`UPDATE sync_scopes SET accepted = 'accepted', assumed = ? WHERE scope = ?`, `{"`+c.w.dev.ID+`":3}`, core)
+	c.r.exec(`CREATE TABLE kept AS SELECT * FROM sync_void_runs`)
+	c.r.exec(`DELETE FROM sync_void_runs`)
+	own := c.ownSnapshot(c.r)
+	if got := c.r.issueOf(own); got != snapOK {
+		t.Fatalf("own snapshot: issue %d", got)
+	}
+	c.r.exec(`INSERT INTO sync_void_runs SELECT * FROM kept`)
+	if got := c.r.issueOf(own); got != snapUnchecked {
+		t.Errorf("with a void segment in its base: issue %d, want unchecked", got)
+	}
+	// The same holds for a state rebuilt from it: it rests on the same base.
+	raw, err := c.mem.Get(ctx, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.r.exec(`DELETE FROM sync_void_runs`)
+	en, _ := layout.Parse(own)
+	c.r.eng.keys = map[keyRef][]byte{}
+	b, issue, err := c.r.eng.checkSnapshot(ctx, c.r.club.Chain(), en, raw)
+	if err != nil || issue != snapOK {
+		t.Fatalf("issue %d, %v", issue, err)
+	}
+	b.path = own
+	if err := c.r.eng.inTx(ctx, func(tx *sql.Tx) error { return c.r.eng.loadBase(ctx, tx, core, b) }); err != nil {
+		t.Fatal(err)
+	}
+	c.r.exec(`INSERT INTO sync_void_runs SELECT * FROM kept`)
+	loaded, err := c.r.eng.ownBase(ctx, core)
+	if err != nil || loaded.accepted != baseOwn {
+		t.Fatalf("base %+v, %v", loaded, err)
+	}
+	if loaded.assumed.vouches(map[string]uint64{c.w.dev.ID: 2}) || !loaded.assumed.vouches(map[string]uint64{c.w.dev.ID: 4}) {
+		t.Errorf("the state rests on %v", loaded.assumed)
+	}
+}
+
+// An admin device that wrote segments itself vouches for its state too.
+func TestOwnSnapshotOwnSegments(t *testing.T) {
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("cvc")
+	for i := range 3 {
+		c.r.member(40+i, "Own", "Change")
+		c.r.sync()
+	}
+	c.remove(c.path(2))
+	c.remove(c.a.initialSnapshot(core))
+	if _, seq := c.r.stream(c.r.dev.ID, core); seq != 3 {
+		t.Fatalf("own stream at %d", seq)
+	}
+	own := c.ownSnapshot(c.r)
+	if got := c.r.issueOf(own); got != snapOK {
+		t.Errorf("own snapshot: issue %d, want used", got)
+	}
+	if n := c.r.count(`SELECT COUNT(*) FROM sync_own_snapshots WHERE path = ?`, own); n != 1 {
+		t.Error("no record")
+	}
+}
+
+// The age limit does not trust a clock that ran ahead: an own snapshot from
+// the future is passed over for an older one, or for none.
+func TestApproveOwnSnapshotFromFuture(t *testing.T) {
+	c := unprovable(t)
+	own := c.ownSnapshot(c.r)
+	c.write("cc")
+	c.r.eng.Now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	future := c.ownSnapshot(c.r)
+	c.write("c")
+	c.a.eng.Now = func() time.Time { return time.Now().Add(3 * time.Hour) }
+	c.ownSnapshot(c.a)
+	c.r.eng.Now = time.Now
+	if sc := c.r.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != own {
+		t.Errorf("checkpoint entry %+v, want %s, not %s", sc, own, future)
+	}
+	c.remove(own)
+	before := len(c.r.snapshotsBy(core, c.r.dev.ID))
+	if sc, err := c.r.startOf(core, c.r.club.Chain()); !errors.Is(err, ErrSnapshotUnchecked) {
+		t.Errorf("checkpoint entry %+v, %v", sc, err)
+	}
+	if n := len(c.r.snapshotsBy(core, c.r.dev.ID)); n != before {
+		t.Errorf("%d more snapshots with a clock that runs ahead", n-before)
+	}
+}
+
+// If the own snapshot is too old, a new one is written at once: what lies
+// behind it, here a snapshot of a newer app, does not matter any more.
+func TestApproveOwnSnapshotTooOld(t *testing.T) {
+	c := unprovable(t)
+	path, raw := c.a.sealSnapshot(core, "0000019a1b2d-0001", nil, c.a.frontiers(core))
+	f, err := segment.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := f.SnapshotHeader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Schema = segment.SchemaVersion + 1
+	key, err := c.a.club.ScopeKey(ctx, core, h.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := segment.Seal(*h, h.Nonce, []byte("newer"), key, c.a.dev.Sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mem.Put(path, newer)
+	c.write("c")
+	own := c.ownSnapshot(c.r)
+	c.ownSnapshot(c.a)
+	c.r.eng.Now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
+	sc := c.r.mustStart(core)
+	mine := c.r.snapshotsBy(core, c.r.dev.ID)
+	if len(mine) != 2 || mine[0] != own || sc.Snapshot == nil || sc.Snapshot.Path != mine[1] {
+		t.Errorf("checkpoint entry %+v, own snapshots %v", sc, mine)
 	}
 }
 

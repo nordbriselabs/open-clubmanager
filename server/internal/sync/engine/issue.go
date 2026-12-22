@@ -241,8 +241,13 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			if err != nil {
 				return none, false, err
 			}
-			if issue != snapOK || hdr.DeviceID != e.self() || e.Now().Sub(ts.Time()) >= maxOwnPinAge {
+			// Nor an own one from the future, whose age is not known.
+			if issue != snapOK || hdr.DeviceID != e.self() || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
 				continue
+			}
+			if e.Now().Sub(ts.Time()) >= maxOwnPinAge {
+				// What is older still does not matter: a new one is written.
+				return none, false, nil
 			}
 		}
 		// Per stream the higher of the own position and the header's.

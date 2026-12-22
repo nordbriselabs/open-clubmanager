@@ -35,14 +35,14 @@ func TestOwnSnapshotsMigration(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	var got string
-	if err := conn.QueryRow(`SELECT snapshot || hash || loaded_at || (accepted IS NULL) || (frontiers IS NULL) FROM sync_scopes`).Scan(&got); err != nil ||
+	if err := conn.QueryRow(`SELECT snapshot || hash || loaded_at || (accepted IS NULL) || (assumed IS NULL) FROM sync_scopes`).Scan(&got); err != nil ||
 		got != "snapshots/finance/1/a.snaph2026-12-0111" {
 		t.Errorf("after the migration: %q, %v", got, err)
 	}
 	if _, err := conn.Exec(`UPDATE sync_scopes SET accepted = 'other'`); err == nil {
 		t.Error("accepted an unknown value")
 	}
-	if _, err := conn.Exec(`UPDATE sync_scopes SET accepted = 'own', frontiers = '{}'`); err != nil {
+	if _, err := conn.Exec(`UPDATE sync_scopes SET accepted = 'own', assumed = '{}'`); err != nil {
 		t.Error(err)
 	}
 	if _, err := provider.DownTo(ctx, 46); err != nil {

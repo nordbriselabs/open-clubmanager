@@ -878,8 +878,14 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		st.note(replacement, b.path, StartReplayUnverified, false, "")
 		return nil, nil
 	case ReplayVoidUnproven:
+		lowest := map[string]uint64{}
+		for _, v := range res.voids {
+			if low, ok := lowest[v.hdr.DeviceID]; !ok || v.hdr.Seq < low {
+				lowest[v.hdr.DeviceID] = v.hdr.Seq
+			}
+		}
 		switch {
-		case b.accepted == baseOwn: // needs no replay
+		case b.accepted == baseOwn && b.assumed.vouches(lowest): // needs no replay
 		case !vouched:
 			st.note(replacement, b.path, StartReplayUnverified, false, "")
 			return nil, nil
@@ -888,7 +894,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		}
 	case ReplayEqual:
 		if len(res.voids) > 0 {
-			b.accepted = baseProven
+			b.accepted, b.assumed = baseProven, res.assumed
 		}
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the

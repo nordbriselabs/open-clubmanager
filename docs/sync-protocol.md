@@ -557,9 +557,12 @@ the admin never pins an older snapshot instead, with one exception
 ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 4): if
 newer snapshots are *not checkable* ([§15.1](#151-snapshots)), it pins the
 newest usable one it wrote itself, whatever other ones are newer, if that is
-less than 30 days old by its HLC. Otherwise it writes and uploads a new one
-first and pins that. If it cannot (no `rw` on the scope, a stream or a file
-that waits, unsent changes, or a state it cannot vouch for, §15.1), approval
+less than 30 days old by its HLC. One whose HLC lies more than the maximum
+drift of [§12](#12-hybrid-logical-clock) ahead of the wall clock is passed
+over. If there is none, or the newest is too old, it writes and uploads a new
+one first and pins that. If it cannot (no `rw` on the scope, a stream or a file
+that waits, unsent changes, a state it cannot vouch for (§15.1), or an own HLC
+that runs further ahead than the maximum drift), approval
 fails before the ACL version is written and names the scope. A snapshot that
 contradicts a position the admin verified still stops the approval, also behind
 one that is not checkable.
@@ -1210,10 +1213,13 @@ prevents duplicates whenever it can see them.
     right to write it since: its state is part of the device's own already.
     All other checks apply to it. It must provably cover no void segment, or
     have been accepted under these rules after the device last left a branch
-    of the ACL. Once a void segment it covers is known, it serves only if a
-    replay had proven it; one that only the approving device vouched for on
-    joining does not. If the replay differs from a base whose author may not
-    write it any more, the snapshot is not checkable instead of invalid.
+    of the ACL. The device reads every segment it covers again, as far as the
+    files are there. If it finds a void one, there or in its record, the base
+    serves only if a replay had proven it; one that only the approving device
+    vouched for on joining does not. So two unproven snapshots with the same
+    effects do not confirm each other. If the replay differs from a base whose
+    author may not write it any more, the snapshot is not checkable instead of
+    invalid.
   - **Own snapshots.** A device records the snapshots it writes from a
     *settled* state with path and hash (`sync_own_snapshots`), in the
     transaction that queues the file. It uses them without a replay; all other
@@ -1221,10 +1227,14 @@ prevents duplicates whenever it can see them.
     is due, all own streams of readable scopes were checked since and no own
     stream holds a void segment, the history holds every own segment of the
     scope, and the base is not one that only the approving device vouched for.
+    The record also holds up to which positions the state rests on a snapshot
+    the device neither derived nor proved itself: those of its base, or, if
+    that is an own or a proven snapshot, those that one rests on. Once a void
+    segment up to there is known, the snapshot needs a replay like any other.
     The record is dropped when the device leaves a branch and on a restore.
   - A device writes a snapshot that covers void segments only with a proof by
-    replay, or from a settled state whose base covers none of them, was proven
-    by a replay or is one of its own snapshots.
+    replay, or from a settled state if none of them lies at or below the
+    positions that state rests on.
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -2133,8 +2143,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, the positions that covers, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device |
-| `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device |
+| `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |

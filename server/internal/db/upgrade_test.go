@@ -354,8 +354,8 @@ var upgradeSeeds = map[int64][]seedRow{
 		{table: "sync_void_runs", set: map[string]any{"device_id": uid(205), "scope": "members.core", "first_seq": 2, "last_seq": 4, "prev_hash": "sha256:one", "last_hash": "sha256:four", "causes": `[{"reason":"no_write","acl":2,"epoch":1}]`, "chain_broken": 0, "warning": 1}},
 	},
 	47: {
-		{table: "sync_own_snapshots", set: map[string]any{"path": "snapshots/members.core/2.snap", "scope": "members.core", "hash": "sha256:own"}},
-		{table: "sync_scopes", where: map[string]any{"scope": "members.core"}, set: map[string]any{"accepted": "own", "frontiers": `{"dev":3}`}},
+		{table: "sync_own_snapshots", set: map[string]any{"path": "snapshots/members.core/2.snap", "scope": "members.core", "hash": "sha256:own", "assumed": `{"dev":3}`}},
+		{table: "sync_scopes", where: map[string]any{"scope": "members.core"}, set: map[string]any{"accepted": "own", "assumed": `{"dev":3}`}},
 	},
 }
 

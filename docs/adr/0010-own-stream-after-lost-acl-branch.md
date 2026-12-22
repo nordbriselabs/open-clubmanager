@@ -243,6 +243,9 @@ it reads.
   - Two unproven snapshots never confirm each other.
 - **Own snapshots** are recorded with path and hash. The record is dropped when
   the device leaves a branch and on a restore. All checks of §15.1 still apply.
+  *(Refined during implementation:)* the record also says how far the state
+  rested on a base the device neither derived nor proved. Once a void segment
+  in that part is known, the snapshot needs a replay like any other.
 - **Joining:** a device uses the snapshot its checkpoint pins also if it is not
   checkable, as today. The approving device wrote it or proved it by replay.
 

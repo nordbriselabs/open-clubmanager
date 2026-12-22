@@ -62,6 +62,9 @@ type ReplayResult struct {
 	// ownBase: S0 is the snapshot this device itself started from, taken by
 	// the rules of replayFromOwnBase.
 	ownBase bool
+	// assumed is what a proof by this replay rests on: nothing with an S0 that
+	// provably covers no void segment, else what S0 rests on.
+	assumed assumed
 }
 
 // FloorConflict names a validly signed snapshot that names the seq of a
@@ -143,7 +146,10 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	if s0 == nil {
 		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
 	}
-	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts, ownBase: own}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts, ownBase: own, assumed: assumed{}}
+	if own {
+		res.assumed = s0.assumed
+	}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
 		to := c.hdr.Streams[d]

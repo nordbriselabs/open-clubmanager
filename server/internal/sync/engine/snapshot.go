@@ -39,6 +39,8 @@ type base struct {
 	// accepted is what sync_scopes.accepted says once it is loaded, and head
 	// the hash of the ACL version it was checked under.
 	accepted, head string
+	// assumed belongs to accepted: what the state still rests on.
+	assumed assumed
 	// settled is set for a snapshot this device is about to write from a
 	// settled state (settledState).
 	settled *ownBase
@@ -53,10 +55,9 @@ type snapUse struct {
 	// provably cover no void segment: the device read all it covers.
 	s0 bool
 	// own: the snapshot this device itself started from, as such a base
-	// (replayFromOwnBase). Its author may have lost the right to write it
-	// since. Without s0 it was accepted under the rules for void segments;
-	// proven says that a replay had proven it.
-	own, proven bool
+	// (replayFromOwnBase), or nil. Its author may have lost the right to write
+	// it since. Without s0 it was accepted under the rules for void segments.
+	own *ownBase
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -353,7 +354,11 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	} else if !ok && accepted != baseUnproven {
 		accepted = ""
 	}
-	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, b.hdr.Streams); err != nil {
+	rests := b.assumed
+	if accepted != baseProven && accepted != baseOwn {
+		rests = assumedOf(b.hdr.Streams)
+	}
+	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, rests); err != nil {
 		return err
 	}
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
@@ -493,7 +498,7 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 	// the state it asserts, so a device that may only read the scope must not
 	// provide it.
 	author := head.Device(h.DeviceID)
-	if author == nil || !mayAuthor(v, h) || (!use.own && !mayAuthor(head, h)) {
+	if author == nil || !mayAuthor(v, h) || (use.own == nil && !mayAuthor(head, h)) {
 		return nil, snapInvalid, nil
 	}
 	pub, err := wire.ParsePublicKey(author.SignPub)

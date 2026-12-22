@@ -228,31 +228,34 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	if forked && beyondClockEpoch(b.state, versionAt(chain, h.ACLVersion).ClockEpochs[h.Scope]) {
 		return snapInvalid, nil
 	}
-	cv, err := e.coveredVoids(ctx, chain, h, forked || use.s0)
+	cv, err := e.coveredVoids(ctx, chain, h, forked || use.s0 || use.own != nil)
 	if err != nil || cv.invalid {
 		return snapInvalid, err
 	}
-	b.accepted = baseAccepted
+	b.accepted, b.assumed = baseAccepted, assumedOf(h.Streams)
 	switch {
 	case use.s0:
 		if len(cv.lowest) > 0 || len(cv.unread) > 0 {
 			return snapUnchecked, nil
 		}
 		return snapOK, nil
-	case use.own:
-		if len(cv.lowest) > 0 && !use.proven {
+	case use.own != nil:
+		if len(cv.lowest) > 0 && (use.own.accepted != baseProven || !use.own.assumed.vouches(cv.lowest)) {
 			return snapUnchecked, nil
 		}
 		return snapOK, nil
 	}
-	mine := b.settled != nil && b.settled.vouches(cv.lowest)
-	if !mine && b.settled == nil && h.DeviceID == e.self() {
-		if mine, err = e.wroteSettled(ctx, h.Scope, b.hash); err != nil {
+	var rests assumed
+	mine := b.settled != nil
+	if mine {
+		rests = b.settled.assumed
+	} else if h.DeviceID == e.self() {
+		if rests, mine, err = e.wroteSettled(ctx, h.Scope, b.hash); err != nil {
 			return snapInvalid, err
 		}
 	}
-	if mine {
-		b.accepted = baseOwn
+	if mine && rests.vouches(cv.lowest) {
+		b.accepted, b.assumed = baseOwn, rests
 		return snapOK, nil
 	}
 	for _, d := range cv.unread {
@@ -268,8 +271,9 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	if len(cv.lowest) == 0 {
 		return snapOK, nil
 	}
-	b.accepted = baseProven
-	return e.proveSnapshot(ctx, chain, b)
+	p, err := e.proveSnapshot(ctx, chain, b)
+	b.accepted, b.assumed = baseProven, p.assumed
+	return p.issue, err
 }
 
 // voidCover is what is known about the segments a snapshot covers.
@@ -343,6 +347,8 @@ type proof struct {
 	// state is the proofState the result holds for, or "" if it is final under
 	// the ACL head.
 	state string
+	// assumed is what the proof itself rests on (ReplayResult.assumed).
+	assumed assumed
 }
 
 // proveSnapshot decides about a snapshot that covers void segments, whose
@@ -351,7 +357,7 @@ type proof struct {
 // its state. Without such a replay the result is snapUnchecked. That is
 // remembered until something changes that a new attempt depends on
 // (proofState): it would read the whole history again on every sync.
-func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (snapIssue, error) {
+func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (proof, error) {
 	head := chain[len(chain)-1]
 	if e.proofs == nil || e.proofsHead != head.Sum {
 		e.proofs, e.proofsHead = map[string]proof{}, head.Sum
@@ -359,22 +365,22 @@ func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	// The hash fixes state and frontiers.
 	known, ok := e.proofs[b.hash]
 	if ok && known.state == "" {
-		return known.issue, nil
+		return known, nil
 	}
 	// Taken before the replay, so that a file arriving meanwhile counts as new.
 	state, err := e.proofState(ctx, head, b.hdr.Scope)
 	if err != nil {
-		return snapInvalid, err
+		return proof{issue: snapInvalid}, err
 	}
 	if ok && known.state == state {
-		return known.issue, nil
+		return known, nil
 	}
 	e.readFailed = false
 	res, err := e.replayFrom(ctx, chain, b.hdr.Scope, b, false, nil, true)
 	if err != nil {
-		return snapInvalid, err
+		return proof{issue: snapInvalid}, err
 	}
-	p := proof{issue: snapUnchecked, state: state}
+	p := proof{issue: snapUnchecked, state: state, assumed: res.assumed}
 	switch res.Verdict {
 	case ReplayEqual:
 		p.issue = snapOK
@@ -382,14 +388,14 @@ func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 		p.issue = snapInvalid
 	default:
 		if e.readFailed {
-			return p.issue, nil // maybe readable the next time
+			return p, nil // maybe readable the next time
 		}
 	}
 	if p.issue != snapUnchecked && !res.ownBase {
 		p.state = ""
 	}
 	e.proofs[b.hash] = p
-	return p.issue, nil
+	return p, nil
 }
 
 // beyondClockEpoch reports whether state holds a clock epoch above newest.

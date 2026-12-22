@@ -38,7 +38,11 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	if err := SetBase(ctx, tx, spec.Scope, path, hash, "", spec.Streams); err != nil {
+	assumed := make(map[string]uint64, len(spec.Streams))
+	for d, fr := range spec.Streams {
+		assumed[d] = fr.Seq
+	}
+	if err := SetBase(ctx, tx, spec.Scope, path, hash, "", assumed); err != nil {
 		return "", "", err
 	}
 	return path, hash, nil
@@ -80,20 +84,17 @@ func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Sn
 
 // SetBase records the snapshot a scope's local state started from, how it was
 // accepted (sync_scopes.accepted, or "" when that is not known) and the
-// frontiers it covers.
-func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash, accepted string, streams map[string]segment.Frontier) error {
-	seqs := make(map[string]uint64, len(streams))
-	for d, fr := range streams {
-		seqs[d] = fr.Seq
-	}
-	frontiers, err := json.Marshal(seqs)
+// positions up to which only the snapshot vouches for that state
+// (sync_scopes.assumed; nil when they are not known).
+func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash, accepted string, assumed map[string]uint64) error {
+	raw, err := json.Marshal(assumed)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO sync_scopes (scope, snapshot, hash, accepted, frontiers) VALUES (?, ?, ?, NULLIF(?, ''), ?)
+		`INSERT INTO sync_scopes (scope, snapshot, hash, accepted, assumed) VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, 'null'))
 		 ON CONFLICT (scope) DO UPDATE SET snapshot = excluded.snapshot, hash = excluded.hash,
-		   accepted = excluded.accepted, frontiers = excluded.frontiers,
-		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash, accepted, string(frontiers))
+		   accepted = excluded.accepted, assumed = excluded.assumed,
+		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash, accepted, string(raw))
 	return err
 }
