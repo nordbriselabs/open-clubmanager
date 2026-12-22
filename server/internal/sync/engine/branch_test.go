@@ -356,7 +356,7 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 			var putBack func()
 			if offline {
 				putBack = s.remove(segment)
-				s.d.sync()
+				s.d.refresh()
 			} else {
 				s.d.sync()
 				s.d.wantSettled()
@@ -371,9 +371,18 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 			if ap, err := s.d.eng.Approve(ctx, e.dev.ID, safety); ap != nil || !errors.Is(err, ErrSnapshotUnchecked) {
 				t.Errorf("approval %+v, %v", ap, err)
 			}
-			putBack()
-			if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != initial {
-				t.Errorf("checkpoint entry %+v, want %s", sc, initial)
+			want := initial
+			if offline {
+				// d never saw c's segment: it writes a snapshot it can vouch for.
+				if n := s.d.written(3); n != 1 {
+					t.Errorf("%d snapshots in 3 syncs, want 1", n)
+				}
+				want = s.d.snapshotsBy(core, s.d.dev.ID)[0]
+			} else {
+				putBack()
+			}
+			if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != want {
+				t.Errorf("checkpoint entry %+v, want %s", sc, want)
 			}
 			if _, err := s.d.eng.Approve(ctx, e.dev.ID, safety); err != nil {
 				t.Fatal(err)
@@ -417,6 +426,116 @@ func TestBranchLeftSnapshotCoveredByOwnPosition(t *testing.T) {
 	s.d.finish(e)
 	if rep := e.sync(); len(rep.Incomplete) != 0 || e.count(`SELECT COUNT(*) FROM members`) != 3 {
 		t.Errorf("incomplete %v, %d members", rep.Incomplete, e.count(`SELECT COUNT(*) FROM members`))
+	}
+}
+
+// written returns how many snapshots of members.core n adds in several syncs.
+func (n *node) written(syncs int) int {
+	n.t.Helper()
+	before := len(n.snapshotsBy(core, n.dev.ID))
+	for range syncs {
+		n.sync()
+	}
+	return len(n.snapshotsBy(core, n.dev.ID)) - before
+}
+
+// An admin device that knows a fork and misses a file of its own stream
+// writes one snapshot when one is due, not one on every sync, and can still
+// admit devices: it vouches for the segments it wrote on the chosen branch.
+func TestBranchLostOwnSegmentMissing(t *testing.T) {
+	s := newBranchClub(t, acl.RoleCoach)
+	v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.follow(s.b, s.d)
+	s.choose([]*acl.Version{v}, s.unchanged)
+	s.a.sync()
+	for i := range 2 {
+		s.a.member(10+i, "Own", "Change")
+		s.a.sync()
+	}
+	s.remove(layout.SegmentPath(s.a.dev.ID, core, 2))
+	s.a.eng = New(s.a.conn, s.a.club, s.a.tr)
+	s.a.eng.SnapshotSegments = 1
+	if n := s.a.written(4); n != 1 {
+		t.Errorf("%d snapshots in 4 syncs, want 1", n)
+	}
+	e := newNode(t, "e", s.mem)
+	safety := s.a.request(e, acl.RoleBoard)
+	if _, err := s.a.eng.Approve(ctx, e.dev.ID, safety); err != nil {
+		t.Fatal(err)
+	}
+	s.a.finish(e)
+	if rep := e.sync(); len(rep.Incomplete) != 0 || e.count(`SELECT COUNT(*) FROM members`) != 3 {
+		t.Errorf("incomplete %v, %d members", rep.Incomplete, e.count(`SELECT COUNT(*) FROM members`))
+	}
+}
+
+// An admin device whose own segment counts only on the lost branch (there
+// its epoch was raised) writes no snapshot it would not accept itself.
+func TestBranchLeftOwnSegmentInvalid(t *testing.T) {
+	s := newBranchClub(t, acl.RoleCoach)
+	before := s.b.club.Head().ACL.Version
+	if _, err := s.b.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.b.sync()
+	s.b.member(2, "Raised", "Epoch")
+	s.b.sync()
+	s.choose(s.b.club.Chain()[before:], s.unchanged)
+	s.b.eng.SnapshotSegments = 1
+	s.b.sync()
+	for i := range 2 {
+		s.a.member(10+i, "Other", "Change")
+		s.a.sync()
+	}
+	if n := s.b.written(4); n > 1 {
+		t.Errorf("%d snapshots in 4 syncs", n)
+	}
+}
+
+// A device that left a branch vouches for its own stream once it has checked
+// it, and not for one it could not check.
+func TestBranchLeftOwnStreamChecked(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		t.Run(fmt.Sprintf("deleted after the check %v", late), func(t *testing.T) {
+			s := newBranchClub(t, acl.RoleCoach)
+			s.d.member(2, "Own", "Before")
+			syncAll(s.d, s.a, s.b)
+			v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.follow(s.b, s.d)
+			s.choose([]*acl.Version{v}, s.unchanged)
+			remove := func() { s.remove(layout.SegmentPath(s.d.dev.ID, core, 1)) }
+			if late {
+				s.d.sync()
+				remove()
+			} else {
+				remove()
+				s.d.sync()
+			}
+			s.d.eng = New(s.d.conn, s.d.club, s.d.tr)
+			s.d.eng.SnapshotSegments = 1
+			for i := range 2 {
+				s.d.member(10+i, "Own", "After")
+				s.d.sync()
+			}
+			s.d.sync()
+			if n := len(s.d.periodicOf(core, s.d.dev.ID)); (n > 0) != late {
+				t.Errorf("%d periodic snapshots", n)
+			}
+			if n := s.d.written(3); n != 0 {
+				t.Errorf("%d more snapshots without a change", n)
+			}
+			if late {
+				if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path == s.d.initialSnapshot(core) {
+					t.Errorf("checkpoint entry %+v", sc)
+				}
+			}
+		})
 	}
 }
 

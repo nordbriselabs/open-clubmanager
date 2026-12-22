@@ -348,6 +348,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	45: {
 		{table: "sync_acl_branches", where: map[string]any{"hash": "aclhash2"}, set: map[string]any{"recheck": "done"}},
 		{table: "sync_rebuild_pending", where: map[string]any{"scope": "members.core"}, set: map[string]any{"acl_branch": 1}},
+		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"own_checked": 1}},
 	},
 }
 

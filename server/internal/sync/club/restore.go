@@ -575,7 +575,10 @@ func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) 
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`)
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1`)
 	return err
 }
 

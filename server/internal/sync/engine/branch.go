@@ -43,6 +43,8 @@ type lostBranches struct {
 	// due are the hashes of the versions this device had accepted and left
 	// whose data has not been checked.
 	due []string
+	// left is set when this device had accepted any of them.
+	left bool
 }
 
 func (e *Engine) lostBranches(ctx context.Context, chain []*acl.Version) (lostBranches, error) {
@@ -51,16 +53,15 @@ func (e *Engine) lostBranches(ctx context.Context, chain []*acl.Version) (lostBr
 	for _, v := range chain {
 		in[v.Hash()] = true
 	}
-	rows, err := e.DB.QueryContext(ctx, `SELECT version, hash, COALESCE(recheck, '') = 'due' FROM sync_acl_branches ORDER BY version, hash`)
+	rows, err := e.DB.QueryContext(ctx, `SELECT version, hash, COALESCE(recheck, '') FROM sync_acl_branches ORDER BY version, hash`)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var version uint64
-		var hash string
-		var due bool
-		if err := rows.Scan(&version, &hash, &due); err != nil {
+		var hash, recheck string
+		if err := rows.Scan(&version, &hash, &recheck); err != nil {
 			return out, err
 		}
 		if in[hash] {
@@ -69,7 +70,8 @@ func (e *Engine) lostBranches(ctx context.Context, chain []*acl.Version) (lostBr
 		if out.from == 0 {
 			out.from = version
 		}
-		if due {
+		out.left = out.left || recheck != ""
+		if recheck == "due" {
 			out.due = append(out.due, hash)
 		}
 	}
@@ -221,7 +223,7 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 		if c.known {
 			continue
 		}
-		ok, err := e.verifiedPosition(ctx, chain, h.Scope, d, fr)
+		ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, fr)
 		if err != nil {
 			return snapInvalid, err
 		}
@@ -235,11 +237,22 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 // verifiedPosition reports whether this device verified device d's stream of
 // scope s up to fr itself: its own position lies at fr, or beyond it on the
 // same hash chain. Its positions prove nothing while they are due to be
-// checked themselves (e.proven), and neither does the one of its own stream,
-// which it may have written on a lost branch.
-func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, s db.Scope, d string, fr segment.Frontier) (bool, error) {
-	if e.proven || d == e.self() {
+// checked themselves (e.proven). Its own stream may hold segments it wrote on
+// a branch it left, so that position counts only if it never left one or has
+// checked the whole stream since (checkOwnStreams).
+func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope, d string, fr segment.Frontier) (bool, error) {
+	if e.proven {
 		return false, nil
+	}
+	if d == e.self() && lost.left {
+		var checked bool
+		err := e.DB.QueryRowContext(ctx, `SELECT own_checked FROM sync_streams WHERE device_id = ? AND scope = ?`, d, s).Scan(&checked)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if !checked {
+			return false, nil
+		}
 	}
 	pos, err := e.position(ctx, d, s)
 	if err != nil {
@@ -254,6 +267,44 @@ func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, s d
 		hash = c.prev
 	}
 	return pos.seq >= fr.Seq && hash == frontierHash(fr), nil
+}
+
+// checkOwnStreams checks this device's own streams against the selected chain
+// after it left a branch, and stores for each one whose segments all count
+// that this is so (sync_streams.own_checked): what it writes from then on
+// names the selected chain. A stream with a segment that does not count, or
+// cannot be read, is checked again on the next sync.
+func (e *Engine) checkOwnStreams(ctx context.Context, chain []*acl.Version) error {
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil || !lost.left || len(lost.due) > 0 {
+		return err
+	}
+	self := e.self()
+	for _, s := range readable(chain[len(chain)-1], self) {
+		var r segmentRef
+		err := e.DB.QueryRowContext(ctx, `SELECT device_id, scope, seq, hash FROM sync_streams WHERE device_id = ? AND scope = ? AND seq > 0 AND own_checked = 0`, self, s).
+			Scan(&r.device, &r.scope, &r.seq, &r.hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		c, err := e.checkStream(ctx, chain, s, self, r.seq, r.hash, 0, nil)
+		if err != nil {
+			return err
+		}
+		if !c.known || c.invalid > 0 {
+			continue
+		}
+		// Not if a refresh made the device leave another branch meanwhile.
+		if _, err := e.DB.ExecContext(ctx,
+			`UPDATE sync_streams SET own_checked = 1 WHERE device_id = ? AND scope = ? AND seq = ? AND hash = ?
+			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due')`, self, s, r.seq, r.hash); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recheckScope checks what scope s was built from under the selected chain:

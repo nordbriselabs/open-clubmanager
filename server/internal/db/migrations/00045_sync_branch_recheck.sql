@@ -13,8 +13,16 @@
 -- under the selected chain, or cannot be checked yet. device_id is then the
 -- author of the stream or snapshot concerned, without a cutoff. While a check
 -- is due such rows are found anew on every sync.
+--
+-- sync_streams.own_checked is 1 on a stream of this device whose segments
+-- were all checked against the selected chain after it left a branch. It is
+-- reset when the device leaves one again and by a restore. A device that
+-- never left a branch does not need it: its segments name versions of its
+-- chain.
 
 -- +goose Up
+
+ALTER TABLE sync_streams ADD COLUMN own_checked INTEGER NOT NULL DEFAULT 0 CHECK (own_checked IN (0, 1));
 
 ALTER TABLE sync_acl_branches ADD COLUMN recheck TEXT CHECK (recheck IN ('due', 'done'));
 
@@ -27,3 +35,5 @@ ALTER TABLE sync_rebuild_pending ADD COLUMN acl_branch INTEGER NOT NULL DEFAULT 
 ALTER TABLE sync_rebuild_pending DROP COLUMN acl_branch;
 
 ALTER TABLE sync_acl_branches DROP COLUMN recheck;
+
+ALTER TABLE sync_streams DROP COLUMN own_checked;

@@ -229,11 +229,15 @@ func DetachOrphans(ctx context.Context, tx *sql.Tx) error {
 func detach(ctx context.Context, tx *sql.Tx, m *tableMeta, r *Row) error {
 	for c, cell := range r.Cells {
 		// A column without a clock was never written by a change; it holds the
-		// default it gets again, and a waiting change needs valid clocks.
+		// default it gets again (such as the time of the insert), and a waiting
+		// change needs valid clocks. Another value than a constant default is
+		// kept.
 		if cell.Clock != (Clock{}) {
 			continue
 		}
-		if d, ok := constantDefault(m.columns[c].dflt.String); m.columns[c].pk || (ok && op.Normalize(cell.V) == d) {
+		col := m.columns[c]
+		d, constant := constantDefault(col.dflt.String)
+		if col.pk || (col.hasDefault && (!constant || op.Normalize(cell.V) == d)) {
 			delete(r.Cells, c)
 		}
 	}

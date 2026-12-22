@@ -183,6 +183,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
+	if err := e.checkOwnStreams(ctx, chain); err != nil {
+		return nil, fmt.Errorf("engine: own streams: %w", err)
+	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
 	}

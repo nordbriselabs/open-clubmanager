@@ -105,6 +105,12 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 		db.FormatTime(c.Now().UTC()), jsonList(hashes)); err != nil {
 		return err
 	}
+	// Own segments written under them may not count any more either.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1
+		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
+		return err
+	}
 	// Of a fork that was already decided when this device saw it, one version
 	// next to each of the chain's is enough: the engine only needs to know
 	// from which version number on a snapshot may stem from a lost branch. No

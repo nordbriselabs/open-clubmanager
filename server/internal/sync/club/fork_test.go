@@ -626,6 +626,9 @@ func TestRestoreKeepsFork(t *testing.T) {
 	s.publish(rival)
 	s.c.refresh()
 	root := s.c.recover(s.kit, rival.Hash())
+	if _, err := s.a.conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, own_checked) VALUES (?, 'inventory', 1, 'sha256:x', 1)`, s.a.dev.ID); err != nil {
+		t.Fatal(err)
+	}
 	if r := s.a.refresh(); !r.Reorged {
 		t.Fatal("a did not follow the decision")
 	}
@@ -644,8 +647,16 @@ func TestRestoreKeepsFork(t *testing.T) {
 	}
 	// The restored data comes from that branch: it has to be checked again,
 	// also when the replaced database had done so.
-	if _, err := s.a.conn.Exec(`UPDATE sync_acl_branches SET recheck = 'done' WHERE recheck = 'due'`); err != nil {
-		t.Fatal(err)
+	if n := queryInt(t, s.a.conn, `SELECT COUNT(*) FROM sync_streams WHERE own_checked = 1`); n != 0 {
+		t.Error("an own stream counts as checked after the branch was left")
+	}
+	for _, q := range []string{
+		`UPDATE sync_acl_branches SET recheck = 'done' WHERE recheck = 'due'`,
+		`UPDATE sync_streams SET own_checked = 1`,
+	} {
+		if _, err := s.a.conn.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, backup := range map[string]string{"on the lost branch": onOwn, "after it": backupOf(t, s.a.conn)} {
 		conn, reason := restoreOver(t, s.a.conn, backup)
@@ -654,6 +665,9 @@ func TestRestoreKeepsFork(t *testing.T) {
 		}
 		if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_acl_branches WHERE hash IN (?, ?) AND recheck = 'due'`, own.Hash(), own5.Hash()); n != 2 {
 			t.Errorf("%s: %d of 2 versions due", name, n)
+		}
+		if n := queryInt(t, conn, `SELECT COUNT(*) FROM sync_streams WHERE own_checked = 1`); n != 0 {
+			t.Errorf("%s: an own stream counts as checked", name)
 		}
 	}
 }

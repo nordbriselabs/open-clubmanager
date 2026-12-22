@@ -419,7 +419,10 @@ In detail (issue #497):
   and stays stopped when the files disappear, after a restart and after a
   restore. **Limit:** a device that never saw a deleted version cannot know
   about the fork. A folder transport cannot prevent that, as it cannot prove
-  that nothing is withheld ([§8.4](#84-rollback-protection)).
+  that nothing is withheld ([§8.4](#84-rollback-protection)). The same holds
+  for snapshots: if the losing versions are deleted before an absent admin
+  device sees them, that device cannot tell that a snapshot may stem from a
+  lost branch, and uses it as any other.
 - **Resolving.** The recovery kit ([§17.5](#175-recovery)) on a member device
   continues the version that device has accepted, unless the person names
   another branch. The person has to name it on a device that follows none, and
@@ -455,11 +458,21 @@ In detail (issue #497):
     does not have; this holds for every use of a snapshot. If a covered
     segment cannot be checked, the snapshot is used only if the device
     verified that stream itself up to the header's position (at or beyond it,
-    on the same hash chain). Positions still due for the check, and the
-    position of its own stream, do not count for this. An approval then fails,
-    as it never skips the newest snapshot for an older one, until the file is
-    back or a newer snapshot exists. Only a joining device takes the snapshot
-    its checkpoint pins without this proof: the approving device had it.
+    on the same hash chain). Positions still due for the check do not count
+    for this. The position of its own stream counts if the device never left a
+    branch, or once all its own segments were checked after it left one
+    (`sync_streams`, `own_checked`). Without this proof an approval fails, as it
+    never skips the newest snapshot for an older one. It works again when the
+    file is back, or when a newer snapshot exists for which the approving
+    device has the proof for every stream. A newer one does not help while the
+    device's own position lies before the gap in a foreign stream, or while a
+    device that left a branch could not check its own stream. Only a joining
+    device takes the snapshot its checkpoint pins without this proof: the
+    approving device had it.
+  - **Writing snapshots.** While the newest snapshot cannot be checked, a new
+    one is due ([§15.1](#151-snapshots)). A device writes none that it would
+    not use itself by the rule above, and none if the folder already holds one
+    signed by it with the same ACL version and frontiers.
   - **Known forks.** For this rule a device also remembers a version that lost
     a fork which was already decided when it first saw it, one per version
     number.
