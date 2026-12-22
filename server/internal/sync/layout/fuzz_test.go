@@ -91,6 +91,9 @@ func build(t *testing.T, e layout.Entry) string {
 		return p
 	case layout.KindKey:
 		return layout.KeyPath(e.Scope, e.Epoch, e.Recipient)
+	case layout.KindKeyCopy:
+		// KeyCopyPath takes the full digest as well.
+		return fmt.Sprintf("keys/%s/%d/%s.%s.age", e.Scope, e.Epoch, e.Recipient, e.HashPrefix)
 	case layout.KindRequest:
 		return layout.RequestPath(e.DeviceID)
 	case layout.KindRequestSig:

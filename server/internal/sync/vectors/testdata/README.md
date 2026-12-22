@@ -17,7 +17,8 @@ they must never protect real data.
   and a rejection notice, each with its signature, and the unsigned
   challenge and reveal of the safety code exchange (ADR 0006, sections 3
   and 4). It is not a complete club: only a representative set of key files
-  is included.
+  is included. Key copies (§9) have the content of a key file under another
+  name and no vector of their own; `../../layout/` tests the name.
 - `invite/code.txt` is the invite code (version 2, 26 characters),
   `invite/safety-code.txt` the safety code of the join request, its
   challenge and its reveal, and `invite/marker-used.json` the marker of the

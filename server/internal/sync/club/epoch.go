@@ -361,8 +361,23 @@ func skippedEpoch(line []*acl.Version, s db.Scope, e uint64) bool {
 
 // storeKey puts the wrapped key of an accepted epoch into sync_keys and
 // removes it from the drafts. A different key that was in sync_keys, of
-// another branch, becomes the draft unless there is one.
+// another branch, becomes the draft. If there is one already, it is a third
+// key of the epoch and goes to the folder first (parkKey). If that fails,
+// nothing changes and the error is errNotParked.
 func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byte, wasDraft bool) error {
+	if !wasDraft {
+		var old []byte
+		err := c.db.QueryRowContext(ctx,
+			`SELECT k.wrapped FROM sync_keys k JOIN sync_key_drafts d USING (scope, epoch) WHERE k.scope = ? AND k.epoch = ? AND k.wrapped != d.wrapped`,
+			s, e).Scan(&old)
+		if err == nil {
+			if err := c.parkKey(ctx, s, e, old); err != nil {
+				return fmt.Errorf("%w (%s epoch %d): %w", errNotParked, s, e, err)
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -391,9 +406,11 @@ func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byt
 // the scope: a device keeps only the keys its role allows. The readers and
 // root have such a key, since the version was published only after their
 // files were read back (checkKeys); the key of a skipped epoch is needed by
-// nobody. Any other draft stays: it may be the only copy of a key, and the root key
+// nobody. The same holds if one of lost, the versions the root key decided
+// against, commits to the key and gave this device no right to read either.
+// Any other draft stays: it may be the only copy of a key, and the root key
 // may still select the branch it belongs to.
-func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
+func (c *Club) settleDrafts(ctx context.Context, head *acl.Version, lost []*acl.Version) error {
 	type draft struct {
 		s db.Scope
 		e uint64
@@ -410,6 +427,11 @@ func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
 	}
 	for _, d := range all {
 		if d.e > head.Epochs[d.s] || c.verifyWrapped(d.w, d.s, d.e, head.KeyChecks[d.s][d.e-1]) != nil {
+			if c.notForUs(d.s, d.e, d.w, head, lost) {
+				if err := c.dropDraft(ctx, d.s, d.e); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		cached, err := c.cachedKey(ctx, d.s, d.e)
@@ -418,14 +440,46 @@ func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
 		}
 		if !head.Perm(c.dev.ID, d.s).CanRead() || cached != nil && c.verifyWrapped(cached, d.s, d.e, head.KeyChecks[d.s][d.e-1]) == nil {
 			// Not for this device, or the same key is in sync_keys already.
-			for _, q := range []string{`DELETE FROM sync_key_drafts WHERE scope = ? AND epoch = ?`, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`} {
-				if _, err := c.db.ExecContext(ctx, q, d.s, d.e); err != nil {
-					return err
-				}
+			if err := c.dropDraft(ctx, d.s, d.e); err != nil {
+				return err
 			}
 			continue
 		}
 		if err := c.storeKey(ctx, d.s, d.e, d.w, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// notForUs reports whether the drafted key of epoch e belongs to a version of
+// lost, while neither head nor any version of lost that commits to it lets
+// this device read s.
+func (c *Club) notForUs(s db.Scope, e uint64, wrapped []byte, head *acl.Version, lost []*acl.Version) bool {
+	if head.Perm(c.dev.ID, s).CanRead() {
+		return false
+	}
+	k, err := keys.Unwrap(wrapped, c.dev.Age)
+	if err != nil {
+		return false
+	}
+	defer clear(k)
+	named := false
+	for _, v := range lost {
+		if committed([]*acl.Version{v}, s, e, k) {
+			if v.Perm(c.dev.ID, s).CanRead() {
+				return false
+			}
+			named = true
+		}
+	}
+	return named
+}
+
+// dropDraft deletes the drafted key of epoch e and the texts of its files.
+func (c *Club) dropDraft(ctx context.Context, s db.Scope, e uint64) error {
+	for _, q := range []string{`DELETE FROM sync_key_drafts WHERE scope = ? AND epoch = ?`, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`} {
+		if _, err := c.db.ExecContext(ctx, q, s, e); err != nil {
 			return err
 		}
 	}

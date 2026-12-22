@@ -71,22 +71,10 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	}
 	// line is the chain up to head, others the known versions beside it.
 	line := c.chain
-	var others []*acl.Version
-	for _, r := range res.Rejected {
-		if r.Lost != nil {
-			others = append(others, r.Lost)
-		}
-	}
 	if c.fork != nil {
 		line = c.fork.Tip(head.Hash()).Line
-		for _, t := range c.fork.Tips {
-			for _, v := range t.Branch {
-				if !slices.ContainsFunc(line, func(l *acl.Version) bool { return l.Sum == v.Sum }) {
-					others = append(others, v)
-				}
-			}
-		}
 	}
+	others := competing(res.Rejected, c.fork, line)
 	if head == nil {
 		return nil, ErrNotMember
 	}

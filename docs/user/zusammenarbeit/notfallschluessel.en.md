@@ -25,6 +25,11 @@ This device is then a **board device**. Next, remove all lost devices under [Peo
 
 The emergency key stays valid; keep it safe again.
 
+!!! warning "Removed a device recently?"
+    If you need the emergency key although the club still has devices, use it on the device where you last **removed** someone, or on one that already knows about it. First check under **People & devices** there that the list is right and the removed device is no longer shown as active.
+
+    The reason: the emergency key confirms the list this device knows at that moment. If the removed device was a board device, its owner can hide the removal from other devices. They can also cause a situation on purpose in which you need the emergency key. If you then use it on a device that doesn't know about the removal, they can read the new data again.
+
 ## Common errors
 
 | Message | Meaning |
