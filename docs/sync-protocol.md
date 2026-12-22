@@ -2112,22 +2112,34 @@ The same step resolves an ACL fork ([§8.3](#83-concurrent-acl-edits)).
 
 **Showing and confirming the access list** (issue #541). Before the kit is used,
 the app can show the access list it would confirm: every device with person,
-role and status, and during a fork every branch.
+role and status, and during a fork the branches. At most 20 branches are listed,
+or more if there are more authors, so that each author has at least one;
+`truncated` says that some are missing from the list.
 - The preview checks the kit against the club first and reads the folder anew.
   If the folder cannot be read, or holds no `club.json` or no ACL version, it
   fails; it never shows what the device remembers instead. It writes nothing,
   neither to the folder nor to the database, and a new device gets no club and
   no device keys from it.
 - The preview returns the ID of the state: a hash over the newest version the
-  device follows and the ends of all branches of an undecided fork. Each of these
+  device follows and the ends of all branches of an undecided fork, also of those
+  the list leaves out. Each of these
   hashes covers all versions before it. Versions the root key already decided
   against are not part of it. The ID stays on the device; it is not part of the
   protocol between devices.
 - With this ID, the device signs only that state. It compares the ID when it
   reads the folder, before it changes anything, and again after a last reading of
   the ACL files directly before signing. If the state differs, or the folder
-  cannot be read, nothing is signed or written to the folder. A new device then
-  has kept its local data: they are cleared only after the last comparison.
+  cannot be read, nothing is signed, and a new device has kept its local data:
+  they are cleared only after the last comparison.
+  - A member refused at the first comparison has written nothing at all.
+  - A member refused at the last one has stored the confirmed state in its own
+    database, as a sync does, with its keys and drafts of new ones. In the
+    folder it can only have added copies of keys for itself, one for each epoch
+    of which it held a third key ([§9](#9-scope-keys-and-epochs)). Key copies
+    for others, invite markers and the files of its own join wait for the
+    refresh after publishing or for the next sync.
+  - A new device has written nothing to the folder and is left without a club.
+    It may have created its own device keys already.
 - If further root-signed versions are needed to outweigh other branches
   ([§8.3](#83-concurrent-acl-edits)), each is signed only while no version is
   known that was not part of the confirmed state. Otherwise the fork stays
@@ -2136,6 +2148,10 @@ role and status, and during a fork every branch.
   before signing. If it competes with the new root-signed version, that is an
   open fork, which is shown. If it lies on a branch the person decided against,
   it loses.
+- **Remaining window:** if several root-signed versions are written, a competitor
+  of the first one can arrive after the last reading before the second one. The
+  second one then decides against it: it loses although nobody saw it, and no
+  open fork shows it. The same holds for each further version.
 - For now the confirmation is optional in the API; without it the current state
   is signed unseen.
 

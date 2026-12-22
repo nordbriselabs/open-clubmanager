@@ -1516,8 +1516,10 @@ components:
             the person agreed to. The server reads the storage location again
             directly before signing. If the access list has changed since the
             preview, or a competing version was added, it answers 409
-            `RECOVERY_STATE_CHANGED`: nothing was signed or written, and local
-            data was not cleared; show the preview again. Optional for now;
+            `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
+            cleared. The storage location holds at most new copies of this
+            device's own keys (docs/sync-protocol.md §17.5). Show the preview
+            again. Optional for now;
             without it the current state is signed unseen.
       required: [recoveryKit, person, deviceName, password]
     RecoveryPreviewRequest:

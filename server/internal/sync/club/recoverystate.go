@@ -23,8 +23,9 @@ var (
 	// read, or holds no club, where only its current content counts.
 	ErrFolderUnreadable = errors.New("club: the storage location cannot be read")
 	// ErrStateChanged is returned when the access list or its competing
-	// branches are no longer the ones the person confirmed. Nothing was signed
-	// or written to the folder.
+	// branches are no longer the ones the person confirmed. Nothing was
+	// signed; the folder holds at most a new copy of this device's own key
+	// (parkKey).
 	ErrStateChanged = errors.New("club: the access list has changed since it was shown; check it again")
 )
 
@@ -169,7 +170,8 @@ type RecoverOption func(*recovery)
 //
 // If further versions are needed to outweigh competing branches, none is
 // signed once a version is known that was not part of the confirmed state.
-// The fork then stays open and Fork reports it.
+// The fork then stays open and Fork reports it. A version that arrives after
+// the last look before a further one is signed can still lose unseen.
 func Confirmed(id string) RecoverOption {
 	return func(r *recovery) { r.confirmed, r.state = true, id }
 }

@@ -222,6 +222,92 @@ func TestRecoverRefusesAnotherState(t *testing.T) {
 	}
 }
 
+// A refresh also tidies up in the folder: it writes invite markers, and a
+// device in the access list deletes the files of its own join. A recovery
+// refused by the last comparison has done neither; one that goes through
+// has, once it is finished.
+func TestRefusedRecoveryLeavesUpkeepUndone(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		s := newForkSetup(t)
+		s.a.invite(acl.RoleCoach)
+		if _, err := s.a.conn.Exec(`UPDATE sync_club SET join_reveal_written = 1`); err != nil {
+			t.Fatal(err)
+		}
+		reveal := layout.RevealPath(s.a.dev.ID)
+		s.mem.Put(reveal, []byte("{}"))
+		full := s.folderFiles()
+		markers := 0
+		for p := range full {
+			if strings.HasPrefix(p, layout.InvitesDir) {
+				markers++
+				if err := s.mem.Delete(ctx, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if markers == 0 {
+			t.Fatal("setup: no invite marker")
+		}
+		st, err := s.a.club.PreviewRecovery(ctx, s.kit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := s.folderFiles()
+		if refused {
+			late := s.revoke(s.base, 20, s.c.dev.ID)
+			want[late.Path()], want[layout.SigPath(late.Path())] = string(late.Raw), string(late.Sig)
+			s.a.club.tr = &onACLList{Transport: s.mem, n: 2, fn: func() { s.publish(late) }}
+		}
+		_, err = s.a.club.Recover(ctx, s.kit, "", "", "", Confirmed(st.ID))
+		files := s.folderFiles()
+		if refused {
+			if !errors.Is(err, ErrStateChanged) || !maps.Equal(files, want) {
+				t.Errorf("refused: %v, %d files, want %d", err, len(files), len(want))
+			}
+			// The next sync catches up.
+			s.a.refresh()
+			files = s.folderFiles()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if _, there := files[reveal]; there {
+			t.Errorf("refused %v: the reveal is still there", refused)
+		}
+		for p := range full {
+			if _, there := files[p]; !there && p != reveal {
+				t.Errorf("refused %v: %s is missing", refused, p)
+			}
+		}
+	}
+}
+
+// A device whose join is still pending reveals nothing for a recovery that is
+// refused.
+func TestRefusedRecoveryDoesNotContinueAJoin(t *testing.T) {
+	s := newForkSetup(t)
+	d := newNode(t, "d", s.mem)
+	d.join(s.a.invite(acl.RoleCoach))
+	s.a.requests() // writes the challenge
+	st, err := d.club.PreviewRecovery(ctx, s.kit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := s.revoke(st.Head, 1<<42, s.c.dev.ID)
+	want := s.folderFiles()
+	want[late.Path()], want[layout.SigPath(late.Path())] = string(late.Raw), string(late.Sig)
+	d.club.tr = &onACLList{Transport: s.mem, n: 2, fn: func() { s.publish(late) }}
+	if _, err := d.club.Recover(ctx, s.kit, "D", "PC", "", Confirmed(st.ID)); !errors.Is(err, ErrStateChanged) {
+		t.Fatal(err)
+	}
+	if !maps.Equal(s.folderFiles(), want) {
+		t.Error("the refused recovery changed the folder")
+	}
+	d.refresh()
+	if _, err := s.mem.Get(ctx, layout.RevealPath(d.dev.ID)); err != nil {
+		t.Errorf("the next sync does not continue the join: %v", err)
+	}
+}
+
 // While the kit outweighs competing branches with several versions, a version
 // nobody saw stops it: the fork stays open instead of being decided unseen.
 func TestConfirmedRecoveryStopsAtAnUnseenVersion(t *testing.T) {

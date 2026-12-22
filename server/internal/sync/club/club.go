@@ -608,6 +608,10 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		status = StatusJoining
 	}
 	res.Head = head
+	// A confirmed recovery may still be refused after this refresh, and then
+	// it must not have touched the folder. The refresh after the new version
+	// is published, or the next sync, does the upkeep left out here.
+	upkeep := use == nil || !use.confirmed
 	// Only a device with a pending join (the duty, nothing pinned) can have
 	// its request rejected; leaving removes its local club state.
 	if awaitsCheckpoint && status == StatusJoining && c.status == StatusJoining {
@@ -623,7 +627,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		}
 		// Challenge and reveal of the safety code (ADR 0006, section 4),
 		// until the device is admitted.
-		if !admitted {
+		if !admitted && upkeep {
 			if err := c.joinProgress(ctx); err != nil {
 				return nil, err
 			}
@@ -662,7 +666,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
 	c.fork = resolved.Fork
 
-	if admitted {
+	if admitted && upkeep {
 		// Admitted (and maybe revoked since; the checkpoint may still be
 		// pending): remove the reveal and a leftover request (ADR 0006,
 		// section 4, new device step 5).
@@ -676,12 +680,10 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		if err := c.syncKeys(ctx, head, lost, res); err != nil {
 			return nil, err
 		}
-		// A confirmed recovery may still be refused, and then nothing may be
-		// in the folder; the refresh after it writes the copies.
-		if status == StatusMember && (use == nil || !use.confirmed) {
+		if status == StatusMember && upkeep {
 			res.CopyErr = errors.Join(res.CopyErr, c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain)))
 		}
-		if head.IsAdmin(c.dev.ID) {
+		if head.IsAdmin(c.dev.ID) && upkeep {
 			if err := c.syncInviteMarkers(ctx); err != nil {
 				return nil, err
 			}

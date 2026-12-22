@@ -499,8 +499,10 @@ func adminRole(a *acl.ACL) string {
 // a further version to outweigh a competing branch failed (Fork is then set,
 // and Recover goes on), and together with the error when an earlier attempt
 // admitted the device and only the branch is missing. If it fails before
-// anything was signed, the device is otherwise left without a club, and what
-// MakeRoom would have cleared is still there.
+// anything was signed, the device is otherwise left without a club. What
+// MakeRoom clears is then still there, unless the clearing itself succeeded
+// and one of the two database steps between it and signing failed; the
+// caller's backup holds the data in that case.
 func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string, opts ...RecoverOption) (*Club, *acl.Version, error) {
 	use := newRecovery(opts)
 	if err := requireNoClub(ctx, conn); err != nil {
@@ -531,6 +533,8 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		if err := requireEmptySyncedData(ctx, conn); err != nil {
 			return err
 		}
+		// Not before clearing: that may be refused, and a device that stays as
+		// it is still needs the marks to restore a backup of its former club.
 		if err := forgetRestoreMarks(ctx, conn); err != nil {
 			return err
 		}
