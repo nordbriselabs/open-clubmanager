@@ -203,11 +203,11 @@ func (s *Service) Run(ctx context.Context) {
 
 // worthLogging reports whether a background refresh error is logged. States
 // the status already shows and that last until the user acts (no club, keys
-// locked, sync blocked after a restore) would otherwise be logged every
-// RefreshInterval.
+// locked, sync blocked after a restore, fork of the access list) would
+// otherwise be logged every RefreshInterval.
 func worthLogging(err error) bool {
 	return err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, ErrLocked) &&
-		!errors.Is(err, club.ErrSyncBlocked)
+		!errors.Is(err, club.ErrSyncBlocked) && !errors.Is(err, club.ErrACLFork)
 }
 
 // keyStore returns the key store for the open database, protected with the
@@ -492,7 +492,8 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		} else {
 			s.lastErr = ""
 			s.lastSync = s.Now()
-			s.lostOwn += len(res.LostOwn)
+			// The files stay in the folder: every refresh reports all of them.
+			s.lostOwn = len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
 			s.incomplete = slices.Clone(rep.Incomplete)
 		}
@@ -529,10 +530,11 @@ func (e syncErrors) Unwrap() []error { return e }
 // mayHaveAppliedPurges reports whether a sync may have applied changes of
 // other devices, and with them purges: it applied segments, loaded a
 // starting snapshot or rebuilt a scope, or it failed after it may have
-// committed some of that. A sync the club blocked applied nothing.
+// committed some of that. A sync the club blocked, or one stopped by an ACL
+// fork, applied nothing.
 func mayHaveAppliedPurges(rep *engine.Report, err error) bool {
 	if err != nil {
-		return !errors.Is(err, club.ErrSyncBlocked)
+		return !errors.Is(err, club.ErrSyncBlocked) && !errors.Is(err, club.ErrACLFork)
 	}
 	return rep != nil && (rep.Applied > 0 || len(rep.Loaded) > 0 || len(rep.Rebuilt) > 0)
 }
@@ -616,7 +618,14 @@ type Status struct {
 	// state could not be checked (club.Block*), or "". Until a database the
 	// block can be checked against is restored, nothing is exchanged with
 	// the storage location.
-	SyncBlocked     string
+	SyncBlocked string
+	// Fork is set while competing versions of the access list are undecided
+	// (security warning, §8.3): nothing is exchanged, no device approved and
+	// no access changed until Recover chooses a branch.
+	Fork *ForkInfo
+	// BranchLeftAt is when this device last left accepted versions of the
+	// access list because the recovery kit chose another branch, or nil.
+	BranchLeftAt    *time.Time
 	Locked          bool
 	ClubName        string
 	ClubID          string
@@ -690,6 +699,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		st.WaitingStreams, st.QuarantinedStreams = sc.Waiting, sc.Quarantined
 		st.WaitingChanges, st.ClockWarnings = waiting, len(warn)
 	}
+	if st.BranchLeftAt, err = club.BranchLeftAt(ctx, conn); err != nil {
+		return nil, err
+	}
 	// Without a known admin role no entry warns; see below.
 	if st.Purges, err = engine.PurgeList(ctx, conn, false); err != nil {
 		return nil, err
@@ -720,6 +732,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if s.club != nil {
 		head = s.club.Head()
 		st.Mode = s.club.Status()
+		st.Fork = NewForkInfo(s.club.Fork(), s.dev.ID)
 	}
 	for _, sc := range db.Scopes {
 		st.Permissions[sc] = PermNone

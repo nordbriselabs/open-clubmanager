@@ -385,11 +385,67 @@ and re-evaluate/rebuild sync state under the selected chain. Until then,
 syncing is fail-closed. Admin devices show a blocking warning; the root key is
 in the recovery kit.
 
+In detail (issue #497):
+
+- **What counts.** Only versions valid under [§8.2](#82-validity) take part. A
+  device without `rw` on `admin` in version `n-1` cannot cause a fork at `n`,
+  and neither can anyone with mere access to the folder. An admin device can,
+  also after its revocation: it signs a competitor of the version that revokes
+  it, based on the version before. No rule can tell which of the two is
+  honest, so clients stop. Every competitor of a version at or below the
+  parent of a root-signed version is decided, so after a revocation that the
+  root key extended the revoked device cannot cause another fork.
+- **Decision.** At each fork the chain continues with the child that has a
+  root-signed version among its descendants. A root-signed version that is
+  itself one of the competing children decides nothing: it may have been
+  signed without knowledge of the others. If several children have root-signed
+  descendants (the kit was used on two devices), the one with the highest
+  root-signed version number wins; with equal numbers the fork stays open
+  until the root key signs a higher version. Versions signed by admin devices
+  never count for this, so nobody without the root key can overturn a
+  decision. The result depends only on the set of files, not on their order.
+- **While a fork is open**, a device that had accepted versions beyond the
+  fork point keeps exactly those; any other device ends its chain before the
+  fork. Nobody writes an ACL version without the root key, approves a device,
+  writes or uploads segments or snapshots, or accepts segments of others:
+  every segment names an ACL version, and either branch may revoke its author.
+  Local changes go on and wait in the outbox. A joining device whose
+  checkpoint names a version of an undecided branch waits.
+- **Memory.** A fork is visible in the folder only while the competing files
+  are there. A device therefore stores the competing versions it saw
+  (`sync_acl_branches`, [§20](#20-local-state); of any number of competitors
+  without a root-signed descendant at least one and at most 8 per fork point)
+  and stays stopped when the files disappear, after a restart and after a
+  restore. **Limit:** a device that never saw a deleted version cannot know
+  about the fork. A folder transport cannot prevent that, as it cannot prove
+  that nothing is withheld ([§8.4](#84-rollback-protection)).
+- **Resolving.** The recovery kit ([§17.5](#175-recovery)) on a member device
+  continues the branch that device follows, unless the person names another
+  one; on a device that follows none the person has to name it. The device
+  writes the versions of the chosen branch again if they are missing in the
+  folder, then the root-signed version, and further root-signed versions
+  without changes while a competing branch has an equal or higher one.
+- **Clubs from before this rule.** Earlier app versions followed the version
+  with the smallest file hash. If such a fork has no root-signed descendant,
+  updated devices stop as for any other fork: the branch chosen by hash may be
+  the one of a revoked device, so it is not adopted silently. Nothing is
+  removed: every device keeps its access list, keys, data and unsent changes,
+  and one use of the kit on a device of the club continues where the club
+  stood. Without the kit an open fork cannot be resolved. An app version from
+  before this rule keeps choosing by hash and may stay on a branch the root key
+  decided against until it is updated.
+- **Implementation status.** Rebuilding the data after a device changed the
+  branch is not implemented yet: segments applied under the losing branch
+  stay applied, only new ones are checked against the selected chain. Own
+  segments written under a losing branch may be rejected by others; the device
+  then has to be replaced as in [§17.4](#174-revoking-a-device).
+
 ### 8.4 Rollback protection
 
 Devices MUST remember the highest accepted ACL version and its hash. They MUST
 NOT accept a lower or different chain unless it is explicitly selected by a
-root-signed fork resolution under [§8.3](#83-concurrent-acl-edits).
+root-signed fork resolution under [§8.3](#83-concurrent-acl-edits). Such a
+resolution may lead to a lower version number than the one accepted before.
 
 A new device has no prior high-water mark. During enrollment, the approving
 admin MUST provide an authenticated checkpoint containing `club_id`,
@@ -435,7 +491,9 @@ restore older high-water marks. The rules above, the `seq` rule of
 [§11.3](#113-writing) and the HLC of [§12](#12-hybrid-logical-clock) still
 apply across a restore. Before the restored database is used, the device
 carries over from the database it replaces: the accepted ACL chain with its
-version and hash (a newer chain in the backup MUST extend it), the position and
+version and hash (a newer chain in the backup MUST extend it, unless the
+device had left that chain for a branch the root key selected), the competing
+versions of undecided forks and the versions left ([§8.3](#83-concurrent-acl-edits)), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs, the HLC
 and the enrollment checkpoint with its floors not yet reached, on admin
@@ -1678,6 +1736,8 @@ If no admin device is available:
    device. If needed, it wraps the keys for itself (the root has all keys).
 3. It deletes the root private key again.
 
+The same step resolves an ACL fork ([§8.3](#83-concurrent-acl-edits)).
+
 ## 18. Transports
 
 ### 18.1 Interface
@@ -1746,6 +1806,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
+| `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
@@ -1774,7 +1835,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
-| ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash ([§8](#8-access-control-list-acl)). |
+| ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash, and remember a fork once seen ([§8](#8-access-control-list-acl)). Accepted: any admin device, also one being revoked, can stop the club this way until the recovery kit is used; a device that never saw a version deleted from the folder cannot detect the fork. |
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. A signal for that state and an e-mail path built on it are rejected: no device can establish the state from authenticated data for the lifetime of an invite ([ADR 0006](adr/0006-safety-code-commitment.md), addendum #402). Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; the admin device releases the code only after the receipt of the fixed file matches its own file. A listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
@@ -1826,7 +1887,9 @@ sync core:
    sequence and hash. Clients retroactively invalidate later sequence numbers
    and rebuild affected scopes instead of retaining already-applied effects.
 4. **ACL forks:** there is no first-seen or hash-order winner. Clients stop
-   until a root-signed extension explicitly selects a branch.
+   until a root-signed extension explicitly selects a branch, also for forks
+   that earlier app versions decided by hash. If the root key extended several
+   branches, its highest version decides ([§8.3](#83-concurrent-acl-edits)).
 5. **New-device freshness:** an encrypted, signed checkpoint, confirmed by a
    code read out over the authenticated channel after the new device fixed
    the file, anchors a join to the approving admin's state at approval (ACL

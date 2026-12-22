@@ -51,15 +51,20 @@ type keyJob struct {
 // Key files are written before the ACL, so a device that finds itself in
 // the ACL also finds its keys. If root is set, the version is signed by the
 // root key (§17.5) and missing keys are taken from the root's key files.
-// c.mu must be held.
-func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next *acl.ACL) error) (*acl.Version, error) {
+// During an ACL fork only the root key writes a version, following branch
+// (baseVersion; "" without a choice), and without it mutate returns a
+// *ForkError before anything is written. c.mu must be held.
+func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string, fn func(next *acl.ACL) error) (*acl.Version, error) {
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
 	}
 	if _, err := c.refresh(ctx); err != nil {
 		return nil, err
 	}
-	head := c.head()
+	head, err := c.baseVersion(root, branch)
+	if err != nil {
+		return nil, err
+	}
 	if head == nil {
 		return nil, ErrNotMember
 	}
@@ -107,7 +112,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next 
 				continue
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
-				k, err := c.scopeKey(ctx, s, e, rootAge)
+				k, err := c.scopeKey(ctx, head, s, e, rootAge)
 				if err != nil {
 					return nil, err
 				}
@@ -123,6 +128,9 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next 
 	v, err := acl.Verify(c.genesis, head, raw, sig)
 	if err != nil {
 		return nil, fmt.Errorf("club: new ACL version would be invalid: %w", err)
+	}
+	if err := c.republishBranch(ctx, head); err != nil {
+		return nil, err
 	}
 	for _, j := range jobs {
 		err := writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key)
@@ -140,12 +148,19 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, fn func(next 
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
-	if _, err := c.refresh(ctx); err != nil {
+	if _, err := c.refreshOwn(ctx, v); err != nil {
 		return nil, err
 	}
 	if n := v.ACL.Version; uint64(len(c.chain)) < n || c.chain[n-1].Sum != v.Sum {
+		if root != nil && c.fork != nil {
+			// Published on the chosen branch, which another root-signed
+			// version still outweighs (mutateRoot).
+			return v, nil
+		}
 		return nil, acl.ErrLostConcurrent
 	}
+	// A competing version that arrived meanwhile leaves v accepted here, but
+	// contested: Fork reports it.
 	return v, nil
 }
 
@@ -189,7 +204,7 @@ func countAdmins(a *acl.ACL) int {
 func (c *Club) ChangeRole(ctx context.Context, deviceID, role string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.mutate(ctx, nil, func(next *acl.ACL) error {
+	return c.mutate(ctx, nil, "", func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
@@ -219,23 +234,24 @@ func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]
 }
 
 func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
-	if cutoff == nil {
-		head := c.head()
-		if head == nil {
-			return nil, ErrNotMember
-		}
-		var err error
-		if cutoff, err = c.acceptedCutoff(ctx, head, deviceID); err != nil {
-			return nil, err
-		}
+	write := func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutate(ctx, nil, "", fn) }
+	if root != nil {
+		write = func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutateRoot(ctx, root, "", fn) }
 	}
-	return c.mutate(ctx, root, func(next *acl.ACL) error {
+	return write(func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
 			return ErrUnknownDevice
 		case !d.Active():
 			return ErrDeviceRevoked
+		}
+		if cutoff == nil {
+			// next still equals the version it follows here.
+			var err error
+			if cutoff, err = c.acceptedCutoff(ctx, next, deviceID); err != nil {
+				return err
+			}
 		}
 		d.Status, d.RevokedIn, d.Cutoff = acl.StatusRevoked, next.Version, cutoff
 		if root == nil && countAdmins(next) == 0 {
@@ -249,7 +265,7 @@ func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID stri
 // highest contiguous stream position this device has verified and accepted
 // from it, with the complete-file hash of that segment (§17.4 step 2,
 // §8.2 rule 9).
-func (c *Club) acceptedCutoff(ctx context.Context, head *acl.Version, deviceID string) (map[db.Scope]acl.Cutoff, error) {
+func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID string) (map[db.Scope]acl.Cutoff, error) {
 	cutoff := map[db.Scope]acl.Cutoff{}
 	for _, s := range db.Scopes {
 		if !head.Perm(deviceID, s).CanWrite() {
@@ -278,7 +294,13 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.Version, deviceID s
 // a version signed by the root key adds the device (or changes its role) to
 // an admin role, and the keys it lacks are taken from the root's key files.
 // The root key is wiped from memory afterwards.
-func (c *Club) Recover(ctx context.Context, kitText, person, deviceName string) (*acl.Version, error) {
+//
+// During an ACL fork this is also how the fork is resolved (§8.3): the new
+// version continues the branch whose newest version has the hash branch
+// (acl.Tip), or with "" the branch this device follows, and every device then
+// follows it. If this device follows none, a *ForkError lists the branches
+// and nothing is written. Without a fork branch is "" or the head's hash.
+func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	kit, err := c.openKit(kitText)
@@ -286,7 +308,7 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName string) 
 		return nil, err
 	}
 	defer kit.Wipe()
-	return c.mutate(ctx, kit.Root, func(next *acl.ACL) error {
+	return c.mutateRoot(ctx, kit.Root, branch, func(next *acl.ACL) error {
 		role := adminRole(next)
 		d := next.Device(c.dev.ID)
 		switch {
@@ -354,7 +376,10 @@ func adminRole(a *acl.ACL) string {
 
 // RecoverNew joins a club with the recovery kit on a device that has no club
 // yet, e.g. after all admin devices were lost (§17.5 "or a new device").
-func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName string) (*Club, *acl.Version, error) {
+// During an ACL fork branch names the branch to continue (see Recover); a new
+// device follows none, so without it a *ForkError lists them and the device
+// is left without a club, to be tried again.
+func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string) (*Club, *acl.Version, error) {
 	if err := requireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
@@ -380,9 +405,29 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining); err != nil {
 		return nil, nil, err
 	}
-	v, err := c.Recover(ctx, kitText, person, deviceName)
+	v, err := c.Recover(ctx, kitText, person, deviceName, branch)
+	if errors.Is(err, ErrACLFork) || errors.Is(err, ErrUnknownBranch) {
+		// Nothing was written to the folder: forget the club again, so that
+		// the person can choose a branch.
+		err = errors.Join(err, c.forgetNew(ctx))
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	return c, v, nil
+}
+
+// forgetNew removes what RecoverNew stored before its first ACL version.
+func (c *Club) forgetNew(ctx context.Context) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, t := range []string{"sync_acl", "sync_acl_branches", "sync_keys", "sync_club"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

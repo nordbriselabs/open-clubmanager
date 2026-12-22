@@ -128,7 +128,11 @@ type Report struct {
 
 // Sync flushes the outbox, uploads, and pulls and applies the changes of
 // other devices. The caller refreshes the club (ACL and keys) first. A
-// device that is not an active member does nothing.
+// device that is not an active member does nothing. While an ACL fork is
+// undecided (§8.3), Sync does nothing and returns club.ErrACLFork: every
+// segment names an ACL version, and either branch may revoke its author.
+// Local changes wait in the outbox, since a segment written now could name a
+// version that will not stand, and its seq is never used again.
 func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -141,6 +145,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	chain := e.Club.Chain()
 	if len(chain) == 0 || e.Club.Status() != club.StatusMember {
 		return rep, nil
+	}
+	if e.Club.Fork() != nil {
+		return nil, club.ErrACLFork
 	}
 	head := chain[len(chain)-1]
 	if err := e.setClockEpochs(ctx, head); err != nil {

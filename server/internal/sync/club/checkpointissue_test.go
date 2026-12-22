@@ -339,7 +339,7 @@ func (s *issueSetup) second() (v, loser *acl.Version) {
 // recovered publishes a root-signed version that extends a's accepted chain.
 func (s *issueSetup) recovered() {
 	s.t.Helper()
-	if _, err := s.a.club.Recover(ctx, s.kit, "Person a", "Laptop"); err != nil {
+	if _, err := s.a.club.Recover(ctx, s.kit, "Person a", "Laptop", ""); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -407,15 +407,28 @@ func TestApproveDuringACLFork(t *testing.T) {
 			t.Fatal("checkpoint planned during a fork")
 		}
 	})
-	t.Run("root-signed version extends the losing branch", func(t *testing.T) {
+	t.Run("root-signed version extends the other branch", func(t *testing.T) {
 		s := newIssueSetup(t)
 		_, loser := s.second()
 		s.put(loser)
+		s.refused()
 		s.put(s.child(loser, true, 0))
+		s.mustApprove()
+		if s.a.club.Chain()[1].Sum != loser.Sum {
+			t.Fatal("not on the branch the root key selected")
+		}
+		s.joins()
+	})
+	t.Run("root-signed versions extend both branches", func(t *testing.T) {
+		s := newIssueSetup(t)
+		v, loser := s.second()
+		s.put(loser)
+		s.put(s.child(loser, true, 0))
+		s.put(s.child(v, true, 1))
 		s.refused()
-		// The root key signed on both branches: still not unambiguous.
 		s.recovered()
-		s.refused()
+		s.mustApprove()
+		s.joins()
 	})
 	t.Run("root-signed version before the fork", func(t *testing.T) {
 		s := newIssueSetup(t)

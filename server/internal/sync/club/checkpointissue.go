@@ -52,11 +52,6 @@ var (
 	// no longer in the accepted chain, or no longer admits the device as
 	// this device approved it: the new device cannot accept the checkpoint.
 	ErrCheckpointSuperseded = errors.New("club: the ACL version of the enrollment checkpoint was superseded")
-	// ErrACLFork means two competing ACL versions are known and the root key
-	// has not decided between them (§8.3). No device is approved and no
-	// checkpoint built: it would pin a branch that may not stand (ADR 0005,
-	// section 2, "Admin preconditions").
-	ErrACLFork = errors.New("club: competing versions of the access list; only the recovery kit can decide between them")
 	// ErrBadReceiptFormat is a typed receipt that is not four digits. It does
 	// not count as a mismatch.
 	ErrBadReceiptFormat = errors.New("club: the receipt has four digits")
@@ -97,7 +92,7 @@ type ScopeStarts func(ctx context.Context, v CheckpointView) (map[db.Scope]check
 func (c *Club) checkpointView(a *acl.ACL, deviceID string) CheckpointView {
 	return CheckpointView{Chain: c.chain, ACL: a, DeviceID: deviceID,
 		ScopeKey: func(ctx context.Context, s db.Scope, epoch uint64) ([]byte, error) {
-			return c.scopeKey(ctx, s, epoch, nil)
+			return c.scopeKey(ctx, c.head(), s, epoch, nil)
 		}}
 }
 
@@ -210,7 +205,7 @@ func (c *Club) completeApproval(ctx context.Context, r *issued, scopes map[db.Sc
 	if err == nil && r.ciphertext != nil && v.Hash() != r.aclHash {
 		err = ErrCheckpointSuperseded
 	}
-	if err != nil && c.forked {
+	if err != nil && c.fork != nil {
 		// The root key may still select the branch of this approval.
 		return nil, ErrACLFork
 	}
@@ -220,7 +215,7 @@ func (c *Club) completeApproval(ctx context.Context, r *issued, scopes map[db.Sc
 		return nil, errors.Join(err, c.dropIssued(ctx, r))
 	}
 	out := &Approval{Version: v, RequestHash: r.requestHash}
-	if r.ciphertext == nil && c.forked {
+	if r.ciphertext == nil && c.fork != nil {
 		return out, ErrACLFork
 	}
 	if !r.uploaded.Valid && !c.head().Device(r.deviceID).Active() {
@@ -434,7 +429,7 @@ func (c *Club) ResumeCheckpoints(ctx context.Context, starts ScopeStarts) error 
 			// the deadline passed first.
 		case d != nil:
 			_, err = c.completeApproval(ctx, r, nil, starts)
-		case r.uploaded.Valid || c.forked:
+		case r.uploaded.Valid || c.fork != nil:
 			// The version that admitted the device is not in the accepted
 			// chain; during a fork the root key may still select it.
 		default:

@@ -225,10 +225,10 @@ func TestRecovery(t *testing.T) {
 
 	// All admin devices are lost; a new device recovers with the kit.
 	e := newNode(t, "e", mem)
-	if _, _, err := RecoverNew(ctx, e.conn, e.dev, mem, strings.Replace(kitText, "root-age-key: AGE", "root-age-key: XGE", 1), "Eva", "PC"); err == nil {
+	if _, _, err := RecoverNew(ctx, e.conn, e.dev, mem, strings.Replace(kitText, "root-age-key: AGE", "root-age-key: XGE", 1), "Eva", "PC", ""); err == nil {
 		t.Fatal("damaged kit accepted")
 	}
-	ce, v, err := RecoverNew(ctx, e.conn, e.dev, mem, kitText, "Eva", "PC")
+	ce, v, err := RecoverNew(ctx, e.conn, e.dev, mem, kitText, "Eva", "PC", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestRecovery(t *testing.T) {
 	}
 
 	// b uses the kit on its existing device and becomes admin.
-	if _, err := b.club.Recover(ctx, kitText, "", ""); err != nil {
+	if _, err := b.club.Recover(ctx, kitText, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !b.club.Head().IsAdmin(b.dev.ID) || b.club.Head().Device(b.dev.ID).Role != acl.RoleBoard {
@@ -264,7 +264,7 @@ func TestRecovery(t *testing.T) {
 	b.key(db.ScopeFinance, b.club.Head().Epochs[db.ScopeFinance])
 
 	// A revoked device cannot recover itself (§8.2 rule 5).
-	if _, err := a.club.Recover(ctx, kitText, "", ""); !errors.Is(err, ErrDeviceRevoked) {
+	if _, err := a.club.Recover(ctx, kitText, "", "", ""); !errors.Is(err, ErrDeviceRevoked) {
 		t.Errorf("revoked device recovered: %v", err)
 	}
 
@@ -278,7 +278,7 @@ func TestRecovery(t *testing.T) {
 	okit := other.create("FC")
 	otherText := okit.Text()
 	okit.Wipe()
-	if _, err := b.club.Recover(ctx, otherText, "", ""); !errors.Is(err, ErrKitMismatch) {
+	if _, err := b.club.Recover(ctx, otherText, "", "", ""); !errors.Is(err, ErrKitMismatch) {
 		t.Errorf("other club's kit: %v", err)
 	}
 }
@@ -445,10 +445,14 @@ func TestConcurrentAdmins(t *testing.T) {
 	mem := transport.NewMemory()
 	ga, gc := &gate{Transport: mem}, &gate{Transport: mem}
 	a, b, c := newNode(t, "a", ga), newNode(t, "b", mem), newNode(t, "c", gc)
-	a.create("TSV").Wipe()
+	kit := a.create("TSV")
+	kitText := kit.Text()
+	kit.Wipe()
 	a.admit(b, acl.RoleCoach)
 	a.admit(c, acl.RoleBoard)
 	c.refresh()
+	b.refresh()
+	v3 := b.club.Head()
 
 	// Both admins change b's role from the same version 3, unaware of each
 	// other. Both scopes changes are upgrades, so no epochs collide.
@@ -468,37 +472,54 @@ func TestConcurrentAdmins(t *testing.T) {
 	ga.open()
 	gc.open()
 
-	winner, loser, loserNode := va, vc, c
-	if bytes.Compare(vc.Sum[:], va.Sum[:]) < 0 {
-		winner, loser, loserNode = vc, va, a
-	}
-	ra, rc := a.refresh(), c.refresh()
-	b.refresh()
-	for _, n := range []*node{a, b, c} {
-		if n.club.Head().Sum != winner.Sum {
-			t.Errorf("%s follows another chain", n.name)
+	// Everyone stops: each admin stays on its own version, b before the fork,
+	// and nobody writes another one, whatever the hashes are.
+	for range 2 {
+		for n, want := range map[*node]*acl.Version{a: va, b: v3, c: vc} {
+			if r := n.refresh(); r.Fork == nil || r.Fork.Version != 4 || r.Reorged || len(r.LostOwn) != 0 || n.club.Head().Sum != want.Sum {
+				t.Fatalf("%s during the fork: head v%d, %+v", n.name, n.club.Head().ACL.Version, r)
+			}
 		}
 	}
-	lostReport := map[*node]*RefreshResult{a: ra, c: rc}[loserNode]
-	if len(lostReport.LostOwn) != 1 || lostReport.LostOwn[0].Sum != loser.Sum || !lostReport.Reorged {
-		t.Errorf("loser not told: %+v", lostReport)
-	}
-	winnerReport := map[*node]*RefreshResult{a: rc, c: ra}[loserNode]
-	if len(winnerReport.LostOwn) != 0 || winnerReport.Reorged {
-		t.Errorf("winner report %+v", winnerReport)
-	}
-	if b.club.Head().Device(b.dev.ID).Role != winner.Device(b.dev.ID).Role {
-		t.Error("b has the losing role")
+	for _, n := range []*node{a, c} {
+		var fork *ForkError
+		if _, err := n.club.ChangeRole(ctx, b.dev.ID, acl.RoleCoach); !errors.As(err, &fork) || !errors.Is(err, ErrACLFork) || len(fork.Fork.Tips) != 2 {
+			t.Fatalf("%s role change during the fork: %v", n.name, err)
+		}
+		if _, err := n.club.Revoke(ctx, b.dev.ID, nil); !errors.Is(err, ErrACLFork) {
+			t.Fatalf("%s revocation during the fork: %v", n.name, err)
+		}
 	}
 
-	// The loser redoes its change on top of the winner.
-	role := loser.Device(b.dev.ID).Role
-	v5, err := loserNode.club.ChangeRole(ctx, b.dev.ID, role)
+	// The recovery kit on a continues a's version; all follow, and c learns
+	// that its change is lost.
+	root, err := a.club.Recover(ctx, kitText, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v5.ACL.Version != 5 || *v5.Prev != winner.Hash() {
-		t.Errorf("redo: version %d", v5.ACL.Version)
+	if *root.Prev != va.Hash() || a.club.Fork() != nil {
+		t.Fatalf("resolution: version %d, fork %+v", root.ACL.Version, a.club.Fork())
+	}
+	rb, rc := b.refresh(), c.refresh()
+	for _, n := range []*node{a, b, c} {
+		if n.club.Head().Sum != root.Sum || n.club.Fork() != nil {
+			t.Errorf("%s follows another chain", n.name)
+		}
+	}
+	if len(rc.LostOwn) != 1 || rc.LostOwn[0].Sum != vc.Sum || !rc.Reorged {
+		t.Errorf("c not told: %+v", rc)
+	}
+	if len(rb.LostOwn) != 0 || rb.Reorged {
+		t.Errorf("b's report %+v", rb)
+	}
+	if b.club.Head().Device(b.dev.ID).Role != acl.RoleTreasurer {
+		t.Error("b has the losing role")
+	}
+
+	// c redoes its change on top.
+	v6, err := c.club.ChangeRole(ctx, b.dev.ID, acl.RoleSecretary)
+	if err != nil || v6.ACL.Version != 6 || *v6.Prev != root.Hash() {
+		t.Errorf("redo: %+v, %v", v6, err)
 	}
 }
 

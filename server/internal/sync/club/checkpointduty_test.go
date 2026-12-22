@@ -28,15 +28,16 @@ func TestUnpinnedDeviceRevokedThenActiveAgainStaysJoining(t *testing.T) {
 		t.Fatalf("revoked before pinning: %s, awaits %v, keys %v", s.b.club.Status(), s.b.club.AwaitsCheckpoint(), s.b.cachedScopes())
 	}
 
-	// A competing version 3 of the same length that lists b active wins by
-	// hash: b must not become a member without a checkpoint.
+	// The root key selects a competing version 3 that lists b active: b must
+	// not become a member without a checkpoint.
 	chain := s.b.club.Chain()
 	rival := concurrentVersion(t, s.a, chain[1], chain[2])
 	if err := publish(ctx, s.mem, rival); err != nil {
 		t.Fatal(err)
 	}
+	root := s.rootAfter(rival)
 	r := s.b.refresh()
-	if !r.Reorged || s.b.club.Head().Sum != rival.Sum || !s.b.club.Head().Device(s.b.dev.ID).Active() {
+	if !r.Reorged || s.b.club.Head().Sum != root.Sum || !s.b.club.Head().Device(s.b.dev.ID).Active() {
 		t.Fatalf("setup: reorged %v, head v%d", r.Reorged, s.b.club.Head().ACL.Version)
 	}
 	s.expectWaiting(s.b.club)
@@ -101,12 +102,13 @@ func TestOldMemberMissingFromCompetingVersionIsRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A competing version 2 without b wins by hash.
+	// The root key selects a competing version 2 without b.
 	chain := c.Chain()
 	rival := concurrentVersion(t, s.a, chain[0], chain[1])
 	if err := publish(ctx, s.mem, rival); err != nil {
 		t.Fatal(err)
 	}
+	root := s.rootAfter(rival)
 	if r := s.b.refresh(); !r.Reorged || c.Head().Device(s.b.dev.ID) != nil {
 		t.Fatalf("setup: reorged %v", r.Reorged)
 	}
@@ -132,7 +134,7 @@ func TestOldMemberMissingFromCompetingVersionIsRevoked(t *testing.T) {
 	}
 
 	// A later version that lists b active again makes it a member again.
-	next := rival.Next(s.a.dev.ID, hlc.Timestamp{MS: 1 << 42})
+	next := root.Next(s.a.dev.ID, hlc.Timestamp{MS: 1 << 42})
 	d := *chain[1].Device(s.b.dev.ID)
 	d.AddedIn = next.Version
 	next.Devices = append(next.Devices, d)
@@ -140,7 +142,7 @@ func TestOldMemberMissingFromCompetingVersionIsRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := acl.Verify(c.Genesis(), rival, raw, sig)
+	v, err := acl.Verify(c.Genesis(), root, raw, sig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +203,7 @@ func TestJoiningDeviceWithoutCheckpointDutyNeverFailsItsJoin(t *testing.T) {
 	if err := publish(ctx, s.mem, rival); err != nil {
 		t.Fatal(err)
 	}
+	s.rootAfter(rival)
 	// A valid rejection of its old request, signed by the admin.
 	rej, err := encodeRejection(joinRejection{
 		Type: rejectionType, ClubID: c.Genesis().ClubID, DeviceID: s.b.dev.ID,

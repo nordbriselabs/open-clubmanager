@@ -263,6 +263,11 @@ func (c *Club) pin(ctx context.Context, st *receiveState) (*CheckpointStatus, er
 	// Check 5: the accepted chain (§8.2, verified from club.json on) reaches
 	// acl.version, and that version has exactly the named bytes.
 	have := uint64(len(c.chain))
+	if c.fork != nil && (have < cp.ACL.Version || c.chain[cp.ACL.Version-1].Sum != cp.ACL.Hash) {
+		// The root key may still select the branch the checkpoint names
+		// (§8.3).
+		return &CheckpointStatus{State: CheckpointConfirmed}, nil
+	}
 	if have < cp.ACL.Version {
 		if have == cp.ACL.Version-1 && c.aclSeen[cp.ACL.Hash] == cp.ACL.Version {
 			// The named file is in the folder but does not verify as the
@@ -364,7 +369,8 @@ func (c *Club) settle(ctx context.Context, st *CheckpointStatus) (*CheckpointSta
 // signed by the root key, the fork resolution of §8.3. Once such a
 // resolution was accepted, the accepted chain is the reference below the
 // pinned version. Versions above the pinned one follow the rules every
-// device follows. A lower chain is refused by acl.CheckRollback.
+// device follows. acl.Resolve already refuses any other chain that leaves the
+// accepted one; this check holds the pinned version itself against it.
 func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byte) error {
 	if uint64(len(chain)) < pinned || chain[pinned-1].Sum == sum {
 		return nil

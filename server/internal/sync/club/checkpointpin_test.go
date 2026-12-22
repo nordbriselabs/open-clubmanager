@@ -654,9 +654,27 @@ func TestDevicesThatJoinedBeforeTheCheckpointKeepWorking(t *testing.T) {
 	}
 }
 
+// rootAfter signs the ACL version after prev with the root key and publishes
+// it: the resolution of a fork for prev's branch (§8.3).
+func (s *pinSetup) rootAfter(prev *acl.Version) *acl.Version {
+	s.t.Helper()
+	raw, sig, err := acl.Sign(prev.Next(acl.AuthorRoot, hlc.Timestamp{MS: 1 << 42}), s.kit.Root.Sign)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	v, err := acl.Verify(s.a.club.Genesis(), prev, raw, sig)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := publish(ctx, s.mem, v); err != nil {
+		s.t.Fatal(err)
+	}
+	return v
+}
+
 // concurrentVersion returns a valid ACL version n signed by a's key that
-// competes with the accepted version n and has a smaller hash, so it wins
-// the resolution by hash (§8.3).
+// competes with the accepted version n and has a smaller hash, so app
+// versions that decided forks by hash would follow it.
 func concurrentVersion(t *testing.T, a *node, base, rival *acl.Version) *acl.Version {
 	t.Helper()
 	for i := uint64(1); i < 10_000; i++ {
@@ -685,37 +703,21 @@ func TestPinnedChainRollbackProtection(t *testing.T) {
 	v1, v2 := chain[0], chain[1]
 
 	// A concurrent version 2 (the pinned version) with a smaller hash that
-	// does not list b: a device without a pinned checkpoint follows it as
-	// before; the pinned device refuses it.
+	// does not list b: nobody follows it.
 	rival := concurrentVersion(t, s.a, v1, v2)
 	if err := publish(ctx, s.mem, rival); err != nil {
 		t.Fatal(err)
 	}
-	if r := s.a.refresh(); !r.Reorged {
-		t.Fatalf("creator did not follow the smaller hash")
-	}
-	if _, err := s.b.club.Refresh(ctx); !errors.Is(err, acl.ErrRollback) {
-		t.Fatalf("other chain after pinning: %v", err)
-	}
-	if s.b.club.Head().Sum != v2.Sum || s.b.club.Status() != StatusMember {
-		t.Fatalf("b moved to v%d", s.b.club.Head().ACL.Version)
+	for _, n := range []*node{s.a, s.b} {
+		if r := n.refresh(); r.Reorged || r.Fork == nil || n.club.Head().Sum != v2.Sum || n.club.Status() != StatusMember {
+			t.Fatalf("%s moved to v%d, %+v", n.name, n.club.Head().ACL.Version, r)
+		}
 	}
 
 	// A root-signed version that extends the other branch resolves the
 	// fork: b follows it, and since that branch does not admit b, b is not
 	// a member and learns so.
-	next := rival.Next(acl.AuthorRoot, hlc.Timestamp{MS: 1 << 42})
-	raw, sig, err := acl.Sign(next, s.kit.Root.Sign)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := acl.Verify(s.a.club.Genesis(), rival, raw, sig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := publish(ctx, s.mem, root); err != nil {
-		t.Fatal(err)
-	}
+	root := s.rootAfter(rival)
 	r := s.b.refresh()
 	if !r.Reorged || s.b.club.Head().Sum != root.Sum || s.b.club.Chain()[1].Sum != rival.Sum || s.b.club.Status() != StatusRevoked {
 		t.Fatalf("after the root resolution: head v%d, reorged %v, %s", s.b.club.Head().ACL.Version, r.Reorged, s.b.club.Status())
@@ -736,9 +738,9 @@ func TestPinnedChainRollbackProtection(t *testing.T) {
 }
 
 func TestPinnedDeviceFollowsReorgsAbovePinnedVersion(t *testing.T) {
-	// Concurrent admin edits after the pinned version resolve by hash as on
-	// every other device (TestConcurrentAdmins); here b pinned version 2
-	// and follows a smaller-hash version 3.
+	// Concurrent admin edits after the pinned version stop b as every other
+	// device (TestConcurrentAdmins); here b pinned version 2 and leaves
+	// version 3 only for the branch the root key selects.
 	s := newPinSetup(t)
 	s.b.complete(s.write(s.honest(nil)))
 	if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer); err != nil {
@@ -750,7 +752,11 @@ func TestPinnedDeviceFollowsReorgsAbovePinnedVersion(t *testing.T) {
 	if err := publish(ctx, s.mem, rival); err != nil {
 		t.Fatal(err)
 	}
-	if r := s.b.refresh(); !r.Reorged || s.b.club.Head().Sum != rival.Sum || s.b.club.Status() != StatusMember {
+	if r := s.b.refresh(); r.Reorged || r.Fork == nil || s.b.club.Head().Sum != chain[2].Sum {
+		t.Fatalf("b during the fork: v%d, reorged %v", s.b.club.Head().ACL.Version, r.Reorged)
+	}
+	root := s.rootAfter(rival)
+	if r := s.b.refresh(); !r.Reorged || s.b.club.Head().Sum != root.Sum || s.b.club.Status() != StatusMember {
 		t.Fatalf("b after a reorg above the pinned version: v%d, reorged %v", s.b.club.Head().ACL.Version, r.Reorged)
 	}
 }
@@ -774,7 +780,7 @@ func TestCheckPinnedChain(t *testing.T) {
 	}{
 		{"same", accepted, accepted, true},
 		{"extended", accepted, []*acl.Version{a1, a2, a3, a4, v(5, "d")}, true},
-		{"shorter", accepted, []*acl.Version{a1, a2}, true}, // refused by CheckRollback
+		{"shorter", accepted, []*acl.Version{a1, a2}, true}, // refused by acl.Resolve
 		{"other version above the pinned one", accepted, []*acl.Version{a1, a2, a3, other(4, "d")}, true},
 		{"other pinned version", accepted, []*acl.Version{a1, a2, other(3, "d")}, false},
 		{"other pinned version by root", accepted, []*acl.Version{a1, a2, other(3, acl.AuthorRoot)}, false},

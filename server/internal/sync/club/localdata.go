@@ -95,7 +95,7 @@ func initialSnapshots(ctx context.Context, tx *sql.Tx, clubID string, dev *ident
 	// rebuild and issued checkpoints belong to an earlier club.
 	for _, t := range []string{"sync_streams", "sync_scopes", "sync_pending", "sync_history", "sync_uploads", "sync_clock_epochs",
 		"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending", "sync_checkpoint_floors",
-		"sync_issued_checkpoints"} {
+		"sync_issued_checkpoints", "sync_acl_branches"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

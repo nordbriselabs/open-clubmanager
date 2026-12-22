@@ -89,6 +89,7 @@ components:
           description: The problems per field of a `VALIDATION_FAILED` response.
           items:
             $ref: '#/components/schemas/FieldError'
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
       required: [error]
       additionalProperties: false
 
@@ -1240,6 +1241,14 @@ components:
             checked against the replaced database (docs/sync-protocol.md §8.4).
             Nothing is exchanged with the storage location until a database
             the block can be checked against is restored.
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        aclBranchLeftAt:
+          type: string
+          format: date-time
+          description: |
+            When this device last left versions of the access list it had
+            accepted, because the recovery kit chose another branch
+            (docs/sync-protocol.md §8.3). Access of devices may have changed.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }
@@ -1279,6 +1288,38 @@ components:
             warnings; they occur on admin devices only.
           items: { $ref: '#/components/schemas/PurgeListEntry' }
       required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges]
+    AccessListFork:
+      type: object
+      description: |
+        Security warning: competing versions of the access list are known, and
+        only the recovery kit can decide between them (docs/sync-protocol.md
+        §8.3). Until then nothing is exchanged with the storage location, no
+        device is approved and no access changed; local work goes on and is
+        kept. `POST /collaboration/recover` with `aclBranch` decides.
+      properties:
+        version: { type: integer, format: int64, description: Number of the competing versions. }
+        rootConflict:
+          type: boolean
+          description: The recovery kit was already used for several of the branches; it has to be used again for the right one.
+        branches:
+          type: array
+          description: The branch this device follows first, if it follows one; at most 20.
+          items: { $ref: '#/components/schemas/AccessListBranch' }
+      required: [version, rootConflict, branches]
+    AccessListBranch:
+      type: object
+      properties:
+        id: { type: string, description: Names the branch in `aclBranch`. }
+        version: { type: integer, format: int64, description: Number of the newest version of the branch. }
+        own: { type: boolean, description: This device follows the branch. }
+        authorDeviceId: { type: string, description: "Device that signed the competing version, or `root` for the recovery kit." }
+        author: { type: string, description: Person of that device. }
+        createdAt: { type: string, format: date-time, description: Time of the author's clock, not verified. }
+        devices:
+          type: array
+          description: Who has access under the newest version of the branch.
+          items: { $ref: '#/components/schemas/ClubDevice' }
+      required: [id, version, own, authorDeviceId, createdAt, devices]
     PurgeListEntry:
       type: object
       description: |
@@ -1424,6 +1465,14 @@ components:
         deviceName: { type: string }
         password: { type: string }
         replaceLocalData: { type: boolean }
+        aclBranch:
+          type: string
+          description: |
+            During a fork of the access list, the `id` of the branch the club
+            continues with. Without it the branch this device follows; a
+            device that follows none gets 409 `ACL_FORK` with the branches in
+            `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
+            longer, one of the fork; nothing was written.
       required: [recoveryKit, person, deviceName, password]
     LocalDataResponse:
       type: object

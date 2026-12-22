@@ -230,15 +230,17 @@ func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 
 // Recover uses the recovery kit (UX F12): on a device without a club it
 // joins the club in folder as admin; on a member device it makes this
-// device an admin device again.
-func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool) error {
+// device an admin device again. During a fork of the access list (Status.Fork)
+// it resolves the fork for branch, the ID of one of its branches, or with ""
+// for the branch this device follows (club.Recover).
+func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.current(); err != nil {
 		return err
 	}
 	if s.club != nil {
-		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
 		return err
 	}
 	dir, err := clubDir(folder)
@@ -258,7 +260,7 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 	if err != nil {
 		return err
 	}
-	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
 	if err != nil {
 		_ = tr.Close()
 		return err
@@ -473,11 +475,17 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 	if head == nil {
 		return []DeviceInfo{}, nil
 	}
-	out := make([]DeviceInfo, 0, len(head.Devices))
-	for _, d := range head.Devices {
+	return deviceInfos(head.ACL, c.Device().ID), nil
+}
+
+// deviceInfos lists the devices of a, active ones first, grouped by person,
+// for the device me.
+func deviceInfos(a *acl.ACL, me string) []DeviceInfo {
+	out := make([]DeviceInfo, 0, len(a.Devices))
+	for _, d := range a.Devices {
 		out = append(out, DeviceInfo{
 			DeviceID: d.DeviceID, Person: d.Person, DeviceName: d.DeviceName, Role: d.Role,
-			Active: d.Active(), Me: d.DeviceID == c.Device().ID, AddedIn: d.AddedIn,
+			Active: d.Active(), Me: d.DeviceID == me, AddedIn: d.AddedIn,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -489,7 +497,7 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 		}
 		return out[i].DeviceName < out[j].DeviceName
 	})
-	return out, nil
+	return out
 }
 
 // Roles returns the roles of the current ACL, or the default roles before

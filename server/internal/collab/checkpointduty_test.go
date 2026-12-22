@@ -15,8 +15,9 @@ import (
 )
 
 // publishCompeting writes a version that competes with rival on top of base,
-// signed by admin a, whose hash is smaller so it wins the resolution (§8.3).
-func publishCompeting(t *testing.T, a *node, base, rival *acl.Version) {
+// signed by admin a, whose hash is smaller, so app versions that decided
+// forks by hash would follow it (§8.3).
+func publishCompeting(t *testing.T, a *node, base, rival *acl.Version) *acl.Version {
 	t.Helper()
 	ctx := context.Background()
 	for i := uint64(1); i < 10_000; i++ {
@@ -38,9 +39,10 @@ func publishCompeting(t *testing.T, a *node, base, rival *acl.Version) {
 		if err := a.svc.tr.Create(ctx, v.Path(), v.Raw); err != nil {
 			t.Fatal(err)
 		}
-		return
+		return v
 	}
 	t.Fatal("no smaller hash found")
+	return nil
 }
 
 func TestOldMemberMissingFromCompetingVersionKeepsItsData(t *testing.T) {
@@ -52,7 +54,8 @@ func TestOldMemberMissingFromCompetingVersionKeepsItsData(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	created, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
+	if err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleBoard, "Max")
@@ -88,8 +91,18 @@ func TestOldMemberMissingFromCompetingVersionKeepsItsData(t *testing.T) {
 	}
 
 	chain := a.svc.club.Chain()
-	publishCompeting(t, a, chain[0], chain[1])
+	rival := publishCompeting(t, a, chain[0], chain[1])
+	if st := b.sync(t); st.Mode != club.StatusMember || st.Fork == nil || st.PendingChanges != pending {
+		t.Fatalf("during the fork: %+v", st)
+	}
+	// The recovery kit chooses the version without b.
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, rival.Hash()); err != nil {
+		t.Fatal(err)
+	}
 	st := b.sync(t)
+	if st.Fork != nil || st.BranchLeftAt == nil {
+		t.Fatalf("after the decision: fork %+v, left %v", st.Fork, st.BranchLeftAt)
+	}
 	if st.Mode != club.StatusRevoked || st.JoinFailed != "" || st.PendingChanges != pending || st.Permissions[db.ScopeMembersCore] != PermNone {
 		t.Fatalf("after the competing version: %+v", st)
 	}
