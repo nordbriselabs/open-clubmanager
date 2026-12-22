@@ -69,7 +69,7 @@ func TestStatusWithFailedKeyCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.sync(t)
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, own.Hash()); err != nil {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, own.Hash(), nil); err != nil {
 		t.Fatal(err)
 	}
 

@@ -63,28 +63,18 @@ func (c *Club) Accepted() (chain []*acl.Version, status string, fork *acl.Fork) 
 
 // CheckRecovery checks, without changing anything, what RecoverNew needs
 // from the person: a recovery kit of the club in tr and, during an ACL fork,
-// the branch to continue. The caller runs it before it clears local data to
-// make room for the club.
-func CheckRecovery(ctx context.Context, tr transport.Transport, kitText, branch string) error {
-	g, _, _, err := fetchGenesis(ctx, tr)
-	if err != nil {
-		return err
-	}
-	c := &Club{tr: tr, genesis: g}
-	kit, err := c.openKit(kitText)
+// the branch to continue. With Confirmed it also checks that the state is
+// still the one the person saw.
+func CheckRecovery(ctx context.Context, tr transport.Transport, kitText, branch string, opts ...RecoverOption) error {
+	c, s, kit, err := openFolder(ctx, tr, kitText)
 	if err != nil {
 		return err
 	}
 	defer kit.Wipe()
-	cands, err := c.remoteCandidates(ctx)
-	if err != nil {
+	if err := newRecovery(opts).check(s); err != nil {
 		return err
 	}
-	res, err := acl.Resolve(g, cands, nil)
-	if err != nil {
-		return err
-	}
-	c.chain, c.fork = res.Chain, res.Fork
+	c.chain, c.fork = s.Chain, s.Fork
 	head, err := c.baseVersion(kit.Root, branch)
 	if err == nil && head == nil {
 		err = ErrNotMember
@@ -193,11 +183,16 @@ func BranchLeftAt(ctx context.Context, conn *sql.DB) (*time.Time, error) {
 // that decides (acl.Resolve). A fork that is still open afterwards, because
 // another version arrived meanwhile, is reported by Fork. further runs before
 // each version after the first one is written and may refuse it; the first
-// one is then returned with its error.
-func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch string, fn, further func(next *acl.ACL) error) (*acl.Version, error) {
-	first, err := c.mutate(ctx, root, branch, fn)
+// one is then returned with its error. With a confirmed state in use it stops
+// signing, without an error, as soon as a version is known that was not part
+// of it.
+func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch string, use *recovery, fn, further func(next *acl.ACL) error) (*acl.Version, error) {
+	first, err := c.mutate(ctx, root, branch, use, fn)
 	if err != nil {
 		return nil, err
+	}
+	if use != nil {
+		use.published(first)
 	}
 	for v := first; c.fork != nil; {
 		tip := c.fork.Tip(v.Hash())
@@ -205,8 +200,14 @@ func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch st
 			// Not a matter of height: a new competitor needs its own decision.
 			break
 		}
-		if v, err = c.mutate(ctx, root, v.Hash(), further); err != nil {
+		if v, err = c.mutate(ctx, root, v.Hash(), use, further); errors.Is(err, ErrStateChanged) {
+			// The new version needs its own decision; the fork stays open.
+			break
+		} else if err != nil {
 			return first, err
+		}
+		if use != nil {
+			use.published(v)
 		}
 	}
 	return first, nil

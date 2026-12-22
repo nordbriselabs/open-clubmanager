@@ -2110,6 +2110,40 @@ If no admin device is available:
 
 The same step resolves an ACL fork ([§8.3](#83-concurrent-acl-edits)).
 
+**Showing and confirming the access list** (issue #541). Before the kit is used,
+the app can show the access list it would confirm: every device with person,
+role and status, and during a fork every branch.
+- The preview checks the kit against the club first and reads the folder anew.
+  If the folder cannot be read, or holds no `club.json` or no ACL version, it
+  fails; it never shows what the device remembers instead. It writes nothing,
+  neither to the folder nor to the database, and a new device gets no club and
+  no device keys from it.
+- The preview returns the ID of the state: a hash over the newest version the
+  device follows and the ends of all branches of an undecided fork. Each of these
+  hashes covers all versions before it. Versions the root key already decided
+  against are not part of it. The ID stays on the device; it is not part of the
+  protocol between devices.
+- With this ID, the device signs only that state. It compares the ID when it
+  reads the folder, before it changes anything, and again after a last reading of
+  the ACL files directly before signing. If the state differs, or the folder
+  cannot be read, nothing is signed or written to the folder. A new device then
+  has kept its local data: they are cleared only after the last comparison.
+- If further root-signed versions are needed to outweigh other branches
+  ([§8.3](#83-concurrent-acl-edits)), each is signed only while no version is
+  known that was not part of the confirmed state. Otherwise the fork stays
+  open and has to be decided anew.
+- A version that reaches the folder after the last reading cannot be noticed
+  before signing. If it competes with the new root-signed version, that is an
+  open fork, which is shown. If it lies on a branch the person decided against,
+  it loses.
+- For now the confirmation is optional in the API; without it the current state
+  is signed unseen.
+
+**Limit:** the app cannot report a revocation this device does not know, for
+example one held back in the folder. The confirmation only guarantees that what
+is signed is what was shown. That a device which should be gone is still listed as
+active can only be noticed by the person who reads the list.
+
 **On which device.** The kit confirms the access list as the device knows it. If
 devices were revoked lately and one that made or knows the revocations is still
 there, the person SHOULD use the kit on that one, and check the list of devices

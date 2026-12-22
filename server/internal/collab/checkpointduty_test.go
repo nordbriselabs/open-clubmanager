@@ -96,7 +96,7 @@ func TestOldMemberMissingFromCompetingVersionKeepsItsData(t *testing.T) {
 		t.Fatalf("during the fork: %+v", st)
 	}
 	// The recovery kit chooses the version without b.
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, rival.Hash()); err != nil {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, rival.Hash(), nil); err != nil {
 		t.Fatal(err)
 	}
 	st := b.sync(t)
