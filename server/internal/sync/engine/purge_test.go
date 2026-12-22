@@ -126,9 +126,10 @@ func ptrTo[T any](v T) *T { return &v }
 
 // Receiver rules for purges (§13.2 check 11, ADR 0004 section 2.1): a purge
 // on a table outside the allowlist of the segment's schema version, with a
-// list of columns, in a segment of a schema before purges, or by a device
-// without rw on admin makes the segment invalid: the stream is quarantined
-// and nothing of the segment is applied. A valid purge waits while the gate
+// list of columns or in a segment of a schema before purges makes the segment
+// invalid: the stream is quarantined and nothing of the segment is applied.
+// By a device without rw on admin the segment is void: nothing of it is
+// applied either, but the stream goes on. A valid purge waits while the gate
 // is closed: neither applied nor quarantined.
 func TestPurgeRule11(t *testing.T) {
 	ts := "0000019a1b2c-0001"
@@ -142,6 +143,7 @@ func TestPurgeRule11(t *testing.T) {
 		want   string
 		reason string
 		open   bool // run with the purge gate open
+		void   bool
 	}
 	cases := []purgeCase{
 		{name: "valid purge of a member", scope: db.ScopeMembersCore, ops: []op.Op{purgeOp("members", id, ts)},
@@ -155,7 +157,11 @@ func TestPurgeRule11(t *testing.T) {
 		{name: "list of columns", scope: db.ScopeMembersCore, ops: []op.Op{{T: "members", PK: id, HLC: ts,
 			Set: map[string]any{"deleted_at": "2027-03-01T10:00:00.000Z"}, Purge: []string{"first_name"}}}, want: StatusQuarantined, reason: "only"},
 		{name: "no rw on admin", role: acl.RoleSecretary, scope: db.ScopeMembersCore, ops: []op.Op{purgeOp("members", id, ts)},
-			want: StatusQuarantined, reason: "admin"},
+			want: StatusOK, void: true},
+		{name: "no rw on admin, with a plain op", role: acl.RoleSecretary, scope: db.ScopeMembersCore,
+			ops: []op.Op{memberOp("y", ts, 9), purgeOp("members", id, "0000019a1b2c-0002")}, want: StatusOK, void: true},
+		{name: "no rw on admin, list of columns", role: acl.RoleSecretary, scope: db.ScopeMembersCore, ops: []op.Op{{T: "members", PK: id, HLC: ts,
+			Set: map[string]any{"deleted_at": "2027-03-01T10:00:00.000Z"}, Purge: []string{"first_name"}}}, want: StatusQuarantined, reason: "only"},
 		{name: "schema before purges", scope: db.ScopeMembersCore, schema: purgeSchema - 1, ops: []op.Op{purgeOp("members", id, ts)},
 			want: StatusQuarantined, reason: "purge"},
 	}
@@ -203,7 +209,10 @@ func TestPurgeRule11(t *testing.T) {
 			if st != tc.want || !strings.Contains(detail, tc.reason) {
 				t.Errorf("status %s (%s), want %s with %q", st, detail, tc.want, tc.reason)
 			}
-			if tc.want != StatusOK {
+			if runs := r.voids(w, tc.scope); tc.void != (runs == "1-1 "+VoidPurge) {
+				t.Errorf("void segments %q", runs)
+			}
+			if tc.want != StatusOK || tc.void {
 				if seq != 0 {
 					t.Errorf("stream advanced to %d", seq)
 				}

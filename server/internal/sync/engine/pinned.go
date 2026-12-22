@@ -67,9 +67,10 @@ const (
 	// fallback to the replayed state or to an older snapshot.
 	StartReplayDifferent = "replay_different"
 	// StartReplayUnverified: a segment the base covers is in the folder but
-	// does not verify (yet), so the replay comparison cannot be made. No
-	// security warning (a folder writer must not be able to blame a snapshot
-	// author); retried with the next sync.
+	// does not verify (yet), so the replay comparison cannot be made, or the
+	// base covers a void segment without the replay that has to prove its
+	// state (§15.1). No security warning (a folder writer must not be able to
+	// blame a snapshot author); retried with the next sync.
 	StartReplayUnverified = "replay_unverified"
 	// StartNoBase: no snapshot meets the rules (kind "streams" without a
 	// usable valid snapshot, or no replacement for the pinned one). The
@@ -422,7 +423,7 @@ func (e *Engine) bridgeStream(ctx context.Context, chain []*acl.Version, s db.Sc
 		if err != nil {
 			return nil, gapClosed, err
 		}
-		if c.verdict != accept {
+		if c.verdict != accept && c.verdict != void {
 			return nil, gapOpen, nil
 		}
 		gap = append(gap, c)
@@ -743,7 +744,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 		}
 		b.gap = gap
 	}
-	return e.replayAccepts(ctx, chain, s, sc, b, false, nil, st)
+	return e.replayAccepts(ctx, chain, s, sc, b, false, need == nil, nil, st)
 }
 
 // searchBase returns the oldest snapshot of scope s that passes every check
@@ -838,7 +839,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			}
 			b.gap = gap
 		}
-		b, err = e.replayAccepts(ctx, chain, s, sc, b, replacement, refused, st)
+		b, err = e.replayAccepts(ctx, chain, s, sc, b, replacement, false, refused, st)
 		return b, behind, err
 	}
 	return nil, behind, nil
@@ -854,8 +855,10 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // a snapshot that contradicts the floors of the checkpoint entry sc
 // (replayBase); each one skipped for that is recorded in st.FloorConflicts
 // with a security warning naming its author, unless reported names it
-// already or st lists it, and does not refuse b.
-func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement bool, reported map[string]bool, st *ScopeStart) (*base, error) {
+// already or st lists it, and does not refuse b. A base that covers void
+// segments needs the replay (StartReplayUnverified), unless vouched is set:
+// on joining the approving admin vouches for its pinned snapshot.
+func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement, vouched bool, reported map[string]bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	if err != nil {
 		return nil, err
@@ -872,6 +875,11 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	case ReplaySegmentInvalid:
 		st.note(replacement, b.path, StartReplayUnverified, false, "")
 		return nil, nil
+	case ReplayVoidUnproven:
+		if !vouched {
+			st.note(replacement, b.path, StartReplayUnverified, false, "")
+			return nil, nil
+		}
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the
 	// covered segments are not retained back to a usable S0.

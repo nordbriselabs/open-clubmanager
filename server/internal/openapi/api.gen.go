@@ -667,6 +667,12 @@ type CollaborationStatus struct {
 	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
 	Syncing     bool                            `json:"syncing"`
 
+	// VoidRuns Change files without authority that this device passed over
+	// (docs/sync-protocol.md §13.2), one entry per run of them. Entries
+	// with `warning` are security warnings; they occur on admin
+	// devices only.
+	VoidRuns []VoidRun `json:"voidRuns"`
+
 	// WaitingChanges Received changes waiting for a row they reference.
 	WaitingChanges int `json:"waitingChanges"`
 
@@ -1474,6 +1480,34 @@ type ValidationRequest struct {
 type ValidationResponse struct {
 	I18nToken *string `json:"i18nToken,omitempty"`
 	Valid     bool    `json:"valid"`
+}
+
+// VoidRun Consecutive change files of one device and area that are validly
+// signed, but do not count. Nothing of them was applied. The entry holds
+// no contents.
+type VoidRun struct {
+	// DeviceId Device that signed the files.
+	DeviceId string `json:"deviceId"`
+
+	// FirstSeq Number of the first file.
+	FirstSeq int64 `json:"firstSeq"`
+
+	// LastSeq Number of the last file.
+	LastSeq int64 `json:"lastSeq"`
+
+	// Reasons `no_write`: no right to write the area; `wrong_epoch` or
+	// `wrong_key`: not the key of the access list; `purge_not_admin`: a
+	// final erasure without the right to administer; `more`: further
+	// ones.
+	Reasons []string `json:"reasons"`
+
+	// Scope Data area (docs/sync-protocol.md §4).
+	Scope string `json:"scope"`
+
+	// Warning Security warning (admin devices only): no earlier version of the
+	// access list that the recovery kit decided against explains the
+	// files, and the device still has access.
+	Warning bool `json:"warning"`
 }
 
 // BadRequest defines model for BadRequest.

@@ -450,14 +450,19 @@ In detail (issue #497):
   segment of other devices, back along the hash chain from its stream
   position. A segment counts if it passes [§13.2](#132-verification) under the
   selected chain (author, rights, epoch, key, purge rules) and that chain gives
-  it the clock epoch it was applied with; cutoffs are checked as always. If all
-  count, nothing is rebuilt. Otherwise the scope is rebuilt as after a
-  revocation ([§17.4](#174-revoking-a-device)), with each stream required only
-  up to the last segment before the first one that does not count.
+  it the clock epoch it was applied with; cutoffs are checked as always.
+  Segments recorded as void are checked as well. If all applied ones count and
+  exactly the recorded ones are void, nothing is rebuilt. Otherwise the scope
+  is rebuilt as after a revocation ([§17.4](#174-revoking-a-device)), with each
+  stream required only up to the last segment that counts before the first
+  rejected one; the rebuild passes over void ones. If the file of a recorded
+  void segment is gone, its verdict under the new branch is unknown, and the
+  scope waits as below.
   - **Base.** A header names its ACL version by number only. A snapshot naming
     a version at or after a fork the device knows is therefore invalid if a
-    segment it covers does not count, or if it holds a clock epoch its version
-    does not have; this holds for every use of a snapshot. If a covered
+    segment it covers is rejected, or if it holds a clock epoch its version
+    does not have; this holds for every use of a snapshot. If it covers a void
+    segment, the rules of [§15.1](#151-snapshots) decide. If a covered
     segment cannot be checked, the snapshot is used only if the device
     verified that stream itself up to the header's position (at or beyond it,
     on the same hash chain). Positions still due for the check do not count
@@ -499,11 +504,22 @@ In detail (issue #497):
   - A device that left a branch with an app version without this check makes up
     for it after the update, if the branch is recorded in `sync_acl_branches`.
     A change of branch by file hash in still older versions is not recorded.
-- **Implementation status.** Own segments written under a losing branch may be
-  rejected by others; the device then has to be replaced as in
-  [§17.4](#174-revoking-a-device). How its stream will go on instead is decided
-  in [ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), which is not
-  implemented yet; until then the rules of this document apply unchanged.
+- **Own stream after a lost branch**
+  ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
+  written under a losing branch may be void for the others
+  ([§13.2](#132-verification)). They pass over them, so that later segments of
+  the device count again. A device that left a branch checks its own streams
+  once and records which of its segments are void. From then on
+  `sync_streams` still holds the last segment it **wrote**, which the next one
+  follows; the last one that **counts**, which goes into the floors of a
+  checkpoint, is the one before the recorded run. While its own stream of a
+  scope holds a void segment, the device writes no snapshot of the scope,
+  because its state contains those changes.
+- **Implementation status.** Not implemented yet: sending the changes of void
+  own segments again and aligning their clock epochs (ADR 0010, section 2),
+  raising the chain with the kit when a segment names a version above the head
+  (section 3), and the way out for a missing own segment (section 5). Until
+  then such changes stay on the device that made them; nothing is deleted.
 
 ### 8.4 Rollback protection
 
@@ -566,7 +582,10 @@ devices the records of the checkpoints they wrote or planned, and the
 scopes whose rebuild is pending ([§17.4](#174-revoking-a-device));
 the higher value always wins. If either database had left a branch of the ACL,
 or the backup's chain is replaced by another one, the restored data is due to
-be checked again ([§8.3](#83-concurrent-acl-edits)). Purges of the replaced database
+be checked again ([§8.3](#83-concurrent-acl-edits)). The recorded void segments
+([§13.2](#132-verification)) of both databases are kept: they say something
+about files, not about positions, and the device passes over a run only where
+it follows the stream's position. Quarantined streams are checked once more. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
@@ -922,16 +941,71 @@ A segment is **accepted** only if all of these hold:
     [§15.3](#153-erasure-gdpr) (allowlist of the segment's schema version,
     `rw` on `admin` in `acl_version`, shape of the op).
 
+**Order of checks.** The order is binding; the first line that applies decides
+([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 1):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | The file is malformed, or rule 1 or 2 fails | **rejected** |
+| 2 | `acl_version` is above the head | **waits**; if the chain lists the device and the signature is wrong, **rejected** |
+| 3 | Rule 3, 4 or 6 fails | **rejected**, or **waits** for the prefix up to the cutoff |
+| 4 | No `rw` on `scope` in `acl_version`, or not its epoch (rule 5) | **void**, without decrypting or looking at key, schema or content |
+| 5 | `schema` newer than the app (rule 10), or the key is missing (rule 7) | **waits** |
+| 6 | The key the ACL commits to does not open the ciphertext (AEAD tag) | **void** |
+| 7 | The content is invalid: gzip, JSON, rules 8 and 9, or the allowlist and form of a purge (rule 11) | **rejected** |
+| 8 | It holds a purge, and the device has no `rw` on `admin` in `acl_version` (rule 11) | **void** |
+
+The verdict follows from the bytes, the selected chain and the committed key.
+It depends neither on the order of arrival nor on what a device knows about a
+fork, so all devices agree.
+
 Handling failures:
-- **1–5, an invalid cutoff/hash in 6, 8, 9, 11:** the segment is **rejected**.
-  The stream is quarantined from that `seq` on. A file that is still being
-  synced fails the signature check, so the device retries a few times before
-  quarantining. Admin devices show a security warning.
-- **7, 10, or missing files needed to verify a cutoff prefix:** the stream
-  waits; this is not an error.
+- **Rejected:** the stream is quarantined from that `seq` on. A file that is
+  still being synced fails the signature check, so the device retries a few
+  times before quarantining. Admin devices show a security warning.
+- **Waits:** the stream waits; this is not an error.
+- **Void:** the segment is validly signed and chained, but has no authority.
+  Nothing of it is applied, listed or observed, and never a part of it. The
+  stream goes on: the next segment must name its hash in `prev` and is checked
+  on its own.
 - **An error of the local database** (disk full, file locked or damaged) says
   nothing about the segment. It aborts the run, which is repeated later, and
   never counts against the stream.
+
+**Void segments.**
+- **Position.** A stream's position is always its last segment that counts. It
+  moves over void segments only together with a later one that counts. A stream
+  of only void segments stays at 0. Void segments at the end appear in no
+  position, frontier or cutoff this device writes, nor in a floor once it has
+  checked its own stream ([§8.3](#83-concurrent-acl-edits)).
+- **Record.** Each run of consecutive void segments is one entry of
+  `sync_void_runs` ([§20](#20-local-state)), written in one transaction with
+  the state of the stream. The device reads on behind the run without needing
+  its files again. A signed segment after it that names another predecessor is
+  rejected like any wrong `prev`, and the run then carries a security warning.
+- **Cutoff or floor of another device at a void segment.** It is reached when
+  the chain up to that hash is verified. The stream then ends at the last
+  segment that counts, and a rebuild has to reach only that one. For a cutoff
+  the void files after the position are read again; the result replaces the
+  record.
+- **Revoked device without a cutoff.** If its stream holds no segment that
+  counts, it ends regularly at 0. Otherwise it is quarantined
+  ([§17.4](#174-revoking-a-device)).
+- **Status and warning.** The sync status lists all runs with device, scope,
+  positions and reasons. Admin devices show a security warning unless a known
+  version of a branch the root key decided against, with exactly the named
+  number, explains every segment: the device had `rw` and that epoch there,
+  and for line 6 another committed key, for line 8 `rw` on `admin`. An unknown
+  version always warns. For a revoked device nothing more can follow, so its
+  runs stay listed without a warning.
+- **Checked again.** Existing quarantines are checked once more after the
+  update to an app with this rule, after each change of branch and after a
+  restore. One that is still justified returns at the first attempt.
+
+*(Changed with #514 on 2026-12-22, without a new format, schema or protocol
+version.)* An app version from before this rule stops at the first void
+segment, as at any rejected one: it applies nothing wrong, but lacks everything
+after it, and continues by itself after its update.
 
 **Values (rule 9).** The verdict depends only on the segment and its schema
 version. It is reached before anything is applied and before upcasting, and
@@ -1088,6 +1162,25 @@ prevents duplicates whenever it can see them.
   author can already write any value of the scope with ordinary ops. What it
   can assert beyond that (field clocks, authors and purges of compacted
   history) is an accepted residual risk ([§21](#21-security-considerations)).
+- **Void segments** ([§13.2](#132-verification)). A snapshot may contain
+  effects of void segments, and its header does not show it. These rules hold
+  on every device, also if it knows no fork of the ACL. What is void a device
+  knows from its record and from the files it reads: the one at each frontier,
+  every covered one if the snapshot names a version at or after a known fork
+  ([§8.3](#83-concurrent-acl-edits)), and those of a replay.
+  - A snapshot with a frontier at a void segment is invalid. Devices write
+    none.
+  - One that covers a void segment is used only if the replay from a snapshot
+    S0 yields exactly its state. S0 is valid and provably covers no void
+    segment: the device read every segment it covers. If the replay differs,
+    the snapshot is invalid. Without such a replay it is not checkable and is
+    treated as under [§8.3](#83-concurrent-acl-edits): not used, except by a
+    joining device whose checkpoint pins it, and it stops approvals.
+  - The device's own verified position is no proof for such a snapshot.
+  - A device writes a snapshot that covers void segments only with that proof.
+  - *Not implemented yet* (ADR 0010, section 4): using own snapshots and the
+    device's own base without a replay from S0, and approving with an own
+    snapshot when newer ones are not checkable. Until then such cases wait.
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -1990,7 +2083,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
-| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
+| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
+| `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
@@ -2016,6 +2110,8 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Network attacker on WebDAV | Could steal credentials or impersonate the WebDAV server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport)). |
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
 | Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), clock epochs in an admin's snapshot beyond what SQLite can store, and a scope whose state exceeds the 64 MiB of a snapshot's plaintext ([§11.2](#112-encryption)), at which writing periodic snapshots fails. |
+| Member writes segments without the right to | Accepted, they would change data the club did not allow it to change; refused for good, they would stop the device's stream and with it snapshots of the scope | They are void ([§13.2](#132-verification)): never applied, also if the device gets the right later, because they name a version without it. A segment counts only by its own signature, version, epoch and key; no device can claim that its segments stem from a lost branch. The stream goes on, and admin devices warn with the device's name, so that it can be revoked. Many such segments cost one check each and one entry per run. Someone with folder access but without the device's key can make no segment void, only invalid. |
+| Admin signs a snapshot with effects of void segments | Could bring changes without authority back | A frontier at a void segment is invalid; otherwise the replay differs or is not possible, and the snapshot is not used. Two unproven snapshots do not confirm each other ([§15.1](#151-snapshots)). A joining device trusts the snapshot its checkpoint pins, which the approving device checked. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
@@ -2026,7 +2122,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Compromised admin device | Can authorize devices, sign snapshots, and write all data permitted by its scopes | Revoke it from a different admin or with the recovery kit, rotate readable scope keys, rebuild state under the new ACL, and review signed snapshots and data. Previously disclosed data cannot be recovered. |
 | Admin-signed snapshot | May contain incorrect state even though its signature is valid | New devices trust the authorized signer unless they can replay retained segments; a signature is not proof of correct derivation ([§15.1](#151-snapshots)). |
 | Admin-signed snapshot after compaction | Field clocks, authors and purges of the compacted history rest on the signing admin's assertion | Only an admin with `rw` on the scope may sign a snapshot, and its purge marks are bound to the same allowlist as purge ops ([§15.3](#153-erasure-gdpr)), so it gains no write or erase power it does not already have. A device adopting a snapshot without full replay lists all its purge marks in the sync status, and admin devices that held data of the scope warn about every mark they did not hold before the rebuild, whatever its clock, and about every mark if they cannot tell ([§15.1](#151-snapshots)). Honest admins compact only on a snapshot they verified by replay ([§15.2](#152-compaction)). Accepted residual risk. |
-| Authorized writer or compromised device writes purge ops | Irreversible loss of member data on every updated device, also across a backup restore (purges are carried over) | Receiver-side rules: only `["*"]` purges on tables of the fixed allowlist of the schema version (never finance or SEPA records, `finance_transaction_bank`, `donors`), author needs `rw` on `admin`, invalid purge ops quarantine the stream ([§13.2](#132-verification)). Honest apps require the app role ADMIN and a confirmed precondition. Every purge is attributed by the signed segment, listed in the sync status, and admin devices warn about every purge, on any allowlisted table, of a row whose member had not left. The user guide tells clubs to grant admin rights to few, trusted devices. The values remain only in backup files outside the app. |
+| Authorized writer or compromised device writes purge ops | Irreversible loss of member data on every updated device, also across a backup restore (purges are carried over) | Receiver-side rules: only `["*"]` purges on tables of the fixed allowlist of the schema version (never finance or SEPA records, `finance_transaction_bank`, `donors`), author needs `rw` on `admin` (otherwise the segment is void), invalid purge ops quarantine the stream ([§13.2](#132-verification)). Honest apps require the app role ADMIN and a confirmed precondition. Every purge is attributed by the signed segment, listed in the sync status, and admin devices warn about every purge, on any allowlisted table, of a row whose member had not left. The user guide tells clubs to grant admin rights to few, trusted devices. The values remain only in backup files outside the app. |
 | Erased values in the folder and on old devices | Segments still hold erased values until compaction; devices with an old app or offline for good keep them | Compaction after the retention period ([§15.2](#152-compaction)); an admin device whose old snapshot keeps erased values in the folder is named in the sync status with a recommendation to sync or revoke it; purge ops are absorbing on every updated device ([§15.3](#153-erasure-gdpr)). Copies outside the protocol are named in the user documentation. |
 | Lost recovery kit + all admin devices lost | Club data can no longer be administered | The kit is printed. The UI reminds users to keep it safe. |
 | Stolen device | Local SQLite holds decrypted data | Revoke the device. The setup recommends OS disk encryption. Keys are stored in the OS keychain or encrypted with a passphrase. |

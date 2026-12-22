@@ -165,7 +165,8 @@ type verdict int
 const (
 	accept verdict = iota
 	wait           // §13.2 rules 7, 10, a newer ACL, missing cutoff prefix: not an error
-	reject         // rules 1–5, 6 (invalid cutoff/hash), 8, 9: retried, then quarantined
+	void           // rules 5, 8 (key), 11 (rights): without authority, passed over (voids.go)
+	reject         // rules 1–4, 6 (invalid cutoff/hash), 8, 9: retried, then quarantined
 	fatal          // rejected for good without retry (deterministic, not a partial file)
 )
 
@@ -179,6 +180,8 @@ type checked struct {
 	ops      []op.Op
 	// clockEpoch of the scope in the segment's ACL version (§12).
 	clockEpoch uint64
+	// cause of a void segment.
+	cause voidCause
 }
 
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
@@ -187,7 +190,9 @@ type checked struct {
 // there with a security warning (ADR 0005, section 7). author is the author
 // of the pinned snapshot when it is the scope's base, or "": a segment right
 // after its frontier that forks from the header quarantines the stream too
-// (baseFork).
+// (baseFork). Void segments are recorded and passed over: the position moves
+// only with a segment that counts, and the next sync goes on after the
+// recorded run (voids.go).
 func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seqs map[uint64]string, fl *floor, author string, rep *Report) error {
 	head := chain[len(chain)-1]
 	pos, err := e.position(ctx, device, s)
@@ -214,46 +219,66 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 	// §13.2 rule 6: a device revoked in the latest ACL is accepted only up
 	// to its cutoff, and only once the prefix up to the cutoff is present and
 	// chains to the cutoff hash.
+	runs, err := streamRuns(ctx, e.DB, device, s)
+	if err != nil {
+		return err
+	}
+	tail := tailOf(runs, device, pos.seq, pos.hash)
 	var cut *acl.Cutoff
+	noCutoff := false
 	if d := head.Device(device); d != nil && !d.Active() {
 		c, ok := d.Cutoff[s]
-		if !ok {
+		switch {
+		case !ok && pos.seq > 0:
 			if _, next := seqs[pos.seq+1]; next {
-				return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
-					"revoked device without cutoff for this scope")
+				return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, noCutoffDetail)
 			}
 			return nil
-		}
-		if pos.seq >= c.Seq {
+		case !ok:
+			// Regular for a device that never had rw on the scope: its stream
+			// ends at 0 if it holds nothing but void segments.
+			noCutoff = true
+		case pos.seq >= c.Seq || (tail != nil && tail.last == c.Seq && c.Hash != nil && tail.hash == *c.Hash):
 			// Also ends a quarantine: revoking a blocked device at its last
 			// valid segment is how a blocked stream is recovered (§17.4).
-			return e.setStatus(ctx, device, s, StatusOK, 0, "revoked; stream ends at its cutoff")
-		}
-		if pos.status == StatusQuarantined {
+			return e.endStream(ctx, device, s, c.Seq)
+		case pos.status == StatusQuarantined:
 			return nil
-		}
-		cut = &c
-		v, reason, err := e.checkCutoffPrefix(ctx, pos, c, seqs)
-		if err != nil {
-			return err
-		}
-		switch v {
-		case wait:
-			return e.setStatus(ctx, device, s, StatusWaiting, pos.failures, reason)
-		case reject:
-			return e.fail(ctx, device, s, pos, reason)
+		default:
+			// The chain to the cutoff decides, not what was recorded: the void
+			// segments up to it are read again and replace the record.
+			cut, tail = &c, nil
+			v, reason, err := e.checkCutoffPrefix(ctx, pos, c, seqs)
+			if err != nil {
+				return err
+			}
+			switch v {
+			case wait:
+				return e.setStatus(ctx, device, s, StatusWaiting, pos.failures, reason)
+			case reject:
+				return e.fail(ctx, device, s, pos, reason)
+			}
 		}
 	}
 
 	if pos.status == StatusQuarantined {
 		return nil
 	}
+	// read is the last segment verified: the position, or the end of the run
+	// recorded after it.
+	read := target{seq: pos.seq, hash: pos.hash}
+	if tail != nil {
+		read = target{seq: tail.last, hash: tail.hash}
+	}
 	for {
-		next := pos.seq + 1
+		next := read.seq + 1
 		if cut != nil && next > cut.Seq {
-			return e.setStatus(ctx, device, s, StatusOK, 0, "revoked; stream ends at its cutoff")
+			return e.endStream(ctx, device, s, cut.Seq)
 		}
 		path, ok := seqs[next]
+		if !ok && noCutoff {
+			return e.setStatus(ctx, device, s, StatusOK, 0, "revoked; no segment of the stream counts")
+		}
 		if !ok {
 			for q := range seqs {
 				if q > next {
@@ -273,14 +298,23 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		if err != nil {
 			return err
 		}
-		c, err := e.verify(ctx, chain, device, s, next, pos.hash, raw)
+		c, err := e.verify(ctx, chain, device, s, next, read.hash, raw)
 		if err != nil {
 			return err
+		}
+		if noCutoff && c.verdict != void {
+			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, noCutoffDetail)
 		}
 		switch c.verdict {
 		case wait:
 			return e.setStatus(ctx, device, s, StatusWaiting, pos.failures, c.reason)
 		case reject:
+			if tail != nil && next == tail.last+1 && e.breaksChain(head, device, s, next, tail.hash, raw) {
+				if _, err := e.DB.ExecContext(ctx, `UPDATE sync_void_runs SET chain_broken = 1 WHERE device_id = ? AND scope = ? AND first_seq = ?`,
+					device, s, tail.first); err != nil {
+					return err
+				}
+			}
 			return e.fail(ctx, device, s, pos, fmt.Sprintf("segment %d: %s", next, c.reason))
 		case fatal:
 			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, fmt.Sprintf("segment %d: %s", next, c.reason))
@@ -295,12 +329,37 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
 				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next))
 		}
+		read = target{seq: next, hash: c.hash}
+		if c.verdict == void {
+			if err := e.inTx(ctx, func(tx *sql.Tx) error { return recordVoid(ctx, tx, s, c) }); err != nil {
+				return err
+			}
+			pos.status, pos.failures = StatusOK, 0
+			continue
+		}
 		if err := e.apply(ctx, s, c); err != nil {
 			return err
 		}
 		rep.Applied++
 		pos = position{seq: next, hash: c.hash, status: StatusOK}
+		// After a restore or a rebuild, the run behind it may be recorded.
+		if tail = tailOf(runs, device, pos.seq, pos.hash); tail != nil && cut == nil {
+			read = target{seq: tail.last, hash: tail.hash}
+		}
 	}
+}
+
+// noCutoffDetail is the status of a revoked device's stream that holds
+// segments which cannot count, since its cutoff is missing (§17.4).
+const noCutoffDetail = "revoked device without cutoff for this scope"
+
+// endStream ends the stream of a revoked device at its cutoff: what was
+// recorded beyond it no longer matters.
+func (e *Engine) endStream(ctx context.Context, device string, s db.Scope, cutoff uint64) error {
+	if _, err := e.DB.ExecContext(ctx, `DELETE FROM sync_void_runs WHERE device_id = ? AND scope = ? AND first_seq > ?`, device, s, cutoff); err != nil {
+		return err
+	}
+	return e.setStatus(ctx, device, s, StatusOK, 0, "revoked; stream ends at its cutoff")
 }
 
 // pinnedBaseAuthor returns the author of the snapshot the pinned enrollment
@@ -418,7 +477,9 @@ func (e *Engine) checkCutoffPrefix(ctx context.Context, pos position, c acl.Cuto
 	return accept, "", nil
 }
 
-// verify checks one segment against all rules of §13.2.
+// verify checks one segment against the rules of §13.2 (all but the cutoffs)
+// in the order that section fixes: the first rule that fails decides between
+// waiting, void and rejected, so that every device reaches the same verdict.
 func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seq uint64, prevHash string, raw []byte) (*checked, error) {
 	head := chain[len(chain)-1]
 	no := func(v verdict, format string, args ...any) (*checked, error) {
@@ -440,35 +501,47 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if h.ClubID != e.Club.Genesis().ClubID {
 		return no(reject, "segment of another club")
 	}
+	// Rule 3: the key of device_id in the accepted chain; revoked devices
+	// stay listed. The ACL validator has checked device_id against sign_pub.
+	// The key of a listed device never changes, so the signature is checked
+	// before waiting too: a forged file must not look like normal waiting.
+	d := head.Device(device)
+	if d != nil {
+		pub, err := wire.ParsePublicKey(d.SignPub)
+		if err != nil {
+			return no(reject, "%v", err)
+		}
+		if err := f.Verify(pub); err != nil {
+			return no(reject, "%v", err)
+		}
+	}
 	// Final acceptance needs the ACL chain the segment names (§13.2, last
-	// paragraph): its author may know a version this device has not seen.
+	// paragraph): its author may know a version this device has not seen, also
+	// the one that admits it.
 	if h.ACLVersion > head.ACL.Version {
 		return no(wait, "waiting for ACL version %d", h.ACLVersion)
 	}
-	// Rule 3: the key of device_id in the accepted chain; revoked devices
-	// stay listed. The ACL validator has checked device_id against sign_pub.
-	d := head.Device(device)
 	if d == nil {
 		return no(reject, "device is not in the ACL")
-	}
-	pub, err := wire.ParsePublicKey(d.SignPub)
-	if err != nil {
-		return no(reject, "%v", err)
-	}
-	if err := f.Verify(pub); err != nil {
-		return no(reject, "%v", err)
 	}
 	// Rule 4.
 	if (h.Prev == nil) != (prevHash == "") || (h.Prev != nil && *h.Prev != prevHash) {
 		return no(reject, "prev does not match the accepted segment %d", seq-1)
 	}
+	without := func(reason string) (*checked, error) {
+		return &checked{verdict: void, reason: "void: " + reason, hdr: h, hash: f.Hash(),
+			cause: voidCause{Reason: reason, ACL: h.ACLVersion, Epoch: h.Epoch}}, nil
+	}
 	// Rule 5.
 	v := versionAt(chain, h.ACLVersion)
+	if v == nil {
+		return no(reject, "there is no ACL version %d", h.ACLVersion)
+	}
 	if !v.Perm(device, s).CanWrite() {
-		return no(reject, "device has no rw on %s in ACL version %d", s, h.ACLVersion)
+		return without(VoidNoWrite)
 	}
 	if h.Epoch != v.Epochs[s] {
-		return no(reject, "epoch %d is not the epoch of ACL version %d", h.Epoch, h.ACLVersion)
+		return without(VoidEpoch)
 	}
 	// Rule 10, before decrypting: a newer format may not parse.
 	if h.Schema > segment.SchemaVersion {
@@ -482,8 +555,12 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if key == nil {
 		return no(wait, "key of %s epoch %d not available", s, h.Epoch)
 	}
-	// Rule 8.
+	// Rule 8. The ACL commits to the key, so every device that has it fails to
+	// open the same segments.
 	plain, err := f.Open(key, h.Nonce)
+	if errors.Is(err, segment.ErrDecrypt) {
+		return without(VoidKey)
+	}
 	if err != nil {
 		return no(reject, "%v", err)
 	}
@@ -522,11 +599,6 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 			}
 			return no(reject, "%v", err)
 		}
-		// Rule 11: a purge also needs rw on admin in the segment's ACL
-		// version, besides rw on the scope (rule 5).
-		if ops[i].Purge != nil && !v.Perm(device, db.ScopeAdmin).CanWrite() {
-			return no(fatal, "purge on %s: device has no rw on admin in ACL version %d", ops[i].T, h.ACLVersion)
-		}
 		if ops[i].Purge != nil && purge == "" {
 			purge = ops[i].T
 		}
@@ -539,6 +611,12 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		if ops[i].HLC <= ops[i-1].HLC {
 			return no(reject, "ops are not in ascending HLC order")
 		}
+	}
+	// Rule 11: a purge also needs rw on admin in the segment's ACL version,
+	// besides rw on the scope (rule 5). Last, so that a segment with invalid
+	// content is refused, whoever wrote it.
+	if purge != "" && !v.IsAdmin(device) {
+		return without(VoidPurge)
 	}
 	// A valid purge waits while application is gated (applyPurges): only
 	// after every other check, so that an invalid segment is still refused.
@@ -586,6 +664,10 @@ func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked
 		return err
 	}
 	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
+		return err
+	}
+	// It can only have been recorded as void under another branch of the ACL.
+	if err := dropRunsAt(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hdr.Seq); err != nil {
 		return err
 	}
 	if err := floorApplied(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.hash); err != nil {

@@ -211,6 +211,18 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 	return out
 }
 
+// voidRuns maps the change files passed over; never nil, as for purgeList.
+func voidRuns(list []engine.VoidRun) []openapi.VoidRun {
+	out := make([]openapi.VoidRun, 0, len(list))
+	for _, r := range list {
+		out = append(out, openapi.VoidRun{
+			DeviceId: r.DeviceID, Scope: string(r.Scope), FirstSeq: int64(r.First), LastSeq: int64(r.Last),
+			Reasons: r.Reasons, Warning: r.Warning,
+		})
+	}
+	return out
+}
+
 // toFork maps a fork of the access list; nil for none.
 func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 	if f == nil {
@@ -265,6 +277,7 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		IncompleteAreas:    st.IncompleteAreas,
 		ClockWarnings:      st.ClockWarnings,
 		Purges:             purgeList(st.Purges),
+		VoidRuns:           voidRuns(st.Voids),
 		AclFork:            toFork(st.Fork),
 		AclBranchLeftAt:    st.BranchLeftAt,
 	}

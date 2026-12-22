@@ -81,6 +81,8 @@ type RestoreMarks struct {
 	// (sync_acl_branches, §8.3). A restore never forgets an undecided fork,
 	// nor the versions the root key made this device leave.
 	Branches []markBranch `json:"acl_branches,omitempty"`
+	// Voids are the recorded runs of void segments (sync_void_runs, §13.2).
+	Voids []markVoid `json:"void_runs,omitempty"`
 
 	// remembered is set for marks read from sync_restore_marks, which hold no
 	// secrets (forRemembering).
@@ -170,6 +172,18 @@ type markBranch struct {
 	// Accepted is set when data was applied under the version: the replaced
 	// database had left it, or the backup had it in its chain.
 	Accepted bool `json:"accepted,omitempty"`
+}
+
+// markVoid is a row of sync_void_runs.
+type markVoid struct {
+	DeviceID    string `json:"device_id"`
+	Scope       string `json:"scope"`
+	First       uint64 `json:"first_seq"`
+	Last        uint64 `json:"last_seq"`
+	PrevHash    string `json:"prev_hash"`
+	LastHash    string `json:"last_hash"`
+	Causes      string `json:"causes"`
+	ChainBroken bool   `json:"chain_broken,omitempty"`
 }
 
 type markStream struct {
@@ -306,6 +320,18 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read competing ACL versions: %w", err)
+	}
+	if err := scanAll(ctx, q,
+		`SELECT device_id, scope, first_seq, last_seq, prev_hash, last_hash, causes, chain_broken FROM sync_void_runs ORDER BY device_id, scope, first_seq`,
+		func(r scanner) error {
+			var v markVoid
+			if err := r.Scan(&v.DeviceID, &v.Scope, &v.First, &v.Last, &v.PrevHash, &v.LastHash, &v.Causes, &v.ChainBroken); err != nil {
+				return err
+			}
+			m.Voids = append(m.Voids, v)
+			return nil
+		}); err != nil {
+		return nil, "", fmt.Errorf("club: read void segments: %w", err)
 	}
 	if err := scanAll(ctx, q,
 		`SELECT scope, seq, hash, status, failures, detail FROM sync_streams WHERE device_id = ? ORDER BY scope`,
@@ -578,8 +604,30 @@ func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) 
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1`)
+	// A quarantine of the backup is checked once more, like after a change of
+	// branch.
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0,
+		  status = CASE WHEN status = 'quarantined' THEN 'waiting' ELSE status END
+		WHERE own_checked = 1 OR status = 'quarantined'`)
 	return err
+}
+
+// applyVoids keeps the runs of void segments (§13.2) of both databases: they
+// say something about files, not about positions. The engine passes over one
+// only where it follows the stream's position. Of two runs from the same
+// segment on, the longer one stays.
+func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	for _, v := range trusted.Voids {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_void_runs (device_id, scope, first_seq, last_seq, prev_hash, last_hash, causes, chain_broken) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (device_id, scope, first_seq) DO UPDATE SET last_seq = excluded.last_seq, prev_hash = excluded.prev_hash,
+			   last_hash = excluded.last_hash, causes = excluded.causes, chain_broken = excluded.chain_broken, warning = 1
+			 WHERE excluded.last_seq >= last_seq`,
+			v.DeviceID, v.Scope, v.First, v.Last, v.PrevHash, v.LastHash, v.Causes, v.ChainBroken); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // continuesStream reports whether the own stream in the restored marks res
@@ -613,6 +661,9 @@ func continuesStream(res *RestoreMarks, t markStream) bool {
 // and device (see incompatible).
 func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	if err := applyBranches(ctx, tx, trusted, res); err != nil {
+		return err
+	}
+	if err := applyVoids(ctx, tx, trusted); err != nil {
 		return err
 	}
 	if (trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash)) && len(trusted.ACL) > 0 {

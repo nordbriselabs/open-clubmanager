@@ -830,6 +830,7 @@
             "quarantined": "Änderungen von {{count}} Gerät(en) haben die Prüfung nicht bestanden und wurden angehalten. Bitte den Vorstand, das zu prüfen.",
             "clockWarnings": "{{count}} Gerät(e) haben Änderungen mit einer weit vorgehenden Uhr geschickt. Bitte den Vorstand, die Geräteuhren zu prüfen.",
             "purges": "Endgültige Löschungen: {{count}}",
+            "voidWarnings": "Sicherheitswarnung: {{count}} Gerät(e) haben Änderungen geschickt, die sie nicht machen durften. Diese Änderungen wurden nicht übernommen. Bitte prüfe unter „Personen & Geräte“, ob alle Geräte noch dazugehören.",
             "purgeWarnings": "Sicherheitswarnung: {{count}} endgültige Löschung(en) bitte prüfen.",
             "settings": "Einstellungen"
         },

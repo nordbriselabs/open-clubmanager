@@ -50,6 +50,18 @@ export interface CollaborationStatus {
     clockWarnings: number;
     /** Every purge (final erasure) this device applied, newest first (ADR 0004 §2.1). */
     purges: PurgeListEntry[];
+    /** Change files without authority that this device passed over. */
+    voidRuns: VoidRun[];
+}
+
+/** Consecutive change files of one device and area that do not count; `warning` is only set on admin devices. */
+export interface VoidRun {
+    deviceId: string;
+    scope: string;
+    firstSeq: number;
+    lastSeq: number;
+    reasons: string[];
+    warning: boolean;
 }
 
 /** Member a purged row belonged to; `known`: in this device's member list when the entry was made. */

@@ -1287,7 +1287,15 @@ components:
             (ADR 0004 section 2.1). Entries with `warning` are security
             warnings; they occur on admin devices only.
           items: { $ref: '#/components/schemas/PurgeListEntry' }
-      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges]
+        voidRuns:
+          type: array
+          description: |
+            Change files without authority that this device passed over
+            (docs/sync-protocol.md §13.2), one entry per run of them. Entries
+            with `warning` are security warnings; they occur on admin
+            devices only.
+          items: { $ref: '#/components/schemas/VoidRun' }
+      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns]
     AccessListFork:
       type: object
       description: |
@@ -1382,6 +1390,32 @@ components:
         id: { type: string }
         known: { type: boolean, description: The member was in this device's member list when the entry was made. }
       required: [id, known]
+    VoidRun:
+      type: object
+      description: |
+        Consecutive change files of one device and area that are validly
+        signed, but do not count. Nothing of them was applied. The entry holds
+        no contents.
+      properties:
+        deviceId: { type: string, description: Device that signed the files. }
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        firstSeq: { type: integer, format: int64, description: Number of the first file. }
+        lastSeq: { type: integer, format: int64, description: Number of the last file. }
+        reasons:
+          type: array
+          description: |
+            `no_write`: no right to write the area; `wrong_epoch` or
+            `wrong_key`: not the key of the access list; `purge_not_admin`: a
+            final erasure without the right to administer; `more`: further
+            ones.
+          items: { type: string }
+        warning:
+          type: boolean
+          description: |
+            Security warning (admin devices only): no earlier version of the
+            access list that the recovery kit decided against explains the
+            files, and the device still has access.
+      required: [deviceId, scope, firstSeq, lastSeq, reasons, warning]
     FolderClub:
       type: object
       properties:

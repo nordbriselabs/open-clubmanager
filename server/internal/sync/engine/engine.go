@@ -70,6 +70,10 @@ type Engine struct {
 	// checked caches checkSegment under the ACL head checkedHead.
 	checked     map[segmentRef]segmentCheck
 	checkedHead [32]byte
+	// proofs caches proveSnapshot by complete-file hash under the ACL head
+	// proofsHead.
+	proofs     map[string]snapIssue
+	proofsHead [32]byte
 	// proven is set while revalidate rebuilds after a branch of the ACL was
 	// left: this device's own stream positions then do not vouch for a
 	// snapshot from after the fork (verifiedPosition).
@@ -189,6 +193,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
+	}
+	if err := e.explainVoids(ctx, chain); err != nil {
+		return nil, fmt.Errorf("engine: void segments: %w", err)
 	}
 	if err := e.periodicSnapshots(ctx, chain, rep); err != nil {
 		return nil, fmt.Errorf("engine: periodic snapshots: %w", err)

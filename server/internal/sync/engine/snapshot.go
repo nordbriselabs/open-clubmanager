@@ -199,7 +199,10 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 // not more than revokedUpTo allows (so at most the cutoff, with the cutoff
 // hash). A base that stops short with the segments after it gone, or that
 // forks from the verified hash, would roll back data this device already
-// verified.
+// verified. A floor at a recorded void segment is lowered to the position,
+// the last segment that counts. While the data is checked after a branch was
+// left (e.proven), recorded void segments have to be reached as well: they
+// may count now.
 func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope, sc checkpoint.Scope) (map[string]target, error) {
 	self := e.self()
 	need := map[string]target{}
@@ -213,24 +216,18 @@ func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope,
 		}
 		need[d] = t
 	}
-	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ? AND device_id != ?`, s, self)
+	ends, err := streamEnds(ctx, e.DB, head, self, s)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var d, hash string
-		var seq uint64
-		if err := rows.Scan(&d, &seq, &hash); err != nil {
-			rows.Close()
-			return nil, err
+	for d, end := range ends {
+		verified := end.counts
+		if e.proven {
+			verified = end.read
 		}
-		if t := need[d]; seq > t.seq || (seq == t.seq && hash != "") {
-			need[d] = target{seq: seq, hash: hash}
+		if t := need[d]; verified.seq > t.seq || (verified.seq == t.seq && verified.hash != "") || (t.seq > verified.seq && end.passed(t)) {
+			need[d] = verified
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	upTo, err := revokedUpTo(ctx, e.DB, head, s)
 	if err != nil {
@@ -269,26 +266,29 @@ func (e errGapLost) Error() string {
 // closeGap applies, in the rebuild transaction tx and after the base and
 // this device's own changes, the verified segments that bring scope s from
 // the base frontiers to b.need (bridge), and then checks that every stream
-// of b.need stands at or beyond its target, with the target's hash at it.
-func (e *Engine) closeGap(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) error {
+// of b.need was read up to or beyond its target, with the target's hash at
+// it. Void segments of the gap are recorded instead of applied.
+func (e *Engine) closeGap(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, b *base) error {
 	for _, d := range slices.Sorted(maps.Keys(b.gap)) {
 		for _, c := range b.gap[d] {
-			if err := e.applyIn(ctx, tx, s, c); err != nil {
+			put := e.applyIn
+			if c.verdict == void {
+				put = recordVoid
+			}
+			if err := put(ctx, tx, s, c); err != nil {
 				return err
 			}
 		}
+	}
+	ends, err := streamEnds(ctx, tx, head, e.self(), s)
+	if err != nil {
+		return err
 	}
 	for d, q := range b.need {
 		if q.seq == 0 {
 			continue
 		}
-		var seq uint64
-		var hash string
-		err := tx.QueryRowContext(ctx, `SELECT seq, COALESCE(hash, '') FROM sync_streams WHERE device_id = ? AND scope = ?`, d, s).Scan(&seq, &hash)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if seq < q.seq || (seq == q.seq && q.hash != "" && hash != q.hash) {
+		if end := ends[d]; end == nil || !end.passed(q) {
 			return errGapLost{s}
 		}
 	}
@@ -412,8 +412,9 @@ const (
 	snapWaiting
 	// snapUnchecked: the snapshot passes every check of §15.1, but may stem
 	// from a branch of the ACL the root key decided against, and a segment it
-	// covers cannot be checked now (branchSnapshot). checkSnapshot then
-	// returns the base anyway; only pinnedSnapshot uses it, on joining.
+	// covers cannot be checked now, or it covers a void segment and no replay
+	// proves its state (branchSnapshot). checkSnapshot then returns the base
+	// anyway; only pinnedSnapshot uses it, on joining.
 	snapUnchecked
 	// snapCutoff: the snapshot passes every check of §15.1 except that the
 	// header frontier of a revoked device lies beyond its cutoff (or names a
@@ -425,6 +426,12 @@ const (
 
 // checkSnapshot is verifySnapshot that also says why a snapshot is not used.
 func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, snapIssue, error) {
+	return e.examineSnapshot(ctx, chain, en, raw, false)
+}
+
+// examineSnapshot is checkSnapshot; with s0 set, a snapshot that does not
+// provably cover no void segment is snapUnchecked (branchSnapshot).
+func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte, s0 bool) (*base, snapIssue, error) {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
@@ -522,8 +529,9 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 	}
 	b := &base{hash: f.Hash(), hdr: h, state: state}
 	// A snapshot derived on a branch of the ACL the root key decided against
-	// may hold changes that do not count (§8.3).
-	issue, err := e.branchSnapshot(ctx, chain, b)
+	// may hold changes that do not count (§8.3), and so may one that covers
+	// void segments (ADR 0010).
+	issue, err := e.branchSnapshot(ctx, chain, b, s0)
 	if err != nil || issue == snapInvalid {
 		return nil, snapInvalid, err
 	}
@@ -709,7 +717,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return err
 		}
 		for _, s := range scopes {
-			if err := e.closeGap(ctx, tx, s, bases[s]); err != nil {
+			if err := e.closeGap(ctx, tx, head, s, bases[s]); err != nil {
 				return err
 			}
 		}
@@ -861,6 +869,25 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 	for _, s := range scopes {
 		if err := e.loadBase(ctx, tx, s, bases[s]); err != nil {
 			return err
+		}
+	}
+	if e.proven {
+		// Under another branch of the ACL other segments may be void: the
+		// streams are read again behind the bases. What a base covers stays
+		// recorded for the check of snapshots.
+		for _, s := range scopes {
+			runs, err := voidRuns(ctx, tx, s)
+			if err != nil {
+				return err
+			}
+			for _, r := range runs {
+				if r.device == self || r.last <= bases[s].hdr.Streams[r.device].Seq {
+					continue
+				}
+				if err := dropRunsAt(ctx, tx, r.device, s, r.first, r.last); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	// Every purge of the snapshots is listed and compared with the copy, not

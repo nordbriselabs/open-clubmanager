@@ -24,7 +24,8 @@ import (
 //  2. the base's frontier lies beyond seq, and the segment at seq is no
 //     longer in the folder or has hash (refreshFloors, from base_seq);
 //  3. this device verified and applied the segment at seq with hash
-//     (applyIn), or its stream stands at seq with hash (refreshFloors).
+//     (applyIn), or its stream stands at seq with hash (refreshFloors). The
+//     same holds for a void segment it verified and recorded (recordVoid).
 //
 // A scope with a floor not reached is incomplete: it is reported in
 // Report.Incomplete and never as converged, while its data is shown and may
@@ -300,8 +301,19 @@ func (e *Engine) refreshFloors(ctx context.Context, head *acl.Version, rep *Repo
 		if r.baseFork.Valid || r.f.hash == "" {
 			continue
 		}
+		// A floor may name a void segment (§13.2): it is reached once this
+		// device verified the stream up to it, or beyond it as in rule 2.
 		reached := r.pos == r.f
-		if !reached && r.baseSeq.Valid && uint64(r.baseSeq.Int64) > r.f.seq {
+		beyond := r.baseSeq.Valid && uint64(r.baseSeq.Int64) > r.f.seq
+		runs, err := streamRuns(ctx, e.DB, r.device, r.scope)
+		if err != nil {
+			return err
+		}
+		for _, run := range runs {
+			reached = reached || (run.last == r.f.seq && run.hash == r.f.hash)
+			beyond = beyond || (run.first <= r.f.seq && r.f.seq < run.last)
+		}
+		if !reached && beyond {
 			raw, err := e.Tr.GetLimited(ctx, layout.SegmentPath(r.device, r.scope, r.f.seq), segment.MaxFile)
 			switch {
 			case err != nil && ctx.Err() != nil:

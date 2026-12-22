@@ -35,6 +35,10 @@ const (
 	ReplayDifferent
 	// ReplayEqual: the replay yields the state of C.
 	ReplayEqual
+	// ReplayVoidUnproven: C covers a void segment, whose effects its state
+	// could hold, and there is no replay from a snapshot that provably covers
+	// none (ADR 0010, section 4).
+	ReplayVoidUnproven
 )
 
 // ReplayResult is the outcome of compareReplay. It names files, streams and,
@@ -82,10 +86,32 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 // than c by its HLC, as on joining (ADR 0005 section 6: "an older usable
 // snapshot S0 that it covers"). floors are the floors of the scope's entry
 // in the pinned enrollment checkpoint, or nil without one (replayBase).
+//
+// If the replay meets a void segment, S0 has to provably cover none: a second
+// replay from such a base decides, or the result is ReplayVoidUnproven.
 func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor) (ReplayResult, error) {
-	files, err := e.listSegments(ctx)
+	res, voids, err := e.replayFrom(ctx, chain, s, c, older, floors, false)
+	if err != nil || !voids {
+		return res, err
+	}
+	proof, _, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
 	if err != nil {
 		return ReplayResult{}, err
+	}
+	if proof.Verdict != ReplayEqual && proof.Verdict != ReplayDifferent {
+		return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts}, nil
+	}
+	proof.FloorConflicts = res.FloorConflicts
+	return proof, nil
+}
+
+// replayFrom makes one replay for compareReplayFrom and reports whether it
+// passed a void segment. With proof set, only a snapshot that provably covers
+// no void segment is taken as S0.
+func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool) (res ReplayResult, voids bool, err error) {
+	files, err := e.listSegments(ctx)
+	if err != nil {
+		return res, false, err
 	}
 	segs := map[string]map[uint64]string{}
 	for d, byScope := range files {
@@ -93,14 +119,14 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 			segs[d] = byScope[s]
 		}
 	}
-	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors)
+	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors, proof)
 	if err != nil {
-		return ReplayResult{}, err
+		return res, false, err
 	}
 	if s0 == nil {
-		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
+		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, false, nil
 	}
-	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts}
+	res = ReplayResult{Base: s0.path, FloorConflicts: conflicts}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
 		to := c.hdr.Streams[d]
@@ -111,24 +137,27 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 			path, ok := segs[d][seq]
 			if !ok {
 				res.Verdict = ReplaySegmentMissing
-				return res, nil
+				return res, voids, nil
 			}
 			raw, err := e.Tr.Get(ctx, path)
 			if errors.Is(err, transport.ErrNotExist) {
 				res.Verdict = ReplaySegmentMissing
-				return res, nil
+				return res, voids, nil
 			}
 			if err != nil {
-				return ReplayResult{}, err
+				return ReplayResult{}, false, err
 			}
 			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
 			if err != nil {
-				return ReplayResult{}, err
+				return ReplayResult{}, false, err
 			}
-			if chk.verdict != accept {
+			// A void segment is passed over; it has no ops. No honest frontier
+			// names one.
+			if chk.verdict != accept && (chk.verdict != void || seq == to.Seq) {
 				res.Verdict = ReplaySegmentInvalid
-				return res, nil
+				return res, voids, nil
 			}
+			voids = voids || chk.verdict == void
 			for _, o := range chk.ops {
 				changes = append(changes, replica.FromOp(o, chk.clockEpoch, d))
 			}
@@ -139,20 +168,20 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 		if to.Seq > 0 && prev != frontierHash(to) {
 			res.Device, res.Seq = d, to.Seq
 			res.Verdict = ReplaySegmentInvalid
-			return res, nil
+			return res, voids, nil
 		}
 	}
 	res.Device, res.Seq = "", 0
 	diff, err := replica.CompareReplay(ctx, s, c.state, s0.state, changes)
 	if err != nil {
-		return ReplayResult{}, err
+		return ReplayResult{}, false, err
 	}
 	if diff != nil {
 		res.Verdict, res.Diff = ReplayDifferent, diff
-		return res, nil
+		return res, voids, nil
 	}
 	res.Verdict = ReplayEqual
-	return res, nil
+	return res, voids, nil
 }
 
 // replayBase returns S0 for c: the oldest snapshot of s other than c that
@@ -167,8 +196,9 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 // base it was refused as is never used either (searchBase, pinnedSnapshot).
 // A skipped snapshot is still a signed contradiction of the verified state:
 // replayBase returns those it skipped before S0, oldest first, and the
-// caller reports them with a security warning (replayAccepts).
-func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor) (*base, []FloorConflict, error) {
+// caller reports them with a security warning (replayAccepts). With proof set,
+// S0 must provably cover no void segment.
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, nil, err
@@ -188,7 +218,7 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 		// b is also set for a snapshot that fails §15.1 only at the cutoff of
 		// a revoked device (snapCutoff): never S0, but reported like a valid
 		// one when it names a floor lowered to that cutoff with another hash.
-		b, issue, err := e.checkSnapshot(ctx, chain, cand.en, raw)
+		b, issue, err := e.examineSnapshot(ctx, chain, cand.en, raw, proof)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -120,6 +120,13 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
 		return err
 	}
+	// Neither may what stopped a stream: it is checked once more (§13.2). The
+	// failures stay counted, so that what is still invalid stops it at once.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sync_streams SET status = 'waiting' WHERE status = 'quarantined'
+		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
+		return err
+	}
 	// Of a fork that was already decided when this device saw it, one version
 	// next to each of the chain's is enough: the engine only needs to know
 	// from which version number on a snapshot may stem from a lost branch. No
