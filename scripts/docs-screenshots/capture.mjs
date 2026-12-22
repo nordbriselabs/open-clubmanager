@@ -207,15 +207,16 @@ function forkStatus() {
     const [chair, deputy, treasurer] = LANG === 'de'
         ? [['Petra Beispiel', 'Laptop Petra'], ['Max Muster', 'Laptop Max'], ['Kim Kassier', 'PC Kasse']]
         : [['Pat Example', 'Laptop Pat'], ['Max Sample', 'Laptop Max'], ['Kim Cash', 'Treasurer PC']];
-    const device = ([person, deviceName], id, role, active, me = false) =>
-        ({ deviceId: `01a1d0c5-0000-7000-8000-000000${id}`, person, deviceName, role, active, me });
+    // Made-up ids in the format of real ones.
+    const [chairId, deputyId, treasurerId] = ['k3vq7mzt2hbx5nwrd6yfacgj4e', 'w5rj2cxp7tkd4gqnz3mhvybf6a', 'b7hy4fnqs2wm6xtdk5zcrgjv3i'];
+    const device = ([person, deviceName], deviceId, role, active, me = false) => ({ deviceId, person, deviceName, role, active, me });
     const list = (deputyActive) => [
-        device(chair, '4e81a7', 'board', true, true),
-        device(treasurer, 'c0392d', 'treasurer', true),
-        device(deputy, '7b15f2', 'board', deputyActive),
+        device(chair, chairId, 'board', true, true),
+        device(treasurer, treasurerId, 'treasurer', true),
+        device(deputy, deputyId, 'board', deputyActive),
     ];
-    const branch = (id, own, [author], authorId, createdAt, devices) =>
-        ({ id, version: 4, own, author, authorDeviceId: `01a1d0c5-0000-7000-8000-000000${authorId}`, createdAt, devices });
+    const branch = (id, own, [author], authorDeviceId, createdAt, devices) =>
+        ({ id, version: 4, own, author, authorDeviceId, createdAt, devices });
     return {
         mode: 'member', locked: false, isAdmin: true, role: 'board', person: chair[0], deviceName: chair[1],
         permissions: Object.fromEntries(['membersCore', 'membersContact', 'membersBank', 'finance', 'inventory', 'admin'].map((area) => [area, 'write'])),
@@ -224,8 +225,8 @@ function forkStatus() {
         aclFork: {
             version: 4, rootConflict: false, truncated: false,
             branches: [
-                branch('a', true, chair, '4e81a7', '2026-10-30T17:12:00Z', list(false)),
-                branch('b', false, deputy, '7b15f2', '2026-10-30T18:40:00Z', list(true)),
+                branch('a', true, chair, chairId, '2026-10-30T17:12:00Z', list(false)),
+                branch('b', false, deputy, deputyId, '2026-10-30T18:40:00Z', list(true)),
             ],
         },
     };

@@ -25,6 +25,7 @@ export default function CollaborationBanner() {
     if (status.syncBlocked || status.aclFork) {
         return (
             <Stack spacing={1} sx={{ mb: 2 }}>
+                {status.mode === 'revoked' && <Alert severity="error">{t('collaboration.status.revoked')}</Alert>}
                 {status.syncBlocked && <Alert severity="error">{t('collaboration.status.syncBlocked')}</Alert>}
                 {status.aclFork && <AclForkAlert fork={status.aclFork} onResolve={() => navigate('/collaboration/recover')} />}
             </Stack>

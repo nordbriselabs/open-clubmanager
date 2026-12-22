@@ -6,14 +6,14 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 ## Nächste Version – mehrere Gerätelisten halten den Datenaustausch an
 
-**Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die ein nicht mehr vertrauenswürdiges Vorstandsgerät entfernt haben
+**Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die einem nicht mehr vertrauenswürdigen Gerät den Zugriff oder die Rolle Vorstand entzogen haben
 **Aufwand:** ca. 10 Minuten, ihr braucht den Notfallschlüssel
 
 ### Was ändert sich?
 
 Haben zwei Vorstandsgeräte unabhängig voneinander geändert, wer Zugriff hat, gibt es zwei Gerätelisten. Frühere Versionen haben sich stillschweigend für eine davon entschieden. Das konnte die falsche sein, zum Beispiel die eines entfernten Geräts. Ab dieser Version hält der Datenaustausch in diesem Fall an, bis jemand mit dem [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) die richtige Liste gewählt hat.
 
-Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann steht der Datenaustausch nach dem Update, bis der Notfallschlüssel einmal verwendet wurde. Es gehen keine Daten verloren.
+Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann steht der Datenaustausch nach dem Update, bis der Notfallschlüssel einmal verwendet wurde. Bis dahin arbeitet jedes Gerät mit seinen Daten weiter und behält seine Änderungen. Die Änderungen eines Geräts, das in der gewählten Liste entfernt ist oder weniger Rechte hat, übernehmen die anderen danach nicht oder nur zum Teil.
 
 ### Vor dem Update
 
@@ -23,7 +23,7 @@ Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann ste
 ### Nach dem Update
 
 1. Zeigt die App „Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“, geht nach der [Anleitung zum Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) vor. Sonst ist nichts zu tun.
-2. Habt ihr früher ein Vorstandsgerät entfernt, dem ihr nicht mehr vertraut, [verwendet den Notfallschlüssel jetzt noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
+2. Habt ihr früher ein Vorstandsgerät entfernt, dem ihr nicht mehr vertraut, oder ihm die Rolle Vorstand entzogen: Prüft, dass die Person keinen Zugriff mehr auf den Ordner hat, und [verwendet den Notfallschlüssel dann noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
 
 ### Zusammenarbeit
 

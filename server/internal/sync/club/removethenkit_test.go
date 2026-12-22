@@ -77,3 +77,33 @@ func TestKitAfterRemovalStopsCompetitor(t *testing.T) {
 		})
 	}
 }
+
+// A device that lost the board role can compete the same way, because it was
+// an admin device in the version before (acl.Verify, rule 3). The guide names
+// the same way out for it.
+func TestKitAfterDemotionStopsCompetitor(t *testing.T) {
+	for _, kit := range []bool{true, false} {
+		s := newForkSetup(t)
+		head, err := s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kit {
+			head = s.a.recover(s.kit, "")
+		}
+		s.publish(s.signed(s.c, s.base, 7, nil))
+		for _, n := range []*node{s.a, s.b} {
+			n.refresh()
+			if !kit {
+				if n.club.Fork() == nil {
+					t.Errorf("%s does not stop without the kit", n.name)
+				}
+				continue
+			}
+			n.mustFollow(head)
+			if n.club.Head().IsAdmin(s.c.dev.ID) {
+				t.Errorf("%s: c is an admin device again", n.name)
+			}
+		}
+	}
+}

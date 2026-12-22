@@ -3,7 +3,7 @@ import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Stack
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
-    AccessListFork, CollaborationError, FolderInfo, getLocalData, getStatus, recoverClub, syncNow,
+    AccessListFork, CollaborationError, CollaborationStatus, FolderInfo, getLocalData, getStatus, recoverClub, syncNow,
 } from '../../api/collaboration';
 import AclForkAlert from '../../components/collaboration/AclForkAlert';
 import BranchChoice from '../../components/collaboration/BranchChoice';
@@ -12,10 +12,14 @@ import { useErrorText } from '../../components/collaboration/common';
 import { useCollaboration } from '../../context/CollaborationContext';
 import WizardFrame from './WizardFrame';
 
-/** Names the branches of a fork; an id stands for the content of its branch. */
-const forkKey = (f?: AccessListFork) => (f ? f.branches.map((b) => b.id).sort().join() : '');
+/** Names what the person is shown of a fork; an id stands for the content of its branch. */
+const forkKey = (f?: AccessListFork) =>
+    (f ? [f.rootConflict, f.truncated, ...f.branches.map((b) => b.id).sort()].join() : '');
 
-type Notice = 'found' | 'changed' | 'gone' | 'reload' | 'open';
+/** Reports that st says nothing about a fork, because the club is not open. */
+const forkUnknown = (st: CollaborationStatus | null) => !st || st.locked || !!st.storageError;
+
+type Notice = 'found' | 'changed' | 'gone' | 'open';
 
 /**
  * UX F12: use the emergency key to become an admin device. During a fork of
@@ -41,6 +45,10 @@ export default function RecoverWizard() {
     const [fork, setFork] = useState<AccessListFork | undefined>(status?.aclFork);
     const [branch, setBranch] = useState('');
     const [notice, setNotice] = useState<Notice | ''>('');
+    // Device without a club whose shown branches are out of date: the next
+    // attempt reads the folder again, and without a fork it recovers at once.
+    const [stale, setStale] = useState(false);
+    const [staleConfirmed, setStaleConfirmed] = useState(false);
 
     useEffect(() => {
         if (needsFolder) getLocalData().then((r) => setHasLocalData(r.hasLocalData), () => {});
@@ -50,15 +58,18 @@ export default function RecoverWizard() {
     useEffect(() => { refresh(); }, [refresh]);
 
     /** Shows next and drops the choice: the person has to choose again. */
-    const showFork = (next: AccessListFork | undefined, why: Notice) => {
+    const showFork = (next: AccessListFork | undefined, why: Notice | '') => {
         setFork(next);
         setBranch('');
         setNotice(why);
+        setStale(false);
+        setStaleConfirmed(false);
     };
 
-    /** Shows the branches of next unless they are shown already; reports whether they were not. */
-    const adoptFork = (next?: AccessListFork): boolean => {
-        if (forkKey(next) === forkKey(fork)) return false;
+    /** Shows the branches in st unless they are shown already; reports whether they were not. */
+    const adoptFork = (st: CollaborationStatus | null): boolean => {
+        const next = st?.aclFork;
+        if (forkKey(next) === forkKey(fork) || (!next && forkUnknown(st))) return false;
         showFork(next, !next ? 'gone' : fork ? 'changed' : 'found');
         return true;
     };
@@ -67,15 +78,12 @@ export default function RecoverWizard() {
     // its answer decides then.
     const statusFork = forkKey(status?.aclFork);
     useEffect(() => {
-        if (!needsFolder && !busy) adoptFork(status?.aclFork);
-    }, [statusFork, needsFolder]);
+        if (!needsFolder && !busy) adoptFork(status);
+    }, [statusFork, forkUnknown(status), needsFolder]);
 
     // On a device without a club the branches belong to the club in the chosen folder.
     useEffect(() => {
-        if (!needsFolder) return;
-        setFork(undefined);
-        setBranch('');
-        setNotice('');
+        if (needsFolder) showFork(undefined, '');
     }, [folder?.path]);
 
     const showError = async (e: unknown) => {
@@ -94,14 +102,28 @@ export default function RecoverWizard() {
         let next = (e as CollaborationError).aclFork;
         if (!needsFolder) {
             try {
-                next = (await getStatus()).aclFork ?? next;
+                const st = await getStatus();
+                if (!st.aclFork && forkUnknown(st)) {
+                    // Keep what is shown; the choice is checked again when sent.
+                    setBranch('');
+                    setError(errorText(e));
+                    return;
+                }
+                next = st.aclFork ?? next;
             } catch (statusError) {
                 setBranch('');
                 setError(errorText(statusError));
                 return;
             }
         }
-        showFork(next, next ? (fork ? 'changed' : 'found') : needsFolder ? 'reload' : 'gone');
+        if (next) {
+            showFork(next, fork ? 'changed' : 'found');
+        } else if (needsFolder) {
+            showFork(undefined, '');
+            setStale(true);
+        } else {
+            showFork(undefined, 'gone');
+        }
     };
 
     const submit = async () => {
@@ -111,7 +133,7 @@ export default function RecoverWizard() {
         try {
             // Without a choice the server continues this device's own branch.
             // So look for a fork first, and only send what is on the screen.
-            if (!needsFolder && adoptFork((await syncNow()).aclFork)) return;
+            if (!needsFolder && adoptFork(await syncNow())) return;
             const club = folder ? joinFolderClub(folder) : undefined;
             const st = await recoverClub({
                 folder: needsFolder ? club?.path ?? folder?.path : undefined,
@@ -148,13 +170,13 @@ export default function RecoverWizard() {
         );
     }
 
-    const ready = kit.trim() && person.trim() && password && (!needsFolder || folderUsable(folder, 'join')) && (!hasLocalData || replaceLocal)
-        && (!fork || fork.branches.some((b) => b.id === branch));
+    const ready = kit.trim() && person.trim() && password && (!needsFolder || folderUsable(folder, 'join')) && (!needsFolder || !hasLocalData || replaceLocal)
+        && (!stale || staleConfirmed) && (!fork || fork.branches.some((b) => b.id === branch));
 
     return (
         <WizardFrame title={t('collaboration.recover.title')}>
             <Stack spacing={2} component="form" onSubmit={(e: React.FormEvent) => { e.preventDefault(); submit(); }}>
-                {fork && <AclForkAlert fork={fork} />}
+                {fork && <AclForkAlert fork={fork} withoutClub={needsFolder} />}
                 <Alert severity="warning">{t(fork ? 'collaboration.recover.introFork' : 'collaboration.recover.intro')}</Alert>
                 {fork && <BranchChoice fork={fork} value={branch} onChange={setBranch} disabled={busy} />}
                 <TextField id="collab-recover-kit" label={t('collaboration.recover.kitLabel')} value={kit}
@@ -186,6 +208,16 @@ export default function RecoverWizard() {
                 {/* Next to the button, where the person looks after a click. */}
                 <Box aria-live="polite">
                     {notice && <Alert severity={notice === 'gone' ? 'info' : 'warning'}>{t(`collaboration.recover.notice.${notice}`)}</Alert>}
+                    {stale && (
+                        <Alert severity="warning">
+                            <Typography variant="body2">{t('collaboration.recover.stale')}</Typography>
+                            {hasLocalData && <Typography variant="body2" sx={{ mt: 0.5 }}>{t('collaboration.recover.staleLocalData')}</Typography>}
+                            <FormControlLabel
+                                control={<Checkbox id="collab-recover-stale" checked={staleConfirmed} disabled={busy} onChange={(e) => setStaleConfirmed(e.target.checked)} />}
+                                label={t('collaboration.recover.staleConfirm')}
+                            />
+                        </Alert>
+                    )}
                 </Box>
                 {error && <Alert severity="error">{error}</Alert>}
                 <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
