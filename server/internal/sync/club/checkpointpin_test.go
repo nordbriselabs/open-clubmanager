@@ -788,6 +788,7 @@ func TestCheckPinnedChain(t *testing.T) {
 		{"fork below, root later", accepted, []*acl.Version{a1, other(2, "d"), other(3, "d"), v(4, acl.AuthorRoot)}, true},
 		{"fork below, root before", accepted, []*acl.Version{v(1, acl.AuthorRoot), other(2, "d"), other(3, "d"), other(4, "d")}, false},
 		{"resolution accepted before", []*acl.Version{a1, other(2, acl.AuthorRoot), other(3, "d")}, []*acl.Version{a1, other(2, acl.AuthorRoot), other(3, "d"), v(4, "d")}, true},
+		{"resolution to a shorter chain accepted before", []*acl.Version{a1, other(2, acl.AuthorRoot)}, []*acl.Version{a1, other(2, acl.AuthorRoot), other(3, "d")}, true},
 		{"no accepted chain", []*acl.Version{a1}, []*acl.Version{a1, a2, other(3, "d")}, false},
 	} {
 		err := checkPinnedChain(tc.accepted, tc.chain, 3, a3.Sum)

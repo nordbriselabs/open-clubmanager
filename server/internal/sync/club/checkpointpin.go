@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -375,10 +376,7 @@ func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byt
 	if uint64(len(chain)) < pinned || chain[pinned-1].Sum == sum {
 		return nil
 	}
-	if uint64(len(accepted)) < pinned {
-		return fmt.Errorf("%w: no accepted chain up to the pinned ACL version %d", acl.ErrRollback, pinned)
-	}
-	for i := range pinned {
+	for i := range min(pinned, uint64(len(accepted))) {
 		if chain[i].Sum == accepted[i].Sum {
 			continue
 		}
@@ -390,8 +388,14 @@ func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byt
 		return fmt.Errorf("%w: ACL version %d differs from the accepted one and no root-signed version selects it", acl.ErrRollback, i+1)
 	}
 	// The accepted chain left the pinned version through a root-signed
-	// resolution before, and the new chain keeps it.
-	return nil
+	// resolution before, and the new chain keeps it. The resolution may have
+	// led to a chain that ended below the pinned version.
+	if uint64(len(accepted)) >= pinned || slices.ContainsFunc(accepted, func(v *acl.Version) bool {
+		return v.ACL.Version > 1 && v.Author == acl.AuthorRoot
+	}) {
+		return nil
+	}
+	return fmt.Errorf("%w: no accepted chain up to the pinned ACL version %d", acl.ErrRollback, pinned)
 }
 
 // pinnedACL returns the ACL version and hash of the pinned checkpoint body.

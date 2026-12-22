@@ -293,7 +293,8 @@ func TestForkKitUsedOnBothBranches(t *testing.T) {
 	x, y := s.signed(s.a, s.base, 7, nil), s.signed(s.c, s.base, 8, nil)
 	s.publish(x)
 	s.a.refresh()
-	s.publish(y, s.rootSigned(x, 9), s.rootSigned(y, 10))
+	rx := s.rootSigned(x, 9)
+	s.publish(y, rx, s.rootSigned(y, 10))
 	all := []*node{s.a, s.b, s.c}
 	for _, n := range all {
 		n.refresh()
@@ -302,7 +303,7 @@ func TestForkKitUsedOnBothBranches(t *testing.T) {
 		}
 	}
 	s.a.mustFork(x)
-	v := s.a.recover(s.kit, "")
+	v := s.a.recover(s.kit, rx.Hash())
 	if v.ACL.Version != 6 || s.a.club.Chain()[3].Sum != x.Sum {
 		t.Fatalf("resolution v%d", v.ACL.Version)
 	}
@@ -446,6 +447,106 @@ func TestForkBranchHasToBeNamed(t *testing.T) {
 	if _, err := s.a.club.Recover(ctx, s.kit, "", "", x.Hash()); !errors.Is(err, ErrUnknownBranch) {
 		t.Fatalf("choice after the decision: %v", err)
 	}
+}
+
+// The own branch has a version this device stopped before: it is not
+// confirmed silently, the person names the branch.
+func TestForkOwnBranchWentOn(t *testing.T) {
+	s := newForkSetup(t)
+	x, y := s.signed(s.a, s.base, 7, nil), s.signed(s.c, s.base, 8, nil)
+	s.publish(x)
+	s.a.refresh()
+	x2 := s.signed(s.c, x, 9, nil)
+	s.publish(y, x2)
+	s.a.refresh()
+	s.a.mustFork(x)
+	if _, err := s.a.club.Recover(ctx, s.kit, "", "", ""); !errors.Is(err, ErrACLFork) {
+		t.Fatalf("without a branch: %v", err)
+	}
+	s.a.mustFollow(s.a.recover(s.kit, x2.Hash()))
+}
+
+// If the first version of the recovery is published and a further one
+// fails, the device is in the access list: it keeps the club, shows the
+// fork, and the recovery is repeated there.
+func TestRecoverNewKeepsClubAfterPublishing(t *testing.T) {
+	s := newForkSetup(t)
+	x, y := s.signed(s.a, s.base, 7, nil), s.signed(s.c, s.base, 8, nil)
+	low := s.signed(s.c, y, 22, nil)
+	s.publish(x, y, low)
+	for i := range uint64(2) {
+		v := s.signed(s.c, y, 20+i, nil)
+		s.publish(v)
+		for j := range uint64(3) {
+			v = s.rootSigned(v, 30+j)
+			s.publish(v)
+		}
+	}
+	d := newNode(t, "d", s.mem)
+	n := 0
+	offline := &failBefore{Transport: s.mem, part: "acl/00000007", fn: func(string) error { n++; return errors.New("folder offline") }}
+	c, v, err := RecoverNew(ctx, d.conn, d.dev, offline, s.kit, "D", "PC", low.Hash())
+	if n == 0 {
+		t.Fatal("setup: the second version did not fail")
+	}
+	if err != nil || c == nil || v == nil || c.Fork() == nil {
+		t.Fatalf("club not kept: %v", err)
+	}
+	offline.part = ""
+	d.club = c
+	d.recover(s.kit, v.Hash())
+	if c.Fork() != nil || !c.Head().IsAdmin(d.dev.ID) {
+		t.Fatalf("after the second attempt: %+v", c.Fork())
+	}
+
+	// Already listed, and only the branch is missing: kept as well.
+	s2 := newForkSetup(t)
+	s2.publish(s2.signed(s2.a, s2.base, 7, nil), s2.signed(s2.c, s2.base, 8, nil))
+	if err := s2.b.club.forgetNew(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c, v, err = RecoverNew(ctx, s2.b.conn, s2.b.dev, s2.mem, s2.kit, "B", "PC", "")
+	if !errors.Is(err, ErrACLFork) || c == nil || v != nil || queryInt(t, s2.b.conn, `SELECT COUNT(*) FROM sync_club`) != 1 {
+		t.Fatalf("listed device: %v, %v", c, err)
+	}
+}
+
+// The kit was used on both sides of a fork below the branch that wins the
+// outer one: a device with a pinned checkpoint keeps its chain and goes on
+// refreshing, also when the competing version itself is root-signed. After
+// the decision it follows a chain that is shorter than its pinned version.
+func TestPinnedDeviceWithTiedDecision(t *testing.T) {
+	s := newForkSetup(t)
+	c1, c2 := s.rootSigned(s.base, 7), s.signed(s.a, s.base, 8, nil)
+	s.publish(c2)
+	s.a.refresh()
+	d := s.joins(s.a, "d") // pins version 5, on c2
+	pinned := d.club.Head()
+	if pinned.ACL.Version != 5 {
+		t.Fatalf("setup: v%d", pinned.ACL.Version)
+	}
+	p, q := s.signed(s.a, c1, 9, nil), s.signed(s.a, c1, 10, nil)
+	s.publish(c1, p, q, s.rootSigned(p, 11), s.rootSigned(q, 12))
+	d.refresh()
+	d.mustFork(pinned)
+
+	s = newForkSetup(t)
+	x, y := s.signed(s.a, s.base, 7, nil), s.signed(s.c, s.base, 8, nil)
+	s.publish(x)
+	s.a.refresh()
+	if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer); err != nil {
+		t.Fatal(err)
+	}
+	d = s.joins(s.a, "d") // pins version 6, on x
+	root := s.rootSigned(y, 9)
+	s.publish(y, root)
+	d.refresh()
+	d.mustFollow(root)
+	next := s.signed(s.c, root, 10, nil)
+	last := s.signed(s.c, next, 11, nil)
+	s.publish(next, last)
+	d.refresh()
+	d.mustFollow(last)
 }
 
 // A device that types its confirmation code while the ACL is forked waits

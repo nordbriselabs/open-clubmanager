@@ -403,7 +403,8 @@ In detail (issue #497):
   root-signed version number wins; with equal numbers the fork stays open
   until the root key signs a higher version. Versions signed by admin devices
   never count for this, so nobody without the root key can overturn a
-  decision. The result depends only on the set of files, not on their order.
+  decision. The result depends only on the set of files, not on their order
+  ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md)).
 - **While a fork is open**, a device that had accepted versions beyond the
   fork point keeps exactly those; any other device ends its chain before the
   fork. Nobody writes an ACL version without the root key, approves a device,
@@ -420,8 +421,10 @@ In detail (issue #497):
   about the fork. A folder transport cannot prevent that, as it cannot prove
   that nothing is withheld ([§8.4](#84-rollback-protection)).
 - **Resolving.** The recovery kit ([§17.5](#175-recovery)) on a member device
-  continues the branch that device follows, unless the person names another
-  one; on a device that follows none the person has to name it. The device
+  continues the version that device has accepted, unless the person names
+  another branch. The person has to name it on a device that follows none, and
+  where the device's branch holds later versions than it accepted. The kit and
+  the choice are checked before a new device clears local data. The device
   writes the versions of the chosen branch again if they are missing in the
   folder, then the root-signed version, and further root-signed versions
   without changes while a competing branch has an equal or higher one.
@@ -543,6 +546,23 @@ behaviour only; files and formats do not change.
   1. create a new epoch for `S`,
   2. wrap the new key for all remaining readers and `root`,
   3. publish the new epoch in the next ACL version.
+- The new epoch is the first one after the current epoch for which the folder
+  holds **no file at all**, with a new key; it can be more than one higher
+  ([§8.2](#82-validity) rule 4). Files under an earlier epoch come from a branch
+  that lost a fork ([§8.3](#83-concurrent-acl-edits)), an aborted attempt or
+  somebody else, and MUST NOT be replaced. Only when they are byte for byte the
+  device's own of an unpublished attempt, for recipients that all remain, is
+  that epoch used. `key_checks` commits for every skipped epoch to the key of
+  the lost branch if the device has it, else to a key it keeps. At most 64
+  epochs are skipped; beyond that the change fails. Nothing is ever encrypted
+  with the key of a skipped epoch (one that no version of the chain has as its
+  current epoch), so a device that lacks it can still grant read on `S`.
+- An ACL version MUST NOT be published unless the key files of its new epochs
+  hold exactly the bytes its author wrote, read back directly before. The
+  author keeps each new key until the accepted ACL commits to it and it is
+  stored. **Limit:** where another file lies under a skipped epoch, its
+  recipient reports a wrong key although nothing needs it. Reasons and
+  alternatives: [ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md).
 - Writers MUST encrypt new segments with the current epoch from the newest
   ACL they know.
 - A segment encrypted with an older epoch is still accepted if its author was
@@ -1806,6 +1826,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
+| `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |

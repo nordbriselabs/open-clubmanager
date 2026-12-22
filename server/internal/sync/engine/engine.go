@@ -142,11 +142,11 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		return nil, club.ErrSyncBlocked
 	}
 	rep := &Report{}
-	chain := e.Club.Chain()
-	if len(chain) == 0 || e.Club.Status() != club.StatusMember {
+	chain, status, fork := e.Club.Accepted()
+	if len(chain) == 0 || status != club.StatusMember {
 		return rep, nil
 	}
-	if e.Club.Fork() != nil {
+	if fork != nil {
 		return nil, club.ErrACLFork
 	}
 	head := chain[len(chain)-1]

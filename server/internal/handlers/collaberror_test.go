@@ -30,6 +30,7 @@ func TestCollabErrorApproval(t *testing.T) {
 		{club.ErrACLFork, "ACL_FORK", ""},
 		{club.ErrUnknownBranch, "ACL_BRANCH_UNKNOWN", ""},
 		{acl.ErrLostConcurrent, "ACL_CHANGE_LOST", ""},
+		{club.ErrKeyConflict, "KEY_CONFLICT", ""},
 		{club.ErrAlreadyListed, "ALREADY_LISTED", ""},
 		{errors.Join(club.ErrCheckpointReplaced, errors.New("folder offline")), "CHECKPOINT_REPLACED", ""},
 		{errors.Join(club.ErrCheckpointSuperseded), "CHECKPOINT_SUPERSEDED", ""},

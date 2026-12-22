@@ -43,9 +43,10 @@ var (
 	// ErrMissingKey is returned when a scope key needed for an action is not
 	// available on this device.
 	ErrMissingKey = errors.New("club: scope key not available")
-	// ErrKeyConflict is returned when a key file of a new epoch already
-	// exists although this device did not write it.
-	ErrKeyConflict = errors.New("club: key file of a new epoch already exists")
+	// ErrKeyConflict is returned when a key file of a new epoch is not the
+	// one this device wrote, or when too many epochs are occupied. No ACL
+	// version was published; a retry takes the next free epoch.
+	ErrKeyConflict = errors.New("club: a key file in the folder is not the one this device wrote")
 )
 
 // Status of this device in its club, as stored in sync_club.
@@ -736,17 +737,17 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResu
 				if c.verifyWrapped(wrapped, s, e, check) == nil {
 					continue
 				}
-				// Cached key does not match this chain (e.g. after a reorg).
-				if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_keys WHERE scope = ? AND epoch = ?`, s, e); err != nil {
-					return err
-				}
+				// The cached key is of another branch. It stays until a matching
+				// one is here; every use checks it against the ACL.
 			}
 			if !readable {
 				continue
 			}
 			wrapped, err = c.tr.Get(ctx, layout.KeyPath(s, e, c.dev.ID))
 			if errors.Is(err, transport.ErrNotExist) {
-				res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
+				if !skippedEpoch(c.chain, s, e) {
+					res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
+				}
 				continue
 			}
 			if err != nil {
@@ -756,7 +757,7 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResu
 				res.BadKeys = append(res.BadKeys, KeyRef{s, e})
 				continue
 			}
-			if _, err := c.db.ExecContext(ctx, `INSERT INTO sync_keys (scope, epoch, wrapped) VALUES (?, ?, ?)`, s, e, wrapped); err != nil {
+			if err := c.storeKey(ctx, s, e, wrapped, false); err != nil {
 				return err
 			}
 		}
@@ -780,18 +781,6 @@ func (c *Club) verifyWrapped(wrapped []byte, s db.Scope, e uint64, check string)
 	}
 	defer clear(k)
 	return keys.Verify(s, e, k, check)
-}
-
-// settleDrafts drops epoch key drafts once the accepted chain contains their
-// epoch, with this key or with a concurrent admin's one.
-func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
-	for _, s := range db.Scopes {
-		if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_key_drafts WHERE scope = ? AND epoch <= ?`,
-			s, head.Epochs[s]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ScopeKey returns K(scope, epoch), verified against the accepted ACL.

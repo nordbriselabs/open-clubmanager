@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -40,6 +41,46 @@ func (c *Club) Fork() *acl.Fork {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.fork
+}
+
+// Accepted returns the accepted chain, the status and the undecided fork as
+// they are at one moment: read one by one, a refresh in between could pair a
+// chain with the state of another.
+func (c *Club) Accepted() (chain []*acl.Version, status string, fork *acl.Fork) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.chain), c.status, c.fork
+}
+
+// CheckRecovery checks, without changing anything, what RecoverNew needs
+// from the person: a recovery kit of the club in tr and, during an ACL fork,
+// the branch to continue. The caller runs it before it clears local data to
+// make room for the club.
+func CheckRecovery(ctx context.Context, tr transport.Transport, kitText, branch string) error {
+	g, _, _, err := fetchGenesis(ctx, tr)
+	if err != nil {
+		return err
+	}
+	c := &Club{tr: tr, genesis: g}
+	kit, err := c.openKit(kitText)
+	if err != nil {
+		return err
+	}
+	defer kit.Wipe()
+	cands, err := c.remoteCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := acl.Resolve(g, cands, nil)
+	if err != nil {
+		return err
+	}
+	c.chain, c.fork = res.Chain, res.Fork
+	head, err := c.baseVersion(kit.Root, branch)
+	if err == nil && head == nil {
+		err = ErrNotMember
+	}
+	return err
 }
 
 // branchCandidates selects the remembered versions for cachedCandidates.
@@ -108,9 +149,10 @@ func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch st
 
 // baseVersion returns the version the next ACL version follows: the head,
 // or during a fork, which only the root key may continue, the end of the
-// branch with the hash branch. Without a hash it is the branch this device
-// already follows; a device that follows none, or whose branch forked again,
-// has to name one.
+// branch with the hash branch. Without a hash it is this device's own head,
+// if that is the end of a branch. Otherwise the person has to name one: the
+// device follows no branch, or its branch holds later versions it stopped
+// before, which nobody has agreed to on this device.
 func (c *Club) baseVersion(root *identity.KeyPair, branch string) (*acl.Version, error) {
 	if c.fork == nil {
 		if head := c.head(); head == nil || branch == "" || branch == head.Hash() {
@@ -121,7 +163,7 @@ func (c *Club) baseVersion(root *identity.KeyPair, branch string) (*acl.Version,
 	if root == nil {
 		return nil, &ForkError{c.fork}
 	}
-	if tip := c.fork.Tip(branch); tip != nil {
+	if tip := c.fork.Tip(branch); tip != nil && (branch != "" || tip.Sum == c.head().Sum) {
 		return tip.Version, nil
 	}
 	if branch != "" {

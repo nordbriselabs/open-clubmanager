@@ -80,6 +80,7 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrACLFork, http.StatusConflict, "ACL_FORK"},
 		{club.ErrUnknownBranch, http.StatusConflict, "ACL_BRANCH_UNKNOWN"},
 		{acl.ErrLostConcurrent, http.StatusConflict, "ACL_CHANGE_LOST"},
+		{club.ErrKeyConflict, http.StatusConflict, "KEY_CONFLICT"},
 		{club.ErrAlreadyListed, http.StatusConflict, "ALREADY_LISTED"},
 		{club.ErrCheckpointReplaced, http.StatusConflict, "CHECKPOINT_REPLACED"},
 		{club.ErrCheckpointSuperseded, http.StatusConflict, "CHECKPOINT_SUPERSEDED"},
@@ -215,7 +216,7 @@ func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 	if f == nil {
 		return nil
 	}
-	out := &openapi.AccessListFork{Version: int64(f.Version), RootConflict: f.RootConflict, Branches: []openapi.AccessListBranch{}}
+	out := &openapi.AccessListFork{Version: int64(f.Version), RootConflict: f.RootConflict, Truncated: f.Truncated, Branches: []openapi.AccessListBranch{}}
 	for _, b := range f.Branches {
 		out.Branches = append(out.Branches, openapi.AccessListBranch{
 			Id: b.ID, Version: int64(b.Version), Own: b.Own, AuthorDeviceId: b.AuthorID, Author: strPtr(b.Author),

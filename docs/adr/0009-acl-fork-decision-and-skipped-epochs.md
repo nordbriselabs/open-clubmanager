@@ -1,0 +1,103 @@
+# ADR 0009: Decision of an ACL fork and skipped key epochs
+
+- **Status:** Accepted
+- **Date:** 2026-12-22
+- **Issue:** #497
+- **Refines:** §8.3 and §9 of the
+  [sync protocol specification](../sync-protocol.md) (protocol version 1)
+- **Builds on:** [ADR 0005](0005-enrollment-checkpoint.md)
+
+## Context
+
+Since #497 devices stop at two competing versions of the access list (ACL)
+until the root key, which is in the recovery kit, extends one of them. Two
+questions were open:
+
+1. **The kit was used on several branches**, for example on two devices that
+   did not see each other's files yet. The specification had no rule.
+2. **Key files of a branch that lost.** A revocation starts a new epoch of
+   every scope the device could read and writes `keys/<scope>/<epoch>/…`
+   before the ACL version. If the root key then chooses the other branch, those
+   files stay, because key files are never deleted or replaced. Repeating the
+   revocation needed the same paths. The app skipped the existing files and
+   still published a version committing to its own new key, which nobody else
+   had. `key_checks` never changes afterwards, so the scope key was lost for
+   good and no device could admit a reader any more.
+
+## Decision
+
+### 1. The highest root-signed version decides
+
+At a fork the chain continues with the branch whose descendants hold the
+root-signed version with the highest version number. With equal numbers the
+fork stays open until the root key signs a higher version. A root-signed
+version that is itself one of the competing versions decides nothing.
+
+Only the root key can change such a decision, the result does not depend on
+the order in which files arrive, and no new field or format is needed. A use of
+the kit that did not know about another one can still outweigh it if its branch
+is longer; devices that change the branch record this and report it in the
+status.
+
+### 2. A new epoch is the first one without any file
+
+- The new **current epoch** of a scope is the first epoch after the current one
+  for which the folder holds no file at all, always with a new key. The key of
+  a lost branch is never used as the current one: devices of that branch may
+  have it.
+- Exception: files that are byte for byte this device's own, of an attempt that
+  never became an ACL version, are used again if all their recipients still get
+  the key.
+- Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
+  branch if the device has it and a known version of that branch commits to it,
+  else for a key the device keeps itself. Free paths under the epoch are
+  written, occupied ones left alone. No ACL version has a skipped epoch as its
+  current one, so nothing is ever encrypted with its key, and a device without
+  that key can still admit readers.
+- The exact text of every file of the current epoch is stored locally before it
+  is written, and read back directly before the ACL version is published. If
+  one differs or is missing, nothing is published; the next attempt takes the
+  next free epoch.
+- A drafted key is removed only once the same key is stored as an accepted one
+  and matches the ACL.
+- At most 64 epochs are skipped at once. Beyond that the change fails and
+  nothing is published.
+
+§8.2 rule 4 already allows epochs to grow by more than one, so older app
+versions accept these ACL versions.
+
+## Consequences
+
+- A revocation can be repeated after any fork, and no existing key file is
+  overwritten or deleted.
+- **A recipient of a foreign file under a skipped epoch reports a wrong key**
+  as long as the ACL commits to another key there. Nothing is encrypted with
+  that key, so no data is affected.
+- An app version from before this decision needs the keys of all epochs to
+  admit a reader. If it lacks the key of a skipped one, it has to be updated.
+- Someone with write access to the folder can force skipped epochs, and with
+  files under more than 64 epochs stop revocations until these files are
+  removed. Such a person can also delete the club's files; nothing is
+  disclosed.
+- A file that a cloud client replaces only **after** the ACL version was
+  published is not detected by its author. Its recipient reports a wrong key.
+- The check covers what the folder shows on this device. Files of another
+  device that have not arrived yet can still collide, as with every file.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Overwrite or delete the files of the lost branch | Files are written once (§6); cloud clients would bring back either version, and a device still on that branch would lose its key. |
+| Use the lost branch's key again | Its readers may include the device now being revoked. |
+| Put the ACL version or a random part into the key path | A new format that older devices cannot read. |
+| Always leave a fork open when the kit was used twice, whatever the numbers | Then no further use of the kit could ever decide it. |
+| Let the first or the smallest hash decide a tie | An arbitrary winner may drop a revocation unnoticed (§8.3). |
+
+## Hard limits
+
+- **User data belongs to the user.** Only public files that lie in the folder
+  anyway and age-encrypted keys are stored, on the device itself.
+- **Security first.** Every doubt about a key file stops the change before it
+  is published.
+- **No cost.** No service, account or dependency.

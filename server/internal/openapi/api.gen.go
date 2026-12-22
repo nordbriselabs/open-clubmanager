@@ -426,11 +426,14 @@ type AccessListBranch struct {
 // device is approved and no access changed; local work goes on and is
 // kept. `POST /collaboration/recover` with `aclBranch` decides.
 type AccessListFork struct {
-	// Branches The branch this device follows first, if it follows one; at most 20.
+	// Branches The branch this device follows first, if it follows one; at least one per author, others up to 20.
 	Branches []AccessListBranch `json:"branches"`
 
 	// RootConflict The recovery kit was already used for several of the branches; it has to be used again for the right one.
 	RootConflict bool `json:"rootConflict"`
+
+	// Truncated There are more branches than listed.
+	Truncated bool `json:"truncated"`
 
 	// Version Number of the competing versions.
 	Version int64 `json:"version"`
@@ -1314,9 +1317,10 @@ type PurgeListMember struct {
 // RecoverRequest defines model for RecoverRequest.
 type RecoverRequest struct {
 	// AclBranch During a fork of the access list, the `id` of the branch the club
-	// continues with. Without it the branch this device follows; a
-	// device that follows none gets 409 `ACL_FORK` with the branches in
-	// `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
+	// continues with. Without it this device's own access list; a
+	// device that follows no branch, or whose branch has newer
+	// versions than its own access list, gets 409 `ACL_FORK` with the
+	// branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
 	// longer, one of the fork; nothing was written.
 	AclBranch        *string `json:"aclBranch,omitempty"`
 	DeviceName       string  `json:"deviceName"`

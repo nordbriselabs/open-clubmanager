@@ -11,6 +11,39 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
+// Data goes on across a skipped epoch (§9): the remaining devices exchange
+// changes in the new one, and a device that joins later starts from them.
+func TestSyncAfterSkippedEpoch(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
+	a.create()
+	a.admit(b, acl.RoleBoard)
+	a.admit(c, acl.RoleBoard)
+	syncAll(a, b, c)
+	a.member(1, "Before", "Epoch")
+	syncAll(a, b, c)
+	mem.Put("keys/members.core/2/root.age", []byte("of another branch"))
+	v, err := a.club.Revoke(ctx, c.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Epochs["members.core"] != 3 {
+		t.Fatalf("epoch %d", v.Epochs["members.core"])
+	}
+	b.refresh()
+	a.member(2, "After", "A")
+	b.member(3, "After", "B")
+	syncAll(a, b)
+	converged(t, nil, a, b)
+	d := newNode(t, "d", mem)
+	b.admit(d, acl.RoleBoard)
+	syncAll(a, b, d)
+	converged(t, nil, a, b, d)
+	if n := d.count(`SELECT COUNT(*) FROM members`); n != 3 {
+		t.Fatalf("%d of 3 members", n)
+	}
+}
+
 // While competing ACL versions are undecided nothing is written to or taken
 // from the folder (§8.3); local changes wait in the outbox, and all devices
 // converge once the recovery kit decided.

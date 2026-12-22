@@ -65,8 +65,9 @@ type Tip struct {
 	*Version
 	// Accepted is set if the branch continues the chain this device accepted.
 	Accepted bool
-	// Branch are the versions from the competing one up to this tip.
-	Branch []*Version
+	// Line are the versions from version 1 up to this tip, Branch those from
+	// the competing one on.
+	Line, Branch []*Version
 	// Rival is the highest root-signed version that decides for a competing
 	// branch, or 0.
 	Rival uint64
@@ -283,8 +284,10 @@ func Resolve(g *Genesis, cands []Candidate, accepted *[32]byte) (*Resolution, er
 	for i < len(line) && i < len(decided) && line[i] == decided[i] {
 		i++
 	}
-	if open && i < len(line) && !slices.ContainsFunc(decided[i:], func(n *node) bool { return n.v.Author == AuthorRoot }) {
-		// Undecided at end: keep what was accepted.
+	if open && i < len(line) && !slices.ContainsFunc(decided[min(i+1, len(decided)):], func(n *node) bool { return n.v.Author == AuthorRoot }) {
+		// Undecided at end, without a root-signed version after the point
+		// where the two part (one at that point decides nothing): keep what
+		// was accepted.
 		chain = line
 	}
 
@@ -360,8 +363,11 @@ func newFork(at *node, line []*node) *Fork {
 		}
 		path := n.line()
 		t := &Tip{Version: n.v, Accepted: len(line) > depth && len(path) >= len(line) && path[len(line)-1] == line[len(line)-1]}
+		for _, x := range path {
+			t.Line = append(t.Line, x.v)
+		}
+		t.Branch = t.Line[depth:]
 		for _, x := range path[depth:] {
-			t.Branch = append(t.Branch, x.v)
 			for _, rival := range x.parent.children {
 				if rival != x {
 					t.Rival = max(t.Rival, rival.rootVersion())

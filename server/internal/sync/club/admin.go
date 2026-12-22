@@ -13,8 +13,6 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -33,18 +31,18 @@ type keyJob struct {
 	scope     db.Scope
 	epoch     uint64
 	recipient string // device id or "root"
-	ageRcpt   string
-	key       []byte
-	// strict jobs belong to a freshly generated epoch: an existing file at
-	// their path was written by someone else.
-	strict bool
+	// wrapped is the exact file content for a new current epoch, stored in
+	// sync_key_files. Other files are wrapped from key for ageRcpt.
+	wrapped []byte
+	ageRcpt string
+	key     []byte
 }
 
 // mutate creates, signs and publishes the next ACL version. fn edits the
 // draft; mutate then derives the key changes of §9 from the difference in
 // readers per scope:
 //   - a scope where some device lost read access gets a new epoch, wrapped
-//     for all remaining readers and root (§9, §17.3, §17.4 step 4);
+//     for all remaining readers and root (rotate; §9, §17.3, §17.4 step 4);
 //   - devices that gained read access receive the keys of all existing
 //     epochs (§9, §17.2 step 5, §17.3).
 //
@@ -58,12 +56,31 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
 	}
-	if _, err := c.refresh(ctx); err != nil {
+	res, err := c.refresh(ctx)
+	if err != nil {
 		return nil, err
 	}
 	head, err := c.baseVersion(root, branch)
 	if err != nil {
 		return nil, err
+	}
+	// line is the chain up to head, others the known versions beside it.
+	line := c.chain
+	var others []*acl.Version
+	for _, r := range res.Rejected {
+		if r.Lost != nil {
+			others = append(others, r.Lost)
+		}
+	}
+	if c.fork != nil {
+		line = c.fork.Tip(head.Hash()).Line
+		for _, t := range c.fork.Tips {
+			for _, v := range t.Branch {
+				if !slices.ContainsFunc(line, func(l *acl.Version) bool { return l.Sum == v.Sum }) {
+					others = append(others, v)
+				}
+			}
+		}
 	}
 	if head == nil {
 		return nil, ErrNotMember
@@ -85,27 +102,16 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	}
 
 	var jobs []keyJob
-	defer func() {
-		for _, j := range jobs {
-			clear(j.key)
-		}
-	}()
+	defer func() { wipeJobs(jobs) }()
 	for _, s := range db.Scopes {
 		before, after := head.Readers(s), next.Readers(s)
 		lost := slices.ContainsFunc(before, func(id string) bool { return !slices.Contains(after, id) })
 		if lost {
-			e := head.Epochs[s] + 1
-			k, fresh, err := c.draftKey(ctx, s, e)
+			rotated, err := c.rotate(ctx, head, next, s, after, others)
 			if err != nil {
 				return nil, err
 			}
-			next.Epochs[s] = e
-			next.KeyChecks[s] = append(slices.Clone(head.KeyChecks[s]), keys.Check(s, e, k))
-			for _, id := range after {
-				jobs = append(jobs, keyJob{s, e, id, next.Device(id).AgeRecipient, slices.Clone(k), fresh})
-			}
-			jobs = append(jobs, keyJob{s, e, layout.RootRecipient, c.genesis.RootAgeRecipient, slices.Clone(k), fresh})
-			clear(k)
+			jobs = append(jobs, rotated...)
 		}
 		for _, id := range after {
 			if slices.Contains(before, id) {
@@ -113,10 +119,14 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
 				k, err := c.scopeKey(ctx, head, s, e, rootAge)
+				if errors.Is(err, ErrMissingKey) && skippedEpoch(line, s, e) {
+					// Only the device that skipped the epoch may have its key.
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
-				jobs = append(jobs, keyJob{s, e, id, next.Device(id).AgeRecipient, k, false})
+				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k})
 			}
 		}
 	}
@@ -132,18 +142,11 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := c.republishBranch(ctx, head); err != nil {
 		return nil, err
 	}
-	for _, j := range jobs {
-		err := writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key)
-		switch {
-		case err == nil:
-		case errors.Is(err, transport.ErrExists) && j.strict:
-			return nil, fmt.Errorf("%w: %s", ErrKeyConflict, layout.KeyPath(j.scope, j.epoch, j.recipient))
-		case errors.Is(err, transport.ErrExists):
-			// Written by an earlier attempt, or the device had this key
-			// before. The receiver verifies it against the key check.
-		default:
-			return nil, err
-		}
+	if err := c.writeKeys(ctx, jobs); err != nil {
+		return nil, err
+	}
+	if err := c.checkKeys(ctx, jobs); err != nil {
+		return nil, err
 	}
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
@@ -162,31 +165,6 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	// A competing version that arrived meanwhile leaves v accepted here, but
 	// contested: Fork reports it.
 	return v, nil
-}
-
-// draftKey returns the key for a new epoch: the draft from an earlier
-// attempt if there is one, otherwise a fresh key, which is stored as a draft
-// before any file is written.
-func (c *Club) draftKey(ctx context.Context, s db.Scope, e uint64) (k []byte, fresh bool, err error) {
-	var w []byte
-	err = c.db.QueryRowContext(ctx, `SELECT wrapped FROM sync_key_drafts WHERE scope = ? AND epoch = ?`, s, e).Scan(&w)
-	if err == nil {
-		k, err := keys.Unwrap(w, c.dev.Age)
-		return k, false, err
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, err
-	}
-	if k, err = keys.New(); err != nil {
-		return nil, false, err
-	}
-	if w, err = keys.Wrap(k, c.dev.AgeRecipient()); err != nil {
-		return nil, false, err
-	}
-	if _, err := c.db.ExecContext(ctx, `INSERT INTO sync_key_drafts (scope, epoch, wrapped) VALUES (?, ?, ?)`, s, e, w); err != nil {
-		return nil, false, err
-	}
-	return k, true, nil
 }
 
 func countAdmins(a *acl.ACL) int {
@@ -297,9 +275,11 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 //
 // During an ACL fork this is also how the fork is resolved (§8.3): the new
 // version continues the branch whose newest version has the hash branch
-// (acl.Tip), or with "" the branch this device follows, and every device then
-// follows it. If this device follows none, a *ForkError lists the branches
-// and nothing is written. Without a fork branch is "" or the head's hash.
+// (acl.Tip), or with "" this device's own head, and every device then follows
+// it. If this device follows no branch, or its branch goes on beyond its
+// head, a *ForkError lists the branches and nothing is written. Without a
+// fork branch is "" or the head's hash. A version returned together with an
+// error is published; Fork then says that the fork is still open.
 func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -378,7 +358,11 @@ func adminRole(a *acl.ACL) string {
 // yet, e.g. after all admin devices were lost (§17.5 "or a new device").
 // During an ACL fork branch names the branch to continue (see Recover); a new
 // device follows none, so without it a *ForkError lists them and the device
-// is left without a club, to be tried again.
+// is left without a club, to be tried again. Once a version that admits this
+// device is in the folder, the club is kept: RecoverNew returns it also when
+// a further version to outweigh a competing branch failed (Fork is then set,
+// and Recover goes on), and together with the error when an earlier attempt
+// admitted the device and only the branch is missing.
 func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string) (*Club, *acl.Version, error) {
 	if err := requireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
@@ -406,15 +390,27 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		return nil, nil, err
 	}
 	v, err := c.Recover(ctx, kitText, person, deviceName, branch)
+	if v != nil {
+		return c, v, nil
+	}
 	if errors.Is(err, ErrACLFork) || errors.Is(err, ErrUnknownBranch) {
-		// Nothing was written to the folder: forget the club again, so that
-		// the person can choose a branch.
+		// This attempt wrote nothing to the folder.
+		if c.listed() {
+			return c, nil, err
+		}
+		// Forget the club again, so that the person can choose a branch.
 		err = errors.Join(err, c.forgetNew(ctx))
 	}
-	if err != nil {
-		return nil, nil, err
+	return nil, nil, err
+}
+
+// listed reports whether the accepted chain or a branch of the fork lists
+// this device.
+func (c *Club) listed() bool {
+	if head := c.head(); head != nil && head.Device(c.dev.ID) != nil {
+		return true
 	}
-	return c, v, nil
+	return c.fork != nil && slices.ContainsFunc(c.fork.Tips, func(t *acl.Tip) bool { return t.Device(c.dev.ID) != nil })
 }
 
 // forgetNew removes what RecoverNew stored before its first ACL version.

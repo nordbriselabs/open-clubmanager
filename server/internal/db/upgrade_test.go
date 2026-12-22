@@ -343,6 +343,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	},
 	44: {
 		{table: "sync_acl_branches", set: map[string]any{"hash": "aclhash2", "version": 2, "body": []byte(`{"v":2}`), "sig": []byte("aclsig2"), "seen_at": tsMar, "left_at": tsMar}},
+		{table: "sync_key_files", set: map[string]any{"scope": "members.bank", "epoch": 2, "recipient": "root", "wrapped": []byte("key-file")}},
 	},
 }
 

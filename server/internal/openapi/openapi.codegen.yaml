@@ -1316,9 +1316,10 @@ components:
           description: The recovery kit was already used for several of the branches; it has to be used again for the right one.
         branches:
           type: array
-          description: The branch this device follows first, if it follows one; at most 20.
+          description: The branch this device follows first, if it follows one; at least one per author, others up to 20.
           items: { $ref: '#/components/schemas/AccessListBranch' }
-      required: [version, rootConflict, branches]
+        truncated: { type: boolean, description: There are more branches than listed. }
+      required: [version, rootConflict, branches, truncated]
     AccessListBranch:
       type: object
       properties:
@@ -1482,9 +1483,10 @@ components:
           type: string
           description: |
             During a fork of the access list, the `id` of the branch the club
-            continues with. Without it the branch this device follows; a
-            device that follows none gets 409 `ACL_FORK` with the branches in
-            `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
+            continues with. Without it this device's own access list; a
+            device that follows no branch, or whose branch has newer
+            versions than its own access list, gets 409 `ACL_FORK` with the
+            branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
             longer, one of the fork; nothing was written.
       required: [recoveryKit, person, deviceName, password]
     LocalDataResponse:

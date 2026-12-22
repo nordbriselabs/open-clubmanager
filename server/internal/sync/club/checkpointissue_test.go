@@ -424,9 +424,12 @@ func TestApproveDuringACLFork(t *testing.T) {
 		v, loser := s.second()
 		s.put(loser)
 		s.put(s.child(loser, true, 0))
-		s.put(s.child(v, true, 1))
+		own := s.child(v, true, 1)
+		s.put(own)
 		s.refused()
-		s.recovered()
+		if _, err := s.a.club.Recover(ctx, s.kit, "Person a", "Laptop", own.Hash()); err != nil {
+			t.Fatal(err)
+		}
 		s.mustApprove()
 		s.joins()
 	})

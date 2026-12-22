@@ -8,8 +8,32 @@ import (
 )
 
 // maxBranches bounds the branches in the status: an admin device could sign
-// any number of them. The own branch comes first (acl.Fork).
+// any number of them. More are shown only so that each author has one.
 const maxBranches = 20
+
+// shownTips returns the tips to show, in their order: the own branch, one of
+// each author of a competing version, so that nobody can crowd out another
+// admin's branch, and others up to maxBranches.
+func shownTips(tips []*acl.Tip) []*acl.Tip {
+	show, seen, n := make([]bool, len(tips)), map[string]bool{}, 0
+	for i, t := range tips {
+		if a := t.Branch[0].Author; i == 0 || !seen[a] {
+			show[i], seen[a] = true, true
+			n++
+		}
+	}
+	var out []*acl.Tip
+	for i, t := range tips {
+		if !show[i] && n < maxBranches {
+			show[i] = true
+			n++
+		}
+		if show[i] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // ForkInfo is an undecided fork of the access list as the UI shows it
 // (docs/sync-protocol.md §8.3). Someone with the recovery kit chooses one of
@@ -20,6 +44,8 @@ type ForkInfo struct {
 	// RootConflict is set when the recovery kit was used for several branches.
 	RootConflict bool
 	Branches     []BranchInfo
+	// Truncated is set when there are more branches than listed.
+	Truncated bool
 }
 
 // BranchInfo is one branch of a fork.
@@ -45,8 +71,9 @@ func NewForkInfo(f *acl.Fork, me string) *ForkInfo {
 	if f == nil {
 		return nil
 	}
-	out := &ForkInfo{Version: f.Version, RootConflict: f.RootConflict}
-	for _, t := range f.Tips[:min(len(f.Tips), maxBranches)] {
+	tips := shownTips(f.Tips)
+	out := &ForkInfo{Version: f.Version, RootConflict: f.RootConflict, Truncated: len(tips) < len(f.Tips)}
+	for _, t := range tips {
 		first := t.Branch[0]
 		b := BranchInfo{ID: t.Hash(), Version: t.ACL.Version, Own: t.Accepted, AuthorID: first.Author, Devices: deviceInfos(t.ACL, me)}
 		// The author was an admin device in the version before the fork, and

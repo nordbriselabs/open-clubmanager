@@ -701,7 +701,11 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 
 	// Scope keys and drafts: the replaced database's keys win; keys of a
 	// newer epoch are never dropped. Refresh verifies every key against the
-	// ACL's key checks.
+	// ACL's key checks. The texts of the backup's key files may belong to
+	// another draft; without them the next rotation skips the epoch.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_key_files`); err != nil {
+		return err
+	}
 	for _, t := range []struct {
 		table string
 		keys  []markKey
