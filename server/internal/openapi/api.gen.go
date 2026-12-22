@@ -396,6 +396,49 @@ func (e SafetyCodeResponseState) Valid() bool {
 	}
 }
 
+// AccessListBranch defines model for AccessListBranch.
+type AccessListBranch struct {
+	// Author Person of that device.
+	Author *string `json:"author,omitempty"`
+
+	// AuthorDeviceId Device that signed the competing version, or `root` for the recovery kit.
+	AuthorDeviceId string `json:"authorDeviceId"`
+
+	// CreatedAt Time of the author's clock, not verified.
+	CreatedAt time.Time `json:"createdAt"`
+
+	// Devices Who has access under the newest version of the branch.
+	Devices []ClubDevice `json:"devices"`
+
+	// Id Names the branch in `aclBranch`.
+	Id string `json:"id"`
+
+	// Own This device follows the branch.
+	Own bool `json:"own"`
+
+	// Version Number of the newest version of the branch.
+	Version int64 `json:"version"`
+}
+
+// AccessListFork Security warning: competing versions of the access list are known, and
+// only the recovery kit can decide between them (docs/sync-protocol.md
+// §8.3). Until then nothing is exchanged with the storage location, no
+// device is approved and no access changed; local work goes on and is
+// kept. `POST /collaboration/recover` with `aclBranch` decides.
+type AccessListFork struct {
+	// Branches The branch this device follows first, if it follows one; at least one per author, others up to 20.
+	Branches []AccessListBranch `json:"branches"`
+
+	// RootConflict The recovery kit was already used for several of the branches; it has to be used again for the right one.
+	RootConflict bool `json:"rootConflict"`
+
+	// Truncated There are more branches than listed.
+	Truncated bool `json:"truncated"`
+
+	// Version Number of the competing versions.
+	Version int64 `json:"version"`
+}
+
 // AccessTokenResponse defines model for AccessTokenResponse.
 type AccessTokenResponse struct {
 	AccessToken string `json:"accessToken"`
@@ -556,7 +599,18 @@ type ClubRole struct {
 
 // CollaborationStatus defines model for CollaborationStatus.
 type CollaborationStatus struct {
-	BadKeys int `json:"badKeys"`
+	// AclBranchLeftAt When this device last left versions of the access list it had
+	// accepted, because the recovery kit chose another branch
+	// (docs/sync-protocol.md §8.3). Access of devices may have changed.
+	AclBranchLeftAt *time.Time `json:"aclBranchLeftAt,omitempty"`
+
+	// AclFork Security warning: competing versions of the access list are known, and
+	// only the recovery kit can decide between them (docs/sync-protocol.md
+	// §8.3). Until then nothing is exchanged with the storage location, no
+	// device is approved and no access changed; local work goes on and is
+	// kept. `POST /collaboration/recover` with `aclBranch` decides.
+	AclFork *AccessListFork `json:"aclFork,omitempty"`
+	BadKeys int             `json:"badKeys"`
 
 	// ClockWarnings Devices whose changes carried a clock far ahead of this device's clock.
 	ClockWarnings int     `json:"clockWarnings"`
@@ -704,8 +758,14 @@ type DbPathResponse struct {
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
-	Code  *string `json:"code,omitempty"`
-	Error string  `json:"error"`
+	// AclFork Security warning: competing versions of the access list are known, and
+	// only the recovery kit can decide between them (docs/sync-protocol.md
+	// §8.3). Until then nothing is exchanged with the storage location, no
+	// device is approved and no access changed; local work goes on and is
+	// kept. `POST /collaboration/recover` with `aclBranch` decides.
+	AclFork *AccessListFork `json:"aclFork,omitempty"`
+	Code    *string         `json:"code,omitempty"`
+	Error   string          `json:"error"`
 
 	// Fields The problems per field of a `VALIDATION_FAILED` response.
 	Fields *[]FieldError `json:"fields,omitempty"`
@@ -1256,6 +1316,13 @@ type PurgeListMember struct {
 
 // RecoverRequest defines model for RecoverRequest.
 type RecoverRequest struct {
+	// AclBranch During a fork of the access list, the `id` of the branch the club
+	// continues with. Without it this device's own access list; a
+	// device that follows no branch, or whose branch has newer
+	// versions than its own access list, gets 409 `ACL_FORK` with the
+	// branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
+	// longer, one of the fork; nothing was written.
+	AclBranch        *string `json:"aclBranch,omitempty"`
 	DeviceName       string  `json:"deviceName"`
 	Folder           *string `json:"folder,omitempty"`
 	Password         string  `json:"password"`

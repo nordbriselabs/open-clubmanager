@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
@@ -76,6 +77,10 @@ type RestoreMarks struct {
 	// neither lets one be built a second time nor gives a rejected receipt
 	// new attempts.
 	Issued []markIssued `json:"issued_checkpoints,omitempty"`
+	// Branches are the ACL versions outside the accepted chain
+	// (sync_acl_branches, §8.3). A restore never forgets an undecided fork,
+	// nor the versions the root key made this device leave.
+	Branches []markBranch `json:"acl_branches,omitempty"`
 
 	// remembered is set for marks read from sync_restore_marks, which hold no
 	// secrets (forRemembering).
@@ -153,6 +158,13 @@ type markACL struct {
 	Hash    string `json:"hash"`
 	Body    []byte `json:"body"`
 	Sig     []byte `json:"sig"`
+}
+
+// markBranch is a row of sync_acl_branches.
+type markBranch struct {
+	markACL
+	SeenAt string  `json:"seen_at"`
+	LeftAt *string `json:"left_at,omitempty"`
 }
 
 type markStream struct {
@@ -277,6 +289,18 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read ACL chain: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT version, hash, body, sig, seen_at, left_at FROM sync_acl_branches ORDER BY version, hash`, func(r scanner) error {
+		var b markBranch
+		var left sql.NullString
+		if err := r.Scan(&b.Version, &b.Hash, &b.Body, &b.Sig, &b.SeenAt, &left); err != nil {
+			return err
+		}
+		b.LeftAt = nullPtr(left)
+		m.Branches = append(m.Branches, b)
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read competing ACL versions: %w", err)
 	}
 	if err := scanAll(ctx, q,
 		`SELECT scope, seq, hash, status, failures, detail FROM sync_streams WHERE device_id = ? ORDER BY scope`,
@@ -479,8 +503,9 @@ func incompatible(trusted, res *RestoreMarks) string {
 		return BlockOtherDevice
 	}
 	// A newer chain in the backup must extend the trusted one; an older or
-	// equal one is replaced by the trusted chain.
-	if res.ACLVersion > trusted.ACLVersion && trusted.ACLVersion > 0 {
+	// equal one is replaced by the trusted chain, and so is one the replaced
+	// database had left because the root key selected another branch.
+	if res.ACLVersion > trusted.ACLVersion && trusted.ACLVersion > 0 && !hadLeft(trusted, res.ACLHash) {
 		ok := false
 		for _, a := range res.ACL {
 			if a.Version == trusted.ACLVersion {
@@ -509,6 +534,37 @@ func incompatible(trusted, res *RestoreMarks) string {
 		}
 	}
 	return ""
+}
+
+// hadLeft reports whether the replaced database had accepted the ACL version
+// with the given hash and left it for a branch the root key selected.
+func hadLeft(trusted *RestoreMarks, hash string) bool {
+	return slices.ContainsFunc(trusted.Branches, func(b markBranch) bool { return b.LeftAt != nil && b.Hash == hash })
+}
+
+// applyBranches keeps every ACL version outside the accepted chain that
+// either database knows: those of the replaced one, and those of the backup's
+// chain that the replaced database's chain does not hold. They only decide
+// which fork is known; Refresh verifies each of them again.
+func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
+	all := slices.Clone(trusted.Branches)
+	if trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash) {
+		for _, a := range res.ACL {
+			if !slices.ContainsFunc(trusted.ACL, func(t markACL) bool { return t.Hash == a.Hash }) {
+				all = append(all, markBranch{markACL: a})
+			}
+		}
+	}
+	for _, b := range all {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at)
+			 VALUES (?, ?, ?, ?, COALESCE(NULLIF(?, ''), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?)
+			 ON CONFLICT (hash) DO UPDATE SET left_at = COALESCE(excluded.left_at, left_at), seen_at = MIN(seen_at, excluded.seen_at)`,
+			b.Hash, b.Version, b.Body, b.Sig, b.SeenAt, b.LeftAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // continuesStream reports whether the own stream in the restored marks res
@@ -541,7 +597,10 @@ func continuesStream(res *RestoreMarks, t markStream) bool {
 // apply raises the restored state to trusted. Both belong to the same club
 // and device (see incompatible).
 func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
-	if trusted.ACLVersion >= res.ACLVersion && len(trusted.ACL) > 0 {
+	if err := applyBranches(ctx, tx, trusted, res); err != nil {
+		return err
+	}
+	if (trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash)) && len(trusted.ACL) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {
 			return err
 		}
@@ -642,7 +701,11 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 
 	// Scope keys and drafts: the replaced database's keys win; keys of a
 	// newer epoch are never dropped. Refresh verifies every key against the
-	// ACL's key checks.
+	// ACL's key checks. The texts of the backup's key files may belong to
+	// another draft; without them the next rotation skips the epoch.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_key_files`); err != nil {
+		return err
+	}
 	for _, t := range []struct {
 		table string
 		keys  []markKey

@@ -54,7 +54,7 @@ func TestJoinRequiresEmptyTables(t *testing.T) {
 	if _, err := Join(ctx, b.conn, b.dev, mem, code, "b", ""); !errors.Is(err, ErrLocalData) {
 		t.Fatalf("join with local data: %v", err)
 	}
-	if _, _, err := RecoverNew(ctx, b.conn, b.dev, mem, "irrelevant", "b", ""); !errors.Is(err, ErrLocalData) {
+	if _, _, err := RecoverNew(ctx, b.conn, b.dev, mem, "irrelevant", "b", "", ""); !errors.Is(err, ErrLocalData) {
 		t.Fatalf("recover with local data: %v", err)
 	}
 	if _, err := b.conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('t1', 'k')`); err != nil {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -263,6 +264,11 @@ func (c *Club) pin(ctx context.Context, st *receiveState) (*CheckpointStatus, er
 	// Check 5: the accepted chain (§8.2, verified from club.json on) reaches
 	// acl.version, and that version has exactly the named bytes.
 	have := uint64(len(c.chain))
+	if c.fork != nil && (have < cp.ACL.Version || c.chain[cp.ACL.Version-1].Sum != cp.ACL.Hash) {
+		// The root key may still select the branch the checkpoint names
+		// (§8.3).
+		return &CheckpointStatus{State: CheckpointConfirmed}, nil
+	}
 	if have < cp.ACL.Version {
 		if have == cp.ACL.Version-1 && c.aclSeen[cp.ACL.Hash] == cp.ACL.Version {
 			// The named file is in the folder but does not verify as the
@@ -364,15 +370,18 @@ func (c *Club) settle(ctx context.Context, st *CheckpointStatus) (*CheckpointSta
 // signed by the root key, the fork resolution of §8.3. Once such a
 // resolution was accepted, the accepted chain is the reference below the
 // pinned version. Versions above the pinned one follow the rules every
-// device follows. A lower chain is refused by acl.CheckRollback.
+// device follows.
+//
+// Rollback protection does not rest on this check but on acl.Resolve:
+// refresh always passes it the stored acl_hash as the accepted version and
+// the whole of sync_acl as candidates, and it refuses a chain that leaves
+// that version without a root-signed decision, or that lacks it. This check
+// only holds the pinned version against the result.
 func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byte) error {
 	if uint64(len(chain)) < pinned || chain[pinned-1].Sum == sum {
 		return nil
 	}
-	if uint64(len(accepted)) < pinned {
-		return fmt.Errorf("%w: no accepted chain up to the pinned ACL version %d", acl.ErrRollback, pinned)
-	}
-	for i := range pinned {
+	for i := range min(pinned, uint64(len(accepted))) {
 		if chain[i].Sum == accepted[i].Sum {
 			continue
 		}
@@ -384,8 +393,14 @@ func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byt
 		return fmt.Errorf("%w: ACL version %d differs from the accepted one and no root-signed version selects it", acl.ErrRollback, i+1)
 	}
 	// The accepted chain left the pinned version through a root-signed
-	// resolution before, and the new chain keeps it.
-	return nil
+	// resolution before, and the new chain keeps it. The resolution may have
+	// led to a chain that ended below the pinned version.
+	if uint64(len(accepted)) >= pinned || slices.ContainsFunc(accepted, func(v *acl.Version) bool {
+		return v.ACL.Version > 1 && v.Author == acl.AuthorRoot
+	}) {
+		return nil
+	}
+	return fmt.Errorf("%w: no accepted chain up to the pinned ACL version %d", acl.ErrRollback, pinned)
 }
 
 // pinnedACL returns the ACL version and hash of the pinned checkpoint body.

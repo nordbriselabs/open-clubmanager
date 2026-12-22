@@ -179,16 +179,16 @@ func Sign(a *ACL, priv ed25519.PrivateKey) (raw, sig []byte, err error) {
 var (
 	ErrMalformed      = errors.New("acl: malformed")
 	ErrWrongClub      = errors.New("acl: belongs to another club")
-	ErrBadPrev        = errors.New("acl: prev does not match the previous version")      // rule 1, 2
-	ErrNotAuthorized  = errors.New("acl: author may not sign this version")              // rule 1, 3
-	ErrBadSignature   = errors.New("acl: signature does not verify")                     // rule 1, 3
-	ErrEpochDecreased = errors.New("acl: epochs decrease")                               // rule 4
-	ErrKeyChecks      = errors.New("acl: key checks changed or do not match epochs")     // rule 4 (addition)
-	ErrDeviceChanged  = errors.New("acl: device removed, altered or reactivated")        // rule 5
-	ErrScopeDeps      = errors.New("acl: role violates scope dependencies")              // rule 6
-	ErrCutoff         = errors.New("acl: revocation cutoff invalid")                     // rule 9
-	ErrLostConcurrent = errors.New("acl: lost against a concurrent version")             // §8.3
-	ErrRollback       = errors.New("acl: chain ends below the highest accepted version") // §8.4
+	ErrBadPrev        = errors.New("acl: prev does not match the previous version")    // rule 1, 2
+	ErrNotAuthorized  = errors.New("acl: author may not sign this version")            // rule 1, 3
+	ErrBadSignature   = errors.New("acl: signature does not verify")                   // rule 1, 3
+	ErrEpochDecreased = errors.New("acl: epochs decrease")                             // rule 4
+	ErrKeyChecks      = errors.New("acl: key checks changed or do not match epochs")   // rule 4 (addition)
+	ErrDeviceChanged  = errors.New("acl: device removed, altered or reactivated")      // rule 5
+	ErrScopeDeps      = errors.New("acl: role violates scope dependencies")            // rule 6
+	ErrCutoff         = errors.New("acl: revocation cutoff invalid")                   // rule 9
+	ErrLostConcurrent = errors.New("acl: on a branch the root key decided against")    // §8.3
+	ErrRollback       = errors.New("acl: chain does not contain the accepted version") // §8.4
 )
 
 // Verify checks raw/sig as the version following prev (nil for version 1)

@@ -26,6 +26,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 var (
@@ -42,9 +43,10 @@ var (
 	// ErrMissingKey is returned when a scope key needed for an action is not
 	// available on this device.
 	ErrMissingKey = errors.New("club: scope key not available")
-	// ErrKeyConflict is returned when a key file of a new epoch already
-	// exists although this device did not write it.
-	ErrKeyConflict = errors.New("club: key file of a new epoch already exists")
+	// ErrKeyConflict is returned when a key file of a new epoch is not the
+	// one this device wrote, or when too many epochs are occupied. No ACL
+	// version was published; a retry takes the next free epoch.
+	ErrKeyConflict = errors.New("club: a key file in the folder is not the one this device wrote")
 )
 
 // Status of this device in its club, as stored in sync_club.
@@ -73,8 +75,10 @@ type Club struct {
 	// the storage to its version, so pinning can tell a named file that does
 	// not verify from one still syncing.
 	aclSeen map[[32]byte]uint64
-	// forked is RefreshResult.Forked of the last refresh.
-	forked bool
+	// fork is the undecided ACL fork this device knows, or nil (§8.3). While
+	// it is set no ACL version is written without the root key and no data is
+	// exchanged.
+	fork *acl.Fork
 	// awaitsCheckpoint is set while this device joined with an invite
 	// (sync_club.checkpoint_required) and has not pinned its enrollment
 	// checkpoint (ADR 0005, section 5). It does not depend on the status:
@@ -313,15 +317,35 @@ func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		// read from or written to the storage location.
 		c.blocked, c.tr = blocked.String, blockedTransport{}
 	}
-	cached, err := c.cachedCandidates(ctx)
+	cached, err := c.cachedCandidates(ctx, `SELECT version, body, sig FROM sync_acl ORDER BY version`)
 	if err != nil {
 		return nil, err
 	}
-	chain, rejected := acl.Resolve(g, cached)
-	if len(rejected) > 0 {
-		return nil, fmt.Errorf("club: local ACL cache is inconsistent: %s: %w", rejected[0].Path, rejected[0].Err)
+	own, err := acl.Resolve(g, cached, nil)
+	if err != nil {
+		return nil, err
 	}
-	c.chain = chain
+	if len(own.Rejected) > 0 || own.Fork != nil || len(own.Chain) != len(cached) {
+		err := acl.ErrBadPrev
+		if len(own.Rejected) > 0 {
+			err = fmt.Errorf("%s: %w", own.Rejected[0].Path, own.Rejected[0].Err)
+		}
+		return nil, fmt.Errorf("club: local ACL cache is inconsistent: %w", err)
+	}
+	c.chain = own.Chain
+	if head := c.head(); head != nil {
+		// A fork found before stays known without the folder (§8.3). Whatever
+		// the remembered versions decide is taken over by the next Refresh.
+		branches, err := c.cachedCandidates(ctx, branchCandidates)
+		if err != nil {
+			return nil, err
+		}
+		res, err := acl.Resolve(g, append(cached, branches...), &head.Sum)
+		if err != nil {
+			return nil, err
+		}
+		c.fork = res.Fork
+	}
 	return c, nil
 }
 
@@ -368,8 +392,10 @@ func (c *Club) tick(ctx context.Context) (hlc.Timestamp, error) {
 	return ts, tx.Commit()
 }
 
-func (c *Club) cachedCandidates(ctx context.Context) ([]acl.Candidate, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT version, body, sig FROM sync_acl ORDER BY version`)
+// cachedCandidates returns the locally stored ACL versions query selects
+// (version, body, sig).
+func (c *Club) cachedCandidates(ctx context.Context, query string) ([]acl.Candidate, error) {
+	rows, err := c.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -391,17 +417,16 @@ func (c *Club) cachedCandidates(ctx context.Context) ([]acl.Candidate, error) {
 type RefreshResult struct {
 	// Head is the newest accepted version (nil if none yet).
 	Head *acl.Version
-	// Reorged is true when a concurrent version with a smaller hash replaced
-	// a version this device had accepted before (§8.3).
+	// Reorged is true when a root-signed version moved this device off
+	// versions it had accepted before (§8.3).
 	Reorged bool
-	// Rejected lists ACL files that are not part of the winning chain.
+	// Rejected lists ACL files that are invalid or on a losing branch.
 	Rejected []acl.Rejection
-	// Forked is true while an ACL fork is not decided by the root key
-	// (acl.Forked, §8.3). Approvals with a checkpoint then fail with
-	// ErrACLFork.
-	Forked bool
-	// LostOwn lists versions authored by this device that lost against a
-	// concurrent version; the user must redo those changes (§8.3).
+	// Fork is the ACL fork the root key has not decided, or nil (§8.3). Until
+	// it is decided Head does not advance.
+	Fork *acl.Fork
+	// LostOwn lists versions authored by this device on a branch the root key
+	// decided against; the user must redo those changes (§8.3).
 	LostOwn []*acl.Version
 	// MissingKeys lists scope keys this device may read but whose key file
 	// has not arrived yet. Streams of these epochs wait (§13.2 rule 7).
@@ -418,15 +443,22 @@ type KeyRef struct {
 }
 
 // Refresh reads club.json and the ACL files from the transport, resolves the
-// winning chain (§8.3), enforces rollback protection (§8.4), updates the local
-// state and fetches this device's scope keys (§9).
+// chain to follow, stopping at an undecided fork (§8.3), enforces rollback
+// protection (§8.4), updates the local state and fetches this device's scope
+// keys (§9). A fork is reported in the result and by Fork, not as an error.
 func (c *Club) Refresh(ctx context.Context) (*RefreshResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.refresh(ctx)
 }
 
-func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
+func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) { return c.refreshOwn(ctx, nil) }
+
+// refreshOwn is refresh right after this device published own, or with nil.
+// If own follows the accepted head, it is accepted first: this device knows
+// its own version before it can see a competing one, so a fork found now
+// does not take it off its own branch.
+func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult, error) {
 	if c.status == "" {
 		// This device left the club (cancelled or rejected join).
 		return nil, ErrNoClub
@@ -441,24 +473,38 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	cached, err := c.cachedCandidates(ctx)
+	cached, err := c.cachedCandidates(ctx, `SELECT version, body, sig FROM sync_acl UNION ALL `+branchCandidates)
 	if err != nil {
 		return nil, err
 	}
-	all := append(slices.Clone(cands), cached...)
-	chain, rejected := acl.Resolve(c.genesis, all)
-
-	var accepted uint64
 	var acceptedHash, pinnedAt sql.NullString
 	var pinnedBody []byte
 	var required bool
-	if err := c.db.QueryRowContext(ctx, `SELECT acl_version, acl_hash, checkpoint_required = 1, checkpoint_pinned_at, checkpoint_body FROM sync_club WHERE id = 1`).
-		Scan(&accepted, &acceptedHash, &required, &pinnedAt, &pinnedBody); err != nil {
+	if err := c.db.QueryRowContext(ctx, `SELECT acl_hash, checkpoint_required = 1, checkpoint_pinned_at, checkpoint_body FROM sync_club WHERE id = 1`).
+		Scan(&acceptedHash, &required, &pinnedAt, &pinnedBody); err != nil {
 		return nil, err
 	}
-	if err := acl.CheckRollback(chain, accepted); err != nil {
+	all := append(slices.Clone(cands), cached...)
+	if own != nil {
+		all = append(all, acl.Candidate{Path: own.Path(), Raw: own.Raw, Sig: own.Sig})
+	}
+	// Rollback protection (§8.4): the accepted version stays in the chain
+	// unless the root key decided for another branch.
+	var accepted *[32]byte
+	if acceptedHash.String != "" {
+		sum, err := wire.ParseHash(acceptedHash.String)
+		if err != nil {
+			return nil, fmt.Errorf("club: accepted ACL version: %w", err)
+		}
+		if accepted = &sum; own != nil && *own.Prev == acceptedHash.String {
+			accepted = &own.Sum
+		}
+	}
+	resolved, err := acl.Resolve(c.genesis, all, accepted)
+	if err != nil {
 		return nil, err
 	}
+	chain := resolved.Chain
 	pinned := pinnedAt.Valid
 	if pinned {
 		// After pinning the checkpoint, its ACL version is kept unless the
@@ -487,8 +533,8 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		}
 	}
 
-	res := &RefreshResult{Rejected: rejected, Forked: acl.Forked(c.genesis, chain, rejected, all)}
-	for _, r := range rejected {
+	res := &RefreshResult{Rejected: resolved.Rejected, Fork: resolved.Fork}
+	for _, r := range resolved.Rejected {
 		if r.Lost != nil && r.Lost.Author == c.dev.ID {
 			res.LostOwn = append(res.LostOwn, r.Lost)
 		}
@@ -559,6 +605,9 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := c.saveBranches(ctx, tx, chain, resolved.Remember); err != nil {
+		return nil, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {
 		return nil, err
 	}
@@ -581,7 +630,7 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		return nil, err
 	}
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
-	c.forked = res.Forked
+	c.fork = resolved.Fork
 
 	if admitted {
 		// Admitted (and maybe revoked since; the checkpoint may still be
@@ -688,27 +737,29 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResu
 				if c.verifyWrapped(wrapped, s, e, check) == nil {
 					continue
 				}
-				// Cached key does not match this chain (e.g. after a reorg).
-				if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_keys WHERE scope = ? AND epoch = ?`, s, e); err != nil {
-					return err
-				}
+				// The cached key is of another branch. It stays until a matching
+				// one is here; every use checks it against the ACL.
 			}
 			if !readable {
 				continue
 			}
 			wrapped, err = c.tr.Get(ctx, layout.KeyPath(s, e, c.dev.ID))
 			if errors.Is(err, transport.ErrNotExist) {
-				res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
+				if !skippedEpoch(c.chain, s, e) {
+					res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
+				}
 				continue
 			}
 			if err != nil {
 				return err
 			}
 			if c.verifyWrapped(wrapped, s, e, check) != nil {
-				res.BadKeys = append(res.BadKeys, KeyRef{s, e})
+				if !skippedEpoch(c.chain, s, e) {
+					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
+				}
 				continue
 			}
-			if _, err := c.db.ExecContext(ctx, `INSERT INTO sync_keys (scope, epoch, wrapped) VALUES (?, ?, ?)`, s, e, wrapped); err != nil {
+			if err := c.storeKey(ctx, s, e, wrapped, false); err != nil {
 				return err
 			}
 		}
@@ -734,29 +785,16 @@ func (c *Club) verifyWrapped(wrapped []byte, s db.Scope, e uint64, check string)
 	return keys.Verify(s, e, k, check)
 }
 
-// settleDrafts drops epoch key drafts once the accepted chain contains their
-// epoch, with this key or with a concurrent admin's one.
-func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
-	for _, s := range db.Scopes {
-		if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_key_drafts WHERE scope = ? AND epoch <= ?`,
-			s, head.Epochs[s]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // ScopeKey returns K(scope, epoch), verified against the accepted ACL.
 func (c *Club) ScopeKey(ctx context.Context, s db.Scope, epoch uint64) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.scopeKey(ctx, s, epoch, nil)
+	return c.scopeKey(ctx, c.head(), s, epoch, nil)
 }
 
-// scopeKey returns K(scope, epoch) from this device's keys or, if root is
-// given, from the root's key file.
-func (c *Club) scopeKey(ctx context.Context, s db.Scope, epoch uint64, root age.Identity) ([]byte, error) {
-	head := c.head()
+// scopeKey returns K(scope, epoch) of ACL version head from this device's
+// keys or, if root is given, from the root's key file.
+func (c *Club) scopeKey(ctx context.Context, head *acl.Version, s db.Scope, epoch uint64, root age.Identity) ([]byte, error) {
 	if head == nil || epoch < 1 || epoch > head.Epochs[s] {
 		return nil, fmt.Errorf("%w: %s epoch %d", ErrMissingKey, s, epoch)
 	}

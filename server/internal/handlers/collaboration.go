@@ -78,6 +78,9 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrForeignFile, http.StatusConflict, "FOREIGN_FILE"},
 		{club.ErrRevealPending, http.StatusConflict, "REVEAL_PENDING"},
 		{club.ErrACLFork, http.StatusConflict, "ACL_FORK"},
+		{club.ErrUnknownBranch, http.StatusConflict, "ACL_BRANCH_UNKNOWN"},
+		{acl.ErrLostConcurrent, http.StatusConflict, "ACL_CHANGE_LOST"},
+		{club.ErrKeyConflict, http.StatusConflict, "KEY_CONFLICT"},
 		{club.ErrAlreadyListed, http.StatusConflict, "ALREADY_LISTED"},
 		{club.ErrCheckpointReplaced, http.StatusConflict, "CHECKPOINT_REPLACED"},
 		{club.ErrCheckpointSuperseded, http.StatusConflict, "CHECKPOINT_SUPERSEDED"},
@@ -102,7 +105,13 @@ func collabError(w http.ResponseWriter, err error) {
 	} {
 		if errors.Is(err, m.target) {
 			code := m.code
-			writeJSON(w, m.status, openapi.ErrorResponse{Code: &code, Error: err.Error()})
+			out := openapi.ErrorResponse{Code: &code, Error: err.Error()}
+			var fork *club.ForkError
+			if errors.As(err, &fork) {
+				// A new device has no status to read the branches from.
+				out.AclFork = toFork(collab.NewForkInfo(fork.Fork, ""))
+			}
+			writeJSON(w, m.status, out)
 			return
 		}
 	}
@@ -202,6 +211,32 @@ func purgeList(list []engine.PurgeEntry) []openapi.PurgeListEntry {
 	return out
 }
 
+// toFork maps a fork of the access list; nil for none.
+func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
+	if f == nil {
+		return nil
+	}
+	out := &openapi.AccessListFork{Version: int64(f.Version), RootConflict: f.RootConflict, Truncated: f.Truncated, Branches: []openapi.AccessListBranch{}}
+	for _, b := range f.Branches {
+		out.Branches = append(out.Branches, openapi.AccessListBranch{
+			Id: b.ID, Version: int64(b.Version), Own: b.Own, AuthorDeviceId: b.AuthorID, Author: strPtr(b.Author),
+			CreatedAt: b.CreatedAt, Devices: clubDevices(b.Devices),
+		})
+	}
+	return out
+}
+
+func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
+	out := []openapi.ClubDevice{}
+	for _, d := range devs {
+		out = append(out, openapi.ClubDevice{
+			DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName),
+			Role: d.Role, Active: d.Active, Me: d.Me,
+		})
+	}
+	return out
+}
+
 func toStatus(st *collab.Status) openapi.CollaborationStatus {
 	out := openapi.CollaborationStatus{
 		Mode:            openapi.CollaborationStatusMode(st.Mode),
@@ -230,6 +265,8 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		IncompleteAreas:    st.IncompleteAreas,
 		ClockWarnings:      st.ClockWarnings,
 		Purges:             purgeList(st.Purges),
+		AclFork:            toFork(st.Fork),
+		AclBranchLeftAt:    st.BranchLeftAt,
 	}
 	if st.StorageError {
 		t := true
@@ -405,8 +442,12 @@ func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.R
 	if req.Folder != nil {
 		folder = *req.Folder
 	}
+	branch := ""
+	if req.AclBranch != nil {
+		branch = *req.AclBranch
+	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace); err != nil {
+	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch); err != nil {
 		collabError(w, err)
 		return false
 	}
@@ -525,14 +566,7 @@ func (a *API) ListCollaborationDevices(w http.ResponseWriter, _ *http.Request) {
 		collabError(w, err)
 		return
 	}
-	out := []openapi.ClubDevice{}
-	for _, d := range devs {
-		out = append(out, openapi.ClubDevice{
-			DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName),
-			Role: d.Role, Active: d.Active, Me: d.Me,
-		})
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, clubDevices(devs))
 }
 
 func (a *API) ChangeCollaborationDeviceRole(w http.ResponseWriter, r *http.Request, deviceId string) {

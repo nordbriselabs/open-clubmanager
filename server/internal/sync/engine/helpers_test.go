@@ -29,6 +29,7 @@ type node struct {
 	club  *club.Club
 	eng   *Engine
 	store *store.Store
+	kit   string // text of the recovery kit after create
 }
 
 func newNode(t *testing.T, name string, tr transport.Transport) *node {
@@ -68,6 +69,7 @@ func (n *node) create() {
 	if err != nil {
 		n.t.Fatal(err)
 	}
+	n.kit = kit.Text()
 	kit.Wipe()
 	n.attach(c)
 }

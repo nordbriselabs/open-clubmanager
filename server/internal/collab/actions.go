@@ -230,27 +230,20 @@ func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 
 // Recover uses the recovery kit (UX F12): on a device without a club it
 // joins the club in folder as admin; on a member device it makes this
-// device an admin device again.
-func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool) error {
+// device an admin device again. During a fork of the access list (Status.Fork)
+// it resolves the fork for branch, the ID of one of its branches, or with ""
+// for the one this device's own access list is the end of (club.Recover).
+func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.current(); err != nil {
 		return err
 	}
 	if s.club != nil {
-		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
 		return err
 	}
 	dir, err := clubDir(folder)
-	if err != nil {
-		return err
-	}
-	if replaceLocalData {
-		if err := s.backupAndClear(ctx); err != nil {
-			return err
-		}
-	}
-	dev, err := s.device(ctx, password)
 	if err != nil {
 		return err
 	}
@@ -258,16 +251,36 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 	if err != nil {
 		return err
 	}
-	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	c, err := s.recoverNew(ctx, tr, kitText, person, deviceName, password, replaceLocalData, branch)
+	if c == nil {
+		_ = tr.Close()
+		return err
+	}
+	// The club is kept, with err too: this device is in its access list.
+	if adoptErr := s.adopt(ctx, c, tr, dir); adoptErr != nil || err != nil {
+		return errors.Join(err, adoptErr)
+	}
+	_, err = c.Refresh(ctx)
+	return err
+}
+
+// recoverNew is club.RecoverNew. Local data is only cleared once the kit and
+// the choice of the branch are known to be right.
+func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string) (*club.Club, error) {
+	if err := club.CheckRecovery(ctx, tr, kitText, branch); err != nil {
+		return nil, err
+	}
+	if replaceLocalData {
+		if err := s.backupAndClear(ctx); err != nil {
+			return nil, err
+		}
+	}
+	dev, err := s.device(ctx, password)
 	if err != nil {
-		_ = tr.Close()
-		return err
+		return nil, err
 	}
-	if _, err := c.Refresh(ctx); err != nil {
-		_ = tr.Close()
-		return err
-	}
-	return s.adopt(ctx, c, tr, dir)
+	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
+	return c, err
 }
 
 // clubDir returns folder if it holds a club, or its only subfolder that does.
@@ -473,11 +486,17 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 	if head == nil {
 		return []DeviceInfo{}, nil
 	}
-	out := make([]DeviceInfo, 0, len(head.Devices))
-	for _, d := range head.Devices {
+	return deviceInfos(head.ACL, c.Device().ID), nil
+}
+
+// deviceInfos lists the devices of a, active ones first, grouped by person,
+// for the device me.
+func deviceInfos(a *acl.ACL, me string) []DeviceInfo {
+	out := make([]DeviceInfo, 0, len(a.Devices))
+	for _, d := range a.Devices {
 		out = append(out, DeviceInfo{
 			DeviceID: d.DeviceID, Person: d.Person, DeviceName: d.DeviceName, Role: d.Role,
-			Active: d.Active(), Me: d.DeviceID == c.Device().ID, AddedIn: d.AddedIn,
+			Active: d.Active(), Me: d.DeviceID == me, AddedIn: d.AddedIn,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -489,7 +508,7 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 		}
 		return out[i].DeviceName < out[j].DeviceName
 	})
-	return out, nil
+	return out
 }
 
 // Roles returns the roles of the current ACL, or the default roles before

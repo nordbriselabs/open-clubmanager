@@ -721,8 +721,10 @@ func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeS
 			return c.completeApproval(ctx, r, nil, starts)
 		}
 	}
-	if starts != nil && c.forked {
-		return nil, ErrACLFork
+	// Checked before the code, so that no attempt is used up; mutate checks
+	// again after its own refresh.
+	if c.fork != nil {
+		return nil, &ForkError{c.fork}
 	}
 	reqs, err := c.joinRequests(ctx)
 	if err != nil {
@@ -773,12 +775,7 @@ func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeS
 	// read for req.InviteID, which equals p.inviteID).
 	entry.Role = req.Role
 	var scopes map[db.Scope]checkpoint.Scope
-	v, err := c.mutate(ctx, nil, func(next *acl.ACL) error {
-		// mutate refreshed again: a fork may have arrived since the check
-		// above.
-		if starts != nil && c.forked {
-			return ErrACLFork
-		}
+	v, err := c.mutate(ctx, nil, "", func(next *acl.ACL) error {
 		if _, ok := next.Roles[entry.Role]; !ok {
 			return fmt.Errorf("%w: %s", ErrUnknownRole, entry.Role)
 		}

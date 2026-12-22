@@ -11,6 +11,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 )
@@ -27,6 +28,9 @@ func TestCollabErrorApproval(t *testing.T) {
 		text string
 	}{
 		{club.ErrACLFork, "ACL_FORK", ""},
+		{club.ErrUnknownBranch, "ACL_BRANCH_UNKNOWN", ""},
+		{acl.ErrLostConcurrent, "ACL_CHANGE_LOST", ""},
+		{club.ErrKeyConflict, "KEY_CONFLICT", ""},
 		{club.ErrAlreadyListed, "ALREADY_LISTED", ""},
 		{errors.Join(club.ErrCheckpointReplaced, errors.New("folder offline")), "CHECKPOINT_REPLACED", ""},
 		{errors.Join(club.ErrCheckpointSuperseded), "CHECKPOINT_SUPERSEDED", ""},
