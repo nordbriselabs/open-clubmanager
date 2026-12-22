@@ -308,6 +308,17 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch 
 
 // RevokeWithRoot revokes a device with the recovery kit, e.g. a compromised
 // admin device when no other admin device is left (§21).
+//
+// The revoked device can still sign a competitor of the version that revokes
+// it. So a second root-signed version without changes follows: it decides
+// for the revocation, whatever arrives later (§8.3, §17.4).
+//
+// A version returned together with an error is published and revokes the
+// device on this device's chain, but the second one is missing (or, with a
+// *ForkError, did not decide): calling RevokeWithRoot again adds it. It does
+// so for any revoked device whose revocation no root-signed version follows;
+// cutoff is then ignored, as the recorded one never changes. If nothing is
+// missing it returns ErrDeviceRevoked and writes nothing.
 func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -316,7 +327,48 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 		return nil, err
 	}
 	defer kit.Wipe()
-	return c.revoke(ctx, kit.Root, deviceID, cutoff)
+	v, err := c.revoke(ctx, kit.Root, deviceID, cutoff)
+	switch {
+	case errors.Is(err, ErrDeviceRevoked):
+		v, err = c.mutateRoot(ctx, kit.Root, "", c.confirmRevocation(deviceID))
+	case err == nil:
+		// Not mutateRoot: if the kit was used elsewhere meanwhile, that
+		// decision is not outweighed before the person knows about it.
+		_, err = c.mutate(ctx, kit.Root, "", c.confirmRevocation(deviceID))
+		if errors.Is(err, ErrDeviceRevoked) {
+			err = nil // a root-signed version followed already
+		}
+	}
+	if err == nil && c.fork != nil {
+		err = &ForkError{c.fork}
+	}
+	if errors.Is(err, acl.ErrLostConcurrent) {
+		if d := c.head().Device(deviceID); d == nil || d.Active() {
+			return nil, err // the revocation itself lost
+		}
+	}
+	return v, err
+}
+
+// confirmRevocation returns the change for a root-signed version that only
+// confirms the revocation of a device: none. It refuses a chain that does
+// not revoke the device, which the version would confirm instead, and
+// returns ErrDeviceRevoked if a root-signed version follows the revocation
+// already.
+func (c *Club) confirmRevocation(deviceID string) func(next *acl.ACL) error {
+	return func(next *acl.ACL) error {
+		d := next.Device(deviceID)
+		if d == nil || d.Active() {
+			return acl.ErrLostConcurrent
+		}
+		// During a fork such a version did not decide yet.
+		if c.fork == nil && slices.ContainsFunc(c.chain, func(v *acl.Version) bool {
+			return v.ACL.Version > d.RevokedIn && v.Author == acl.AuthorRoot
+		}) {
+			return ErrDeviceRevoked
+		}
+		return nil
+	}
 }
 
 // openKit parses a recovery kit and checks it against the pinned genesis.

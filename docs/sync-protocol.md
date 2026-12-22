@@ -394,7 +394,9 @@ In detail (issue #497):
   it, based on the version before. No rule can tell which of the two is
   honest, so clients stop. Every competitor of a version at or below the
   parent of a root-signed version is decided, so after a revocation that the
-  root key extended the revoked device cannot cause another fork.
+  root key extended the revoked device cannot cause another fork. A
+  revocation with the recovery kit therefore writes that extension itself
+  ([§17.4](#174-revoking-a-device), issue #515).
 - **Decision.** At each fork the chain continues with the child that has a
   root-signed version among its descendants. A root-signed version that is
   itself one of the competing children decides nothing: it may have been
@@ -1745,6 +1747,28 @@ has fixed a challenge, and then says so when the person cancels.
    segments the admin had not yet seen.
 4. A new epoch starts for every scope the device could read.
 
+**With the recovery kit** (issue #515), the root key signs the revocation and
+directly after it a second version without changes. The revoked device can
+still sign a competitor of the first version, but the second one decides
+against every competitor, whenever it arrives
+([§8.3](#83-concurrent-acl-edits)). The second version writes no key files and
+follows the newest version of the chain at that time.
+
+- If it fails, the revocation stays valid and the error is reported. Until
+  then a competitor stops the club as before.
+- Repeating the revocation with the kit adds only the missing version, also for
+  a revocation signed by an admin device. If a root-signed version follows the
+  revocation already, nothing is written.
+- If the kit was used on a competing branch meanwhile, that decision is not
+  outweighed silently: the fork stays open and is reported, and repeating the
+  revocation decides for this device's branch. If the other branch has won, no
+  second version is written on it, and the revocation is reported as lost.
+- **Limit:** another admin device that is still active can compete with either
+  version ([§8.3](#83-concurrent-acl-edits)).
+- The app does not offer this call yet. A person who first recovers with the
+  kit ([§17.5](#175-recovery)) and then revokes signs the revocation with the
+  admin device, without a root-signed version after it.
+
 The accepted set is defined by the latest unambiguous ACL, not by the ACL a
 client happened to have when a segment arrived. On learning a revocation,
 clients MUST re-evaluate that device's entire stream against the final cutoff.
@@ -1921,7 +1945,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
-| ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash, and remember a fork once seen ([§8](#8-access-control-list-acl)). Accepted: any admin device, also one being revoked, can stop the club this way until the recovery kit is used; a device that never saw a version deleted from the folder cannot detect the fork. |
+| ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash, and remember a fork once seen ([§8](#8-access-control-list-acl)). Accepted: any admin device, also one being revoked, can stop the club this way until the recovery kit is used. A revocation with the kit is followed by a second root-signed version, after which the revoked device cannot do so again ([§17.4](#174-revoking-a-device)). Also accepted: a device that never saw a version deleted from the folder cannot detect the fork. |
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. A signal for that state and an e-mail path built on it are rejected: no device can establish the state from authenticated data for the lifetime of an invite ([ADR 0006](adr/0006-safety-code-commitment.md), addendum #402). Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; the admin device releases the code only after the receipt of the fixed file matches its own file. A listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |
