@@ -85,6 +85,9 @@ func TestRecoveryPreviewAndConfirmation(t *testing.T) {
 		len(first.Devices) != 1 || first.Devices[0].Person != "Petra" || !first.Devices[0].Active {
 		t.Errorf("previews %+v and %+v", own, first)
 	}
+	if first.NonDefaultRoles == nil || len(*first.NonDefaultRoles) != 0 || own.NonDefaultRoles == nil || len(*own.NonDefaultRoles) != 0 {
+		t.Errorf("roles %v and %v", own.NonDefaultRoles, first.NonDefaultRoles)
+	}
 	refused(fresh, "recover/preview", map[string]any{"recoveryKit": "x" + kit[:len(kit)-12], "folder": shared}, http.StatusBadRequest, "BAD_RECOVERY_KIT")
 	refused(fresh, "recover/preview", map[string]any{"recoveryKit": kit, "folder": filepath.Join(shared, "gone")}, http.StatusNotFound, "FOLDER_MISSING")
 

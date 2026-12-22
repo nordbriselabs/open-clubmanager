@@ -1314,21 +1314,96 @@ components:
           description: The branch this device follows first, if it follows one; at least one per author, others up to 20.
           items: { $ref: '#/components/schemas/AccessListBranch' }
         truncated: { type: boolean, description: There are more branches than listed. }
-      required: [version, rootConflict, branches, truncated]
+        commonState:
+          type: boolean
+          description: |
+            There is a version directly before the competing ones, the last
+            common state, that the branches are compared with. If false,
+            version 1 itself is contested: what a branch changed is unknown,
+            `roleChanges` is missing, and every device counts as new. The
+            common state may have been manipulated before the fork as well.
+      required: [version, rootConflict, branches, truncated, commonState]
     AccessListBranch:
       type: object
+      description: |
+        One of the competing access lists. What it says about changes is a
+        hint for the person who chooses and blocks nothing.
       properties:
         id: { type: string, description: Names the branch in `aclBranch`. }
         version: { type: integer, format: int64, description: Number of the newest version of the branch. }
         own: { type: boolean, description: This device follows the branch. }
         authorDeviceId: { type: string, description: "Device that signed the competing version, or `root` for the recovery kit." }
-        author: { type: string, description: Person of that device. }
+        author: { type: string, description: "Person of that device, named as in `authors`." }
+        authors:
+          type: array
+          description: Every device that signed a version of the branch, once, in the order they first did; at most 20.
+          items: { $ref: '#/components/schemas/AccessListAuthor' }
+        authorsTruncated: { type: boolean, description: There are more authors than listed. }
         createdAt: { type: string, format: date-time, description: Time of the author's clock, not verified. }
         devices:
           type: array
           description: Who has access under the newest version of the branch.
-          items: { $ref: '#/components/schemas/ClubDevice' }
-      required: [id, version, own, authorDeviceId, createdAt, devices]
+          items: { $ref: '#/components/schemas/AccessListDevice' }
+        roleChanges:
+          type: array
+          description: |
+            Roles whose permissions differ from the last common state, new and
+            missing roles included. Missing if there is no common state.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
+        nonDefaultRoles:
+          type: array
+          description: |
+            Roles whose permissions differ from the default roles of the app,
+            also if they were changed before the fork.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
+      required: [id, version, own, authorDeviceId, authors, authorsTruncated, createdAt, devices, nonDefaultRoles]
+    AccessListAuthor:
+      type: object
+      properties:
+        deviceId: { type: string, description: "Whole device id, or `root` for the recovery kit." }
+        person: { type: string, description: "Named as in `devices`; missing for the recovery kit." }
+        deviceName: { type: string }
+        new: { type: boolean, description: The device is not part of the last common state. }
+      required: [deviceId, new]
+    AccessListDevice:
+      type: object
+      description: |
+        A device in the newest version of a branch. A branch can give any
+        device another name: `person` and `deviceName` are those of the last
+        common state if the device is part of it. The keys are not returned.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        role: { type: string }
+        active: { type: boolean }
+        me: { type: boolean }
+        renamed: { $ref: '#/components/schemas/AccessListNames' }
+        new: { type: boolean, description: "The device is not part of the last common state; its names are the ones the branch gives it." }
+        addedBy: { type: string, description: "Only for a new device: id of the device that added it, or `root` for the recovery kit." }
+        keysDiffer:
+          type: boolean
+          description: |
+            The device has other keys in another branch, also in one that is
+            left out because of `truncated`.
+      required: [deviceId, person, role, active, me, new, keysDiffer]
+    AccessListNames:
+      type: object
+      description: The names a branch gives a device, if they differ from the last common state.
+      properties:
+        person: { type: string }
+        deviceName: { type: string }
+      required: [person]
+    AccessListRoleChange:
+      type: object
+      description: |
+        A role with other permissions. Without `before` the role is new,
+        without `after` it is missing.
+      properties:
+        id: { type: string }
+        before: { $ref: '#/components/schemas/AreaPermissions' }
+        after: { $ref: '#/components/schemas/AreaPermissions' }
+      required: [id]
     PurgeListEntry:
       type: object
       description: |
@@ -1547,6 +1622,13 @@ components:
             Devices of the access list this device follows. During a fork the
             devices of the chosen branch in `aclFork` count instead.
           items: { $ref: '#/components/schemas/ClubDevice' }
+        nonDefaultRoles:
+          type: array
+          description: |
+            Roles of the same access list whose permissions differ from the
+            default roles of the app. Missing if `version` is 0. It blocks
+            nothing.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
       required: [stateId, clubName, version, devices]
     LocalDataResponse:

@@ -232,14 +232,58 @@ func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 	if f == nil {
 		return nil
 	}
-	out := &openapi.AccessListFork{Version: int64(f.Version), RootConflict: f.RootConflict, Truncated: f.Truncated, Branches: []openapi.AccessListBranch{}}
+	out := &openapi.AccessListFork{
+		Version: int64(f.Version), CommonState: f.CommonState, RootConflict: f.RootConflict, Truncated: f.Truncated,
+		Branches: []openapi.AccessListBranch{},
+	}
 	for _, b := range f.Branches {
-		out.Branches = append(out.Branches, openapi.AccessListBranch{
+		branch := openapi.AccessListBranch{
 			Id: b.ID, Version: int64(b.Version), Own: b.Own, AuthorDeviceId: b.AuthorID, Author: strPtr(b.Author),
-			CreatedAt: b.CreatedAt, Devices: clubDevices(b.Devices),
-		})
+			Authors: []openapi.AccessListAuthor{}, AuthorsTruncated: b.AuthorsTruncated,
+			CreatedAt: b.CreatedAt, Devices: []openapi.AccessListDevice{}, RoleChanges: roleChanges(b.RoleChanges),
+			NonDefaultRoles: []openapi.AccessListRoleChange{},
+		}
+		if roles := roleChanges(b.NonDefaultRoles); roles != nil {
+			branch.NonDefaultRoles = *roles
+		}
+		for _, x := range b.Authors {
+			branch.Authors = append(branch.Authors, openapi.AccessListAuthor{
+				DeviceId: x.DeviceID, Person: strPtr(x.Person), DeviceName: strPtr(x.DeviceName), New: x.New,
+			})
+		}
+		for _, d := range b.Devices {
+			dev := openapi.AccessListDevice{
+				DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName), Role: d.Role, Active: d.Active, Me: d.Me,
+				New: d.New, AddedBy: strPtr(d.AddedBy), KeysDiffer: d.KeysDiffer,
+			}
+			if r := d.Renamed; r != nil {
+				dev.Renamed = &openapi.AccessListNames{Person: r.Person, DeviceName: strPtr(r.DeviceName)}
+			}
+			branch.Devices = append(branch.Devices, dev)
+		}
+		out.Branches = append(out.Branches, branch)
 	}
 	return out
+}
+
+// roleChanges maps changed roles. nil, for nothing to compare with, stays nil
+// and is not an empty list.
+func roleChanges(list []collab.RoleChange) *[]openapi.AccessListRoleChange {
+	if list == nil {
+		return nil
+	}
+	perms := func(r *acl.Role) *openapi.AreaPermissions {
+		if r == nil {
+			return nil
+		}
+		p := rolePermissions(*r)
+		return &p
+	}
+	out := make([]openapi.AccessListRoleChange, 0, len(list))
+	for _, c := range list {
+		out = append(out, openapi.AccessListRoleChange{Id: c.ID, Before: perms(c.Before), After: perms(c.After)})
+	}
+	return &out
 }
 
 func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
@@ -454,7 +498,7 @@ func (a *API) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusOK, openapi.RecoveryPreview{
 		StateId: p.StateID, ClubName: p.ClubName, Version: int64(p.Version),
-		Devices: clubDevices(p.Devices), AclFork: toFork(p.Fork),
+		Devices: clubDevices(p.Devices), NonDefaultRoles: roleChanges(p.NonDefaultRoles), AclFork: toFork(p.Fork),
 	})
 }
 
@@ -653,18 +697,21 @@ func (a *API) ListCollaborationRoles(w http.ResponseWriter, _ *http.Request) {
 	})
 	out := make([]openapi.ClubRole, 0, len(ids))
 	for _, id := range ids {
-		role := roles[id]
-		out = append(out, openapi.ClubRole{Id: id, Permissions: areaPermissions(func(s dbpkg.Scope) string {
-			switch p := role[s]; {
-			case p.CanWrite():
-				return collab.PermWrite
-			case p.CanRead():
-				return collab.PermRead
-			}
-			return collab.PermNone
-		})})
+		out = append(out, openapi.ClubRole{Id: id, Permissions: rolePermissions(roles[id])})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func rolePermissions(role acl.Role) openapi.AreaPermissions {
+	return areaPermissions(func(s dbpkg.Scope) string {
+		switch p := role[s]; {
+		case p.CanWrite():
+			return collab.PermWrite
+		case p.CanRead():
+			return collab.PermRead
+		}
+		return collab.PermNone
+	})
 }
 
 // pkID returns the id of a row from its encoded primary key.
