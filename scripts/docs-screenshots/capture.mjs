@@ -327,8 +327,8 @@ async function main() {
         reducedMotion: 'reduce',
     });
     await context.clock.setFixedTime(new Date(FIXED_TIME));
-    // The browser build has no desktop preference store, so the app falls back to
-    // German; provide one that answers the language with DOCS_LANG.
+    // A fresh browser profile has no saved language, so the app would start in
+    // German; provide a preference store that answers the language with DOCS_LANG.
     await context.addInitScript((lang) => {
         const key = (userId, name) => `userpreference:${userId}:${name}`;
         window.userpreference = {
