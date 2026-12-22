@@ -1759,6 +1759,7 @@
     "collaboration": {
         "popover": {
             "purges": "Effacements définitifs : {{count}}",
+            "voidWarnings": "Avertissement de sécurité : {{count}} appareil(s) ont envoyé des modifications sans y être autorisés. Ces modifications n'ont pas été appliquées. Veuillez vérifier sous « Personnes et appareils » que tous les appareils font encore partie du club.",
             "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s)."
         },
         "purges": {

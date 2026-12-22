@@ -830,6 +830,7 @@
             "quarantined": "Changes from {{count}} device(s) failed verification and were stopped. Ask the board to check.",
             "clockWarnings": "{{count}} device(s) sent changes with a clock far in the future. Ask the board to check the device clocks.",
             "purges": "Final erasures: {{count}}",
+            "voidWarnings": "Security warning: {{count}} device(s) sent changes they were not allowed to make. These changes were not applied. Please check under “People & devices” whether all devices still belong to the club.",
             "purgeWarnings": "Security warning: please check {{count}} final erasure(s).",
             "settings": "Settings"
         },

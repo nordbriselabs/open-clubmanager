@@ -29,6 +29,8 @@ type craft struct {
 	// plain overrides the encoded ops, for content json.Marshal cannot
 	// write; ops still give the header's HLC range.
 	plain []byte
+	// key overrides the scope key.
+	key []byte
 }
 
 func (n *node) craft(c craft) []byte {
@@ -46,9 +48,12 @@ func (n *node) craft(c craft) []byte {
 	if c.clubID == "" {
 		c.clubID = n.club.Genesis().ClubID
 	}
-	key, err := n.club.ScopeKey(ctx, c.scope, c.epoch)
-	if err != nil {
-		n.t.Fatal(err)
+	key := c.key
+	if key == nil {
+		var err error
+		if key, err = n.club.ScopeKey(ctx, c.scope, c.epoch); err != nil {
+			n.t.Fatal(err)
+		}
 	}
 	plain, _ := segment.EncodeOps(c.ops)
 	if c.plain != nil {
@@ -237,8 +242,26 @@ func TestVerificationRules(t *testing.T) {
 		c      func(*craft)
 		want   string
 		reason string
+		void   string // reason why the segment is void
+		forged bool   // signed by another device
 	}{
-		{name: "rule 5: no rw", role: acl.RoleCoach, scope: db.ScopeMembersCore, want: StatusQuarantined, reason: "no rw"},
+		{name: "rule 5: no rw", role: acl.RoleCoach, scope: db.ScopeMembersCore, want: StatusOK, void: VoidNoWrite},
+		{name: "rule 5: another epoch", scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.epoch, c.key = 7, make([]byte, 32)
+		}, want: StatusOK, void: VoidEpoch},
+		{name: "rule 8: another key than the ACL commits to", scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.key = make([]byte, 32)
+		}, want: StatusOK, void: VoidKey},
+		// The order of checks: the first rule that fails decides.
+		{name: "no rw before key, schema and content", role: acl.RoleCoach, scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.key, c.schema, c.plain = make([]byte, 32), segment.SchemaVersion+1, []byte("no ops")
+		}, want: StatusOK, void: VoidNoWrite},
+		{name: "newer schema before the key", scope: db.ScopeMembersCore, c: func(c *craft) {
+			c.key, c.schema = make([]byte, 32), segment.SchemaVersion+1
+		}, want: StatusWaiting, reason: "update"},
+		{name: "signature before a newer ACL version", scope: db.ScopeMembersCore, forged: true, c: func(c *craft) {
+			c.aclVersion = 99
+		}, want: StatusQuarantined, reason: "signature"},
 		{name: "rule 9: table of another scope", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.ops = []op.Op{{T: "member_bank_details", PK: map[string]any{"member_id": "m"}, HLC: ts, Set: map[string]any{"iban": "DE00"}}}
 		}, want: StatusQuarantined, reason: "not in scope"},
@@ -263,7 +286,7 @@ func TestVerificationRules(t *testing.T) {
 		{name: "rule 5: not a writer in the named ACL version", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.aclVersion = 1
 			c.epoch = 1
-		}, want: StatusQuarantined, reason: "rw"},
+		}, want: StatusOK, void: VoidNoWrite},
 		{name: "newer ACL version waits", scope: db.ScopeMembersCore, c: func(c *craft) {
 			c.aclVersion = 99
 		}, want: StatusWaiting, reason: "ACL version 99"},
@@ -304,6 +327,9 @@ func TestVerificationRules(t *testing.T) {
 			if tc.c != nil {
 				tc.c(&c)
 			}
+			if tc.forged {
+				c.signer = a
+			}
 			mem.Put(layout.SegmentPath(w.dev.ID, tc.scope, 1), w.craft(c))
 			for range DefaultMaxAttempts + 1 {
 				r.sync()
@@ -314,7 +340,14 @@ func TestVerificationRules(t *testing.T) {
 			if st != tc.want || !strings.Contains(detail, tc.reason) {
 				t.Errorf("status %s (%s), want %s with %q", st, detail, tc.want, tc.reason)
 			}
-			if tc.want != StatusOK && r.count(`SELECT COUNT(*) FROM members WHERE id = 'm1'`) != 0 {
+			want := ""
+			if tc.void != "" {
+				want = "1-1 " + tc.void
+			}
+			if got := r.voids(w, tc.scope); got != want {
+				t.Errorf("void segments %q, want %q", got, want)
+			}
+			if (tc.want != StatusOK || tc.void != "") && r.count(`SELECT COUNT(*) FROM members WHERE id = 'm1'`) != 0 {
 				t.Error("rejected op applied")
 			}
 		})

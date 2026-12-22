@@ -48,11 +48,13 @@ var (
 	// state. Either the file was replaced or the stream forked; nobody is
 	// blamed, since any folder writer can cause it.
 	ErrSnapshotSegment = errors.New("a change file in the folder does not match the newest snapshot")
-	// ErrSnapshotUnchecked: the newest snapshot may stem from a branch of the
-	// ACL the root key decided against (§8.3), and a change file it covers is
-	// missing, so that cannot be ruled out. It is an ErrSnapshotSegment: the
-	// file has to come back, or a newer snapshot be written.
-	ErrSnapshotUnchecked = fmt.Errorf("%w: a file it covers is missing, and the access list had competing versions", ErrSnapshotSegment)
+	// ErrSnapshotUnchecked: the newest snapshot may hold changes that do not
+	// count, and that cannot be ruled out: it may stem from a branch of the
+	// ACL the root key decided against (§8.3) while a change file it covers
+	// is missing, or it covers a void segment without a replay that proves
+	// its state (§15.1). It is an ErrSnapshotSegment: the file has to come
+	// back, or a newer snapshot be written.
+	ErrSnapshotUnchecked = fmt.Errorf("%w: it may hold changes without authority, and a file needed to rule that out is missing", ErrSnapshotSegment)
 )
 
 // ScopeNotReadyError says why the checkpoint of an approval cannot name a
@@ -328,8 +330,8 @@ func (e *Engine) contradicts(ctx context.Context, head *acl.Version, s db.Scope,
 
 // ownPositions returns this device's verified position in every stream of
 // scope s of a device in head: the last applied segment, for its own stream
-// the last one uploaded, and for a revoked device at most its cutoff (0
-// without one for the scope).
+// the last one uploaded that counts, and for a revoked device at most its
+// cutoff (0 without one for the scope).
 func (e *Engine) ownPositions(ctx context.Context, head *acl.Version, s db.Scope) (map[string]segment.Frontier, error) {
 	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ?`, s)
 	if err != nil {
@@ -365,7 +367,18 @@ func (e *Engine) ownPositions(ctx context.Context, head *acl.Version, s db.Scope
 		return nil, err
 	}
 	rows.Close()
-	return out, e.capAtUploaded(ctx, s, out)
+	if err := e.capAtUploaded(ctx, s, out); err != nil {
+		return nil, err
+	}
+	// The own stream's row is the last segment written: no floor names a void
+	// segment of it.
+	self := e.self()
+	if fr, ok := out[self]; ok {
+		if out[self], err = e.lastCounting(ctx, e.DB, s, fr); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // capAtUploaded lowers this device's own position in pos to the last

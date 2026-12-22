@@ -656,6 +656,9 @@ type Status struct {
 	// Purges lists every purge this device applied, newest first; entries
 	// carry a warning on admin devices only (ADR 0004 section 2.1).
 	Purges []engine.PurgeEntry
+	// Voids lists the change files without authority this device passed over
+	// (spec §13.2); entries carry a warning on admin devices only.
+	Voids []engine.VoidRun
 }
 
 // Status returns the current status. In local mode every area is writable.
@@ -706,6 +709,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if st.Purges, err = engine.PurgeList(ctx, conn, false); err != nil {
 		return nil, err
 	}
+	if st.Voids, err = engine.VoidRuns(ctx, conn, false); err != nil {
+		return nil, err
+	}
 	if s.dev == nil {
 		st.Locked = true
 		for _, sc := range db.Scopes {
@@ -751,6 +757,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	st.IsAdmin = head.IsAdmin(s.dev.ID)
 	if st.IsAdmin {
 		if st.Purges, err = engine.PurgeList(ctx, conn, true); err != nil {
+			return nil, err
+		}
+		if st.Voids, err = engine.VoidRuns(ctx, conn, true); err != nil {
 			return nil, err
 		}
 	}

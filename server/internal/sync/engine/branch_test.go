@@ -330,8 +330,9 @@ func TestBranchLeftRowOfOtherScopeWaits(t *testing.T) {
 }
 
 // A snapshot of the lost branch does not count again once a segment it
-// covers is gone, neither for an admin device that has checked its data nor
-// for one that saw the fork only after it was decided.
+// covers is gone: an admin device that has checked its data knows from its
+// record that the snapshot names a void segment and pins an older one; for
+// one that saw the fork only after it was decided it cannot be checked.
 func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 	for _, offline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("offline %v", offline), func(t *testing.T) {
@@ -363,26 +364,30 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 				putBack = s.remove(segment)
 				s.d.eng = New(s.d.conn, s.d.club, s.d.tr)
 			}
-			if sc, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrSnapshotUnchecked) {
-				t.Errorf("checkpoint entry %+v, %v", sc, err)
-			}
 			e := newNode(t, "e", s.mem)
 			safety := s.d.request(e, acl.RoleBoard)
-			if ap, err := s.d.eng.Approve(ctx, e.dev.ID, safety); ap != nil || !errors.Is(err, ErrSnapshotUnchecked) {
-				t.Errorf("approval %+v, %v", ap, err)
-			}
 			want := initial
 			if offline {
+				if sc, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrSnapshotUnchecked) {
+					t.Errorf("checkpoint entry %+v, %v", sc, err)
+				}
+				if ap, err := s.d.eng.Approve(ctx, e.dev.ID, safety); ap != nil || !errors.Is(err, ErrSnapshotUnchecked) {
+					t.Errorf("approval %+v, %v", ap, err)
+				}
 				// d never saw c's segment: it writes a snapshot it can vouch for.
 				if n := s.d.written(3); n != 1 {
 					t.Errorf("%d snapshots in 3 syncs, want 1", n)
 				}
 				want = s.d.snapshotsBy(core, s.d.dev.ID)[0]
-			} else {
-				putBack()
 			}
 			if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != want {
 				t.Errorf("checkpoint entry %+v, want %s", sc, want)
+			}
+			if !offline {
+				putBack()
+				if sc := s.d.mustStart(core); sc.Snapshot.Path != want {
+					t.Errorf("checkpoint entry with the file %+v, want %s", sc, want)
+				}
 			}
 			if _, err := s.d.eng.Approve(ctx, e.dev.ID, safety); err != nil {
 				t.Fatal(err)

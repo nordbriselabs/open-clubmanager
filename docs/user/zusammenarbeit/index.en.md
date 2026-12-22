@@ -49,6 +49,9 @@ An icon in the header shows the state of collaboration:
 | **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests, a security warning about [final erasures](loeschungen.md) or another problem. |
 | **Waiting for your request to be approved** | You asked to join and the board still has to approve. |
 
+!!! warning "“… device(s) sent changes they were not allowed to make”"
+    Only devices with the **board** role see this security warning. The changes were **not applied**, your data is unchanged. Check under [People & devices](personen-geraete.md) whether all devices still belong to the club, and remove a device you don't know. If the [recovery kit](notfallschluessel.md) was used recently, they may also be honest changes: ask the person before you remove the device.
+
 **Synchronize now** starts the exchange immediately.
 
 !!! info "How fast do changes arrive?"

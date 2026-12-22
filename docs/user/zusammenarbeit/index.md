@@ -49,6 +49,9 @@ Oben in der Kopfzeile zeigt ein Symbol den Stand der Zusammenarbeit:
 | **Bitte ansehen** | Es gibt [Klärungsbedarf](konflikte.md), Beitrittsanfragen, eine Sicherheitswarnung zu [endgültigen Löschungen](loeschungen.md) oder ein anderes Problem. |
 | **Warte auf Bestätigung** | Du hast den Beitritt angefragt, der Vorstand muss noch zustimmen. |
 
+!!! warning "„… Gerät(e) haben Änderungen geschickt, die sie nicht machen durften“"
+    Diese Sicherheitswarnung sehen nur Geräte mit der Rolle **Vorstand**. Die Änderungen wurden **nicht übernommen**, deine Daten sind unverändert. Prüfe unter [Personen & Geräte](personen-geraete.md), ob alle Geräte noch zum Verein gehören, und entferne ein Gerät, das du nicht kennst. Wurde vor Kurzem der [Notfallschlüssel](notfallschluessel.md) benutzt, können es auch ehrliche Änderungen sein: Frag nach, bevor du das Gerät entfernst.
+
 Mit **Jetzt synchronisieren** stößt du den Austausch sofort an.
 
 !!! info "Wie schnell kommen Änderungen an?"

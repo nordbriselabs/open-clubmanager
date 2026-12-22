@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -124,6 +125,16 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 			return err
 		}
 		if unsettled > 0 {
+			continue
+		}
+		// The local state holds the ops of this device's own segments, also of
+		// those that are void: it must not become a snapshot (ADR 0010,
+		// section 2).
+		own, err := streamRuns(ctx, e.DB, self, s)
+		if err != nil {
+			return err
+		}
+		if len(own) > 0 {
 			continue
 		}
 		due, err := e.snapshotDue(ctx, chain, s)
@@ -402,8 +413,15 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	}); err != nil || state == nil {
 		return false, err
 	}
-	issue, err := e.branchSnapshot(ctx, chain, &base{state: state, hdr: &segment.SnapshotHeader{
-		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}})
+	// Without a file there is no hash; the frontiers fix the state as well, as
+	// no change waits in the outbox. So a proof that fails is not repeated on
+	// every sync.
+	id, err := json.Marshal(checked)
+	if err != nil {
+		return false, err
+	}
+	issue, err := e.branchSnapshot(ctx, chain, &base{hash: "unwritten " + string(s) + string(id), state: state, hdr: &segment.SnapshotHeader{
+		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}, false)
 	if err != nil || issue != snapOK {
 		return false, err
 	}

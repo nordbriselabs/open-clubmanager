@@ -97,10 +97,16 @@ func unpinnedRevocation(t *testing.T) (a, b, c *node, x, y string, cut acl.Cutof
 // are removed again, so that the scope keeps no readable snapshot.
 func (n *node) syncWithoutSnapshot() {
 	n.t.Helper()
+	before := map[string]bool{}
+	for _, s := range db.Scopes {
+		for _, p := range n.snapshotsBy(s, n.dev.ID) {
+			before[p] = true
+		}
+	}
 	rep := n.sync()
 	for _, s := range rep.Snapshots {
 		for _, p := range n.snapshotsBy(s, n.dev.ID) {
-			if p != n.initialSnapshot(s) {
+			if !before[p] {
 				if err := n.tr.Delete(ctx, p); err != nil {
 					n.t.Fatal(err)
 				}

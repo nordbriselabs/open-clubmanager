@@ -639,7 +639,7 @@ func TestCloseGapChecksTargets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &base{need: map[string]target{a.dev.ID: tc.need}}
 			err := j.eng.inTx(ctx, func(tx *sql.Tx) error {
-				return j.eng.closeGap(ctx, tx, db.ScopeMembersCore, b)
+				return j.eng.closeGap(ctx, tx, j.club.Head(), db.ScopeMembersCore, b)
 			})
 			var lost errGapLost
 			if got := errors.As(err, &lost); got != tc.lost || (!tc.lost && err != nil) {

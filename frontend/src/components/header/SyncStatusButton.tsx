@@ -11,10 +11,15 @@ import { useCollaboration } from '../../context/CollaborationContext';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
 
+/** Number of devices with a security warning about change files that do not count (admin devices only). */
+function voidWarningDevices(st: CollaborationStatus): number {
+    return new Set((st.voidRuns ?? []).filter((r) => r.warning).map((r) => r.deviceId)).size;
+}
+
 export function syncState(st: CollaborationStatus): State {
     if (st.syncing) return 'syncing';
     if (st.locked || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
-        || purgeWarnings(st.purges, st.isAdmin) > 0) {
+        || voidWarningDevices(st) > 0 || purgeWarnings(st.purges, st.isAdmin) > 0) {
         return 'attention';
     }
     if (st.storageError || st.lastError) return 'offline';
@@ -38,6 +43,7 @@ export default function SyncStatusButton() {
     if (!status || status.mode === 'local') return null;
 
     const state = syncState(status);
+    const voidCount = voidWarningDevices(status);
     const purgeCount = status.purges?.length ?? 0;
     const purgeWarningCount = purgeWarnings(status.purges, status.isAdmin);
     const time = status.lastSync ? new Date(status.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -119,6 +125,7 @@ export default function SyncStatusButton() {
                     {status.lostChanges > 0 && <Alert severity="warning">{t('collaboration.popover.lostChanges')}</Alert>}
                     {status.badKeys > 0 && <Alert severity="error">{t('collaboration.popover.badKeys')}</Alert>}
                     {status.quarantinedStreams > 0 && <Alert severity="error">{t('collaboration.popover.quarantined', { count: status.quarantinedStreams })}</Alert>}
+                    {voidCount > 0 && <Alert severity="error">{t('collaboration.popover.voidWarnings', { count: voidCount })}</Alert>}
                     {status.clockWarnings > 0 && <Alert severity="warning">{t('collaboration.popover.clockWarnings', { count: status.clockWarnings })}</Alert>}
                     {purgeWarningCount > 0 ? (
                         <Alert severity="error" action={<Button size="small" color="inherit" onClick={() => go('/collaboration/purges')}>{t('collaboration.popover.view')}</Button>}>

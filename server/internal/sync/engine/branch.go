@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -90,6 +92,10 @@ type segmentRef struct {
 type segmentCheck struct {
 	// valid: the segment passes §13.2 on its own (all rules but the cutoffs).
 	valid bool
+	// void: it is not valid, but without authority only: the stream goes on
+	// behind it (voids.go); cause says why.
+	void  bool
+	cause voidCause
 	// badValue: it is invalid for a value its table refuses (rule 9).
 	badValue bool
 	// prev is the hash its header names for the segment before it, or "".
@@ -134,6 +140,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 					return segmentCheck{}, false, nil
 				}
 				res.valid, res.badValue, res.clockEpoch = c.verdict == accept, c.badValue, c.clockEpoch
+				res.void, res.cause = c.verdict == void, c.cause
 			}
 		}
 	}
@@ -145,12 +152,16 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 type streamCheck struct {
 	// known: every segment of the prefix could be checked.
 	known bool
-	// invalid is the lowest seq found invalid, or 0, and prev the hash of the
-	// segment before it: the stream counts up to there at most.
+	// invalid is the lowest seq found invalid, or 0: the stream ends before it.
+	// Void segments are not invalid.
 	invalid uint64
-	prev    string
 	// badValue: the segment at invalid fails for a value only.
 	badValue bool
+	// counts is the last segment before invalid that counts, as far as known:
+	// below the last one read it is not certain.
+	counts target
+	// voids are the void segments before invalid, in descending order.
+	voids []voidSegment
 	// stale: a valid segment was applied with another clock epoch than the
 	// selected chain gives it (§12).
 	stale bool
@@ -161,16 +172,25 @@ type streamCheck struct {
 // applied holds the clock epochs the segments were applied with, by seq, or
 // is nil.
 func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Scope, d string, seq uint64, hash string, stop uint64, applied map[uint64]uint64) (streamCheck, error) {
-	var out streamCheck
+	out := streamCheck{counts: target{seq: seq, hash: hash}}
 	for ; seq > stop; seq-- {
 		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
 		if err != nil || !ok {
 			return out, err
 		}
-		if !c.valid {
-			out.invalid, out.prev, out.badValue = seq, c.prev, c.badValue
-		} else if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
-			out.stale = true
+		before := target{seq: seq - 1, hash: c.prev}
+		switch {
+		case c.valid:
+			if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
+				out.stale = true
+			}
+		case c.void:
+			out.voids = append(out.voids, voidSegment{seq: seq, prev: c.prev, hash: hash, cause: c.cause})
+			if out.counts.seq == seq {
+				out.counts = before
+			}
+		default:
+			out.invalid, out.badValue, out.counts, out.voids = seq, c.badValue, before, nil
 		}
 		hash = c.prev
 	}
@@ -178,53 +198,73 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 	return out, nil
 }
 
-// branchSnapshot checks a snapshot that names an ACL version at or after a
-// fork this device knows: it may have been derived on a branch the root key
-// decided against, since its header names the version by number only. It is
-// invalid when a segment it covers does not count under chain or it holds a
-// clock epoch its version does not have. When a covered segment cannot be
-// checked, the snapshot counts only as far as this device verified the
-// stream itself (verifiedPosition); otherwise the result is snapUnchecked.
-func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base) (snapIssue, error) {
+// branchSnapshot checks whether the state of snapshot b may rest on segments
+// that do not count under chain (§8.3, ADR 0010 section 4).
+//
+// If b names an ACL version at or after a fork this device knows, it may have
+// been derived on a branch the root key decided against, since its header
+// names the version by number only. It is then invalid when a segment it
+// covers is refused under chain or it holds a clock epoch its version does not
+// have. When a covered segment cannot be checked, the snapshot counts only as
+// far as this device verified the stream itself (verifiedPosition); otherwise
+// the result is snapUnchecked.
+//
+// On every device, a snapshot with a frontier at a void segment is invalid,
+// and one that covers a void segment needs a replay that yields its state
+// (proveSnapshot). What is void is known from the records and from the files
+// read here: all covered ones after a known fork, otherwise the one at each
+// frontier.
+//
+// With s0 set, b shall be the base of such a replay: it must provably cover
+// no void segment, which only reading everything it covers shows.
+func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base, s0 bool) (snapIssue, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {
 		return snapInvalid, err
 	}
 	h := b.hdr
-	if lost.from == 0 || h.ACLVersion < lost.from {
-		return snapOK, nil
+	forked := lost.from != 0 && h.ACLVersion >= lost.from
+	if forked && beyondClockEpoch(b.state, versionAt(chain, h.ACLVersion).ClockEpochs[h.Scope]) {
+		return snapInvalid, nil
 	}
-	newest := versionAt(chain, h.ACLVersion).ClockEpochs[h.Scope]
-	for i := range b.state.Rows {
-		for _, c := range b.state.Rows[i].Cells {
-			if c.Epoch > newest {
-				return snapInvalid, nil
-			}
-		}
+	runs, err := voidRuns(ctx, e.DB, h.Scope)
+	if err != nil {
+		return snapInvalid, err
 	}
-	for i := range b.state.Pending {
-		if b.state.Pending[i].Clock.Epoch > newest {
-			return snapInvalid, nil
-		}
-		for _, c := range b.state.Pending[i].Clocks {
-			if c.Epoch > newest {
-				return snapInvalid, nil
-			}
-		}
-	}
-	issue := snapOK
+	issue, covers := snapOK, false
 	for d, fr := range h.Streams {
 		if fr.Seq == 0 {
 			continue
 		}
-		c, err := e.checkStream(ctx, chain, h.Scope, d, fr.Seq, frontierHash(fr), 0, nil)
-		if err != nil {
+		if forked || s0 {
+			c, err := e.checkStream(ctx, chain, h.Scope, d, fr.Seq, frontierHash(fr), 0, nil)
+			switch {
+			case err != nil:
+				return snapInvalid, err
+			case c.invalid > 0, len(c.voids) > 0 && c.voids[0].seq == fr.Seq:
+				return snapInvalid, nil
+			case c.known:
+				covers = covers || len(c.voids) > 0
+				continue
+			case s0:
+				return snapUnchecked, nil
+			}
+		} else if c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, h.Scope, fr.Seq, frontierHash(fr)}); err != nil || (ok && c.void) {
 			return snapInvalid, err
 		}
-		if c.invalid > 0 {
-			return snapInvalid, nil
+		covered := false
+		for _, r := range runs {
+			switch {
+			case r.device != d:
+			case r.holds(fr.Seq):
+				return snapInvalid, nil
+			case r.last < fr.Seq:
+				covered = true
+			}
 		}
-		if c.known {
+		covers = covers || covered
+		// The device's own position proves nothing for what is void.
+		if covered || !forked {
 			continue
 		}
 		ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, fr)
@@ -235,7 +275,65 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 			issue = snapUnchecked
 		}
 	}
+	if !covers || issue != snapOK {
+		return issue, nil
+	}
+	if s0 {
+		return snapUnchecked, nil
+	}
+	return e.proveSnapshot(ctx, chain, b)
+}
+
+// proveSnapshot decides about a snapshot that covers void segments, whose
+// effects its state could hold: it is used only if the replay from a snapshot
+// that provably covers none yields exactly its state. Without such a replay
+// the result is snapUnchecked.
+func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (snapIssue, error) {
+	head := chain[len(chain)-1]
+	if e.proofs == nil || e.proofsHead != head.Sum {
+		e.proofs, e.proofsHead = map[string]snapIssue{}, head.Sum
+	}
+	// The hash fixes state and frontiers.
+	if issue, ok := e.proofs[b.hash]; ok {
+		return issue, nil
+	}
+	res, err := e.replayFrom(ctx, chain, b.hdr.Scope, b, false, nil, true)
+	if err != nil {
+		return snapInvalid, err
+	}
+	issue := snapUnchecked
+	switch res.Verdict {
+	case ReplayEqual:
+		issue = snapOK
+	case ReplayDifferent:
+		issue = snapInvalid
+	default:
+		return issue, nil // the files may still arrive
+	}
+	e.proofs[b.hash] = issue
 	return issue, nil
+}
+
+// beyondClockEpoch reports whether state holds a clock epoch above newest.
+func beyondClockEpoch(state *replica.Snapshot, newest uint64) bool {
+	for i := range state.Rows {
+		for _, c := range state.Rows[i].Cells {
+			if c.Epoch > newest {
+				return true
+			}
+		}
+	}
+	for i := range state.Pending {
+		if state.Pending[i].Clock.Epoch > newest {
+			return true
+		}
+		for _, c := range state.Pending[i].Clocks {
+			if c.Epoch > newest {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // verifiedPosition reports whether this device verified device d's stream of
@@ -265,7 +363,7 @@ func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, los
 	hash := pos.hash
 	for seq := pos.seq; seq > fr.Seq; seq-- {
 		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
-		if err != nil || !ok || !c.valid {
+		if err != nil || !ok || (!c.valid && !c.void) {
 			return false, err
 		}
 		hash = c.prev
@@ -274,10 +372,11 @@ func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, los
 }
 
 // checkOwnStreams checks this device's own streams against the selected chain
-// after it left a branch, and stores for each one whose segments all count
-// that this is so (sync_streams.own_checked): what it writes from then on
-// names the selected chain. A stream with a segment that does not count, or
-// cannot be read, is checked again on the next sync.
+// after it left a branch. For each one without a segment that is refused it
+// records the void ones, which also gives the last segment that counts, and
+// that it was checked (sync_streams.own_checked): what the device writes from
+// then on names the selected chain. A stream with a refused segment, or one
+// that cannot be read, is checked again on the next sync.
 func (e *Engine) checkOwnStreams(ctx context.Context, chain []*acl.Version) error {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil || !lost.left || len(lost.due) > 0 {
@@ -301,10 +400,19 @@ func (e *Engine) checkOwnStreams(ctx context.Context, chain []*acl.Version) erro
 		if !c.known || c.invalid > 0 {
 			continue
 		}
-		// Not if a refresh made the device leave another branch meanwhile.
-		if _, err := e.DB.ExecContext(ctx,
-			`UPDATE sync_streams SET own_checked = 1 WHERE device_id = ? AND scope = ? AND seq = ? AND hash = ?
-			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due')`, self, s, r.seq, r.hash); err != nil {
+		if err := e.inTx(ctx, func(tx *sql.Tx) error {
+			// Not if a refresh made the device leave another branch meanwhile.
+			res, err := tx.ExecContext(ctx,
+				`UPDATE sync_streams SET own_checked = 1 WHERE device_id = ? AND scope = ? AND seq = ? AND hash = ?
+				   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due')`, self, s, r.seq, r.hash)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			return e.saveOwnVoids(ctx, tx, s, c.voids)
+		}); err != nil {
 			return err
 		}
 	}
@@ -370,35 +478,38 @@ func (e *Engine) recheckScope(ctx context.Context, chain []*acl.Version, from ui
 		return nil, err
 	}
 
-	var streams []segmentRef
-	rows, err = e.DB.QueryContext(ctx, `SELECT device_id, seq, COALESCE(hash, '') FROM sync_streams WHERE scope = ? AND device_id != ? AND seq > 0 ORDER BY device_id`, s, e.self())
+	ends, err := streamEnds(ctx, e.DB, chain[len(chain)-1], e.self(), s)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		r := segmentRef{scope: s}
-		if err := rows.Scan(&r.device, &r.seq, &r.hash); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		streams = append(streams, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, r := range streams {
+	for _, d := range slices.Sorted(maps.Keys(ends)) {
+		end := ends[d]
 		// A base from before the fork holds only segments from before it.
+		covered := h.Streams[d].Seq
 		var stop uint64
 		if h.ACLVersion < from {
-			stop = h.Streams[r.device].Seq
+			stop = covered
 		}
-		c, err := e.checkStream(ctx, chain, s, r.device, r.seq, r.hash, stop, applied[r.device])
+		c, err := e.checkStream(ctx, chain, s, d, end.read.seq, end.read.hash, stop, applied[d])
 		if err != nil {
 			return nil, err
 		}
-		if !c.known || c.invalid > 0 || c.stale {
-			return &rebuildCause{device: r.device, scope: s, branch: true}, nil
+		differs := !c.known || c.invalid > 0 || c.stale
+		// The same segments have to be void as when they were read. What the
+		// base covers is not recorded; the base itself was checked above. A
+		// record alone does not show that a segment was not applied: a restore
+		// keeps the records of a newer database.
+		isVoid := map[uint64]bool{}
+		for _, v := range c.voids {
+			isVoid[v.seq] = true
+			_, ops := applied[d][v.seq]
+			differs = differs || ops || v.seq == end.counts.seq
+		}
+		for seq := covered + 1; !differs && seq <= end.read.seq; seq++ {
+			differs = isVoid[seq] != end.holds(seq)
+		}
+		if differs {
+			return &rebuildCause{device: d, scope: s, branch: true}, nil
 		}
 	}
 	return nil, nil
@@ -416,11 +527,11 @@ func (e *Engine) capNeed(ctx context.Context, chain []*acl.Version, s db.Scope, 
 	return err
 }
 
-// lowerNeed lowers each position in need to the segment before the first one
-// of its stream that does not count, and reports whether it lowered any. With
-// onlyValues it does so only where that one was accepted by an app version
-// without the check of §13.2 rule 9 and holds an invalid value. It reads
-// every stream back to its first segment.
+// lowerNeed lowers each position in need to the last segment of its stream
+// that counts before the first one refused, and reports whether it lowered
+// any. With onlyValues it does so only where that one was accepted by an app
+// version without the check of §13.2 rule 9 and holds an invalid value. It
+// reads every stream back to its first segment.
 func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target, onlyValues bool) (bool, error) {
 	lowered := false
 	for d, t := range need {
@@ -431,8 +542,12 @@ func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope
 		if err != nil {
 			return false, err
 		}
-		if c.invalid > 0 && (!onlyValues || c.badValue) {
-			need[d] = target{seq: c.invalid - 1, hash: c.prev}
+		lower := c.invalid > 0 && c.badValue
+		if !onlyValues {
+			lower = c.invalid > 0 || (c.known && c.counts != t)
+		}
+		if lower {
+			need[d] = c.counts
 			lowered = true
 		}
 	}
