@@ -148,7 +148,13 @@ func nullAmount(n sql.NullInt64) *float64 {
 	return &v
 }
 
-// placeholders returns "?, ?, ..." for n arguments.
+// listBlock is how many ids of a list of any length go into one query (as
+// slices.Chunk). SQLite accepts at most 32,766 parameters per query; a query
+// may use the ids of a block twice and has some parameters of its own.
+const listBlock = 5000
+
+// placeholders returns "?, ?, ..." for n arguments. A list that grows with
+// the data of the club is split into blocks of listBlock first.
 func placeholders(n int) string {
 	if n == 0 {
 		return ""

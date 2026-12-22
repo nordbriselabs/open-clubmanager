@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -188,29 +189,29 @@ func (s *Store) AttendanceSheet(ctx context.Context, eventID string, date time.T
 			ids = append(ids, id)
 		}
 	}
-	if len(ids) == 0 {
-		return sheet, nil
-	}
-	rows, err = s.db.QueryContext(ctx, `SELECT id, number, first_name, last_name FROM members
-		WHERE deleted_at IS NULL AND id IN (`+placeholders(len(ids))+`)`, stringArgs(ids)...)
-	if err != nil {
-		return sheet, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var m AttendanceMember
-		if err := rows.Scan(&m.ID, &m.Number, &m.FirstName, &m.LastName); err != nil {
+	for part := range slices.Chunk(ids, listBlock) {
+		rows, err := s.db.QueryContext(ctx, `SELECT id, number, first_name, last_name FROM members
+			WHERE deleted_at IS NULL AND id IN (`+placeholders(len(part))+`)`, stringArgs(part)...)
+		if err != nil {
 			return sheet, err
 		}
-		if st, ok := recorded[m.ID]; ok {
-			st := st
-			m.Status = &st
+		for rows.Next() {
+			var m AttendanceMember
+			if err := rows.Scan(&m.ID, &m.Number, &m.FirstName, &m.LastName); err != nil {
+				rows.Close()
+				return sheet, err
+			}
+			if st, ok := recorded[m.ID]; ok {
+				st := st
+				m.Status = &st
+			}
+			m.InAudience = audience[m.ID]
+			sheet.Members = append(sheet.Members, m)
 		}
-		m.InAudience = audience[m.ID]
-		sheet.Members = append(sheet.Members, m)
-	}
-	if err := rows.Err(); err != nil {
-		return sheet, err
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return sheet, err
+		}
 	}
 	sort.Slice(sheet.Members, func(i, j int) bool {
 		a, b := sheet.Members[i], sheet.Members[j]

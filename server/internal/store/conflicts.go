@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,6 +60,12 @@ func (s *Store) ListConflicts(ctx context.Context) ([]Conflict, error) {
 // Rows without a field clock (written before sync existed) count as oldest.
 // Equal clocks, which only occur for such rows, are ordered by primary key.
 func DetectUniqueConflicts(ctx context.Context, tx *sql.Tx, table string, pks []string) error {
+	return detectUniqueConflicts(ctx, tx, table, pks, listBlock)
+}
+
+// detectUniqueConflicts is DetectUniqueConflicts with at most block keys per
+// query. The result does not depend on block.
+func detectUniqueConflicts(ctx context.Context, tx *sql.Tx, table string, pks []string, block int) error {
 	t, ok := db.SyncedTable(table)
 	if !ok || len(pks) == 0 {
 		return nil
@@ -67,12 +74,19 @@ func DetectUniqueConflicts(ctx context.Context, tx *sql.Tx, table string, pks []
 		if rule.Table != table {
 			continue
 		}
-		values, err := conflictCandidates(ctx, tx, t, rule.Column, pks)
+		values, err := conflictCandidates(ctx, tx, t, rule.Column, pks, block)
+		if err != nil {
+			return err
+		}
+		if len(values) == 0 {
+			continue
+		}
+		flags, err := flagsByValue(ctx, tx, t, rule.Column)
 		if err != nil {
 			return err
 		}
 		for _, v := range values {
-			if err := resolveUniqueValue(ctx, tx, t, rule.Column, v); err != nil {
+			if err := resolveUniqueValue(ctx, tx, t, rule.Column, v, flags[v], block); err != nil {
 				return err
 			}
 		}
@@ -83,7 +97,7 @@ func DetectUniqueConflicts(ctx context.Context, tx *sql.Tx, table string, pks []
 // conflictCandidates returns the distinct values (EncodeValue form) to
 // re-check: the current live values of the rows and the values they were
 // flagged for or kept before.
-func conflictCandidates(ctx context.Context, tx *sql.Tx, t db.Table, col string, pks []string) ([]string, error) {
+func conflictCandidates(ctx context.Context, tx *sql.Tx, t db.Table, col string, pks []string, block int) ([]string, error) {
 	seen := map[string]bool{}
 	var values []string
 	add := func(v string) {
@@ -112,26 +126,55 @@ func conflictCandidates(ctx context.Context, tx *sql.Tx, t db.Table, col string,
 			add(text)
 		}
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT value FROM sync_conflicts WHERE tbl = ? AND col = ?
-		   AND (pk IN (`+placeholders(len(pks))+`) OR kept_pk IN (`+placeholders(len(pks))+`))`,
-		append([]any{t.Name, col}, append(stringArgs(pks), stringArgs(pks)...)...)...)
+	for part := range slices.Chunk(pks, block) {
+		rows, err := tx.QueryContext(ctx,
+			`SELECT DISTINCT value FROM sync_conflicts WHERE tbl = ? AND col = ?
+			   AND (pk IN (`+placeholders(len(part))+`) OR kept_pk IN (`+placeholders(len(part))+`))`,
+			append([]any{t.Name, col}, append(stringArgs(part), stringArgs(part)...)...)...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			add(v)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+// flagsByValue returns the keys of the rows flagged for a column by the value
+// they are flagged for (EncodeValue form). It is read once per check:
+// sync_conflicts has no index on the value, so reading it for each value
+// would take rows times conflicts.
+func flagsByValue(ctx context.Context, tx *sql.Tx, t db.Table, col string) (map[string][]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT value, pk FROM sync_conflicts WHERE tbl = ? AND col = ?`, t.Name, col)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	flags := map[string][]string{}
 	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
+		var value, pk string
+		if err := rows.Scan(&value, &pk); err != nil {
 			return nil, err
 		}
-		add(v)
+		flags[value] = append(flags[value], pk)
 	}
-	return values, rows.Err()
+	return flags, rows.Err()
 }
 
 // resolveUniqueValue recomputes the conflicts for one value of a column.
-func resolveUniqueValue(ctx context.Context, tx *sql.Tx, t db.Table, col, valueText string) error {
+// before holds the keys of the rows flagged for the value when the check
+// began; only resolving this value flags further rows for it.
+func resolveUniqueValue(ctx context.Context, tx *sql.Tx, t db.Table, col, valueText string, before []string, block int) error {
 	value, err := op.DecodeValue(valueText)
 	if err != nil {
 		return err
@@ -194,11 +237,11 @@ func resolveUniqueValue(ctx context.Context, tx *sql.Tx, t db.Table, col, valueT
 		return a.pk < b.pk
 	})
 
-	var flagged []string
+	flagged := map[string]bool{}
 	if len(holders) > 1 {
 		kept := holders[0].pk
 		for _, h := range holders[1:] {
-			flagged = append(flagged, h.pk)
+			flagged[h.pk] = true
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sync_conflicts (tbl, pk, col, value, kept_pk) VALUES (?, ?, ?, ?, ?)
 				 ON CONFLICT (tbl, pk, col) DO UPDATE SET value = excluded.value, kept_pk = excluded.kept_pk,
@@ -208,12 +251,17 @@ func resolveUniqueValue(ctx context.Context, tx *sql.Tx, t db.Table, col, valueT
 			}
 		}
 	}
-	query := `DELETE FROM sync_conflicts WHERE tbl = ? AND col = ? AND value = ?`
-	args := []any{t.Name, col, valueText}
-	if len(flagged) > 0 {
-		query += ` AND pk NOT IN (` + placeholders(len(flagged)) + `)`
-		args = append(args, stringArgs(flagged)...)
+	// Remove the flags of rows that are not flagged for this value any more.
+	// They are picked by key before the first delete, so that no block can
+	// remove a flag that still applies. A row flagged for another value since
+	// the check began keeps that flag (value = ?).
+	outdated := slices.DeleteFunc(before, func(pk string) bool { return flagged[pk] })
+	for part := range slices.Chunk(outdated, block) {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM sync_conflicts WHERE tbl = ? AND col = ? AND value = ? AND pk IN (`+placeholders(len(part))+`)`,
+			append([]any{t.Name, col, valueText}, stringArgs(part)...)...); err != nil {
+			return err
+		}
 	}
-	_, err = tx.ExecContext(ctx, query, args...)
-	return err
+	return nil
 }
