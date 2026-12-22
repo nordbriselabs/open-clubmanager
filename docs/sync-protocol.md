@@ -437,11 +437,42 @@ In detail (issue #497):
   stood. Without the kit an open fork cannot be resolved. An app version from
   before this rule keeps choosing by hash and may stay on a branch the root key
   decided against until it is updated.
-- **Implementation status.** Rebuilding the data after a device changed the
-  branch is not implemented yet: segments applied under the losing branch
-  stay applied, only new ones are checked against the selected chain. Own
-  segments written under a losing branch may be rejected by others; the device
-  then has to be replaced as in [§17.4](#174-revoking-a-device).
+- **Data after a change of branch.** A device that leaves versions it had
+  accepted marks them in the same transaction as due for a check
+  (`sync_acl_branches`, [§20](#20-local-state)). Its next sync, before it
+  applies anything, verifies again per scope what the scope was built from: the
+  base snapshot, if it names a version at or after the fork, and every applied
+  segment of other devices, back along the hash chain from its stream
+  position. A segment counts if it passes [§13.2](#132-verification) under the
+  selected chain (author, rights, epoch, key, purge rules) and that chain gives
+  it the clock epoch it was applied with; cutoffs are checked as always. If all
+  count, nothing is rebuilt. Otherwise the scope is rebuilt as after a
+  revocation ([§17.4](#174-revoking-a-device)), with each stream required only
+  up to the last segment before the first one that does not count.
+  - **Base.** A header names its ACL version by number only. A snapshot naming
+    a version at or after a fork the device knows is therefore invalid if a
+    segment it covers does not count, or if it holds a clock epoch its version
+    does not have; this holds for every use of a snapshot. For this rebuild,
+    a snapshot with a covered segment that is missing is not used either.
+  - **Fail closed.** If a segment or the base cannot be checked (file or key
+    missing) or no base meets the rules, nothing is reset and the scope is kept
+    in `sync_rebuild_pending`: incomplete, without new segments, tried again on
+    every sync. Meanwhile an admin device approves nobody who may read it.
+    The check ends in the transaction that finds nothing to rebuild or that
+    rebuilds everything found, so an interruption repeats it. A restore makes
+    it due again, since the backup may stem from the lost branch.
+  - **Own changes** are applied again from history and outbox. Values that a
+    purge accepted only on the lost branch had erased from the history are
+    read back from the device's own segments; in changes not yet sent they
+    cannot be recovered.
+  - **Scopes no longer readable** under the selected chain cannot be checked.
+    They stay pending and are rebuilt if the device may read them again.
+  - A device that left a branch with an app version without this check makes up
+    for it after the update, if the branch is recorded in `sync_acl_branches`.
+    A change of branch by file hash in still older versions is not recorded.
+- **Implementation status.** Own segments written under a losing branch may be
+  rejected by others; the device then has to be replaced as in
+  [§17.4](#174-revoking-a-device).
 
 ### 8.4 Rollback protection
 
@@ -501,8 +532,10 @@ hash of each own stream and the files still to upload, the used and withdrawn
 state of invites, the scope keys and key drafts, the clock epochs, the HLC
 and the enrollment checkpoint with its floors not yet reached, on admin
 devices the records of the checkpoints they wrote or planned, and the
-scopes whose rebuild after a revocation is pending ([§17.4](#174-revoking-a-device));
-the higher value always wins. Purges of the replaced database
+scopes whose rebuild is pending ([§17.4](#174-revoking-a-device));
+the higher value always wins. If either database had left a branch of the ACL,
+or the backup's chain is replaced by another one, the restored data is due to
+be checked again ([§8.3](#83-concurrent-acl-edits)). Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
@@ -1739,7 +1772,10 @@ client applies no segment of the scope, reports it incomplete on every sync
 and tries the rebuild again, also when no stream shows the invalidated
 segments any more. When `members.core` is rebuilt, every scope of the
 rebuild is kept pending. A restart does not lift the state, and a restore
-keeps the replaced database's state ([§8.4](#84-rollback-protection)).
+keeps the replaced database's state ([§8.4](#84-rollback-protection)). The
+same rebuild follows when a device left a branch of the ACL and applied
+segments do not count under the selected chain
+([§8.3](#83-concurrent-acl-edits)).
 
 A persistent invalid file at the next sequence permanently blocks an
 immutable stream; clients MUST NOT skip its sequence or overwrite it. Recovery
@@ -1829,7 +1865,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
-| `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
+| `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
@@ -1838,7 +1874,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
-| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
+| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |

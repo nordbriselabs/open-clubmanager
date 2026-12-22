@@ -27,6 +27,11 @@ import (
 var (
 	// ErrScopeNotStarted: this device has no starting state of the scope.
 	ErrScopeNotStarted = errors.New("this device has not received the area yet")
+	// ErrScopeUnchecked: this device left a branch of the ACL and has not
+	// checked or rebuilt the scope under the selected chain yet (§8.3), so its
+	// positions must not become floors. It is an ErrScopeNotStarted: the next
+	// sync, or a base snapshot, resolves it.
+	ErrScopeUnchecked = fmt.Errorf("%w: its data has to be checked again after the access list changed", ErrScopeNotStarted)
 	// ErrSnapshotConflict: the newest signed snapshot contradicts a stream
 	// position this device verified. Security warning naming the author.
 	ErrSnapshotConflict = errors.New("the newest snapshot contradicts the verified state of this device")
@@ -114,6 +119,17 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	if !ok {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeNotStarted}
+	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return none, err
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return none, err
+	}
+	if len(lost.due) > 0 || pending[s].branch {
+		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeUnchecked}
 	}
 	own, err := e.ownPositions(ctx, head, s)
 	if err != nil {
