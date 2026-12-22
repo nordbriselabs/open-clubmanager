@@ -385,19 +385,44 @@ func (s *Service) Approve(ctx context.Context, deviceID, safetyCode string) erro
 	return err
 }
 
-// approve is Approve; it also returns the approval with the pinned request
-// hash that the device's enrollment checkpoint names (#379).
+// approve is Approve; it also returns the approval. It writes the device's
+// enrollment checkpoint as well (ADR 0005). An approval returned with an
+// error means the device is admitted: its request is handled, and the next
+// sync finishes what is left.
 func (s *Service) approve(ctx context.Context, deviceID, safetyCode string) (*club.Approval, error) {
-	c, done, err := s.useClub()
+	eng, done, err := s.useEngine()
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	ap, err := c.Approve(ctx, deviceID, normalizeCode(safetyCode))
-	if err == nil || errors.Is(err, club.ErrTooManyAttempts) {
+	ap, err := eng.Approve(ctx, deviceID, normalizeCode(safetyCode))
+	if ap != nil || errors.Is(err, club.ErrTooManyAttempts) {
 		s.dropRequest(deviceID)
 	}
 	return ap, err
+}
+
+// ReleaseCheckpointCode returns the confirmation code for the new member to
+// type if receipt is the one the new device shows for exactly the checkpoint
+// file this device wrote (ADR 0005, section 4; club.ReleaseCheckpointCode).
+func (s *Service) ReleaseCheckpointCode(ctx context.Context, deviceID, receipt string) (string, error) {
+	c, done, err := s.useClub()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	return c.ReleaseCheckpointCode(ctx, deviceID, receipt)
+}
+
+// ShowCheckpointCode returns a confirmation code again that a matching
+// receipt released before.
+func (s *Service) ShowCheckpointCode(ctx context.Context, deviceID string) (string, error) {
+	c, done, err := s.useClub()
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	return c.ShowCheckpointCode(ctx, deviceID)
 }
 
 // Reject deletes a join request.

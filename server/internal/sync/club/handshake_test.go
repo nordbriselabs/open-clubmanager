@@ -919,6 +919,43 @@ func TestRestoredJoiningDeviceDiscardsJoin(t *testing.T) {
 	}
 }
 
+// A device that is already admitted when it is restored only waits for its
+// checkpoint: the join is not discarded, and it goes on from the state the
+// replaced database reached.
+func TestRestoredAdmittedDeviceKeepsJoin(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b := newNode(t, "a", mem), newNode(t, "b", mem)
+	a.create("TSV").Wipe()
+	b.join(a.invite(acl.RoleCoach))
+	code := a.approve(b)
+	b.refresh()
+	backup := backupOf(t, b.conn) // admitted, no file fixed yet
+	if st, err := b.club.JoinStep(ctx); err != nil || st.State != CheckpointFixed {
+		t.Fatalf("join step: %+v, %v", st, err)
+	}
+	if st, err := b.club.EnterCheckpointCode(ctx, wrongCode(code)); err != nil || !st.WrongCode {
+		t.Fatalf("wrong code: %+v, %v", st, err)
+	}
+
+	restored, reason := restoreOver(t, b.conn, backup)
+	if reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	c, err := Open(ctx, restored, b.dev, mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Refresh(ctx); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if st, err := c.JoinStep(ctx); err != nil || st.State != CheckpointFixed || st.AttemptsLeft != MaxCodeAttempts-1 {
+		t.Fatalf("checkpoint after restore: %+v, %v", st, err)
+	}
+	if st, err := c.EnterCheckpointCode(ctx, code); err != nil || st.State != CheckpointPinned {
+		t.Fatalf("code after restore: %+v, %v", st, err)
+	}
+}
+
 // Errors while writing are reported and leave no half state.
 func TestJoinWriteErrors(t *testing.T) {
 	mem := transport.NewMemory()

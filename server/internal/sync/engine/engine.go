@@ -59,6 +59,9 @@ type Engine struct {
 
 	mu   sync.Mutex
 	keys map[keyRef][]byte // scope keys fetched during one sync
+	// scopeKey replaces Club.ScopeKey while the club calls back with its lock
+	// held (scopeStarts); nil otherwise.
+	scopeKey func(ctx context.Context, s db.Scope, epoch uint64) ([]byte, error)
 	// seen caches the checks of snapshot files for periodic snapshots, by
 	// path. It only decides whether a periodic snapshot is due and must never
 	// be used to choose a base, pin a snapshot or skip a check of §15.1:
@@ -129,13 +132,7 @@ type Report struct {
 func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.keys = map[keyRef][]byte{}
-	defer func() {
-		for _, k := range e.keys {
-			clear(k)
-		}
-		e.keys = nil
-	}()
+	defer e.withKeys()()
 
 	if e.Club.SyncBlocked() != "" {
 		return nil, club.ErrSyncBlocked
@@ -187,6 +184,18 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	return rep, nil
 }
 
+// withKeys starts an empty cache of scope keys for one run and returns the
+// function that wipes it. Callers hold e.mu.
+func (e *Engine) withKeys() (wipe func()) {
+	e.keys = map[keyRef][]byte{}
+	return func() {
+		for _, k := range e.keys {
+			clear(k)
+		}
+		e.keys = nil
+	}
+}
+
 // setClockEpochs records the head's clock epochs, which local writes stamp
 // on their field clocks and outbox entries.
 func (e *Engine) setClockEpochs(ctx context.Context, head *acl.Version) error {
@@ -212,7 +221,11 @@ func (e *Engine) key(ctx context.Context, s db.Scope, epoch uint64) ([]byte, err
 	if k, ok := e.keys[ref]; ok {
 		return k, nil
 	}
-	k, err := e.Club.ScopeKey(ctx, s, epoch)
+	fetch := e.scopeKey
+	if fetch == nil {
+		fetch = e.Club.ScopeKey
+	}
+	k, err := fetch(ctx, s, epoch)
 	if errors.Is(err, club.ErrMissingKey) {
 		e.keys[ref] = nil
 		return nil, nil

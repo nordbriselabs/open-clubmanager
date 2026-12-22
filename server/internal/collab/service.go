@@ -430,7 +430,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	var reqs []club.JoinRequest
 	reqsRead := false
 	if err == nil {
-		var syncErr, finishErr, reqErr error
+		var syncErr, finishErr, resumeErr, reqErr error
 		rep, syncErr = eng.Sync(ctx)
 		if mayHaveAppliedPurges(rep, syncErr) {
 			// A received purge may have erased values; they must not stay
@@ -448,12 +448,17 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		// sync (ADR 0005, section 3), also after a failed data exchange.
 		// The first attempt was made right after pinning.
 		finishErr = c.FinishJoin(ctx)
-		// Neither error keeps an admin device from seeing join requests.
+		// None of these errors keeps an admin device from seeing join
+		// requests.
 		if c.Status() == club.StatusMember && c.Head() != nil && c.Head().IsAdmin(c.Device().ID) {
+			// Approvals interrupted before their enrollment checkpoint was in
+			// the folder (ADR 0005, section 3), after the data exchange, so a
+			// checkpoint built now names the newest positions.
+			resumeErr = eng.ResumeApprovals(ctx)
 			reqs, reqErr = c.JoinRequests(ctx)
 		}
 		reqsRead = reqErr == nil
-		err = joinSyncErrors(syncErr, finishErr, reqErr)
+		err = joinSyncErrors(syncErr, finishErr, resumeErr, reqErr)
 	}
 
 	s.mu.Lock()
@@ -809,6 +814,18 @@ func (s *Service) useClub() (c *club.Club, done func(), err error) {
 	}
 	s.busy++
 	return c, s.done, nil
+}
+
+// useEngine is useClub for actions of the sync engine.
+func (s *Service) useEngine() (eng *engine.Engine, done func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitUnpausedLocked()
+	if _, err = s.openClubOrErrLocked(); err != nil {
+		return nil, nil, err
+	}
+	s.busy++
+	return s.engine, s.done, nil
 }
 
 // openClubOrErrLocked is openClub; callers hold s.mu.

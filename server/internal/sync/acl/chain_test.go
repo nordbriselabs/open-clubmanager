@@ -79,6 +79,52 @@ func TestResolveConcurrentSmallestHashWins(t *testing.T) {
 	}
 }
 
+// Only a root-signed version after the fork, on the accepted branch alone,
+// decides it.
+func TestForked(t *testing.T) {
+	f := newFixture(t)
+	small, large := f.competing(f.v2)
+	next := func(prev *Version, ms uint64, root bool) *Version {
+		a, key := prev.Next(f.a.ID, hlc.Timestamp{MS: ms}), f.a.Sign
+		if root {
+			a.Author, key = AuthorRoot, f.root.Sign
+		}
+		return f.mustVerify(prev, a, key)
+	}
+	onSmall := next(small, 200, false)
+	onLarge := next(large, 201, false)
+	// A root-signed version 3 that wins against a competing one.
+	var rootAtFork *Version
+	for ms := uint64(300); rootAtFork == nil; ms++ {
+		if v := next(f.v2, ms, true); bytes.Compare(v.Sum[:], large.Sum[:]) < 0 {
+			rootAtFork = v
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		more []*Version
+		want bool
+	}{
+		{"linear", []*Version{small, onSmall}, false},
+		{"fork", []*Version{small, large, onSmall}, true},
+		{"root on the accepted branch", []*Version{small, large, next(small, 202, true)}, false},
+		{"root further up the accepted branch", []*Version{small, large, onSmall, next(onSmall, 203, true)}, false},
+		{"root on the losing branch", []*Version{small, large, next(large, 204, true)}, true},
+		{"root further up the losing branch, and on the accepted one",
+			[]*Version{small, large, next(small, 205, true), onLarge, next(onLarge, 206, true)}, true},
+		{"root-signed version is one of the competitors", []*Version{rootAtFork, large}, true},
+	} {
+		cands := []Candidate{cand(f.v1), cand(f.v2)}
+		for _, v := range tc.more {
+			cands = append(cands, cand(v))
+		}
+		chain, rejected := Resolve(f.g, cands)
+		if got := Forked(f.g, chain, rejected, cands); got != tc.want {
+			t.Errorf("%s: forked %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestResolveIgnoresForgeries(t *testing.T) {
 	f := newFixture(t)
 	forger := newDevice(t)

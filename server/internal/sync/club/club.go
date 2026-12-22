@@ -73,6 +73,8 @@ type Club struct {
 	// the storage to its version, so pinning can tell a named file that does
 	// not verify from one still syncing.
 	aclSeen map[[32]byte]uint64
+	// forked is RefreshResult.Forked of the last refresh.
+	forked bool
 	// awaitsCheckpoint is set while this device joined with an invite
 	// (sync_club.checkpoint_required) and has not pinned its enrollment
 	// checkpoint (ADR 0005, section 5). It does not depend on the status:
@@ -394,6 +396,10 @@ type RefreshResult struct {
 	Reorged bool
 	// Rejected lists ACL files that are not part of the winning chain.
 	Rejected []acl.Rejection
+	// Forked is true while an ACL fork is not decided by the root key
+	// (acl.Forked, §8.3). Approvals with a checkpoint then fail with
+	// ErrACLFork.
+	Forked bool
 	// LostOwn lists versions authored by this device that lost against a
 	// concurrent version; the user must redo those changes (§8.3).
 	LostOwn []*acl.Version
@@ -439,7 +445,8 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	chain, rejected := acl.Resolve(c.genesis, append(cands, cached...))
+	all := append(slices.Clone(cands), cached...)
+	chain, rejected := acl.Resolve(c.genesis, all)
 
 	var accepted uint64
 	var acceptedHash, pinnedAt sql.NullString
@@ -480,7 +487,7 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		}
 	}
 
-	res := &RefreshResult{Rejected: rejected}
+	res := &RefreshResult{Rejected: rejected, Forked: acl.Forked(c.genesis, chain, rejected, all)}
 	for _, r := range rejected {
 		if r.Lost != nil && r.Lost.Author == c.dev.ID {
 			res.LostOwn = append(res.LostOwn, r.Lost)
@@ -574,6 +581,7 @@ func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
 		return nil, err
 	}
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
+	c.forked = res.Forked
 
 	if admitted {
 		// Admitted (and maybe revoked since; the checkpoint may still be

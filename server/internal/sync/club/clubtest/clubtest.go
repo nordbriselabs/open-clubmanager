@@ -1,8 +1,8 @@
 // Package clubtest helps tests let a device join a club now that a joining
-// device needs an enrollment checkpoint (ADR 0005). It writes the
-// checkpoint an approving admin device writes, built with the encoding
-// functions of package checkpoint, until the admin side (#379) exists. It
-// is for tests only.
+// device needs an enrollment checkpoint (ADR 0005). It writes checkpoints
+// whose content a test chooses, built with the encoding functions of package
+// checkpoint; the app writes them with engine.Engine.Approve. It is for
+// tests only.
 package clubtest
 
 import (
@@ -99,7 +99,7 @@ func Exchange(ctx context.Context, admin, joiner *club.Club) (string, error) {
 
 // Approve approves the join request of deviceID on admin with the safety
 // code the joining device shows and writes its checkpoint with the pinned
-// request hash that Approve returns, as the admin side (#379) must: never a
+// request hash that Approve returns, as the app does: never a
 // hash read from the folder. It returns the confirmation code.
 func Approve(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID, safetyCode string) (string, error) {
 	ap, err := admin.Approve(ctx, deviceID, safetyCode)
