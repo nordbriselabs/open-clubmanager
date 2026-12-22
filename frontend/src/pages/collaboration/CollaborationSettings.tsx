@@ -13,6 +13,7 @@ import {
     listRoles, revokeDevice, withdrawInvite,
 } from '../../api/collaboration';
 import PageHeader from '../../components/common/PageHeader';
+import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration/AclForkAlert';
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
 import InviteWizard from '../../components/collaboration/InviteWizard';
 import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
@@ -416,6 +417,9 @@ export default function CollaborationSettings() {
                         } />
                     ))}
                 </Tabs>
+                {status.aclBranchLeftAt && (current === 'overview' || current === 'people') && (
+                    <AclBranchLeftAlert at={status.aclBranchLeftAt} onDevices={current === 'people' ? undefined : () => setTab('people')} />
+                )}
                 {current === 'overview' && <Overview roles={roles} />}
                 {current === 'people' && <People roles={roles} onChanged={loadRoles} />}
                 {current === 'invites' && <Invites roles={roles} startNew={params.get('new') === '1'} />}
@@ -440,6 +444,9 @@ export default function CollaborationSettings() {
     return (
         <Box sx={{ p: { xs: 2, sm: 4 } }}>
             <PageHeader title={t('collaboration.title')} icon={<GroupsIcon fontSize="small" />} />
+            {status?.aclFork && (
+                <Box sx={{ mb: 2 }}><AclForkAlert fork={status.aclFork} onResolve={() => navigate('/collaboration/recover')} /></Box>
+            )}
             {body}
         </Box>
     );

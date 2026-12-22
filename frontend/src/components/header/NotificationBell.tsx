@@ -24,6 +24,9 @@ export default function NotificationBell() {
     // Collaboration items link to where they are resolved (UX §3).
     const collabItems: { id: string; message: string; link: string }[] = [];
     if (status && status.mode !== 'local') {
+        if (status.aclFork) {
+            collabItems.push({ id: 'fork', message: t('collaboration.fork.title'), link: '/collaboration/recover' });
+        }
         if (status.pendingRequests > 0) {
             collabItems.push({ id: 'requests', message: t('collaboration.popover.requests', { count: status.pendingRequests }), link: '/collaboration?tab=people' });
         }

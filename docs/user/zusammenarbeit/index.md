@@ -52,6 +52,9 @@ Oben in der Kopfzeile zeigt ein Symbol den Stand der Zusammenarbeit:
 !!! warning "„… Gerät(e) haben Änderungen geschickt, die sie nicht machen durften“"
     Diese Sicherheitswarnung sehen nur Geräte mit der Rolle **Vorstand**. Die Änderungen wurden **nicht übernommen**, deine Daten sind unverändert. Prüfe unter [Personen & Geräte](personen-geraete.md), ob alle Geräte noch zum Verein gehören, und entferne ein Gerät, das du nicht kennst. Wurde vor Kurzem der [Notfallschlüssel](notfallschluessel.md) benutzt, können es auch ehrliche Änderungen sein: Frag nach, bevor du das Gerät entfernst.
 
+!!! danger "„Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“"
+    Diese Sicherheitswarnung sehen alle Geräte. Ihr könnt weiterarbeiten, eure Änderungen bleiben erhalten. Ausgetauscht wird erst wieder, wenn jemand mit dem Notfallschlüssel entschieden hat, welche Liste gilt: [So geht ihr vor](notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht).
+
 Mit **Jetzt synchronisieren** stößt du den Austausch sofort an.
 
 !!! info "Wie schnell kommen Änderungen an?"

@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CollaborationStatus, purgeWarnings } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
+import AclForkAlert, { AclBranchLeftAlert } from '../collaboration/AclForkAlert';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
 
@@ -18,7 +19,7 @@ function voidWarningDevices(st: CollaborationStatus): number {
 
 export function syncState(st: CollaborationStatus): State {
     if (st.syncing) return 'syncing';
-    if (st.locked || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
+    if (st.locked || st.aclFork || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
         || voidWarningDevices(st) > 0 || purgeWarnings(st.purges, st.isAdmin) > 0) {
         return 'attention';
     }
@@ -84,6 +85,7 @@ export default function SyncStatusButton() {
             >
                 <Stack spacing={1.25} sx={{ p: 2, width: 340, maxWidth: '100vw' }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{t('collaboration.title')}</Typography>
+                    {status.aclFork && <AclForkAlert fork={status.aclFork} onResolve={() => go('/collaboration/recover')} />}
                     {status.locked && <Alert severity="warning">{t('collaboration.status.locked')}</Alert>}
                     {status.mode === 'revoked' && <Alert severity="error">{t('collaboration.status.revoked')}</Alert>}
                     {status.mode === 'joining' && (
@@ -107,7 +109,8 @@ export default function SyncStatusButton() {
                             </Typography>
                         </>
                     )}
-                    {(status.storageError || status.lastError) && (
+                    {/* During a fork the last error only repeats it, as a technical text. */}
+                    {(status.storageError || (status.lastError && !status.aclFork)) && (
                         <Alert severity="warning">
                             {status.storageError ? t('collaboration.errors.STORAGE_MISSING') : t('collaboration.popover.error', { error: status.lastError })}
                         </Alert>
@@ -122,6 +125,7 @@ export default function SyncStatusButton() {
                             {t('collaboration.popover.conflicts', { count: status.conflicts })}
                         </Alert>
                     )}
+                    {status.aclBranchLeftAt && <AclBranchLeftAlert at={status.aclBranchLeftAt} onDevices={() => go('/collaboration?tab=people')} />}
                     {status.lostChanges > 0 && <Alert severity="warning">{t('collaboration.popover.lostChanges')}</Alert>}
                     {status.badKeys > 0 && <Alert severity="error">{t('collaboration.popover.badKeys')}</Alert>}
                     {status.quarantinedStreams > 0 && <Alert severity="error">{t('collaboration.popover.quarantined', { count: status.quarantinedStreams })}</Alert>}

@@ -1760,7 +1760,60 @@
         "popover": {
             "purges": "Effacements définitifs : {{count}}",
             "voidWarnings": "Avertissement de sécurité : {{count}} appareil(s) ont envoyé des modifications sans y être autorisés. Ces modifications n'ont pas été appliquées. Veuillez vérifier sous « Personnes et appareils » que tous les appareils font encore partie du club.",
-            "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s)."
+            "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s).",
+            "lostChanges": "Une de vos modifications de rôles ou d'appareils a été devancée par une modification simultanée. Veuillez la vérifier et la refaire."
+        },
+        "recover": {
+            "title": "Utiliser la clé de secours",
+            "intro": "Utilisez la clé de secours si aucun appareil du comité n'est plus disponible, ou encore une fois après avoir retiré un appareil du comité perdu ou qui n'est plus digne de confiance. Cet appareil est ensuite un appareil du comité.",
+            "introFork": "Utilisez de préférence la clé de secours sur un appareil du comité : l'appareil sur lequel vous l'utilisez a ensuite le rôle du comité. La liste choisie s'applique alors à tous les appareils.",
+            "submitFork": "Utiliser la liste choisie",
+            "afterRemove": "Si vous retirez un appareil du comité auquel vous ne faites plus confiance, supprimez ensuite l'accès de la personne au dossier chez votre fournisseur cloud, puis utilisez encore une fois la clé de secours. Sinon, l'appareil retiré peut à nouveau arrêter l'échange de données.",
+            "deviceRemoved": "Cet appareil est retiré dans la liste des appareils. Rien n'a été modifié. Utilisez la clé de secours sur un appareil qui a encore accès.",
+            "notice": {
+                "found": "Il existe plusieurs listes d'appareils. Veuillez choisir ci-dessus celle qui doit s'appliquer.",
+                "changed": "Les listes d'appareils ont changé et ont été rechargées. Veuillez choisir à nouveau ci-dessus.",
+                "gone": "Il ne reste qu'une liste d'appareils ; quelqu'un a peut-être déjà décidé. Vérifiez-la sous « Personnes et appareils » avant d'utiliser la clé de secours.",
+                "reload": "La liste choisie n'existe plus. Rien n'a été modifié. Cliquez encore une fois pour recharger les listes.",
+                "open": "Rien n'est encore décidé : une autre liste est arrivée entre-temps. Veuillez choisir à nouveau ci-dessus."
+            },
+            "kitLabel": "Clé de secours",
+            "kitHelp": "Collez ou recopiez tout le texte. Les lignes « club-id », « root-sign-key », « root-age-key » et « check » sont importantes.",
+            "submit": "Restaurer le club",
+            "done": "La clé de secours a été acceptée. Cet appareil est maintenant un appareil du comité. Vérifiez la liste des appareils et retirez ceux qui ont été perdus.",
+            "reminder": "La clé de secours reste valable. Conservez-la à nouveau en lieu sûr.",
+            "toPeople": "Vers personnes et appareils"
+        },
+        "fork": {
+            "title": "Avertissement de sécurité : l'échange de données est arrêté, car il existe plusieurs listes d'appareils.",
+            "what": "Deux appareils du comité ont modifié indépendamment l'un de l'autre qui a accès. C'est peut-être une erreur, ou un appareil retiré essaie d'annuler son retrait. L'application ne peut pas décider elle-même quelle liste est la bonne.",
+            "kept": "Vous pouvez continuer à travailler. Vos modifications restent sur cet appareil et ne seront échangées qu'une fois la décision prise.",
+            "kitOnly": "Seule une personne qui possède la clé de secours peut décider. Sans elle, il n'y a pas d'issue.",
+            "kitAgain": "La clé de secours a déjà été utilisée pour plusieurs de ces listes. Il faut donc l'utiliser encore une fois, pour la bonne liste. Sans elle, il n'y a pas d'issue.",
+            "resolve": "Décider avec la clé de secours",
+            "left": "Le {{time}}, cet appareil est passé à une autre liste d'appareils, car elle a été choisie avec la clé de secours. Les appareils qui ont accès peuvent donc avoir changé. Veuillez vérifier la liste des appareils.",
+            "toDevices": "Vérifier la liste des appareils",
+            "choose": "Quelle liste d'appareils doit s'appliquer ?",
+            "howToChoose": "Comparez les listes avec les autres membres du comité, de préférence au téléphone. La bonne liste est celle où tous les appareils perdus et ceux des personnes parties sont retirés. La liste que suit cet appareil peut être fausse : il n'a peut-être pas encore eu connaissance d'un retrait.",
+            "truncated": "Attention : il existe plus de listes que celles affichées ici. La bonne peut manquer. Ne choisissez que si vous êtes sûr de reconnaître la bonne liste.",
+            "option": "Liste {{number}} : {{author}}",
+            "by": "modifiée par {{name}} (appareil …{{id}})",
+            "byKit": "modifiée avec la clé de secours",
+            "unknownPerson": "inconnu",
+            "own": "Cet appareil suit cette liste",
+            "time": "Modifiée le {{time}} (selon l'horloge de cet autre appareil, non vérifiée)",
+            "activeDevices": "Ont accès",
+            "removedDevices": "Retirés",
+            "noDevices": "aucun",
+            "thisDevice": "– cet appareil",
+            "deviceId": "Identifiant …{{id}}",
+            "diff": {
+                "active": "Différence : a accès dans une autre liste",
+                "removed": "Différence : retiré dans une autre liste",
+                "missing": "Différence : absent d'une autre liste",
+                "role": "Différence : a un autre rôle dans une autre liste"
+            },
+            "meRemoved": "Dans cette liste, cet appareil est retiré. Si c'est la bonne, utilisez la clé de secours sur un appareil qui y a encore accès."
         },
         "purges": {
             "title": "Effacements définitifs",
@@ -1814,7 +1867,10 @@
             "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour.",
             "REVEAL_PENDING": "Le nouvel appareil n'a pas encore répondu. Attendez un instant, puis réessayez.",
             "OUTDATED_REQUEST": "Cette demande provient d'une ancienne version de l'application. Veuillez mettre l'application à jour sur le nouvel appareil et recommencer l'adhésion.",
-            "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée."
+            "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée.",
+            "ACL_FORK": "Ce n'est pas possible pour le moment, car il existe plusieurs listes d'appareils. Quelqu'un doit d'abord décider avec la clé de secours laquelle s'applique.",
+            "ACL_BRANCH_UNKNOWN": "La liste d'appareils choisie n'existe plus. Rien n'a été modifié. Veuillez choisir à nouveau.",
+            "KEY_CONFLICT": "L'emplacement de stockage contient un fichier de clé que cet appareil n'a pas écrit. La liste des appareils n'a donc pas été modifiée. Veuillez réessayer. Si le message revient, vérifiez qui a accès au dossier."
         },
         "join": {
             "codeShort": "Le code est trop court. Il compte 26 caractères.",

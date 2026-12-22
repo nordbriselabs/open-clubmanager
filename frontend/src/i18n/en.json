@@ -942,13 +942,55 @@
         },
         "recover": {
             "title": "Use the emergency key",
-            "intro": "Only use this if no device with the Board role is available any more. This device becomes a board device.",
+            "intro": "Use the emergency key if no device with the Board role is available any more, or once more after you removed a board device that was lost or is no longer trusted. This device is a board device afterwards.",
+            "introFork": "It is best to use the emergency key on a board device: the device you use it on has the Board role afterwards. The chosen list then applies to all devices.",
+            "submitFork": "Use the chosen list",
+            "afterRemove": "If you remove a board device you no longer trust, then take away the person's access to the folder at your cloud provider and use the emergency key once more. Otherwise the removed device can stop the data exchange again.",
+            "deviceRemoved": "This device is removed in the device list. Nothing was changed. Use the emergency key on a device that still has access.",
+            "notice": {
+                "found": "There are several device lists. Please choose above which one should apply.",
+                "changed": "The device lists have changed and were loaded again. Please choose again above.",
+                "gone": "There is only one device list left; maybe someone has already decided. Check it under “People & devices” before you use the emergency key.",
+                "reload": "The chosen list no longer exists. Nothing was changed. Click once more to load the lists again.",
+                "open": "Nothing is decided yet: another list has arrived in the meantime. Please choose again above."
+            },
             "kitLabel": "Emergency key",
             "kitHelp": "Paste or type the whole text. The lines “club-id”, “root-sign-key”, “root-age-key” and “check” matter.",
             "submit": "Restore club",
-            "done": "You are now Board. Remove devices that were lost.",
+            "done": "The emergency key was accepted. This device is now a board device. Check the device list and remove devices that were lost.",
             "reminder": "The emergency key stays valid. Keep it safe again.",
             "toPeople": "Go to people & devices"
+        },
+        "fork": {
+            "title": "Security warning: data exchange has stopped because there are several device lists.",
+            "what": "Two board devices changed independently who has access. This can be an accident, or a removed device is trying to undo its removal. The app cannot decide by itself which list is right.",
+            "kept": "You can keep working. Your changes are kept on this device and are only exchanged once this is decided.",
+            "kitOnly": "Only someone with the emergency key can decide. Without it there is no way out.",
+            "kitAgain": "The emergency key was already used for several of these lists. It is therefore needed once more, for the right list. Without it there is no way out.",
+            "resolve": "Decide with the emergency key",
+            "left": "On {{time}} this device switched to another device list because it was chosen with the emergency key. Which devices have access may have changed. Please check the device list.",
+            "toDevices": "Check device list",
+            "choose": "Which device list should apply?",
+            "howToChoose": "Compare the lists with the others on the board, ideally on the phone. The right list is the one in which all lost devices and all devices of people who left are removed. The list this device follows can be wrong: it may not have heard of a removal yet.",
+            "truncated": "Attention: there are more lists than shown here. The right one may be missing. Only choose if you are sure you recognise the right list.",
+            "option": "List {{number}}: {{author}}",
+            "by": "changed by {{name}} (device …{{id}})",
+            "byKit": "changed with the emergency key",
+            "unknownPerson": "unknown",
+            "own": "This device follows this list",
+            "time": "Changed on {{time}} (by that device's clock, not verified)",
+            "activeDevices": "Have access",
+            "removedDevices": "Removed",
+            "noDevices": "none",
+            "thisDevice": "– this device",
+            "deviceId": "ID …{{id}}",
+            "diff": {
+                "active": "Difference: has access in another list",
+                "removed": "Difference: removed in another list",
+                "missing": "Difference: missing in another list",
+                "role": "Difference: has another role in another list"
+            },
+            "meRemoved": "This device is removed in this list. If the list is the right one, use the emergency key on a device that still has access in it."
         },
         "settings": {
             "tabs": {
@@ -975,7 +1017,7 @@
             "rolesTitle": "What the roles may do",
             "rolesFixed": "The five roles are fixed.",
             "emergencyTitle": "Emergency key",
-            "emergencyText": "With the emergency key you get back to your data if no board device is available any more. It was printed during setup."
+            "emergencyText": "With the emergency key you get back to your data if no board device is available any more. You also need it if there are several device lists, and once more after you removed a lost board device. It was printed during setup."
         },
         "invite": {
             "open": "Invites",
@@ -1200,7 +1242,10 @@
             "NEWER_INVITE_CODE": "This invitation needs a newer app version. Please update Open ClubManager.",
             "REVEAL_PENDING": "The new device has not answered yet. Wait a moment and try again.",
             "OUTDATED_REQUEST": "This request comes from an older app version. Please update the app on the new device and start the join again.",
-            "FOREIGN_FILE": "Security warning: a foreign file is in the folder. This request cannot be approved."
+            "FOREIGN_FILE": "Security warning: a foreign file is in the folder. This request cannot be approved.",
+            "ACL_FORK": "This is not possible right now because there are several device lists. First someone has to decide with the emergency key which one applies.",
+            "ACL_BRANCH_UNKNOWN": "The chosen device list no longer exists. Nothing was changed. Please choose again.",
+            "KEY_CONFLICT": "There is a key file in the storage location that this device did not write. The device list was therefore not changed. Please try again. If the message returns, check who has access to the folder."
         }
     },
     "auth": {
