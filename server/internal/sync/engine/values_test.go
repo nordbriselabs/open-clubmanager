@@ -81,6 +81,9 @@ func TestInvalidValueStopsOnlyItsStream(t *testing.T) {
 		{"NOT NULL with a default on insert", db.ScopeMembersCore, set("tasks", "k1", late, map[string]any{
 			"id": "k1", "title": "T", "status": nil})},
 		{"text that SQLite stores as infinity", db.ScopeMembersCore, set("members", "m0", late, map[string]any{"number": "1e999"})},
+		{"infinity by an exponent SQLite cuts off", db.ScopeMembersCore, set("members", "m0", late, map[string]any{
+			"number": "1" + strings.Repeat("0", 10400) + "e-999999"})},
+		{"infinity before a NUL", db.ScopeMembersCore, set("members", "m0", late, map[string]any{"number": "1e999\x00x"})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem, _, w, o, r := valueClub(t)
@@ -353,6 +356,31 @@ func TestRebuildPastAcceptedInvalidSegment(t *testing.T) {
 		if n := r.count(`SELECT COUNT(*) FROM members WHERE id = ?`, id); n != want {
 			t.Errorf("%d rows of %s, want %d", n, id, want)
 		}
+	}
+}
+
+// Positions are lowered, and streams read back to their start, only if no
+// base reaches them: here a snapshot of a device that had gone past the
+// invalid segment too covers it, and the rebuild keeps the position.
+func TestRebuildFromSnapshotPastInvalidSegment(t *testing.T) {
+	mem, a, w, o, r := valueClub(t)
+	bad := w.craft(craft{scope: db.ScopeMembersCore, seq: 1, ops: []op.Op{
+		{T: "members", PK: map[string]any{"id": "m0"}, HLC: "0000019a1b2c-0003", Set: map[string]any{"first_name": nil}}}})
+	mem.Put(layout.SegmentPath(w.dev.ID, db.ScopeMembersCore, 1), bad)
+	a.writeSnapshot(db.ScopeMembersCore, 1, nil)
+	r.exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, status) VALUES (?, ?, 1, ?, 'ok')
+		ON CONFLICT (device_id, scope) DO UPDATE SET seq = 1, hash = excluded.hash`, w.dev.ID, db.ScopeMembersCore, wire.Hash(bad))
+	o.member(9, "Beyond", "Cutoff")
+	o.sync()
+	r.sync()
+	if _, err := a.club.Revoke(ctx, o.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := revalidateUnpinned(t, r, false); err != nil || len(rep.Rebuilt) == 0 {
+		t.Fatalf("r did not rebuild: %+v, %v", r.pending(), err)
+	}
+	if st, seq := r.stream(w.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 1 {
+		t.Errorf("w's stream %s at %d, want %s at 1", st, seq, StatusOK)
 	}
 }
 

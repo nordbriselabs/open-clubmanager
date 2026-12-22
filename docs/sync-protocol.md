@@ -909,9 +909,13 @@ A segment is **accepted** only if all of these hold:
    ([§10](#10-change-operations)), and every op targets a table of `scope`.
    No op sets a value that the fixed rules of its table refuse in the
    segment's schema version: `null` in a `NOT NULL` column, a value outside a
-   `CHECK`, or in a numeric column a text that SQLite reads as an infinite
-   number (such as `1e999`, which [§10](#10-change-operations) does not allow
-   as a number either).
+   `CHECK`, or a text in a numeric column that has a digit and an `e` or `E`,
+   has a NUL character, or is longer than 255 bytes. SQLite converts text in
+   such a column, and a text like `1e999` becomes infinite, which
+   [§10](#10-change-operations) does not allow. The rule is stricter than SQLite
+   on purpose, so that it does not depend on how a parser reads a corner case.
+   Other text stays valid: it cannot be ruled out that an early app version
+   wrote digits as text.
 10. `schema` <= the local app's schema version. If not, the stream waits and
     the user is asked to update ([§16](#16-schema-evolution)).
 11. Every op with `purge` meets the validity rules of
@@ -938,7 +942,7 @@ same rules hold:
 
 | Path | Rule |
 |---|---|
-| Segment: on a pull, for a rebuild ([§17.4](#174-revoking-a-device)), for a replay comparison, and when checked again after a change of branch ([§8.3](#83-concurrent-acl-edits)) | Refused by rule 9. If a rebuild has to reach a segment that an app version without this rule had applied, it reaches only the one before it. |
+| Segment: on a pull, for a rebuild ([§17.4](#174-revoking-a-device)), for a replay comparison, and when checked again after a change of branch ([§8.3](#83-concurrent-acl-edits)) | Refused by rule 9. If a rebuild has to reach a segment that an app version without this rule had applied, it reaches only the one before it, unless a valid base already covers the segment. |
 | Values after upcasting | They must meet the rules of the reader's own version. If only these fail, the upcaster of the reading app is at fault: the stream waits for an update and is not quarantined. |
 | Snapshot, rows and `pending` ([§15.1](#151-snapshots)) | One invalid value makes the snapshot invalid, by the rules of its schema version or of the reader's. A device writes no periodic snapshot of a state that would be. |
 | Changes in `sync_pending`, left by an app version without this rule or taken over by a restore | A change with an invalid value is never applied, in no part, and does not stop the others. It stays, is counted among the waiting changes, and its reason names table and column. It is not blamed on its author: it no longer carries the schema version it was written with. |
@@ -2011,7 +2015,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Same, with write access | Can delete files, block a stream by pre-creating an invalid file at its next immutable path, or corrupt/withhold data | Signatures and hash chains detect altered files. Missing sequence numbers are detected when a later sequence or checkpoint exists; deletion of a stream's last file cannot be detected from the share alone. A blocked stream requires device replacement and recovery of unsent local operations ([§17.4](#174-revoking-a-device)). Devices keep local copies only of scopes they can read; keep independent backups. |
 | Network attacker on WebDAV | Could steal credentials or impersonate the WebDAV server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport)). |
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
-| Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app keeps its position until a rebuild; if it is an admin device and revokes the author, the cutoff may include the segment, and devices that refuse it stay behind in that stream. |
+| Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), clock epochs in an admin's snapshot beyond what SQLite can store, and a scope whose state exceeds the 64 MiB of a snapshot's plaintext ([§11.2](#112-encryption)), at which writing periodic snapshots fails. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -88,7 +89,8 @@ func tableColumns(t *testing.T, conn *sql.DB, table string) []column {
 func TestValueRulesMatchTables(t *testing.T) {
 	probes := []any{nil, "", "x", "income", "expense", "Income", "income ", "income\x00", int64(0), int64(-1), int64(math.MaxInt64), 1.5, math.MaxFloat64, true, false,
 		"1", "1.5", "1e308", "1e999", "-1e999", " +1e999\n", ".1e999", "1.e999", "1e999.", "1e999x", "1e+999", "1e-999", "0e999", "e999", "inf", "Infinity", "NaN", "0x1p9999", "1_0e999",
-		strings.Repeat("9", 400), "9223372036854775808"}
+		strings.Repeat("9", 400), "9223372036854775808",
+		"1" + strings.Repeat("0", 10400) + "e-999999", "1e999\x00", "1e999\x00x", "12", "007", "-3", "A-12", "Ehrenmitglied", strings.Repeat("9", 255)}
 	for v := 1; v <= segment.SchemaVersion; v++ {
 		t.Run(fmt.Sprintf("schema %d", v), func(t *testing.T) {
 			conn := schemaDB(t, v)
@@ -123,8 +125,14 @@ func TestValueRulesMatchTables(t *testing.T) {
 						}
 						for _, update := range []bool{false, true} {
 							stored := storable(t, conn, table.Name, row, c.name, probe, update)
+							// Only for text in a numeric column the rule is
+							// stricter than SQLite (TestNumericText).
+							s, isText := probe.(string)
+							if stored && c.typ == "INTEGER" && isText && unsafeNumericText(s) {
+								stored = false
+							}
 							if (rule == nil) != stored {
-								t.Errorf("%s.%s = %#v (update %v): rule says %v, table stores it: %v", table.Name, c.name, probe, update, rule, stored)
+								t.Errorf("%s.%s = %.40q (update %v): rule says %v, table stores it: %v", table.Name, c.name, probe, update, rule, stored)
 							}
 						}
 					}
@@ -148,6 +156,69 @@ func allowed(v int, table, col string) []string {
 	return nil
 }
 
+// compareChecks compares the CHECK constraints in the definition ddl of table
+// with the oneOf rules of schema version v, by their exact expression: a
+// changed value or form is reported, also one that only loosens the check.
+func compareChecks(v int, table, ddl string) string {
+	ddl = strings.Join(strings.Fields(ddl), " ")
+	checks := 0
+	for _, col := range slices.Sorted(maps.Keys(columnRules[table])) {
+		vals := allowed(v, table, col)
+		if vals == nil {
+			continue
+		}
+		checks++
+		want := "CHECK (" + col + " IN ('" + strings.Join(vals, "', '") + "'))"
+		if !strings.Contains(ddl, want) {
+			return fmt.Sprintf("schema %d, %s: no %s in the table", v, table, want)
+		}
+	}
+	if n := strings.Count(strings.ToUpper(ddl), "CHECK"); n != checks {
+		return fmt.Sprintf("schema %d, %s: %d CHECK constraints, valueRules has %d", v, table, n, checks)
+	}
+	return ""
+}
+
+// The comparison notices a CHECK that a later migration changes in place.
+func TestCompareChecks(t *testing.T) {
+	const ddl = "CREATE TABLE finance_transactions (id TEXT,\n type  TEXT NOT NULL CHECK (type IN ('income', 'expense')), notes TEXT%s)"
+	same := fmt.Sprintf(ddl, "")
+	if msg := compareChecks(segment.SchemaVersion, "finance_transactions", same); msg != "" {
+		t.Errorf("unchanged table: %s", msg)
+	}
+	for name, changed := range map[string]string{
+		"loosened":     strings.Replace(same, "'expense'", "'expense', 'transfer'", 1),
+		"tightened":    strings.Replace(same, "'income', ", "", 1),
+		"extended":     strings.Replace(same, "'expense')", "'expense') OR type LIKE 'x%'", 1),
+		"removed":      strings.Replace(same, "CHECK (type IN ('income', 'expense'))", "", 1),
+		"second check": fmt.Sprintf(ddl, " CHECK (length(notes) < 10)"),
+	} {
+		if compareChecks(segment.SchemaVersion, "finance_transactions", changed) == "" {
+			t.Errorf("%s CHECK not noticed", name)
+		}
+	}
+}
+
+// Text in a numeric column is refused if any parser could read an infinite
+// number from it. Digits an app might have written as text, and text that is
+// no number, stay valid.
+func TestNumericText(t *testing.T) {
+	for _, tc := range []struct {
+		v  string
+		ok bool
+	}{{"", true}, {"12", true}, {"007", true}, {"-3", true}, {"1.5", true}, {" 42 ", true}, {"A-12", true}, {"Ehrenmitglied", true},
+		{"9223372036854775808", true}, {strings.Repeat("9", 255), true},
+		{strings.Repeat("9", 256), false}, {"1e3", false}, {"1E3", false}, {"1e999", false}, {"x1e999", false}, {"12\x00", false},
+		{"1" + strings.Repeat("0", 10400) + "e-999999", false}} {
+		if err := CheckValues(segment.SchemaVersion, "members", map[string]any{"number": tc.v}); (err == nil) != tc.ok {
+			t.Errorf("number %.40q: %v", tc.v, err)
+		}
+		if err := CheckValues(segment.SchemaVersion, "members", map[string]any{"comment": tc.v}); err != nil {
+			t.Errorf("comment %.40q: %v", tc.v, err)
+		}
+	}
+}
+
 // checkConstraints fails for a constraint of a kind valueRules cannot
 // describe: it would stop the sync, as a missing rule does.
 func checkConstraints(t *testing.T, conn *sql.DB, v int, table string) {
@@ -156,14 +227,13 @@ func checkConstraints(t *testing.T, conn *sql.DB, v int, table string) {
 	if err := conn.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&ddl); err != nil {
 		t.Fatal(err)
 	}
-	checks := 0
-	for col := range columnRules[table] {
-		if allowed(v, table, col) != nil {
-			checks++
-		}
+	if msg := compareChecks(v, table, ddl); msg != "" {
+		t.Error(msg)
 	}
-	if n := strings.Count(strings.ToUpper(ddl), "CHECK"); n != checks {
-		t.Errorf("%s has %d CHECK constraints, valueRules has %d", table, n, checks)
+	for _, c := range tableColumns(t, conn, table) {
+		if c.typ != "TEXT" && c.typ != "INTEGER" {
+			t.Errorf("%s.%s has type %s, which valueRules does not cover", table, c.name, c.typ)
+		}
 	}
 	if up := strings.ToUpper(ddl); strings.Contains(up, "STRICT") || strings.Contains(up, "GENERATED") {
 		t.Errorf("%s: STRICT and generated columns are not covered by valueRules", table)

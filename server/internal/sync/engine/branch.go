@@ -407,28 +407,36 @@ func (e *Engine) recheckScope(ctx context.Context, chain []*acl.Version, from ui
 // capNeed lowers the positions need a rebuild of scope s has to reach to the
 // segments that count under chain. A segment that cannot be checked lowers
 // nothing: the rebuild then waits instead of losing it.
-//
-// Without a lost branch only one thing can make an applied segment not
-// count: an app version without the check accepted a value the tables refuse
-// (§13.2 rule 9). No base would ever reach such a segment.
 func (e *Engine) capNeed(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) error {
 	lost, err := e.lostBranches(ctx, chain)
-	if err != nil {
+	if err != nil || lost.from == 0 {
 		return err
 	}
+	_, err = e.lowerNeed(ctx, chain, s, need, false)
+	return err
+}
+
+// lowerNeed lowers each position in need to the segment before the first one
+// of its stream that does not count, and reports whether it lowered any. With
+// onlyValues it does so only where that one was accepted by an app version
+// without the check of §13.2 rule 9 and holds an invalid value. It reads
+// every stream back to its first segment.
+func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target, onlyValues bool) (bool, error) {
+	lowered := false
 	for d, t := range need {
 		if t.seq == 0 || t.hash == "" {
 			continue
 		}
 		c, err := e.checkStream(ctx, chain, s, d, t.seq, t.hash, 0, nil)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if c.invalid > 0 && (lost.from > 0 || c.badValue) {
+		if c.invalid > 0 && (!onlyValues || c.badValue) {
 			need[d] = target{seq: c.invalid - 1, hash: c.prev}
+			lowered = true
 		}
 	}
-	return nil
+	return lowered, nil
 }
 
 // ownOps returns this device's ops of scope s by HLC, as far as its own

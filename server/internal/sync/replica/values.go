@@ -1,11 +1,9 @@
 package replica
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -156,24 +154,29 @@ func (r *valueRule) breaks(v any) string {
 		}
 	case r.oneOf != nil && (!isText || !slices.Contains(r.oneOf, s)):
 		return "is not one of the allowed values"
-	case r.numeric && isText && infiniteText(s):
-		return "number out of range"
+	case r.numeric && isText && unsafeNumericText(s):
+		return "text not allowed as a number"
 	}
 	return ""
 }
 
-// infiniteText reports whether SQLite turns the text s into an infinite
-// number when it is stored in a numeric column, such as 1e999. The protocol
-// has no such number (§10): the uniqueness check and every snapshot of the
-// row would fail on it. Text that is no number, also "inf" or "nan", stays
-// text.
-func infiniteText(s string) bool {
-	s = strings.Trim(s, " \t\n\v\f\r")
-	if s == "" || strings.Trim(s, "0123456789+-.eE") != "" {
-		return false
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	return errors.Is(err, strconv.ErrRange) && math.IsInf(f, 0)
+// maxNumericText is the longest text in bytes admitted in a numeric column.
+// Without an exponent a number needs more than 308 digits to be infinite.
+const maxNumericText = 255
+
+// unsafeNumericText reports whether the text s is refused in a numeric
+// column, where SQLite converts text that looks like a number. A text such as
+// 1e999 becomes infinite, which the protocol does not have (§10): the
+// uniqueness check and every snapshot of the row would fail on it.
+//
+// The rule does not follow SQLite's parser, whose results differ from other
+// ones in corner cases. It refuses every text that could be infinite for any
+// parser of decimal numbers: with an exponent (a digit and an e anywhere),
+// with a NUL, or longer than maxNumericText. The app writes numbers only, and
+// one that ever wrote digits as text is not affected.
+func unsafeNumericText(s string) bool {
+	return len(s) > maxNumericText || strings.Contains(s, "\x00") ||
+		(strings.ContainsAny(s, "eE") && strings.ContainsAny(s, "0123456789"))
 }
 
 // CheckValues reports whether the tables of this app can hold every value of

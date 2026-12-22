@@ -107,13 +107,24 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 			return nil, nil, err
 		}
 	}
-	var b *base
-	var st *ScopeStart
-	var err error
-	if pinned {
-		b, st, err = e.startPinned(ctx, chain, cp, s, sc, need)
-	} else {
-		b, st, err = e.rebuildSnapshot(ctx, chain, s, need)
+	start := func() (*base, *ScopeStart, error) {
+		if pinned {
+			return e.startPinned(ctx, chain, cp, s, sc, need)
+		}
+		return e.rebuildSnapshot(ctx, chain, s, need)
+	}
+	b, st, err := start()
+	if err == nil && b == nil && rebuild != nil && (st == nil || !st.warns()) {
+		// An older app version may have accepted a segment with an invalid
+		// value: no base reaches it through the segments. Looked for only
+		// now, since it reads the streams back to their start.
+		lowered, lerr := e.lowerNeed(ctx, chain, s, need, true)
+		if lerr != nil {
+			return nil, nil, lerr
+		}
+		if lowered {
+			b, st, err = start()
+		}
 	}
 	if b != nil {
 		b.need = need
