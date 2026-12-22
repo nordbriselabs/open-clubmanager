@@ -60,6 +60,13 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, rep *Report) e
 	var batches []*batch
 	byKey := map[string]*batch{}
 	for _, en := range entries {
+		// Every other device would refuse a segment with such a value and
+		// stop this device's stream for good. The store cannot write one (the
+		// table refuses it too); should there be one, it stays in the outbox.
+		if replica.CheckValues(segment.SchemaVersion, en.op.T, en.op.Set) != nil {
+			rep.Unwritten++
+			continue
+		}
 		k := fmt.Sprintf("%s/%d", en.scope, en.clockEpoch)
 		b := byKey[k]
 		if b == nil {

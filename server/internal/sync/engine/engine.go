@@ -125,7 +125,8 @@ type Report struct {
 	// the snapshot author; it is reported on every sync from the stored state.
 	BaseForks []BaseFork
 	// Unwritten is the number of outbox ops that could not be written:
-	// the device lacks rw on their scope, or the app is below min_schema.
+	// the device lacks rw on their scope, the app is below min_schema, or
+	// an op holds a value the tables refuse (replica.CheckValues).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.

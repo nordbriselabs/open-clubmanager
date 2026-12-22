@@ -204,3 +204,49 @@ and complex re-keying when members change groups.
 | LAN host + tunnel (Tailscale, Cloudflare Tunnel)              | Every user needs extra setup or accounts; host must be online             |
 | Hosted DB service (Turso/libSQL, Supabase)                    | Vendor dependency, GDPR data processing agreement for bank data, not simpler than our own server |
 | Generic CRDT library (e.g. cr-sqlite, Automerge)              | Extra dependency (CGO/extension) for a model where field-level LWW is enough |
+
+## Addendum (#524): values the tables refuse
+
+- **Date:** 2026-12-22
+- **Refines:** §13.2, §15.1 and §16 of the
+  [sync protocol specification](../sync-protocol.md) (protocol version 1)
+
+**Context.** A signed segment could hold a value that a `NOT NULL` or `CHECK` of
+the local tables refuses. Only the write failed, which aborted the whole sync of
+every reader on every run. The same happened with a text such as `1e999` in a
+numeric column, which SQLite stores as infinity. Numbers in ops cannot become
+infinite: reading refuses them (§10).
+
+**Decision.** Such a value makes the segment or snapshot invalid. It is checked
+before anything is applied, with rules written out in the code per sync schema
+version (`replica.CheckValues`). A test compares them with the tables of every
+schema version. The rules for changes that already wait, for own changes and for
+rebuilds are in §13.2, "Values". In the order of checks of
+[ADR 0010](0010-own-stream-after-lost-acl-branch.md) this is part of line 7
+(content invalid).
+
+**No new schema version.** No format changes, and no app could write such a
+value: its own tables have the same rules, and an op is recorded in the
+transaction of the local write. Honest streams are therefore not affected.
+
+**Text in numeric columns** is refused with an exponent (a digit and an `e`), with
+a NUL or above 255 bytes, not by comparing with SQLite's parser, which differs
+from others in corner cases. All of this text would be wrong in such a column,
+but refusing plain digits too could stop an honest stream: that no early app
+version wrote them as text cannot be shown. The rule must stay as it is, because
+a change would alter the verdict on existing segments.
+
+**Accepted.** A device whose older app went past such a segment, because the
+value lost or waited, keeps its position. After the update it differs from
+devices that refuse the segment, until a rebuild without a base that covers the
+segment brings it back to the one before. If it is an admin device and the value
+lost, its snapshots are valid and include the segment, so new devices can start
+past it too. A cutoff it sets can include the segment as well.
+
+| Alternative | Why not |
+|---|---|
+| Treat the database error as an invalid segment | The value fails only if it is written. Devices would decide differently, depending on local rows and order. A full disk could look like a bad segment. |
+| Skip the invalid op and apply the rest | Devices with and without the check would hold different data without noticing, and the author's error would stay hidden. |
+| Refuse all text in numeric columns | Simpler, but see above: it might refuse honest segments for good. |
+| Read the rules from the local database | The verdict on old segments would change with the next migration. |
+| Remove the constraints from the tables | They protect local writes too, and the invalid value would spread to all devices. |

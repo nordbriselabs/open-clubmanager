@@ -90,6 +90,8 @@ type segmentRef struct {
 type segmentCheck struct {
 	// valid: the segment passes §13.2 on its own (all rules but the cutoffs).
 	valid bool
+	// badValue: it is invalid for a value its table refuses (rule 9).
+	badValue bool
 	// prev is the hash its header names for the segment before it, or "".
 	prev string
 	// clockEpoch of the scope in the ACL version it names, when valid.
@@ -131,7 +133,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 				if c.verdict == wait {
 					return segmentCheck{}, false, nil
 				}
-				res.valid, res.clockEpoch = c.verdict == accept, c.clockEpoch
+				res.valid, res.badValue, res.clockEpoch = c.verdict == accept, c.badValue, c.clockEpoch
 			}
 		}
 	}
@@ -147,6 +149,8 @@ type streamCheck struct {
 	// segment before it: the stream counts up to there at most.
 	invalid uint64
 	prev    string
+	// badValue: the segment at invalid fails for a value only.
+	badValue bool
 	// stale: a valid segment was applied with another clock epoch than the
 	// selected chain gives it (§12).
 	stale bool
@@ -164,7 +168,7 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 			return out, err
 		}
 		if !c.valid {
-			out.invalid, out.prev = seq, c.prev
+			out.invalid, out.prev, out.badValue = seq, c.prev, c.badValue
 		} else if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
 			out.stale = true
 		}
@@ -408,19 +412,31 @@ func (e *Engine) capNeed(ctx context.Context, chain []*acl.Version, s db.Scope, 
 	if err != nil || lost.from == 0 {
 		return err
 	}
+	_, err = e.lowerNeed(ctx, chain, s, need, false)
+	return err
+}
+
+// lowerNeed lowers each position in need to the segment before the first one
+// of its stream that does not count, and reports whether it lowered any. With
+// onlyValues it does so only where that one was accepted by an app version
+// without the check of §13.2 rule 9 and holds an invalid value. It reads
+// every stream back to its first segment.
+func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target, onlyValues bool) (bool, error) {
+	lowered := false
 	for d, t := range need {
 		if t.seq == 0 || t.hash == "" {
 			continue
 		}
 		c, err := e.checkStream(ctx, chain, s, d, t.seq, t.hash, 0, nil)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if c.invalid > 0 {
+		if c.invalid > 0 && (!onlyValues || c.badValue) {
 			need[d] = target{seq: c.invalid - 1, hash: c.prev}
+			lowered = true
 		}
 	}
-	return nil
+	return lowered, nil
 }
 
 // ownOps returns this device's ops of scope s by HLC, as far as its own

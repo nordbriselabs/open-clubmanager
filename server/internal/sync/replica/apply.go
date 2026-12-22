@@ -20,6 +20,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
 // Clock is the conflict-ordering tuple of a field write (§12, §14.1).
@@ -163,6 +164,11 @@ var ErrInvalidOp = errors.New("replica: invalid op")
 // segment (allowlist, form, set; ErrInvalidPurge). The ACL rule for purges
 // (rw on admin) is checked by the caller, which knows the segment's ACL
 // version.
+//
+// The op is upcasted already, so its values must meet the fixed rules of
+// this app's tables (CheckValues, ErrInvalidValue). The rules of the
+// segment's own schema version are checked by the caller before upcasting:
+// only they say whether the author is at fault.
 func Validate(ctx context.Context, tx Queryer, schema int, scope db.Scope, o *op.Op) error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrInvalidOp}, args...)...)
@@ -214,9 +220,11 @@ func Validate(ctx context.Context, tx Queryer, schema int, scope db.Scope, o *op
 		}
 	}
 	if o.Purge != nil {
-		return validatePurgeOp(schema, scope, o)
+		if err := validatePurgeOp(schema, scope, o); err != nil {
+			return err
+		}
 	}
-	return nil
+	return CheckValues(segment.SchemaVersion, o.T, o.Set)
 }
 
 // Applier applies changes inside one transaction.
@@ -242,8 +250,14 @@ type Result struct {
 	// Written lists the columns whose value and clock were written.
 	Written []string
 	// Pending is non-empty when the change could not be applied because a
-	// row it needs is missing; the caller keeps it in sync_pending.
+	// row it needs is missing, or because of Invalid; the caller keeps it in
+	// sync_pending.
 	Pending string
+	// Invalid is set when the tables can never hold a value of the change
+	// (CheckValues). Segments and snapshots with one are refused before they
+	// get here; what remains are changes an app version without that check
+	// left waiting, and this device's own ones on a rebuild.
+	Invalid bool
 }
 
 // Apply writes the columns of ch whose clock is newer than the stored field
@@ -251,8 +265,13 @@ type Result struct {
 // and sets updated_at from the newest field clock of the row (step 4). If
 // the row does not exist and ch lacks a required column, or a written
 // column references a missing row, nothing is written and Result.Pending
-// says why. Applying the same change twice has no effect.
+// says why. The same holds for a change with a value the table refuses: the
+// whole change waits, and an error is always one of the database itself.
+// Applying the same change twice has no effect.
 func (a *Applier) Apply(ch Change) (Result, error) {
+	if err := CheckValues(segment.SchemaVersion, ch.T, ch.Set); err != nil {
+		return Result{Pending: err.Error(), Invalid: true}, nil
+	}
 	m, err := meta(a.ctx, a.tx, ch.T)
 	if err != nil {
 		return Result{}, err
@@ -501,11 +520,13 @@ func AddPending(ctx context.Context, tx *sql.Tx, scope db.Scope, ch Change, reas
 // changes still waiting in scopes. Only changes of the given scopes are
 // retried; nil or an empty list retries none, so that a caller never applies
 // changes of a scope it did not name (for example one whose rebuild is
-// pending, §17.4).
+// pending, §17.4). A change with an invalid value (Result.Invalid) stays, is
+// counted, and gets that as its reason.
 func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 	type entry struct {
-		id int64
-		ch Change
+		id     int64
+		reason string
+		ch     Change
 	}
 	if len(scopes) == 0 {
 		return 0, nil
@@ -514,7 +535,7 @@ func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 	for _, s := range scopes {
 		args = append(args, s)
 	}
-	query := `SELECT id, op FROM sync_pending WHERE scope IN (` + placeholders(len(scopes)) + `) ORDER BY id`
+	query := `SELECT id, reason, op FROM sync_pending WHERE scope IN (` + placeholders(len(scopes)) + `) ORDER BY id`
 	for {
 		rows, err := a.tx.QueryContext(a.ctx, query, args...)
 		if err != nil {
@@ -524,7 +545,7 @@ func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 		for rows.Next() {
 			var e entry
 			var data string
-			if err := rows.Scan(&e.id, &data); err != nil {
+			if err := rows.Scan(&e.id, &e.reason, &data); err != nil {
 				rows.Close()
 				return 0, err
 			}
@@ -543,6 +564,11 @@ func (a *Applier) RetryPending(scopes []db.Scope) (int, error) {
 			res, err := a.Apply(e.ch)
 			if err != nil {
 				return 0, err
+			}
+			if res.Invalid && res.Pending != e.reason {
+				if _, err := a.tx.ExecContext(a.ctx, `UPDATE sync_pending SET reason = ? WHERE id = ?`, res.Pending, e.id); err != nil {
+					return 0, err
+				}
 			}
 			if res.Pending != "" {
 				continue
