@@ -58,7 +58,8 @@ export function Settings() {
 
     const raw = apppreference.get('DATABASE_URL');
     const [dbPath, setDbPath] = useState<string>(typeof raw == 'string' ? raw : '');
-    const [language, setLanguage] = useState<string>('en');
+    // The saved language is applied at app start (i18n/index.ts).
+    const [language, setLanguage] = useState<string>(i18n.language);
     const [validationMessage, setValidationMessage] = useState<string>("");
     const [snackBarState, setSnackBarState] = useState<{ open: boolean, message: string }>({
         open: false,
@@ -84,14 +85,6 @@ export function Settings() {
     useEffect(() => onDatabaseTooNew(setDatabaseTooNew), []);
 
     const languageCodes = Object.keys(i18n.services.resourceStore.data);
-
-    useEffect(() => {
-        const raw = userpreference?.get('1', 'language');
-        const savedLanguage = typeof raw === 'string' ? raw : 'de';
-
-        setLanguage(savedLanguage);
-        i18n.changeLanguage(savedLanguage);
-    }, [i18n]);
 
     useEffect(() => {
         getDatabaseSettings().then(({ databaseUrl }) => {
