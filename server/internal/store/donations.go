@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -867,28 +868,32 @@ func scanReceipt(r scanner) (DonationReceipt, error) {
 
 func receiptItems(ctx context.Context, q querier, ids []string) (map[string][]DonationReceiptItem, error) {
 	out := map[string][]DonationReceiptItem{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	rows, err := q.QueryContext(ctx, `SELECT id, receipt_id, item_date, kind, amount_cents, expense_waiver, transaction_id, fee_id
-		FROM donation_receipt_items WHERE deleted_at IS NULL AND receipt_id IN (`+placeholders(len(ids))+`)
-		ORDER BY item_date, id`, stringArgs(ids)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var it DonationReceiptItem
-		var receiptID, date string
-		var waiver int
-		var tx, fee sql.NullString
-		if err := rows.Scan(&it.ID, &receiptID, &date, &it.Kind, &it.AmountCents, &waiver, &tx, &fee); err != nil {
+	// All items of a receipt are in one block, so they stay in order.
+	for part := range slices.Chunk(ids, listBlock) {
+		rows, err := q.QueryContext(ctx, `SELECT id, receipt_id, item_date, kind, amount_cents, expense_waiver, transaction_id, fee_id
+			FROM donation_receipt_items WHERE deleted_at IS NULL AND receipt_id IN (`+placeholders(len(part))+`)
+			ORDER BY item_date, id`, stringArgs(part)...)
+		if err != nil {
 			return nil, err
 		}
-		it.Date, it.ExpenseWaiver, it.TransactionID, it.FeeID = parseTime(date), waiver != 0, nullStr(tx), nullStr(fee)
-		out[receiptID] = append(out[receiptID], it)
+		for rows.Next() {
+			var it DonationReceiptItem
+			var receiptID, date string
+			var waiver int
+			var tx, fee sql.NullString
+			if err := rows.Scan(&it.ID, &receiptID, &date, &it.Kind, &it.AmountCents, &waiver, &tx, &fee); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			it.Date, it.ExpenseWaiver, it.TransactionID, it.FeeID = parseTime(date), waiver != 0, nullStr(tx), nullStr(fee)
+			out[receiptID] = append(out[receiptID], it)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func getReceipt(ctx context.Context, q querier, id string) (DonationReceipt, error) {
