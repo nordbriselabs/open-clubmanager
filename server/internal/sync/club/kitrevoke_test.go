@@ -371,6 +371,210 @@ func TestRevokeWithRootLostBeforeSecondVersion(t *testing.T) {
 	}
 }
 
+// competeOnce publishes vs right after version n of the access list is there.
+func (s *forkSetup) competeOnce(n uint64, fn func()) *aclHook {
+	done := false
+	return &aclHook{Transport: s.mem, after: func(path string) error {
+		if isVersion(path, n) && !done {
+			done = true
+			fn()
+		}
+		return nil
+	}}
+}
+
+// The kit signed a competitor of the revocation elsewhere, e.g. another
+// revocation, and it is known before the second version is signed: the person
+// learns of it, and only the repeated call decides.
+func TestRevokeWithRootDuringRootCompetitor(t *testing.T) {
+	s := newForkSetup(t)
+	rival := s.rootSigned(s.base, 8)
+	s.a.club.tr = s.competeOnce(4, func() { s.publish(rival) })
+	v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil)
+	var fork *ForkError
+	if v == nil || v.ACL.Version != 4 || !errors.As(err, &fork) || fork.Fork.Tip(rival.Hash()) == nil {
+		t.Fatalf("returned a version: %v, %v", v != nil, err)
+	}
+	if files := s.snapshotOf("acl/00000005"); len(files) != 0 {
+		t.Fatal("a second version was written")
+	}
+	s.a.mustFork(v)
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.mustBeFinal(s.a, s.c)
+	s.b.refresh()
+	s.mustFollowRevocation(s.b)
+}
+
+// The first attempt failed for another reason, and the other use of the kit
+// arrives before the second one: that call reports it, the next one decides.
+func TestRevokeWithRootRetryMeetsRootCompetitor(t *testing.T) {
+	s := newForkSetup(t)
+	s.a.club.tr = &aclHook{Transport: s.mem, before: func(p string) error {
+		if isSignature(p, 5) {
+			return errOffline
+		}
+		return nil
+	}}
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); !errors.Is(err, errOffline) {
+		t.Fatalf("first attempt: %v", err)
+	}
+	s.a.club.tr = s.mem
+	s.publish(s.rootSigned(s.base, 8))
+	if v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); v != nil || !errors.Is(err, ErrACLFork) {
+		t.Fatalf("second attempt: returned a version: %v, %v", v != nil, err)
+	}
+	if files := s.snapshotOf("acl/00000005"); len(files) != 0 {
+		t.Fatal("a second version was written")
+	}
+	s.a.reopen() // the fork stays known
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.mustBeFinal(s.a, s.c)
+}
+
+// The first use of the kit for a revocation meets a fork in which it already
+// signed a version on another branch: it writes nothing, whether the device
+// is still active or an admin device revoked it.
+func TestRevokeWithRootDoesNotOutweighKnownDecision(t *testing.T) {
+	for _, revoked := range []bool{false, true} {
+		s := newForkSetup(t)
+		var own *acl.Version
+		var err error
+		if revoked {
+			own, err = s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+		} else {
+			own, err = s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		y := s.signed(s.c, s.base, 7, nil)
+		own5 := s.rootSigned(own, 8)
+		s.publish(own5)
+		s.a.refresh()
+		s.publish(y, s.rootSigned(y, 9))
+		s.a.refresh()
+		s.a.mustFork(own5)
+		all := s.snapshotOf("")
+		if v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); v != nil || !errors.Is(err, ErrACLFork) {
+			t.Errorf("revoked %v: returned a version: %v, %v", revoked, v != nil, err)
+		}
+		if !maps.Equal(all, s.snapshotOf("")) {
+			t.Errorf("revoked %v: files were written", revoked)
+		}
+	}
+}
+
+// A later fork has nothing to do with a revocation that is final: repeating
+// the revocation does not decide it, on whatever side this device is.
+func TestRevokeWithRootFinalBeforeLaterFork(t *testing.T) {
+	s := newForkSetup(t)
+	d := s.joins(s.a, "d")
+	s.a.refresh()
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.b.refresh()
+	final := s.a.club.Head()
+	x := s.signed(s.a, final, 7, nil)
+	s.publish(x)
+	s.a.refresh()
+	s.publish(s.signed(d, final, 8, nil))
+	for n, head := range map[*node]*acl.Version{s.a: x, s.b: final} {
+		n.refresh()
+		n.mustFork(head)
+		all := s.snapshotOf("")
+		if v, err := n.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); v != nil || !errors.Is(err, ErrDeviceRevoked) {
+			t.Errorf("%s: returned a version: %v, %v", n.name, v != nil, err)
+		}
+		if !maps.Equal(all, s.snapshotOf("")) {
+			t.Errorf("%s: files were written", n.name)
+		}
+		n.refresh()
+		n.mustFork(head)
+	}
+}
+
+// The recorded cutoff never changes. A caller that asks for another one is
+// told so, whether the second version is missing or not.
+func TestRevokeWithRootOtherCutoff(t *testing.T) {
+	s := newForkSetup(t)
+	revoked, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := revoked.Device(s.c.dev.ID).Cutoff
+	hash := s.base.Hash()
+	other := maps.Clone(same)
+	other[core] = acl.Cutoff{Seq: 3, Hash: &hash}
+
+	v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, other)
+	if v == nil || !errors.Is(err, ErrCutoffRecorded) || errors.Is(err, ErrDeviceRevoked) {
+		t.Fatalf("second version missing: returned a version: %v, %v", v != nil, err)
+	}
+	s.mustBeFinal(s.a, s.c)
+	if v, err = s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, other); v != nil || !errors.Is(err, ErrCutoffRecorded) || !errors.Is(err, ErrDeviceRevoked) {
+		t.Errorf("nothing missing: returned a version: %v, %v", v != nil, err)
+	}
+	if _, err = s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, same); !errors.Is(err, ErrDeviceRevoked) || errors.Is(err, ErrCutoffRecorded) {
+		t.Errorf("the recorded cutoff: %v", err)
+	}
+	if !maps.EqualFunc(s.a.club.Head().Device(s.c.dev.ID).Cutoff, same, acl.Cutoff.Equal) {
+		t.Error("the cutoff changed")
+	}
+}
+
+// Repeating the revocation cannot decide where this device's own head is not
+// the end of a branch: a competitor arrived together with a change on top of
+// the revocation, or before this device recorded the revocation. The kit
+// then decides for the named branch (Recover), which makes it final too.
+func TestRevokeWithRootNeedsNamedBranch(t *testing.T) {
+	for _, unrecorded := range []bool{false, true} {
+		s := newForkSetup(t)
+		d := s.joins(s.a, "d")
+		s.a.refresh()
+		base := s.a.club.Head()
+		n := base.ACL.Version + 1
+		var hook *aclHook
+		var branch string
+		hook = s.competeOnce(n, func() {
+			d.refresh()
+			branch = d.club.Head().Hash()
+			if unrecorded {
+				hook.offline = true
+			} else {
+				change, err := d.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				branch = change.Hash()
+			}
+			s.publish(s.signed(s.c, base, 7, nil))
+		})
+		s.a.club.tr = hook
+		want := ErrACLFork
+		if unrecorded {
+			want = errOffline
+		}
+		if v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); (v == nil) != unrecorded || !errors.Is(err, want) {
+			t.Fatalf("first attempt: returned a version: %v, %v", v != nil, err)
+		}
+		s.a.reopen()
+		if v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); v != nil || !errors.Is(err, ErrACLFork) {
+			t.Fatalf("second attempt: returned a version: %v, %v", v != nil, err)
+		}
+		s.a.recover(s.kit, branch)
+		s.b.refresh()
+		s.mustFollowRevocation(s.b)
+		if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); !errors.Is(err, ErrDeviceRevoked) {
+			t.Errorf("after the decision: %v", err)
+		}
+	}
+}
+
 // listHook runs fn before acl/ is listed.
 type listHook struct {
 	transport.Transport
