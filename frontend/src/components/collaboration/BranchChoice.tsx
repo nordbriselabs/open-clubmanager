@@ -127,7 +127,11 @@ export default function BranchChoice({ fork, value, onChange, disabled }: {
     fork: AccessListFork; value: string; onChange: (id: string) => void; disabled?: boolean;
 }) {
     const { t } = useTranslation();
-    const chosen = fork.branches.find((b) => b.id === value);
+    // Shows each branch with the names it gives the devices; DeviceList marks where they differ.
+    const branches = fork.branches.map((b) => ({
+        ...b, devices: b.devices.map((d) => (d.renamed ? { ...d, person: d.renamed.person, deviceName: d.renamed.deviceName } : d)),
+    }));
+    const chosen = branches.find((b) => b.id === value);
 
     return (
         <Stack spacing={1.5}>
@@ -140,7 +144,7 @@ export default function BranchChoice({ fork, value, onChange, disabled }: {
             {fork.truncated && <Alert severity="error">{t('collaboration.fork.truncated')}</Alert>}
             <RadioGroup aria-labelledby="collab-branches-title" value={value} onChange={(_, id) => onChange(id)}>
                 <Stack spacing={1.5}>
-                    {fork.branches.map((b, i) => (
+                    {branches.map((b, i) => (
                         <Paper key={b.id} variant="outlined" sx={{ p: 1.5, borderColor: b.id === value ? 'primary.main' : 'divider' }}>
                             <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
                                 <FormControlLabel value={b.id} disabled={disabled} control={<Radio />} sx={{ mr: 0 }} label={(
@@ -158,8 +162,8 @@ export default function BranchChoice({ fork, value, onChange, disabled }: {
                                 {b.version > fork.version && ` ${t('collaboration.fork.later', { count: b.version - fork.version })}`}
                             </Typography>
                             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-                                <DeviceList title={t('collaboration.fork.activeDevices')} devices={b.devices.filter((d) => d.active)} branch={b} branches={fork.branches} />
-                                <DeviceList title={t('collaboration.fork.removedDevices')} devices={b.devices.filter((d) => !d.active)} branch={b} branches={fork.branches} />
+                                <DeviceList title={t('collaboration.fork.activeDevices')} devices={b.devices.filter((d) => d.active)} branch={b} branches={branches} />
+                                <DeviceList title={t('collaboration.fork.removedDevices')} devices={b.devices.filter((d) => !d.active)} branch={b} branches={branches} />
                             </Box>
                         </Paper>
                     ))}

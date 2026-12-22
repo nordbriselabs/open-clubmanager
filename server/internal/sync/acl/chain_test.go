@@ -117,6 +117,9 @@ func TestResolveStopsAtFork(t *testing.T) {
 			t.Errorf("%s: chain %d, fork %+v, rejected %v", tc.name, len(res.Chain), res.Fork, res.Rejected)
 			continue
 		}
+		if res.Fork.Base == nil || res.Fork.Base.Sum != f.v2.Sum {
+			t.Errorf("%s: common state %+v", tc.name, res.Fork.Base)
+		}
 		if own := res.Fork.Tip(""); (own == nil) != (tc.own == nil) || own != nil && own.Sum != tc.own.Sum {
 			t.Errorf("%s: own branch %+v", tc.name, own)
 		}

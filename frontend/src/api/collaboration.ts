@@ -81,7 +81,12 @@ export interface AccessListBranch {
     /** Time of the author's clock, not verified. */
     createdAt: string;
     /** Device list of the newest version, removed devices included. */
-    devices: ClubDevice[];
+    devices: AccessListDevice[];
+}
+
+/** Named as in the last common state of all branches; `renamed`: the names this branch gives the device instead. */
+export interface AccessListDevice extends ClubDevice {
+    renamed?: Pick<ClubDevice, 'person' | 'deviceName'>;
 }
 
 /** Consecutive change files of one device and area that do not count; `warning` is only set on admin devices. */

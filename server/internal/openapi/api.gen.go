@@ -396,28 +396,81 @@ func (e SafetyCodeResponseState) Valid() bool {
 	}
 }
 
-// AccessListBranch defines model for AccessListBranch.
+// AccessListAuthor defines model for AccessListAuthor.
+type AccessListAuthor struct {
+	// DeviceId Whole device id, or `root` for the recovery kit.
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+
+	// New The device is not part of the last common state.
+	New bool `json:"new"`
+
+	// Person Named as in `devices`; missing for the recovery kit.
+	Person *string `json:"person,omitempty"`
+}
+
+// AccessListBranch One of the competing access lists. What it says about changes is a
+// hint for the person who chooses and blocks nothing.
 type AccessListBranch struct {
-	// Author Person of that device.
+	// Author Person of that device, named as in `authors`.
 	Author *string `json:"author,omitempty"`
 
 	// AuthorDeviceId Device that signed the competing version, or `root` for the recovery kit.
 	AuthorDeviceId string `json:"authorDeviceId"`
 
+	// Authors Every device that signed a version of the branch, once, in the order they first did; at most 20.
+	Authors []AccessListAuthor `json:"authors"`
+
+	// AuthorsTruncated There are more authors than listed.
+	AuthorsTruncated bool `json:"authorsTruncated"`
+
 	// CreatedAt Time of the author's clock, not verified.
 	CreatedAt time.Time `json:"createdAt"`
 
 	// Devices Who has access under the newest version of the branch.
-	Devices []ClubDevice `json:"devices"`
+	Devices []AccessListDevice `json:"devices"`
 
 	// Id Names the branch in `aclBranch`.
 	Id string `json:"id"`
 
+	// NonDefaultRoles Roles whose permissions differ from the default roles of the app,
+	// also if they were changed before the fork.
+	NonDefaultRoles []AccessListRoleChange `json:"nonDefaultRoles"`
+
 	// Own This device follows the branch.
 	Own bool `json:"own"`
 
+	// RoleChanges Roles whose permissions differ from the last common state, new and
+	// missing roles included. Missing if there is no common state.
+	RoleChanges *[]AccessListRoleChange `json:"roleChanges,omitempty"`
+
 	// Version Number of the newest version of the branch.
 	Version int64 `json:"version"`
+}
+
+// AccessListDevice A device in the newest version of a branch. A branch can give any
+// device another name: `person` and `deviceName` are those of the last
+// common state if the device is part of it. The keys are not returned.
+type AccessListDevice struct {
+	Active bool `json:"active"`
+
+	// AddedBy Only for a new device: id of the device that added it, or `root` for the recovery kit.
+	AddedBy    *string `json:"addedBy,omitempty"`
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+
+	// KeysDiffer The device has other keys in another branch, also in one that is
+	// left out because of `truncated`.
+	KeysDiffer bool `json:"keysDiffer"`
+	Me         bool `json:"me"`
+
+	// New The device is not part of the last common state; its names are the ones the branch gives it.
+	New    bool   `json:"new"`
+	Person string `json:"person"`
+
+	// Renamed The names a branch gives a device, if they differ from the last common state.
+	Renamed *AccessListNames `json:"renamed,omitempty"`
+	Role    string           `json:"role"`
 }
 
 // AccessListFork Security warning: competing versions of the access list are known, and
@@ -429,6 +482,13 @@ type AccessListFork struct {
 	// Branches The branch this device follows first, if it follows one; at least one per author, others up to 20.
 	Branches []AccessListBranch `json:"branches"`
 
+	// CommonState There is a version directly before the competing ones, the last
+	// common state, that the branches are compared with. If false,
+	// version 1 itself is contested: what a branch changed is unknown,
+	// `roleChanges` is missing, and every device counts as new. The
+	// common state may have been manipulated before the fork as well.
+	CommonState bool `json:"commonState"`
+
 	// RootConflict The recovery kit was already used for several of the branches; it has to be used again for the right one.
 	RootConflict bool `json:"rootConflict"`
 
@@ -437,6 +497,20 @@ type AccessListFork struct {
 
 	// Version Number of the competing versions.
 	Version int64 `json:"version"`
+}
+
+// AccessListNames The names a branch gives a device, if they differ from the last common state.
+type AccessListNames struct {
+	DeviceName *string `json:"deviceName,omitempty"`
+	Person     string  `json:"person"`
+}
+
+// AccessListRoleChange A role with other permissions. Without `before` the role is new,
+// without `after` it is missing.
+type AccessListRoleChange struct {
+	After  *AreaPermissions `json:"after,omitempty"`
+	Before *AreaPermissions `json:"before,omitempty"`
+	Id     string           `json:"id"`
 }
 
 // AccessTokenResponse defines model for AccessTokenResponse.
@@ -1364,6 +1438,11 @@ type RecoveryPreview struct {
 	// Devices Devices of the access list this device follows. During a fork the
 	// devices of the chosen branch in `aclFork` count instead.
 	Devices []ClubDevice `json:"devices"`
+
+	// NonDefaultRoles Roles of the same access list whose permissions differ from the
+	// default roles of the app. Missing if `version` is 0. It blocks
+	// nothing.
+	NonDefaultRoles *[]AccessListRoleChange `json:"nonDefaultRoles,omitempty"`
 
 	// StateId Names exactly this state in `confirmedState`.
 	StateId string `json:"stateId"`
