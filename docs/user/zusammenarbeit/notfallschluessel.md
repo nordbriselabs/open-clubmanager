@@ -67,7 +67,8 @@ So geht ihr vor:
 3. Öffne auf einem Vorstandsgerät die Warnung und klicke auf **Mit Notfallschlüssel entscheiden**.
 4. **Vergleiche die Listen**, wie im nächsten Abschnitt beschrieben. Bei jeder steht, wer sie zuerst geändert hat, welche Geräte Zugriff haben und welche entfernt sind. Unterschiede bei Zugriff, Rolle und Namen sind hervorgehoben.
 5. **Wähle die richtige Liste**, gib den Notfallschlüssel und dein Passwort ein und klicke auf **Gewählte Liste verwenden**.
-6. Prüfe danach unter [Personen & Geräte](personen-geraete.md), ob alles stimmt, und unter **Zusammenarbeit → Rollen**, ob die Rechte der Rollen stimmen. Änderungen aus der anderen Liste, die ihr behalten wollt, macht ihr dort noch einmal.
+6. Prüfe danach unter [Personen & Geräte](personen-geraete.md), ob die Geräte und ihre Rollen stimmen. Änderungen an Geräten und Rollen aus der anderen Liste, die ihr behalten wollt, macht ihr dort noch einmal.
+7. **Vergleiche die Rechte der Rollen**: Unter **Zusammenarbeit → Rollen** muss dasselbe stehen wie in der Tabelle [Geräterollen bei der Zusammenarbeit](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit). Weicht eine Rolle ab oder steht sie nicht in der Tabelle, hat die Liste sie geändert. In der App lässt sich das nicht zurücksetzen, und es gilt für jedes Gerät mit dieser Rolle, auch für neu eingeladene. Gib deshalb jedem betroffenen Gerät unter [Personen & Geräte](personen-geraete.md#rolle-andern) sofort eine Rolle, deren Rechte mit der Tabelle übereinstimmen, oder entferne es. Vergib die geänderte Rolle nicht mehr. Ist die Rolle **Vorstand** selbst geändert, gibt es in der App keinen Ersatz für sie. Durfte eine andere geänderte Rolle den Bereich **Verwaltung** bearbeiten, gilt für diese Geräte auch [Nach dem Entfernen eines Vorstandsgeräts](#nach-dem-entfernen-eines-vorstandsgerats).
 
 ### Die richtige Liste erkennen
 

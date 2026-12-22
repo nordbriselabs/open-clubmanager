@@ -67,7 +67,8 @@ What to do:
 3. Open the warning on a board device and click **Decide with the emergency key**.
 4. **Compare the lists** as described in the next section. Each one shows who changed it first, which devices have access and which are removed. Differences in access, role and names are highlighted.
 5. **Choose the right list**, enter the emergency key and your password, and click **Use the chosen list**.
-6. Then check under [People & devices](personen-geraete.md) whether everything is right, and under **Collaboration → Roles** whether the permissions of the roles are right. Changes from the other list that you want to keep have to be made there again.
+6. Then check under [People & devices](personen-geraete.md) whether the devices and their roles are right. Changes to devices and roles from the other list that you want to keep have to be made there again.
+7. **Compare the permissions of the roles**: **Collaboration → Roles** must show the same as the table [Device roles in collaboration](../erste-schritte/rollen.md#device-roles-in-collaboration); the app says "see" for "view" and "change" for "edit". If a role differs or isn't in the table, the list changed it. This can't be reset in the app, and it applies to every device with that role, including newly invited ones. So immediately give each affected device a role whose permissions match the table under [People & devices](personen-geraete.md#changing-a-role), or remove it. Don't assign the changed role any more. If the **board** role itself was changed, the app has no replacement for it. If another changed role could edit the **administration** area, [After removing a board device](#after-removing-a-board-device) applies to these devices as well.
 
 ### Recognising the right list
 
