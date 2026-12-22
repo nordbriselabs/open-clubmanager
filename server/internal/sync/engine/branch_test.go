@@ -2,12 +2,14 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
@@ -203,6 +205,221 @@ func TestBranchLeftRevocationSelected(t *testing.T) {
 	converged(t, nil, s.a, s.b, s.d)
 }
 
+// The selected branch lowers the role of a device: what it wrote before the
+// fork stays, what it wrote on the lost branch goes.
+func TestBranchLeftRoleLowered(t *testing.T) {
+	s := newBranchClub(t, acl.RoleBoard)
+	good := s.c.member(2, "Before", "Lowered").ID
+	syncAll(s.c, s.a, s.b, s.d)
+	v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.follow(s.b, s.c, s.d)
+	bad := s.c.member(3, "After", "Lowered").ID
+	s.follow(s.c, s.b, s.d)
+	if _, seq := s.d.stream(s.c.dev.ID, core); seq != 2 || !s.d.has(bad) {
+		t.Fatalf("d holds c's stream at %d", seq)
+	}
+	s.choose([]*acl.Version{v}, func() (*acl.Version, error) {
+		return s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
+	})
+	if rep := s.d.sync(); !slices.Contains(rep.Rebuilt, core) {
+		t.Fatalf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
+	}
+	if _, seq := s.d.stream(s.c.dev.ID, core); seq != 1 {
+		t.Errorf("d holds c's stream at %d after the rebuild, want 1", seq)
+	}
+	syncAll(s.a, s.b, s.d)
+	for _, n := range []*node{s.a, s.b, s.d} {
+		if !n.has(good) || n.has(bad) {
+			t.Errorf("%s: first member %v, second %v", n.name, n.has(good), n.has(bad))
+		}
+	}
+	s.d.wantSettled()
+	converged(t, nil, s.a, s.b, s.d)
+}
+
+// The rebuild of members.core removes a member that a row of a scope this
+// device can no longer read refers to. The row waits with its clocks, sync
+// goes on, and the scope is rebuilt once it is readable again.
+func TestBranchLeftUnreadableRowOfRemovedMember(t *testing.T) {
+	s := newBranchClub(t, acl.RoleCoach)
+	x := newNode(t, "x", s.mem)
+	before := s.b.club.Head().ACL.Version
+	if _, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard); err != nil {
+		t.Fatal(err)
+	}
+	s.b.admit(x, acl.RoleBoard)
+	s.follow(s.b, x, s.c)
+	bad, err := x.store.CreateMember(ctx, store.MemberInput{Number: 2, FirstName: "Never", LastName: "Admitted", Bank: store.MemberBank{IBAN: ptrTo("DE02120300000000202051")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.follow(x, s.c)
+	const bank = `SELECT COUNT(*) FROM member_bank_details WHERE member_id = ?`
+	if !s.c.has(bad.ID) || s.c.count(bank, bad.ID) != 1 {
+		t.Fatal("c did not apply x's member with its bank details")
+	}
+	unsent := s.c.member(3, "Not", "Sent").ID
+	s.choose(s.b.club.Chain()[before:], s.unchanged)
+	for i := range 2 {
+		s.c.sync()
+		if s.c.has(bad.ID) || s.c.count(bank, bad.ID) != 0 || !s.c.has(unsent) {
+			t.Fatalf("sync %d: x's member %v, own %v", i, s.c.has(bad.ID), s.c.has(unsent))
+		}
+	}
+	if p := s.c.pending(); len(p) == 0 || p[db.ScopeMembersBank].reason != StartScopeUnread {
+		t.Errorf("pending %+v", p)
+	}
+	if n := s.c.count(`SELECT COUNT(*) FROM sync_pending WHERE scope = ? AND op LIKE '%DE02120300000000202051%' AND op LIKE '%"h":"0%'`, db.ScopeMembersBank); n != 1 {
+		t.Errorf("%d waiting bank rows, want 1", n)
+	}
+	if n := s.c.count(`SELECT COUNT(*) FROM sync_field_clock WHERE tbl = 'member_bank_details'`); n != 0 {
+		t.Errorf("%d clocks of the row left", n)
+	}
+	if _, err := s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard); err != nil {
+		t.Fatal(err)
+	}
+	syncAll(s.a, s.c)
+	s.c.wantSettled()
+	if n := s.c.count(`SELECT COUNT(*) FROM sync_pending`); n != 0 {
+		t.Errorf("%d changes still wait", n)
+	}
+}
+
+// A rebuilt scope removes a row that a valid row of another, readable scope
+// refers to. That row waits, as on a device that never got the other one.
+func TestBranchLeftRowOfOtherScopeWaits(t *testing.T) {
+	s := newBranchClub(t, acl.RoleCoach)
+	x := newNode(t, "x", s.mem)
+	before := s.b.club.Head().ACL.Version
+	s.b.admit(x, acl.RoleBoard)
+	s.follow(s.b, x, s.d)
+	at := func(n int) string { return hlcAt(time.Now(), n) }
+	const created = "2026-01-01T00:00:00.000Z"
+	s.mem.Put(layout.SegmentPath(x.dev.ID, db.ScopeFinance, 1), x.craft(craft{scope: db.ScopeFinance, seq: 1, ops: []op.Op{{
+		T: "finance_transactions", PK: map[string]any{"id": "tx1"}, HLC: at(1),
+		Set: map[string]any{"id": "tx1", "type": "income", "amount_cents": int64(100), "description": "X", "category": "Y", "date": created, "created_at": created}}}}))
+	s.follow(s.d, s.b)
+	s.mem.Put(layout.SegmentPath(s.b.dev.ID, db.ScopeMembersBank, 1), s.b.craft(craft{scope: db.ScopeMembersBank, seq: 1, ops: []op.Op{{
+		T: "finance_transaction_bank", PK: map[string]any{"transaction_id": "tx1"}, HLC: at(2),
+		Set: map[string]any{"transaction_id": "tx1", "created_at": created}}}}))
+	s.follow(s.d)
+	const rows = `SELECT (SELECT COUNT(*) FROM finance_transactions) * 10 + (SELECT COUNT(*) FROM finance_transaction_bank)`
+	if n := s.d.count(rows); n != 11 {
+		t.Fatalf("d applied %d, want 11: %s", n, s.d.rows(`SELECT scope, status, detail FROM sync_streams`))
+	}
+	s.choose(s.b.club.Chain()[before:], s.unchanged)
+	for range 2 {
+		if rep := s.d.sync(); len(rep.Incomplete) != 0 {
+			t.Fatalf("incomplete %v", rep.Incomplete)
+		}
+	}
+	s.a.sync()
+	for _, n := range []*node{s.a, s.d} {
+		if got := n.count(rows); got != 0 {
+			t.Errorf("%s holds %d", n.name, got)
+		}
+		if got := n.count(`SELECT COUNT(*) FROM sync_pending WHERE scope = ?`, db.ScopeMembersBank); got != 1 {
+			t.Errorf("%s: %d waiting bank rows", n.name, got)
+		}
+	}
+	s.d.wantSettled()
+	converged(t, nil, s.a, s.d)
+}
+
+// A snapshot of the lost branch does not count again once a segment it
+// covers is gone, neither for an admin device that has checked its data nor
+// for one that saw the fork only after it was decided.
+func TestBranchLeftSnapshotUncheckable(t *testing.T) {
+	for _, offline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("offline %v", offline), func(t *testing.T) {
+			s := newBranchClub(t, acl.RoleCoach)
+			initial := s.a.initialSnapshot(core)
+			v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.follow(s.b, s.c)
+			if !offline {
+				s.follow(s.d)
+			}
+			bad := s.c.member(2, "Not", "Allowed").ID
+			s.follow(s.c, s.b)
+			if !offline {
+				s.follow(s.d)
+			}
+			s.b.writeSnapshot(core, 0, nil)
+			s.choose([]*acl.Version{v}, s.unchanged)
+			segment := layout.SegmentPath(s.c.dev.ID, core, 1)
+			var putBack func()
+			if offline {
+				putBack = s.remove(segment)
+				s.d.sync()
+			} else {
+				s.d.sync()
+				s.d.wantSettled()
+				putBack = s.remove(segment)
+				s.d.eng = New(s.d.conn, s.d.club, s.d.tr)
+			}
+			if sc, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrSnapshotUnchecked) {
+				t.Errorf("checkpoint entry %+v, %v", sc, err)
+			}
+			e := newNode(t, "e", s.mem)
+			safety := s.d.request(e, acl.RoleBoard)
+			if ap, err := s.d.eng.Approve(ctx, e.dev.ID, safety); ap != nil || !errors.Is(err, ErrSnapshotUnchecked) {
+				t.Errorf("approval %+v, %v", ap, err)
+			}
+			putBack()
+			if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != initial {
+				t.Errorf("checkpoint entry %+v, want %s", sc, initial)
+			}
+			if _, err := s.d.eng.Approve(ctx, e.dev.ID, safety); err != nil {
+				t.Fatal(err)
+			}
+			s.d.finish(e)
+			e.sync()
+			if e.has(bad) || e.count(`SELECT COUNT(*) FROM members`) != 1 {
+				t.Errorf("the new device has c's member: %v", e.has(bad))
+			}
+		})
+	}
+}
+
+// A missing segment does not matter for a snapshot this device can compare
+// with what it verified itself.
+func TestBranchLeftSnapshotCoveredByOwnPosition(t *testing.T) {
+	s := newBranchClub(t, acl.RoleCoach)
+	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.follow(s.b)
+	s.choose([]*acl.Version{v}, s.unchanged)
+	s.b.sync()
+	s.b.member(2, "Fine", "Everywhere")
+	syncAll(s.b, s.d)
+	snap := s.b.writeSnapshot(core, 0, nil)
+	s.b.member(3, "After", "Snapshot")
+	syncAll(s.b, s.d)
+	s.remove(layout.SegmentPath(s.b.dev.ID, core, 1))
+	s.d.eng = New(s.d.conn, s.d.club, s.d.tr)
+	if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != snap.path {
+		t.Errorf("checkpoint entry %+v, want %s", sc, snap.path)
+	}
+	// The new device starts from it: d vouches for the snapshot it pins.
+	e := newNode(t, "e", s.mem)
+	safety := s.d.request(e, acl.RoleBoard)
+	if _, err := s.d.eng.Approve(ctx, e.dev.ID, safety); err != nil {
+		t.Fatal(err)
+	}
+	s.d.finish(e)
+	if rep := e.sync(); len(rep.Incomplete) != 0 || e.count(`SELECT COUNT(*) FROM members`) != 3 {
+		t.Errorf("incomplete %v, %d members", rep.Incomplete, e.count(`SELECT COUNT(*) FROM members`))
+	}
+}
+
 // A decision that touches nothing applied rebuilds nothing.
 func TestBranchLeftWithoutEffect(t *testing.T) {
 	s := newBranchClub(t, acl.RoleCoach)
@@ -370,6 +587,9 @@ func TestBranchLeftAborted(t *testing.T) {
 	if s.d.dump() != before || !s.d.has(bad) {
 		t.Error("an aborted rebuild changed data")
 	}
+	if p := s.d.pending(); p[core].reason != StartRebuildFailed {
+		t.Errorf("pending %+v", p)
+	}
 	s.d.exec(`DROP TRIGGER aborted`)
 	s.d.eng = New(s.d.conn, s.d.club, s.d.tr)
 	syncAll(s.d, s.a, s.b)
@@ -448,6 +668,12 @@ func TestBranchLeftPurgeUndone(t *testing.T) {
 		t.Fatal("the purge was not applied")
 	}
 	s.choose([]*acl.Version{v}, s.unchanged)
+	// While d's own segment is unreadable, the values would be lost: it waits.
+	putBack := s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
+	if rep := s.d.sync(); !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt) != 0 {
+		t.Fatalf("incomplete %v, rebuilt %v", rep.Incomplete, rep.Rebuilt)
+	}
+	putBack()
 	syncAll(s.a, s.d)
 	if s.d.count(named) != 1 {
 		t.Error("the erased values are not back")
@@ -486,6 +712,8 @@ func TestBranchLeftClockEpoch(t *testing.T) {
 		t.Errorf("%d clocks of the lost branch left", n)
 	}
 	s.d.wantSettled()
+	// b is left out: its own changes keep the clock epoch of the lost branch,
+	// as every device's own segments written there (#514).
 	converged(t, nil, s.a, s.d)
 }
 

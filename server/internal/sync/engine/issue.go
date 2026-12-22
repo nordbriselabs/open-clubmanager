@@ -48,6 +48,11 @@ var (
 	// state. Either the file was replaced or the stream forked; nobody is
 	// blamed, since any folder writer can cause it.
 	ErrSnapshotSegment = errors.New("a change file in the folder does not match the newest snapshot")
+	// ErrSnapshotUnchecked: the newest snapshot may stem from a branch of the
+	// ACL the root key decided against (§8.3), and a change file it covers is
+	// missing, so that cannot be ruled out. It is an ErrSnapshotSegment: the
+	// file has to come back, or a newer snapshot be written.
+	ErrSnapshotUnchecked = fmt.Errorf("%w: a file it covers is missing, and the access list had competing versions", ErrSnapshotSegment)
 )
 
 // ScopeNotReadyError says why the checkpoint of an approval cannot name a
@@ -157,6 +162,10 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			hdr = b.hdr
 		case snapNoKey:
 			return none, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
+		case snapUnchecked:
+			// Every other check passed, so an admin device signed it. As
+			// below, it is not skipped for an older one.
+			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotUnchecked}
 		case snapWaiting:
 			// Only a snapshot an admin device really signed may stop the
 			// approval; any other file is not a valid snapshot.

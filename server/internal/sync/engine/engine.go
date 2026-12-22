@@ -71,8 +71,8 @@ type Engine struct {
 	checked     map[segmentRef]segmentCheck
 	checkedHead [32]byte
 	// proven is set while revalidate rebuilds after a branch of the ACL was
-	// left: a snapshot from after the fork then counts only if every segment
-	// it covers could be checked (branchSnapshot).
+	// left: this device's own stream positions then do not vouch for a
+	// snapshot from after the fork (verifiedPosition).
 	proven bool
 }
 

@@ -302,7 +302,9 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 	} else {
 		seen.revokedAt = authorRevoked(chain, raw)
 	}
-	e.seen[c.path] = seen
+	if issue != snapUnchecked { // the missing segment may still arrive
+		e.seen[c.path] = seen
+	}
 	return &seen, nil
 }
 

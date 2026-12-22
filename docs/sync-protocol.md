@@ -452,8 +452,22 @@ In detail (issue #497):
   - **Base.** A header names its ACL version by number only. A snapshot naming
     a version at or after a fork the device knows is therefore invalid if a
     segment it covers does not count, or if it holds a clock epoch its version
-    does not have; this holds for every use of a snapshot. For this rebuild,
-    a snapshot with a covered segment that is missing is not used either.
+    does not have; this holds for every use of a snapshot. If a covered
+    segment cannot be checked, the snapshot is used only if the device
+    verified that stream itself up to the header's position (at or beyond it,
+    on the same hash chain). Positions still due for the check, and the
+    position of its own stream, do not count for this. An approval then fails,
+    as it never skips the newest snapshot for an older one, until the file is
+    back or a newer snapshot exists. Only a joining device takes the snapshot
+    its checkpoint pins without this proof: the approving device had it.
+  - **Known forks.** For this rule a device also remembers a version that lost
+    a fork which was already decided when it first saw it, one per version
+    number.
+  - **Other scopes.** A rebuild can remove rows that rows of scopes it does not
+    rebuild refer to, also of scopes the device may no longer read. These rows
+    move to `sync_pending` with their field clocks in the same transaction, as
+    if they had arrived first ([§13.3](#133-apply)); this holds after a
+    revocation too.
   - **Fail closed.** If a segment or the base cannot be checked (file or key
     missing) or no base meets the rules, nothing is reset and the scope is kept
     in `sync_rebuild_pending`: incomplete, without new segments, tried again on
@@ -463,8 +477,8 @@ In detail (issue #497):
     it due again, since the backup may stem from the lost branch.
   - **Own changes** are applied again from history and outbox. Values that a
     purge accepted only on the lost branch had erased from the history are
-    read back from the device's own segments; in changes not yet sent they
-    cannot be recovered.
+    read back from the device's own segments, and the rebuild waits while
+    these are unreadable; in changes not yet sent they cannot be recovered.
   - **Scopes no longer readable** under the selected chain cannot be checked.
     They stay pending and are rebuilt if the device may read them again.
   - A device that left a branch with an app version without this check makes up

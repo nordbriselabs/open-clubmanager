@@ -176,8 +176,9 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 // fork this device knows: it may have been derived on a branch the root key
 // decided against, since its header names the version by number only. It is
 // invalid when a segment it covers does not count under chain or it holds a
-// clock epoch its version does not have. While e.proven is set it also has
-// to wait when a covered segment cannot be checked.
+// clock epoch its version does not have. When a covered segment cannot be
+// checked, the snapshot counts only as far as this device verified the
+// stream itself (verifiedPosition); otherwise the result is snapUnchecked.
 func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base) (snapIssue, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {
@@ -217,11 +218,42 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 		if c.invalid > 0 {
 			return snapInvalid, nil
 		}
-		if !c.known && e.proven {
-			issue = snapWaiting
+		if c.known {
+			continue
+		}
+		ok, err := e.verifiedPosition(ctx, chain, h.Scope, d, fr)
+		if err != nil {
+			return snapInvalid, err
+		}
+		if !ok {
+			issue = snapUnchecked
 		}
 	}
 	return issue, nil
+}
+
+// verifiedPosition reports whether this device verified device d's stream of
+// scope s up to fr itself: its own position lies at fr, or beyond it on the
+// same hash chain. Its positions prove nothing while they are due to be
+// checked themselves (e.proven), and neither does the one of its own stream,
+// which it may have written on a lost branch.
+func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, s db.Scope, d string, fr segment.Frontier) (bool, error) {
+	if e.proven || d == e.self() {
+		return false, nil
+	}
+	pos, err := e.position(ctx, d, s)
+	if err != nil {
+		return false, err
+	}
+	hash := pos.hash
+	for seq := pos.seq; seq > fr.Seq; seq-- {
+		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
+		if err != nil || !ok || !c.valid {
+			return false, err
+		}
+		hash = c.prev
+	}
+	return pos.seq >= fr.Seq && hash == frontierHash(fr), nil
 }
 
 // recheckScope checks what scope s was built from under the selected chain:
@@ -395,6 +427,29 @@ func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, erro
 		hash = *h.Prev
 	}
 	return out, nil
+}
+
+// ownErasedMissing reports whether the history of scope s holds an own op on
+// a purged row that own (ownOps) lacks. While a branch left is checked, the
+// purge may not count, and rebuilding without the op would lose its values.
+func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[string]op.Op) (bool, error) {
+	rows, err := e.DB.QueryContext(ctx,
+		`SELECT hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
+		   AND EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1)`, s, e.self())
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return false, err
+		}
+		if _, ok := own[h]; !ok {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // restoreValues puts the values of the written op back into o, its copy from

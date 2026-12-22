@@ -10,11 +10,12 @@ import (
 )
 
 // A scope whose rebuild after a revocation, or after the device left a branch
-// of the ACL (branch.go), could not be done is kept in sync_rebuild_pending (§17.4, migration 36) until a rebuild succeeds: it is
-// incomplete and never reported as converged, pull applies none of its
-// segments (they would build on effects of invalidated segments), and every
-// sync tries the rebuild again. The state survives a restart and a restore
-// (§8.4, club.CarryOverSyncState).
+// of the ACL (branch.go), could not be done is kept in sync_rebuild_pending
+// (§17.4, migration 36) until a rebuild succeeds: it is incomplete and never
+// reported as converged, pull applies none of its segments (they would build
+// on effects of invalidated segments), and every sync tries the rebuild
+// again. The state survives a restart and a restore (§8.4,
+// club.CarryOverSyncState).
 
 // rebuildCause is the stream of a revoked device that invalidated a scope:
 // its device, the scope of the stream, and the device's cutoff there (nil

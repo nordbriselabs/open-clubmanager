@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
@@ -194,6 +195,41 @@ func TestRebuildPendingHoldsScope(t *testing.T) {
 		}
 	}
 	converged(t, []db.Scope{db.ScopeMembersCore}, a, c)
+}
+
+// The rebuild after a revocation removes a member with bank details on a
+// device that may no longer read members.bank: the bank row waits instead of
+// failing every sync.
+func TestRebuildDetachesUnreadableRows(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
+	a.create()
+	a.admit(b, acl.RoleBoard)
+	a.admit(c, acl.RoleBoard)
+	syncAll(a, b, c)
+	beyond, err := b.store.CreateMember(ctx, store.MemberInput{Number: 1, FirstName: "Beyond", LastName: "Cutoff", Bank: store.MemberBank{IBAN: ptrTo("DE02120300000000202051")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.sync()
+	c.sync()
+	const bank = `SELECT COUNT(*) FROM member_bank_details`
+	if !c.has(beyond.ID) || c.count(bank) != 1 {
+		t.Fatal("c did not apply b's member with its bank details")
+	}
+	if _, err := a.club.ChangeRole(ctx, c.dev.ID, acl.RoleSecretary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.club.Revoke(ctx, b.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rep := c.sync(); !slices.Contains(rep.Rebuilt, db.ScopeMembersCore) {
+		t.Fatalf("rebuilt %v", rep.Rebuilt)
+	}
+	c.sync()
+	if c.has(beyond.ID) || c.count(bank) != 0 || c.count(`SELECT COUNT(*) FROM sync_pending WHERE scope = ?`, db.ScopeMembersBank) != 1 {
+		t.Errorf("member %v, %d bank rows", c.has(beyond.ID), c.count(bank))
+	}
 }
 
 // A pending rebuild is tried again even when no stream shows the invalid
