@@ -75,6 +75,9 @@ type Club struct {
 	// the storage to its version, so pinning can tell a named file that does
 	// not verify from one still syncing.
 	aclSeen map[[32]byte]uint64
+	// shared are the copies of scope keys known to be in the folder
+	// (shareKeys), so that not every refresh lists them.
+	shared map[string]bool
 	// fork is the undecided ACL fork this device knows, or nil (§8.3). While
 	// it is set no ACL version is written without the root key and no data is
 	// exchanged.
@@ -650,8 +653,13 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 	// No scope key is fetched or unwrapped before the checkpoint is pinned,
 	// whatever the status.
 	if head != nil && status != StatusJoining && !awaitsCheckpoint {
-		if err := c.syncKeys(ctx, head, res); err != nil {
+		if err := c.syncKeys(ctx, head, lost, res); err != nil {
 			return nil, err
+		}
+		if status == StatusMember {
+			if err := c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain)); err != nil {
+				return nil, err
+			}
 		}
 		if head.IsAdmin(c.dev.ID) {
 			if err := c.syncInviteMarkers(ctx); err != nil {
@@ -727,9 +735,10 @@ func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, error) {
 // syncKeys makes sure this device holds, for every scope it may read, the
 // keys of all epochs up to the current one, each verified against the key
 // check in the ACL. Keys of scopes it can no longer read are kept: they
-// decrypt history the device has already seen.
-func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResult) error {
-	if err := c.settleDrafts(ctx, head); err != nil {
+// decrypt history the device has already seen. lost are the known versions on
+// branches the root key decided against.
+func (c *Club) syncKeys(ctx context.Context, head *acl.Version, lost []*acl.Version, res *RefreshResult) error {
+	if err := c.settleDrafts(ctx, head, lost); err != nil {
 		return err
 	}
 	for _, s := range db.Scopes {
@@ -750,21 +759,20 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResu
 			if !readable {
 				continue
 			}
-			wrapped, err = c.tr.Get(ctx, layout.KeyPath(s, e, c.dev.ID))
-			if errors.Is(err, transport.ErrNotExist) {
+			wrapped, err = c.fetchKey(ctx, s, e, c.dev.ID, check, func(w []byte) error { return c.verifyWrapped(w, s, e, check) })
+			switch {
+			case errors.Is(err, transport.ErrNotExist):
 				if !skippedEpoch(c.chain, s, e) {
 					res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
 				}
 				continue
-			}
-			if err != nil {
-				return err
-			}
-			if c.verifyWrapped(wrapped, s, e, check) != nil {
+			case errors.Is(err, errWrongKey):
 				if !skippedEpoch(c.chain, s, e) {
 					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
 				}
 				continue
+			case err != nil:
+				return err
 			}
 			if err := c.storeKey(ctx, s, e, wrapped, false); err != nil {
 				return err
@@ -816,12 +824,17 @@ func (c *Club) scopeKey(ctx context.Context, head *acl.Version, s db.Scope, epoc
 		}
 	}
 	if root != nil {
-		w, err := c.tr.Get(ctx, layout.KeyPath(s, epoch, layout.RootRecipient))
-		if err == nil {
-			if k, err := keys.Unwrap(w, root); err == nil && keys.Verify(s, epoch, k, check) == nil {
-				return k, nil
+		var k []byte
+		_, err := c.fetchKey(ctx, s, epoch, layout.RootRecipient, check, func(w []byte) (err error) {
+			if k, err = keys.Unwrap(w, root); err == nil {
+				err = keys.Verify(s, epoch, k, check)
 			}
-		} else if !errors.Is(err, transport.ErrNotExist) {
+			return err
+		})
+		if err == nil {
+			return k, nil
+		}
+		if !errors.Is(err, transport.ErrNotExist) && !errors.Is(err, errWrongKey) {
 			return nil, err
 		}
 	}

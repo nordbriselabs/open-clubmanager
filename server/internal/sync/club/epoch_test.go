@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
@@ -40,13 +42,9 @@ func (s *forkSetup) currentKey(with []*node, without ...*node) {
 	defer kit.Wipe()
 	for _, sc := range db.Scopes {
 		e := head.Epochs[sc]
-		raw, err := s.mem.Get(ctx, layout.KeyPath(sc, e, layout.RootRecipient))
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		k, err := keys.Unwrap(raw, kit.Root.Age)
-		if err != nil || keys.Verify(sc, e, k, head.KeyChecks[sc][e-1]) != nil {
-			s.t.Errorf("root has no key of %s/%d: %v", sc, e, err)
+		k := s.rootKey(kit.Root.Age, sc, e, head.KeyChecks[sc][e-1])
+		if k == nil {
+			s.t.Errorf("root has no key of %s/%d", sc, e)
 		}
 		for _, n := range with {
 			if n.club.Head().Sum != head.Sum {
@@ -68,6 +66,24 @@ func (s *forkSetup) currentKey(with []*node, without ...*node) {
 			}
 		}
 	}
+}
+
+// rootKey returns the key with the given check from the root's key file or
+// its copy, or nil.
+func (s *forkSetup) rootKey(root age.Identity, sc db.Scope, e uint64, check string) []byte {
+	s.t.Helper()
+	second, err := copyPath(sc, e, layout.RootRecipient, check)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, p := range []string{layout.KeyPath(sc, e, layout.RootRecipient), second} {
+		if raw, err := s.mem.Get(ctx, p); err == nil {
+			if k, err := keys.Unwrap(raw, root); err == nil && keys.Verify(sc, e, k, check) == nil {
+				return k
+			}
+		}
+	}
+	return nil
 }
 
 // joins admits a new board device on admin and returns it.
@@ -383,17 +399,15 @@ func TestRotationWithDirectoryInPlaceOfKeyFile(t *testing.T) {
 	}
 }
 
-// An admin device whose role may not read a scope creates its new key, but
-// keeps none once the readers and root have it, and can revoke again.
-func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
-	s := newForkSetup(t)
-	d := s.joins(s.a, "d")
+// withoutFinance makes n an admin device that may not read finance and never
+// had its key.
+func (s *forkSetup) withoutFinance(n *node) {
+	s.t.Helper()
 	kit, err := s.a.club.openKit(s.kit)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	defer kit.Wipe()
-	// c becomes an admin device without access to finance.
 	next := s.a.club.Head().Next(acl.AuthorRoot, hlc.Timestamp{MS: 1 << 41})
 	role := acl.Role{}
 	for sc, p := range next.Roles[acl.RoleBoard] {
@@ -402,28 +416,44 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 		}
 	}
 	next.Roles["office"] = role
-	next.Device(s.c.dev.ID).Role = "office"
+	next.Device(n.dev.ID).Role = "office"
 	raw, sig, err := acl.Sign(next, kit.Root.Sign)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	v, err := acl.Verify(s.a.club.Genesis(), s.a.club.Head(), raw, sig)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	s.publish(v)
-	s.c.refresh()
-	if _, err := s.c.conn.Exec(`DELETE FROM sync_keys WHERE scope = 'finance'`); err != nil {
-		t.Fatal(err)
+	n.refresh()
+	if _, err := n.conn.Exec(`DELETE FROM sync_keys WHERE scope = 'finance'`); err != nil {
+		s.t.Fatal(err)
 	}
+}
+
+// financeKeys counts what n stores of finance keys, in any table.
+func (n *node) financeKeys() int {
+	n.t.Helper()
+	sum := 0
+	for _, table := range []string{"sync_keys", "sync_key_drafts", "sync_key_files"} {
+		sum += queryInt(n.t, n.conn, `SELECT COUNT(*) FROM `+table+` WHERE scope = 'finance'`)
+	}
+	return sum
+}
+
+// An admin device whose role may not read a scope creates its new key, but
+// keeps none once the readers and root have it, and can revoke again.
+func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
+	s := newForkSetup(t)
+	d := s.joins(s.a, "d")
+	s.withoutFinance(s.c)
 	// Finance 2 is occupied, so a skipped epoch is involved too.
 	s.mem.Put(layout.KeyPath(db.ScopeFinance, 2, "x"), []byte("x"))
 	noKeys := func() {
 		t.Helper()
-		for _, table := range []string{"sync_keys", "sync_key_drafts", "sync_key_files"} {
-			if n := queryInt(t, s.c.conn, `SELECT COUNT(*) FROM `+table+` WHERE scope = 'finance'`); n != 0 {
-				t.Errorf("%d rows for finance in %s", n, table)
-			}
+		if n := s.c.financeKeys(); n != 0 {
+			t.Errorf("%d rows for finance", n)
 		}
 	}
 	e := s.joins(s.a, "e")

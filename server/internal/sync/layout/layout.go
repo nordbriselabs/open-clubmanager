@@ -48,6 +48,10 @@ const (
 	// (checkpoints/<device_id>/<checkpoint_id>.ckp and .done, ADR 0005).
 	KindCheckpoint
 	KindCheckpointDone
+	// KindKeyCopy is a second file of a scope key whose key file holds the
+	// key of another branch (keys/<scope>/<epoch>/<recipient>.<hash>.age,
+	// ADR 0009, section 5).
+	KindKeyCopy
 )
 
 const (
@@ -72,6 +76,7 @@ const (
 type Entry struct {
 	Kind Kind
 	// Version and HashPrefix (16 lowercase hex characters) of an ACL file.
+	// HashPrefix is also set for a key copy: that of the key check.
 	Version    uint64
 	HashPrefix string
 	// DeviceID of a request, rejection, segment or snapshot.
@@ -99,7 +104,7 @@ const (
 var (
 	deviceIDRe = regexp.MustCompile(`^` + deviceIDPat + `$`)
 	aclRe      = regexp.MustCompile(`^acl/([0-9]{8})-([0-9a-f]{16})\.json(\.sig)?$`)
-	keyRe      = regexp.MustCompile(`^keys/([a-z.]+)/(` + epochPat + `)/(` + deviceIDPat + `|root)\.age$`)
+	keyRe      = regexp.MustCompile(`^keys/([a-z.]+)/(` + epochPat + `)/(` + deviceIDPat + `|root)(?:\.([0-9a-f]{16}))?\.age$`)
 	requestRe  = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.json(\.sig)?$`)
 	rejectRe   = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.rejected\.json(\.sig)?$`)
 	handRe     = regexp.MustCompile(`^requests/(` + deviceIDPat + `)\.(challenge|reveal)\.json$`)
@@ -156,7 +161,11 @@ func Parse(path string) (Entry, bool) {
 		if !ok || !ValidScope(db.Scope(m[1])) {
 			return Entry{}, false
 		}
-		return Entry{Kind: KindKey, Scope: db.Scope(m[1]), Epoch: e, Recipient: m[3]}, true
+		k := KindKey
+		if m[4] != "" {
+			k = KindKeyCopy
+		}
+		return Entry{Kind: k, Scope: db.Scope(m[1]), Epoch: e, Recipient: m[3], HashPrefix: m[4]}, true
 	}
 	if m := requestRe.FindStringSubmatch(path); m != nil {
 		k := KindRequest
@@ -223,6 +232,12 @@ func ACLPath(version uint64, sum [32]byte) string {
 // KeyPath returns keys/<scope>/<epoch>/<recipient>.age.
 func KeyPath(scope db.Scope, epoch uint64, recipient string) string {
 	return fmt.Sprintf("keys/%s/%d/%s.age", scope, epoch, recipient)
+}
+
+// KeyCopyPath returns keys/<scope>/<epoch>/<recipient>.<hash>.age, where
+// <hash> is the first 16 hex characters of the key check of the key inside.
+func KeyCopyPath(scope db.Scope, epoch uint64, recipient string, check [32]byte) string {
+	return fmt.Sprintf("keys/%s/%d/%s.%s.age", scope, epoch, recipient, hex.EncodeToString(check[:])[:16])
 }
 
 // RequestPath returns requests/<device_id>.json.

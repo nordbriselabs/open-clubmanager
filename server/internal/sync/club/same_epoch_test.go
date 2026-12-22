@@ -1,0 +1,503 @@
+package club
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+)
+
+// These tests cover two branches that started the same epoch with different
+// keys, because the folder was synced late (§9, ADR 0009, section 5).
+
+// use lets nodes work on the folder tr.
+func use(tr transport.Transport, nodes ...*node) {
+	for _, n := range nodes {
+		n.tr, n.club.tr = tr, tr
+	}
+}
+
+// split gives nodes a copy of the folder that is not synced with the rest.
+func (s *forkSetup) split(nodes ...*node) *transport.Memory {
+	s.t.Helper()
+	other := transport.NewMemory()
+	for p, raw := range s.snapshotOf("") {
+		other.Put(p, []byte(raw))
+	}
+	use(other, nodes...)
+	return other
+}
+
+// merge syncs the files of other into the folder of the club, as a cloud
+// client does: of two files with one name it keeps the one of other if theirs
+// says so, and the other one becomes a conflict copy. nodes use the folder of
+// the club from then on. It returns the number of such names.
+func (s *forkSetup) merge(other *transport.Memory, theirs func(path string) bool, nodes ...*node) int {
+	s.t.Helper()
+	files, err := other.List(ctx, "")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	have, conflicts := s.snapshotOf(""), 0
+	for _, f := range files {
+		raw, err := other.Get(ctx, f.Path)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		mine, ok := have[f.Path]
+		switch {
+		case !ok:
+			s.mem.Put(f.Path, raw)
+		case mine == string(raw):
+		default:
+			conflicts++
+			if theirs(f.Path) {
+				s.mem.Put(f.Path, raw)
+				raw = []byte(mine)
+			}
+			s.mem.Put(strings.TrimSuffix(f.Path, ".age")+" (conflicted copy).age", raw)
+		}
+	}
+	use(s.mem, nodes...)
+	return conflicts
+}
+
+// unchanged checks that every file in before is still there as it was.
+func (s *forkSetup) unchanged(before map[string]string) {
+	s.t.Helper()
+	now := s.snapshotOf("")
+	for p, raw := range before {
+		if now[p] != raw {
+			s.t.Errorf("%s was changed", p)
+		}
+	}
+}
+
+// sameEpoch lets a revoke b while c, which with d sees another state of the
+// folder, revokes e: both versions start epoch 2. It returns them.
+func sameEpoch(t *testing.T, theirs func(path string) bool) (s *forkSetup, d, e *node, x, y *acl.Version) {
+	t.Helper()
+	s = newForkSetup(t)
+	d, e = s.joins(s.a, "d"), s.joins(s.a, "e")
+	for _, n := range []*node{s.a, s.b, s.c, d, e} {
+		n.refresh()
+	}
+	other := s.split(s.c, d)
+	var err error
+	if x, err = s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.refresh()
+	if y, err = s.c.club.Revoke(ctx, e.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	d.refresh()
+	if x.Epochs[core] != 2 || y.Epochs[core] != 2 || x.KeyChecks[core][1] == y.KeyChecks[core][1] {
+		t.Fatal("setup: not the same epoch with two keys")
+	}
+	if n := s.merge(other, theirs, s.c, d); n == 0 {
+		t.Fatal("setup: no key file has two versions")
+	}
+	return s, d, e, x, y
+}
+
+// Until a device that holds the key was online, the others report the wrong
+// key file. The copies go to the readers and root only, and a device that is
+// no member writes none.
+func TestSameEpochWaitsForKeyHolder(t *testing.T) {
+	s, d, e, _, y := sameEpoch(t, func(string) bool { return false })
+	// Only c and d have the keys of c's branch, and b its key files, since a's
+	// version has none for b.
+	s.a.refresh()
+	s.a.recover(s.kit, y.Hash())
+	copies := func() []string {
+		var out []string
+		for p := range s.snapshotOf(layout.KeysDir + string(core) + "/2/") {
+			if entry, ok := layout.Parse(p); ok && entry.Kind == layout.KindKeyCopy {
+				out = append(out, entry.Recipient)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := copies()
+	if r := s.a.refresh(); !slices.Contains(r.BadKeys, KeyRef{core, 2}) {
+		t.Errorf("a: bad keys %v", r.BadKeys)
+	}
+	e.refresh()
+	if e.club.Status() != StatusRevoked || !slices.Equal(copies(), before) {
+		t.Errorf("copies %v without a holder, e is %s", copies(), e.club.Status())
+	}
+	// a cannot admit a reader without the key; nothing is published.
+	f := newNode(t, "f", s.mem)
+	f.join(s.a.invite(acl.RoleBoard))
+	safety, head := s.a.exchange(f), s.a.club.Head()
+	if _, err := s.a.club.Approve(ctx, f.dev.ID, safety); !errors.Is(err, ErrMissingKey) || s.a.club.Head().Sum != head.Sum {
+		t.Errorf("approval without the key: %v", err)
+	}
+
+	d.refresh()
+	check := s.a.club.Head().KeyChecks[core][1]
+	for id, want := range map[string]bool{
+		s.a.dev.ID: true, s.b.dev.ID: true, s.c.dev.ID: true, d.dev.ID: true, layout.RootRecipient: true, e.dev.ID: false,
+	} {
+		p, err := copyPath(core, 2, id, check)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.mem.Get(ctx, p); (err == nil) != want {
+			t.Errorf("copy for %s: %v", id, err)
+		}
+	}
+	for _, n := range []*node{s.a, s.b} {
+		if r := n.refresh(); len(r.BadKeys) != 0 {
+			t.Errorf("%s: bad keys %v", n.name, r.BadKeys)
+		}
+	}
+	s.currentKey([]*node{s.a, s.b, s.c, d}, e)
+}
+
+// Someone with access to the folder plants a file with the name of a copy: it
+// is never used, and the device goes on reporting the wrong key.
+func TestPlantedKeyCopyIsNotUsed(t *testing.T) {
+	s, _, _, _, y := sameEpoch(t, func(string) bool { return false })
+	planted, err := keys.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := keys.Wrap(planted, s.a.dev.AgeRecipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := copyPath(core, 2, s.a.dev.ID, y.KeyChecks[core][1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mem.Put(p, w)
+	s.a.refresh()
+	s.a.recover(s.kit, y.Hash())
+	s.c.refresh()
+	if r := s.a.refresh(); !slices.Contains(r.BadKeys, KeyRef{core, 2}) {
+		t.Errorf("bad keys %v", r.BadKeys)
+	}
+	if _, err := s.a.club.ScopeKey(ctx, core, 2); !errors.Is(err, ErrMissingKey) {
+		t.Errorf("planted key used: %v", err)
+	}
+	if raw, err := s.mem.Get(ctx, p); err != nil || !bytes.Equal(raw, w) {
+		t.Errorf("file was changed: %v", err)
+	}
+}
+
+// With a third key of one epoch there is no room for all of them on the
+// device. None is overwritten: the one leaving goes to the folder, encrypted
+// for this device, and is found again if its branch is chosen after all.
+func TestThirdKeyOfAnEpochIsKept(t *testing.T) {
+	setup := func(t *testing.T) (s *forkSetup, right, other, draft []byte, path string) {
+		s = newForkSetup(t)
+		right = s.a.key(core, 1)
+		put := func(table string) []byte {
+			k, err := keys.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := keys.Wrap(k, s.a.dev.AgeRecipient())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.a.conn.Exec(`INSERT INTO `+table+` (scope, epoch, wrapped) VALUES (?, 1, ?)
+				ON CONFLICT (scope, epoch) DO UPDATE SET wrapped = excluded.wrapped`, core, w); err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		other, draft = put("sync_keys"), put("sync_key_drafts")
+		path, err := copyPath(core, 1, s.a.dev.ID, keys.Check(core, 1, other))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, right, other, draft, path
+	}
+	stored := func(s *forkSetup, table string) []byte {
+		s.t.Helper()
+		var w []byte
+		if err := s.a.conn.QueryRow(`SELECT wrapped FROM `+table+` WHERE scope = ? AND epoch = 1`, core).Scan(&w); err != nil {
+			s.t.Fatal(err)
+		}
+		k, err := keys.Unwrap(w, s.a.dev.Age)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		return k
+	}
+	t.Run("kept", func(t *testing.T) {
+		s, right, other, draft, _ := setup(t)
+		s.a.refresh()
+		if !bytes.Equal(s.a.key(core, 1), right) || !bytes.Equal(stored(s, "sync_key_drafts"), draft) {
+			t.Error("the accepted or the drafted key is wrong")
+		}
+		check := keys.Check(core, 1, other)
+		w, err := s.a.club.fetchKey(ctx, core, 1, s.a.dev.ID, check, func(w []byte) error { return s.a.club.verifyWrapped(w, core, 1, check) })
+		if err != nil {
+			t.Fatalf("the third key is lost: %v", err)
+		}
+		if k, err := keys.Unwrap(w, s.a.dev.Age); err != nil || !bytes.Equal(k, other) {
+			t.Errorf("the third key is another one: %v", err)
+		}
+	})
+	for name, fail := range map[string]func(s *forkSetup, path string) error{
+		"folder not writable": func(s *forkSetup, path string) error {
+			err := errors.New("no space left")
+			s.a.club.tr = &failBefore{Transport: s.mem, part: path, fn: func(string) error { return err }}
+			return err
+		},
+		"name taken by another file": func(s *forkSetup, path string) error {
+			s.mem.Put(path, []byte("x"))
+			return ErrKeyConflict
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, other, draft, path := setup(t)
+			want := fail(s, path)
+			if _, err := s.a.club.Refresh(ctx); !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
+			}
+			if !bytes.Equal(stored(s, "sync_keys"), other) || !bytes.Equal(stored(s, "sync_key_drafts"), draft) {
+				t.Error("a key was overwritten")
+			}
+		})
+	}
+}
+
+// crashAfterACL fails everything after an ACL version was written, like a
+// crash before the device accepted its own version.
+type crashAfterACL struct {
+	transport.Transport
+	crashed bool
+}
+
+var errCrash = errors.New("crashed")
+
+func (f *crashAfterACL) Create(c context.Context, path string, data []byte) error {
+	err := f.Transport.Create(c, path, data)
+	if e, ok := layout.Parse(path); ok && e.Kind == layout.KindACL {
+		f.crashed = true
+	}
+	return err
+}
+
+func (f *crashAfterACL) List(c context.Context, prefix string) ([]transport.FileInfo, error) {
+	if f.crashed {
+		return nil, errCrash
+	}
+	return f.Transport.List(c, prefix)
+}
+
+// lostAfterCrash lets c, which may not read finance, crash right after it
+// published a revocation of b. a competes with it, and the kit decides for a.
+func lostAfterCrash(t *testing.T) *forkSetup {
+	t.Helper()
+	s := newForkSetup(t)
+	s.withoutFinance(s.c)
+	s.a.refresh()
+	d := s.joins(s.a, "d") // reads finance, so that c has to rotate it
+	s.c.refresh()
+	rival := s.signed(s.a, s.a.club.Head(), 1<<41+1, nil)
+	s.c.club.tr = &crashAfterACL{Transport: s.mem}
+	if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil); !errors.Is(err, errCrash) {
+		t.Fatalf("setup: %v", err)
+	}
+	s.c.club.tr = s.mem
+	s.publish(rival)
+	if s.c.financeKeys() == 0 {
+		t.Fatal("setup: no drafted key")
+	}
+	s.a.refresh()
+	s.a.recover(s.kit, rival.Hash())
+	return s
+}
+
+// A device without read access to a scope deletes the key it drafted for it
+// also when its version lost: others may already have written with that key.
+// Drafts of scopes it may read stay.
+func TestDraftOfLostVersionWithoutReadRight(t *testing.T) {
+	s := lostAfterCrash(t)
+	s.c.reopen()
+	s.c.refresh()
+	if s.c.club.Fork() != nil || s.c.club.Status() != StatusMember {
+		t.Fatalf("setup: c is %s", s.c.club.Status())
+	}
+	if n := s.c.financeKeys(); n != 0 {
+		t.Errorf("%d rows for finance left", n)
+	}
+	if n := queryInt(t, s.c.conn, `SELECT COUNT(*) FROM sync_key_drafts WHERE scope = ?`, core); n != 1 {
+		t.Errorf("%d drafts of a scope c may read", n)
+	}
+	// c can still revoke; the files of the lost version stay as they are.
+	before := s.snapshotOf("")
+	if _, err := s.c.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.unchanged(before)
+	s.currentKey([]*node{s.a, s.c}, s.b)
+}
+
+// The key of a scope the device could read on the lost branch stays, since
+// its own changes there are encrypted with it (ADR 0010).
+func TestDraftReadableOnLostBranchStays(t *testing.T) {
+	s := newForkSetup(t)
+	k, err := keys.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := keys.Wrap(k, s.c.dev.AgeRecipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(a *acl.ACL) {
+		a.Epochs[db.ScopeFinance]++
+		a.KeyChecks[db.ScopeFinance] = append(slices.Clone(a.KeyChecks[db.ScopeFinance]), keys.Check(db.ScopeFinance, 2, k))
+	}
+	could := s.signed(s.a, s.base, 7, names)
+	not := s.signed(s.a, s.base, 8, func(a *acl.ACL) {
+		names(a)
+		a.Device(s.c.dev.ID).Role = acl.RoleCoach
+	})
+	for _, tc := range []struct {
+		name string
+		head *acl.Version
+		lost []*acl.Version
+		want bool
+	}{
+		{"unknown version", not, nil, false},
+		{"no right anywhere", not, []*acl.Version{not}, true},
+		{"right on the lost branch", not, []*acl.Version{not, could}, false},
+		{"right now", could, []*acl.Version{not}, false},
+	} {
+		if got := s.c.club.notForUs(db.ScopeFinance, 2, w, tc.head, tc.lost); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+// A backup made while c rotated a scope it may not read holds the drafted
+// key. After a restore the next refresh deletes it again, whichever branch
+// the version belongs to.
+func TestRestoreLeavesNoKeyWithoutReadRight(t *testing.T) {
+	restored := func(t *testing.T, s *forkSetup, backup string) {
+		t.Helper()
+		conn, reason := restoreOver(t, s.c.conn, backup)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		s.c.conn = conn
+		s.c.reopen()
+		if s.c.financeKeys() == 0 {
+			t.Fatal("setup: the backup has no key of finance")
+		}
+		s.c.refresh()
+		if n := s.c.financeKeys(); n != 0 {
+			t.Errorf("%d rows for finance left", n)
+		}
+		s.c.key(core, s.c.club.Head().Epochs[core])
+	}
+	t.Run("accepted version", func(t *testing.T) {
+		s := newForkSetup(t)
+		s.withoutFinance(s.c)
+		s.a.refresh()
+		d := s.joins(s.a, "d")
+		s.c.refresh()
+		backup := ""
+		s.c.club.tr = &failBefore{Transport: s.mem, part: layout.ACLDir, fn: func(string) error {
+			if backup == "" {
+				backup = backupOf(t, s.c.conn)
+			}
+			return nil
+		}}
+		if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if n := s.c.financeKeys(); n != 0 {
+			t.Fatalf("%d rows for finance before the restore", n)
+		}
+		restored(t, s, backup)
+	})
+	t.Run("lost version", func(t *testing.T) {
+		s := lostAfterCrash(t)
+		backup := backupOf(t, s.c.conn)
+		s.c.reopen()
+		s.c.refresh()
+		if n := s.c.financeKeys(); n != 0 {
+			t.Fatalf("%d rows for finance before the restore", n)
+		}
+		restored(t, s, backup)
+	})
+}
+
+// Two admins revoke a device each before they see each other's files. Once
+// the kit decided, every device that may read has the keys of the chosen
+// branch, whichever key files the cloud client kept, without joining again.
+func TestSameEpochOnBothBranches(t *testing.T) {
+	folders := map[string]func(string) bool{
+		"files of a": func(string) bool { return false },
+		"files of c": func(string) bool { return true },
+		"mixed":      nil, // every other file, set below
+	}
+	for name, theirs := range folders {
+		for _, chooseA := range []bool{true, false} {
+			branch := "c"
+			if chooseA {
+				branch = "a"
+			}
+			t.Run(name+", branch of "+branch, func(t *testing.T) {
+				if theirs == nil {
+					i := 0
+					theirs = func(string) bool { i++; return i%2 == 0 }
+				}
+				s, d, e, x, y := sameEpoch(t, theirs)
+				before := s.snapshotOf("")
+				rest, out, chosen := []*node{s.a, s.c, d, e}, s.b, x
+				if !chooseA {
+					rest, out, chosen = []*node{s.a, s.c, d, s.b}, e, y
+				}
+				for _, n := range append(slices.Clone(rest), out) {
+					if n.refresh(); n.club.Fork() == nil {
+						t.Fatalf("%s sees no fork", n.name)
+					}
+				}
+				s.a.recover(s.kit, chosen.Hash())
+				for range 2 { // the first round may only bring the keys to the folder
+					for _, n := range rest {
+						n.refresh()
+					}
+				}
+				for _, n := range rest {
+					if r := n.refresh(); len(r.BadKeys)+len(r.MissingKeys) != 0 {
+						t.Errorf("%s: bad keys %v, missing %v", n.name, r.BadKeys, r.MissingKeys)
+					}
+				}
+				s.currentKey(rest, out)
+				s.unchanged(before)
+
+				// Every admin device can admit a reader, and so can the kit.
+				s.currentKey([]*node{s.joins(s.a, "f"), s.joins(s.c, "g"), s.joins(d, "h")}, out)
+				fresh := newNode(t, "i", s.mem)
+				c, _, err := RecoverNew(ctx, fresh.conn, fresh.dev, s.mem, s.kit, "I", "PC", "")
+				if err != nil {
+					t.Fatalf("recovery on a new device: %v", err)
+				}
+				fresh.club = c
+				if !bytes.Equal(fresh.key(core, 2), s.a.key(core, 2)) {
+					t.Error("the recovered device has another key")
+				}
+			})
+		}
+	}
+}

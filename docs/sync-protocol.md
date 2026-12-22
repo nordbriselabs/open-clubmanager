@@ -206,6 +206,7 @@ club.json.sig                                 root signature over club.json
 acl/<version>-<hash>.json                     ACL versions (immutable)
 acl/<version>-<hash>.json.sig
 keys/<scope>/<epoch>/<recipient-id>.age       wrapped scope keys
+keys/<scope>/<epoch>/<recipient-id>.<check>.age  copy of a wrapped key (§9)
 requests/<device_id>.json                     join requests
 requests/<device_id>.json.sig                 join-request signature
 requests/<device_id>.challenge.json           admin challenge (§17.2)
@@ -223,6 +224,8 @@ snapshots/<scope>/<epoch>/<hlc>-<device_id>.snap
 - `<version>` is a zero-padded 8-digit decimal number.
 - `<hash>` is the full lowercase hex SHA-256 of the ACL file.
 - `<recipient-id>` is a `device_id` or the literal `root`.
+- `<check>` is the first 16 lowercase hex characters of the SHA-256 value in the
+  `key_checks` entry of the key inside.
 - `<marker>` is 64 lowercase hex characters (§17.2).
 - `<checkpoint_id>` is 32 lowercase hex characters (16 random bytes); the
   `<device_id>` of a checkpoint path is the joining device.
@@ -442,6 +445,14 @@ In detail (issue #497):
   stood. Without the kit an open fork cannot be resolved. An app version from
   before this rule keeps choosing by hash and may stay on a branch the root key
   decided against until it is updated.
+- **Same epoch on both branches** (issue #515). If the folder is synced late,
+  two admin devices can start the same epoch with different keys. The folder
+  then holds only one of two key files with the same name, and whole groups of
+  devices lack the key of the chosen branch. A device that has the key writes
+  copies for the others ([§9](#9-scope-keys-and-epochs)); nobody has to join
+  again. Until one was online, affected devices report wrong key files
+  (`badKeys` in the sync status), do not write or read segments of that epoch,
+  and approve nobody who may read the scope.
 - **Data after a change of branch.** A device that leaves versions it had
   accepted marks them in the same transaction as due for a check
   (`sync_acl_branches`, [§20](#20-local-state)). Its next sync, before it
@@ -652,6 +663,23 @@ behaviour only; files and formats do not change.
   skipped epoch is not reported, since nothing needs that key; **limit:** app
   versions from before this rule warn about it. Reasons and alternatives:
   [ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md).
+- An author without that right also deletes the key if a version on a branch the
+  root key decided against commits to it, unless such a version let it read
+  `S`. Any other key it drafted stays.
+- **Key copies.** If a device knows a version outside its accepted chain whose
+  `key_checks` entry for `(S, e)` differs from the accepted one, and `e` was the
+  current epoch of a version of its chain, the key file names of `e` may hold
+  the other key. A member device that has the accepted key then writes it as
+  `keys/<S>/<e>/<recipient-id>.<check>.age` for `root` and every active device
+  the accepted ACL lets read `S`, unless that file exists. A device, and the
+  recovery kit, reads this copy if its key file is missing or does not match
+  `key_checks`, and checks the copy against `key_checks` as well. The key file
+  itself is never replaced. App versions from before this rule ignore the copy:
+  they go on as before and need the update to read that epoch.
+- A device keeps the keys of other branches it holds. If it would need room
+  for a third key of the same epoch, it first writes the one it gives up as a
+  copy for itself; if that fails, it keeps all keys as they are and reports the
+  error.
 - Writers MUST encrypt new segments with the current epoch from the newest
   ACL they know.
 - A segment encrypted with an older epoch is still accepted if its author was
@@ -2127,6 +2155,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash, and remember a fork once seen ([§8](#8-access-control-list-acl)). Accepted: any admin device, also one being revoked, can stop the club this way until the recovery kit is used. A revocation with the kit is followed by a second root-signed version, after which the revoked device cannot stop devices that can see or already know that version; withdraw the person's access to the folder too, as they could delete it ([§17.4](#174-revoking-a-device)). Also accepted: a device that never saw a version deleted from the folder cannot detect the fork. |
+| Two branches of the ACL start the same epoch with different keys | Devices lack the key of the chosen branch, wait, and could only join again | A device with the key writes copies under names that contain the key check; every key is checked against the signed ACL before use ([§9](#9-scope-keys-and-epochs)). Residual risks: if no device with the key is left, the data of that epoch cannot be read, and devices keep reporting it. Someone with write access to the folder can block a copy by creating its file first, as with any key file. The files of an attempt that never became an ACL version, arriving late, can still collide without any device seeing a competing version. |
 | Intercepted invite code or replaced join request | Attacker could request access as another device | HMAC alone does not authenticate the person. Require the safety-code comparison over an independently authenticated channel before approval ([§17.2](#172-inviting-a-device)). The code depends on the pinned request, the new device's committed nonce and the admin's challenge, which is drawn only after pinning, so trying key pairs does not help; one challenge per invite leaves an attacker one try at 10⁻⁶ per invite ([ADR 0006](adr/0006-safety-code-commitment.md)). Requests of old app versions (v1 code from the public keys only) are refused, and a new device refuses invite codes of old admin apps (versioned invite code), so an old admin app cannot be used for a downgrade. Residual risk: an admin device that is not updated keeps approving v1 requests of old apps under the weak code; and while any admin device of the club is not updated, even an updated new device is exposed to someone who can change the invite code in transit and write to the folder (a real v1 code given a v2 version byte, with a forged marker). The invite code is passed only in person or read out on the phone; the app offers no e-mail or messenger path for it. Clubs should update all admin devices first; this is a recommendation only, no app behaviour depends on whether all admin devices are updated. A signal for that state and an e-mail path built on it are rejected: no device can establish the state from authenticated data for the lifetime of an invite ([ADR 0006](adr/0006-safety-code-commitment.md), addendum #402). Counts as closed for a club once #394 is merged, every admin device of the club runs it and no invitation of an old app is still open. |
 | New device shown an old or foreign folder state | A folder writer could show a joining device a fabricated `club.json` or withhold ACL versions, snapshots or segments the admin already had | The admin's encrypted, signed enrollment checkpoint, confirmed by the eight-digit code, pins club, ACL version, the newest snapshot and per-stream floors ([§8.4](#84-rollback-protection), [ADR 0005](adr/0005-enrollment-checkpoint.md)). Holds only if the approved keys are the real device's; counts as closed once #394 is merged. Files newer than the admin's state can still be withheld. |
 | Confirmation code overheard | A listener with folder write access could search for a forged checkpoint (own genesis, encrypted to the new device's public key) with the overheard code | The new device fixes the one checkpoint file before the code is read out and never accepts another file for that join; the admin device releases the code only after the receipt of the fixed file matches its own file. A listener learns the code only when the file can no longer be swapped. A second or swapped file fails the join ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 4). |

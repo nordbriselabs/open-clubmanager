@@ -106,6 +106,40 @@ after it (§17.4). It uses the existing format, so older app versions accept it.
 - A concurrent change of an honest admin loses at once, is reported on that
   admin's device and has to be repeated.
 
+### 5. The same epoch on both branches (addendum, #515)
+
+Section 2 avoids epochs whose files the device **sees**. If the folder is
+synced late, two admin devices can still start the same epoch. A test showed
+the effect: of two key files with one name the cloud client keeps one, so after
+the decision whole groups of devices, and the root key, have the key of the
+wrong branch for good. They wait closed, and only joining again helped.
+
+- A device that has the accepted key and knows a version naming another one for
+  that epoch writes the key again as
+  `keys/<scope>/<epoch>/<recipient>.<check>.age`, for `root` and all readers
+  under the accepted ACL. The name contains the key check, so copies of two
+  branches never collide and no existing file is touched.
+- Every member with the key does this, not only admin devices: the author may
+  be the lost or revoked one. It gives away nothing, as §9 entitles these
+  recipients to the keys of all epochs, and each checks the key against the
+  signed ACL.
+- It also does so while the fork is open. Each side serves only the readers of
+  the version it accepted itself. So the kit
+  can then decide also on a device whose key files are the wrong ones.
+- The file content is that of any key file, no signed format changes, and older
+  app versions ignore the name. They stay where they were without this rule
+  until they are updated.
+- **Third key.** The device has room for two keys of an epoch. It used to
+  overwrite a third one. Now it writes the one it gives up as its own copy
+  first, and changes nothing if that fails.
+- **Drafts without read access.** Section 2 kept a draft of a branch that lost.
+  If the device crashed after publishing, others may already have written with
+  this key. So it is deleted as well once a known version of a lost branch
+  commits to it, unless such a version let the device read the scope: then its
+  own changes there may need it
+  ([ADR 0010](0010-own-stream-after-lost-acl-branch.md)). A restore can bring
+  such a draft back; the next refresh deletes it again.
+
 ## Consequences
 
 - A revocation can be repeated after any fork, and no existing key file is
@@ -126,6 +160,8 @@ after it (§17.4). It uses the existing format, so older app versions accept it.
   published is not detected by its author. Its recipient reports a wrong key.
 - The check covers what the folder shows on this device. Files of another
   device that have not arrived yet can still collide, as with every file.
+  Section 5 repairs that where a competing ACL version shows it. An attempt
+  that never became a version leaves no such trace.
 
 ## Alternatives considered
 
@@ -133,7 +169,10 @@ after it (§17.4). It uses the existing format, so older app versions accept it.
 |---|---|
 | Overwrite or delete the files of the lost branch | Files are written once (§6); cloud clients would bring back either version, and a device still on that branch would lose its key. |
 | Use the lost branch's key again | Its readers may include the device now being revoked. |
-| Put the ACL version or a random part into the key path | A new format that older devices cannot read. |
+| Put the ACL version or a random part into the key path | A new format that older devices cannot read. Section 5 adds such a name only next to the normal file. |
+| Read the conflict copies of the cloud client (section 5) | Their names differ by client, and some never upload them. |
+| Start another epoch when the kit decides (section 5) | Changes already written under the chosen branch's epoch would stay unreadable. |
+| Store a third key in a new local table (section 5) | More state for a rare case; the copy file has a place for it already. |
 | Always leave a fork open when the kit was used twice, whatever the numbers | Then no further use of the kit could ever decide it. |
 | Let the first or the smallest hash decide a tie | An arbitrary winner may drop a revocation unnoticed (§8.3). |
 
