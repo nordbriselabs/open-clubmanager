@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
@@ -110,6 +111,8 @@ func (c *Club) shareKeys(ctx context.Context, head *acl.Version, others []*acl.V
 	}
 	var errs []error
 	for _, s := range db.Scopes {
+		// Listed once per scope, and only if there is a copy to check.
+		list := sync.OnceValues(func() (map[uint64][]string, error) { return c.epochFiles(ctx, s) })
 		for e := uint64(1); e <= head.Epochs[s]; e++ {
 			check := head.KeyChecks[s][e-1]
 			if skippedEpoch(c.chain, s, e) || !slices.ContainsFunc(others, func(v *acl.Version) bool {
@@ -125,15 +128,16 @@ func (c *Club) shareKeys(ctx context.Context, head *acl.Version, others []*acl.V
 					}
 				}
 			}
-			errs = append(errs, c.shareKey(ctx, head, s, e, recipients))
+			errs = append(errs, c.shareKey(ctx, head, s, e, recipients, list))
 		}
 	}
 	return errors.Join(errs...)
 }
 
 // shareKey writes the missing copies of K(s,e) of head for recipients (age
-// recipients by id), if this device has the key.
-func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e uint64, recipients map[string]string) error {
+// recipients by id), if this device has the key. list returns the files of s
+// by epoch.
+func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e uint64, recipients map[string]string, list func() (map[uint64][]string, error)) error {
 	k, err := c.scopeKey(ctx, head, s, e, nil)
 	if errors.Is(err, ErrMissingKey) {
 		return nil // another device has it
@@ -142,7 +146,7 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 		return err
 	}
 	defer clear(k)
-	files, err := c.epochFiles(ctx, s)
+	files, err := list()
 	if err != nil {
 		return err
 	}

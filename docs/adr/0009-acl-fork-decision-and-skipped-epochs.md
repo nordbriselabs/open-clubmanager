@@ -135,10 +135,21 @@ wrong branch for good. They wait closed, and only joining again helped.
   vouches for all readers of the chosen branch. If the epoch started after the
   newest root-signed version, the devices wait until the kit is used once more
   on a device of the club.
-- **What remains:** the rule trusts the root key's decision. If a person uses
-  the kit on a device from which the revocation was withheld, or on top of a
-  version with a reader an attacker added, that reader counts. It would get the
-  key of the next epoch, and with it the current data, anyway.
+- **What remains:** the rule trusts the root key's decision. A revoked admin
+  that can delete files may hide its revocation from a device, let that device
+  follow a version of its own, and then open a fork, so that somebody has to use
+  the kit. If the person uses it on that device, it continues the branch of the
+  revoked admin, who counts as a reader. In the same step the device writes a
+  copy of the new key for it. **The revoked admin can then read at once what the
+  club wrote since the revocation;** without the copy it would not get that key.
+  The same holds for a reader an attacker added before the kit was used. A test
+  shows this, and that the kit gives nothing away on the device that made the
+  revocation. So the kit belongs on a device that made or knows the latest
+  revocations, after a look at the list of devices (§17.5).
+- The code cannot prevent this: the device does not know the withheld version.
+  Leaving out the author of the version that started the epoch, or readers new
+  since the version before it, does not help. An attacker first adds a second
+  device of its own in another version, which looks like any honest admission.
 - Every member with the key writes the copies, not only admin devices: the
   author may be the lost or revoked one. The folder is listed again on every
   refresh while a competing version is known, so deleted copies come back. One

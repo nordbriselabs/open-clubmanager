@@ -25,6 +25,11 @@ Dieses Gerät ist danach ein **Vorstandsgerät**. Entferne als Nächstes unter [
 
 Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 
+!!! warning "Vor Kurzem ein Gerät entfernt?"
+    Braucht ihr den Notfallschlüssel, obwohl noch Geräte des Vereins da sind, benutzt ihn auf dem Gerät, auf dem ihr zuletzt jemanden **entfernt** habt, oder auf einem, das davon schon weiß. Schau dort vorher unter **Personen & Geräte** nach, ob die Liste stimmt und das entfernte Gerät nicht mehr als aktiv gilt.
+
+    Der Grund: Der Notfallschlüssel bestätigt die Liste, die das Gerät gerade kennt. War das entfernte Gerät ein Vorstandsgerät, kann sein Besitzer die Entfernung vor anderen Geräten verbergen. Er kann auch absichtlich dafür sorgen, dass ihr den Notfallschlüssel braucht. Benutzt ihr ihn dann auf einem Gerät, das nichts von der Entfernung weiß, kann er die neuen Daten wieder lesen.
+
 ## Häufige Fehler
 
 | Meldung | Bedeutung |

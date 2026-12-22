@@ -197,86 +197,151 @@ func (s *forkSetup) noKeyFor(n *node, v *acl.Version, scopes ...db.Scope) {
 	}
 }
 
-// The admin c is revoked, but hides that version from d and signs one of its
-// own that names the same new keys and keeps c active. A second version of c
-// with other keys makes d believe that both branches started the epoch. d
-// must not hand c the new key, whether the fork is open or, because c signed
-// below a root-signed version, decided at once.
+// hiddenRevocation lets a revoke the admin c in x. c hides x from d and signs
+// a version of its own that names the same new keys and keeps c active; d
+// follows it. A second version of c with other keys makes d believe that both
+// branches started the epoch. decided says that c signed that one below a
+// root-signed version, so that it loses at once instead of opening a fork.
+func hiddenRevocation(t *testing.T, decided bool) (s *forkSetup, d *node, x *acl.Version) {
+	t.Helper()
+	s = newForkSetup(t)
+	d = s.joins(s.a, "d")
+	below := s.a.club.Head()
+	if decided { // the second version decides for the first
+		s.a.recover(s.kit, "")
+		s.a.recover(s.kit, "")
+	}
+	for _, n := range []*node{s.a, s.c, d} {
+		n.refresh()
+	}
+	prev := s.a.club.Head()
+	x, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.remove(x)
+	y := s.signed(s.c, prev, 7, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+		if x.Epochs[sc] < 2 {
+			return keys.Check(sc, 2, make([]byte, keys.Size))
+		}
+		return x.KeyChecks[sc][1]
+	}))
+	s.publish(y)
+	d.refresh()
+	if d.club.Head().Sum != y.Sum || !bytes.Equal(d.key(core, 2), s.a.key(core, 2)) {
+		t.Fatal("setup: d does not follow c with the new key")
+	}
+	if !decided {
+		below = prev
+	}
+	s.publish(s.signed(s.c, below, 8, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+		return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
+	})))
+	for range 2 {
+		d.refresh()
+	}
+	if open := d.club.Fork() != nil; open == decided {
+		t.Fatalf("setup: fork open %v", open)
+	}
+	return s, d, x
+}
+
+// d must not hand the revoked admin c the new key, whether the fork is open
+// or decided.
 func TestRevokedAdminGetsNoKeyCopy(t *testing.T) {
 	for name, decided := range map[string]bool{"open fork": false, "decided fork": true} {
 		t.Run(name, func(t *testing.T) {
-			s := newForkSetup(t)
-			d := s.joins(s.a, "d")
-			below := s.a.club.Head()
-			if decided { // the second version decides for the first
-				s.a.recover(s.kit, "")
-				s.a.recover(s.kit, "")
-			}
-			for _, n := range []*node{s.a, s.c, d} {
-				n.refresh()
-			}
-			prev := s.a.club.Head()
-			x, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.remove(x)
-			y := s.signed(s.c, prev, 7, startsEpoch2(db.Scopes, func(sc db.Scope) string {
-				if x.Epochs[sc] < 2 {
-					return keys.Check(sc, 2, make([]byte, keys.Size))
-				}
-				return x.KeyChecks[sc][1]
-			}))
-			s.publish(y)
-			d.refresh()
-			if d.club.Head().Sum != y.Sum || !bytes.Equal(d.key(core, 2), s.a.key(core, 2)) {
-				t.Fatal("setup: d does not follow c with the new key")
-			}
-			if !decided {
-				below = prev
-			}
-			s.publish(s.signed(s.c, below, 8, startsEpoch2(db.Scopes, func(sc db.Scope) string {
-				return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
-			})))
-			for range 2 {
-				d.refresh()
-			}
-			if open := d.club.Fork() != nil; open == decided {
-				t.Fatalf("setup: fork open %v", open)
-			}
+			s, _, x := hiddenRevocation(t, decided)
 			s.noKeyFor(s.c, x, db.Scopes...)
 		})
 	}
 }
 
+// The recovery kit on a device that does not know the revocation keeps the
+// revoked admin c, which provoked that use with a fork, and gives it the key
+// at once: a known limit (ADR 0009, section 5). On the device that made the
+// revocation the kit confirms it, and c gets nothing.
+func TestKitAfterHiddenRevocation(t *testing.T) {
+	t.Run("on a device that does not know it", func(t *testing.T) {
+		s, d, x := hiddenRevocation(t, false)
+		d.recover(s.kit, "")
+		p, err := copyPath(core, 2, s.c.dev.ID, x.KeyChecks[core][1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := s.mem.Get(ctx, p)
+		if err != nil {
+			t.Fatalf("the documented limit no longer holds, adapt ADR 0009 and §17.5: %v", err)
+		}
+		if k, err := keys.Unwrap(raw, s.c.dev.Age); err != nil || !bytes.Equal(k, s.a.key(core, 2)) {
+			t.Errorf("the copy holds another key: %v", err)
+		}
+	})
+	t.Run("on the device that made it", func(t *testing.T) {
+		s, d, x := hiddenRevocation(t, false)
+		if s.a.refresh(); s.a.club.Fork() == nil {
+			t.Fatal("setup: a sees no fork")
+		}
+		s.a.recover(s.kit, "")
+		for range 2 {
+			d.refresh()
+			s.a.refresh()
+		}
+		if s.c.refresh(); s.c.club.Status() != StatusRevoked || d.club.Head().Sum != s.a.club.Head().Sum {
+			t.Errorf("c is %s", s.c.club.Status())
+		}
+		s.noKeyFor(s.c, x, db.Scopes...)
+	})
+}
+
 // An admin whose role may not read finance signs a version that gives itself
-// that right, and a competitor with another key: nobody hands it the key.
+// that right, and a competitor with another key: nobody hands it the key. With
+// kit, the root key signed a version in between that has the epoch, but does
+// not let c read finance.
 func TestSelfGrantedReaderGetsNoKeyCopy(t *testing.T) {
-	s := newForkSetup(t)
-	d := s.joins(s.a, "d")
-	s.withoutFinance(s.c)
-	s.a.refresh()
-	prev := s.a.club.Head()
-	x, err := s.a.club.Revoke(ctx, d.dev.ID, nil) // starts finance 2
-	if err != nil {
-		t.Fatal(err)
+	for name, kit := range map[string]bool{"without the kit": false, "with the kit in between": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newForkSetup(t)
+			d := s.joins(s.a, "d")
+			s.withoutFinance(s.c)
+			s.a.refresh()
+			prev := s.a.club.Head()
+			x, err := s.a.club.Revoke(ctx, d.dev.ID, nil) // starts finance 2
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := x
+			if kit {
+				last = s.a.recover(s.kit, "")
+			}
+			y := s.signed(s.c, last, 1<<41+5, func(a *acl.ACL) { a.Device(s.c.dev.ID).Role = acl.RoleBoard })
+			s.publish(y)
+			s.a.refresh()
+			if s.a.club.Head().Sum != y.Sum || !y.Perm(s.c.dev.ID, db.ScopeFinance).CanRead() {
+				t.Fatal("setup: a does not follow c")
+			}
+			s.publish(s.signed(s.c, prev, 1<<41+6, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+				return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
+			})))
+			for range 2 {
+				s.a.refresh()
+			}
+			if open := s.a.club.Fork() != nil; open == kit {
+				t.Fatalf("setup: fork open %v", open)
+			}
+			s.noKeyFor(s.c, x, db.ScopeFinance)
+			if kit {
+				// c gets no copy, but a device the root key vouches for does.
+				p, err := copyPath(db.ScopeFinance, 2, s.a.dev.ID, x.KeyChecks[db.ScopeFinance][1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.mem.Get(ctx, p); err != nil {
+					t.Errorf("setup: no copies at all: %v", err)
+				}
+			}
+		})
 	}
-	y := s.signed(s.c, x, 1<<41+5, func(a *acl.ACL) { a.Device(s.c.dev.ID).Role = acl.RoleBoard })
-	s.publish(y)
-	s.a.refresh()
-	if s.a.club.Head().Sum != y.Sum || !y.Perm(s.c.dev.ID, db.ScopeFinance).CanRead() {
-		t.Fatal("setup: a does not follow c")
-	}
-	s.publish(s.signed(s.c, prev, 1<<41+6, startsEpoch2(db.Scopes, func(sc db.Scope) string {
-		return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
-	})))
-	for range 2 {
-		s.a.refresh()
-	}
-	if s.a.club.Fork() == nil {
-		t.Fatal("setup: no fork")
-	}
-	s.noKeyFor(s.c, x, db.ScopeFinance)
 }
 
 // A device that cannot write the copies goes on as usual, reports why and
