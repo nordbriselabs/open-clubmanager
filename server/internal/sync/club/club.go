@@ -754,7 +754,9 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, res *RefreshResu
 				return err
 			}
 			if c.verifyWrapped(wrapped, s, e, check) != nil {
-				res.BadKeys = append(res.BadKeys, KeyRef{s, e})
+				if !skippedEpoch(c.chain, s, e) {
+					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
+				}
 				continue
 			}
 			if err := c.storeKey(ctx, s, e, wrapped, false); err != nil {

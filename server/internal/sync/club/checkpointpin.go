@@ -370,8 +370,13 @@ func (c *Club) settle(ctx context.Context, st *CheckpointStatus) (*CheckpointSta
 // signed by the root key, the fork resolution of §8.3. Once such a
 // resolution was accepted, the accepted chain is the reference below the
 // pinned version. Versions above the pinned one follow the rules every
-// device follows. acl.Resolve already refuses any other chain that leaves the
-// accepted one; this check holds the pinned version itself against it.
+// device follows.
+//
+// Rollback protection does not rest on this check but on acl.Resolve:
+// refresh always passes it the stored acl_hash as the accepted version and
+// the whole of sync_acl as candidates, and it refuses a chain that leaves
+// that version without a root-signed decision, or that lacks it. This check
+// only holds the pinned version against the result.
 func checkPinnedChain(accepted, chain []*acl.Version, pinned uint64, sum [32]byte) error {
 	if uint64(len(chain)) < pinned || chain[pinned-1].Sum == sum {
 		return nil

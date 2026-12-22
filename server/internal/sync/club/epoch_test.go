@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -288,12 +291,20 @@ func TestNewEpochKeyConflict(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(t, s, 3)
-		// c cannot use the planted key and says so; nothing needs the epoch.
-		if r := s.c.refresh(); !slices.Contains(r.BadKeys, KeyRef{core, 2}) {
-			t.Errorf("planted key not reported: %+v", r.BadKeys)
+		// c cannot use the planted key. Nothing needs the skipped epoch, so
+		// there is no warning; a wrong key of the current one still warns.
+		if r := s.c.refresh(); len(r.BadKeys) != 0 {
+			t.Errorf("warning about a skipped epoch: %+v", r.BadKeys)
 		}
 		if _, err := s.c.club.ScopeKey(ctx, core, 2); !errors.Is(err, ErrMissingKey) {
 			t.Errorf("planted key used: %v", err)
+		}
+		if _, err := s.c.conn.Exec(`DELETE FROM sync_keys WHERE scope = ? AND epoch = 3`, core); err != nil {
+			t.Fatal(err)
+		}
+		s.mem.Put(layout.KeyPath(core, 3, s.c.dev.ID), forge(s, s.c))
+		if r := s.c.refresh(); !slices.Equal(r.BadKeys, []KeyRef{{core, 3}}) {
+			t.Errorf("wrong key of the current epoch: %+v", r.BadKeys)
 		}
 	})
 	for name, part := range map[string]string{
@@ -340,6 +351,108 @@ func TestNewEpochKeyConflict(t *testing.T) {
 		}
 		check(t, s, maxSkippedEpochs+2)
 	})
+}
+
+// A directory with the name of a key file is not listed, but no file can be
+// created there: the attempt fails, and the next one takes another epoch.
+func TestRotationWithDirectoryInPlaceOfKeyFile(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		dir := t.TempDir()
+		a, b := newNode(t, "a", folder(t, dir)), newNode(t, "b", folder(t, dir))
+		a.create("TSV").Wipe()
+		a.admit(b, acl.RoleCoach)
+		blocked := []string{layout.RootRecipient}
+		if all {
+			blocked = append(blocked, a.dev.ID)
+		}
+		for _, id := range blocked {
+			if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(layout.KeyPath(core, 2, id))), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := a.club.Revoke(ctx, b.dev.ID, nil); !errors.Is(err, ErrKeyConflict) {
+			t.Fatalf("got %v", err)
+		}
+		if _, err := a.club.Revoke(ctx, b.dev.ID, nil); err != nil {
+			t.Fatalf("next attempt: %v", err)
+		}
+		if e := a.club.Head().Epochs[core]; e != 3 {
+			t.Fatalf("epoch %d", e)
+		}
+		a.key(core, 3)
+	}
+}
+
+// An admin device whose role may not read a scope creates its new key, but
+// keeps none once the readers and root have it, and can revoke again.
+func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
+	s := newForkSetup(t)
+	d := s.joins(s.a, "d")
+	kit, err := s.a.club.openKit(s.kit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kit.Wipe()
+	// c becomes an admin device without access to finance.
+	next := s.a.club.Head().Next(acl.AuthorRoot, hlc.Timestamp{MS: 1 << 41})
+	role := acl.Role{}
+	for sc, p := range next.Roles[acl.RoleBoard] {
+		if sc != db.ScopeFinance {
+			role[sc] = p
+		}
+	}
+	next.Roles["office"] = role
+	next.Device(s.c.dev.ID).Role = "office"
+	raw, sig, err := acl.Sign(next, kit.Root.Sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := acl.Verify(s.a.club.Genesis(), s.a.club.Head(), raw, sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.publish(v)
+	s.c.refresh()
+	if _, err := s.c.conn.Exec(`DELETE FROM sync_keys WHERE scope = 'finance'`); err != nil {
+		t.Fatal(err)
+	}
+	// Finance 2 is occupied, so a skipped epoch is involved too.
+	s.mem.Put(layout.KeyPath(db.ScopeFinance, 2, "x"), []byte("x"))
+	noKeys := func() {
+		t.Helper()
+		for _, table := range []string{"sync_keys", "sync_key_drafts", "sync_key_files"} {
+			if n := queryInt(t, s.c.conn, `SELECT COUNT(*) FROM `+table+` WHERE scope = 'finance'`); n != 0 {
+				t.Errorf("%d rows for finance in %s", n, table)
+			}
+		}
+	}
+	e := s.joins(s.a, "e")
+	s.c.refresh()
+	for i, target := range []*node{d, e} {
+		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.c.club.Head().Epochs[db.ScopeFinance]; got != uint64(3+i) {
+			t.Fatalf("finance epoch %d", got)
+		}
+		noKeys()
+		s.currentKey([]*node{s.a, s.c}, target)
+	}
+
+	// The texts of an aborted attempt and its key go as well, once a later
+	// one stands.
+	f := s.joins(s.a, "f")
+	s.c.club.tr = &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errors.New("aborted") }}
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err == nil {
+		t.Fatal("setup")
+	}
+	s.c.club.tr = s.mem
+	s.mem.Put(layout.KeyPath(db.ScopeFinance, 5, "x"), []byte("x"))
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	noKeys()
+	s.currentKey([]*node{s.a, s.c}, f)
 }
 
 // A draft is dropped only when its key is in sync_keys and is the one the

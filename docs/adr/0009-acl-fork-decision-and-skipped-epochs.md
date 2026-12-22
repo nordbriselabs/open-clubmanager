@@ -50,16 +50,21 @@ status.
   the key.
 - Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
   branch if the device has it and a known version of that branch commits to it,
-  else for a key the device keeps itself. Free paths under the epoch are
+  else for one it has from an aborted attempt or creates. Free paths under the epoch are
   written, occupied ones left alone. No ACL version has a skipped epoch as its
   current one, so nothing is ever encrypted with its key, and a device without
   that key can still admit readers.
 - The exact text of every file of the current epoch is stored locally before it
   is written, and read back directly before the ACL version is published. If
-  one differs or is missing, nothing is published; the next attempt takes the
-  next free epoch.
-- A drafted key is removed only once the same key is stored as an accepted one
-  and matches the ACL.
+  one differs or is missing, nothing is published, and the device remembers
+  that the epoch is used; the next attempt takes the next free one. That also
+  holds if the folder shows no file there, for example because a directory has
+  the name of a key file.
+- A drafted key is removed only once the accepted ACL commits to it. If the
+  role of the device may read the scope, the key is stored as an accepted one
+  first. Otherwise it is deleted: a device keeps only the keys its role allows.
+  Nothing is lost, because the files of all readers and of the root key were
+  read back before the version was published.
 - At most 64 epochs are skipped at once. Beyond that the change fails and
   nothing is published.
 
@@ -70,9 +75,12 @@ versions accept these ACL versions.
 
 - A revocation can be repeated after any fork, and no existing key file is
   overwritten or deleted.
-- **A recipient of a foreign file under a skipped epoch reports a wrong key**
-  as long as the ACL commits to another key there. Nothing is encrypted with
-  that key, so no data is affected.
+- A recipient of a foreign file under a skipped epoch has no key for it.
+  Nothing is encrypted with that key, so the device does not warn. App versions
+  from before this decision show a lasting warning about a wrong key.
+- Until an attempt is completed or repeated, an admin device whose role may not
+  read a scope holds the drafted key of its unfinished rotation. No data is
+  encrypted with it before the ACL version is published.
 - An app version from before this decision needs the keys of all epochs to
   admit a reader. If it lacks the key of a skipped one, it has to be updated.
 - Someone with write access to the folder can force skipped epochs, and with

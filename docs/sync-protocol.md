@@ -553,16 +553,18 @@ behaviour only; files and formats do not change.
   somebody else, and MUST NOT be replaced. Only when they are byte for byte the
   device's own of an unpublished attempt, for recipients that all remain, is
   that epoch used. `key_checks` commits for every skipped epoch to the key of
-  the lost branch if the device has it, else to a key it keeps. At most 64
+  the lost branch if the device has it, else to one it has or creates. At most 64
   epochs are skipped; beyond that the change fails. Nothing is ever encrypted
   with the key of a skipped epoch (one that no version of the chain has as its
   current epoch), so a device that lacks it can still grant read on `S`.
 - An ACL version MUST NOT be published unless the key files of its new epochs
   hold exactly the bytes its author wrote, read back directly before. The
-  author keeps each new key until the accepted ACL commits to it and it is
-  stored. **Limit:** where another file lies under a skipped epoch, its
-  recipient reports a wrong key although nothing needs it. Reasons and
-  alternatives: [ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md).
+  author keeps each new key until the accepted ACL commits to it. Then it
+  stores the key like any other if its role may read `S`, and otherwise MUST
+  delete it: the readers and `root` have it. A wrong or missing key file of a
+  skipped epoch is not reported, since nothing needs that key; **limit:** app
+  versions from before this rule warn about it. Reasons and alternatives:
+  [ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md).
 - Writers MUST encrypt new segments with the current epoch from the newest
   ACL they know.
 - A segment encrypted with an older epoch is still accepted if its author was

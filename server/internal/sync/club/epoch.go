@@ -61,14 +61,25 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		return nil, err
 	}
 	defer tx.Rollback()
-	e := head.Epochs[s] + 1
-	for ; len(occupied[e]) > 0; e++ {
+	readable := head.Perm(c.dev.ID, s).CanRead()
+	e, own := head.Epochs[s]+1, false
+	for ; ; e++ {
 		local, err := localKeys(ctx, tx, s, e)
 		if err != nil {
 			return jobs, err
 		}
-		own, err := c.ownAttempt(ctx, tx, s, e, occupied[e], recipients, local.draft, lost)
+		texts, err := keyFiles(ctx, tx, s, e)
 		if err != nil {
+			return jobs, err
+		}
+		// A draft without texts is of an attempt checkKeys stopped, of a lost
+		// branch or from before a restore: the epoch is used even if the
+		// folder lists no file, since a directory in the place of a key file
+		// is not listed.
+		if len(occupied[e]) == 0 && (local.draft == nil || len(texts) > 0) {
+			break
+		}
+		if own, err = c.ownAttempt(ctx, s, e, occupied[e], recipients, local.draft, texts, lost); err != nil {
 			return jobs, err
 		}
 		if own {
@@ -77,7 +88,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if e-head.Epochs[s] > maxSkippedEpochs {
 			return jobs, fmt.Errorf("%w: more than %d epochs of %s are occupied", ErrKeyConflict, maxSkippedEpochs, s)
 		}
-		k, err := c.skippedKey(ctx, tx, s, e, local, lost)
+		k, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
 		if err != nil {
 			return jobs, err
 		}
@@ -89,10 +100,10 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	}
 
 	var k []byte
-	if len(occupied[e]) > 0 {
+	if own {
 		k, err = unwrapDraft(ctx, tx, c, s, e)
 	} else {
-		k, err = c.newDraft(ctx, tx, s, e)
+		k, err = c.newDraft(ctx, tx, s, e, readable)
 	}
 	if err != nil {
 		return jobs, err
@@ -171,9 +182,9 @@ func committed(versions []*acl.Version, s db.Scope, e uint64, key []byte) bool {
 
 // ownAttempt reports whether the files of epoch e are nothing but this
 // device's own of an attempt that never became an ACL version, for
-// recipients that all still get the key.
-func (c *Club) ownAttempt(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, files []string, recipients map[string]string, draft []byte, lost []*acl.Version) (bool, error) {
-	if draft == nil {
+// recipients that all still get the key. texts are the stored ones.
+func (c *Club) ownAttempt(ctx context.Context, s db.Scope, e uint64, files []string, recipients map[string]string, draft []byte, texts map[string][]byte, lost []*acl.Version) (bool, error) {
+	if draft == nil || len(texts) == 0 {
 		return false, nil
 	}
 	k, err := keys.Unwrap(draft, c.dev.Age)
@@ -183,10 +194,6 @@ func (c *Club) ownAttempt(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64,
 	defer clear(k)
 	if committed(lost, s, e, k) {
 		return false, nil
-	}
-	texts, err := keyFiles(ctx, tx, s, e)
-	if err != nil {
-		return false, err
 	}
 	want := map[string][]byte{}
 	for id, w := range texts {
@@ -220,7 +227,7 @@ func (c *Club) sameFile(ctx context.Context, path string, data []byte) (bool, er
 // the one a lost branch commits to, if this device has it, so that the files
 // already there keep matching; else the one of an own aborted attempt; else
 // a new one, stored as a draft. Nothing is ever encrypted with it.
-func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version) ([]byte, error) {
+func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version, readable bool) ([]byte, error) {
 	var other []byte
 	for _, w := range [][]byte{local.draft, local.cached} {
 		if w == nil {
@@ -241,13 +248,15 @@ func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64,
 	if other != nil {
 		return other, nil
 	}
-	return c.newDraft(ctx, tx, s, e)
+	return c.newDraft(ctx, tx, s, e, readable)
 }
 
 // newDraft stores a new key for epoch e as a draft. A key that was there is
 // moved to sync_keys unless that holds one too; every use of sync_keys
-// checks the key against the ACL.
-func (c *Club) newDraft(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64) ([]byte, error) {
+// checks the key against the ACL. A device that may not read s (readable
+// false) keeps no such key: it was either never committed to, or its readers
+// and root got it (checkKeys).
+func (c *Club) newDraft(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, readable bool) ([]byte, error) {
 	k, err := keys.New()
 	if err != nil {
 		return nil, err
@@ -256,8 +265,13 @@ func (c *Club) newDraft(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64) (
 	if err != nil {
 		return nil, err
 	}
+	if readable {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_keys (scope, epoch, wrapped) SELECT scope, epoch, wrapped FROM sync_key_drafts WHERE scope = ? AND epoch = ? ON CONFLICT DO NOTHING`, s, e); err != nil {
+			return nil, err
+		}
+	}
 	for _, q := range []string{
-		`INSERT INTO sync_keys (scope, epoch, wrapped) SELECT scope, epoch, wrapped FROM sync_key_drafts WHERE scope = ? AND epoch = ? ON CONFLICT DO NOTHING`,
 		`DELETE FROM sync_key_drafts WHERE scope = ? AND epoch = ?`,
 		`DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`,
 	} {
@@ -318,7 +332,8 @@ func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
 // checkKeys reads the files of the new current epochs back and fails with
 // ErrKeyConflict unless each is byte for byte the one this device wrote. It
 // runs directly before the ACL version that commits to their keys is
-// published.
+// published. The stored texts of an epoch that fails are forgotten, so the
+// next attempt skips it (rotate).
 func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
 	for _, j := range jobs {
 		if j.wrapped == nil {
@@ -330,7 +345,8 @@ func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
 			return err
 		}
 		if !same {
-			return fmt.Errorf("%w: %s", ErrKeyConflict, path)
+			_, err := c.db.ExecContext(ctx, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`, j.scope, j.epoch)
+			return errors.Join(fmt.Errorf("%w: %s", ErrKeyConflict, path), err)
 		}
 	}
 	return nil
@@ -370,8 +386,12 @@ func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byt
 	return tx.Commit()
 }
 
-// settleDrafts moves the drafted keys that head commits to into sync_keys.
-// Any other draft stays: it may be the only copy of a key, and the root key
+// settleDrafts moves the drafted keys that head, an accepted version, commits
+// to into sync_keys, or deletes them if head does not let this device read
+// the scope: a device keeps only the keys its role allows. The readers and
+// root have such a key, since the version was published only after their
+// files were read back (checkKeys); the key of a skipped epoch is needed by
+// nobody. Any other draft stays: it may be the only copy of a key, and the root key
 // may still select the branch it belongs to.
 func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
 	type draft struct {
@@ -396,8 +416,8 @@ func (c *Club) settleDrafts(ctx context.Context, head *acl.Version) error {
 		if err != nil {
 			return err
 		}
-		if cached != nil && c.verifyWrapped(cached, d.s, d.e, head.KeyChecks[d.s][d.e-1]) == nil {
-			// The same key is in sync_keys already.
+		if !head.Perm(c.dev.ID, d.s).CanRead() || cached != nil && c.verifyWrapped(cached, d.s, d.e, head.KeyChecks[d.s][d.e-1]) == nil {
+			// Not for this device, or the same key is in sync_keys already.
 			for _, q := range []string{`DELETE FROM sync_key_drafts WHERE scope = ? AND epoch = ?`, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`} {
 				if _, err := c.db.ExecContext(ctx, q, d.s, d.e); err != nil {
 					return err
