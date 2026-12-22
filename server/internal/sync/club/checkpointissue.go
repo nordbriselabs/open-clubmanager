@@ -52,6 +52,11 @@ var (
 	// no longer in the accepted chain, or no longer admits the device as
 	// this device approved it: the new device cannot accept the checkpoint.
 	ErrCheckpointSuperseded = errors.New("club: the ACL version of the enrollment checkpoint was superseded")
+	// ErrACLFork means two competing ACL versions are known and the root key
+	// has not decided between them (§8.3). No device is approved and no
+	// checkpoint built: it would pin a branch that may not stand (ADR 0005,
+	// section 2, "Admin preconditions").
+	ErrACLFork = errors.New("club: competing versions of the access list; only the recovery kit can decide between them")
 	// ErrBadReceiptFormat is a typed receipt that is not four digits. It does
 	// not count as a mismatch.
 	ErrBadReceiptFormat = errors.New("club: the receipt has four digits")
@@ -108,16 +113,19 @@ type issued struct {
 	written, uploaded sql.NullString
 	mismatches        int
 	released          sql.NullString
+	// closed is when the request files were removed and the invite's marker
+	// updated; until then every retry does it again.
+	closed sql.NullString
 }
 
 const issuedCols = `device_id, checkpoint_id, invite_id, request_hash, COALESCE(acl_version, 0), COALESCE(acl_hash, ''), ciphertext, code,
-	written_at, uploaded_at, receipt_mismatches, released_at`
+	written_at, uploaded_at, receipt_mismatches, released_at, closed_at`
 
 func scanIssued(r scanner) (*issued, error) {
 	i := &issued{}
 	var hash []byte
 	if err := r.Scan(&i.deviceID, &i.checkpointID, &i.inviteID, &hash, &i.aclVersion, &i.aclHash, &i.ciphertext, &i.code,
-		&i.written, &i.uploaded, &i.mismatches, &i.released); err != nil {
+		&i.written, &i.uploaded, &i.mismatches, &i.released, &i.closed); err != nil {
 		return nil, err
 	}
 	if len(hash) != len(i.requestHash) {
@@ -194,11 +202,17 @@ func (c *Club) admittingVersion(deviceID string) (*acl.Version, error) {
 // creates the file and removes the request files. scopes is the content
 // planned for this very approval, or nil on a retry, which asks starts again.
 // The Approval is returned as soon as the version is known, also with an
-// error; whatever is left is done by the next retry. Callers hold c.mu.
+// error; whatever is left is done by the next retry. Nothing is built while
+// the ACL is forked, and nothing is uploaded for a revoked device or after
+// the deadline. Callers hold c.mu and refreshed the ACL.
 func (c *Club) completeApproval(ctx context.Context, r *issued, scopes map[db.Scope]checkpoint.Scope, starts ScopeStarts) (*Approval, error) {
 	v, err := c.admittingVersion(r.deviceID)
 	if err == nil && r.ciphertext != nil && v.Hash() != r.aclHash {
 		err = ErrCheckpointSuperseded
+	}
+	if err != nil && c.forked {
+		// The root key may still select the branch of this approval.
+		return nil, ErrACLFork
 	}
 	if err != nil {
 		// Not the approval this record belongs to: no new device accepts
@@ -206,11 +220,14 @@ func (c *Club) completeApproval(ctx context.Context, r *issued, scopes map[db.Sc
 		return nil, errors.Join(err, c.dropIssued(ctx, r))
 	}
 	out := &Approval{Version: v, RequestHash: r.requestHash}
+	if r.ciphertext == nil && c.forked {
+		return out, ErrACLFork
+	}
+	if !r.uploaded.Valid && !c.head().Device(r.deviceID).Active() {
+		// Revoked before the checkpoint was in the folder: nothing to join.
+		return out, errors.Join(ErrDeviceRevoked, c.abandonIssued(ctx, r))
+	}
 	if r.ciphertext == nil {
-		if !c.head().Device(r.deviceID).Active() {
-			// Revoked before the checkpoint was built: nothing to join.
-			return out, errors.Join(ErrDeviceRevoked, c.closeUnbuilt(ctx, r))
-		}
 		if scopes == nil {
 			if scopes, err = starts(ctx, c.checkpointView(v.ACL, r.deviceID)); err != nil {
 				return out, err
@@ -220,16 +237,38 @@ func (c *Club) completeApproval(ctx context.Context, r *issued, scopes map[db.Sc
 			return out, err
 		}
 	}
-	return out, errors.Join(
-		c.uploadCheckpoint(ctx, r),
-		c.publishInviteMarkerByID(ctx, r.inviteID),
-		c.deleteRequest(ctx, r.deviceID),
-	)
+	if !r.uploaded.Valid && r.code.Valid {
+		// Too late to upload once the code may not be released any more.
+		// Without a code (an earlier retry forgot it) only the request is
+		// left to remove.
+		if err = c.expireCode(ctx, r); err == nil {
+			err = c.uploadCheckpoint(ctx, r)
+		}
+	}
+	return out, errors.Join(err, c.closeRequest(ctx, r))
 }
 
-// closeUnbuilt ends the approval of a device that was revoked before its
-// checkpoint was built.
-func (c *Club) closeUnbuilt(ctx context.Context, r *issued) error {
+// closeRequest updates the marker of r's used invite, removes the request
+// files and records that both are done.
+func (c *Club) closeRequest(ctx context.Context, r *issued) error {
+	if r.closed.Valid {
+		return nil
+	}
+	if err := errors.Join(c.publishInviteMarkerByID(ctx, r.inviteID), c.deleteRequest(ctx, r.deviceID)); err != nil {
+		return err
+	}
+	_, err := c.db.ExecContext(ctx, `UPDATE sync_issued_checkpoints SET closed_at = ? WHERE device_id = ? AND checkpoint_id = ?`,
+		db.FormatTime(c.Now().UTC()), r.deviceID, r.checkpointID)
+	return err
+}
+
+// abandonIssued ends the approval of a device that was revoked before its
+// checkpoint was uploaded. The code goes first; the record goes last, so an
+// error in between is retried.
+func (c *Club) abandonIssued(ctx context.Context, r *issued) error {
+	if err := c.forgetCode(ctx, r); err != nil {
+		return err
+	}
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -238,13 +277,13 @@ func (c *Club) closeUnbuilt(ctx context.Context, r *issued) error {
 	if err := c.useInvite(ctx, tx, r); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_issued_checkpoints WHERE device_id = ?`, r.deviceID); err != nil {
-		return err
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return errors.Join(c.publishInviteMarkerByID(ctx, r.inviteID), c.deleteRequest(ctx, r.deviceID))
+	if err := c.closeRequest(ctx, r); err != nil {
+		return err
+	}
+	return c.dropIssued(ctx, r)
 }
 
 // useInvite marks r's invite used and deletes the pinned request.
@@ -357,9 +396,10 @@ func (c *Club) uploadCheckpoint(ctx context.Context, r *issued) error {
 }
 
 // ResumeCheckpoints finishes approvals that a crash or an error interrupted
-// after their ACL version was published, and forgets codes whose deadline
-// has passed. An admin device calls it on every sync, after Refresh. An
-// error with one device does not stop the others.
+// after their ACL version was published, and forgets the codes of revoked
+// devices and those whose deadline has passed. An admin device calls it on
+// every sync, after Refresh. An error with one device does not stop the
+// others.
 func (c *Club) ResumeCheckpoints(ctx context.Context, starts ScopeStarts) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -380,16 +420,23 @@ func (c *Club) ResumeCheckpoints(ctx context.Context, starts ScopeStarts) error 
 	var errs []error
 	for _, r := range all {
 		var err error
-		switch {
-		case r.uploaded.Valid:
-			if r.code.Valid {
-				err = c.expireCode(ctx, r)
-				if errors.Is(err, ErrCodeExpired) {
-					err = nil
-				}
+		d := c.head().Device(r.deviceID)
+		if r.uploaded.Valid && r.code.Valid {
+			if d != nil && !d.Active() {
+				err = c.forgetCode(ctx, r)
+			} else if err = c.expireCode(ctx, r); errors.Is(err, ErrCodeExpired) {
+				err = nil
 			}
-		case c.head().Device(r.deviceID) != nil:
+		}
+		switch {
+		case err != nil || r.closed.Valid && (r.uploaded.Valid || r.ciphertext != nil && !r.code.Valid):
+			// Nothing left to do: uploaded, or never to be uploaded because
+			// the deadline passed first.
+		case d != nil:
 			_, err = c.completeApproval(ctx, r, nil, starts)
+		case r.uploaded.Valid || c.forked:
+			// The version that admitted the device is not in the accepted
+			// chain; during a fork the root key may still select it.
 		default:
 			// The ACL version was not written, or lost against a concurrent
 			// one. While the request is still pinned, the admin can approve
@@ -429,6 +476,9 @@ func (c *Club) expireCode(ctx context.Context, r *issued) error {
 
 func (c *Club) forgetCode(ctx context.Context, r *issued) error {
 	_, err := c.db.ExecContext(ctx, `UPDATE sync_issued_checkpoints SET code = NULL WHERE device_id = ?`, r.deviceID)
+	if err == nil {
+		r.code = sql.NullString{}
+	}
 	return err
 }
 
@@ -452,7 +502,7 @@ func (c *Club) releasable(ctx context.Context, deviceID string) (*issued, error)
 	if d := head.Device(deviceID); d != nil && !d.Active() {
 		return nil, ErrDeviceRevoked
 	}
-	if !r.uploaded.Valid {
+	if r.ciphertext == nil {
 		return nil, ErrCheckpointPending
 	}
 	if r.aclVersion < 1 || r.aclVersion > uint64(len(c.chain)) || c.chain[r.aclVersion-1].Hash() != r.aclHash || head.Device(deviceID) == nil {
@@ -466,6 +516,9 @@ func (c *Club) releasable(ctx context.Context, deviceID string) (*issued, error)
 	}
 	if !r.code.Valid {
 		return nil, ErrCodeExpired
+	}
+	if !r.uploaded.Valid {
+		return nil, ErrCheckpointPending
 	}
 	return r, nil
 }
@@ -542,16 +595,17 @@ type markIssued struct {
 	UploadedAt   *string `json:"uploaded_at,omitempty"`
 	Mismatches   int     `json:"receipt_mismatches,omitempty"`
 	ReleasedAt   *string `json:"released_at,omitempty"`
+	ClosedAt     *string `json:"closed_at,omitempty"`
 }
 
 func readIssuedMarks(ctx context.Context, q queryer) ([]markIssued, error) {
 	var out []markIssued
 	err := scanAll(ctx, q, `SELECT device_id, checkpoint_id, invite_id, request_hash, planned_at, acl_version, acl_hash, ciphertext, code,
-		  written_at, uploaded_at, receipt_mismatches, released_at FROM sync_issued_checkpoints ORDER BY device_id`,
+		  written_at, uploaded_at, receipt_mismatches, released_at, closed_at FROM sync_issued_checkpoints ORDER BY device_id`,
 		func(r scanner) error {
 			var m markIssued
 			if err := r.Scan(&m.DeviceID, &m.CheckpointID, &m.InviteID, &m.RequestHash, &m.PlannedAt, &m.ACLVersion, &m.ACLHash,
-				&m.Ciphertext, &m.Code, &m.WrittenAt, &m.UploadedAt, &m.Mismatches, &m.ReleasedAt); err != nil {
+				&m.Ciphertext, &m.Code, &m.WrittenAt, &m.UploadedAt, &m.Mismatches, &m.ReleasedAt, &m.ClosedAt); err != nil {
 				return err
 			}
 			out = append(out, m)
@@ -590,9 +644,9 @@ func applyIssued(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) er
 			m.Code = nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_issued_checkpoints (device_id, checkpoint_id, invite_id, request_hash,
-			  planned_at, acl_version, acl_hash, ciphertext, code, written_at, uploaded_at, receipt_mismatches, released_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.DeviceID, m.CheckpointID, m.InviteID, m.RequestHash, m.PlannedAt, m.ACLVersion,
-			m.ACLHash, blob(m.Ciphertext), m.Code, m.WrittenAt, m.UploadedAt, m.Mismatches, m.ReleasedAt); err != nil {
+			  planned_at, acl_version, acl_hash, ciphertext, code, written_at, uploaded_at, receipt_mismatches, released_at, closed_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.DeviceID, m.CheckpointID, m.InviteID, m.RequestHash, m.PlannedAt, m.ACLVersion,
+			m.ACLHash, blob(m.Ciphertext), m.Code, m.WrittenAt, m.UploadedAt, m.Mismatches, m.ReleasedAt, m.ClosedAt); err != nil {
 			return err
 		}
 	}

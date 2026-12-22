@@ -717,9 +717,12 @@ func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeS
 		if err != nil {
 			return nil, err
 		}
-		if r != nil && !r.uploaded.Valid {
+		if r != nil && (!r.closed.Valid || !r.uploaded.Valid && r.code.Valid) {
 			return c.completeApproval(ctx, r, nil, starts)
 		}
+	}
+	if starts != nil && c.forked {
+		return nil, ErrACLFork
 	}
 	reqs, err := c.joinRequests(ctx)
 	if err != nil {
@@ -771,6 +774,11 @@ func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeS
 	entry.Role = req.Role
 	var scopes map[db.Scope]checkpoint.Scope
 	v, err := c.mutate(ctx, nil, func(next *acl.ACL) error {
+		// mutate refreshed again: a fork may have arrived since the check
+		// above.
+		if starts != nil && c.forked {
+			return ErrACLFork
+		}
 		if _, ok := next.Roles[entry.Role]; !ok {
 			return fmt.Errorf("%w: %s", ErrUnknownRole, entry.Role)
 		}
@@ -838,11 +846,18 @@ func pinnedDevice(p *pin) (acl.Device, error) {
 
 // RejectRequest deletes a join request without admitting the device. The
 // device learns about it from a signed rejection notice next to the request.
+// A device that is already in the ACL cannot be rejected (ErrAlreadyListed),
+// only revoked: the notice would make it leave a club that lists it as
+// active. The ACL is read again first, since an approval may have failed
+// right after publishing its version.
 func (c *Club) RejectRequest(ctx context.Context, deviceID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.blocked != "" {
 		return ErrSyncBlocked
+	}
+	if _, err := c.refresh(ctx); err != nil {
+		return err
 	}
 	head := c.head()
 	if !c.isAdmin(head) {
@@ -850,6 +865,9 @@ func (c *Club) RejectRequest(ctx context.Context, deviceID string) error {
 	}
 	if !layout.ValidDeviceID(deviceID) {
 		return ErrNoRequest
+	}
+	if head.Device(deviceID) != nil {
+		return ErrAlreadyListed
 	}
 	return c.rejectRequest(ctx, deviceID)
 }

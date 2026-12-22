@@ -11,7 +11,8 @@
 -- nothing is built again. uploaded_at is set once the file was created.
 -- code is the confirmation code; it is forgotten (NULL) at the deadline or
 -- after three receipts that did not match. released_at is when a matching
--- receipt first released the code.
+-- receipt first released the code. closed_at is when the request files were
+-- removed and the invite marker updated; until then every sync tries again.
 
 -- +goose Up
 
@@ -29,6 +30,7 @@ CREATE TABLE sync_issued_checkpoints (
     uploaded_at        TEXT,
     receipt_mismatches INTEGER NOT NULL DEFAULT 0,
     released_at        TEXT,
+    closed_at          TEXT,
     CHECK ((ciphertext IS NULL) = (written_at IS NULL)),
     CHECK ((ciphertext IS NULL) = (acl_version IS NULL)),
     CHECK ((ciphertext IS NULL) = (acl_hash IS NULL)),

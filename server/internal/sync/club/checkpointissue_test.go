@@ -12,6 +12,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -44,6 +45,8 @@ func failingStarts(context.Context, CheckpointView) (map[db.Scope]checkpoint.Sco
 type flakyFolder struct {
 	failingWrites
 	blindAfterACL, blind bool
+	// onList runs before every List.
+	onList func(prefix string)
 }
 
 func (f *flakyFolder) Create(ctx context.Context, path string, data []byte) error {
@@ -55,6 +58,9 @@ func (f *flakyFolder) Create(ctx context.Context, path string, data []byte) erro
 }
 
 func (f *flakyFolder) List(ctx context.Context, prefix string) ([]transport.FileInfo, error) {
+	if f.onList != nil {
+		f.onList(prefix)
+	}
 	if f.blind {
 		return nil, errors.New("folder offline")
 	}
@@ -71,6 +77,7 @@ type issueSetup struct {
 	shown string
 	hash  [32]byte
 	now   time.Time
+	kit   string // text of the recovery kit
 }
 
 func newIssueSetup(t *testing.T) *issueSetup {
@@ -78,7 +85,9 @@ func newIssueSetup(t *testing.T) *issueSetup {
 	mem := transport.NewMemory()
 	s := &issueSetup{t: t, mem: mem, tr: &flakyFolder{failingWrites: failingWrites{Transport: mem}}, now: time.Now()}
 	s.a, s.b = newNode(t, "a", s.tr), newNode(t, "b", mem)
-	s.a.create("TSV").Wipe()
+	kit := s.a.create("TSV")
+	s.kit = kit.Text()
+	kit.Wipe()
 	s.a.club.Now = func() time.Time { return s.now }
 	s.b.join(s.a.invite(acl.RoleCoach))
 	s.shown = s.a.exchange(s.b)
@@ -274,6 +283,277 @@ func TestApproveRecoversAfterPublish(t *testing.T) {
 			s.joins()
 		})
 	}
+}
+
+// child signs a valid ACL version after prev with a's key, or with the root
+// key, without publishing it. salt changes its bytes.
+func (s *issueSetup) child(prev *acl.Version, root bool, salt int64) *acl.Version {
+	s.t.Helper()
+	next, key := prev.Next(s.a.dev.ID, hlc.Timestamp{MS: uint64(1000 + salt)}), s.a.dev.Sign
+	if root {
+		kit, err := s.a.club.openKit(s.kit)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		next.Author, key = acl.AuthorRoot, kit.Root.Sign
+	}
+	raw, sig, err := acl.Sign(next, key)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	v, err := acl.Verify(s.a.club.genesis, prev, raw, sig)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return v
+}
+
+// loser returns a valid version that competes with v and loses against it.
+func (s *issueSetup) loser(prev, v *acl.Version) *acl.Version {
+	s.t.Helper()
+	for salt := int64(1); salt < 5000; salt++ {
+		if l := s.child(prev, false, salt); bytes.Compare(l.Sum[:], v.Sum[:]) > 0 {
+			return l
+		}
+	}
+	s.t.Fatal("no losing version found")
+	return nil
+}
+
+func (s *issueSetup) put(v *acl.Version) {
+	s.mem.Put(layout.SigPath(v.Path()), v.Sig)
+	s.mem.Put(v.Path(), v.Raw)
+}
+
+// second publishes ACL version 2 and returns it with a losing sibling,
+// which is not published.
+func (s *issueSetup) second() (v, loser *acl.Version) {
+	s.t.Helper()
+	first := s.a.club.Head()
+	v = s.child(first, false, 0)
+	s.put(v)
+	s.a.refresh()
+	return v, s.loser(first, v)
+}
+
+// recovered publishes a root-signed version that extends a's accepted chain.
+func (s *issueSetup) recovered() {
+	s.t.Helper()
+	if _, err := s.a.club.Recover(ctx, s.kit, "Person a", "Laptop"); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// refused checks that an approval fails with ErrACLFork and writes nothing.
+func (s *issueSetup) refused() {
+	s.t.Helper()
+	count := func() int {
+		n := 0
+		for _, dir := range []string{layout.ACLDir, layout.CheckpointsDir, "keys/"} {
+			files, err := s.mem.List(ctx, dir)
+			if err != nil {
+				s.t.Fatal(err)
+			}
+			n += len(files)
+		}
+		return n
+	}
+	before := count()
+	if ap, err := s.approve(streamStarts); !errors.Is(err, ErrACLFork) || ap != nil {
+		s.t.Fatalf("approve during a fork: %+v, %v", ap, err)
+	}
+	if after := count(); after != before {
+		s.t.Fatalf("%d files written during a fork", after-before)
+	}
+	if n := queryInt(s.t, s.a.conn, `SELECT COUNT(*) FROM sync_issued_checkpoints`); n != 0 {
+		s.t.Fatal("checkpoint planned during a fork")
+	}
+}
+
+// Without an unambiguous ACL chain nothing is approved (ADR 0005, section 2;
+// §8.3); only a root-signed version that extends the accepted branch ends
+// that.
+func TestApproveDuringACLFork(t *testing.T) {
+	t.Run("fork, then decided by the root key", func(t *testing.T) {
+		s := newIssueSetup(t)
+		_, loser := s.second()
+		s.put(loser)
+		s.refused()
+		s.recovered()
+		s.mustApprove()
+		s.joins()
+	})
+	t.Run("fork arrives after the first refresh", func(t *testing.T) {
+		s := newIssueSetup(t)
+		_, loser := s.second()
+		done := false
+		s.tr.onList = func(prefix string) {
+			if prefix == layout.RequestsDir && !done {
+				done = true
+				s.put(loser)
+			}
+		}
+		before, err := s.mem.List(ctx, layout.ACLDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ap, err := s.approve(streamStarts); !errors.Is(err, ErrACLFork) || ap != nil || !done {
+			t.Fatalf("approve: %+v, %v", ap, err)
+		}
+		if after, _ := s.mem.List(ctx, layout.ACLDir); len(after) != len(before)+2 || len(s.files()) != 0 {
+			t.Fatalf("ACL files %d, before the fork %d", len(after), len(before))
+		}
+		if n := queryInt(t, s.a.conn, `SELECT COUNT(*) FROM sync_issued_checkpoints`); n != 0 {
+			t.Fatal("checkpoint planned during a fork")
+		}
+	})
+	t.Run("root-signed version extends the losing branch", func(t *testing.T) {
+		s := newIssueSetup(t)
+		_, loser := s.second()
+		s.put(loser)
+		s.put(s.child(loser, true, 0))
+		s.refused()
+		// The root key signed on both branches: still not unambiguous.
+		s.recovered()
+		s.refused()
+	})
+	t.Run("root-signed version before the fork", func(t *testing.T) {
+		s := newIssueSetup(t)
+		s.recovered()
+		_, loser := s.second()
+		s.put(loser)
+		s.refused()
+	})
+}
+
+// An approval left open after its ACL version was published builds no
+// checkpoint while that version, or an earlier one, competes with another.
+func TestResumeDuringACLFork(t *testing.T) {
+	s := newIssueSetup(t)
+	first := s.a.club.Head()
+	s.tr.blindAfterACL = true
+	if _, err := s.approve(streamStarts); err == nil {
+		t.Fatal("error not reported")
+	}
+	s.tr.blind, s.tr.blindAfterACL = false, false
+	s.a.refresh()
+	s.put(s.loser(first, s.a.club.Head()))
+
+	if err := s.resume(streamStarts); !errors.Is(err, ErrACLFork) {
+		t.Fatalf("resume: %v", err)
+	}
+	if ap, err := s.approve(streamStarts); !errors.Is(err, ErrACLFork) || ap == nil {
+		t.Fatalf("approve again: %+v, %v", ap, err)
+	}
+	if len(s.files()) != 0 || s.col("ciphertext") != "" || s.col("checkpoint_id") == "" {
+		t.Fatal("checkpoint built, or its plan lost, during a fork")
+	}
+	s.recovered()
+	if err := s.resume(streamStarts); err != nil {
+		t.Fatal(err)
+	}
+	s.settled()
+	s.joins()
+}
+
+// Only removing the request files fails: every sync tries it again although
+// the checkpoint is uploaded, and the admitted device cannot be rejected
+// meanwhile.
+func TestRequestDeletionIsRetried(t *testing.T) {
+	s := newIssueSetup(t)
+	s.tr.prefix, s.tr.deletes = layout.RequestPath(s.b.dev.ID), 2
+	if ap, err := s.approve(streamStarts); err == nil || ap == nil {
+		t.Fatalf("approve: %+v, %v", ap, err)
+	}
+	_, raw := s.one()
+	if err := s.a.club.RejectRequest(ctx, s.b.dev.ID); !errors.Is(err, ErrAlreadyListed) {
+		t.Fatalf("reject an admitted device: %v", err)
+	}
+	if exists(t, s.mem, layout.RejectionPath(s.b.dev.ID)) {
+		t.Fatal("rejection notice for an admitted device")
+	}
+	if err := s.resume(failingStarts); err == nil {
+		t.Fatal("second failure not reported")
+	}
+	if !exists(t, s.mem, layout.RequestPath(s.b.dev.ID)) {
+		t.Fatal("setup: request already gone")
+	}
+	if err := s.resume(failingStarts); err != nil {
+		t.Fatal(err)
+	}
+	s.settled()
+	if _, now := s.one(); !bytes.Equal(now, raw) {
+		t.Fatal("checkpoint changed")
+	}
+	s.joins()
+}
+
+// A rejection right after an approval that failed behind its published ACL
+// version sees that version first.
+func TestRejectAfterPublish(t *testing.T) {
+	s := newIssueSetup(t)
+	s.tr.blindAfterACL = true
+	s.approve(streamStarts)
+	s.tr.blind, s.tr.blindAfterACL = false, false
+	if err := s.a.club.RejectRequest(ctx, s.b.dev.ID); !errors.Is(err, ErrAlreadyListed) {
+		t.Fatalf("reject: %v", err)
+	}
+	if err := s.resume(streamStarts); err != nil {
+		t.Fatal(err)
+	}
+	s.joins()
+}
+
+// A checkpoint that never reached the folder is not uploaded any more once
+// the device is revoked or the deadline has passed, and its code is gone.
+func TestNoUploadAfterRevocationOrDeadline(t *testing.T) {
+	stored := func(t *testing.T) *issueSetup {
+		t.Helper()
+		s := newIssueSetup(t)
+		s.tr.prefix, s.tr.creates = layout.CheckpointsDir, 1
+		if ap, err := s.approve(streamStarts); err == nil || ap == nil || s.col("code") == "" {
+			t.Fatalf("setup: %+v, %v", ap, err)
+		}
+		return s
+	}
+	t.Run("revoked", func(t *testing.T) {
+		s := stored(t)
+		if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.resume(failingStarts); !errors.Is(err, ErrDeviceRevoked) {
+			t.Fatalf("resume: %v", err)
+		}
+		if n := queryInt(t, s.a.conn, `SELECT COUNT(*) FROM sync_issued_checkpoints`); n != 0 || len(s.files()) != 0 {
+			t.Fatal("record or file for a revoked device")
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		s := stored(t)
+		s.now = s.now.Add(CodeUnreleasedWait)
+		if err := s.resume(failingStarts); !errors.Is(err, ErrCodeExpired) {
+			t.Fatalf("resume: %v", err)
+		}
+		if err := s.resume(failingStarts); err != nil {
+			t.Fatalf("reported again: %v", err)
+		}
+		if len(s.files()) != 0 || s.col("code") != "" || s.col("checkpoint_id") == "" {
+			t.Fatal("uploaded after the deadline, code kept or record lost")
+		}
+		if _, err := s.a.club.ReleaseCheckpointCode(ctx, s.b.dev.ID, "1234"); !errors.Is(err, ErrCodeExpired) {
+			t.Fatalf("release: %v", err)
+		}
+	})
+	t.Run("revoked after the upload", func(t *testing.T) {
+		s := newIssueSetup(t)
+		s.mustApprove()
+		if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.resume(failingStarts); err != nil || s.col("code") != "" {
+			t.Fatalf("code of a revoked device kept: %v", err)
+		}
+	})
 }
 
 // If the ciphertext cannot be stored, no file is written and the pin stays;

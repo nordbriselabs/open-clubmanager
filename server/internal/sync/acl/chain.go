@@ -106,6 +106,45 @@ func Resolve(g *Genesis, cands []Candidate) ([]*Version, []Rejection) {
 	}
 }
 
+// Forked reports whether chain and rejected, the result of Resolve for
+// cands, hold an ACL fork that the root key has not decided for chain
+// (§8.3): a valid version lost against a concurrent one, and either no
+// root-signed version of chain comes after it, or the root key also signed a
+// version extending the losing branch. The versions of chain are linked by
+// their prev hashes, so a later one always extends the accepted branch. A
+// root-signed version at the fork itself decides nothing: it is only one of
+// the two children.
+func Forked(g *Genesis, chain []*Version, rejected []Rejection, cands []Candidate) bool {
+	for _, r := range rejected {
+		if r.Lost == nil {
+			continue
+		}
+		decided := false
+		for _, v := range chain {
+			decided = decided || (v.ACL.Version > r.Lost.ACL.Version && v.Author == AuthorRoot)
+		}
+		if !decided || rootExtends(g, r.Lost, cands) {
+			return true
+		}
+	}
+	return false
+}
+
+// rootExtends reports whether cands hold a root-signed version that extends
+// v, directly or through further valid versions.
+func rootExtends(g *Genesis, v *Version, cands []Candidate) bool {
+	for _, c := range cands {
+		if e, ok := layout.Parse(c.Path); !ok || e.Kind != layout.KindACL || e.Version != v.ACL.Version+1 {
+			continue
+		}
+		next, err := Verify(g, v, c.Raw, c.Sig)
+		if err == nil && (next.Author == AuthorRoot || rootExtends(g, next, cands)) {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckRollback enforces §8.4: a chain must not end below the highest version
 // this device has accepted before.
 func CheckRollback(chain []*Version, highestAccepted uint64) error {

@@ -77,6 +77,15 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrOutdatedRequest, http.StatusConflict, "OUTDATED_REQUEST"},
 		{club.ErrForeignFile, http.StatusConflict, "FOREIGN_FILE"},
 		{club.ErrRevealPending, http.StatusConflict, "REVEAL_PENDING"},
+		{club.ErrACLFork, http.StatusConflict, "ACL_FORK"},
+		{club.ErrAlreadyListed, http.StatusConflict, "ALREADY_LISTED"},
+		{club.ErrCheckpointReplaced, http.StatusConflict, "CHECKPOINT_REPLACED"},
+		{club.ErrCheckpointSuperseded, http.StatusConflict, "CHECKPOINT_SUPERSEDED"},
+		{club.ErrCodeExpired, http.StatusConflict, "CODE_EXPIRED"},
+		// The message of these names the scope (engine.ScopeNotReadyError, or
+		// the missing key itself).
+		{club.ErrMissingKey, http.StatusConflict, "MISSING_KEY"},
+		{engine.ErrSnapshotSegment, http.StatusConflict, "SNAPSHOT_SEGMENT_MISMATCH"},
 		{engine.ErrScopeNotStarted, http.StatusConflict, "SCOPE_NOT_STARTED"},
 		{engine.ErrSnapshotConflict, http.StatusConflict, "SNAPSHOT_CONFLICT"},
 		{engine.ErrSnapshotPurges, http.StatusConflict, "SNAPSHOT_PURGES"},

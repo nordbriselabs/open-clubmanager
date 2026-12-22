@@ -244,6 +244,49 @@ func TestIssueNewestSnapshotNotUsable(t *testing.T) {
 			t.Fatalf("error %v", err)
 		}
 	})
+	t.Run("newer app", func(t *testing.T) {
+		a := replayClub(t)
+		_, raw := a.sealSnapshot(core, "fffffffffff0-0000", nil, a.frontiers(core))
+		f, err := segment.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := f.SnapshotHeader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Schema, h.HLC = segment.SchemaVersion+1, "fffffffffff1-0000"
+		key, err := a.club.ScopeKey(ctx, core, h.Epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := segment.Seal(*h, h.Nonce, []byte("newer"), key, a.dev.Sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.tr.(*transport.Memory).Put(layout.SnapshotPath(core, h.Epoch, h.HLC, a.dev.ID), data)
+		if _, err := a.startOf(core, a.club.Chain()); !errors.Is(err, ErrSnapshotNewer) {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("segment in the folder does not match", func(t *testing.T) {
+		// The newest snapshot is ahead of x, or behind a; the folder holds
+		// another file at its frontier. Nobody is blamed.
+		a, x, b, _, c := cutoffClub(t)
+		a.member(9, "Mia", "Muster")
+		a.sync()
+		a.tr.(*transport.Memory).Put(layout.SegmentPath(b.dev.ID, core, 2), []byte("replaced"))
+		x.refresh()
+		for _, n := range []*node{a, x} {
+			var nr *ScopeNotReadyError
+			if _, err := n.startOf(core, n.club.Chain()); !errors.Is(err, ErrSnapshotSegment) || !errors.As(err, &nr) || nr.Author != "" {
+				t.Errorf("%s: error %v", n.name, err)
+			}
+		}
+		// Without the wrong file the snapshot is valid again.
+		a.tr.Delete(ctx, layout.SegmentPath(b.dev.ID, core, 2))
+		wantPinned(t, a.tr, a.mustStart(core), c.path)
+	})
 	t.Run("scope key missing", func(t *testing.T) {
 		a := replayClub(t)
 		a.exec(`DELETE FROM sync_keys WHERE scope = ?`, core)

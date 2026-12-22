@@ -38,6 +38,11 @@ var (
 	// ErrSnapshotACLPending: the newest snapshot names an ACL version that
 	// has not arrived here yet.
 	ErrSnapshotACLPending = errors.New("the newest snapshot names an access list this device has not received yet")
+	// ErrSnapshotSegment: a segment file in the folder does not match the
+	// newest signed snapshot, which this device cannot tell from its own
+	// state. Either the file was replaced or the stream forked; nobody is
+	// blamed, since any folder writer can cause it.
+	ErrSnapshotSegment = errors.New("a change file in the folder does not match the newest snapshot")
 )
 
 // ScopeNotReadyError says why the checkpoint of an approval cannot name a
@@ -168,6 +173,15 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			return none, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
 		}
 		if issue != snapOK {
+			replaced, err := e.segmentMismatch(ctx, chain, hdr)
+			if err != nil {
+				return none, err
+			}
+			if replaced {
+				// Not skipped for an older snapshot, which a compaction may
+				// delete before the device has joined (section 2).
+				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotSegment}
+			}
 			continue
 		}
 		// Per stream the higher of the own position and the header's.
@@ -208,6 +222,42 @@ func (e *Engine) signedSnapshot(chain []*acl.Version, en layout.Entry, raw []byt
 		return nil
 	}
 	return h
+}
+
+// segmentMismatch reports whether the signed snapshot header h, whose ACL
+// version is known, fails §15.1 because a segment file at one of its
+// frontiers has another hash, and not already because its epoch, a stream
+// or a frontier beyond a cutoff is invalid.
+func (e *Engine) segmentMismatch(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader) (bool, error) {
+	if h.Epoch != versionAt(chain, h.ACLVersion).Epochs[h.Scope] {
+		return false, nil
+	}
+	head := chain[len(chain)-1]
+	mismatch := false
+	for d, fr := range h.Streams {
+		dev := head.Device(d)
+		if dev == nil {
+			return false, nil
+		}
+		if fr.Seq == 0 {
+			continue
+		}
+		if !dev.Active() {
+			c, ok := dev.Cutoff[h.Scope]
+			if !ok || fr.Seq > c.Seq || (fr.Seq == c.Seq && (c.Hash == nil || *c.Hash != frontierHash(fr))) {
+				return false, nil
+			}
+		}
+		raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
+		if errors.Is(err, transport.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		mismatch = mismatch || wire.Hash(raw) != frontierHash(fr)
+	}
+	return mismatch, nil
 }
 
 // contradicts reports whether snapshot frontiers hdr contradict the own

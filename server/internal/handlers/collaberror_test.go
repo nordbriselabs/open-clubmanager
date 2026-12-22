@@ -1,0 +1,53 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
+)
+
+// Every reason an approval fails for reaches the UI as a stable code; the
+// message of a reason in one scope names that scope.
+func TestCollabErrorApproval(t *testing.T) {
+	inScope := func(err error) error {
+		return fmt.Errorf("approve: %w", &engine.ScopeNotReadyError{Scope: db.ScopeFinance, Err: err})
+	}
+	for _, tc := range []struct {
+		err  error
+		code string
+		text string
+	}{
+		{club.ErrACLFork, "ACL_FORK", ""},
+		{club.ErrAlreadyListed, "ALREADY_LISTED", ""},
+		{errors.Join(club.ErrCheckpointReplaced, errors.New("folder offline")), "CHECKPOINT_REPLACED", ""},
+		{errors.Join(club.ErrCheckpointSuperseded), "CHECKPOINT_SUPERSEDED", ""},
+		{club.ErrCodeExpired, "CODE_EXPIRED", ""},
+		{fmt.Errorf("%w: %s epoch %d", club.ErrMissingKey, db.ScopeFinance, 1), "MISSING_KEY", "finance"},
+		{inScope(club.ErrMissingKey), "MISSING_KEY", "finance"},
+		{inScope(engine.ErrScopeNotStarted), "SCOPE_NOT_STARTED", "finance"},
+		{inScope(engine.ErrSnapshotConflict), "SNAPSHOT_CONFLICT", "finance"},
+		{inScope(engine.ErrSnapshotPurges), "SNAPSHOT_PURGES", "finance"},
+		{inScope(engine.ErrSnapshotNewer), "SNAPSHOT_NEWER", "finance"},
+		{inScope(engine.ErrSnapshotACLPending), "SNAPSHOT_ACL_PENDING", "finance"},
+		{inScope(engine.ErrSnapshotSegment), "SNAPSHOT_SEGMENT_MISMATCH", "finance"},
+	} {
+		rec := httptest.NewRecorder()
+		collabError(rec, tc.err)
+		var e openapi.ErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusConflict || e.Code == nil || *e.Code != tc.code || !strings.Contains(e.Error, tc.text) {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body)
+		}
+	}
+}
