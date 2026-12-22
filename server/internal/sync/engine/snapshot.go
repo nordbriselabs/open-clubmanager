@@ -36,6 +36,27 @@ type base struct {
 	// own holds, on a rebuild of a device that knows a lost branch of the
 	// ACL, this device's ops by HLC as its segments hold them (ownOps).
 	own map[string]op.Op
+	// accepted is what sync_scopes.accepted says once it is loaded, and head
+	// the hash of the ACL version it was checked under.
+	accepted, head string
+	// settled is set for a snapshot this device is about to write from a
+	// settled state (settledState).
+	settled *ownBase
+	// authorGone: its author may not write it any more (snapUse.own).
+	authorGone bool
+}
+
+// snapUse says what examineSnapshot checks a snapshot for. The zero value is
+// a base, or a snapshot to pin.
+type snapUse struct {
+	// s0: the base of a replay that has to prove another snapshot. It must
+	// provably cover no void segment: the device read all it covers.
+	s0 bool
+	// own: the snapshot this device itself started from, as such a base
+	// (replayFromOwnBase). Its author may have lost the right to write it
+	// since. Without s0 it was accepted under the rules for void segments;
+	// proven says that a replay had proven it.
+	own, proven bool
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -326,7 +347,13 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 			return err
 		}
 	}
-	if err := replica.SetBase(ctx, tx, s, b.path, b.hash); err != nil {
+	accepted := b.accepted
+	if ok, err := onHead(ctx, tx, b.head); err != nil {
+		return err
+	} else if !ok && accepted != baseUnproven {
+		accepted = ""
+	}
+	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, b.hdr.Streams); err != nil {
 		return err
 	}
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
@@ -438,12 +465,11 @@ const (
 
 // checkSnapshot is verifySnapshot that also says why a snapshot is not used.
 func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte) (*base, snapIssue, error) {
-	return e.examineSnapshot(ctx, chain, en, raw, false)
+	return e.examineSnapshot(ctx, chain, en, raw, snapUse{})
 }
 
-// examineSnapshot is checkSnapshot; with s0 set, a snapshot that does not
-// provably cover no void segment is snapUnchecked (branchSnapshot).
-func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte, s0 bool) (*base, snapIssue, error) {
+// examineSnapshot is checkSnapshot for the given use (branchSnapshot).
+func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte, use snapUse) (*base, snapIssue, error) {
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
@@ -466,12 +492,11 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 	// (ADR 0004 section 6): after compaction a snapshot is the only source of
 	// the state it asserts, so a device that may only read the scope must not
 	// provide it.
-	for _, a := range []*acl.Version{v, head} {
-		if !a.IsAdmin(h.DeviceID) || !a.Perm(h.DeviceID, h.Scope).CanWrite() {
-			return nil, snapInvalid, nil
-		}
+	author := head.Device(h.DeviceID)
+	if author == nil || !mayAuthor(v, h) || (!use.own && !mayAuthor(head, h)) {
+		return nil, snapInvalid, nil
 	}
-	pub, err := wire.ParsePublicKey(head.Device(h.DeviceID).SignPub)
+	pub, err := wire.ParsePublicKey(author.SignPub)
 	if err != nil || f.Verify(pub) != nil {
 		return nil, snapInvalid, nil
 	}
@@ -539,11 +564,11 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 	if !applyPurges && state.HasPurges() {
 		return nil, snapWaiting, nil
 	}
-	b := &base{hash: f.Hash(), hdr: h, state: state}
+	b := &base{hash: f.Hash(), hdr: h, state: state, head: head.Hash(), authorGone: !mayAuthor(head, h)}
 	// A snapshot derived on a branch of the ACL the root key decided against
 	// may hold changes that do not count (§8.3), and so may one that covers
 	// void segments (ADR 0010).
-	issue, err := e.branchSnapshot(ctx, chain, b, s0)
+	issue, err := e.branchSnapshot(ctx, chain, b, use)
 	if err != nil || issue == snapInvalid {
 		return nil, snapInvalid, err
 	}
@@ -551,6 +576,12 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 		return b, snapCutoff, nil
 	}
 	return b, issue, nil
+}
+
+// mayAuthor reports whether ACL version v lets the author of the snapshot
+// header h write it: active, with rw on admin and on the scope.
+func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
+	return v.IsAdmin(h.DeviceID) && v.Perm(h.DeviceID, h.Scope).CanWrite()
 }
 
 // revalidate re-evaluates the streams of revoked devices against their final
@@ -667,7 +698,16 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if !due {
 			return nil
 		}
-		return e.inTx(ctx, func(tx *sql.Tx) error { return settleBranches(ctx, tx, rechecked, lost.due) })
+		judged, err := e.judgeRuns(ctx, chain, lost.from, rechecked)
+		if err != nil {
+			return err
+		}
+		return e.inTx(ctx, func(tx *sql.Tx) error {
+			if err := saveJudged(ctx, tx, judged); err != nil {
+				return err
+			}
+			return settleBranches(ctx, tx, rechecked, lost.due)
+		})
 	}
 	scopes := affected
 	for _, s := range affected {
@@ -729,10 +769,26 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return err
 	}
+	// What a base covers is not read again below: the verdicts recorded for it
+	// may still be those of the branch left.
+	var judged []judgedRun
+	if e.proven && lost.from > 0 {
+		all := slices.Clone(scopes)
+		for _, s := range rechecked {
+			all = addScope(all, s)
+		}
+		if judged, err = e.judgeRuns(ctx, chain, lost.from, all); err != nil {
+			return err
+		}
+	}
 	// The reset, the bases, own changes and the verified segments that
 	// close each base's gap to the positions this device verified form one
 	// transaction: if a stream would end short of them, nothing is reset.
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
+		// First, as the bases and gaps record what they pass over.
+		if err := saveJudged(ctx, tx, judged); err != nil {
+			return err
+		}
 		if err := e.rebuild(ctx, tx, head, scopes, bases, outbox); err != nil {
 			return err
 		}

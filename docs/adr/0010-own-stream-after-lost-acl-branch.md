@@ -1,9 +1,9 @@
 # ADR 0010: A device's own stream after a lost ACL branch
 
-- **Status:** Accepted; partly implemented (#514): readers (section 1, and of
-  sections 4 and 7 what [§15.1](../sync-protocol.md#151-snapshots) and
+- **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
+  and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describe). Everything else is open.
+  describes). Everything else is open.
 - **Date:** 2026-12-22
 - **Issue:** #514
 - **Refines:** §8.3, §11.3, §13.2, §15.1 and §17.4 of the

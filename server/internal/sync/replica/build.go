@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"encoding/json"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
@@ -37,7 +38,7 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	if err := SetBase(ctx, tx, spec.Scope, path, hash); err != nil {
+	if err := SetBase(ctx, tx, spec.Scope, path, hash, "", spec.Streams); err != nil {
 		return "", "", err
 	}
 	return path, hash, nil
@@ -77,11 +78,22 @@ func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Sn
 	return path, hash, nil
 }
 
-// SetBase records the snapshot a scope's local state started from.
-func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash string) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_scopes (scope, snapshot, hash) VALUES (?, ?, ?)
+// SetBase records the snapshot a scope's local state started from, how it was
+// accepted (sync_scopes.accepted, or "" when that is not known) and the
+// frontiers it covers.
+func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash, accepted string, streams map[string]segment.Frontier) error {
+	seqs := make(map[string]uint64, len(streams))
+	for d, fr := range streams {
+		seqs[d] = fr.Seq
+	}
+	frontiers, err := json.Marshal(seqs)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO sync_scopes (scope, snapshot, hash, accepted, frontiers) VALUES (?, ?, ?, NULLIF(?, ''), ?)
 		 ON CONFLICT (scope) DO UPDATE SET snapshot = excluded.snapshot, hash = excluded.hash,
-		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash)
+		   accepted = excluded.accepted, frontiers = excluded.frontiers,
+		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash, accepted, string(frontiers))
 	return err
 }

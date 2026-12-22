@@ -196,8 +196,8 @@ erasures this app version cannot apply yet; update the app"). Pinning an
 older snapshot instead was rejected: it is neither C nor newer than C, so a
 compaction may delete it, and the only fallback (section 7) would be the
 skipped snapshot, which the new device, gated the same way, cannot use
-either. The joining device would wait without end. One exception, not
-implemented yet, applies after an ACL fork:
+either. The joining device would wait without end. One exception applies while
+newer snapshots are not checkable because of void segments or an ACL fork:
 [ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4, "Approving a
 device".
 

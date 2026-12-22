@@ -92,49 +92,15 @@ type markRef struct{ table, pk string }
 func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
-	if !head.IsAdmin(self) {
-		return nil
-	}
-	var queued int
-	if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_uploads`).Scan(&queued); err != nil {
-		return err
-	}
-	if queued > 0 {
-		return nil
-	}
-	pending, err := e.pendingRebuilds(ctx)
-	if err != nil {
-		return err
-	}
 	for _, s := range readable(head, self) {
-		if !head.Perm(self, s).CanWrite() || slices.Contains(rep.Incomplete, s) {
+		if slices.Contains(rep.Incomplete, s) {
 			continue
 		}
-		if _, ok := pending[s]; ok {
-			continue
-		}
-		ok, err := e.hasBase(ctx, s)
+		key, err := e.snapshotKey(ctx, head, s, len(rep.Snapshots) > 0)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			continue
-		}
-		var unsettled int
-		if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_streams WHERE scope = ? AND status != ?`, s, StatusOK).Scan(&unsettled); err != nil {
-			return err
-		}
-		if unsettled > 0 {
-			continue
-		}
-		// The local state holds the ops of this device's own segments, also of
-		// those that are void: it must not become a snapshot (ADR 0010,
-		// section 2).
-		own, err := streamRuns(ctx, e.DB, self, s)
-		if err != nil {
-			return err
-		}
-		if len(own) > 0 {
+		if key == nil {
 			continue
 		}
 		due, err := e.snapshotDue(ctx, chain, s)
@@ -144,14 +110,11 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if !due {
 			continue
 		}
-		key, err := e.key(ctx, s, head.Epochs[s])
+		settled, err := e.settledState(ctx, chain, s)
 		if err != nil {
 			return err
 		}
-		if key == nil {
-			continue
-		}
-		wrote, err := e.writePeriodic(ctx, chain, s, key)
+		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, false)
 		if err != nil {
 			return err
 		}
@@ -160,6 +123,61 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		}
 	}
 	return nil
+}
+
+// snapshotKey returns the key to write a snapshot of scope s with, or nil when
+// this device may not write one or its state does not allow it now (see
+// periodicSnapshots; that the scope is complete is left to the caller). With
+// wrote set, the files waiting for upload are snapshots of the same run.
+func (e *Engine) snapshotKey(ctx context.Context, head *acl.Version, s db.Scope, wrote bool) ([]byte, error) {
+	self := e.self()
+	if !head.IsAdmin(self) || !head.Perm(self, s).CanWrite() {
+		return nil, nil
+	}
+	// The local state holds the ops of this device's own segments, also of
+	// those that are void: it must not become a snapshot (ADR 0010, section 2).
+	var queued, base, blocked int
+	if err := e.DB.QueryRowContext(ctx,
+		`SELECT (SELECT COUNT(*) FROM sync_uploads), (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?1),
+		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1) + (SELECT COUNT(*) FROM sync_streams WHERE scope = ?1 AND status != ?2)
+		   + (SELECT COUNT(*) FROM sync_void_runs WHERE scope = ?1 AND device_id = ?3)`,
+		s, StatusOK, self).Scan(&queued, &base, &blocked); err != nil {
+		return nil, err
+	}
+	if (queued > 0 && !wrote) || base == 0 || blocked > 0 {
+		return nil, nil
+	}
+	return e.key(ctx, s, head.Epochs[s])
+}
+
+// maxOwnPinAge is the age from which on an own snapshot is not pinned any more
+// in place of newer ones that cannot be checked: far below the 90 days after
+// which compaction may delete what a newer one covers (ADR 0010, section 4).
+const maxOwnPinAge = 30 * 24 * time.Hour
+
+// writeToPin writes and uploads a snapshot of scope s for an approval while
+// newer ones of others cannot be checked. It returns false when this device
+// cannot vouch for its state of the scope now (settledState) or may not write
+// a snapshot of it.
+func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
+	open, err := UnreachedFloorScopes(ctx, e.DB)
+	if err != nil || slices.Contains(open, s) {
+		return false, err
+	}
+	key, err := e.snapshotKey(ctx, chain[len(chain)-1], s, false)
+	if err != nil || key == nil {
+		return false, err
+	}
+	settled, err := e.settledState(ctx, chain, s)
+	if err != nil || settled == nil {
+		return false, err
+	}
+	if wrote, err := e.writePeriodic(ctx, chain, s, key, settled, true); err != nil || !wrote {
+		return false, err
+	}
+	// A failed upload stays queued: the next sync repeats it.
+	_, err = replica.Upload(ctx, e.DB, e.Tr)
+	return err == nil, err
 }
 
 // snapshotDue reports whether scope s needs a new snapshot (§15.1 "Periodic
@@ -175,8 +193,10 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 // which that author lost it (a replacement names a later one, so a revoked
 // device cannot make the scope due again with further files). A snapshot
 // file whose HLC lies more than hlc.MaxDrift ahead of the wall clock is
-// not counted as newer: it is skipped here. A scope is also due while a
-// newer snapshot cannot be checked after an ACL fork.
+// not counted as newer: it is skipped here. While a newer snapshot cannot be
+// checked (snapUnchecked), a scope is also due until the folder holds a
+// usable one of this device that names the head: two admin devices that cannot
+// check each other's would otherwise write snapshots in turn for ever.
 func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -218,8 +238,24 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 			revokedAt = max(revokedAt, seen.revokedAt)
 		}
 	}
-	if newest == nil || unchecked || newest.acl < revokedAt {
+	if newest == nil || newest.acl < revokedAt {
 		return true, nil
+	}
+	if unchecked {
+		mine := false
+		for _, c := range cands {
+			if mine || c.en.DeviceID != e.self() {
+				continue
+			}
+			seen, err := e.seeSnapshot(ctx, chain, c)
+			if err != nil {
+				return false, err
+			}
+			mine = seen != nil && seen.valid && seen.acl == uint64(len(chain))
+		}
+		if !mine {
+			return true, nil
+		}
 	}
 
 	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq FROM sync_streams WHERE scope = ?`, s)
@@ -377,11 +413,13 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // allowed, while purges are gated and the state holds one, or when the state
 // holds an invalid value (Snapshot.CheckValues): no device of this version
 // would use the snapshot. It also writes none that this device would not use
-// itself after an ACL fork (branchSnapshot), and none while a snapshot it
-// wrote before with the same frontiers and ACL version is in the folder:
-// another one would say the same, whatever keeps that one from counting, and
-// the scope would be due again on every sync.
-func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte) (bool, error) {
+// itself after an ACL fork (branchSnapshot), and, unless again is set, none
+// while a snapshot it wrote before with the same frontiers and ACL version is
+// in the folder: another one would say the same, whatever keeps that one from
+// counting, and the scope would be due again on every sync. settled is the
+// result of settledState: if set, a snapshot over void segments needs no
+// replay, and it is recorded as an own one with its upload.
+func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, again bool) (bool, error) {
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
 		var unsent int
@@ -420,13 +458,15 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil {
 		return false, err
 	}
-	issue, err := e.branchSnapshot(ctx, chain, &base{hash: "unwritten " + string(s) + string(id), state: state, hdr: &segment.SnapshotHeader{
-		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}, false)
+	issue, err := e.branchSnapshot(ctx, chain, &base{hash: "unwritten " + string(s) + string(id), state: state, settled: settled, hdr: &segment.SnapshotHeader{
+		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}, snapUse{})
 	if err != nil || issue != snapOK {
 		return false, err
 	}
-	if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
-		return false, err
+	if !again {
+		if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
+			return false, err
+		}
 	}
 	wrote := false
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
@@ -439,11 +479,17 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			return err
 		}
 		dev := e.Club.Device()
-		if _, _, err := replica.QueueSnapshot(ctx, tx, replica.SnapshotSpec{
+		path, hash, err := replica.QueueSnapshot(ctx, tx, replica.SnapshotSpec{
 			ClubID: e.Club.Genesis().ClubID, DeviceID: dev.ID, Sign: dev.Sign, Scope: s,
 			Epoch: head.Epochs[s], Key: key, ACLVersion: head.ACL.Version, HLC: ts, Streams: streams,
-		}, state); err != nil {
+		}, state)
+		if err != nil {
 			return err
+		}
+		if settled != nil {
+			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash); err != nil {
+				return err
+			}
 		}
 		wrote = true
 		return nil

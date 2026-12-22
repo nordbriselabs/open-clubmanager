@@ -103,6 +103,15 @@ const releaseQuarantines = `UPDATE sync_streams SET status = 'waiting' WHERE sta
 	AND NOT EXISTS (SELECT 1 FROM sync_checkpoint_floors f WHERE f.device_id = sync_streams.device_id AND f.scope = sync_streams.scope
 		AND (f.fork_seen_at IS NOT NULL OR f.base_fork_seq IS NOT NULL))`
 
+// forgetAccepted drops the record of the snapshots this device wrote and how
+// it accepted the ones its scopes started from (§15.1): both hold only for
+// the branch of the ACL and the database they were made on. That nobody but
+// the approving device vouched for a base stays known.
+var forgetAccepted = []string{
+	`DELETE FROM sync_own_snapshots WHERE 1`,
+	`UPDATE sync_scopes SET accepted = NULL WHERE accepted != 'unproven'`,
+}
+
 // saveBranches stores in tx, before sync_acl is replaced by chain, the
 // versions to remember for undecided forks and the accepted versions that
 // are not in chain: this device leaves them for a branch the root key
@@ -127,6 +136,12 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 		`UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1
 		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
 		return err
+	}
+	// Nor does what was accepted under them vouch for a snapshot (§15.1).
+	for _, q := range forgetAccepted {
+		if _, err := tx.ExecContext(ctx, q+` AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
+			return err
+		}
 	}
 	// Neither may what stopped a stream: it is checked once more (§13.2). The
 	// failures stay counted, so that what is still invalid stops it at once.

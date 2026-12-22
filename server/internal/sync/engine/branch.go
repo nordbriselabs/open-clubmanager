@@ -121,6 +121,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 	case err != nil && ctx.Err() != nil:
 		return segmentCheck{}, false, ctx.Err()
 	case err != nil || wire.Hash(raw) != r.hash:
+		e.readFailed = e.readFailed || (err != nil && !errors.Is(err, transport.ErrNotExist))
 		return segmentCheck{}, false, nil
 	}
 	var res segmentCheck
@@ -211,13 +212,13 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 //
 // On every device, a snapshot with a frontier at a void segment is invalid,
 // and one that covers a void segment needs a replay that yields its state
-// (proveSnapshot). What is void is known from the records and from the files
-// read here: all covered ones after a known fork, otherwise the one at each
-// frontier.
+// (proveSnapshot), unless this device wrote it from a settled state
+// (settledState). What is void is known from the records and from the files
+// read (coveredVoids).
 //
-// With s0 set, b shall be the base of such a replay: it must provably cover
-// no void segment, which only reading everything it covers shows.
-func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base, s0 bool) (snapIssue, error) {
+// Other rules apply to a snapshot that shall be the base of such a replay
+// (snapUse). For one that is used, b.accepted says why.
+func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base, use snapUse) (snapIssue, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {
 		return snapInvalid, err
@@ -227,91 +228,168 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	if forked && beyondClockEpoch(b.state, versionAt(chain, h.ACLVersion).ClockEpochs[h.Scope]) {
 		return snapInvalid, nil
 	}
-	runs, err := voidRuns(ctx, e.DB, h.Scope)
-	if err != nil {
+	cv, err := e.coveredVoids(ctx, chain, h, forked || use.s0)
+	if err != nil || cv.invalid {
 		return snapInvalid, err
 	}
-	issue, covers := snapOK, false
+	b.accepted = baseAccepted
+	switch {
+	case use.s0:
+		if len(cv.lowest) > 0 || len(cv.unread) > 0 {
+			return snapUnchecked, nil
+		}
+		return snapOK, nil
+	case use.own:
+		if len(cv.lowest) > 0 && !use.proven {
+			return snapUnchecked, nil
+		}
+		return snapOK, nil
+	}
+	mine := b.settled != nil && b.settled.vouches(cv.lowest)
+	if !mine && b.settled == nil && h.DeviceID == e.self() {
+		if mine, err = e.wroteSettled(ctx, h.Scope, b.hash); err != nil {
+			return snapInvalid, err
+		}
+	}
+	if mine {
+		b.accepted = baseOwn
+		return snapOK, nil
+	}
+	for _, d := range cv.unread {
+		if _, void := cv.lowest[d]; void {
+			continue // its own position proves nothing for what is void
+		}
+		if ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, h.Streams[d]); err != nil {
+			return snapInvalid, err
+		} else if !ok {
+			return snapUnchecked, nil
+		}
+	}
+	if len(cv.lowest) == 0 {
+		return snapOK, nil
+	}
+	b.accepted = baseProven
+	return e.proveSnapshot(ctx, chain, b)
+}
+
+// voidCover is what is known about the segments a snapshot covers.
+type voidCover struct {
+	// invalid: a frontier names a void segment, or a covered one is refused.
+	invalid bool
+	// lowest is the seq of the lowest void segment known, by device.
+	lowest map[string]uint64
+	// unread are the devices whose segments should all be read, but could not.
+	unread []string
+}
+
+func (c *voidCover) add(d string, seq uint64) {
+	if low, ok := c.lowest[d]; !ok || seq < low {
+		c.lowest[d] = seq
+	}
+}
+
+// coveredVoids looks for void segments among those the snapshot header h
+// covers: with all set in all of their files, otherwise in the one at each
+// frontier. For a stream not read in full the records count too.
+func (e *Engine) coveredVoids(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, all bool) (voidCover, error) {
+	out := voidCover{lowest: map[string]uint64{}}
+	runs, err := voidRuns(ctx, e.DB, h.Scope)
+	if err != nil {
+		return out, err
+	}
 	for d, fr := range h.Streams {
 		if fr.Seq == 0 {
 			continue
 		}
-		if forked || s0 {
+		if all {
 			c, err := e.checkStream(ctx, chain, h.Scope, d, fr.Seq, frontierHash(fr), 0, nil)
-			switch {
-			case err != nil:
-				return snapInvalid, err
-			case c.invalid > 0, len(c.voids) > 0 && c.voids[0].seq == fr.Seq:
-				return snapInvalid, nil
-			case c.known:
-				covers = covers || len(c.voids) > 0
-				continue
-			case s0:
-				return snapUnchecked, nil
+			if err != nil {
+				return out, err
 			}
-		} else if c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, h.Scope, fr.Seq, frontierHash(fr)}); err != nil || (ok && c.void) {
-			return snapInvalid, err
+			if c.invalid > 0 || (len(c.voids) > 0 && c.voids[0].seq == fr.Seq) {
+				out.invalid = true
+				return out, nil
+			}
+			for _, v := range c.voids {
+				out.add(d, v.seq)
+			}
+			if c.known {
+				continue
+			}
+			out.unread = append(out.unread, d)
+		} else {
+			c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, h.Scope, fr.Seq, frontierHash(fr)})
+			if err != nil {
+				return out, err
+			}
+			out.invalid = out.invalid || (ok && c.void)
 		}
-		covered := false
 		for _, r := range runs {
 			switch {
 			case r.device != d:
 			case r.holds(fr.Seq):
-				return snapInvalid, nil
+				out.invalid = true
 			case r.last < fr.Seq:
-				covered = true
+				out.add(d, r.first)
 			}
 		}
-		covers = covers || covered
-		// The device's own position proves nothing for what is void.
-		if covered || !forked {
-			continue
-		}
-		ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, fr)
-		if err != nil {
-			return snapInvalid, err
-		}
-		if !ok {
-			issue = snapUnchecked
-		}
 	}
-	if !covers || issue != snapOK {
-		return issue, nil
-	}
-	if s0 {
-		return snapUnchecked, nil
-	}
-	return e.proveSnapshot(ctx, chain, b)
+	return out, nil
+}
+
+// proof is the result of proveSnapshot for one snapshot.
+type proof struct {
+	issue snapIssue
+	// state is the proofState the result holds for, or "" if it is final under
+	// the ACL head.
+	state string
 }
 
 // proveSnapshot decides about a snapshot that covers void segments, whose
 // effects its state could hold: it is used only if the replay from a snapshot
-// that provably covers none yields exactly its state. Without such a replay
-// the result is snapUnchecked.
+// that provably covers none, or from this device's own base, yields exactly
+// its state. Without such a replay the result is snapUnchecked. That is
+// remembered until something changes that a new attempt depends on
+// (proofState): it would read the whole history again on every sync.
 func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (snapIssue, error) {
 	head := chain[len(chain)-1]
 	if e.proofs == nil || e.proofsHead != head.Sum {
-		e.proofs, e.proofsHead = map[string]snapIssue{}, head.Sum
+		e.proofs, e.proofsHead = map[string]proof{}, head.Sum
 	}
 	// The hash fixes state and frontiers.
-	if issue, ok := e.proofs[b.hash]; ok {
-		return issue, nil
+	known, ok := e.proofs[b.hash]
+	if ok && known.state == "" {
+		return known.issue, nil
 	}
+	// Taken before the replay, so that a file arriving meanwhile counts as new.
+	state, err := e.proofState(ctx, head, b.hdr.Scope)
+	if err != nil {
+		return snapInvalid, err
+	}
+	if ok && known.state == state {
+		return known.issue, nil
+	}
+	e.readFailed = false
 	res, err := e.replayFrom(ctx, chain, b.hdr.Scope, b, false, nil, true)
 	if err != nil {
 		return snapInvalid, err
 	}
-	issue := snapUnchecked
+	p := proof{issue: snapUnchecked, state: state}
 	switch res.Verdict {
 	case ReplayEqual:
-		issue = snapOK
+		p.issue = snapOK
 	case ReplayDifferent:
-		issue = snapInvalid
+		p.issue = snapInvalid
 	default:
-		return issue, nil // the files may still arrive
+		if e.readFailed {
+			return p.issue, nil // maybe readable the next time
+		}
 	}
-	e.proofs[b.hash] = issue
-	return issue, nil
+	if p.issue != snapUnchecked && !res.ownBase {
+		p.state = ""
+	}
+	e.proofs[b.hash] = p
+	return p.issue, nil
 }
 
 // beyondClockEpoch reports whether state holds a clock epoch above newest.
