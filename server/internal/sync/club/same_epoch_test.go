@@ -165,6 +165,30 @@ func TestSameEpochWaitsForKeyHolder(t *testing.T) {
 	s.currentKey([]*node{s.a, s.b, s.c, d}, e)
 }
 
+// A device that cannot write the copies goes on as usual, reports why and
+// tries again.
+func TestKeyCopyNotWritable(t *testing.T) {
+	s, d, _, x, _ := sameEpoch(t, func(string) bool { return true })
+	full := errors.New("no space left")
+	tr := &failBefore{Transport: s.mem, part: layout.KeysDir, fn: func(string) error { return full }}
+	s.a.club.tr = tr
+	s.a.refresh()
+	s.a.recover(s.kit, x.Hash())
+	if r := s.a.refresh(); !errors.Is(r.CopyErr, full) || len(r.BadKeys) != 0 {
+		t.Errorf("copy error %v, bad keys %v", r.CopyErr, r.BadKeys)
+	}
+	if r := d.refresh(); !slices.Contains(r.BadKeys, KeyRef{core, 2}) {
+		t.Errorf("setup: d has the key, bad keys %v", r.BadKeys)
+	}
+	tr.part = ""
+	if r := s.a.refresh(); r.CopyErr != nil {
+		t.Fatal(r.CopyErr)
+	}
+	if r := d.refresh(); len(r.BadKeys) != 0 || !bytes.Equal(d.key(core, 2), s.a.key(core, 2)) {
+		t.Errorf("d: bad keys %v", r.BadKeys)
+	}
+}
+
 // Someone with access to the folder plants a file with the name of a copy: it
 // is never used, and the device goes on reporting the wrong key.
 func TestPlantedKeyCopyIsNotUsed(t *testing.T) {

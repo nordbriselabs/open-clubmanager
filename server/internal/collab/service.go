@@ -458,7 +458,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			reqs, reqErr = c.JoinRequests(ctx)
 		}
 		reqsRead = reqErr == nil
-		err = joinSyncErrors(syncErr, finishErr, resumeErr, reqErr)
+		err = joinSyncErrors(syncErr, res.CopyErr, finishErr, resumeErr, reqErr)
 	}
 
 	s.mu.Lock()

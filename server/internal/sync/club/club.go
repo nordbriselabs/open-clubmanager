@@ -440,6 +440,10 @@ type RefreshResult struct {
 	// BadKeys lists key files that do not decrypt or do not match the key
 	// check in the ACL: a security warning.
 	BadKeys []KeyRef
+	// CopyErr is why this device could not write the copies of keys other
+	// devices need (§9). It keeps nothing else from working and the next
+	// refresh tries again.
+	CopyErr error
 }
 
 // KeyRef names one scope key.
@@ -657,9 +661,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 			return nil, err
 		}
 		if status == StatusMember {
-			if err := c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain)); err != nil {
-				return nil, err
-			}
+			res.CopyErr = c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain))
 		}
 		if head.IsAdmin(c.dev.ID) {
 			if err := c.syncInviteMarkers(ctx); err != nil {

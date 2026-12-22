@@ -124,8 +124,8 @@ wrong branch for good. They wait closed, and only joining again helped.
   recipients to the keys of all epochs, and each checks the key against the
   signed ACL.
 - It also does so while the fork is open. Each side serves only the readers of
-  the version it accepted itself. So the kit
-  can then decide also on a device whose key files are the wrong ones.
+  the version it accepted itself. The kit can then decide also on a device
+  whose key files are the wrong ones.
 - The file content is that of any key file, no signed format changes, and older
   app versions ignore the name. They stay where they were without this rule
   until they are updated.
