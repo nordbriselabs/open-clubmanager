@@ -165,6 +165,120 @@ func TestSameEpochWaitsForKeyHolder(t *testing.T) {
 	s.currentKey([]*node{s.a, s.b, s.c, d}, e)
 }
 
+// startsEpoch2 makes a version start epoch 2 of every scope of sc that has
+// only one, naming the key check that check returns.
+func startsEpoch2(scopes []db.Scope, check func(sc db.Scope) string) func(*acl.ACL) {
+	return func(a *acl.ACL) {
+		for _, sc := range scopes {
+			if a.Epochs[sc] == 1 {
+				a.Epochs[sc] = 2
+				a.KeyChecks[sc] = append(slices.Clone(a.KeyChecks[sc]), check(sc))
+			}
+		}
+	}
+}
+
+// noKeyFor checks that no file under keys/ gives n the key of an epoch from 2
+// on that v names.
+func (s *forkSetup) noKeyFor(n *node, v *acl.Version, scopes ...db.Scope) {
+	s.t.Helper()
+	for p, raw := range s.snapshotOf(layout.KeysDir) {
+		k, err := keys.Unwrap([]byte(raw), n.dev.Age)
+		if err != nil {
+			continue
+		}
+		for _, sc := range scopes {
+			for e := uint64(2); e <= v.Epochs[sc]; e++ {
+				if keys.Verify(sc, e, k, v.KeyChecks[sc][e-1]) == nil {
+					s.t.Errorf("%s gives %s the key of %s/%d", p, n.name, sc, e)
+				}
+			}
+		}
+	}
+}
+
+// The admin c is revoked, but hides that version from d and signs one of its
+// own that names the same new keys and keeps c active. A second version of c
+// with other keys makes d believe that both branches started the epoch. d
+// must not hand c the new key, whether the fork is open or, because c signed
+// below a root-signed version, decided at once.
+func TestRevokedAdminGetsNoKeyCopy(t *testing.T) {
+	for name, decided := range map[string]bool{"open fork": false, "decided fork": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newForkSetup(t)
+			d := s.joins(s.a, "d")
+			below := s.a.club.Head()
+			if decided { // the second version decides for the first
+				s.a.recover(s.kit, "")
+				s.a.recover(s.kit, "")
+			}
+			for _, n := range []*node{s.a, s.c, d} {
+				n.refresh()
+			}
+			prev := s.a.club.Head()
+			x, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.remove(x)
+			y := s.signed(s.c, prev, 7, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+				if x.Epochs[sc] < 2 {
+					return keys.Check(sc, 2, make([]byte, keys.Size))
+				}
+				return x.KeyChecks[sc][1]
+			}))
+			s.publish(y)
+			d.refresh()
+			if d.club.Head().Sum != y.Sum || !bytes.Equal(d.key(core, 2), s.a.key(core, 2)) {
+				t.Fatal("setup: d does not follow c with the new key")
+			}
+			if !decided {
+				below = prev
+			}
+			s.publish(s.signed(s.c, below, 8, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+				return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
+			})))
+			for range 2 {
+				d.refresh()
+			}
+			if open := d.club.Fork() != nil; open == decided {
+				t.Fatalf("setup: fork open %v", open)
+			}
+			s.noKeyFor(s.c, x, db.Scopes...)
+		})
+	}
+}
+
+// An admin whose role may not read finance signs a version that gives itself
+// that right, and a competitor with another key: nobody hands it the key.
+func TestSelfGrantedReaderGetsNoKeyCopy(t *testing.T) {
+	s := newForkSetup(t)
+	d := s.joins(s.a, "d")
+	s.withoutFinance(s.c)
+	s.a.refresh()
+	prev := s.a.club.Head()
+	x, err := s.a.club.Revoke(ctx, d.dev.ID, nil) // starts finance 2
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := s.signed(s.c, x, 1<<41+5, func(a *acl.ACL) { a.Device(s.c.dev.ID).Role = acl.RoleBoard })
+	s.publish(y)
+	s.a.refresh()
+	if s.a.club.Head().Sum != y.Sum || !y.Perm(s.c.dev.ID, db.ScopeFinance).CanRead() {
+		t.Fatal("setup: a does not follow c")
+	}
+	s.publish(s.signed(s.c, prev, 1<<41+6, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+		return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size))
+	})))
+	for range 2 {
+		s.a.refresh()
+	}
+	if s.a.club.Fork() == nil {
+		t.Fatal("setup: no fork")
+	}
+	s.noKeyFor(s.c, x, db.ScopeFinance)
+}
+
 // A device that cannot write the copies goes on as usual, reports why and
 // tries again.
 func TestKeyCopyNotWritable(t *testing.T) {
@@ -187,6 +301,104 @@ func TestKeyCopyNotWritable(t *testing.T) {
 	if r := d.refresh(); len(r.BadKeys) != 0 || !bytes.Equal(d.key(core, 2), s.a.key(core, 2)) {
 		t.Errorf("d: bad keys %v", r.BadKeys)
 	}
+}
+
+// One copy that cannot be written keeps no other from being written, and a
+// copy deleted from the folder is written again.
+func TestKeyCopyOneFails(t *testing.T) {
+	s, d, e, x, _ := sameEpoch(t, func(string) bool { return true })
+	path := func(sc db.Scope, id string) string {
+		p, err := copyPath(sc, 2, id, x.KeyChecks[sc][1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	full := errors.New("no space left")
+	tr := &failBefore{Transport: s.mem, part: path(core, s.c.dev.ID), fn: func(string) error { return full }}
+	s.a.club.tr = tr
+	s.a.refresh()
+	s.a.recover(s.kit, x.Hash())
+	if r := s.a.refresh(); !errors.Is(r.CopyErr, full) {
+		t.Errorf("copy error %v", r.CopyErr)
+	}
+	for sc := range x.KeyChecks {
+		if x.Epochs[sc] != 2 {
+			continue
+		}
+		for _, id := range append(x.Readers(sc), layout.RootRecipient) {
+			_, err := s.mem.Get(ctx, path(sc, id))
+			if failed := sc == core && id == s.c.dev.ID; (err != nil) != failed {
+				t.Errorf("%s: %v", path(sc, id), err)
+			}
+		}
+	}
+	tr.part = ""
+	if err := s.mem.Delete(ctx, path(core, d.dev.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.a.refresh(); r.CopyErr != nil {
+		t.Fatal(r.CopyErr)
+	}
+	s.currentKey([]*node{s.a, s.c, d, e}, s.b)
+}
+
+// While the fork is open only the root key gets a copy: no root-signed
+// version vouches for the devices yet. So the kit can decide everywhere.
+func TestKeyCopyBeforeTheDecision(t *testing.T) {
+	s, _, _, x, _ := sameEpoch(t, func(string) bool { return true })
+	for range 2 {
+		s.a.refresh()
+	}
+	found := 0
+	for p := range s.snapshotOf(layout.KeysDir) {
+		if entry, ok := layout.Parse(p); ok && entry.Kind == layout.KindKeyCopy {
+			if found++; entry.Recipient != layout.RootRecipient {
+				t.Errorf("copy for a device: %s", p)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no copy for the root key")
+	}
+	fresh := newNode(t, "i", s.mem)
+	c, _, err := RecoverNew(ctx, fresh.conn, fresh.dev, s.mem, s.kit, "I", "PC", x.Hash())
+	if err != nil {
+		t.Fatalf("recovery on a new device: %v", err)
+	}
+	fresh.club = c
+	if !bytes.Equal(fresh.key(core, 2), s.a.key(core, 2)) {
+		t.Error("the recovered device has another key")
+	}
+}
+
+// If the epoch started after the newest root-signed version, the devices wait
+// until the kit is used once more.
+func TestKeyCopyNeedsLaterRootVersion(t *testing.T) {
+	s := newForkSetup(t)
+	below := s.a.club.Head()
+	s.a.recover(s.kit, "")
+	s.a.recover(s.kit, "")
+	s.c.refresh()
+	x, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files of a lost branch arrive and replace c's key file.
+	other := bytes.Repeat([]byte{1}, keys.Size)
+	w, err := keys.Wrap(other, s.c.dev.AgeRecipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mem.Put(layout.KeyPath(core, 2, s.c.dev.ID), w)
+	s.publish(s.signed(s.c, below, 8, startsEpoch2([]db.Scope{core}, func(sc db.Scope) string { return keys.Check(sc, 2, other) })))
+	s.a.refresh()
+	if r := s.c.refresh(); s.c.club.Head().Sum != x.Sum || !slices.Contains(r.BadKeys, KeyRef{core, 2}) {
+		t.Fatalf("bad keys %v", r.BadKeys)
+	}
+	s.a.recover(s.kit, "")
+	s.a.refresh()
+	s.currentKey([]*node{s.a, s.c}, s.b)
 }
 
 // Someone with access to the folder plants a file with the name of a copy: it
@@ -290,8 +502,13 @@ func TestThirdKeyOfAnEpochIsKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, _, other, draft, path := setup(t)
 			want := fail(s, path)
-			if _, err := s.a.club.Refresh(ctx); !errors.Is(err, want) {
-				t.Fatalf("got %v, want %v", err, want)
+			// Only this epoch waits; the refresh itself goes on.
+			r := s.a.refresh()
+			if !errors.Is(r.CopyErr, want) || !slices.Equal(r.BadKeys, []KeyRef{{core, 1}}) {
+				t.Fatalf("got %v, want %v; bad keys %v", r.CopyErr, want, r.BadKeys)
+			}
+			if _, err := s.a.club.ScopeKey(ctx, core, 1); !errors.Is(err, ErrMissingKey) {
+				t.Errorf("another key is used: %v", err)
 			}
 			if !bytes.Equal(stored(s, "sync_keys"), other) || !bytes.Equal(stored(s, "sync_key_drafts"), draft) {
 				t.Error("a key was overwritten")

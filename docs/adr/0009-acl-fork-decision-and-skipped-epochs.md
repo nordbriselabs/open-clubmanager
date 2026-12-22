@@ -116,22 +116,44 @@ wrong branch for good. They wait closed, and only joining again helped.
 
 - A device that has the accepted key and knows a version naming another one for
   that epoch writes the key again as
-  `keys/<scope>/<epoch>/<recipient>.<check>.age`, for `root` and all readers
-  under the accepted ACL. The name contains the key check, so copies of two
-  branches never collide and no existing file is touched.
-- Every member with the key does this, not only admin devices: the author may
-  be the lost or revoked one. It gives away nothing, as §9 entitles these
-  recipients to the keys of all epochs, and each checks the key against the
-  signed ACL.
-- It also does so while the fork is open. Each side serves only the readers of
-  the version it accepted itself. The kit can then decide also on a device
-  whose key files are the wrong ones.
+  `keys/<scope>/<epoch>/<recipient>.<check>.age`. The name contains the key
+  check, so copies of two branches never collide and no existing file is
+  touched. Recipients check the key against the signed ACL.
+- **`root` always gets a copy**, also while the fork is open. The kit can then
+  decide also on a device whose key files are the wrong ones.
+- **A device gets one only if the root key vouches for it:** the newest
+  root-signed version of the accepted chain has the epoch, and both it and the
+  newest accepted version let the device read the scope. A version signed by an
+  admin device is not enough. Its author need not have the key, as `key_checks`
+  is public, and can set off copies with a competing version of its own. Tests
+  showed two attacks without this rule. A revoked admin hides its revocation
+  from a device, signs a version with the same `key_checks` that keeps it
+  active, and gets the new key. An admin gives itself a scope its role may not
+  read and gets that key. A closed fork does not help: a competitor below an
+  older root-signed version is decided at once.
+- In the case this section is for, the kit decides the fork and its version
+  vouches for all readers of the chosen branch. If the epoch started after the
+  newest root-signed version, the devices wait until the kit is used once more
+  on a device of the club.
+- **What remains:** the rule trusts the root key's decision. If a person uses
+  the kit on a device from which the revocation was withheld, or on top of a
+  version with a reader an attacker added, that reader counts. It would get the
+  key of the next epoch, and with it the current data, anyway.
+- Every member with the key writes the copies, not only admin devices: the
+  author may be the lost or revoked one. The folder is listed again on every
+  refresh while a competing version is known, so deleted copies come back. One
+  copy that fails keeps no other from being written.
+- **If no device and no root file has the key any more**, the data of that
+  epoch cannot be read. Nobody can then admit a reader of the scope or recover
+  on a new device either, since that needs the keys of all epochs used
+  (`ErrMissingKey`). Only a device or a backup with the key helps.
 - The file content is that of any key file, no signed format changes, and older
   app versions ignore the name. They stay where they were without this rule
   until they are updated.
 - **Third key.** The device has room for two keys of an epoch. It used to
   overwrite a third one. Now it writes the one it gives up as its own copy
-  first, and changes nothing if that fails.
+  first. If that fails, for example because somebody took the name, it changes
+  nothing and reports a wrong key for this epoch only; everything else goes on.
 - **Drafts without read access.** Section 2 kept a draft of a branch that lost.
   If the device crashed after publishing, others may already have written with
   this key. So it is deleted as well once a known version of a lost branch
@@ -172,6 +194,7 @@ wrong branch for good. They wait closed, and only joining again helped.
 | Put the ACL version or a random part into the key path | A new format that older devices cannot read. Section 5 adds such a name only next to the normal file. |
 | Read the conflict copies of the cloud client (section 5) | Their names differ by client, and some never upload them. |
 | Start another epoch when the kit decides (section 5) | Changes already written under the chosen branch's epoch would stay unreadable. |
+| Copies for every reader of the accepted version, or for them once the fork is closed (section 5) | A revoked or limited admin can sign such a version and get keys it must not have. |
 | Store a third key in a new local table (section 5) | More state for a rare case; the copy file has a place for it already. |
 | Always leave a fork open when the kit was used twice, whatever the numbers | Then no further use of the kit could ever decide it. |
 | Let the first or the smallest hash decide a tie | An arbitrary winner may drop a revocation unnoticed (§8.3). |

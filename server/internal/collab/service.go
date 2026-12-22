@@ -458,7 +458,13 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			reqs, reqErr = c.JoinRequests(ctx)
 		}
 		reqsRead = reqErr == nil
-		err = joinSyncErrors(syncErr, res.CopyErr, finishErr, resumeErr, reqErr)
+		err = joinSyncErrors(syncErr, finishErr, resumeErr, reqErr)
+	}
+	// Key copies this device could not write are shown like any error, but the
+	// sync itself succeeded.
+	var copyErr error
+	if res != nil {
+		copyErr = res.CopyErr
 	}
 
 	s.mu.Lock()
@@ -487,10 +493,11 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		if reqsRead {
 			s.requests = reqs
 		}
-		if err != nil {
-			s.lastErr = err.Error()
-		} else {
-			s.lastErr = ""
+		s.lastErr = ""
+		if shown := joinSyncErrors(err, copyErr); shown != nil {
+			s.lastErr = shown.Error()
+		}
+		if err == nil {
 			s.lastSync = s.Now()
 			// The files stay in the folder: every refresh reports all of them.
 			s.lostOwn = len(res.LostOwn)

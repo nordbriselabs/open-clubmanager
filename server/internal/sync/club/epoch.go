@@ -362,7 +362,8 @@ func skippedEpoch(line []*acl.Version, s db.Scope, e uint64) bool {
 // storeKey puts the wrapped key of an accepted epoch into sync_keys and
 // removes it from the drafts. A different key that was in sync_keys, of
 // another branch, becomes the draft. If there is one already, it is a third
-// key of the epoch and goes to the folder first (parkKey).
+// key of the epoch and goes to the folder first (parkKey). If that fails,
+// nothing changes and the error is errNotParked.
 func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byte, wasDraft bool) error {
 	if !wasDraft {
 		var old []byte
@@ -370,11 +371,10 @@ func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byt
 			`SELECT k.wrapped FROM sync_keys k JOIN sync_key_drafts d USING (scope, epoch) WHERE k.scope = ? AND k.epoch = ? AND k.wrapped != d.wrapped`,
 			s, e).Scan(&old)
 		if err == nil {
-			err = c.parkKey(ctx, s, e, old)
-		} else if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		}
-		if err != nil {
+			if err := c.parkKey(ctx, s, e, old); err != nil {
+				return fmt.Errorf("%w (%s epoch %d): %w", errNotParked, s, e, err)
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 	}

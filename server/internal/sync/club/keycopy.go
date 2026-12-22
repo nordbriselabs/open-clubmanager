@@ -18,8 +18,9 @@ import (
 // list started the same epoch (§9, ADR 0009, section 5). That happens when
 // the files of one admin device reach the other late. Both then wrote key
 // files with the same names, the folder keeps one of each, and a key file is
-// never replaced. Whoever holds the key writes it once more, under a name
-// that also holds the key check and so belongs to this key alone.
+// never replaced. Whoever holds the key writes it once more for the readers
+// the root key vouches for, under a name that also holds the key check and so
+// belongs to this key alone.
 
 // copyPath returns the name of the copy of K(s,e) with the given key check
 // for recipient.
@@ -84,13 +85,30 @@ func (c *Club) fetchKey(ctx context.Context, s db.Scope, e uint64, recipient, ch
 // errWrongKey is the error of fetchKey for files with another key.
 var errWrongKey = errors.New("club: key file does not hold the key the access list names")
 
+// errNotParked means a key was not stored because parkKey failed.
+var errNotParked = errors.New("club: no room for another key of the epoch, and the one to give up cannot be kept in the folder")
+
 // shareKeys writes copies of the keys that others, competing versions this
-// device knows, name differently than head does for the same epoch. They go
-// to root and to every device head lets read the scope, which are entitled to
-// the keys of all epochs anyway (§9). Every member that holds the key does
-// this, since the admin device that created it may be gone; a copy already
-// there is left alone.
+// device knows, name differently than head does for the same epoch. Every
+// member that holds the key does this, since the admin device that created it
+// may be gone; a copy already there is left alone. A failure keeps no other
+// copy from being written.
+//
+// The root key may always have a copy. A device gets one only if the root key
+// vouches for it: a root-signed version of the chain has the epoch and lets
+// the device read, and so does head. A version signed by an admin device is
+// not enough. Its author need not have the key (key_checks is public) and can
+// set off copies with a competing version of its own, so a revoked admin
+// could make this device believe in readers nobody gave the key to.
 func (c *Club) shareKeys(ctx context.Context, head *acl.Version, others []*acl.Version) error {
+	// The newest root-signed version is the one to ask: epochs only grow.
+	var root *acl.Version
+	for _, v := range c.chain {
+		if v.Author == acl.AuthorRoot {
+			root = v
+		}
+	}
+	var errs []error
 	for _, s := range db.Scopes {
 		for e := uint64(1); e <= head.Epochs[s]; e++ {
 			check := head.KeyChecks[s][e-1]
@@ -99,34 +117,23 @@ func (c *Club) shareKeys(ctx context.Context, head *acl.Version, others []*acl.V
 			}) {
 				continue
 			}
-			if err := c.shareKey(ctx, head, s, e, check); err != nil {
-				return err
+			recipients := map[string]string{layout.RootRecipient: c.genesis.RootAgeRecipient}
+			if root != nil && e <= root.Epochs[s] {
+				for _, id := range head.Readers(s) {
+					if root.Perm(id, s).CanRead() {
+						recipients[id] = head.Device(id).AgeRecipient
+					}
+				}
 			}
+			errs = append(errs, c.shareKey(ctx, head, s, e, recipients))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
-func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e uint64, check string) error {
-	todo := map[string]string{} // path -> age recipient
-	add := func(id, recipient string) error {
-		p, err := copyPath(s, e, id, check)
-		if err == nil && !c.shared[p] {
-			todo[p] = recipient
-		}
-		return err
-	}
-	if err := add(layout.RootRecipient, c.genesis.RootAgeRecipient); err != nil {
-		return err
-	}
-	for _, id := range head.Readers(s) {
-		if err := add(id, head.Device(id).AgeRecipient); err != nil {
-			return err
-		}
-	}
-	if len(todo) == 0 {
-		return nil
-	}
+// shareKey writes the missing copies of K(s,e) of head for recipients (age
+// recipients by id), if this device has the key.
+func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e uint64, recipients map[string]string) error {
 	k, err := c.scopeKey(ctx, head, s, e, nil)
 	if errors.Is(err, ErrMissingKey) {
 		return nil // another device has it
@@ -139,22 +146,29 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 	if err != nil {
 		return err
 	}
-	if c.shared == nil {
-		c.shared = map[string]bool{}
-	}
-	for p, recipient := range todo {
-		if !slices.Contains(files[e], p) {
-			w, err := keys.Wrap(k, recipient)
-			if err != nil {
-				return err
-			}
-			if err := c.tr.Create(ctx, p, w); err != nil && !errors.Is(err, transport.ErrExists) {
-				return err
-			}
+	var errs []error
+	for id, recipient := range recipients {
+		p, err := copyPath(s, e, id, head.KeyChecks[s][e-1])
+		if err != nil {
+			return err
 		}
-		c.shared[p] = true
+		if slices.Contains(files[e], p) {
+			continue
+		}
+		w, err := keys.Wrap(k, recipient)
+		if err == nil {
+			err = c.tr.Create(ctx, p, w)
+		}
+		if errors.Is(err, transport.ErrExists) {
+			// Written by another device just now, or no file at all, e.g. a
+			// directory with that name.
+			_, err = c.tr.Get(ctx, p)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("club: key copy %s: %w", p, err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // parkKey keeps a wrapped key of another branch that sync_keys and

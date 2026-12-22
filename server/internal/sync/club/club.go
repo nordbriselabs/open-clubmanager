@@ -75,9 +75,6 @@ type Club struct {
 	// the storage to its version, so pinning can tell a named file that does
 	// not verify from one still syncing.
 	aclSeen map[[32]byte]uint64
-	// shared are the copies of scope keys known to be in the folder
-	// (shareKeys), so that not every refresh lists them.
-	shared map[string]bool
 	// fork is the undecided ACL fork this device knows, or nil (§8.3). While
 	// it is set no ACL version is written without the root key and no data is
 	// exchanged.
@@ -440,9 +437,10 @@ type RefreshResult struct {
 	// BadKeys lists key files that do not decrypt or do not match the key
 	// check in the ACL: a security warning.
 	BadKeys []KeyRef
-	// CopyErr is why this device could not write the copies of keys other
-	// devices need (§9). It keeps nothing else from working and the next
-	// refresh tries again.
+	// CopyErr is why this device could not write key copies (§9): for other
+	// devices, or of a key it had to make room for, whose epoch is then in
+	// BadKeys. It keeps nothing else from working and the next refresh tries
+	// again.
 	CopyErr error
 }
 
@@ -661,7 +659,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 			return nil, err
 		}
 		if status == StatusMember {
-			res.CopyErr = c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain))
+			res.CopyErr = errors.Join(res.CopyErr, c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain)))
 		}
 		if head.IsAdmin(c.dev.ID) {
 			if err := c.syncInviteMarkers(ctx); err != nil {
@@ -776,7 +774,17 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, lost []*acl.Vers
 			case err != nil:
 				return err
 			}
-			if err := c.storeKey(ctx, s, e, wrapped, false); err != nil {
+			err = c.storeKey(ctx, s, e, wrapped, false)
+			if errors.Is(err, errNotParked) {
+				// Only this epoch waits: someone may have taken the name of the
+				// copy on purpose, and that must not stop everything else.
+				res.CopyErr = errors.Join(res.CopyErr, err)
+				if !skippedEpoch(c.chain, s, e) {
+					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
+				}
+				continue
+			}
+			if err != nil {
 				return err
 			}
 		}
