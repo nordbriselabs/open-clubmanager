@@ -271,7 +271,9 @@ func (s *Snapshot) Encode() ([]byte, error) { return json.Marshal(s) }
 
 // DecodeSnapshot parses a snapshot plaintext strictly and checks it against
 // the local schema: every row and pending change belongs to scope, has the
-// table's primary key and names only known columns. Purge marks and purge
+// table's primary key, names only known columns and holds only values the
+// tables of the snapshot's schema version and of this app can hold
+// (CheckValues). Purge marks and purge
 // changes must meet the rules of §15.3 for the snapshot's schema version
 // (allowlist and admitted form; ErrInvalidPurge), and a purged row carries
 // its tombstone with the clock of the purge.
@@ -299,6 +301,9 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 			set[c] = cell.V
 		}
 		o := op.Op{T: r.T, PK: r.PK, HLC: "000000000000-0000", Set: set}
+		if err := CheckValues(schema, o.T, o.Set); err != nil {
+			return nil, err
+		}
 		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
 		}
@@ -321,6 +326,9 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 			return nil, fmt.Errorf("%w: snapshot pending %s set: %v", ErrInvalidOp, ch.T, err)
 		}
 		o := op.Op{T: ch.T, PK: ch.PK, HLC: ch.Clock.HLC, Set: ch.Set, Purge: ch.Purge}
+		if err := CheckValues(schema, o.T, o.Set); err != nil {
+			return nil, err
+		}
 		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
 		}

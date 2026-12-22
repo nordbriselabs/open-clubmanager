@@ -905,6 +905,11 @@ A segment is **accepted** only if all of these hold:
    maximum HLCs in the batch.
 9. The batch is non-empty, every op is well-formed
    ([§10](#10-change-operations)), and every op targets a table of `scope`.
+   No op sets a value that the fixed rules of its table refuse in the
+   segment's schema version: `null` in a `NOT NULL` column, a value outside a
+   `CHECK`, or in a numeric column a text that SQLite reads as an infinite
+   number (such as `1e999`, which [§10](#10-change-operations) does not allow
+   as a number either).
 10. `schema` <= the local app's schema version. If not, the stream waits and
     the user is asked to update ([§16](#16-schema-evolution)).
 11. Every op with `purge` meets the validity rules of
@@ -918,6 +923,35 @@ Handling failures:
   quarantining. Admin devices show a security warning.
 - **7, 10, or missing files needed to verify a cutoff prefix:** the stream
   waits; this is not an error.
+- **An error of the local database** (disk full, file locked or damaged) says
+  nothing about the segment. It aborts the run, which is repeated later, and
+  never counts against the stream.
+
+**Values (rule 9).** The verdict depends only on the segment and its schema
+version. It is reached before anything is applied and before upcasting, and
+MUST NOT be derived from a failed write: a value that loses against a newer
+one, or waits for a missing row, would not fail, and devices would disagree.
+A segment is refused as a whole. Everywhere else values enter a device, the
+same rules hold:
+
+| Path | Rule |
+|---|---|
+| Segment: on a pull, for a rebuild ([§17.4](#174-revoking-a-device)), for a replay comparison, and when checked again after a change of branch ([§8.3](#83-concurrent-acl-edits)) | Refused by rule 9. If a rebuild has to reach a segment that an app version without this rule had applied, it reaches only the one before it. |
+| Values after upcasting | They must meet the rules of the reader's own version. If only these fail, the upcaster of the reading app is at fault: the stream waits for an update and is not quarantined. |
+| Snapshot, rows and `pending` ([§15.1](#151-snapshots)) | One invalid value makes the snapshot invalid, by the rules of its schema version or of the reader's. A device writes no periodic snapshot of a state that would be. |
+| Changes in `sync_pending`, left by an app version without this rule or taken over by a restore | A change with an invalid value is never applied, in no part, and does not stop the others. It stays, is counted among the waiting changes, and its reason names table and column. It is not blamed on its author: it no longer carries the schema version it was written with. |
+| Own changes in the outbox | Not sent, because every other device would stop the stream for good. They stay in the outbox and are counted as unsent; the others are sent. |
+| Own history and outbox in a rebuild | An invalid change is put into `sync_pending` instead of being applied, and stays where it is as well. |
+
+The store cannot write such values itself: every op is recorded in the
+transaction of the local write, which the same table rules guard.
+
+*(Added with #524, without a new format or schema version; see the addendum of
+[ADR 0001](adr/0001-collaboration-and-sync-architecture.md).)* An app version
+from before this rule does not quarantine such a segment: it aborts every sync
+at it, or goes past it if the value was not written. It continues after its
+update. A stream position it already reached is not taken back by the update
+alone.
 
 The latest unambiguous ACL determines revocation cutoffs, while the segment's
 `acl_version` determines historical write permission and clock epoch. Clients
@@ -1487,6 +1521,17 @@ snapshots, so joining devices always find one.
 - Every migration that changes a synced table MUST ship an **upcaster**: a
   function that converts ops of version `n-1` to version `n` (rename columns,
   set defaults, drop removed columns).
+- A migration that adds, tightens or loosens a `NOT NULL` or `CHECK` of a synced
+  table changes which segments are valid ([§13.2](#132-verification) rule 9) and
+  MUST raise the version as well. Segments keep being judged by the rules of the
+  version they name.
+  - **Loosened:** older apps wait at the new version, so they never judge the
+    new values.
+  - **Tightened:** the upcaster MUST turn every value the older version allowed
+    into an allowed one. The migration MUST do the same for the rows, and for
+    `sync_pending`, `sync_outbox` and this device's ops in `sync_history`, which
+    carry no schema version. Snapshots have no upcaster; loading older ones has
+    to convert them.
 - Columns MUST NOT be reused with a different meaning.
 - `min_schema` in the ACL lets admins force old apps to update. Devices below
   it stop writing and show an update notice.
@@ -1898,7 +1943,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`) |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
-| `sync_pending` | Received ops waiting for referenced rows |
+| `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
@@ -1920,6 +1965,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Same, with write access | Can delete files, block a stream by pre-creating an invalid file at its next immutable path, or corrupt/withhold data | Signatures and hash chains detect altered files. Missing sequence numbers are detected when a later sequence or checkpoint exists; deletion of a stream's last file cannot be detected from the share alone. A blocked stream requires device replacement and recovery of unsent local operations ([§17.4](#174-revoking-a-device)). Devices keep local copies only of scopes they can read; keep independent backups. |
 | Network attacker on WebDAV | Could steal credentials or impersonate the WebDAV server over an unprotected connection | HTTPS with certificate and hostname validation is mandatory; reject downgrade redirects and do not forward credentials across origins ([§18.3](#183-webdavtransport)). |
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
+| Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app keeps its position until a rebuild; if it is an admin device and revokes the author, the cutoff may include the segment, and devices that refuse it stay behind in that stream. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |

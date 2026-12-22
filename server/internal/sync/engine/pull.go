@@ -172,9 +172,11 @@ const (
 type checked struct {
 	verdict verdict
 	reason  string
-	hdr     *segment.Header
-	hash    string
-	ops     []op.Op
+	// badValue: rejected for a value the segment's schema version refuses.
+	badValue bool
+	hdr      *segment.Header
+	hash     string
+	ops      []op.Op
 	// clockEpoch of the scope in the segment's ACL version (§12).
 	clockEpoch uint64
 }
@@ -493,6 +495,14 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if len(ops) == 0 {
 		return no(reject, "empty segment")
 	}
+	// Rule 9, values: by the rules of the segment's schema version, so before
+	// upcasting. The verdict depends on nothing else, in particular not on
+	// whether a value would be written, lose or wait on this device.
+	for i := range ops {
+		if err := replica.CheckValues(h.Schema, ops[i].T, ops[i].Set); err != nil {
+			return &checked{verdict: reject, reason: err.Error(), badValue: true}, nil
+		}
+	}
 	ops, err = upcastOps(h.Schema, ops)
 	if err != nil {
 		return no(reject, "%v", err)
@@ -504,6 +514,11 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		if err := replica.Validate(ctx, e.DB, h.Schema, s, &ops[i]); err != nil {
 			if errors.Is(err, replica.ErrInvalidPurge) {
 				return no(fatal, "%v", err)
+			}
+			if errors.Is(err, replica.ErrInvalidValue) {
+				// Valid as written, but not after upcasting: the upcaster of
+				// this app lacks a case. The author did nothing wrong.
+				return no(wait, "%v: this app version cannot store it: please update the app", err)
 			}
 			return no(reject, "%v", err)
 		}

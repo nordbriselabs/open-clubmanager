@@ -363,12 +363,13 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // ACL version the head and its epoch the head's. It writes nothing, and
 // returns false, while the outbox holds changes of the scope (the local
 // state then has changes that are in no segment), when a frontier is not
-// allowed, or while purges are gated and the state holds one (no device of
-// this version would use the snapshot). It also writes none that this device
-// would not use itself after an ACL fork (branchSnapshot), and none while a
-// snapshot it wrote before with the same frontiers and ACL version is in the
-// folder: another one would say the same, whatever keeps that one from
-// counting, and the scope would be due again on every sync.
+// allowed, while purges are gated and the state holds one, or when the state
+// holds an invalid value (Snapshot.CheckValues): no device of this version
+// would use the snapshot. It also writes none that this device would not use
+// itself after an ACL fork (branchSnapshot), and none while a snapshot it
+// wrote before with the same frontiers and ACL version is in the folder:
+// another one would say the same, whatever keeps that one from counting, and
+// the scope would be due again on every sync.
 func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte) (bool, error) {
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
@@ -383,6 +384,11 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		state, err := replica.ReadState(ctx, tx, s)
 		if err != nil || (!applyPurges && state.HasPurges()) {
 			return nil, nil, err
+		}
+		if state.CheckValues() != nil {
+			// Kept from before the check of §13.2 rule 9: no device would use
+			// the snapshot.
+			return nil, nil, nil
 		}
 		return streams, state, nil
 	}

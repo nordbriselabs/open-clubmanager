@@ -505,3 +505,12 @@ See `server/internal/handlers/prerestore.go`.
    `compatOps` and `checkCompatState` in
    `server/internal/sync/engine/upcast_every_schema_test.go` with what the new
    version can write; the test fails until then.
+6. A new or changed `NOT NULL` or `CHECK` on a synced table also needs an entry
+   in `valueRules` (`server/internal/sync/replica/values.go`), and the last
+   migration of the version before goes into `lastMigration` in
+   `values_test.go`. `TestValueRulesMatchTables` compares the rules with the
+   tables of every sync schema version and fails until then. For a tightened
+   rule, the migration and the upcaster have to convert existing values
+   (`docs/sync-protocol.md` §16). `UNIQUE` indexes, triggers, `STRICT` and
+   generated columns are not allowed on synced tables: a violation would stop
+   the sync.

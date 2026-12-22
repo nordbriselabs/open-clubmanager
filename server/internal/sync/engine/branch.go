@@ -90,6 +90,8 @@ type segmentRef struct {
 type segmentCheck struct {
 	// valid: the segment passes §13.2 on its own (all rules but the cutoffs).
 	valid bool
+	// badValue: it is invalid for a value its table refuses (rule 9).
+	badValue bool
 	// prev is the hash its header names for the segment before it, or "".
 	prev string
 	// clockEpoch of the scope in the ACL version it names, when valid.
@@ -131,7 +133,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 				if c.verdict == wait {
 					return segmentCheck{}, false, nil
 				}
-				res.valid, res.clockEpoch = c.verdict == accept, c.clockEpoch
+				res.valid, res.badValue, res.clockEpoch = c.verdict == accept, c.badValue, c.clockEpoch
 			}
 		}
 	}
@@ -147,6 +149,8 @@ type streamCheck struct {
 	// segment before it: the stream counts up to there at most.
 	invalid uint64
 	prev    string
+	// badValue: the segment at invalid fails for a value only.
+	badValue bool
 	// stale: a valid segment was applied with another clock epoch than the
 	// selected chain gives it (§12).
 	stale bool
@@ -164,7 +168,7 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 			return out, err
 		}
 		if !c.valid {
-			out.invalid, out.prev = seq, c.prev
+			out.invalid, out.prev, out.badValue = seq, c.prev, c.badValue
 		} else if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
 			out.stale = true
 		}
@@ -403,9 +407,13 @@ func (e *Engine) recheckScope(ctx context.Context, chain []*acl.Version, from ui
 // capNeed lowers the positions need a rebuild of scope s has to reach to the
 // segments that count under chain. A segment that cannot be checked lowers
 // nothing: the rebuild then waits instead of losing it.
+//
+// Without a lost branch only one thing can make an applied segment not
+// count: an app version without the check accepted a value the tables refuse
+// (§13.2 rule 9). No base would ever reach such a segment.
 func (e *Engine) capNeed(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) error {
 	lost, err := e.lostBranches(ctx, chain)
-	if err != nil || lost.from == 0 {
+	if err != nil {
 		return err
 	}
 	for d, t := range need {
@@ -416,7 +424,7 @@ func (e *Engine) capNeed(ctx context.Context, chain []*acl.Version, s db.Scope, 
 		if err != nil {
 			return err
 		}
-		if c.invalid > 0 {
+		if c.invalid > 0 && (lost.from > 0 || c.badValue) {
 			need[d] = target{seq: c.invalid - 1, hash: c.prev}
 		}
 	}
