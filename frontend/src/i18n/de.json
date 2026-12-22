@@ -942,13 +942,65 @@
         },
         "recover": {
             "title": "Notfallschlüssel verwenden",
-            "intro": "Nur verwenden, wenn kein Gerät mit der Rolle Vorstand mehr verfügbar ist. Dieses Gerät wird danach ein Vorstandsgerät.",
+            "intro": "Verwende den Notfallschlüssel, wenn kein Gerät mit der Rolle Vorstand mehr verfügbar ist, oder noch einmal, nachdem du ein verlorenes oder nicht mehr vertrauenswürdiges Vorstandsgerät entfernt hast. Dieses Gerät ist danach ein Vorstandsgerät.",
+            "introFork": "Verwende den Notfallschlüssel am besten auf einem Vorstandsgerät: Das Gerät, auf dem du ihn verwendest, hat danach die Rolle Vorstand. Die gewählte Liste gilt dann für alle Geräte. Könnte ein entferntes oder nicht mehr vertrauenswürdiges Gerät die Ursache sein, entziehe der Person zuerst beim Cloud-Anbieter den Zugriff auf den Ordner.",
+            "stale": "Die gewählte Liste gibt es nicht mehr. Es wurde nichts geändert. Beim nächsten Klick liest die App den Ordner neu: Gibt es mehrere Listen, wählst du wieder. Gibt es nur noch eine, wird der Notfallschlüssel sofort für sie verwendet, ohne dass du sie vorher siehst.",
+            "staleLocalData": "Dabei werden auch die Vereinsdaten auf diesem Gerät ersetzt.",
+            "staleConfirm": "Ich bin einverstanden, dass dann sofort wiederhergestellt wird.",
+            "submitFork": "Gewählte Liste verwenden",
+            "afterRemove": "Entfernst du ein Vorstandsgerät, dem ihr nicht mehr vertraut, oder nimmst du ihm die Rolle Vorstand, entziehe der Person danach beim Cloud-Anbieter den Zugriff auf den Ordner und verwende dann den Notfallschlüssel noch einmal. Sonst kann das entfernte Gerät den Datenaustausch wieder anhalten.",
+            "deviceRemoved": "Dieses Gerät ist in der Geräteliste entfernt. Es wurde nichts geändert. Verwende den Notfallschlüssel auf einem Gerät, das noch Zugriff hat.",
+            "notice": {
+                "found": "Es gibt mehrere Gerätelisten. Bitte wähle oben, welche gelten soll.",
+                "changed": "Die Gerätelisten haben sich geändert und wurden neu geladen. Bitte wähle oben noch einmal.",
+                "gone": "Es gibt nur noch eine Geräteliste, vielleicht hat schon jemand entschieden. Prüfe sie unter „Personen & Geräte“, bevor du den Notfallschlüssel verwendest.",
+                "open": "Es ist noch nichts entschieden: Inzwischen ist eine weitere Liste dazugekommen. Bitte wähle oben noch einmal."
+            },
             "kitLabel": "Notfallschlüssel",
             "kitHelp": "Den ganzen Text einfügen oder abtippen. Wichtig sind die Zeilen „club-id“, „root-sign-key“, „root-age-key“ und „check“.",
             "submit": "Verein wiederherstellen",
-            "done": "Du bist jetzt Vorstand. Entferne Geräte, die verloren gegangen sind.",
+            "done": "Der Notfallschlüssel wurde angenommen. Dieses Gerät ist jetzt ein Vorstandsgerät. Prüfe die Geräteliste und entferne Geräte, die verloren gegangen sind.",
             "reminder": "Der Notfallschlüssel bleibt gültig. Bewahre ihn wieder sicher auf.",
             "toPeople": "Zu Personen & Geräte"
+        },
+        "fork": {
+            "title": "Sicherheitswarnung: Der Datenaustausch steht, weil es mehrere Gerätelisten gibt.",
+            "what": "Zwei Vorstandsgeräte haben unabhängig voneinander geändert, wer Zugriff hat. Das kann ein Versehen sein, oder ein früheres Vorstandsgerät versucht, seine Entfernung oder den Verlust der Rolle rückgängig zu machen. Welche Liste gilt, kann die App nicht selbst entscheiden.",
+            "kept": "Du kannst weiterarbeiten. Deine Änderungen bleiben auf diesem Gerät gespeichert. Ausgetauscht werden sie erst nach der Entscheidung, und nur, wenn dieses Gerät dann noch die Rechte dafür hat.",
+            "kitOnly": "Entscheiden kann nur, wer den Notfallschlüssel hat. Ohne ihn gibt es keinen Ausweg.",
+            "kitAgain": "Der Notfallschlüssel wurde schon für mehrere dieser Listen verwendet. Deshalb wird er noch einmal gebraucht, für die richtige Liste. Ohne ihn gibt es keinen Ausweg.",
+            "resolve": "Mit Notfallschlüssel entscheiden",
+            "left": "Am {{time}} hat dieses Gerät zu einer anderen Geräteliste gewechselt, weil sie mit dem Notfallschlüssel ausgewählt wurde. Welche Geräte Zugriff haben, kann sich dadurch geändert haben. Bitte prüfe die Geräteliste.",
+            "toDevices": "Geräteliste prüfen",
+            "choose": "Welche Geräteliste soll gelten?",
+            "howToChoose": "Vergleiche die Listen mit den anderen im Vorstand, am besten am Telefon. Eine Liste ist nur richtig, wenn beides stimmt:",
+            "ruleRemoved": "Alle verlorenen, gestohlenen und ausgeschiedenen Geräte sind entfernt.",
+            "ruleKnown": "Jedes Gerät mit Zugriff ist euch bekannt, gehört noch dazu und hat die richtige Rolle. Ein unbekanntes oder doppeltes Gerät spricht gegen die Liste.",
+            "ids": "Es zählt die Kennung, nicht der Name: Eine Liste kann auch die Namen von Personen und Geräten ändern, auch den Namen der Person, die sie geändert hat. Jede Person kann ihre Kennung selbst nachsehen: Auf ihrem Gerät steht in diesem Dialog „Dieses Gerät“ dabei.",
+            "notShown": "Die App zeigt noch nicht, ob eine Liste die Rechte einer Rolle oder den Schlüssel eines neu aufgenommenen Geräts geändert hat.",
+            "ownMayBeWrong": "Die Liste, der dieses Gerät folgt, kann falsch sein: Vielleicht hat es von einer Entfernung noch nichts erfahren.",
+            "truncated": "Achtung: Es gibt mehr Listen, als hier zu sehen sind. Die richtige kann fehlen. Wähle nur, wenn du die richtige Liste sicher erkennst.",
+            "option": "Liste {{number}},",
+            "by": "zuerst geändert von:",
+            "byKit": "zuerst geändert mit dem Notfallschlüssel",
+            "later": "Weitere Änderungen danach: {{count}}.",
+            "unknownRole": "Unbekannte Rolle:",
+            "unknownPerson": "unbekannt",
+            "own": "Dieses Gerät folgt dieser Liste",
+            "time": "Zuerst geändert am {{time}} (laut Uhr jenes Geräts, nicht geprüft).",
+            "activeDevices": "Haben Zugriff",
+            "removedDevices": "Entfernt",
+            "noDevices": "keine",
+            "thisDevice": "Dieses Gerät",
+            "deviceId": "Kennung:",
+            "diff": {
+                "name": "Unterschied: heißt in einer anderen Liste",
+                "active": "Unterschied: hat in einer anderen Liste Zugriff",
+                "removed": "Unterschied: in einer anderen Liste entfernt",
+                "missing": "Unterschied: fehlt in einer anderen Liste",
+                "role": "Unterschied: hat in einer anderen Liste eine andere Rolle"
+            },
+            "meRemoved": "In dieser Liste ist dieses Gerät entfernt. Ist sie die richtige, verwende den Notfallschlüssel auf einem Gerät, das darin noch Zugriff hat."
         },
         "settings": {
             "tabs": {
@@ -975,7 +1027,7 @@
             "rolesTitle": "Was die Rollen dürfen",
             "rolesFixed": "Die fünf Rollen sind fest vorgegeben.",
             "emergencyTitle": "Notfallschlüssel",
-            "emergencyText": "Mit dem Notfallschlüssel kommt ihr wieder an eure Daten, wenn kein Gerät des Vorstands mehr verfügbar ist. Er wurde bei der Einrichtung ausgedruckt."
+            "emergencyText": "Mit dem Notfallschlüssel kommt ihr wieder an eure Daten, wenn kein Gerät des Vorstands mehr verfügbar ist. Ihr braucht ihn auch, wenn es mehrere Gerätelisten gibt, und noch einmal, nachdem ihr ein verlorenes Vorstandsgerät entfernt habt. Er wurde bei der Einrichtung ausgedruckt."
         },
         "invite": {
             "open": "Einladungen",
@@ -1200,7 +1252,10 @@
             "NEWER_INVITE_CODE": "Für diese Einladung ist eine neuere App-Version nötig. Bitte aktualisiere Open ClubManager.",
             "REVEAL_PENDING": "Das neue Gerät hat noch nicht geantwortet. Warte einen Moment und versuch es dann noch einmal.",
             "OUTDATED_REQUEST": "Diese Anfrage stammt von einer älteren App-Version. Bitte auf dem neuen Gerät die App aktualisieren und den Beitritt neu starten.",
-            "FOREIGN_FILE": "Sicherheitswarnung: Eine fremde Datei liegt im Ordner. Diese Anfrage kann nicht bestätigt werden."
+            "FOREIGN_FILE": "Sicherheitswarnung: Eine fremde Datei liegt im Ordner. Diese Anfrage kann nicht bestätigt werden.",
+            "ACL_FORK": "Das geht gerade nicht, weil es mehrere Gerätelisten gibt. Zuerst muss jemand mit dem Notfallschlüssel entscheiden, welche gilt.",
+            "ACL_BRANCH_UNKNOWN": "Die gewählte Geräteliste gibt es nicht mehr. Es wurde nichts geändert. Bitte wähle noch einmal.",
+            "KEY_CONFLICT": "Im Speicherort liegt eine Schlüsseldatei, die nicht von diesem Gerät stammt. Die Geräteliste wurde deshalb nicht geändert. Versuch es noch einmal. Kommt die Meldung wieder, prüft, wer auf den Ordner zugreifen kann."
         }
     },
     "auth": {

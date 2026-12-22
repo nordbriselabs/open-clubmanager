@@ -4,6 +4,36 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – mehrere Gerätelisten halten den Datenaustausch an
+
+**Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die einem nicht mehr vertrauenswürdigen Gerät den Zugriff oder die Rolle Vorstand entzogen haben
+**Aufwand:** ca. 10 Minuten, ihr braucht den Notfallschlüssel
+
+### Was ändert sich?
+
+Haben zwei Vorstandsgeräte unabhängig voneinander geändert, wer Zugriff hat, gibt es zwei Gerätelisten. Frühere Versionen haben sich stillschweigend für eine davon entschieden. Das konnte die falsche sein, zum Beispiel die eines entfernten Geräts. Ab dieser Version hält der Datenaustausch in diesem Fall an, bis jemand mit dem [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) die richtige Liste gewählt hat.
+
+Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann steht der Datenaustausch nach dem Update, bis der Notfallschlüssel einmal verwendet wurde. Bis dahin arbeitet jedes Gerät mit seinen Daten weiter und behält seine Änderungen. Die Änderungen eines Geräts, das in der gewählten Liste entfernt ist oder weniger Rechte hat, übernehmen die anderen danach nicht oder nur zum Teil.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+2. Nachsehen, wo der Notfallschlüssel liegt. Ohne ihn lässt sich ein angehaltener Datenaustausch nicht wieder starten.
+
+### Nach dem Update
+
+1. Zeigt die App „Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“, geht nach der [Anleitung zum Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) vor. Sonst ist nichts zu tun.
+2. Habt ihr früher ein Vorstandsgerät entfernt, dem ihr nicht mehr vertraut, oder ihm die Rolle Vorstand entzogen: Prüft, dass die Person keinen Zugriff mehr auf den Ordner hat, und [verwendet den Notfallschlüssel dann noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden, aber möglichst bald. Liegt im Ordner eine störende Schlüsseldatei, überspringen aktualisierte Geräte beim Entfernen eines Geräts eine Schlüsselnummer. Ein Vorstandsgerät mit einer älteren Version kann danach unter Umständen keine neuen Geräte mit Leserecht aufnehmen, bis es selbst aktualisiert ist. Der übrige Abgleich läuft weiter.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Die ältere Version hält bei mehreren Gerätelisten nicht an.
+
 ## Nächste Version – sicherer Beitritt, zuerst alle Vorstandsgeräte aktualisieren
 
 **Betrifft:** nur Zusammenarbeit, und nur wenn gerade jemand eingeladen ist oder beitritt

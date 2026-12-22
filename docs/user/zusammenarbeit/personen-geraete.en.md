@@ -61,6 +61,9 @@ Afterwards:
 - Changes it makes from now on are **ignored** by everyone.
 - What is **already** stored on the device cannot be deleted.
 
+!!! warning "Was it a board device? Use the emergency key afterwards"
+    If a **board device** was lost or stolen or is no longer trusted: first remove the device here, then take away the person's access to the shared folder at your cloud provider, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device). Otherwise the removed device can stop data exchange for the whole club. This also applies if the device only had the board role earlier, or if you take that role away because you no longer trust the person.
+
 !!! danger "Loss or theft: report the data breach"
     If a device with member data gets lost, this may be a data breach that must be reported to the data protection authority within **72 hours** (Art. 33 GDPR). Disk encryption reduces the risk considerably.
 

@@ -193,7 +193,44 @@ const SHOTS = [
     ['profile', '/profile', async (page) => {
         await page.getByRole('heading', { name: t('profile.changePassword.title') }).waitFor();
     }],
+    // The choice between two device lists. The docs database has no club, so the
+    // status is made up here. Keep it last: the app then believes it is in a club.
+    ['collaboration-fork', '/collaboration', async (page) => {
+        await page.route('**/api/v2/collaboration/status', (route) => route.fulfill({ json: forkStatus() }));
+        await navigate(page, '/collaboration/recover');
+        await page.getByRole('heading', { name: t('collaboration.fork.choose') }).waitFor();
+    }, { fullPage: true }],
 ];
+
+/** Status of a made-up club in which a removed board device wrote a second device list. */
+function forkStatus() {
+    const [chair, deputy, treasurer] = LANG === 'de'
+        ? [['Petra Beispiel', 'Laptop Petra'], ['Max Muster', 'Laptop Max'], ['Kim Kassier', 'PC Kasse']]
+        : [['Pat Example', 'Laptop Pat'], ['Max Sample', 'Laptop Max'], ['Kim Cash', 'Treasurer PC']];
+    // Made-up ids in the format of real ones.
+    const [chairId, deputyId, treasurerId] = ['k3vq7mzt2hbx5nwrd6yfacgj4e', 'w5rj2cxp7tkd4gqnz3mhvybf6a', 'b7hy4fnqs2wm6xtdk5zcrgjv3i'];
+    const device = ([person, deviceName], deviceId, role, active, me = false) => ({ deviceId, person, deviceName, role, active, me });
+    const list = (deputyActive) => [
+        device(chair, chairId, 'board', true, true),
+        device(treasurer, treasurerId, 'treasurer', true),
+        device(deputy, deputyId, 'board', deputyActive),
+    ];
+    const branch = (id, own, [author], authorDeviceId, createdAt, devices) =>
+        ({ id, version: 4, own, author, authorDeviceId, createdAt, devices });
+    return {
+        mode: 'member', locked: false, isAdmin: true, role: 'board', person: chair[0], deviceName: chair[1],
+        permissions: Object.fromEntries(['membersCore', 'membersContact', 'membersBank', 'finance', 'inventory', 'admin'].map((area) => [area, 'write'])),
+        syncing: false, pendingChanges: 3, pendingRequests: 0, conflicts: 0, lostChanges: 0, badKeys: 0, waitingStreams: 0,
+        quarantinedStreams: 0, waitingChanges: 0, incompleteAreas: 0, clockWarnings: 0, purges: [], voidRuns: [],
+        aclFork: {
+            version: 4, rootConflict: false, truncated: false,
+            branches: [
+                branch('a', true, chair, chairId, '2026-10-30T17:12:00Z', list(false)),
+                branch('b', false, deputy, deputyId, '2026-10-30T18:40:00Z', list(true)),
+            ],
+        },
+    };
+}
 
 /** Replaces the displayed database path; only the DOM changes, not the app state. */
 async function maskDbPath(page) {

@@ -52,6 +52,9 @@ An icon in the header shows the state of collaboration:
 !!! warning "“… device(s) sent changes they were not allowed to make”"
     Only devices with the **board** role see this security warning. The changes were **not applied**, your data is unchanged. Check under [People & devices](personen-geraete.md) whether all devices still belong to the club, and remove a device you don't know. If the [recovery kit](notfallschluessel.md) was used recently, they may also be honest changes: ask the person before you remove the device.
 
+!!! danger "“Data exchange has stopped because there are several device lists”"
+    All devices see this security warning. You can keep working, and every device keeps its changes. Data is only exchanged again once someone has decided with the emergency key which list applies: [what to do](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
+
 **Synchronize now** starts the exchange immediately.
 
 !!! info "How fast do changes arrive?"

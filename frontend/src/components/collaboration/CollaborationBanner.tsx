@@ -1,8 +1,9 @@
 import React from 'react';
-import { Alert, Button } from '@mui/material';
+import { Alert, Button, Stack } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useCollaboration } from '../../context/CollaborationContext';
+import AclForkAlert from './AclForkAlert';
 
 /** Shows above every page while this device cannot work normally in its club. */
 export default function CollaborationBanner() {
@@ -21,7 +22,15 @@ export default function CollaborationBanner() {
         );
     }
 
-    if (status.syncBlocked) return <Alert severity="error" sx={{ mb: 2 }}>{t('collaboration.status.syncBlocked')}</Alert>;
+    if (status.syncBlocked || status.aclFork) {
+        return (
+            <Stack spacing={1} sx={{ mb: 2 }}>
+                {status.mode === 'revoked' && <Alert severity="error">{t('collaboration.status.revoked')}</Alert>}
+                {status.syncBlocked && <Alert severity="error">{t('collaboration.status.syncBlocked')}</Alert>}
+                {status.aclFork && <AclForkAlert fork={status.aclFork} onResolve={() => navigate('/collaboration/recover')} />}
+            </Stack>
+        );
+    }
     if (status.mode === 'joining') {
         return (
             <Alert severity="info" sx={{ mb: 2 }}

@@ -4,6 +4,36 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – several device lists stop data exchange
+
+**Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or the board role away from a device they no longer trust
+**Effort:** about 10 minutes, you need the emergency key
+
+### What changes?
+
+If two board devices changed independently who has access, there are two device lists. Earlier versions silently settled on one of them. That could be the wrong one, for example the list of a removed device. From this version on, data exchange stops in this case until someone has chosen the right list with the [emergency key](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
+
+This also applies if it happened in your club earlier: data exchange then stops after the update until the emergency key was used once. Until then every device keeps working with its data and keeps its changes. If a device is removed or has fewer permissions in the chosen list, the others afterwards don't take over its changes, or only some of them.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+2. Check where the emergency key is kept. Without it, stopped data exchange cannot be started again.
+
+### After the update
+
+1. If the app shows "Data exchange has stopped because there are several device lists", follow the [instructions for the emergency key](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped). Otherwise there is nothing to do.
+2. If you removed a board device earlier that you no longer trust, or took the board role away from it: check that the person can no longer reach the folder, and then [use the emergency key once more](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device).
+
+### Collaboration
+
+The devices don't have to update at the same time, but should do so soon. If a key file in the folder is in the way, updated devices skip a key number when a device is removed. After that, a board device with an older version may not be able to admit new devices with read access until it is updated itself. The rest of the sync goes on.
+
+### Back to the old version
+
+Install the older version and restore the backup from before the update.
+Changes since the update are lost. The older version does not stop when there are several device lists.
+
 ## Next version – safer joining, update all board devices first
 
 **Affects:** collaboration only, and only while someone is invited or joining

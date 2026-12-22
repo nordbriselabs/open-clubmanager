@@ -24,6 +24,10 @@ export interface CollaborationStatus {
     storageError?: boolean;
     /** Sync is blocked after restoring a backup whose sync state could not be checked. */
     syncBlocked?: 'unverified' | 'other_club' | 'other_device' | 'acl_mismatch' | 'stream_mismatch';
+    /** Competing versions of the access list: nothing is exchanged until the recovery kit decides. */
+    aclFork?: AccessListFork;
+    /** When this device last left accepted versions of the access list, because the recovery kit chose another branch. */
+    aclBranchLeftAt?: string;
     deviceId?: string;
     person?: string;
     deviceName?: string;
@@ -52,6 +56,32 @@ export interface CollaborationStatus {
     purges: PurgeListEntry[];
     /** Change files without authority that this device passed over. */
     voidRuns: VoidRun[];
+}
+
+/** Undecided fork of the access list (docs/sync-protocol.md §8.3). */
+export interface AccessListFork {
+    version: number;
+    /** The recovery kit was already used for several of the branches. */
+    rootConflict: boolean;
+    /** The branch this device follows first, if it follows one. */
+    branches: AccessListBranch[];
+    /** There are more branches than listed. */
+    truncated: boolean;
+}
+
+export interface AccessListBranch {
+    /** Names the branch in `aclBranch`: the hash of its newest version, so the same id always means the same content. */
+    id: string;
+    version: number;
+    /** This device follows the branch. */
+    own: boolean;
+    /** Device that signed the competing version, or `root` for the recovery kit. */
+    authorDeviceId: string;
+    author?: string;
+    /** Time of the author's clock, not verified. */
+    createdAt: string;
+    /** Device list of the newest version, removed devices included. */
+    devices: ClubDevice[];
 }
 
 /** Consecutive change files of one device and area that do not count; `warning` is only set on admin devices. */
@@ -155,7 +185,8 @@ export interface SyncConflict {
 
 /** Error with the stable code the backend sends (e.g. LOCAL_DATA, WRONG_SAFETY_CODE). */
 export class CollaborationError extends Error {
-    constructor(public code: string, message: string) {
+    /** `aclFork`: with ACL_FORK, the branches to choose from. */
+    constructor(public code: string, message: string, public aclFork?: AccessListFork) {
         super(message);
     }
 }
@@ -165,8 +196,8 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
         return (await fn()).data;
     } catch (e) {
         if (axios.isAxiosError(e)) {
-            const data = e.response?.data as { code?: string; error?: string } | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message);
+            const data = e.response?.data as { code?: string; error?: string; aclFork?: AccessListFork } | undefined;
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork);
         }
         throw e;
     }
@@ -207,6 +238,8 @@ export const getJoinState = () => call(() => api.get<JoinState>('/collaboration/
 
 export const recoverClub = (req: {
     folder?: string; recoveryKit: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;
+    /** During a fork of the access list: id of the branch the person chose. */
+    aclBranch?: string;
 }) => call(() => api.post<CollaborationStatus>('/collaboration/recover', req));
 
 export const listInvites = () => call(() => api.get<ClubInvite[]>('/collaboration/invites'));
