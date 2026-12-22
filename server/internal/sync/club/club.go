@@ -460,21 +460,16 @@ func (c *Club) Refresh(ctx context.Context) (*RefreshResult, error) {
 	return c.refresh(ctx)
 }
 
-func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) { return c.refreshOwn(ctx, nil) }
+func (c *Club) refresh(ctx context.Context) (*RefreshResult, error) {
+	return c.refreshOwn(ctx, nil, nil)
+}
 
-// refreshOwn is refresh right after this device published own, or with nil.
-// If own follows the accepted head, it is accepted first: this device knows
-// its own version before it can see a competing one, so a fork found now
-// does not take it off its own branch.
-func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult, error) {
-	if c.status == "" {
-		// This device left the club (cancelled or rejected join).
-		return nil, ErrNoClub
-	}
-	if c.blocked != "" {
-		return nil, ErrSyncBlocked
-	}
-	if err := c.checkRemoteGenesis(ctx); err != nil {
+// resolve reads the ACL files in the folder and resolves them together with
+// the versions this device remembers. It changes nothing. own is as in
+// refreshOwn.
+func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, error) {
+	found, err := c.checkRemoteGenesis(ctx)
+	if err != nil {
 		return nil, err
 	}
 	cands, err := c.remoteCandidates(ctx)
@@ -512,7 +507,6 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 	if err != nil {
 		return nil, err
 	}
-	chain := resolved.Chain
 	pinned := pinnedAt.Valid
 	if pinned {
 		// After pinning the checkpoint, its ACL version is kept unless the
@@ -521,10 +515,34 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 		if err != nil {
 			return nil, err
 		}
-		if err := checkPinnedChain(c.chain, chain, version, sum); err != nil {
+		if err := checkPinnedChain(c.chain, resolved.Chain, version, sum); err != nil {
 			return nil, err
 		}
 	}
+	return &folderState{Resolution: resolved, cands: cands, read: found && len(cands) > 0, required: required, pinned: pinned}, nil
+}
+
+// refreshOwn is refresh right after this device published own, or with nil.
+// If own follows the accepted head, it is accepted first: this device knows
+// its own version before it can see a competing one, so a fork found now
+// does not take it off its own branch. use may refuse what was read before
+// anything is changed (recovery.check).
+func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) (*RefreshResult, error) {
+	if c.status == "" {
+		// This device left the club (cancelled or rejected join).
+		return nil, ErrNoClub
+	}
+	if c.blocked != "" {
+		return nil, ErrSyncBlocked
+	}
+	resolved, err := c.resolve(ctx, own)
+	if err != nil {
+		return nil, err
+	}
+	if err := use.check(resolved); err != nil {
+		return nil, err
+	}
+	chain, cands, required, pinned := resolved.Chain, resolved.cands, resolved.required, resolved.pinned
 	// A device that joined with an invite stays "joining" until it pinned
 	// its checkpoint (ADR 0005, section 5), also once an ACL version lists
 	// it active. The duty is stored when joining and does not depend on the
@@ -590,6 +608,10 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 		status = StatusJoining
 	}
 	res.Head = head
+	// A confirmed recovery may still be refused after this refresh, and then
+	// it must not have touched the folder. The refresh after the new version
+	// is published, or the next sync, does the upkeep left out here.
+	upkeep := use == nil || !use.confirmed
 	// Only a device with a pending join (the duty, nothing pinned) can have
 	// its request rejected; leaving removes its local club state.
 	if awaitsCheckpoint && status == StatusJoining && c.status == StatusJoining {
@@ -605,7 +627,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 		}
 		// Challenge and reveal of the safety code (ADR 0006, section 4),
 		// until the device is admitted.
-		if !admitted {
+		if !admitted && upkeep {
 			if err := c.joinProgress(ctx); err != nil {
 				return nil, err
 			}
@@ -644,7 +666,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
 	c.fork = resolved.Fork
 
-	if admitted {
+	if admitted && upkeep {
 		// Admitted (and maybe revoked since; the checkpoint may still be
 		// pending): remove the reveal and a leftover request (ADR 0006,
 		// section 4, new device step 5).
@@ -658,10 +680,10 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 		if err := c.syncKeys(ctx, head, lost, res); err != nil {
 			return nil, err
 		}
-		if status == StatusMember {
+		if status == StatusMember && upkeep {
 			res.CopyErr = errors.Join(res.CopyErr, c.shareKeys(ctx, head, competing(resolved.Rejected, resolved.Fork, chain)))
 		}
-		if head.IsAdmin(c.dev.ID) {
+		if head.IsAdmin(c.dev.ID) && upkeep {
 			if err := c.syncInviteMarkers(ctx); err != nil {
 				return nil, err
 			}
@@ -671,33 +693,34 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version) (*RefreshResult
 }
 
 // checkRemoteGenesis refuses a club.json in the sync root that differs from
-// the pinned one (§7). A missing file is tolerated: the pinned copy is used.
-func (c *Club) checkRemoteGenesis(ctx context.Context) error {
+// the pinned one (§7). A missing file is tolerated: the pinned copy is used,
+// and found is false.
+func (c *Club) checkRemoteGenesis(ctx context.Context) (found bool, err error) {
 	raw, err := c.tr.Get(ctx, layout.Genesis)
 	if errors.Is(err, transport.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, unreadable(err)
 	}
 	sig, err := c.tr.Get(ctx, layout.GenesisSig)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
-		return err
+		return false, unreadable(err)
 	}
 	g, err := acl.ParseGenesis(raw, sig)
 	if err != nil {
 		// Unsigned, forged or still being synced: never trusted, and the
 		// pinned copy stays in force. Reported so the UI can warn.
-		return err
+		return false, err
 	}
-	return g.Matches(c.genesis.ClubID, c.genesis.RootSignPub)
+	return true, g.Matches(c.genesis.ClubID, c.genesis.RootSignPub)
 }
 
 // remoteCandidates lists acl/ and pairs every ACL file with its signature.
 func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, error) {
 	files, err := c.tr.List(ctx, layout.ACLDir)
 	if err != nil {
-		return nil, err
+		return nil, unreadable(err)
 	}
 	sigs := map[string]bool{}
 	for _, f := range files {
@@ -718,14 +741,14 @@ func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, unreadable(err)
 		}
 		sig, err := c.tr.Get(ctx, layout.SigPath(f.Path))
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, unreadable(err)
 		}
 		out = append(out, acl.Candidate{Path: f.Path, Raw: raw, Sig: sig})
 	}

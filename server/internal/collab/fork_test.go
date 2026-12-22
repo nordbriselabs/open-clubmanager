@@ -29,7 +29,7 @@ func TestRecoverChecksBeforeClearingData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, ""); err != nil {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	chain := a.svc.club.Chain()
@@ -45,7 +45,7 @@ func TestRecoverChecksBeforeClearingData(t *testing.T) {
 		{created.RecoveryKit, "sha256:x", club.ErrUnknownBranch},
 		{foreign.RecoveryKit, "", club.ErrKitMismatch},
 	} {
-		if err := b.svc.Recover(ctx, shared, tc.kit, "Erika", "PC", "pw-b", true, tc.branch); !errors.Is(err, tc.want) {
+		if err := b.svc.Recover(ctx, shared, tc.kit, "Erika", "PC", "pw-b", true, tc.branch, nil); !errors.Is(err, tc.want) {
 			t.Fatalf("got %v, want %v", err, tc.want)
 		}
 		var n int
@@ -62,7 +62,7 @@ func TestRecoverChecksBeforeClearingData(t *testing.T) {
 			}
 		}
 	}
-	if err := b.svc.Recover(ctx, shared, created.RecoveryKit, "Erika", "PC", "pw-b", true, chain[1].Hash()); err != nil {
+	if err := b.svc.Recover(ctx, shared, created.RecoveryKit, "Erika", "PC", "pw-b", true, chain[1].Hash(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := b.status(t); st.Mode != club.StatusMember || !st.IsAdmin || st.Fork != nil {
@@ -103,7 +103,7 @@ func TestStatusShowsACLFork(t *testing.T) {
 		t.Fatal(err)
 	}
 	me := a.status(t).DeviceID
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, ""); err != nil {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := a.sync(t); st.Fork != nil || st.BranchLeftAt != nil || st.LastError != "" {
@@ -146,10 +146,10 @@ func TestStatusShowsACLFork(t *testing.T) {
 		t.Error("the background sync would log the fork every 30 seconds")
 	}
 
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, "sha256:unknown"); !errors.Is(err, club.ErrUnknownBranch) {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, "sha256:unknown", nil); !errors.Is(err, club.ErrUnknownBranch) {
 		t.Fatalf("unknown branch: %v", err)
 	}
-	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, ""); err != nil {
+	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := a.sync(t); st.Fork != nil || st.LastError != "" || st.BranchLeftAt != nil || st.LostChanges != 1 {

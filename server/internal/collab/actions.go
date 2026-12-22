@@ -233,14 +233,23 @@ func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 // device an admin device again. During a fork of the access list (Status.Fork)
 // it resolves the fork for branch, the ID of one of its branches, or with ""
 // for the one this device's own access list is the end of (club.Recover).
-func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string) error {
+//
+// confirmed is the StateID of the preview the person agreed to. If the access
+// list or its branches differ by the time of signing, Recover fails with
+// club.ErrStateChanged, and nothing was signed or cleared. nil signs without
+// a confirmation.
+func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string, confirmed *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.current(); err != nil {
 		return err
 	}
+	var opts []club.RecoverOption
+	if confirmed != nil {
+		opts = append(opts, club.Confirmed(*confirmed))
+	}
 	if s.club != nil {
-		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
+		_, err := s.club.Recover(ctx, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch, opts...)
 		return err
 	}
 	dir, err := clubDir(folder)
@@ -251,7 +260,7 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 	if err != nil {
 		return err
 	}
-	c, err := s.recoverNew(ctx, tr, kitText, person, deviceName, password, replaceLocalData, branch)
+	c, err := s.recoverNew(ctx, tr, kitText, person, deviceName, password, replaceLocalData, branch, opts)
 	if c == nil {
 		_ = tr.Close()
 		return err
@@ -264,28 +273,100 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 	return err
 }
 
-// recoverNew is club.RecoverNew. Local data is only cleared once the kit and
-// the choice of the branch are known to be right.
-func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string) (*club.Club, error) {
-	if err := club.CheckRecovery(ctx, tr, kitText, branch); err != nil {
+// recoverNew is club.RecoverNew. Local data is backed up once the kit and the
+// choice of the branch are known to be right, and cleared only directly
+// before the new version is signed. A backup of data that was not cleared is
+// removed again.
+func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string, opts []club.RecoverOption) (*club.Club, error) {
+	if err := club.CheckRecovery(ctx, tr, kitText, branch, opts...); err != nil {
 		return nil, err
-	}
-	if replaceLocalData {
-		if err := s.backupAndClear(ctx); err != nil {
-			return nil, err
-		}
 	}
 	dev, err := s.device(ctx, password)
 	if err != nil {
 		return nil, err
 	}
-	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch)
+	if replaceLocalData {
+		// Before RecoverNew: the backup must not hold the new club.
+		backup, mark, err := s.backupLocalData(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if backup != "" {
+			untouched := true
+			opts = append(opts, club.MakeRoom(func(ctx context.Context) error {
+				err := club.ClearSyncedData(ctx, s.conn, mark)
+				untouched = errors.Is(err, club.ErrLocalData)
+				return err
+			}))
+			defer func() {
+				if untouched {
+					_ = os.Remove(backup)
+				}
+			}()
+		}
+	}
+	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch, opts...)
 	return c, err
 }
 
+// RecoveryPreview is what a person checks before using the recovery kit.
+type RecoveryPreview struct {
+	// StateID names this state for Recover.
+	StateID  string
+	ClubName string
+	// Version is the number of the access list Devices are from, or 0 if the
+	// first version is already contested.
+	Version uint64
+	// Devices are the devices of the access list this device follows. During
+	// a fork those of the chosen branch count, see Fork.
+	Devices []DeviceInfo
+	Fork    *ForkInfo
+}
+
+// PreviewRecovery reads the storage location anew and returns the access list
+// the recovery kit would confirm now: of this device's club, or on a device
+// without one of the club in folder. The kit is checked first. Nothing is
+// written: not to the folder, not to the database, and no device keys are
+// created.
+func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (*RecoveryPreview, error) {
+	// Not under s.mu while the folder is read: the status must stay available.
+	c, err := s.openClub()
+	me := ""
+	var st *club.RecoveryState
+	switch {
+	case err == nil:
+		me = c.Device().ID
+		st, err = c.PreviewRecovery(ctx, kitText)
+	case errors.Is(err, club.ErrNoClub):
+		st, err = previewFolder(ctx, folder, kitText)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := &RecoveryPreview{StateID: st.ID, ClubName: st.ClubName, Devices: []DeviceInfo{}, Fork: NewForkInfo(st.Fork, me)}
+	if st.Head != nil {
+		out.Version, out.Devices = st.Head.ACL.Version, deviceInfos(st.Head.ACL, me)
+	}
+	return out, nil
+}
+
+func previewFolder(ctx context.Context, folder, kitText string) (*club.RecoveryState, error) {
+	dir, err := clubDir(folder)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := transport.OpenLocalFolder(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageMissing, err)
+	}
+	defer tr.Close()
+	return club.PreviewRecovery(ctx, tr, kitText)
+}
+
 // clubDir returns folder if it holds a club, or its only subfolder that does.
+// It writes nothing.
 func clubDir(folder string) (string, error) {
-	info, err := CheckFolder(folder)
+	info, err := inspectFolder(folder)
 	if err != nil {
 		return "", err
 	}
@@ -301,16 +382,30 @@ func clubDir(folder string) (string, error) {
 // backupAndClear writes a copy of the database next to it and clears the
 // synced tables (spec §17.1 "Joining with existing local data").
 func (s *Service) backupAndClear(ctx context.Context) error {
-	empty, err := s.syncedTablesEmpty(ctx)
-	if err != nil || empty {
+	backup, mark, err := s.backupLocalData(ctx)
+	if err != nil || backup == "" {
 		return err
 	}
-	path := db.CleanPath(s.DBPath())
-	backup := strings.TrimSuffix(path, filepath.Ext(path)) + "-vor-beitritt-" + s.Now().Format("20060102-150405") + ".db"
-	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-		return fmt.Errorf("collab: backup before join: %w", err)
+	return club.ClearSyncedData(ctx, s.conn, mark)
+}
+
+// backupLocalData writes a copy of the database next to it, for
+// club.ClearSyncedData with mark. It returns "" if there is nothing to back
+// up.
+func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64, err error) {
+	empty, err := s.syncedTablesEmpty(ctx)
+	if err != nil || empty {
+		return "", 0, err
 	}
-	return club.ClearSyncedData(ctx, s.conn)
+	if mark, err = club.LocalChangeMark(ctx, s.conn); err != nil {
+		return "", 0, err
+	}
+	path = db.CleanPath(s.DBPath())
+	path = strings.TrimSuffix(path, filepath.Ext(path)) + "-vor-beitritt-" + s.Now().Format("20060102-150405") + ".db"
+	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
+	}
+	return path, mark, nil
 }
 
 func (s *Service) syncedTablesEmpty(ctx context.Context) (bool, error) {

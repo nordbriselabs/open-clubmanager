@@ -104,8 +104,25 @@ func expandHome(path string) string {
 	return path
 }
 
-// CheckFolder inspects a folder chosen or typed by the user (UX F2 step 1).
+// CheckFolder inspects a folder chosen or typed by the user (UX F2 step 1). To
+// find out whether it is writable, it creates a file there and removes it.
 func CheckFolder(path string) (*FolderInfo, error) {
+	info, err := inspectFolder(path)
+	if err != nil {
+		return nil, err
+	}
+	if f, err := os.CreateTemp(info.Path, ".ocm-write-test-*"); err == nil {
+		name := f.Name()
+		_ = f.Close()
+		_ = os.Remove(name)
+		info.Writable = true
+	}
+	return info, nil
+}
+
+// inspectFolder is CheckFolder without writing anything; Writable stays
+// false.
+func inspectFolder(path string) (*FolderInfo, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, ErrFolderMissing
@@ -120,12 +137,6 @@ func CheckFolder(path string) (*FolderInfo, error) {
 		info.Kind, info.Provider = KindSync, p
 	} else if isNetworkPath(path) {
 		info.Kind = KindNetwork
-	}
-	if f, err := os.CreateTemp(path, ".ocm-write-test-*"); err == nil {
-		name := f.Name()
-		_ = f.Close()
-		_ = os.Remove(name)
-		info.Writable = true
 	}
 	info.Club = readClub(path)
 	if info.Club == nil {

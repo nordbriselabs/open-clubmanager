@@ -102,6 +102,8 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrDeviceRevoked, http.StatusConflict, "DEVICE_REVOKED"},
 		{club.ErrNotMember, http.StatusConflict, "NOT_MEMBER"},
 		{club.ErrSyncBlocked, http.StatusConflict, "SYNC_BLOCKED"},
+		{club.ErrStateChanged, http.StatusConflict, "RECOVERY_STATE_CHANGED"},
+		{club.ErrFolderUnreadable, http.StatusConflict, "STORAGE_MISSING"},
 	} {
 		if errors.Is(err, m.target) {
 			code := m.code
@@ -432,6 +434,28 @@ func (a *API) GetCollaborationSafetyCode(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, toJoinState(st))
 }
 
+// PreviewCollaborationRecovery shows which devices have access once the
+// recovery kit in the request is used. It changes nothing.
+func (a *API) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Request) {
+	var req openapi.RecoveryPreviewRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	folder := ""
+	if req.Folder != nil {
+		folder = *req.Folder
+	}
+	p, err := a.collab.PreviewRecovery(r.Context(), folder, req.RecoveryKit)
+	if err != nil {
+		collabError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, openapi.RecoveryPreview{
+		StateId: p.StateID, ClubName: p.ClubName, Version: int64(p.Version),
+		Devices: clubDevices(p.Devices), AclFork: toFork(p.Fork),
+	})
+}
+
 func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	var req openapi.RecoverRequest
 	if !decodeBody(w, r, &req) {
@@ -460,7 +484,7 @@ func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.R
 		branch = *req.AclBranch
 	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch); err != nil {
+	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch, req.ConfirmedState); err != nil {
 		collabError(w, err)
 		return false
 	}

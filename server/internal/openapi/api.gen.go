@@ -1328,13 +1328,55 @@ type RecoverRequest struct {
 	// versions than its own access list, gets 409 `ACL_FORK` with the
 	// branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
 	// longer, one of the fork; nothing was written.
-	AclBranch        *string `json:"aclBranch,omitempty"`
+	AclBranch *string `json:"aclBranch,omitempty"`
+
+	// ConfirmedState The `stateId` of the preview (`POST /collaboration/recover/preview`)
+	// the person agreed to. The server reads the storage location again
+	// directly before signing. If the access list has changed since the
+	// preview, or a competing version was added, it answers 409
+	// `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
+	// cleared. The storage location holds at most new copies of this
+	// device's own keys (docs/sync-protocol.md §17.5). Show the preview
+	// again. Optional for now;
+	// without it the current state is signed unseen.
+	ConfirmedState   *string `json:"confirmedState,omitempty"`
 	DeviceName       string  `json:"deviceName"`
 	Folder           *string `json:"folder,omitempty"`
 	Password         string  `json:"password"`
 	Person           string  `json:"person"`
 	RecoveryKit      string  `json:"recoveryKit"`
 	ReplaceLocalData *bool   `json:"replaceLocalData,omitempty"`
+}
+
+// RecoveryPreview The access list the recovery kit would confirm now, as read from the
+// storage location for this request. A revocation this device does not
+// know cannot be reported: only the person can notice that a device that
+// should be removed is still active (docs/sync-protocol.md §17.5).
+type RecoveryPreview struct {
+	// AclFork Security warning: competing versions of the access list are known, and
+	// only the recovery kit can decide between them (docs/sync-protocol.md
+	// §8.3). Until then nothing is exchanged with the storage location, no
+	// device is approved and no access changed; local work goes on and is
+	// kept. `POST /collaboration/recover` with `aclBranch` decides.
+	AclFork  *AccessListFork `json:"aclFork,omitempty"`
+	ClubName string          `json:"clubName"`
+
+	// Devices Devices of the access list this device follows. During a fork the
+	// devices of the chosen branch in `aclFork` count instead.
+	Devices []ClubDevice `json:"devices"`
+
+	// StateId Names exactly this state in `confirmedState`.
+	StateId string `json:"stateId"`
+
+	// Version Number of the access list in `devices`, 0 if there is none yet.
+	Version int64 `json:"version"`
+}
+
+// RecoveryPreviewRequest defines model for RecoveryPreviewRequest.
+type RecoveryPreviewRequest struct {
+	// Folder The chosen folder, on a device that is not part of a club; ignored otherwise.
+	Folder      *string `json:"folder,omitempty"`
+	RecoveryKit string  `json:"recoveryKit"`
 }
 
 // ResetPasswordRequest defines model for ResetPasswordRequest.
@@ -1600,6 +1642,9 @@ type JoinCollaborationClubJSONRequestBody = JoinClubRequest
 // RecoverCollaborationClubJSONRequestBody defines body for RecoverCollaborationClub for application/json ContentType.
 type RecoverCollaborationClubJSONRequestBody = RecoverRequest
 
+// PreviewCollaborationRecoveryJSONRequestBody defines body for PreviewCollaborationRecovery for application/json ContentType.
+type PreviewCollaborationRecoveryJSONRequestBody = RecoveryPreviewRequest
+
 // ApproveCollaborationRequestJSONRequestBody defines body for ApproveCollaborationRequest for application/json ContentType.
 type ApproveCollaborationRequestJSONRequestBody = ApproveRequest
 
@@ -1861,6 +1906,9 @@ type ServerInterface interface {
 	// Use the recovery kit to become an admin device
 	// (POST /collaboration/recover)
 	RecoverCollaborationClub(w http.ResponseWriter, r *http.Request)
+	// Show which devices have access before the recovery kit is used
+	// (POST /collaboration/recover/preview)
+	PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Request)
 	// Pending join requests (admin devices)
 	// (GET /collaboration/requests)
 	ListCollaborationRequests(w http.ResponseWriter, r *http.Request)
@@ -2248,6 +2296,12 @@ func (_ Unimplemented) GetCollaborationLocalData(w http.ResponseWriter, r *http.
 // Use the recovery kit to become an admin device
 // (POST /collaboration/recover)
 func (_ Unimplemented) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show which devices have access before the recovery kit is used
+// (POST /collaboration/recover/preview)
+func (_ Unimplemented) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3296,6 +3350,26 @@ func (siw *ServerInterfaceWrapper) RecoverCollaborationClub(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RecoverCollaborationClub(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewCollaborationRecovery operation middleware
+func (siw *ServerInterfaceWrapper) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewCollaborationRecovery(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5707,6 +5781,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/collaboration/recover", wrapper.RecoverCollaborationClub)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/collaboration/recover/preview", wrapper.PreviewCollaborationRecovery)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/collaboration/requests", wrapper.ListCollaborationRequests)
 	})
 	r.Group(func(r chi.Router) {
@@ -7275,6 +7352,98 @@ func (response RecoverCollaborationClub403JSONResponse) VisitRecoverCollaboratio
 type RecoverCollaborationClub409JSONResponse struct{ ConflictJSONResponse }
 
 func (response RecoverCollaborationClub409JSONResponse) VisitRecoverCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecoveryRequestObject struct {
+	Body *PreviewCollaborationRecoveryJSONRequestBody
+}
+
+type PreviewCollaborationRecoveryResponseObject interface {
+	VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error
+}
+
+type PreviewCollaborationRecovery200JSONResponse RecoveryPreview
+
+func (response PreviewCollaborationRecovery200JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecovery400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewCollaborationRecovery400JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecovery401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewCollaborationRecovery401JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecovery403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewCollaborationRecovery403JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecovery404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewCollaborationRecovery404JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewCollaborationRecovery409JSONResponse struct{ ConflictJSONResponse }
+
+func (response PreviewCollaborationRecovery409JSONResponse) VisitPreviewCollaborationRecoveryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -11503,6 +11672,9 @@ type StrictServerInterface interface {
 	// Use the recovery kit to become an admin device
 	// (POST /collaboration/recover)
 	RecoverCollaborationClub(ctx context.Context, request RecoverCollaborationClubRequestObject) (RecoverCollaborationClubResponseObject, error)
+	// Show which devices have access before the recovery kit is used
+	// (POST /collaboration/recover/preview)
+	PreviewCollaborationRecovery(ctx context.Context, request PreviewCollaborationRecoveryRequestObject) (PreviewCollaborationRecoveryResponseObject, error)
 	// Pending join requests (admin devices)
 	// (GET /collaboration/requests)
 	ListCollaborationRequests(ctx context.Context, request ListCollaborationRequestsRequestObject) (ListCollaborationRequestsResponseObject, error)
@@ -12403,6 +12575,37 @@ func (sh *strictHandler) RecoverCollaborationClub(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RecoverCollaborationClubResponseObject); ok {
 		if err := validResponse.VisitRecoverCollaborationClubResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewCollaborationRecovery operation middleware
+func (sh *strictHandler) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Request) {
+	var request PreviewCollaborationRecoveryRequestObject
+
+	var body PreviewCollaborationRecoveryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewCollaborationRecovery(ctx, request.(PreviewCollaborationRecoveryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewCollaborationRecovery")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewCollaborationRecoveryResponseObject); ok {
+		if err := validResponse.VisitPreviewCollaborationRecoveryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

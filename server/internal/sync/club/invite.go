@@ -484,11 +484,11 @@ func undoJoinStart(ctx context.Context, conn *sql.DB) error {
 func fetchGenesis(ctx context.Context, tr transport.Transport) (*acl.Genesis, []byte, []byte, error) {
 	raw, err := tr.Get(ctx, layout.Genesis)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.Genesis, err)
+		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.Genesis, unreadable(err))
 	}
 	sig, err := tr.Get(ctx, layout.GenesisSig)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.GenesisSig, err)
+		return nil, nil, nil, fmt.Errorf("club: read %s: %w", layout.GenesisSig, unreadable(err))
 	}
 	g, err := acl.ParseGenesis(raw, sig)
 	if err != nil {
@@ -775,7 +775,7 @@ func (c *Club) approve(ctx context.Context, deviceID, code string, starts ScopeS
 	// read for req.InviteID, which equals p.inviteID).
 	entry.Role = req.Role
 	var scopes map[db.Scope]checkpoint.Scope
-	v, err := c.mutate(ctx, nil, "", func(next *acl.ACL) error {
+	v, err := c.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
 		if _, ok := next.Roles[entry.Role]; !ok {
 			return fmt.Errorf("%w: %s", ErrUnknownRole, entry.Role)
 		}

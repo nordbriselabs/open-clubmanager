@@ -1522,7 +1522,46 @@ components:
             versions than its own access list, gets 409 `ACL_FORK` with the
             branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
             longer, one of the fork; nothing was written.
+        confirmedState:
+          type: string
+          description: |
+            The `stateId` of the preview (`POST /collaboration/recover/preview`)
+            the person agreed to. The server reads the storage location again
+            directly before signing. If the access list has changed since the
+            preview, or a competing version was added, it answers 409
+            `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
+            cleared. The storage location holds at most new copies of this
+            device's own keys (docs/sync-protocol.md §17.5). Show the preview
+            again. Optional for now;
+            without it the current state is signed unseen.
       required: [recoveryKit, person, deviceName, password]
+    RecoveryPreviewRequest:
+      type: object
+      properties:
+        folder:
+          type: string
+          description: The chosen folder, on a device that is not part of a club; ignored otherwise.
+        recoveryKit: { type: string }
+      required: [recoveryKit]
+    RecoveryPreview:
+      type: object
+      description: |
+        The access list the recovery kit would confirm now, as read from the
+        storage location for this request. A revocation this device does not
+        know cannot be reported: only the person can notice that a device that
+        should be removed is still active (docs/sync-protocol.md §17.5).
+      properties:
+        stateId: { type: string, description: Names exactly this state in `confirmedState`. }
+        clubName: { type: string }
+        version: { type: integer, format: int64, description: "Number of the access list in `devices`, 0 if there is none yet." }
+        devices:
+          type: array
+          description: |
+            Devices of the access list this device follows. During a fork the
+            devices of the chosen branch in `aclFork` count instead.
+          items: { $ref: '#/components/schemas/ClubDevice' }
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
+      required: [stateId, clubName, version, devices]
     LocalDataResponse:
       type: object
       properties:
@@ -3823,6 +3862,35 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/recover/preview:
+    post:
+      tags: [collaboration]
+      summary: Show which devices have access before the recovery kit is used
+      description: |
+        Checks the recovery kit against the club, reads the storage location
+        anew and returns the current access list. It changes neither the
+        storage location nor anything on this device. 409 `STORAGE_MISSING` or
+        404 `FOLDER_MISSING`: the location could not be read; no older state is
+        returned.
+      operationId: previewCollaborationRecovery
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryPreviewRequest' }
+      responses:
+        '200':
+          description: The state to confirm.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/local-data:
     get:

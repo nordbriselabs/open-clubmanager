@@ -60,7 +60,15 @@ func TestJoinRequiresEmptyTables(t *testing.T) {
 	if _, err := b.conn.Exec(`INSERT INTO finance_import_keys (transaction_id, import_key) VALUES ('t1', 'k')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := ClearSyncedData(ctx, b.conn); err != nil {
+	mark, err := LocalChangeMark(ctx, b.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A change after the backup is not in it: nothing is cleared.
+	if err := ClearSyncedData(ctx, b.conn, mark-1); !errors.Is(err, ErrLocalData) || queryInt(t, b.conn, `SELECT COUNT(*) FROM roles`) != 1 {
+		t.Fatalf("clear after a later change: %v", err)
+	}
+	if err := ClearSyncedData(ctx, b.conn, mark); err != nil {
 		t.Fatal(err)
 	}
 	var keys int

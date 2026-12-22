@@ -38,16 +38,36 @@ func requireEmptySyncedData(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+const localChangeMark = `SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_outbox'), 0)`
+
+// LocalChangeMark returns a number that grows with every local change of
+// synced data: each one goes through the outbox, whose numbers are never used
+// again.
+func LocalChangeMark(ctx context.Context, conn *sql.DB) (mark int64, err error) {
+	err = conn.QueryRowContext(ctx, localChangeMark).Scan(&mark)
+	return mark, err
+}
+
 // ClearSyncedData deletes all rows of synced tables together with their
 // field clocks, detected conflicts, the outbox and the CAMT.053 import keys
 // of the deleted transactions, so that the device can
-// join a club. The caller must have offered an export or backup first.
-func ClearSyncedData(ctx context.Context, conn *sql.DB) error {
+// join a club. The caller must have offered an export or backup first; mark is
+// what LocalChangeMark returned before that. If local data was changed since
+// then, the backup lacks the change: nothing is cleared and the error is
+// ErrLocalData.
+func ClearSyncedData(ctx context.Context, conn *sql.DB, mark int64) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var now int64
+	if err := tx.QueryRowContext(ctx, localChangeMark).Scan(&now); err != nil {
+		return err
+	}
+	if now != mark {
+		return fmt.Errorf("%w (changed since the backup)", ErrLocalData)
+	}
 	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
 		return err
 	}

@@ -56,12 +56,14 @@ type keyJob struct {
 // root key (§17.5) and missing keys are taken from the root's key files.
 // During an ACL fork only the root key writes a version, following branch
 // (baseVersion; "" without a choice), and without it mutate returns a
-// *ForkError before anything is written. c.mu must be held.
-func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string, fn func(next *acl.ACL) error) (*acl.Version, error) {
+// *ForkError before anything is written. use, or nil, checks what the root key
+// signs: before the refresh changes anything, and again after the last read
+// of the folder, directly before signing. c.mu must be held.
+func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string, use *recovery, fn func(next *acl.ACL) error) (*acl.Version, error) {
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
 	}
-	res, err := c.refresh(ctx)
+	res, err := c.refreshOwn(ctx, nil, use)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +126,9 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		}
 	}
 
+	if err := use.beforeSigning(ctx, c); err != nil {
+		return nil, err
+	}
 	raw, sig, err := acl.Sign(next, signer)
 	if err != nil {
 		return nil, err
@@ -144,7 +149,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
-	after, err := c.refreshOwn(ctx, v)
+	after, err := c.refreshOwn(ctx, v, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +189,7 @@ func countAdmins(a *acl.ACL) int {
 func (c *Club) ChangeRole(ctx context.Context, deviceID, role string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.mutate(ctx, nil, "", func(next *acl.ACL) error {
+	return c.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
@@ -216,7 +221,7 @@ func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]
 func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
 	// Not mutateRoot: it would outweigh a root-signed version on another
 	// branch that arrives while this one is written.
-	return c.mutate(ctx, root, "", func(next *acl.ACL) error {
+	return c.mutate(ctx, root, "", nil, func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
@@ -282,7 +287,13 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 // head, a *ForkError lists the branches and nothing is written. Without a
 // fork branch is "" or the head's hash. A version returned together with an
 // error is published; Fork then says that the fork is still open.
-func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch string) (*acl.Version, error) {
+//
+// With Confirmed only the state the person saw is signed.
+func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch string, opts ...RecoverOption) (*acl.Version, error) {
+	return c.recover(ctx, kitText, person, deviceName, branch, newRecovery(opts))
+}
+
+func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch string, use *recovery) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	kit, err := c.openKit(kitText)
@@ -290,7 +301,7 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch 
 		return nil, err
 	}
 	defer kit.Wipe()
-	return c.mutateRoot(ctx, kit.Root, branch, func(next *acl.ACL) error {
+	return c.mutateRoot(ctx, kit.Root, branch, use, func(next *acl.ACL) error {
 		role := adminRole(next)
 		d := next.Device(c.dev.ID)
 		switch {
@@ -358,9 +369,9 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 		err = ErrDeviceRevoked
 	case errors.Is(err, ErrDeviceRevoked):
 		confirm := c.confirmRevocation(deviceID, known)
-		v, err = c.mutateRoot(ctx, kit.Root, "", confirm, confirm)
+		v, err = c.mutateRoot(ctx, kit.Root, "", nil, confirm, confirm)
 	case err == nil:
-		_, err = c.mutate(ctx, kit.Root, "", c.confirmRevocation(deviceID, nil))
+		_, err = c.mutate(ctx, kit.Root, "", nil, c.confirmRevocation(deviceID, nil))
 	}
 	if v != nil && errors.Is(err, ErrDeviceRevoked) {
 		err = nil // another root-signed version made it final meanwhile
@@ -487,13 +498,20 @@ func adminRole(a *acl.ACL) string {
 // device is in the folder, the club is kept: RecoverNew returns it also when
 // a further version to outweigh a competing branch failed (Fork is then set,
 // and Recover goes on), and together with the error when an earlier attempt
-// admitted the device and only the branch is missing.
-func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string) (*Club, *acl.Version, error) {
+// admitted the device and only the branch is missing. If it fails before
+// anything was signed, the device is otherwise left without a club. What
+// MakeRoom clears is then still there, unless the clearing itself succeeded
+// and one of the two database steps between it and signing failed; the
+// caller's backup holds the data in that case.
+func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string, opts ...RecoverOption) (*Club, *acl.Version, error) {
+	use := newRecovery(opts)
 	if err := requireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
-	if err := requireEmptySyncedData(ctx, conn); err != nil {
-		return nil, nil, err
+	if use.room == nil {
+		if err := requireEmptySyncedData(ctx, conn); err != nil {
+			return nil, nil, err
+		}
 	}
 	g, gRaw, gSig, err := fetchGenesis(ctx, tr)
 	if err != nil {
@@ -505,8 +523,23 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		return nil, nil, err
 	}
 	kit.Wipe()
-	if err := forgetRestoreMarks(ctx, conn); err != nil {
-		return nil, nil, err
+	signing := false
+	use.ready = func(ctx context.Context) error {
+		if use.room != nil {
+			if err := use.room(ctx); err != nil {
+				return err
+			}
+		}
+		if err := requireEmptySyncedData(ctx, conn); err != nil {
+			return err
+		}
+		// Not before clearing: that may be refused, and a device that stays as
+		// it is still needs the marks to restore a backup of its former club.
+		if err := forgetRestoreMarks(ctx, conn); err != nil {
+			return err
+		}
+		signing = true
+		return nil
 	}
 	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)
@@ -514,17 +547,18 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining); err != nil {
 		return nil, nil, err
 	}
-	v, err := c.Recover(ctx, kitText, person, deviceName, branch)
+	v, err := c.recover(ctx, kitText, person, deviceName, branch, use)
 	if v != nil {
 		return c, v, nil
 	}
-	if errors.Is(err, ErrACLFork) || errors.Is(err, ErrUnknownBranch) {
+	if !signing {
 		// This attempt wrote nothing to the folder.
-		if c.listed() {
+		if (errors.Is(err, ErrACLFork) || errors.Is(err, ErrUnknownBranch)) && use.room == nil && c.listed() {
 			return c, nil, err
 		}
-		// Forget the club again, so that the person can choose a branch.
-		err = errors.Join(err, c.forgetNew(ctx))
+		// Forget the club again, so that the person can check or choose again,
+		// also when the request that started this is gone.
+		err = errors.Join(err, c.forgetNew(context.WithoutCancel(ctx)))
 	}
 	return nil, nil, err
 }
