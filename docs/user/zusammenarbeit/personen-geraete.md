@@ -53,30 +53,50 @@ Unter **Personen & Geräte → Rolle ändern**. Das geht, wenn das Gerät mit de
 
 ### Rolle mit weniger Rechten
 
-Dürfte das Gerät mit der neuen Rolle in einem Bereich nichts mehr bearbeiten, ändert Open ClubManager die Rolle nicht. Beispiel: Ein Kassierer wird Übungsleiter. Der Grund: Mit einer veränderten App könnte das Gerät seine alten Rechte sonst weiter nutzen. Erst wenn es entfernt ist, gelten seine späteren Änderungen nicht mehr. Der Dialog führt dich durch diese Schritte:
+Dürfte das Gerät mit der neuen Rolle in einem Bereich nichts mehr bearbeiten, ändert Open ClubManager die Rolle nicht. Beispiel: Ein Kassierer wird Übungsleiter. Der Grund: Mit einer veränderten App könnte das Gerät seine alten Rechte sonst weiter nutzen. Erst wenn es entfernt ist, gelten seine späteren Änderungen nicht mehr. Der Dialog führt dich durch die Schritte unten.
 
-1. **Noch einmal abgleichen**, solange ihr der Person vertraut: Sie wartet auf ihrem Gerät, bis dort **„Alles synchronisiert“** steht. Klicke danach auf deinem Gerät auf **Jetzt synchronisieren** und warte ebenfalls, bis es fertig ist. Was beim Entfernen noch nicht auf deinem Gerät angekommen ist, geht verloren. Vertraut ihr der Person nicht mehr, entfernt das Gerät sofort.
+**Durfte das Gerät früher schon einmal mehr bearbeiten als jetzt?** Dann folge nicht dem Dialog, sondern dem Abschnitt [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Sonst gehen frühere Änderungen verloren, auch wenn ihr der Person vertraut.
+
+1. **Noch einmal abgleichen**, solange ihr der Person vertraut. Was beim Entfernen noch nicht auf deinem Gerät angekommen ist, geht verloren. Vertraut ihr der Person nicht mehr, entfernt das Gerät sofort.
+    1. Die Person wartet, bis auf ihrem Gerät **„Alles synchronisiert“** steht. Das heißt nur, dass ihre Änderungen im Ordner auf ihrem Computer liegen.
+    2. Wartet, bis das Sync-Programm des Ordners (z. B. Nextcloud oder OneDrive) auf **beiden** Computern fertig ist.
+    3. Klicke auf deinem Gerät auf **Jetzt synchronisieren**.
+    4. Frag die Person, was sie zuletzt geändert hat, und schau nach, ob du es auf deinem Gerät siehst. Erst dann geht es weiter.
 2. **Das Gerät entfernen.** War es ein Vorstandsgerät und ihr vertraut der Person nicht mehr, beachte den Hinweis unter [Gerät entfernen](#gerat-entfernen).
 3. **Die Person mit der neuen Rolle [neu einladen](#person-einladen).**
 
-Auf demselben Computer kann die Person mit der alten Datenbankdatei nicht noch einmal beitreten. Sie trägt vorher unter [Einstellungen → Datenbankpfad](../funktionen/einstellungen.md#datenbankpfad) eine **neue Datei** ein, zum Beispiel `verein-neu.db`, und speichert. Danach tritt sie [wie ein neues Gerät](beitreten.md) bei. Weitere Benutzerkonten legt sie dort neu an. Die alte Datei enthält noch alle bisherigen Daten: Sie sollte gelöscht werden, sobald der Beitritt geklappt hat.
+Auf demselben Computer kann die Person mit der alten Datenbankdatei nicht noch einmal beitreten. Sie trägt vorher unter [Einstellungen → Datenbankpfad](../funktionen/einstellungen.md#datenbankpfad) eine **neue Datei** mit vollständigem Pfad ein, zum Beispiel `C:\Users\Max\Documents\verein-neu.db`, und speichert. Die Datei gehört nicht in den gemeinsamen Ordner. Danach tritt sie [wie ein neues Gerät](beitreten.md) bei. Weitere Benutzerkonten legt sie dort neu an. Die alte Datei enthält noch alle bisherigen Daten: Sie sollte gelöscht werden, sobald der Beitritt geklappt hat.
 
 Was die Person bereits gesehen hat, lässt sich nicht zurückholen.
 
 ### Wurde die Rolle früher schon verkleinert?
 
-Frühere Versionen haben eine Rolle auch dann geändert, wenn das Gerät dadurch weniger bearbeiten durfte. Mit einer veränderten App kann ein solches Gerät die alten Rechte weiter nutzen. Vertraut ihr der Person, müsst ihr nichts tun. Vertraut ihr ihr nicht mehr, entfernt das Gerät in dieser Reihenfolge:
+Frühere Versionen haben eine Rolle auch dann geändert, wenn das Gerät dadurch weniger bearbeiten durfte. Mit einer veränderten App kann ein solches Gerät die alten Rechte weiter nutzen.
 
-1. Der Person beim Cloud-Anbieter den **Zugriff auf den gemeinsamen Ordner entziehen**.
-2. Dem Gerät unter **Rolle ändern** seine **frühere Rolle zurückgeben**.
-3. Das Gerät sofort danach **entfernen**. Hatte es die Rolle Vorstand, danach [den Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
+- **Ihr vertraut der Person, und das Gerät behält seine jetzige Rolle:** Ihr müsst nichts tun.
+- **Das Gerät soll entfernt werden oder noch weniger Rechte bekommen:** Haltet die Reihenfolge unten ein. Das gilt auch, wenn ihr der Person vertraut oder das Gerät nur ersetzt wird.
 
-!!! danger "Schritt 2 nicht auslassen"
-    Entfernst du das Gerät mit der kleineren Rolle, verschwinden bei allen auch die Änderungen, die es **früher** zu Recht in den entzogenen Bereichen gemacht hat. Schritt 1 muss vorher passieren, damit die Person mit der alten Rolle keine neuen Daten lesen kann.
+!!! danger "Nicht einfach entfernen"
+    Entfernst du das Gerät mit der kleineren Rolle, verschwinden bei allen auch die Änderungen, die es **früher** zu Recht in den entzogenen Bereichen gemacht hat. Das passiert auch, wenn alles abgeglichen ist.
+
+1. **Abgleichen**, falls ihr der Person vertraut: wie in Schritt 1 unter [Rolle mit weniger Rechten](#rolle-mit-weniger-rechten). Sonst weiter mit Schritt 2.
+2. **Der Person den Zugriff auf den gemeinsamen Ordner entziehen**, beim Cloud-Anbieter oder auf dem Netzlaufwerk. Prüft, dass sie auf keinem ihrer Geräte mehr an den Ordner kommt. Erst dann geht es weiter. Klicke danach auf deinem Gerät noch einmal auf **Jetzt synchronisieren**.
+3. **Dem Gerät die frühere Rolle zurückgeben**, unter **Rolle ändern**. Mit ihr muss es alles bearbeiten dürfen, was es jemals durfte und was es jetzt darf.
+
+    **Sonderfall:** Lehnt die App das ab, hatte das Gerät mehrere frühere Rollen oder seid ihr unsicher, gebt ihm stattdessen kurz die Rolle **Vorstand**. Folgt nicht dem Dialog, der zum Entfernen führt. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Keine der beiden Rollen deckt die andere ab.
+
+4. **Das Gerät sofort danach entfernen.**
+5. **[Den Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats)**, wenn das Gerät jemals die Rolle Vorstand hatte, auch nur kurz in Schritt 3.
+6. **Die früher entzogenen Bereiche prüfen**, vor allem Bankdaten und Buchungen. Was das Gerät dort nach der Verkleinerung mit einer veränderten App geändert hat, bleibt gültig, wenn es vor dem Entfernen bei dir angekommen ist. Die App kann es nicht von erlaubten Änderungen unterscheiden.
+7. **Soll die Person weiter mitarbeiten**, gebt ihr wieder Zugriff auf den Ordner und [ladet sie mit der passenden Rolle neu ein](#person-einladen). Für ihren Computer gilt dasselbe wie unter [Rolle mit weniger Rechten](#rolle-mit-weniger-rechten).
+
+Vertraut ihr der Person nicht, muss der Zugriff auf den Ordner **dauerhaft** entzogen bleiben: Die Schlüssel aus Schritt 3 liegen weiter dort. Wer den Ordner wieder erreicht und die alte Datenbankdatei noch hat, könnte damit alles bis zum Entfernen lesen, was die zurückgegebene Rolle sehen darf. Bei der Rolle Vorstand ist das alles.
 
 ## Gerät entfernen
 
 Wenn ein Gerät verloren geht, gestohlen wird oder jemand aus dem Amt ausscheidet: **Personen & Geräte → Gerät entfernen** und den Grund wählen.
+
+**Vorher prüfen:** Durfte das Gerät früher mit einer anderen Rolle mehr bearbeiten als jetzt? Dann lies zuerst [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Das gilt für jedes Gerät, auch bei Verlust oder Diebstahl. Entfernen lässt sich nicht rückgängig machen. Ist das Gerät noch da und vertraut ihr der Person, [gleicht vorher noch einmal ab](#rolle-mit-weniger-rechten).
 
 Danach gilt:
 
@@ -85,7 +105,7 @@ Danach gilt:
 - Was **bereits** auf dem Gerät gespeichert ist, kann nicht gelöscht werden.
 
 !!! warning "War es ein Vorstandsgerät? Danach den Notfallschlüssel verwenden"
-    Ist ein **Vorstandsgerät** verloren gegangen, gestohlen oder nicht mehr vertrauenswürdig: zuerst hier das Gerät entfernen, dann der Person beim Cloud-Anbieter den Zugriff auf den gemeinsamen Ordner entziehen, danach den [Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats). Sonst kann das entfernte Gerät den Datenaustausch für den ganzen Verein anhalten. Das gilt auch, wenn das Gerät nur früher die Rolle Vorstand hatte. Lies dann zuerst [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert)
+    Ist ein **Vorstandsgerät** verloren gegangen, gestohlen oder nicht mehr vertrauenswürdig: zuerst hier das Gerät entfernen, dann der Person beim Cloud-Anbieter den Zugriff auf den gemeinsamen Ordner entziehen, danach den [Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats). Sonst kann das entfernte Gerät den Datenaustausch für den ganzen Verein anhalten. Hatte das Gerät die Rolle Vorstand nur früher, gilt die Reihenfolge unter [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert)
 
 !!! danger "Verlust oder Diebstahl: Datenpanne melden"
     Geht ein Gerät mit Mitgliederdaten verloren, kann das eine Datenpanne sein, die innerhalb von **72 Stunden** der Datenschutzaufsichtsbehörde gemeldet werden muss (Art. 33 DSGVO). Festplattenverschlüsselung senkt das Risiko erheblich.

@@ -177,6 +177,13 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     // The backend refuses this (ROLE_LOSES_WRITE): only removing the device ends its write access.
     const lostWriteAreas = areasLost('write');
 
+    const writes = (d: ClubDevice, a: (typeof AREAS)[number]) => roles.find((r) => r.id === d.role)?.permissions[a] === 'write';
+    // Earlier app versions lowered roles without removing the device. Removing it then loses what it
+    // wrote in the areas it lost, so the guide has another way. A device that writes every area lost none.
+    const earlierRole = (d: ClubDevice) => !AREAS.every((a) => writes(d, a)) && (
+        <Alert severity="warning">{t('collaboration.people.earlierRole', { device: deviceLabel(d), name: d.person })}</Alert>
+    );
+
     const doChangeRole = async () => {
         if (!roleFor) return;
         try {
@@ -257,6 +264,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                         <DialogTitle>{t('collaboration.people.removeTitle', { device: deviceLabel(removing), name: removing.person })}</DialogTitle>
                         <DialogContent>
                             <Stack spacing={1.5}>
+                                {earlierRole(removing)}
                                 {replaceRole ? (
                                     <Alert severity="warning">{t('collaboration.people.replaceSynced', { device: deviceLabel(removing) })}</Alert>
                                 ) : (
@@ -270,6 +278,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                                 <Box component="ul" sx={{ m: 0, pl: 3 }}>
                                     {[1, 2, 3].map((n) => <li key={n}><Typography>{t(`collaboration.people.consequence${n}`)}</Typography></li>)}
                                 </Box>
+                                {writes(removing, 'admin') && <Alert severity="info">{t('collaboration.people.adminRemoved', { name: removing.person })}</Alert>}
                                 {!replaceRole && reason === 'lost' && <Alert severity="warning">{t('collaboration.people.breach')}</Alert>}
                             </Stack>
                         </DialogContent>
@@ -291,6 +300,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                                     <ChoiceCard key={r.id} selected={newRole === r.id} onSelect={() => setNewRole(r.id)}
                                                 title={roleName(r.id)} description={t(`collaboration.roleDesc.${r.id}`, { defaultValue: '' })} />
                                 ))}
+                                {lostWriteAreas.length > 0 && earlierRole(roleFor)}
                                 {lostWriteAreas.length > 0 ? (
                                     <Alert severity="warning">
                                         <Typography variant="body2">

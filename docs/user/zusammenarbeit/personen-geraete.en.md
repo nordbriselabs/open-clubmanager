@@ -53,30 +53,50 @@ Under **People & devices → Change role**. This works if the new role still let
 
 ### A role with fewer permissions
 
-If the new role would no longer let the device edit an area, Open ClubManager doesn't change the role. Example: a treasurer becomes a coach. The reason: with a modified app the device could otherwise go on using its old permissions. Only once it is removed do its later changes no longer count. The dialog guides you through these steps:
+If the new role would no longer let the device edit an area, Open ClubManager doesn't change the role. Example: a treasurer becomes a coach. The reason: with a modified app the device could otherwise go on using its old permissions. Only once it is removed do its later changes no longer count. The dialog guides you through the steps below.
 
-1. **Sync once more**, as long as you trust the person: they wait until their device shows **"Everything is in sync"**. Then click **Synchronize now** on your device and wait until that has finished too. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, remove the device at once.
+**Could the device edit more at some time in the past than it can now?** Then don't follow the dialog, but the section [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) Otherwise earlier changes are lost, even if you trust the person.
+
+1. **Sync once more**, as long as you trust the person. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, remove the device at once.
+    1. The person waits until their device shows **"Everything is in sync"**. This only means that their changes are in the folder on their computer.
+    2. Wait until the sync program of the folder (such as Nextcloud or OneDrive) has finished on **both** computers.
+    3. Click **Synchronize now** on your device.
+    4. Ask the person what they changed last, and check that you can see it on your device. Only then go on.
 2. **Remove the device.** If it was a board device and you no longer trust the person, follow the note under [Removing a device](#removing-a-device).
 3. **[Invite the person again](#inviting-a-person) with the new role.**
 
-On the same computer the person can't join again with the old database file. They first enter a **new file** under [Settings → Database path](../funktionen/einstellungen.md#database-path), for example `club-new.db`, and save. Then they join [like a new device](beitreten.md). They create further user accounts there again. The old file still contains all previous data: it should be deleted once joining has worked.
+On the same computer the person can't join again with the old database file. They first enter a **new file** with its full path under [Settings → Database path](../funktionen/einstellungen.md#database-path), for example `C:\Users\Max\Documents\club-new.db`, and save. The file doesn't belong in the shared folder. Then they join [like a new device](beitreten.md). They create further user accounts there again. The old file still contains all previous data: it should be deleted once joining has worked.
 
 What the person has already seen can't be taken back.
 
 ### Was the role already reduced earlier?
 
-Earlier versions changed a role even if it let the device edit less than before. With a modified app such a device can go on using the old permissions. If you trust the person, there is nothing to do. If you no longer trust them, remove the device in this order:
+Earlier versions changed a role even if it let the device edit less than before. With a modified app such a device can go on using the old permissions.
 
-1. **Take away the person's access to the shared folder** at your cloud provider.
-2. **Give the device its former role back** under **Change role**.
-3. **Remove the device** right after that. If it had the board role, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device).
+- **You trust the person, and the device keeps its present role:** there is nothing to do.
+- **The device is to be removed or to get even fewer permissions:** keep to the order below. This also applies if you trust the person or the device is only being replaced.
 
-!!! danger "Don't skip step 2"
-    If you remove the device while it has the smaller role, the changes it rightly made **earlier** in the areas it lost disappear for everyone too. Step 1 has to come first, so that the person can't read new data with the old role.
+!!! danger "Don't simply remove it"
+    If you remove the device while it has the smaller role, the changes it rightly made **earlier** in the areas it lost disappear for everyone too. This happens even if everything is in sync.
+
+1. **Sync**, if you trust the person: as in step 1 under [A role with fewer permissions](#a-role-with-fewer-permissions). Otherwise go on with step 2.
+2. **Take away the person's access to the shared folder**, at your cloud provider or on the network drive. Check that they can't reach the folder on any of their devices any more. Only then go on. Afterwards click **Synchronize now** on your device once more.
+3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now.
+
+    **Special case:** if the app refuses, if the device had several former roles, or if you aren't sure, briefly give it the **board** role instead. Don't follow the dialog that leads to the removal. Example: a treasurer was made a secretary. Neither of the two roles covers the other.
+
+4. **Remove the device** right after that.
+5. **[Use the emergency key once more](notfallschluessel.md#after-removing-a-board-device)** if the device ever had the board role, even if only briefly in step 3.
+6. **Check the areas it had lost**, above all bank details and transactions. Whatever the device changed there with a modified app after its role was reduced stays valid if it reached you before the removal. The app can't tell it apart from permitted changes.
+7. **If the person is to go on working with you**, give them access to the folder again and [invite them with the right role](#inviting-a-person). For their computer the same applies as under [A role with fewer permissions](#a-role-with-fewer-permissions).
+
+If you don't trust the person, their access to the folder must stay withdrawn **for good**: the keys from step 3 remain there. Anyone who can reach the folder again and still has the old database file could use them to read everything up to the removal that the restored role may see. With the board role that is everything.
 
 ## Removing a device
 
 If a device is lost or stolen, or someone leaves their position: **People & devices → Remove device**, and choose the reason.
+
+**Check first:** could the device edit more in the past with another role than it can now? Then read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first. This applies to every device, also after loss or theft. A removal can't be undone. If the device is still there and you trust the person, [sync once more before](#a-role-with-fewer-permissions).
 
 Afterwards:
 
@@ -85,7 +105,7 @@ Afterwards:
 - What is **already** stored on the device cannot be deleted.
 
 !!! warning "Was it a board device? Use the emergency key afterwards"
-    If a **board device** was lost or stolen or is no longer trusted: first remove the device here, then take away the person's access to the shared folder at your cloud provider, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device). Otherwise the removed device can stop data exchange for the whole club. This also applies if the device only had the board role earlier. In that case read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first.
+    If a **board device** was lost or stolen or is no longer trusted: first remove the device here, then take away the person's access to the shared folder at your cloud provider, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device). Otherwise the removed device can stop data exchange for the whole club. If the device only had the board role earlier, keep to the order under [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier)
 
 !!! danger "Loss or theft: report the data breach"
     If a device with member data gets lost, this may be a data breach that must be reported to the data protection authority within **72 hours** (Art. 33 GDPR). Disk encryption reduces the risk considerably.

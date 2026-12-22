@@ -2007,7 +2007,30 @@ such a role change and writes nothing (issue #550). Earlier app versions
 published it, so chains can hold such versions; they stay valid. If the device
 is revoked later, there is no cutoff for the scopes it lost, and nothing of
 its streams there counts any more, also not what it wrote with the right to do
-so. Giving it the former role back before the revocation avoids that.
+so. This does not depend on trust or on the device being in sync.
+
+To keep these changes, the device first gets a role with `rw` on every scope
+it ever wrote and on every scope it writes now, and is revoked right after:
+
+- The role before the change is enough only if it covers all of that. With
+  crossing roles (treasurer, then secretary) the app refuses to give it back,
+  and after several changes it may cover only a part. Then the device gets the
+  board role, which has `rw` on every scope unless the ACL changed it.
+- The role change wraps every epoch of the scopes the device can then read
+  ([§9](#9-scope-keys-and-epochs)), and these key files stay in the folder. So
+  the person's access to the folder is withdrawn, and the withdrawal in effect,
+  before the role change. It stays withdrawn unless the club trusts the person
+  and invites them again: with access to the folder the old device can still
+  read what these epochs encrypt.
+- A device with an admin role, however briefly, can compete with its
+  revocation ([§8.3](#83-concurrent-acl-edits)). So the recovery kit is used
+  once more afterwards ([§17.5](#175-recovery)).
+- The cutoffs are the admin device's own positions ([§17.4](#174-revoking-a-device)).
+  It syncs before the revocation; what has not arrived by then is lost.
+- Segments the device wrote with its former rights after the change, and which
+  the admin device accepted, lie below the cutoff and stay valid. Nothing tells
+  them apart from rightful ones, so the club checks the content of the scopes
+  the device had lost.
 
 ### 17.4 Revoking a device
 

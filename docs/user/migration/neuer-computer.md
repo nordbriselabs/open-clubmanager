@@ -20,4 +20,4 @@ Bei der Zusammenarbeit ist ein neuer Computer einfach ein **neues Gerät**:
 2. Auf dem neuen Computer [beitreten](../zusammenarbeit/beitreten.md). Die Daten kommen aus dem gemeinsamen Ordner.
 3. Das alte Gerät unter [Personen & Geräte](../zusammenarbeit/personen-geraete.md#gerat-entfernen) **entfernen** (Grund: „Gerät wird nicht mehr genutzt“).
 
-Warte vor dem Entfernen, bis das alte Gerät „Alles synchronisiert“ zeigt – sonst gehen dort noch wartende Änderungen verloren.
+[Gleicht vor dem Entfernen noch einmal ab](../zusammenarbeit/personen-geraete.md#rolle-mit-weniger-rechten) (Schritt 1) – sonst gehen Änderungen verloren, die noch nicht angekommen sind. Durfte das alte Gerät früher mehr bearbeiten als jetzt, lest zuerst [Wurde die Rolle früher schon verkleinert?](../zusammenarbeit/personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert)

@@ -21,18 +21,25 @@ import (
 //
 // A device an earlier app version lowered has no rw on the scope any more, so
 // its revocation has no cutoff there and nothing of its stream counts (§13.2),
-// also not what it wrote as a treasurer. Giving it the former role back first
-// keeps that; the guide describes this way.
+// also not what it wrote as a treasurer. Giving it a role first that writes
+// every scope it ever wrote keeps that; the guide describes this way. It also
+// keeps what the device wrote after the change with its former rights: nothing
+// tells these segments apart, so the club has to check the content.
 func TestFormerRightsUntilRevoked(t *testing.T) {
-	const fin = db.ScopeFinance
+	const fin, core = db.ScopeFinance, db.ScopeMembersCore
 	for _, tc := range []struct {
 		name           string
-		lowered, raise bool
-		kept           bool // what it wrote before the revocation
+		lowered, raise string // roles set before the revocation, "" for none
+		kept           bool   // what it wrote in finance before the revocation
 	}{
 		{name: "revoked at once", kept: true},
-		{name: "lowered by an earlier app version", lowered: true},
-		{name: "lowered by an earlier app version, former role back first", lowered: true, raise: true, kept: true},
+		{name: "lowered by an earlier app version", lowered: acl.RoleCoach},
+		{name: "lowered by an earlier app version, former role back first",
+			lowered: acl.RoleCoach, raise: acl.RoleTreasurer, kept: true},
+		// The roles cross: neither writes everything the device wrote.
+		{name: "crossed by an earlier app version", lowered: acl.RoleSecretary},
+		{name: "crossed by an earlier app version, board role first",
+			lowered: acl.RoleSecretary, raise: acl.RoleBoard, kept: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := transport.NewMemory()
@@ -72,8 +79,18 @@ func TestFormerRightsUntilRevoked(t *testing.T) {
 			if _, err := a.club.ChangeRole(ctx, w.dev.ID, acl.RoleCoach); !errors.Is(err, club.ErrRoleLosesWrite) {
 				t.Fatalf("role change: %v", err)
 			}
-			if tc.lowered {
-				v := a.lowerRole(w, acl.RoleCoach)
+			// wantMember checks the member w rightly wrote as a secretary.
+			wantMember := func() {
+				t.Helper()
+				for _, n := range []*node{a, r} {
+					n.sync()
+					if n.count(`SELECT COUNT(*) FROM members WHERE id = 'm1'`) != 1 {
+						t.Errorf("%s: the member is missing", n.name)
+					}
+				}
+			}
+			if tc.lowered != "" {
+				v := a.lowerRole(w, tc.lowered)
 				syncAll(a, r, w)
 				for _, n := range []*node{a, r, w} {
 					if h := n.club.Head(); h.Sum != v.Sum || h.Perm(w.dev.ID, fin).CanRead() {
@@ -83,8 +100,16 @@ func TestFormerRightsUntilRevoked(t *testing.T) {
 				write("lowered", "0000019a1b2c-0002")
 				want("lowered", true)
 			}
-			if tc.raise {
-				if _, err := a.club.ChangeRole(ctx, w.dev.ID, acl.RoleTreasurer); err != nil {
+			if tc.lowered == acl.RoleSecretary {
+				mem.Put(layout.SegmentPath(w.dev.ID, core, 1),
+					w.craft(craft{scope: core, seq: 1, ops: []op.Op{memberOp("m1", "0000019a1b2c-0004", 1)}}))
+				wantMember()
+				if _, err := a.club.ChangeRole(ctx, w.dev.ID, acl.RoleTreasurer); !errors.Is(err, club.ErrRoleLosesWrite) {
+					t.Fatalf("former role back: %v", err)
+				}
+			}
+			if tc.raise != "" {
+				if _, err := a.club.ChangeRole(ctx, w.dev.ID, tc.raise); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -95,6 +120,12 @@ func TestFormerRightsUntilRevoked(t *testing.T) {
 			for range 2 {
 				want("revoked", false)
 				want("before", tc.kept)
+				if tc.lowered != "" {
+					want("lowered", tc.kept)
+				}
+				if tc.lowered == acl.RoleSecretary {
+					wantMember()
+				}
 			}
 		})
 	}

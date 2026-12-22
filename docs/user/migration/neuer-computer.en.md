@@ -20,4 +20,4 @@ With collaboration, a new computer is simply a **new device**:
 2. [Join](../zusammenarbeit/beitreten.md) on the new computer. The data comes from the shared folder.
 3. **Remove** the old device under [People & devices](../zusammenarbeit/personen-geraete.md#removing-a-device) (reason: "Device is no longer used").
 
-Before removing it, wait until the old device shows "Everything is in sync"; otherwise changes still waiting there are lost.
+[Sync once more before removing it](../zusammenarbeit/personen-geraete.md#a-role-with-fewer-permissions) (step 1); otherwise changes that haven't arrived yet are lost. If the old device could edit more in the past than it can now, read [Was the role already reduced earlier?](../zusammenarbeit/personen-geraete.md#was-the-role-already-reduced-earlier) first.
