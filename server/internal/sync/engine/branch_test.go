@@ -368,17 +368,28 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 			safety := s.d.request(e, acl.RoleBoard)
 			want := initial
 			if offline {
+				// While a file waits for upload, d writes no snapshot it can vouch
+				// for, and the approval stops before the ACL version.
+				s.d.exec(`INSERT INTO sync_uploads (path, data) VALUES ('waits', x'00')`)
+				version := s.d.club.Head().ACL.Version
 				if sc, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrSnapshotUnchecked) {
 					t.Errorf("checkpoint entry %+v, %v", sc, err)
 				}
 				if ap, err := s.d.eng.Approve(ctx, e.dev.ID, safety); ap != nil || !errors.Is(err, ErrSnapshotUnchecked) {
 					t.Errorf("approval %+v, %v", ap, err)
 				}
+				if s.d.refresh(); s.d.club.Head().ACL.Version != version {
+					t.Error("the refused approval wrote an ACL version")
+				}
+				s.d.exec(`DELETE FROM sync_uploads`)
 				// d never saw c's segment: it writes a snapshot it can vouch for.
-				if n := s.d.written(3); n != 1 {
-					t.Errorf("%d snapshots in 3 syncs, want 1", n)
+				if sc := s.d.mustStart(core); len(s.d.snapshotsBy(core, s.d.dev.ID)) != 1 {
+					t.Fatalf("checkpoint entry %+v", sc)
 				}
 				want = s.d.snapshotsBy(core, s.d.dev.ID)[0]
+				if n := s.d.written(3); n != 0 {
+					t.Errorf("%d more snapshots in 3 syncs, want 0", n)
+				}
 			}
 			if sc := s.d.mustStart(core); sc.Snapshot == nil || sc.Snapshot.Path != want {
 				t.Errorf("checkpoint entry %+v, want %s", sc, want)

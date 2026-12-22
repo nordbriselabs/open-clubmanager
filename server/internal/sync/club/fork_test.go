@@ -629,8 +629,34 @@ func TestRestoreKeepsFork(t *testing.T) {
 	if _, err := s.a.conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, own_checked) VALUES (?, 'inventory', 1, 'sha256:x', 1)`, s.a.dev.ID); err != nil {
 		t.Fatal(err)
 	}
+	// So is what vouches for snapshots; an ordinary refresh keeps it.
+	const vouched = `SELECT (SELECT COUNT(*) FROM sync_own_snapshots) * 100 + (SELECT COUNT(*) FROM sync_scopes WHERE accepted IS NOT NULL AND accepted != 'unproven') * 10
+		+ (SELECT COUNT(*) FROM sync_scopes WHERE accepted = 'unproven')`
+	record := func(conn *sql.DB) {
+		t.Helper()
+		for _, q := range []string{
+			`INSERT INTO sync_own_snapshots (path, scope, hash) VALUES ('p', 'finance', 'h')`,
+			`INSERT OR REPLACE INTO sync_scopes (scope, snapshot, hash, accepted, assumed) VALUES ('finance', 'p', 'h', 'proven', '{}'), ('inventory', 'q', 'h', 'unproven', '{"d":1}')`,
+		} {
+			if _, err := conn.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	record(s.b.conn)
+	was := queryInt(t, s.b.conn, vouched)
+	if s.b.refresh(); queryInt(t, s.b.conn, vouched) != was {
+		t.Error("a refresh without a change of branch forgot own snapshots")
+	}
+	record(s.a.conn)
 	if r := s.a.refresh(); !r.Reorged {
 		t.Fatal("a did not follow the decision")
+	}
+	if n := queryInt(t, s.a.conn, vouched); n != 1 {
+		t.Errorf("after the change of branch: %d, want 1", n)
+	}
+	if n := queryInt(t, s.a.conn, `SELECT (SELECT assumed IS NULL FROM sync_scopes WHERE scope = 'finance') + (SELECT assumed = '{"d":1}' FROM sync_scopes WHERE scope = 'inventory')`); n != 2 {
+		t.Error("the proof of the branch left still counts, or what is known was forgotten")
 	}
 	conn, reason = restoreOver(t, s.a.conn, onOwn)
 	if reason != "" {

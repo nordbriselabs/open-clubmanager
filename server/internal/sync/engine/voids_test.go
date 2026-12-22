@@ -589,7 +589,11 @@ func TestVoidPeriodicSnapshot(t *testing.T) {
 	s := branchClub{t: t, mem: c.mem}
 	s.remove(c.path(2))
 	e.eng = New(e.conn, e.club, e.tr)
-	if got := c.voidSnapshot(e, 1, nil, c.at(5)); got != snapUnchecked {
+	if got := c.voidSnapshot(e, 1, nil, c.at(5)); got != snapOK {
+		t.Errorf("snapshot over the run behind the proven base: issue %d, want used", got)
+	}
+	e.exec(`UPDATE sync_scopes SET accepted = 'accepted' WHERE scope = ?`, core)
+	if got := c.voidSnapshot(e, 2, nil, c.at(5)); got != snapUnchecked {
 		t.Errorf("snapshot over the run without its file: issue %d, want unchecked", got)
 	}
 }
@@ -647,11 +651,13 @@ func TestQuarantineOfProvenForkStays(t *testing.T) {
 }
 
 // Without the replay that proves its state, an admin device writes no snapshot
-// behind a void segment. It writes one once the file is back.
+// behind a void segment if it cannot vouch for that state itself: here only
+// another device did when it joined. It writes one once the file is back.
 func TestVoidPeriodicSnapshotUnproven(t *testing.T) {
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cvc")
 	c.r.sync()
+	c.r.exec(`UPDATE sync_scopes SET accepted = 'unproven'`)
 	s := branchClub{t: t, mem: c.mem}
 	putBack := s.remove(c.path(2))
 	c.r.eng = New(c.r.conn, c.r.club, c.r.tr)
