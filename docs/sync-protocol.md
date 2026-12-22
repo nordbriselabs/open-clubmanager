@@ -457,7 +457,10 @@ In detail (issue #497):
   stream required only up to the last segment that counts before the first
   rejected one; the rebuild passes over void ones. If the file of a recorded
   void segment is gone, its verdict under the new branch is unknown, and the
-  scope waits as below.
+  scope waits as below. After a restore, recorded void segments may lie ahead
+  of the position, out of reach of this check. Those naming a version at or
+  after the fork are forgotten, so that they are read again and not passed over
+  when the stream gets there.
   - **Base.** A header names its ACL version by number only. A snapshot naming
     a version at or after a fork the device knows is therefore invalid if a
     segment it covers is rejected, or if it holds a clock epoch its version
@@ -585,7 +588,8 @@ or the backup's chain is replaced by another one, the restored data is due to
 be checked again ([§8.3](#83-concurrent-acl-edits)). The recorded void segments
 ([§13.2](#132-verification)) of both databases are kept: they say something
 about files, not about positions, and the device passes over a run only where
-it follows the stream's position. Quarantined streams are checked once more. Purges of the replaced database
+it follows the stream's position. Quarantined streams are checked once more, as
+[§13.2](#132-verification) says. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
@@ -988,8 +992,12 @@ Handling failures:
   segment that counts, and a rebuild has to reach only that one. For a cutoff
   the void files after the position are read again; the result replaces the
   record.
-- **Revoked device without a cutoff.** If its stream holds no segment that
-  counts, it ends regularly at 0. Otherwise it is quarantined
+- **Revoked device without a cutoff.** Nothing of its stream is ever applied.
+  If this device has applied none of it, the stream ends regularly at 0, before
+  the first segment that is not void. A file that fails at line 1, 2 or 3 does
+  not stop it: it proves no right to write, and no later version gives a
+  revoked device rights again. Only a segment that gets past line 4 as
+  authorized, whatever its content, quarantines the stream
   ([§17.4](#174-revoking-a-device)).
 - **Status and warning.** The sync status lists all runs with device, scope,
   positions and reasons. Admin devices show a security warning unless a known
@@ -1000,7 +1008,9 @@ Handling failures:
   runs stay listed without a warning.
 - **Checked again.** Existing quarantines are checked once more after the
   update to an app with this rule, after each change of branch and after a
-  restore. One that is still justified returns at the first attempt.
+  restore. One that is still justified returns at the first attempt. A
+  quarantine for a fork that the stream's own device proved at a floor or behind
+  the pinned snapshot ([§13.1](#131-discovery)) stays.
 
 *(Changed with #514 on 2026-12-22, without a new format, schema or protocol
 version.)* An app version from before this rule stops at the first void
@@ -1167,7 +1177,8 @@ prevents duplicates whenever it can see them.
   on every device, also if it knows no fork of the ACL. What is void a device
   knows from its record and from the files it reads: the one at each frontier,
   every covered one if the snapshot names a version at or after a known fork
-  ([§8.3](#83-concurrent-acl-edits)), and those of a replay.
+  ([§8.3](#83-concurrent-acl-edits)), and those of a replay. Those met in the
+  replay of the snapshot a scope starts from are recorded when it is loaded.
   - A snapshot with a frontier at a void segment is invalid. Devices write
     none.
   - One that covers a void segment is used only if the replay from a snapshot

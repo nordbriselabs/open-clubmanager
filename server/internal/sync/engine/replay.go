@@ -57,6 +57,8 @@ type ReplayResult struct {
 	// as S0 because they name a floor's seq with another hash; nil without
 	// floors.
 	FloorConflicts []FloorConflict
+	// voids are the verified void segments the replay passed over.
+	voids []*checked
 }
 
 // FloorConflict names a validly signed snapshot that names the seq of a
@@ -90,28 +92,28 @@ func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.S
 // If the replay meets a void segment, S0 has to provably cover none: a second
 // replay from such a base decides, or the result is ReplayVoidUnproven.
 func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor) (ReplayResult, error) {
-	res, voids, err := e.replayFrom(ctx, chain, s, c, older, floors, false)
-	if err != nil || !voids {
+	res, err := e.replayFrom(ctx, chain, s, c, older, floors, false)
+	if err != nil || len(res.voids) == 0 || res.Verdict == ReplaySegmentInvalid {
 		return res, err
 	}
-	proof, _, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
+	proof, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
 	if err != nil {
 		return ReplayResult{}, err
 	}
-	if proof.Verdict != ReplayEqual && proof.Verdict != ReplayDifferent {
-		return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts}, nil
-	}
 	proof.FloorConflicts = res.FloorConflicts
-	return proof, nil
+	switch proof.Verdict {
+	case ReplayEqual, ReplayDifferent, ReplaySegmentInvalid:
+		return proof, nil
+	}
+	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids}, nil
 }
 
-// replayFrom makes one replay for compareReplayFrom and reports whether it
-// passed a void segment. With proof set, only a snapshot that provably covers
-// no void segment is taken as S0.
-func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool) (res ReplayResult, voids bool, err error) {
+// replayFrom makes one replay for compareReplayFrom. With proof set, only a
+// snapshot that provably covers no void segment is taken as S0.
+func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool) (ReplayResult, error) {
 	files, err := e.listSegments(ctx)
 	if err != nil {
-		return res, false, err
+		return ReplayResult{}, err
 	}
 	segs := map[string]map[uint64]string{}
 	for d, byScope := range files {
@@ -121,12 +123,12 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors, proof)
 	if err != nil {
-		return res, false, err
+		return ReplayResult{}, err
 	}
 	if s0 == nil {
-		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, false, nil
+		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
 	}
-	res = ReplayResult{Base: s0.path, FloorConflicts: conflicts}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
 		to := c.hdr.Streams[d]
@@ -137,27 +139,29 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			path, ok := segs[d][seq]
 			if !ok {
 				res.Verdict = ReplaySegmentMissing
-				return res, voids, nil
+				return res, nil
 			}
 			raw, err := e.Tr.Get(ctx, path)
 			if errors.Is(err, transport.ErrNotExist) {
 				res.Verdict = ReplaySegmentMissing
-				return res, voids, nil
+				return res, nil
 			}
 			if err != nil {
-				return ReplayResult{}, false, err
+				return ReplayResult{}, err
 			}
 			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
 			if err != nil {
-				return ReplayResult{}, false, err
+				return ReplayResult{}, err
 			}
 			// A void segment is passed over; it has no ops. No honest frontier
 			// names one.
 			if chk.verdict != accept && (chk.verdict != void || seq == to.Seq) {
 				res.Verdict = ReplaySegmentInvalid
-				return res, voids, nil
+				return res, nil
 			}
-			voids = voids || chk.verdict == void
+			if chk.verdict == void {
+				res.voids = append(res.voids, chk)
+			}
 			for _, o := range chk.ops {
 				changes = append(changes, replica.FromOp(o, chk.clockEpoch, d))
 			}
@@ -168,20 +172,20 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		if to.Seq > 0 && prev != frontierHash(to) {
 			res.Device, res.Seq = d, to.Seq
 			res.Verdict = ReplaySegmentInvalid
-			return res, voids, nil
+			return res, nil
 		}
 	}
 	res.Device, res.Seq = "", 0
 	diff, err := replica.CompareReplay(ctx, s, c.state, s0.state, changes)
 	if err != nil {
-		return ReplayResult{}, false, err
+		return ReplayResult{}, err
 	}
 	if diff != nil {
 		res.Verdict, res.Diff = ReplayDifferent, diff
-		return res, voids, nil
+		return res, nil
 	}
 	res.Verdict = ReplayEqual
-	return res, voids, nil
+	return res, nil
 }
 
 // replayBase returns S0 for c: the oldest snapshot of s other than c that

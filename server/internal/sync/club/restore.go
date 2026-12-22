@@ -604,11 +604,7 @@ func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) 
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`); err != nil {
 		return err
 	}
-	// A quarantine of the backup is checked once more, like after a change of
-	// branch.
-	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0,
-		  status = CASE WHEN status = 'quarantined' THEN 'waiting' ELSE status END
-		WHERE own_checked = 1 OR status = 'quarantined'`)
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1`)
 	return err
 }
 
@@ -842,6 +838,11 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			f.Scope, f.DeviceID, f.Seq, f.Hash, f.ForkSeenAt, f.BaseForkSeq, f.BaseForkAuthor); err != nil {
 			return err
 		}
+	}
+	// A quarantine of the backup is checked once more, like after a change of
+	// branch. After the floors, whose forks are a reason to keep it.
+	if _, err := tx.ExecContext(ctx, releaseQuarantines); err != nil {
+		return err
 	}
 	if err := applyIssued(ctx, tx, trusted, res); err != nil {
 		return err

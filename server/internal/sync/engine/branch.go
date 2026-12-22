@@ -297,7 +297,7 @@ func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	if issue, ok := e.proofs[b.hash]; ok {
 		return issue, nil
 	}
-	res, _, err := e.replayFrom(ctx, chain, b.hdr.Scope, b, false, nil, true)
+	res, err := e.replayFrom(ctx, chain, b.hdr.Scope, b, false, nil, true)
 	if err != nil {
 		return snapInvalid, err
 	}

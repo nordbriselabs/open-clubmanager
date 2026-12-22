@@ -182,6 +182,9 @@ type checked struct {
 	clockEpoch uint64
 	// cause of a void segment.
 	cause voidCause
+	// authorized: signature, chain and rights are fine under the selected
+	// ACL chain (rules 1 to 5), whatever the verdict.
+	authorized bool
 }
 
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
@@ -261,7 +264,9 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		}
 	}
 
-	if pos.status == StatusQuarantined {
+	// Without a cutoff the stream is decided anew each time: what stopped it
+	// before the revocation may be a file that proves nothing.
+	if pos.status == StatusQuarantined && !noCutoff {
 		return nil
 	}
 	// read is the last segment verified: the position, or the end of the run
@@ -277,7 +282,7 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		}
 		path, ok := seqs[next]
 		if !ok && noCutoff {
-			return e.setStatus(ctx, device, s, StatusOK, 0, "revoked; no segment of the stream counts")
+			return e.setStatus(ctx, device, s, StatusOK, 0, noSegmentCounts)
 		}
 		if !ok {
 			for q := range seqs {
@@ -293,6 +298,9 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		}
 		raw, err := e.Tr.Get(ctx, path)
 		if errors.Is(err, transport.ErrNotExist) {
+			if noCutoff {
+				return e.setStatus(ctx, device, s, StatusOK, 0, noSegmentCounts)
+			}
 			return e.setStatus(ctx, device, s, StatusWaiting, pos.failures, fmt.Sprintf("segment %d vanished", next))
 		}
 		if err != nil {
@@ -303,7 +311,14 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			return err
 		}
 		if noCutoff && c.verdict != void {
-			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, noCutoffDetail)
+			// Only a segment the device had the right to write shows that the
+			// cutoff is missing. Any other file proves nothing (a folder writer,
+			// a file still being synced, a version that cannot give a revoked
+			// device rights again): the stream ends before it.
+			if c.authorized {
+				return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, noCutoffDetail)
+			}
+			return e.setStatus(ctx, device, s, StatusOK, 0, noSegmentCounts)
 		}
 		switch c.verdict {
 		case wait:
@@ -349,9 +364,13 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 	}
 }
 
-// noCutoffDetail is the status of a revoked device's stream that holds
-// segments which cannot count, since its cutoff is missing (§17.4).
-const noCutoffDetail = "revoked device without cutoff for this scope"
+const (
+	// noCutoffDetail is the status of a revoked device's stream that holds
+	// segments which cannot count, since its cutoff is missing (§17.4).
+	noCutoffDetail = "revoked device without cutoff for this scope"
+	// noSegmentCounts is the status of one that holds none (§13.2).
+	noSegmentCounts = "revoked; no segment of the stream counts"
+)
 
 // endStream ends the stream of a revoked device at its cutoff: what was
 // recorded beyond it no longer matters.
@@ -482,8 +501,9 @@ func (e *Engine) checkCutoffPrefix(ctx context.Context, pos position, c acl.Cuto
 // waiting, void and rejected, so that every device reaches the same verdict.
 func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seq uint64, prevHash string, raw []byte) (*checked, error) {
 	head := chain[len(chain)-1]
+	authorized := false
 	no := func(v verdict, format string, args ...any) (*checked, error) {
-		return &checked{verdict: v, reason: fmt.Sprintf(format, args...)}, nil
+		return &checked{verdict: v, reason: fmt.Sprintf(format, args...), authorized: authorized}, nil
 	}
 	f, err := segment.Parse(raw)
 	if err != nil {
@@ -543,6 +563,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if h.Epoch != v.Epochs[s] {
 		return without(VoidEpoch)
 	}
+	authorized = true
 	// Rule 10, before decrypting: a newer format may not parse.
 	if h.Schema > segment.SchemaVersion {
 		return no(wait, "schema %d is newer than this app (%d): please update the app", h.Schema, segment.SchemaVersion)
@@ -577,7 +598,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	// whether a value would be written, lose or wait on this device.
 	for i := range ops {
 		if err := replica.CheckValues(h.Schema, ops[i].T, ops[i].Set); err != nil {
-			return &checked{verdict: reject, reason: err.Error(), badValue: true}, nil
+			return &checked{verdict: reject, reason: err.Error(), badValue: true, authorized: true}, nil
 		}
 	}
 	ops, err = upcastOps(h.Schema, ops)
@@ -623,7 +644,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if purge != "" && !applyPurges {
 		return no(wait, "purge on %s: this version does not apply purges yet: please update the app", purge)
 	}
-	return &checked{verdict: accept, hdr: h, hash: f.Hash(), ops: ops, clockEpoch: v.ClockEpochs[s]}, nil
+	return &checked{verdict: accept, hdr: h, hash: f.Hash(), ops: ops, clockEpoch: v.ClockEpochs[s], authorized: true}, nil
 }
 
 // apply applies an accepted segment in one transaction (§13.3): every op by

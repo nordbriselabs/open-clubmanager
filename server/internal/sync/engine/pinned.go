@@ -883,6 +883,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the
 	// covered segments are not retained back to a usable S0.
+	b.voids = res.voids
 	return b, nil
 }
 

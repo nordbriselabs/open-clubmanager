@@ -35,8 +35,11 @@ CREATE TABLE sync_void_runs (
 
 -- Earlier versions quarantined a stream at such a segment. Every quarantine
 -- is checked once more: the failures stay counted, so a segment that is still
--- invalid stops the stream again at the first attempt.
-UPDATE sync_streams SET status = 'waiting' WHERE status = 'quarantined';
+-- invalid stops the stream again at the first attempt. A quarantine for a fork
+-- that the stream's own device proved with its signature stays.
+UPDATE sync_streams SET status = 'waiting' WHERE status = 'quarantined'
+    AND NOT EXISTS (SELECT 1 FROM sync_checkpoint_floors f WHERE f.device_id = sync_streams.device_id AND f.scope = sync_streams.scope
+        AND (f.fork_seen_at IS NOT NULL OR f.base_fork_seq IS NOT NULL));
 
 -- +goose Down
 

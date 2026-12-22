@@ -31,6 +31,8 @@ type base struct {
 	// seq order.
 	need map[string]target
 	gap  map[string][]*checked
+	// voids are the void segments it covers, as far as its replay met them.
+	voids []*checked
 	// own holds, on a rebuild of a device that knows a lost branch of the
 	// ACL, this device's ops by HLC as its segments hold them (ownOps).
 	own map[string]op.Op
@@ -313,6 +315,16 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	}
 	if err := floorsFromBase(ctx, tx, s, b.hdr.Streams); err != nil {
 		return err
+	}
+	// Remembered for later snapshots that cover them (§15.1), also if their
+	// files are gone by then.
+	for _, c := range b.voids {
+		if c.hdr.DeviceID == e.self() {
+			continue
+		}
+		if err := recordVoid(ctx, tx, s, c); err != nil {
+			return err
+		}
 	}
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash); err != nil {
 		return err
@@ -619,6 +631,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	}
 	e.proven = due
 	defer func() { e.proven = false }()
+	var fine, differ []db.Scope
 	for _, s := range rechecked {
 		if stored[s].branch {
 			delete(stored, s)
@@ -628,11 +641,18 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return err
 		}
 		if cause == nil {
+			fine = append(fine, s)
 			continue
 		}
+		differ = append(differ, s)
 		affected = addScope(affected, s)
 		if _, ok := stored[s]; !ok {
 			stored[s] = *cause
+		}
+	}
+	if due {
+		if err := e.dropUncheckedRuns(ctx, head, lost.from, fine, differ); err != nil {
+			return err
 		}
 	}
 	// A pending scope this device can no longer read is left as it is: it

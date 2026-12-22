@@ -80,9 +80,13 @@ type rowsQuerier interface {
 // voidRuns returns the recorded runs of all streams of scope s, or of every
 // scope with "", ordered by scope, device and seq.
 func voidRuns(ctx context.Context, q rowsQuerier, s db.Scope) ([]voidRun, error) {
+	return queryRuns(ctx, q, `WHERE ? IN ('', scope) ORDER BY scope, device_id, first_seq`, s)
+}
+
+// queryRuns returns the recorded runs selected by where.
+func queryRuns(ctx context.Context, q rowsQuerier, where string, args ...any) ([]voidRun, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT device_id, scope, first_seq, last_seq, prev_hash, last_hash, causes, chain_broken, warning
-		 FROM sync_void_runs WHERE ? IN ('', scope) ORDER BY scope, device_id, first_seq`, s)
+		`SELECT device_id, scope, first_seq, last_seq, prev_hash, last_hash, causes, chain_broken, warning FROM sync_void_runs `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +108,7 @@ func voidRuns(ctx context.Context, q rowsQuerier, s db.Scope) ([]voidRun, error)
 
 // streamRuns returns the runs of device's stream of scope s.
 func streamRuns(ctx context.Context, q rowsQuerier, device string, s db.Scope) ([]voidRun, error) {
-	all, err := voidRuns(ctx, q, s)
-	return slices.DeleteFunc(all, func(r voidRun) bool { return r.device != device }), err
+	return queryRuns(ctx, q, `WHERE device_id = ? AND scope = ? ORDER BY first_seq`, device, s)
 }
 
 // tailOf returns the run that follows the position seq with hash, or nil.
@@ -145,15 +148,13 @@ func dropRunsAt(ctx context.Context, tx *sql.Tx, device string, s db.Scope, firs
 // the stream is no longer waiting for c.
 func recordVoid(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
 	device, v := c.hdr.DeviceID, c.voidSegment()
-	runs, err := streamRuns(ctx, tx, device, s)
+	before, err := queryRuns(ctx, tx, `WHERE device_id = ? AND scope = ? AND last_seq = ? AND last_hash = ? ORDER BY first_seq LIMIT 1`, device, s, v.seq-1, v.prev)
 	if err != nil {
 		return err
 	}
 	run := voidRun{device: device, scope: s, first: v.seq, prev: v.prev}
-	for _, r := range runs {
-		if r.last+1 == v.seq && r.hash == v.prev {
-			run = r
-		}
+	if len(before) == 1 {
+		run = before[0]
 	}
 	run.last, run.hash = v.seq, v.hash
 	run.addCause(v.cause)
@@ -248,6 +249,49 @@ func streamEnds(ctx context.Context, q rowsQuerier, head *acl.Version, self stri
 		end.read = target{seq: t.last, hash: t.hash}
 	}
 	return out, nil
+}
+
+// dropUncheckedRuns removes the recorded runs of other devices whose verdict
+// may be that of a branch this device left and which the check after leaving
+// it did not cover: after a restore a run may lie ahead of the position. The
+// segments are then read again when the stream gets there, instead of being
+// passed over. checked are the scopes whose streams recheckScope found
+// unchanged up to their ends; in a scope without a base, or one this device
+// may not read, nothing was checked. from is lostBranches.from: a segment
+// that names a lower version has the same verdict on every branch, and stays
+// recorded. The check stays due until settleBranches, so it does not matter
+// if the sync is interrupted here.
+func (e *Engine) dropUncheckedRuns(ctx context.Context, head *acl.Version, from uint64, checked, open []db.Scope) error {
+	hasBase := map[db.Scope]bool{}
+	for _, s := range checked {
+		ok, err := e.hasBase(ctx, s)
+		if err != nil {
+			return err
+		}
+		hasBase[s] = ok
+	}
+	return e.inTx(ctx, func(tx *sql.Tx) error {
+		for _, s := range db.Scopes {
+			if slices.Contains(open, s) {
+				continue // rebuilt, or kept pending and not read on
+			}
+			ends, err := streamEnds(ctx, tx, head, e.self(), s)
+			if err != nil {
+				return err
+			}
+			for d, end := range ends {
+				for _, r := range end.runs {
+					if (hasBase[s] && r.first <= end.read.seq) || !slices.ContainsFunc(r.causes, func(c voidCause) bool { return c.Reason == VoidMore || c.ACL >= from }) {
+						continue
+					}
+					if err := dropRunsAt(ctx, tx, d, s, r.first, r.last); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // lastCounting lowers fr, a frontier of this device's own stream of scope s,

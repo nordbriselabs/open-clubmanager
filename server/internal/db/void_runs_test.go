@@ -30,14 +30,21 @@ func TestVoidRunsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, status, failures, detail, own_checked) VALUES
-		('dev-a', 'finance', 7, 'ha', 'ok', 0, '', 1), ('dev-b', 'finance', 3, 'hb', 'quarantined', 3, 'no rw', 0), ('dev-c', 'finance', 0, NULL, 'waiting', 1, 'retrying', 0)`); err != nil {
+		('dev-a', 'finance', 7, 'ha', 'ok', 0, '', 1), ('dev-b', 'finance', 3, 'hb', 'quarantined', 3, 'no rw', 0), ('dev-c', 'finance', 0, NULL, 'waiting', 1, 'retrying', 0),
+		('dev-d', 'finance', 1, 'hd', 'quarantined', 0, 'fork', 0), ('dev-e', 'finance', 2, 'he', 'quarantined', 0, 'fork', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	// A fork the stream's own device proved stays a reason to stop; a floor
+	// without one does not.
+	if _, err := conn.Exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, fork_seen_at, base_fork_seq, base_fork_author) VALUES
+		('finance', 'dev-b', 4, 'h', NULL, NULL, NULL), ('finance', 'dev-d', 2, 'h', '2026-12-01', NULL, NULL), ('finance', 'dev-e', 4, 'h', NULL, 3, 'dev-a')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := provider.UpTo(ctx, 46); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	const state = `SELECT group_concat(device_id || ':' || seq || ':' || COALESCE(hash, '') || ':' || status || ':' || failures || ':' || detail || ':' || own_checked) FROM (SELECT * FROM sync_streams ORDER BY device_id)`
-	const want = "dev-a:7:ha:ok:0::1,dev-b:3:hb:waiting:3:no rw:0,dev-c:0::waiting:1:retrying:0"
+	const want = "dev-a:7:ha:ok:0::1,dev-b:3:hb:waiting:3:no rw:0,dev-c:0::waiting:1:retrying:0,dev-d:1:hd:quarantined:0:fork:0,dev-e:2:he:quarantined:0:fork:0"
 	var got string
 	if err := conn.QueryRow(state).Scan(&got); err != nil || got != want {
 		t.Errorf("after the migration: %q, %v", got, err)

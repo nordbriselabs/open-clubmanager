@@ -280,6 +280,80 @@ func TestVoidNoCutoffSegmentCounts(t *testing.T) {
 	}
 }
 
+// Files that prove no right to write do not stop the stream of a revoked
+// device without a cutoff: it ends at 0, and the scope still gets snapshots.
+func TestVoidNoCutoffOtherFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		put    func(c *voidClub, next []byte) []byte
+		before bool   // the file stopped the stream before the revocation
+		later  string // void segments once the file is complete
+	}{
+		{name: "version above the head", put: func(c *voidClub, _ []byte) []byte {
+			return c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0], aclVersion: 99, epoch: 1, ops: []op.Op{memberOp("m2", "0000019a1b2c-0002", 2)}})
+		}},
+		{name: "half file", put: func(_ *voidClub, next []byte) []byte { return next[:len(next)/2] }, later: "1-2 no_write"},
+		{name: "half file, stopped before", put: func(_ *voidClub, next []byte) []byte { return next[:len(next)/2] }, before: true, later: "1-2 no_write"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newVoidClub(t, acl.RoleCoach)
+			c.write("v")
+			c.r.sync()
+			c.write("v")
+			next, err := c.mem.Get(ctx, c.path(2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.mem.Put(c.path(2), tc.put(c, next))
+			if tc.before {
+				for range DefaultMaxAttempts {
+					c.r.sync()
+				}
+				if st, _ := c.r.stream(c.w.dev.ID, core); st != StatusQuarantined {
+					t.Fatalf("stream %s before the revocation", st)
+				}
+			}
+			if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 2 {
+				c.a.member(10+i, "Other", "Change")
+				c.a.sync()
+			}
+			c.r.eng.SnapshotSegments = 1
+			if n := c.r.written(DefaultMaxAttempts + 1); n != 1 {
+				t.Errorf("%d snapshots, want 1", n)
+			}
+			c.want(c.r, 0, "1-1 no_write")
+			if tc.later != "" {
+				c.mem.Put(c.path(2), next)
+				c.r.sync()
+				c.want(c.r, 0, tc.later)
+			}
+		})
+	}
+}
+
+// A segment with the right to write stops that stream also if its content is
+// refused: only the missing cutoff keeps it from counting.
+func TestVoidNoCutoffInvalidContent(t *testing.T) {
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("v")
+	c.mem.Put(c.path(2), c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0], plain: []byte("no ops"), ops: []op.Op{memberOp("m2", "0000019a1b2c-0002", 2)}}))
+	if _, err := c.a.club.ChangeRole(ctx, c.w.dev.ID, acl.RoleCoach); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		c.r.sync()
+		if st, seq := c.r.stream(c.w.dev.ID, core); st != StatusQuarantined || seq != 0 {
+			t.Errorf("%s at %d", st, seq)
+		}
+	}
+}
+
 // A cutoff of another device may name a void segment: the stream ends at the
 // last segment that counts before it, whatever was recorded beyond it.
 func TestVoidCutoff(t *testing.T) {
@@ -508,9 +582,68 @@ func TestVoidPeriodicSnapshot(t *testing.T) {
 	if rep := e.sync(); len(rep.Incomplete) != 0 || len(rep.Starts) != 0 {
 		t.Errorf("incomplete %v, starts %+v", rep.Incomplete, rep.Starts)
 	}
-	c.want(e, 5, "4-4 no_write", 1, 3, 5)
+	// The run below the base is known from the replay on joining.
+	c.want(e, 5, "2-2 no_write,4-4 no_write", 1, 3, 5)
 	syncAll(c.a, c.r, e)
 	converged(t, nil, c.a, c.r, e)
+	s := branchClub{t: t, mem: c.mem}
+	s.remove(c.path(2))
+	e.eng = New(e.conn, e.club, e.tr)
+	if got := c.voidSnapshot(e, 1, nil, c.at(5)); got != snapUnchecked {
+		t.Errorf("snapshot over the run without its file: issue %d, want unchecked", got)
+	}
+}
+
+// On joining, a covered segment that does not verify holds the scope, also
+// behind a void one.
+func TestVoidPinnedReplayInvalid(t *testing.T) {
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("cvcc")
+	c.r.sync()
+	b := c.r.writeSnapshot(core, 1, nil)
+	e := newNode(t, "e", c.mem)
+	c.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, c.mem, b, nil))
+	c.mem.Put(c.path(3), []byte("partial"))
+	wantIncomplete(t, e, e.sync(), ScopeStart{Reason: StartReplayUnverified})
+}
+
+// A fork proven by the stream's own device is no reason to check its
+// quarantine again after a restore or a change of branch.
+func TestQuarantineOfProvenForkStays(t *testing.T) {
+	fork := func(n *node, device, column string) {
+		n.exec(`INSERT INTO sync_streams (device_id, scope, seq, status, failures) VALUES (?, ?, 0, 'quarantined', 0)
+			ON CONFLICT (device_id, scope) DO UPDATE SET status = 'quarantined'`, device, core)
+		if column == "fork_seen_at" {
+			n.exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, fork_seen_at) VALUES (?, ?, 1, 'h', '2026-12-01')`, core, device)
+		} else {
+			n.exec(`INSERT INTO sync_checkpoint_floors (scope, device_id, seq, hash, base_fork_seq, base_fork_author) VALUES (?, ?, 1, 'h', 1, 'x')`, core, device)
+		}
+	}
+	for _, column := range []string{"fork_seen_at", "base_fork_seq"} {
+		t.Run(column+", restore", func(t *testing.T) {
+			c := newVoidClub(t, acl.RoleBoard)
+			fork(c.r, c.w.dev.ID, column)
+			backup := filepath.Join(t.TempDir(), "backup.db")
+			c.r.exec(`VACUUM INTO ?`, backup)
+			if reason := c.r.restoreBackup(backup); reason != "" {
+				t.Fatal(reason)
+			}
+			if st, _ := c.r.stream(c.w.dev.ID, core); st != StatusQuarantined {
+				t.Errorf("stream %s", st)
+			}
+		})
+		t.Run(column+", change of branch", func(t *testing.T) {
+			s, _ := voidThenCounts(t)
+			fork(s.d, s.c.dev.ID, column)
+			s.d.refresh()
+			if due, _ := s.d.recheck(); due == 0 {
+				t.Fatal("d did not leave its branch")
+			}
+			if st, _ := s.d.stream(s.c.dev.ID, core); st != StatusQuarantined {
+				t.Errorf("stream %s", st)
+			}
+		})
+	}
 }
 
 // Without the replay that proves its state, an admin device writes no snapshot
@@ -697,6 +830,98 @@ func TestBranchLeftVoidCounts(t *testing.T) {
 		}
 		s.d.wantSettled()
 	})
+}
+
+// A restore takes the position back and keeps the run of void segments ahead
+// of it. If the selected branch lets a segment of that run count, it is
+// applied and not passed over, whenever the restore happened.
+func TestBranchLeftVoidAheadOfRestored(t *testing.T) {
+	for _, when := range []string{"before the decision", "while the check is due"} {
+		t.Run(when, func(t *testing.T) {
+			s := newBranchClub(t, acl.RoleBoard)
+			backup := filepath.Join(t.TempDir(), "backup.db")
+			s.d.exec(`VACUUM INTO ?`, backup)
+			first := s.c.member(2, "Counts", "Everywhere").ID
+			s.c.sync()
+			v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.follow(s.b, s.d)
+			var second string
+			s.choose([]*acl.Version{v}, func() (*acl.Version, error) {
+				won, err := s.unchanged()
+				if err != nil {
+					return nil, err
+				}
+				s.c.sync()
+				second = s.c.member(3, "Counts", "Later").ID
+				s.c.sync()
+				putSig, putBody := s.remove(layout.SigPath(won.Path())), s.remove(won.Path())
+				s.d.sync()
+				putSig()
+				putBody()
+				return won, nil
+			})
+			if got := s.d.voids(s.c, core); got != "2-2 no_write" || !s.d.has(first) {
+				t.Fatalf("on the lost branch: %q, first member %v", got, s.d.has(first))
+			}
+			if when == "while the check is due" {
+				s.d.refresh()
+			}
+			if reason := s.d.restoreBackup(backup); reason != "" {
+				t.Fatal(reason)
+			}
+			if got := s.d.voids(s.c, core); got != "2-2 no_write" {
+				t.Fatalf("after the restore: %q", got)
+			}
+			syncAll(s.d, s.a, s.b)
+			if got := s.d.voids(s.c, core); got != "" || !s.d.has(first) || !s.d.has(second) {
+				t.Errorf("%q, members %v %v", got, s.d.has(first), s.d.has(second))
+			}
+			s.d.wantSettled()
+			converged(t, nil, s.a, s.b, s.d)
+		})
+	}
+	// The run follows the position 0, but the scope has no base to check.
+	t.Run("backup without the scope", func(t *testing.T) {
+		s, member := voidThenCounts(t)
+		backup := filepath.Join(t.TempDir(), "backup.db")
+		s.d.exec(`VACUUM INTO ?`, backup)
+		conn, err := db.Open(ctx, backup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range []string{"sync_scopes", "sync_streams", "sync_void_runs", "sync_history", "sync_field_clock", "members"} {
+			if _, err := conn.Exec(`DELETE FROM ` + table); err != nil {
+				t.Fatal(err)
+			}
+		}
+		conn.Close()
+		if reason := s.d.restoreBackup(backup); reason != "" {
+			t.Fatal(reason)
+		}
+		syncAll(s.d, s.a, s.b)
+		if got := s.d.voids(s.c, core); got != "" || !s.d.has(member) {
+			t.Errorf("%q, member %v", got, s.d.has(member))
+		}
+		converged(t, nil, s.a, s.b, s.d)
+	})
+}
+
+// While another scope keeps the check open, a scope found fine goes on: it
+// does not pass over a run ahead of its position either.
+func TestBranchLeftVoidAheadWhilePending(t *testing.T) {
+	s, _ := voidThenCounts(t)
+	s.d.refresh()
+	s.d.exec(`UPDATE sync_void_runs SET first_seq = 5, last_seq = 5, prev_hash = 'other'`)
+	s.d.exec(`INSERT INTO sync_void_runs (device_id, scope, first_seq, last_seq, last_hash, causes) VALUES (?, ?, 1, 1, 'gone', '[{"reason":"no_write","acl":4,"epoch":1}]')`, s.c.dev.ID, db.ScopeFinance)
+	if rep := s.d.sync(); !slices.Contains(rep.Incomplete, db.ScopeFinance) || slices.Contains(rep.Incomplete, core) {
+		t.Fatalf("incomplete %v", rep.Incomplete)
+	}
+	if got := s.d.voids(s.c, core); got != "" {
+		t.Errorf("%q", got)
+	}
 }
 
 // Leaving a branch checks a quarantine once more: the segment that stopped

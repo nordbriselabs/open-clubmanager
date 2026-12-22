@@ -95,6 +95,14 @@ func CheckRecovery(ctx context.Context, tr transport.Transport, kitText, branch 
 // branchCandidates selects the remembered versions for cachedCandidates.
 const branchCandidates = `SELECT version, body, sig FROM sync_acl_branches`
 
+// releaseQuarantines lets the next sync check quarantined streams once more
+// (§13.2), except for a fork that the stream's own device proved with its
+// signature (ADR 0005, section 7): that does not depend on the ACL, and its
+// files may be gone by now.
+const releaseQuarantines = `UPDATE sync_streams SET status = 'waiting' WHERE status = 'quarantined'
+	AND NOT EXISTS (SELECT 1 FROM sync_checkpoint_floors f WHERE f.device_id = sync_streams.device_id AND f.scope = sync_streams.scope
+		AND (f.fork_seen_at IS NOT NULL OR f.base_fork_seq IS NOT NULL))`
+
 // saveBranches stores in tx, before sync_acl is replaced by chain, the
 // versions to remember for undecided forks and the accepted versions that
 // are not in chain: this device leaves them for a branch the root key
@@ -122,9 +130,7 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 	}
 	// Neither may what stopped a stream: it is checked once more (§13.2). The
 	// failures stay counted, so that what is still invalid stops it at once.
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE sync_streams SET status = 'waiting' WHERE status = 'quarantined'
-		   AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
+	if _, err := tx.ExecContext(ctx, releaseQuarantines+` AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
 		return err
 	}
 	// Of a fork that was already decided when this device saw it, one version
