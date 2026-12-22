@@ -435,6 +435,113 @@ func TestRevokeWithRootRetryMeetsRootCompetitor(t *testing.T) {
 	s.mustBeFinal(s.a, s.c)
 }
 
+// Knowing a fork is not knowing the other use of the kit in it: that one is
+// first seen by the repeated call, which reports it. The next one decides.
+func TestRevokeWithRootRetryMeetsNewDecisionInKnownFork(t *testing.T) {
+	s := newForkSetup(t)
+	s.a.club.tr = &aclHook{Transport: s.mem, before: func(p string) error {
+		if isSignature(p, 5) {
+			return errOffline
+		}
+		return nil
+	}}
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); !errors.Is(err, errOffline) {
+		t.Fatalf("first attempt: %v", err)
+	}
+	s.a.club.tr = s.mem
+	revocation := s.a.club.Head()
+	s.publish(s.signed(s.c, s.base, 7, nil))
+	s.a.refresh()
+	s.a.mustFork(revocation)
+	s.publish(s.rootSigned(s.base, 8))
+	if v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); v != nil || !errors.Is(err, ErrACLFork) {
+		t.Fatalf("second attempt: returned a version: %v, %v", v != nil, err)
+	}
+	if files := s.snapshotOf("acl/00000005"); len(files) != 0 {
+		t.Fatal("a second version was written")
+	}
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.mustBeFinal(s.a, s.c)
+}
+
+// During a known fork the kit signs an equally high version on the other
+// branch while this device writes version 5, the revocation or (retry) the
+// one that confirms it: version 6 would outweigh it, so it waits for the
+// next call.
+func TestRevokeWithRootTieWhileWriting(t *testing.T) {
+	t.Run("revocation", func(t *testing.T) { testTieWhileWriting(t, false) })
+	t.Run("retry", func(t *testing.T) { testTieWhileWriting(t, true) })
+}
+
+func testTieWhileWriting(t *testing.T, retry bool) {
+	s := newForkSetup(t)
+	y := s.signed(s.c, s.base, 7, nil)
+	if retry {
+		s.a.club.tr = &aclHook{Transport: s.mem, before: func(p string) error {
+			if isSignature(p, 5) {
+				return errOffline
+			}
+			return nil
+		}}
+		if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); !errors.Is(err, errOffline) {
+			t.Fatalf("first attempt: %v", err)
+		}
+	} else if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer); err != nil {
+		t.Fatal(err)
+	}
+	s.publish(y)
+	s.a.club.tr = s.competeOnce(5, func() { s.publish(s.rootSigned(y, 8)) })
+	own := s.a.club.Head()
+	s.a.refresh()
+	s.a.mustFork(own)
+
+	v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil)
+	var fork *ForkError
+	if v == nil || v.ACL.Version != 5 || !errors.As(err, &fork) || !fork.Fork.RootConflict {
+		t.Fatalf("returned a version: %v, %v", v != nil, err)
+	}
+	if files := s.snapshotOf("acl/00000006"); len(files) != 0 {
+		t.Fatal("a further version was written")
+	}
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.b.refresh()
+	s.mustFollowRevocation(s.b)
+}
+
+// A kit decision that arrives after the check, while a version is written,
+// loses to it. The caller learns which one: also if the revocation itself
+// was that version.
+func TestRevokeWithRootReportsOutvotedDecision(t *testing.T) {
+	t.Run("by the revocation", func(t *testing.T) { testOutvoted(t, true) })
+	t.Run("by the second version", func(t *testing.T) { testOutvoted(t, false) })
+}
+
+func testOutvoted(t *testing.T, byRevocation bool) {
+	s := newForkSetup(t)
+	if byRevocation {
+		// The revocation is version 5 and decides for a's version 4.
+		if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleTreasurer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rival := s.rootSigned(s.base, 8)
+	s.a.club.tr = s.competeOnce(5, func() { s.publish(rival) })
+	v, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil)
+	var lost *OutvotedError
+	if v == nil || !errors.As(err, &lost) || len(lost.Versions) != 1 || lost.Versions[0].Sum != rival.Sum {
+		t.Fatalf("returned a version: %v, %v", v != nil, err)
+	}
+	s.mustBeFinal(s.a, s.c)
+	// Reported once: it is known as lost now.
+	if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil); !errors.Is(err, ErrDeviceRevoked) || errors.As(err, &lost) {
+		t.Errorf("repeated: %v", err)
+	}
+}
+
 // The first use of the kit for a revocation meets a fork in which it already
 // signed a version on another branch: it writes nothing, whether the device
 // is still active or an admin device revoked it.

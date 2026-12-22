@@ -156,7 +156,8 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
-	if _, err := c.refreshOwn(ctx, v); err != nil {
+	after, err := c.refreshOwn(ctx, v)
+	if err != nil {
 		return nil, err
 	}
 	if n := v.ACL.Version; uint64(len(c.chain)) < n || c.chain[n-1].Sum != v.Sum {
@@ -166,6 +167,14 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			return v, nil
 		}
 		return nil, acl.ErrLostConcurrent
+	}
+	if root != nil {
+		for _, r := range after.Rejected {
+			if r.Lost != nil && r.Lost.Author == acl.AuthorRoot &&
+				!slices.ContainsFunc(others, func(o *acl.Version) bool { return o.Sum == r.Lost.Sum }) {
+				c.outvoted = append(c.outvoted, r.Lost)
+			}
+		}
 	}
 	// A competing version that arrived meanwhile leaves v accepted here, but
 	// contested: Fork reports it.
@@ -217,18 +226,16 @@ func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]
 }
 
 func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
-	write := func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutate(ctx, nil, "", fn) }
-	if root != nil {
-		write = func(fn func(next *acl.ACL) error) (*acl.Version, error) { return c.mutateRoot(ctx, root, "", fn) }
-	}
-	return write(func(next *acl.ACL) error {
+	// Not mutateRoot: it would outweigh a root-signed version on another
+	// branch that arrives while this one is written.
+	return c.mutate(ctx, root, "", func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
 			return ErrUnknownDevice
 		case !d.Active():
 			return ErrDeviceRevoked
-		case root != nil && c.rootRival(next):
+		case root != nil && len(c.rootRivals(next)) > 0:
 			return &ForkError{c.fork}
 		}
 		if cutoff == nil {
@@ -310,7 +317,7 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch 
 			d.Role = role
 		}
 		return nil
-	})
+	}, func(*acl.ACL) error { return nil })
 }
 
 // RevokeWithRoot revokes a device with the recovery kit, e.g. a compromised
@@ -323,18 +330,23 @@ func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch 
 // files there can hide it, so the person must lose access to the folder too.
 //
 // A version returned together with an error is published and revokes the
-// device on this device's chain. Except with ErrCutoffRecorded alone, the
+// device on this device's chain. Except with only the two reports below, the
 // second one is missing or, with a *ForkError, did not decide: calling
 // RevokeWithRoot again adds it, for any revoked device whose revocation no
 // root-signed version follows. If nothing is missing it returns
-// ErrDeviceRevoked and writes nothing. A cutoff that differs from the
-// recorded one adds ErrCutoffRecorded to the result.
+// ErrDeviceRevoked and writes nothing.
 //
-// With a *ForkError the root key signed a version on a competing branch, or
-// this device's head is not the end of a branch. Repeating the call decides
-// against the former only if this device knew the fork before and the root
-// key signed the revocation, so the caller has to show the fork first. In
-// every other case Recover decides, for the branch the person names.
+// It never signs while a version the root key signed on a competing branch
+// is known that this device did not know before the call; then it returns a
+// *ForkError. It returns one too if this device's head is not the end of a
+// branch. Repeating the call decides against the other kit decision only if
+// this device knew that decision before and the root key signed the
+// revocation, so the caller has to show the fork first. In every other case
+// Recover decides, for the branch the person names.
+//
+// Two reports are joined to the result: ErrCutoffRecorded for a cutoff that
+// differs from the recorded one, and an *OutvotedError for a kit decision
+// that arrived while a version was written and lost to it.
 func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cutoff map[db.Scope]acl.Cutoff) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -343,23 +355,33 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 		return nil, err
 	}
 	defer kit.Wipe()
-	known := c.fork != nil
+	c.outvoted = nil
+	known := map[[32]byte]bool{}
+	if c.fork != nil {
+		for _, t := range c.fork.Tips {
+			for _, b := range t.Branch {
+				known[b.Sum] = true
+			}
+		}
+	}
 	v, err := c.revoke(ctx, kit.Root, deviceID, cutoff)
 	switch {
 	case v == nil && (errors.Is(err, ErrDeviceRevoked) || errors.Is(err, ErrACLFork)) && c.revocationFinal(deviceID):
 		err = ErrDeviceRevoked
 	case errors.Is(err, ErrDeviceRevoked):
-		v, err = c.mutateRoot(ctx, kit.Root, "", c.confirmRevocation(deviceID, known))
+		confirm := c.confirmRevocation(deviceID, known)
+		v, err = c.mutateRoot(ctx, kit.Root, "", confirm, confirm)
 	case err == nil:
-		// Not mutateRoot: if the kit was used elsewhere meanwhile, that
-		// decision is not outweighed before the person knows about it.
-		_, err = c.mutate(ctx, kit.Root, "", c.confirmRevocation(deviceID, false))
-		if errors.Is(err, ErrDeviceRevoked) {
-			err = nil // a root-signed version followed already
-		}
+		_, err = c.mutate(ctx, kit.Root, "", c.confirmRevocation(deviceID, nil))
+	}
+	if v != nil && errors.Is(err, ErrDeviceRevoked) {
+		err = nil // another root-signed version made it final meanwhile
 	}
 	if err == nil && c.fork != nil {
 		err = &ForkError{c.fork}
+	}
+	if len(c.outvoted) > 0 {
+		err = errors.Join(err, &OutvotedError{c.outvoted})
 	}
 	var d *acl.Device
 	if head := c.head(); head != nil {
@@ -380,9 +402,9 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 // not revoke the device, which the version would confirm instead, and
 // returns ErrDeviceRevoked if the revocation is final already. If the root
 // key signed a version on a competing branch, it returns a *ForkError,
-// unless the person repeats a revocation by the root key and could know the
-// fork.
-func (c *Club) confirmRevocation(deviceID string, known bool) func(next *acl.ACL) error {
+// unless the root key signed the revocation and known, what this device knew
+// of the fork before the person repeated it, holds every such version.
+func (c *Club) confirmRevocation(deviceID string, known map[[32]byte]bool) func(next *acl.ACL) error {
 	return func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		if d == nil || d.Active() {
@@ -391,9 +413,8 @@ func (c *Club) confirmRevocation(deviceID string, known bool) func(next *acl.ACL
 		if c.revocationFinal(deviceID) {
 			return ErrDeviceRevoked
 		}
-		if c.rootRival(next) {
-			line := c.fork.Tip(*next.Prev).Line
-			if !known || line[d.RevokedIn-1].Author != acl.AuthorRoot {
+		for _, r := range c.rootRivals(next) {
+			if !known[r.Sum] || c.fork.Tip(*next.Prev).Line[d.RevokedIn-1].Author != acl.AuthorRoot {
 				return &ForkError{c.fork}
 			}
 		}
@@ -417,18 +438,22 @@ func (c *Club) revocationFinal(deviceID string) bool {
 	})
 }
 
-// rootRival reports whether, during a fork, the root key signed a version
-// that is not on the branch the draft next continues.
-func (c *Club) rootRival(next *acl.ACL) bool {
+// rootRivals returns, during a fork, the versions the root key signed that
+// are not on the branch the draft next continues.
+func (c *Club) rootRivals(next *acl.ACL) []*acl.Version {
 	if c.fork == nil {
-		return false
+		return nil
 	}
+	var out []*acl.Version
 	line := c.fork.Tip(*next.Prev).Line
-	return slices.ContainsFunc(c.fork.Tips, func(t *acl.Tip) bool {
-		return slices.ContainsFunc(t.Branch, func(v *acl.Version) bool {
-			return v.Author == acl.AuthorRoot && !slices.ContainsFunc(line, func(l *acl.Version) bool { return l.Sum == v.Sum })
-		})
-	})
+	for _, t := range c.fork.Tips {
+		for _, v := range t.Branch {
+			if v.Author == acl.AuthorRoot && !slices.ContainsFunc(line, func(l *acl.Version) bool { return l.Sum == v.Sum }) {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
 
 // openKit parses a recovery kit and checks it against the pinned genesis.

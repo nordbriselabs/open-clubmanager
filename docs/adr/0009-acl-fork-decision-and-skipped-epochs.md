@@ -97,9 +97,10 @@ after it (§17.4). It uses the existing format, so older app versions accept it.
 - If the second version fails, the revocation stays valid and repeating the
   call adds the missing version only.
 - If the device sees another use of the kit on a competing branch, it writes
-  nothing and reports the fork: that use may be a revocation too, and dropping
-  it must be a decision of the person. Only repeating a root-signed revocation
-  with the fork already known, or naming the branch, is such a decision.
+  nothing more and reports the fork: that use may be a revocation too, and
+  dropping it must be a decision of the person. Only repeating a root-signed
+  revocation when the device knew the other kit decision before, or naming the
+  branch, is such a decision.
 - It protects only where the second version is in the folder or already known.
   The removed person's access to the folder has to be withdrawn too.
 - A concurrent change of an honest admin loses at once, is reported on that

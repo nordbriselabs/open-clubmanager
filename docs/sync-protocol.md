@@ -1761,10 +1761,10 @@ follows the newest version of the chain at that time.
   revocation already, nothing is written, also not during a later fork. The
   recorded cutoff stays (§8.2 rule 9); asking for another one is reported.
 - If a competing branch holds a version signed by the root key, for example
-  another revocation, the device writes nothing and reports the fork. It
-  outweighs that decision only when the person repeats a revocation the root
-  key signed and the device knew the fork before. In all other cases the
-  person names the branch ([§8.3](#83-concurrent-acl-edits), "Resolving"). If
+  another revocation, the device writes nothing more and reports the
+  fork. It outweighs that decision only when the person repeats a revocation
+  the root key signed and the device knew the other kit decision before. In
+  all other cases the person names the branch ([§8.3](#83-concurrent-acl-edits), "Resolving"). If
   the other branch has won, no second version is written on it, and the
   revocation is reported as lost.
 - **Naming the branch** is also needed where the device's head is not the end
@@ -1781,8 +1781,10 @@ follows the newest version of the chain at that time.
   - A change another admin made at the same time as the revocation, also a
     revocation, loses at once. That admin's device reports it, and it has to
     be repeated.
-  - A version the root key signed on a competing branch that arrives only after
-    the check before the second version loses to it without a report.
+  - A version the root key signed on a competing branch can arrive after the
+    check, while the device writes its own, and lose to it. The device reports
+    this if it sees the version right after writing. If it arrives later, or
+    reading the folder fails then, it loses without a report.
   - Another admin device that is still active can compete with either version
     ([§8.3](#83-concurrent-acl-edits)).
 - The app does not offer this call yet. A person who first recovers with the

@@ -36,6 +36,15 @@ type ForkError struct{ Fork *acl.Fork }
 func (e *ForkError) Error() string { return ErrACLFork.Error() }
 func (e *ForkError) Unwrap() error { return ErrACLFork }
 
+// OutvotedError reports versions the root key signed on a competing branch
+// that arrived while this device wrote its own root-signed version and lost
+// to it. Their changes, maybe a revocation, have to be repeated.
+type OutvotedError struct{ Versions []*acl.Version }
+
+func (e *OutvotedError) Error() string {
+	return fmt.Sprintf("club: %d versions signed with the recovery kit elsewhere lost to this change", len(e.Versions))
+}
+
 // Fork returns the undecided ACL fork this device knows, or nil.
 func (c *Club) Fork() *acl.Fork {
 	c.mu.Lock()
@@ -153,8 +162,10 @@ func BranchLeftAt(ctx context.Context, conn *sql.DB) (*time.Time, error) {
 // competing branch as far or further, it goes on signing versions without
 // changes until the chosen branch has the highest root-signed version: only
 // that decides (acl.Resolve). A fork that is still open afterwards, because
-// another version arrived meanwhile, is reported by Fork.
-func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch string, fn func(next *acl.ACL) error) (*acl.Version, error) {
+// another version arrived meanwhile, is reported by Fork. further runs before
+// each version after the first one is written and may refuse it; the first
+// one is then returned with its error.
+func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch string, fn, further func(next *acl.ACL) error) (*acl.Version, error) {
 	first, err := c.mutate(ctx, root, branch, fn)
 	if err != nil {
 		return nil, err
@@ -165,7 +176,7 @@ func (c *Club) mutateRoot(ctx context.Context, root *identity.KeyPair, branch st
 			// Not a matter of height: a new competitor needs its own decision.
 			break
 		}
-		if v, err = c.mutate(ctx, root, v.Hash(), func(*acl.ACL) error { return nil }); err != nil {
+		if v, err = c.mutate(ctx, root, v.Hash(), further); err != nil {
 			return first, err
 		}
 	}

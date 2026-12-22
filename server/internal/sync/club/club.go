@@ -79,6 +79,9 @@ type Club struct {
 	// it is set no ACL version is written without the root key and no data is
 	// exchanged.
 	fork *acl.Fork
+	// outvoted collects, for one RevokeWithRoot, the root-signed versions
+	// that arrived while a version of this device was written and lost to it.
+	outvoted []*acl.Version
 	// awaitsCheckpoint is set while this device joined with an invite
 	// (sync_club.checkpoint_required) and has not pinned its enrollment
 	// checkpoint (ADR 0005, section 5). It does not depend on the status:
