@@ -51,6 +51,9 @@ type Resolution struct {
 type Fork struct {
 	// Version is the version number the branches compete for.
 	Version uint64
+	// Base is the version all branches follow, their last common state, or nil
+	// if they compete for version 1.
+	Base *Version
 	// RootConflict is set when the root key signed extensions of several
 	// branches and none is higher than all others.
 	RootConflict bool
@@ -348,7 +351,7 @@ func below(n *node) func(yield func(*node) bool) {
 
 // newFork describes the fork below at; line is the accepted chain.
 func newFork(at *node, line []*node) *Fork {
-	f := &Fork{Version: at.children[0].v.ACL.Version}
+	f := &Fork{Version: at.children[0].v.ACL.Version, Base: at.v}
 	rooted := 0
 	for _, c := range at.children {
 		if c.root != nil {

@@ -1,13 +1,14 @@
 package collab
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -320,7 +321,10 @@ type RecoveryPreview struct {
 	// Devices are the devices of the access list this device follows. During
 	// a fork those of the chosen branch count, see Fork.
 	Devices []DeviceInfo
-	Fork    *ForkInfo
+	// NonDefaultRoles are the roles of that access list whose permissions
+	// differ from acl.DefaultRoles; nil if Version is 0.
+	NonDefaultRoles []RoleChange
+	Fork            *ForkInfo
 }
 
 // PreviewRecovery reads the storage location anew and returns the access list
@@ -346,6 +350,7 @@ func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (
 	out := &RecoveryPreview{StateID: st.ID, ClubName: st.ClubName, Devices: []DeviceInfo{}, Fork: NewForkInfo(st.Fork, me)}
 	if st.Head != nil {
 		out.Version, out.Devices = st.Head.ACL.Version, deviceInfos(st.Head.ACL, me)
+		out.NonDefaultRoles = nonDefaultRoles(st.Head.ACL)
 	}
 	return out, nil
 }
@@ -594,16 +599,19 @@ func deviceInfos(a *acl.ACL, me string) []DeviceInfo {
 			Active: d.Active(), Me: d.DeviceID == me, AddedIn: d.AddedIn,
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Active != out[j].Active {
-			return out[i].Active
-		}
-		if out[i].Person != out[j].Person {
-			return out[i].Person < out[j].Person
-		}
-		return out[i].DeviceName < out[j].DeviceName
-	})
+	slices.SortStableFunc(out, compareDevices)
 	return out
+}
+
+// compareDevices orders devices: active ones first, then by person and name.
+func compareDevices(a, b DeviceInfo) int {
+	if a.Active != b.Active {
+		if a.Active {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(strings.Compare(a.Person, b.Person), strings.Compare(a.DeviceName, b.DeviceName))
 }
 
 // Roles returns the roles of the current ACL, or the default roles before

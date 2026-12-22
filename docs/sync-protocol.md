@@ -436,6 +436,32 @@ In detail (issue #497):
   writes the versions of the chosen branch again if they are missing in the
   folder, then the root-signed version, and further root-signed versions
   without changes while a competing branch has an equal or higher one.
+- **What a branch changed** (issue #547). The rules of [§8.2](#82-validity)
+  let an admin device rename any device, redefine roles and add devices, and
+  the root key confirms all of it with the branch. The app therefore compares
+  the newest version of each branch with the *last common state*, the version
+  directly before the competing ones, and reports:
+  - **Names.** Devices of the common state keep their names from there; other
+    names in the branch are reported separately. Any other device is marked as
+    new, with the id of the device that added it. Its names are the branch's own
+    claim.
+  - **Authors.** Every device that signed a version of the branch, once, at most
+    20; `authorsTruncated` says that there are more.
+  - **Roles.** Every role whose permissions differ from the common state, new and
+    missing ones included, and separately every role that differs from the
+    default roles ([§4.2](#42-default-roles)).
+  - **Keys.** Whether a device has another `sign_pub` or `age_recipient` in any
+    other branch, also in one that is not listed. That does not tell which of
+    them is right; the keys themselves are not shown.
+
+  These are hints: they block nothing and change neither the validity of a
+  version nor the decision. If version 1 is contested there is no common state,
+  which is reported as such and not as "no changes".
+  **Limit:** the common state is no proof of honesty. An admin device may have
+  manipulated names, roles or devices before the fork already. Of these only
+  changed role permissions are visible, in the comparison with the default
+  roles. What a branch changed and undid again before its newest version is not
+  reported.
 - **Clubs from before this rule.** Earlier app versions followed the version
   with the smallest file hash. If such a fork has no root-signed descendant,
   updated devices stop as for any other fork: the branch chosen by hash may be
@@ -2115,6 +2141,11 @@ the app can show the access list it would confirm: every device with person,
 role and status, and during a fork the branches. At most 20 branches are listed,
 or more if there are more authors, so that each author has at least one;
 `truncated` says that some are missing from the list.
+- For each branch the preview reports what it changed ([§8.3](#83-concurrent-acl-edits),
+  "What a branch changed"), as the sync status and the `ACL_FORK` error do. With
+  or without a fork it also names the roles whose permissions differ from the
+  default roles ([§4.2](#42-default-roles)). These hints follow from the versions
+  the ID of the state covers, so they do not change it, and they block nothing.
 - The preview checks the kit against the club first and reads the folder anew.
   If the folder cannot be read, or holds no `club.json` or no ACL version, it
   fails; it never shows what the device remembers instead. It writes nothing,
@@ -2158,7 +2189,9 @@ or more if there are more authors, so that each author has at least one;
 **Limit:** the app cannot report a revocation this device does not know, for
 example one held back in the folder. The confirmation only guarantees that what
 is signed is what was shown. That a device which should be gone is still listed as
-active can only be noticed by the person who reads the list.
+active can only be noticed by the person who reads the list. Without a fork the
+app has nothing to compare names and devices with, and during one the last common
+state may already have been manipulated: the person has to check them too.
 
 **On which device.** The kit confirms the access list as the device knows it. If
 devices were revoked lately and one that made or knows the revocations is still
