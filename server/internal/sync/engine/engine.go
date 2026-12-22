@@ -72,8 +72,10 @@ type Engine struct {
 	checkedHead [32]byte
 	// proofs caches proveSnapshot by complete-file hash under the ACL head
 	// proofsHead.
-	proofs     map[string]snapIssue
+	proofs     map[string]proof
 	proofsHead [32]byte
+	// readFailed is set when checkSegment could not read a file that is there.
+	readFailed bool
 	// proven is set while revalidate rebuilds after a branch of the ACL was
 	// left: this device's own stream positions then do not vouch for a
 	// snapshot from after the fork (verifiedPosition).

@@ -11,6 +11,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -52,8 +53,9 @@ var (
 	// count, and that cannot be ruled out: it may stem from a branch of the
 	// ACL the root key decided against (§8.3) while a change file it covers
 	// is missing, or it covers a void segment without a replay that proves
-	// its state (§15.1). It is an ErrSnapshotSegment: the file has to come
-	// back, or a newer snapshot be written.
+	// its state (§15.1), and this device has no usable snapshot of its own to
+	// pin instead and cannot write one now. It is an ErrSnapshotSegment: the
+	// file has to come back, or another admin device approve.
 	ErrSnapshotUnchecked = fmt.Errorf("%w: it may hold changes without authority, and a file needed to rule that out is missing", ErrSnapshotSegment)
 )
 
@@ -116,10 +118,11 @@ func (e *Engine) scopeStarts(ctx context.Context, v club.CheckpointView) (map[db
 
 // scopeStart returns the checkpoint entry of scope s: the newest valid
 // snapshot with its floors, or kind "streams" with the own positions when
-// the folder holds no valid snapshot.
+// the folder holds no valid snapshot. While newer snapshots are not checkable,
+// it takes one of this device's own and writes it first if need be
+// (pinNewest, writeToPin).
 func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scope) (checkpoint.Scope, error) {
 	none := checkpoint.Scope{}
-	head := chain[len(chain)-1]
 	ok, err := e.hasBase(ctx, s)
 	if err != nil {
 		return none, err
@@ -138,13 +141,36 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	if len(lost.due) > 0 || pending[s].branch {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeUnchecked}
 	}
+	sc, ok, err := e.pinNewest(ctx, chain, s)
+	if err != nil || ok {
+		return sc, err
+	}
+	if wrote, err := e.writeToPin(ctx, chain, s); err != nil {
+		return none, err
+	} else if wrote {
+		if sc, ok, err = e.pinNewest(ctx, chain, s); err != nil || ok {
+			return sc, err
+		}
+	}
+	return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotUnchecked}
+}
+
+// pinNewest is scopeStart for a scope this device may vouch for. If
+// snapshots are not checkable (snapUnchecked), it pins this device's own
+// newest usable one instead, whatever other ones are newer, while it is
+// younger than maxOwnPinAge (ADR 0010, section 4). It returns false when there
+// is none: a new one has to be written first.
+func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope) (sc checkpoint.Scope, ok bool, err error) {
+	none := checkpoint.Scope{}
+	head := chain[len(chain)-1]
+	unchecked := false
 	own, err := e.ownPositions(ctx, head, s)
 	if err != nil {
-		return none, err
+		return none, false, err
 	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return none, err
+		return none, false, err
 	}
 	for _, c := range slices.Backward(cands) {
 		raw, err := e.Tr.Get(ctx, c.path)
@@ -152,22 +178,20 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			continue
 		}
 		if err != nil {
-			return none, err
+			return none, false, err
 		}
 		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
 		if err != nil {
-			return none, err
+			return none, false, err
 		}
 		var hdr *segment.SnapshotHeader
 		switch issue {
-		case snapOK:
+		case snapOK, snapUnchecked:
+			// For snapUnchecked every other check passed, so an admin device
+			// signed it: it may contradict what this device verified.
 			hdr = b.hdr
 		case snapNoKey:
-			return none, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
-		case snapUnchecked:
-			// Every other check passed, so an admin device signed it. As
-			// below, it is not skipped for an older one.
-			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotUnchecked}
+			return none, false, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
 		case snapWaiting:
 			// Only a snapshot an admin device really signed may stop the
 			// approval; any other file is not a valid snapshot.
@@ -176,11 +200,11 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			case h == nil:
 				continue
 			case versionAt(chain, h.ACLVersion) == nil:
-				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotACLPending}
+				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotACLPending}
 			case h.Schema > segment.SchemaVersion:
-				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotNewer}
+				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotNewer}
 			}
-			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotPurges}
+			return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotPurges}
 		case snapInvalid:
 			// A signed snapshot also fails §15.1 when its frontier names
 			// another hash than the segment in the folder. If this device
@@ -194,22 +218,37 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 		conflict, err := e.contradicts(ctx, head, s, own, hdr.Streams)
 		if err != nil {
-			return none, err
+			return none, false, err
 		}
 		if conflict {
-			return none, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
+			return none, false, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
 		}
-		if issue != snapOK {
+		if issue == snapInvalid {
 			replaced, err := e.segmentMismatch(ctx, chain, hdr)
 			if err != nil {
-				return none, err
+				return none, false, err
 			}
 			if replaced {
 				// Not skipped for an older snapshot, which a compaction may
 				// delete before the device has joined (section 2).
-				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotSegment}
+				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotSegment}
 			}
 			continue
+		}
+		if unchecked = unchecked || issue == snapUnchecked; unchecked {
+			// Not skipped for just any older one, for the same reason.
+			ts, err := hlc.Parse(hdr.HLC)
+			if err != nil {
+				return none, false, err
+			}
+			// Nor an own one from the future, whose age is not known.
+			if issue != snapOK || hdr.DeviceID != e.self() || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
+				continue
+			}
+			if e.Now().Sub(ts.Time()) >= maxOwnPinAge {
+				// What is older still does not matter: a new one is written.
+				return none, false, nil
+			}
 		}
 		// Per stream the higher of the own position and the header's.
 		for d, fr := range hdr.Streams {
@@ -219,10 +258,13 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 		fl, err := floorsOf(own)
 		return checkpoint.Scope{Kind: checkpoint.KindSnapshot,
-			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, err
+			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, true, err
+	}
+	if unchecked {
+		return none, false, nil
 	}
 	fl, err := floorsOf(own)
-	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, err
+	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, true, err
 }
 
 // signedSnapshot returns the header of the snapshot raw at en if it is

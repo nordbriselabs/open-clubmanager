@@ -471,18 +471,22 @@ In detail (issue #497):
     on the same hash chain). Positions still due for the check do not count
     for this. The position of its own stream counts if the device never left a
     branch, or once all its own segments were checked after it left one
-    (`sync_streams`, `own_checked`). Without this proof an approval fails, as it
-    never skips the newest snapshot for an older one. It works again when the
-    file is back, or when a newer snapshot exists for which the approving
-    device has the proof for every stream. A newer one does not help while the
-    device's own position lies before the gap in a foreign stream, or while a
-    device that left a branch could not check its own stream. Only a joining
+    (`sync_streams`, `own_checked`). A snapshot the device wrote itself needs
+    no such proof ([§15.1](#151-snapshots)). Without the proof the snapshot is
+    *not checkable*, and an approval pins one of the approving device's own
+    instead ([§8.4](#84-rollback-protection)). Only a joining
     device takes the snapshot its checkpoint pins without this proof: the
     approving device had it.
   - **Writing snapshots.** While the newest snapshot cannot be checked, a new
-    one is due ([§15.1](#151-snapshots)). A device writes none that it would
-    not use itself by the rule above, and none if the folder already holds one
-    signed by it with the same ACL version and frontiers.
+    one is due until the folder holds a usable one of this device that names
+    the current ACL version ([§15.1](#151-snapshots)). A device writes none that
+    it would not use itself by the rule above, and, except for an approval,
+    none if the folder already holds one signed by it with the same ACL version
+    and frontiers.
+  - **Recorded void segments that a base covers.** The check and the rebuild
+    also judge them anew under the selected chain, if they name a version at or
+    after the fork and their files are there. One that counts now is no longer
+    recorded, so that no admin device goes on warning about its author.
   - **Known forks.** For this rule a device also remembers a version that lost
     a fork which was already decided when it first saw it, one per version
     number.
@@ -549,7 +553,19 @@ a scope complete only when every floor is reached, and it MUST NOT infer the
 current state solely from the files returned by the transport. If the admin's
 app cannot use the newest valid snapshot as a base (for example while the
 application of purges is gated, [§15.3](#153-erasure-gdpr)), approval fails;
-the admin never pins an older snapshot instead.
+the admin never pins an older snapshot instead, with one exception
+([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 4): if
+newer snapshots are *not checkable* ([§15.1](#151-snapshots)), it pins the
+newest usable one it wrote itself, whatever other ones are newer, if that is
+less than 30 days old by its HLC. One whose HLC lies more than the maximum
+drift of [§12](#12-hybrid-logical-clock) ahead of the wall clock is passed
+over. If there is none, or the newest is too old, it writes and uploads a new
+one first and pins that. If it cannot (no `rw` on the scope, a stream or a file
+that waits, unsent changes, a state it cannot vouch for (§15.1), or an own HLC
+that runs further ahead than the maximum drift), approval
+fails before the ACL version is written and names the scope. A snapshot that
+contradicts a position the admin verified still stops the approval, also behind
+one that is not checkable.
 
 The checkpoint is a signed JSON body, framed like a segment, encrypted with
 age to the joining device only and written to
@@ -589,7 +605,9 @@ be checked again ([§8.3](#83-concurrent-acl-edits)). The recorded void segments
 ([§13.2](#132-verification)) of both databases are kept: they say something
 about files, not about positions, and the device passes over a run only where
 it follows the stream's position. Quarantined streams are checked once more, as
-[§13.2](#132-verification) says. Purges of the replaced database
+[§13.2](#132-verification) says. The record of the device's own snapshots and
+of how it accepted its bases ([§15.1](#151-snapshots)) is dropped, since it
+describes another state of the database. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
@@ -1182,16 +1200,41 @@ prevents duplicates whenever it can see them.
   - A snapshot with a frontier at a void segment is invalid. Devices write
     none.
   - One that covers a void segment is used only if the replay from a snapshot
-    S0 yields exactly its state. S0 is valid and provably covers no void
-    segment: the device read every segment it covers. If the replay differs,
-    the snapshot is invalid. Without such a replay it is not checkable and is
-    treated as under [§8.3](#83-concurrent-acl-edits): not used, except by a
-    joining device whose checkpoint pins it, and it stops approvals.
+    S0 yields exactly its state, or if the device wrote it itself (below). S0
+    is valid and provably covers no void segment: the device read every segment
+    it covers. If the replay differs, the snapshot is invalid. Without such a
+    replay it is *not checkable*: not used, except by a joining device whose
+    checkpoint pins it. For approvals see [§8.4](#84-rollback-protection).
+    The device repeats an attempt without result only once the files of the
+    scope, its keys, records or base have changed.
   - The device's own verified position is no proof for such a snapshot.
-  - A device writes a snapshot that covers void segments only with that proof.
-  - *Not implemented yet* (ADR 0010, section 4): using own snapshots and the
-    device's own base without a replay from S0, and approving with an own
-    snapshot when newer ones are not checkable. Until then such cases wait.
+  - **Own base as S0.** Without another S0 the replay starts from the snapshot
+    the device itself started from (`sync_scopes`), also if its author lost the
+    right to write it since: its state is part of the device's own already.
+    All other checks apply to it. It must provably cover no void segment, or
+    have been accepted under these rules after the device last left a branch
+    of the ACL. The device reads every segment it covers again, as far as the
+    files are there. If it finds a void one, there or in its record, the base
+    serves only if a replay had proven it; one that only the approving device
+    vouched for on joining does not. So two unproven snapshots with the same
+    effects do not confirm each other. If the replay differs from a base whose
+    author may not write it any more, the snapshot is not checkable instead of
+    invalid.
+  - **Own snapshots.** A device records the snapshots it writes from a
+    *settled* state with path and hash (`sync_own_snapshots`), in the
+    transaction that queues the file. It uses them without a replay; all other
+    checks still apply. A state is settled if no check after a change of branch
+    is due, all own streams of readable scopes were checked since and no own
+    stream holds a void segment, the history holds every own segment of the
+    scope, and the base is not one that only the approving device vouched for.
+    The record also holds up to which positions the state rests on a snapshot
+    the device neither derived nor proved itself: those of its base, or, if
+    that is an own or a proven snapshot, those that one rests on. Once a void
+    segment up to there is known, the snapshot needs a replay like any other.
+    The record is dropped when the device leaves a branch and on a restore.
+  - A device writes a snapshot that covers void segments only with a proof by
+    replay, or from a settled state if none of them lies at or below the
+    positions that state rests on.
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -1324,6 +1367,10 @@ prevents duplicates whenever it can see them.
   snapshot. The header names the head and its epoch; the HLC is a new tick
   of the device clock. "Newest valid snapshot" is the newest by HLC that
   passes every check of this section; a scope without one is due as well.
+  While a newer one is not checkable, a scope is also due until the folder
+  holds a usable snapshot of this device that names the current ACL version.
+  Then the thresholds apply again, so that two admin devices that cannot check
+  each other's snapshots do not write new ones in turn.
   A purge counts as applied since when this device holds a `["*"]` mark
   the snapshot lacks. While purges are gated, a state with a purge is not
   written. The file is queued in the transaction that reads the state and
@@ -2096,6 +2143,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device |
+| `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
@@ -2122,7 +2171,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Member with a role | Can exfiltrate data in readable scopes and create valid changes in `rw` scopes | This is intended authority. Signatures provide attribution, not truthfulness; revocation cannot erase data already copied. |
 | Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), clock epochs in an admin's snapshot beyond what SQLite can store, and a scope whose state exceeds the 64 MiB of a snapshot's plaintext ([§11.2](#112-encryption)), at which writing periodic snapshots fails. |
 | Member writes segments without the right to | Accepted, they would change data the club did not allow it to change; refused for good, they would stop the device's stream and with it snapshots of the scope | They are void ([§13.2](#132-verification)): never applied, also if the device gets the right later, because they name a version without it. A segment counts only by its own signature, version, epoch and key; no device can claim that its segments stem from a lost branch. The stream goes on, and admin devices warn with the device's name, so that it can be revoked. Many such segments cost one check each and one entry per run. Someone with folder access but without the device's key can make no segment void, only invalid. |
-| Admin signs a snapshot with effects of void segments | Could bring changes without authority back | A frontier at a void segment is invalid; otherwise the replay differs or is not possible, and the snapshot is not used. Two unproven snapshots do not confirm each other ([§15.1](#151-snapshots)). A joining device trusts the snapshot its checkpoint pins, which the approving device checked. |
+| Admin signs a snapshot with effects of void segments | Could bring changes without authority back | A frontier at a void segment is invalid; otherwise the replay differs or is not possible, and the snapshot is not used. Two unproven snapshots do not confirm each other ([§15.1](#151-snapshots)). A device takes its own snapshots without a replay only by its local record of path and hash, which no file in the folder can change. A joining device trusts the snapshot its checkpoint pins, which the approving device checked. |
 | Revoked device | Keeps what it already had | Cannot be prevented. It cannot read new epochs, and its later writes are rejected (cutoff). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |

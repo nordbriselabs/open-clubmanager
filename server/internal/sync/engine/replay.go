@@ -59,6 +59,12 @@ type ReplayResult struct {
 	FloorConflicts []FloorConflict
 	// voids are the verified void segments the replay passed over.
 	voids []*checked
+	// ownBase: S0 is the snapshot this device itself started from, taken by
+	// the rules of replayFromOwnBase.
+	ownBase bool
+	// assumed is what a proof by this replay rests on: nothing with an S0 that
+	// provably covers no void segment, else what S0 rests on.
+	assumed assumed
 }
 
 // FloorConflict names a validly signed snapshot that names the seq of a
@@ -109,7 +115,8 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 }
 
 // replayFrom makes one replay for compareReplayFrom. With proof set, only a
-// snapshot that provably covers no void segment is taken as S0.
+// snapshot that provably covers no void segment is taken as S0, or without one
+// the snapshot this device itself started from (replayFromOwnBase).
 func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool) (ReplayResult, error) {
 	files, err := e.listSegments(ctx)
 	if err != nil {
@@ -125,10 +132,24 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil {
 		return ReplayResult{}, err
 	}
+	own := false
+	if s0 == nil && proof {
+		if s0, err = e.replayFromOwnBase(ctx, chain, s); err != nil {
+			return ReplayResult{}, err
+		}
+		if s0 != nil && (s0.path == c.path || s0.hash == c.hash || (older && s0.hdr.HLC >= c.hdr.HLC) ||
+			!covers(c.hdr.Streams, s0.hdr.Streams) || floorConflict(s0.hdr.Streams, floors)) {
+			s0 = nil
+		}
+		own = s0 != nil
+	}
 	if s0 == nil {
 		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
 	}
-	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts, ownBase: own, assumed: assumed{}}
+	if own {
+		res.assumed = s0.assumed
+	}
 	var changes []replica.Change
 	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
 		to := c.hdr.Streams[d]
@@ -180,6 +201,11 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil {
 		return ReplayResult{}, err
 	}
+	if diff != nil && s0.authorGone {
+		// Not enough to call c invalid: nobody vouches for S0 any more.
+		res.Verdict = ReplayVoidUnproven
+		return res, nil
+	}
 	if diff != nil {
 		res.Verdict, res.Diff = ReplayDifferent, diff
 		return res, nil
@@ -222,7 +248,7 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 		// b is also set for a snapshot that fails §15.1 only at the cutoff of
 		// a revoked device (snapCutoff): never S0, but reported like a valid
 		// one when it names a floor lowered to that cutoff with another hash.
-		b, issue, err := e.examineSnapshot(ctx, chain, cand.en, raw, proof)
+		b, issue, err := e.examineSnapshot(ctx, chain, cand.en, raw, snapUse{s0: proof})
 		if err != nil {
 			return nil, nil, err
 		}

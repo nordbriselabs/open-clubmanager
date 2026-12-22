@@ -685,6 +685,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 			st.Reason = StartBaseWaiting
 			return nil, nil
 		}
+		b.accepted = baseUnproven
 	case snapInvalid:
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil
@@ -856,8 +857,9 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // (replayBase); each one skipped for that is recorded in st.FloorConflicts
 // with a security warning naming its author, unless reported names it
 // already or st lists it, and does not refuse b. A base that covers void
-// segments needs the replay (StartReplayUnverified), unless vouched is set:
-// on joining the approving admin vouches for its pinned snapshot.
+// segments needs the replay (StartReplayUnverified), unless vouched is set (on
+// joining the approving admin vouches for its pinned snapshot) or this device
+// wrote it itself.
 func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement, vouched bool, reported map[string]bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	if err != nil {
@@ -876,9 +878,23 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		st.note(replacement, b.path, StartReplayUnverified, false, "")
 		return nil, nil
 	case ReplayVoidUnproven:
-		if !vouched {
+		lowest := map[string]uint64{}
+		for _, v := range res.voids {
+			if low, ok := lowest[v.hdr.DeviceID]; !ok || v.hdr.Seq < low {
+				lowest[v.hdr.DeviceID] = v.hdr.Seq
+			}
+		}
+		switch {
+		case b.accepted == baseOwn && b.assumed.vouches(lowest): // needs no replay
+		case !vouched:
 			st.note(replacement, b.path, StartReplayUnverified, false, "")
 			return nil, nil
+		default:
+			b.accepted = baseUnproven
+		}
+	case ReplayEqual:
+		if len(res.voids) > 0 {
+			b.accepted, b.assumed = baseProven, res.assumed
 		}
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the

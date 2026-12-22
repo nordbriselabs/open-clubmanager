@@ -482,6 +482,11 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 			return "", err
 		}
 	}
+	for _, q := range forgetAccepted {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return "", err
+		}
+	}
 	res, _, err := readMarks(ctx, tx)
 	if err != nil {
 		return "", err

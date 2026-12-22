@@ -281,7 +281,7 @@ func (e *Engine) dropUncheckedRuns(ctx context.Context, head *acl.Version, from 
 			}
 			for d, end := range ends {
 				for _, r := range end.runs {
-					if (hasBase[s] && r.first <= end.read.seq) || !slices.ContainsFunc(r.causes, func(c voidCause) bool { return c.Reason == VoidMore || c.ACL >= from }) {
+					if (hasBase[s] && r.first <= end.read.seq) || !r.names(from) {
 						continue
 					}
 					if err := dropRunsAt(ctx, tx, d, s, r.first, r.last); err != nil {
@@ -320,24 +320,86 @@ func (e *Engine) saveOwnVoids(ctx context.Context, tx *sql.Tx, s db.Scope, voids
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_void_runs WHERE device_id = ? AND scope = ?`, e.self(), s); err != nil {
 		return err
 	}
-	var run *voidRun
+	for _, r := range runsOf(e.self(), s, voids) {
+		if err := putRun(ctx, tx, &r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runsOf returns the runs that voids, the void segments of a stream in
+// descending order, form.
+func runsOf(device string, s db.Scope, voids []voidSegment) []voidRun {
+	var out []voidRun
 	for _, v := range slices.Backward(voids) {
-		if run != nil && run.last+1 != v.seq {
-			if err := putRun(ctx, tx, run); err != nil {
-				return err
-			}
-			run = nil
+		if n := len(out); n == 0 || out[n-1].last+1 != v.seq {
+			out = append(out, voidRun{device: device, scope: s, first: v.seq, prev: v.prev})
 		}
-		if run == nil {
-			run = &voidRun{device: e.self(), scope: s, first: v.seq, prev: v.prev}
-		}
+		run := &out[len(out)-1]
 		run.last, run.hash = v.seq, v.hash
 		run.addCause(v.cause)
 	}
-	if run == nil {
-		return nil
+	return out
+}
+
+// names reports whether a segment of r may name an ACL version from from on.
+func (r *voidRun) names(from uint64) bool {
+	return slices.ContainsFunc(r.causes, func(c voidCause) bool { return c.Reason == VoidMore || c.ACL >= from })
+}
+
+// judgedRun is a recorded run and what its segments are under the selected
+// chain.
+type judgedRun struct {
+	old voidRun
+	now []voidRun
+}
+
+// judgeRuns checks the recorded void segments of other devices in scopes
+// once more after this device left a branch of the ACL, also those a base
+// covers: only the branch it left may have made them void. from is
+// lostBranches.from. A run whose files are not all there keeps its verdict.
+func (e *Engine) judgeRuns(ctx context.Context, chain []*acl.Version, from uint64, scopes []db.Scope) ([]judgedRun, error) {
+	var out []judgedRun
+	for _, s := range scopes {
+		runs, err := voidRuns(ctx, e.DB, s)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range runs {
+			if r.device == e.self() || !r.names(from) {
+				continue
+			}
+			c, err := e.checkStream(ctx, chain, s, r.device, r.last, r.hash, r.first-1, nil)
+			if err != nil {
+				return nil, err
+			}
+			if !c.known || c.invalid > 0 {
+				continue
+			}
+			now := runsOf(r.device, s, c.voids)
+			if n := len(now); n > 0 && now[n-1].last == r.last {
+				now[n-1].chainBroken = r.chainBroken
+			}
+			out = append(out, judgedRun{old: r, now: now})
+		}
 	}
-	return putRun(ctx, tx, run)
+	return out, nil
+}
+
+// saveJudged replaces in tx the runs of judged by what they are now.
+func saveJudged(ctx context.Context, tx *sql.Tx, judged []judgedRun) error {
+	for _, j := range judged {
+		if err := dropRunsAt(ctx, tx, j.old.device, j.old.scope, j.old.first, j.old.last); err != nil {
+			return err
+		}
+		for _, r := range j.now {
+			if err := putRun(ctx, tx, &r); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // explainVoids decides for every recorded run whether admin devices warn

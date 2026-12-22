@@ -1,9 +1,9 @@
 # ADR 0010: A device's own stream after a lost ACL branch
 
-- **Status:** Accepted; partly implemented (#514): readers (section 1, and of
-  sections 4 and 7 what [§15.1](../sync-protocol.md#151-snapshots) and
+- **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
+  and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describe). Everything else is open.
+  describes). Everything else is open.
 - **Date:** 2026-12-22
 - **Issue:** #514
 - **Refines:** §8.3, §11.3, §13.2, §15.1 and §17.4 of the
@@ -243,6 +243,9 @@ it reads.
   - Two unproven snapshots never confirm each other.
 - **Own snapshots** are recorded with path and hash. The record is dropped when
   the device leaves a branch and on a restore. All checks of §15.1 still apply.
+  *(Refined during implementation:)* the record also says how far the state
+  rested on a base the device neither derived nor proved. Once a void segment
+  in that part is known, the snapshot needs a replay like any other.
 - **Joining:** a device uses the snapshot its checkpoint pins also if it is not
   checkable, as today. The approving device wrote it or proved it by replay.
 
