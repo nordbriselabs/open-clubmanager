@@ -6,7 +6,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 ## Next version – several device lists stop data exchange
 
-**Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or the board role away from a device they no longer trust
+**Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or permissions away from a device they no longer trust
 **Effort:** about 10 minutes, you need the emergency key
 
 ### What changes?
@@ -24,6 +24,7 @@ This also applies if it happened in your club earlier: data exchange then stops 
 
 1. If the app shows "Data exchange has stopped because there are several device lists", follow the [instructions for the emergency key](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped). Otherwise there is nothing to do.
 2. If you removed a board device earlier that you no longer trust, or took the board role away from it: check that the person can no longer reach the folder, and then [use the emergency key once more](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device).
+3. If you gave a device a role with fewer permissions earlier and no longer trust the person: with a modified app it can go on using its old permissions. [Remove it in the order described](../zusammenarbeit/personen-geraete.md#was-the-role-already-reduced-earlier), otherwise data is lost. From this version on, the app no longer changes a role if the device could then edit less.
 
 ### Collaboration
 

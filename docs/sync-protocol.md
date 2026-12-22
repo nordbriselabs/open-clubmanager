@@ -1974,6 +1974,15 @@ has fixed a challenge, and then says so when the person cancels.
   for it ([§9](#9-scope-keys-and-epochs)).
 - If read is added, wrap all epochs of the new scope for the device.
 
+The second point is needed because a segment counts by the ACL version it
+names ([§13.2](#132-verification), rule 5), however old that is: without a
+cutoff the device could go on writing under its former role. The app refuses
+such a role change and writes nothing (issue #550). Earlier app versions
+published it, so chains can hold such versions; they stay valid. If the device
+is revoked later, there is no cutoff for the scopes it lost, and nothing of
+its streams there counts any more, also not what it wrote with the right to do
+so. Giving it the former role back before the revocation avoids that.
+
 ### 17.4 Revoking a device
 
 1. The admin device marks the device `revoked` in a new ACL version.

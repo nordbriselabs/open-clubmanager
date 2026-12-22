@@ -49,7 +49,30 @@ The full table is under [Users & roles](../erste-schritte/rollen.md#device-roles
 
 ### Changing a role
 
-Under **People & devices → Change role**. If someone gets fewer permissions, they no longer see **new** data from the removed areas. What they have already seen stays on their device.
+Under **People & devices → Change role**. This works if the new role still lets the device edit everything it could edit before, for example from coach to treasurer.
+
+### A role with fewer permissions
+
+If the new role would no longer let the device edit an area, Open ClubManager doesn't change the role. Example: a treasurer becomes a coach. The reason: with a modified app the device could otherwise go on using its old permissions. Only once it is removed do its later changes no longer count. The dialog guides you through these steps:
+
+1. **Sync once more**, as long as you trust the person: they wait until their device shows **"Everything is in sync"**. Then click **Synchronize now** on your device and wait until that has finished too. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, remove the device at once.
+2. **Remove the device.** If it was a board device and you no longer trust the person, follow the note under [Removing a device](#removing-a-device).
+3. **[Invite the person again](#inviting-a-person) with the new role.**
+
+On the same computer the person can't join again with the old database file. They first enter a **new file** under [Settings → Database path](../funktionen/einstellungen.md#database-path), for example `club-new.db`, and save. Then they join [like a new device](beitreten.md). They create further user accounts there again. The old file still contains all previous data: it should be deleted once joining has worked.
+
+What the person has already seen can't be taken back.
+
+### Was the role already reduced earlier?
+
+Earlier versions changed a role even if it let the device edit less than before. With a modified app such a device can go on using the old permissions. If you trust the person, there is nothing to do. If you no longer trust them, remove the device in this order:
+
+1. **Take away the person's access to the shared folder** at your cloud provider.
+2. **Give the device its former role back** under **Change role**.
+3. **Remove the device** right after that. If it had the board role, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device).
+
+!!! danger "Don't skip step 2"
+    If you remove the device while it has the smaller role, the changes it rightly made **earlier** in the areas it lost disappear for everyone too. Step 1 has to come first, so that the person can't read new data with the old role.
 
 ## Removing a device
 
@@ -62,7 +85,7 @@ Afterwards:
 - What is **already** stored on the device cannot be deleted.
 
 !!! warning "Was it a board device? Use the emergency key afterwards"
-    If a **board device** was lost or stolen or is no longer trusted: first remove the device here, then take away the person's access to the shared folder at your cloud provider, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device). Otherwise the removed device can stop data exchange for the whole club. This also applies if the device only had the board role earlier, or if you take that role away because you no longer trust the person.
+    If a **board device** was lost or stolen or is no longer trusted: first remove the device here, then take away the person's access to the shared folder at your cloud provider, then [use the emergency key once more](notfallschluessel.md#after-removing-a-board-device). Otherwise the removed device can stop data exchange for the whole club. This also applies if the device only had the board role earlier. In that case read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first.
 
 !!! danger "Loss or theft: report the data breach"
     If a device with member data gets lost, this may be a data breach that must be reported to the data protection authority within **72 hours** (Art. 33 GDPR). Disk encryption reduces the risk considerably.

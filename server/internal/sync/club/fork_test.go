@@ -171,10 +171,7 @@ func TestForkDecidedByHashBeforeTheUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v5, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleSecretary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	v5 := s.a.lowerRole(s.b.dev.ID, acl.RoleSecretary)
 	all := []*node{s.a, s.b, s.c}
 	for _, n := range all {
 		n.refresh()
@@ -206,8 +203,12 @@ func TestForkDecidedByHashBeforeTheUpdate(t *testing.T) {
 	if len(s.b.cachedScopes()) != keysBefore {
 		t.Error("b lost scope keys")
 	}
-	if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleCoach); err != nil {
+	if _, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard); err != nil {
 		t.Errorf("role change after the resolution: %v", err)
+	}
+	// New epochs work as well: b loses read access.
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+		t.Errorf("revocation after the resolution: %v", err)
 	}
 }
 
@@ -590,10 +591,7 @@ func TestRestoreKeepsFork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own5, err := s.a.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleSecretary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	own5 := s.a.lowerRole(s.b.dev.ID, acl.RoleSecretary)
 	onOwn := backupOf(t, s.a.conn)
 	rival := s.signed(s.c, s.base, 7, nil)
 	s.publish(rival)

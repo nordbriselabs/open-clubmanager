@@ -449,6 +449,10 @@ Max Muster                 Übungsleiter      [Rolle ändern] [⋯]
 - If the new role may see less:
   „Max kann neue Bankdaten ab sofort nicht mehr sehen. Was er bereits gesehen
   hat, bleibt auf seinem Gerät gespeichert.“
+- If the new role may change less (`rw` lost on any scope, spec §17.3), the
+  dialog offers no saving. It gives the reason in one sentence and leads on to
+  removing the device and inviting the person again, after a last sync of the
+  device as long as the club trusts the person.
 - Changing a role applies to all devices of the person.
 
 ### Removing a device or a person

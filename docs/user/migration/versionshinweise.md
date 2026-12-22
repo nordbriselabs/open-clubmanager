@@ -6,7 +6,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 ## Nächste Version – mehrere Gerätelisten halten den Datenaustausch an
 
-**Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die einem nicht mehr vertrauenswürdigen Gerät den Zugriff oder die Rolle Vorstand entzogen haben
+**Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die einem nicht mehr vertrauenswürdigen Gerät den Zugriff oder Rechte entzogen haben
 **Aufwand:** ca. 10 Minuten, ihr braucht den Notfallschlüssel
 
 ### Was ändert sich?
@@ -24,6 +24,7 @@ Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann ste
 
 1. Zeigt die App „Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“, geht nach der [Anleitung zum Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) vor. Sonst ist nichts zu tun.
 2. Habt ihr früher ein Vorstandsgerät entfernt, dem ihr nicht mehr vertraut, oder ihm die Rolle Vorstand entzogen: Prüft, dass die Person keinen Zugriff mehr auf den Ordner hat, und [verwendet den Notfallschlüssel dann noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
+3. Habt ihr einem Gerät früher eine Rolle mit weniger Rechten gegeben und vertraut der Person nicht mehr: Mit einer veränderten App kann es seine alten Rechte weiter nutzen. [Entfernt es in der beschriebenen Reihenfolge](../zusammenarbeit/personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert), sonst gehen Daten verloren. Ab dieser Version ändert die App eine Rolle nicht mehr, wenn das Gerät dadurch weniger bearbeiten dürfte.
 
 ### Zusammenarbeit
 

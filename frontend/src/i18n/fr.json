@@ -1771,7 +1771,7 @@
             "staleLocalData": "Les données du club sur cet appareil sont alors aussi remplacées.",
             "staleConfirm": "J'accepte que le club soit alors restauré aussitôt.",
             "submitFork": "Utiliser la liste choisie",
-            "afterRemove": "Si vous retirez un appareil du comité auquel vous ne faites plus confiance, ou si vous lui enlevez le rôle du comité, supprimez ensuite l'accès de la personne au dossier chez votre fournisseur cloud, puis utilisez encore une fois la clé de secours. Sinon, l'appareil retiré peut à nouveau arrêter l'échange de données.",
+            "afterRemove": "Si vous retirez un appareil du comité auquel vous ne faites plus confiance, ou si le rôle du comité lui a été enlevé auparavant, supprimez ensuite l'accès de la personne au dossier chez votre fournisseur cloud, puis utilisez encore une fois la clé de secours. Sinon, l'appareil retiré peut à nouveau arrêter l'échange de données.",
             "deviceRemoved": "Cet appareil est retiré dans la liste des appareils. Rien n'a été modifié. Utilisez la clé de secours sur un appareil qui a encore accès.",
             "notice": {
                 "found": "Il existe plusieurs listes d'appareils. Veuillez choisir ci-dessus celle qui doit s'appliquer.",
@@ -1824,6 +1824,15 @@
                 "role": "Différence : a un autre rôle dans une autre liste"
             },
             "meRemoved": "Dans cette liste, cet appareil est retiré. Si c'est la bonne, utilisez la clé de secours sur un appareil qui y a encore accès."
+        },
+        "people": {
+            "roleLosesWrite": "Avec ce rôle, {{name}} pourrait modifier moins de données qu'actuellement ({{areas}}). Pour cela, il faut retirer l'appareil et l'inviter à nouveau, car avec une application modifiée il pourrait sinon continuer à utiliser ses anciens droits.",
+            "replaceStep1": "Tant que vous faites confiance à {{name}} : laissez l'appareil « {{device}} » se synchroniser encore une fois, puis lancez aussi la synchronisation sur votre appareil. Les modifications qui ne vous sont pas encore parvenues seront perdues. Si vous ne faites plus confiance à {{name}}, retirez l'appareil immédiatement.",
+            "replaceStep2": "Retirez l'appareil.",
+            "replaceStep3": "Invitez à nouveau {{name}} avec le rôle {{role}}. Sur le même ordinateur, l'application a besoin pour cela d'un nouveau fichier de base de données (Paramètres → chemin de la base de données).",
+            "replaceNext": "Continuer vers le retrait",
+            "replaceSynced": "L'appareil « {{device}} » s'est-il synchronisé encore une fois, puis le vôtre aussi ? Les modifications qui ne vous sont pas encore parvenues seront perdues lors du retrait.",
+            "replaceInvite": "Invitez maintenant à nouveau {{name}} avec le rôle {{role}}."
         },
         "purges": {
             "title": "Effacements définitifs",
@@ -1878,6 +1887,7 @@
             "REVEAL_PENDING": "Le nouvel appareil n'a pas encore répondu. Attendez un instant, puis réessayez.",
             "OUTDATED_REQUEST": "Cette demande provient d'une ancienne version de l'application. Veuillez mettre l'application à jour sur le nouvel appareil et recommencer l'adhésion.",
             "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée.",
+            "ROLE_LOSES_WRITE": "Avec ce rôle, l'appareil pourrait modifier moins de données qu'actuellement. Le rôle n'a pas été changé. Laissez l'appareil se synchroniser encore une fois, puis retirez-le et invitez-le à nouveau avec le nouveau rôle.",
             "ACL_FORK": "Ce n'est pas possible pour le moment, car il existe plusieurs listes d'appareils. Quelqu'un doit d'abord décider avec la clé de secours laquelle s'applique.",
             "ACL_BRANCH_UNKNOWN": "La liste d'appareils choisie n'existe plus. Rien n'a été modifié. Veuillez choisir à nouveau.",
             "KEY_CONFLICT": "L'emplacement de stockage contient un fichier de clé que cet appareil n'a pas écrit. La liste des appareils n'a donc pas été modifiée. Veuillez réessayer. Si le message revient, vérifiez qui a accès au dossier."

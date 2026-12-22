@@ -307,11 +307,12 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 		t.Error("treasurer has another finance key")
 	}
 
-	// §17.3: downgrade starts new epochs for the scopes b can no longer read.
-	v4, err := a.club.ChangeRole(ctx, b.dev.ID, acl.RoleCoach)
-	if err != nil {
-		t.Fatal(err)
+	// §17.3: a downgrade that removes rw is refused. The one an earlier app
+	// version wrote starts new epochs for the scopes b can no longer read.
+	if _, err := a.club.ChangeRole(ctx, b.dev.ID, acl.RoleCoach); !errors.Is(err, ErrRoleLosesWrite) {
+		t.Errorf("downgrade that removes rw: %v", err)
 	}
+	v4 := a.lowerRole(b.dev.ID, acl.RoleCoach)
 	for _, s := range db.Scopes {
 		want := uint64(1)
 		if s == db.ScopeFinance || s == db.ScopeMembersBank || s == db.ScopeMembersContact {

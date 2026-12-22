@@ -268,9 +268,7 @@ func TestVoidReadOnlyDeviceRevoked(t *testing.T) {
 func TestVoidNoCutoffSegmentCounts(t *testing.T) {
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("vc")
-	if _, err := c.a.club.ChangeRole(ctx, c.w.dev.ID, acl.RoleCoach); err != nil {
-		t.Fatal(err)
-	}
+	c.a.lowerRole(c.w, acl.RoleCoach)
 	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -340,9 +338,7 @@ func TestVoidNoCutoffInvalidContent(t *testing.T) {
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("v")
 	c.mem.Put(c.path(2), c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0], plain: []byte("no ops"), ops: []op.Op{memberOp("m2", "0000019a1b2c-0002", 2)}}))
-	if _, err := c.a.club.ChangeRole(ctx, c.w.dev.ID, acl.RoleCoach); err != nil {
-		t.Fatal(err)
-	}
+	c.a.lowerRole(c.w, acl.RoleCoach)
 	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -849,10 +845,7 @@ func TestBranchLeftVoidAheadOfRestored(t *testing.T) {
 			s.d.exec(`VACUUM INTO ?`, backup)
 			first := s.c.member(2, "Counts", "Everywhere").ID
 			s.c.sync()
-			v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
-			if err != nil {
-				t.Fatal(err)
-			}
+			v := s.b.lowerRole(s.c, acl.RoleCoach)
 			s.follow(s.b, s.d)
 			var second string
 			s.choose([]*acl.Version{v}, func() (*acl.Version, error) {

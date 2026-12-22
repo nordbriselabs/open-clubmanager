@@ -11,6 +11,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club/clubtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
@@ -102,6 +103,17 @@ func (n *node) admit(m *node, role string) {
 	if m.club.Status() != club.StatusMember {
 		n.t.Fatalf("%s is %s after approval", m.name, m.club.Status())
 	}
+}
+
+// lowerRole changes a role as earlier app versions did also when the device
+// lost rw (clubtest.LowerRole); Club.ChangeRole refuses that (§17.3).
+func (n *node) lowerRole(device *node, role string) *acl.Version {
+	n.t.Helper()
+	v, err := clubtest.LowerRole(ctx, n.club, n.tr, device.dev.ID, role)
+	if err != nil {
+		n.t.Fatalf("%s: role %s for %s: %v", n.name, role, device.name, err)
+	}
+	return v
 }
 
 func (n *node) refresh() {

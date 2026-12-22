@@ -297,9 +297,7 @@ func TestRollbackAndTampering(t *testing.T) {
 	a, b := newNode(t, "a", folder(t, shared)), newNode(t, "b", folder(t, shared))
 	a.create("TSV").Wipe()
 	a.admit(b, acl.RoleTreasurer)
-	if _, err := a.club.ChangeRole(ctx, b.dev.ID, acl.RoleSecretary); err != nil {
-		t.Fatal(err)
-	}
+	a.lowerRole(b.dev.ID, acl.RoleSecretary)
 	b.refresh()
 	head := b.club.Head()
 	if head.ACL.Version != 3 {
@@ -516,9 +514,13 @@ func TestConcurrentAdmins(t *testing.T) {
 		t.Error("b has the losing role")
 	}
 
-	// c redoes its change on top.
-	v6, err := c.club.ChangeRole(ctx, b.dev.ID, acl.RoleSecretary)
+	// c redoes its change on top: refused by now, as b would lose the rw on
+	// finance that a's version gave it. Another role works.
+	if _, err := c.club.ChangeRole(ctx, b.dev.ID, acl.RoleSecretary); !errors.Is(err, ErrRoleLosesWrite) {
+		t.Errorf("redo: %v", err)
+	}
+	v6, err := c.club.ChangeRole(ctx, b.dev.ID, acl.RoleBoard)
 	if err != nil || v6.ACL.Version != 6 || *v6.Prev != root.Hash() {
-		t.Errorf("redo: %+v, %v", v6, err)
+		t.Errorf("change on top: %+v, %v", v6, err)
 	}
 }

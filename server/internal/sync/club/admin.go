@@ -27,9 +27,19 @@ var (
 	// ErrLastAdmin protects against locking the club out by accident. The
 	// recovery kit could still restore administration.
 	ErrLastAdmin = errors.New("club: change would leave no active admin device")
+	// ErrRoleLosesWrite is returned for a role change that removes rw on a
+	// scope (§17.3), as a *WriteLossError with the scopes.
+	ErrRoleLosesWrite = errors.New("club: role change would remove write access; remove the device and invite it again")
 	// ErrKitMismatch is returned for a recovery kit of another club.
 	ErrKitMismatch = errors.New("club: recovery kit does not belong to this club")
 )
+
+// WriteLossError reports the scopes a refused role change would have taken rw
+// on from the device.
+type WriteLossError struct{ Scopes []db.Scope }
+
+func (e *WriteLossError) Error() string { return fmt.Sprintf("%v: %v", ErrRoleLosesWrite, e.Scopes) }
+func (e *WriteLossError) Unwrap() error { return ErrRoleLosesWrite }
 
 // keyJob is one key file to write before an ACL version is published.
 type keyJob struct {
@@ -186,10 +196,35 @@ func countAdmins(a *acl.ACL) int {
 
 // ChangeRole gives an active device another role (§17.3). Scopes it can no
 // longer read get a new epoch; scopes it can now read are wrapped for it.
+//
+// A change that removes rw on any scope is refused with a *WriteLossError and
+// no version is written: segments naming an older ACL version still count
+// (§13.2 rule 5), so only a revocation with its cutoffs ends the device's
+// former rights.
 func (c *Club) ChangeRole(ctx context.Context, deviceID, role string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
+		var writable []db.Scope
+		for _, s := range db.Scopes {
+			if next.Perm(deviceID, s).CanWrite() {
+				writable = append(writable, s)
+			}
+		}
+		if err := setRole(deviceID, role)(next); err != nil {
+			return err
+		}
+		lost := slices.DeleteFunc(writable, func(s db.Scope) bool { return next.Perm(deviceID, s).CanWrite() })
+		if len(lost) > 0 {
+			return &WriteLossError{lost}
+		}
+		return nil
+	})
+}
+
+// setRole returns the change that gives an active device another role.
+func setRole(deviceID, role string) func(next *acl.ACL) error {
+	return func(next *acl.ACL) error {
 		d := next.Device(deviceID)
 		switch {
 		case d == nil:
@@ -205,7 +240,7 @@ func (c *Club) ChangeRole(ctx context.Context, deviceID, role string) (*acl.Vers
 			return ErrLastAdmin
 		}
 		return nil
-	})
+	}
 }
 
 // Revoke revokes a device (§17.4). cutoff is the highest accepted stream

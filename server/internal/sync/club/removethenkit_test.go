@@ -78,16 +78,13 @@ func TestKitAfterRemovalStopsCompetitor(t *testing.T) {
 	}
 }
 
-// A device that lost the board role can compete the same way, because it was
-// an admin device in the version before (acl.Verify, rule 3). The guide names
-// the same way out for it.
+// A device that lost the board role with an earlier app version can compete
+// the same way, because it was an admin device in the version before
+// (acl.Verify, rule 3). The guide names the same way out for it.
 func TestKitAfterDemotionStopsCompetitor(t *testing.T) {
 	for _, kit := range []bool{true, false} {
 		s := newForkSetup(t)
-		head, err := s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
-		if err != nil {
-			t.Fatal(err)
-		}
+		head := s.a.lowerRole(s.c.dev.ID, acl.RoleCoach)
 		if kit {
 			head = s.a.recover(s.kit, "")
 		}

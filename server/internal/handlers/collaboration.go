@@ -98,6 +98,8 @@ func collabError(w http.ResponseWriter, err error) {
 		{collab.ErrTooManyAttempts, http.StatusUnprocessableEntity, "TOO_MANY_ATTEMPTS"},
 		{collab.ErrOwnDevice, http.StatusConflict, "OWN_DEVICE"},
 		{club.ErrLastAdmin, http.StatusConflict, "LAST_ADMIN"},
+		// The message names the scopes (club.WriteLossError).
+		{club.ErrRoleLosesWrite, http.StatusConflict, "ROLE_LOSES_WRITE"},
 		{club.ErrUnknownDevice, http.StatusNotFound, "UNKNOWN_DEVICE"},
 		{club.ErrDeviceRevoked, http.StatusConflict, "DEVICE_REVOKED"},
 		{club.ErrNotMember, http.StatusConflict, "NOT_MEMBER"},
