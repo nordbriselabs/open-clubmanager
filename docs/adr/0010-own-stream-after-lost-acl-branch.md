@@ -75,6 +75,13 @@ Line 2 comes before line 3, as today: the first segment of a new device may arri
 before the ACL version that admits it. Test to add: it waits over more syncs than
 the quarantine takes, and is applied once the version is there.
 
+If the selected chain **already lists** the device, its signature is checked in
+line 2 too, and a wrong one is rejected as usual. So a forged file does not look
+like normal waiting. This cannot hit a legitimate change of key: `sign_pub` of a
+listed device never changes (§8.2 rules 5 and 7, `checkDevices`), and
+`device_id` is derived from it. A new key is a new device with its own stream.
+Only a device the ACL does not list waits unchecked.
+
 The verdict follows from the bytes, the selected chain and the committed key. It
 depends neither on the order of arrival nor on what a device knows about the
 fork or on keys only some devices have. So all updated devices agree.
@@ -226,7 +233,8 @@ it reads.
   It must either provably cover no void segment, whenever it was accepted, or
   have been accepted under these rules after the device last left a branch.
   - Once the device learns that this base covers a void segment without proof by
-    replay, it no longer serves as S0.
+    replay, it no longer serves as S0. This stricter rule wins, also for a new
+    device whose pinned snapshot was accepted without being checkable.
   - If the replay differs only from a base whose author was removed, the snapshot
     is not checkable instead of invalid.
   - Two unproven snapshots never confirm each other.
@@ -247,12 +255,21 @@ only while the device has no usable own snapshot naming the current ACL version
 in the folder; after that the normal thresholds apply.
 
 **Approving a device.** If snapshots newer than the approving device's newest
-usable own one are not checkable, it pins its own, whatever their HLC; if it has
-none, it writes one first. This is an exception to ADR 0005, section 2, which
-never skips the newest snapshot because compaction might delete an older one.
-Here it cannot: compaction keeps the newest snapshot of every active admin
-device (ADR 0004, section 8). A snapshot that contradicts verified positions
-still stops the approval.
+usable own one are not checkable, it pins its own, whatever their HLC, if that is
+less than 30 days old. Otherwise it writes a new one first. If it cannot (for
+example without `rw` on the scope, or while a stream waits), the approval fails
+before the ACL version is written and names the scope and the reason; another
+admin device can approve. A snapshot that contradicts verified positions still
+stops the approval.
+
+This is an exception to ADR 0005, section 2, which never skips the newest
+snapshot because compaction might delete an older one. The age limit makes that
+unlikely: compaction deletes only what a base at least 90 days old covers, and a
+join takes at most 42 days (28 until the code is released, 14 after). It is only
+safe together with a **condition for #341:** a snapshot that is not checkable
+counts like a valid one for the rule which snapshots are kept (ADR 0004, section
+8), and its frontiers go into `L[d]`. §8.4 of the specification describes the
+current behaviour; the PR that implements this exception updates it.
 
 ### 5. Own segment missing in the folder
 
