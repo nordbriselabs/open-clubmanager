@@ -105,16 +105,29 @@ A purge op is an op with the field `purge` (§10):
   numbers. It is the same on every device of the same schema version.
 - **A purge is absorbing.** Applying it writes the erased value to each purged
   column and marks the column as purged in the field clocks; a `["*"]` purge
-  also marks the row. From then on every op that sets a purged column (or any
-  column of a row marked by `["*"]`) is ignored for that column, whatever its
-  clock, and the row's `deleted_at` stays at the value of the newest `["*"]`
-  purge op of the row, so the row can never be restored. The field clock of a
-  purged column is the clock of the newest purge op that covers it. Ignored
-  values are not stored anywhere.
+  also marks the row. From then on every op that sets a purged column (on a
+  row marked by `["*"]`: any column that `["*"]` covers, see above) is ignored
+  for that column, whatever its clock, and the marked row's `deleted_at` stays
+  at the value of the newest `["*"]` purge op of the row, so the row can never
+  be restored. The field clock of a purged column is the
+  clock of the newest purge op that covers it. Ignored values are not stored
+  anywhere.
+- **Columns a `["*"]` purge never erases.** On a marked row the primary key,
+  the foreign keys and `created_at` keep the normal field rule (last writer
+  wins, §14.1). If they were frozen too, the result would depend on arrival
+  order: an edit of a foreign key that arrives before the purge would stay,
+  the same edit arriving after it would be ignored. `updated_at` is, as for
+  every row, derived from the newest HLC of the row's field clocks and never
+  set by an op.
+- This brings no erased data back: these columns hold only random UUIDs,
+  timestamps and, in the key of `event_attendance`, the date of the event
+  occurrence, and the store refuses local writes that would reference an
+  erased member (section 2.2).
 - The result is independent of arrival order: an older or concurrent edit
-  that arrives before the purge is overwritten by it; one that arrives after
-  it is ignored. Every device ends with the same values and clocks, which
-  keeps convergence and the snapshot comparison of §15.1 intact.
+  of a purged column that arrives before the purge is overwritten by it; one
+  that arrives after it is ignored. Every device ends with the same values
+  and clocks, which keeps convergence and the snapshot comparison of §15.1
+  intact.
 - Within one segment a purge op is applied like any other op, after the
   validity rules of section 2.1.
 
@@ -321,13 +334,14 @@ Not erased, on purpose:
   dialog warns that the SEPA rules require keeping the mandate that long; it
   does not block.
 - **Club data that mentions M:** `households.name` (the payer reference is
-  already cleared when M is deleted), `tasks.assignee_member_id` and
-  `tasks.linked_member_id`, `event_audiences.target_id`,
-  `assembly_resolutions.election_member_id` (added with migration 42, #323:
-  the elected member in the club's minutes) (ids only), and free
-  text anywhere (task and event descriptions, finance descriptions, comments
-  of other members, `inventory_maintenance.performed_by`). The app cannot
-  find a name in free text; the dialog says so.
+  already cleared when M is deleted), the id-only references
+  `tasks.assignee_member_id`, `tasks.linked_member_id`,
+  `event_audiences.target_id` and `assembly_resolutions.election_member_id`
+  (the last one added with migration 42, #323: the elected member in the
+  club's minutes), and free text anywhere (task and event descriptions,
+  finance descriptions, comments of other members,
+  `inventory_maintenance.performed_by`). The app cannot find a name in free
+  text; the dialog says so.
 - `donors` are not members and are out of scope.
 
 A later migration that adds a column with personal data to one of the erased
