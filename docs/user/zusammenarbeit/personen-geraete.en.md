@@ -116,6 +116,7 @@ This is how the changes are kept:
     - **Inventory:** also loans, inspections and maintenance
 
     Also check whether entries are **missing**. The history doesn't show what another device changed or deleted: compare with your records or earlier lists. Only [final erasures](loeschungen.md) are kept in a list by the app.
+
 7. **Share the folder again only if the old device can't reach it in the wrong hands.** The keys from step 3 remain there. With them, the old device can read everything up to the removal that the restored role may see, so with the board role everything.
     - **You no longer trust the person:** their access stays withdrawn **for good**.
     - **The device is lost, stolen, sold or passed on:** share the folder only once the device is certainly signed out at the cloud provider. If you aren't sure, share it only with a new cloud account of the person.

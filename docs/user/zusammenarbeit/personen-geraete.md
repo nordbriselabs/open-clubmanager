@@ -116,6 +116,7 @@ So bleiben die Änderungen erhalten:
     - **Inventar:** auch Ausleihen, Prüfungen und Wartungen
 
     Prüft auch, ob Einträge **fehlen**. Der Verlauf zeigt nicht, was ein anderes Gerät geändert oder gelöscht hat: Vergleicht mit euren Unterlagen oder früheren Listen. Nur [endgültige Löschungen](loeschungen.md) führt die App in einer Liste.
+
 7. **Den Ordner nur wieder freigeben, wenn das alte Gerät ihn nicht in falschen Händen erreichen kann.** Die Schlüssel aus Schritt 3 liegen weiter dort. Mit ihnen lässt sich auf dem alten Gerät alles bis zum Entfernen lesen, was die zurückgegebene Rolle sehen darf, bei der Rolle Vorstand also alles.
     - **Ihr vertraut der Person nicht mehr:** Der Zugriff bleibt **dauerhaft** entzogen.
     - **Das Gerät ist verloren, gestohlen, verkauft oder weitergegeben:** Gebt den Ordner erst frei, wenn das Gerät beim Cloud-Anbieter sicher abgemeldet ist. Seid ihr nicht sicher, gebt ihn nur für ein neues Cloud-Konto der Person frei.
