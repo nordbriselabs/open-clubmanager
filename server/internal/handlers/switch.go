@@ -56,6 +56,9 @@ var (
 // aside there, that one is moved back and opened. If that fails, nothing is
 // opened: an empty database at path would make the next start take the previous
 // one for a leftover that expires (RecoverInterruptedRestore).
+//
+// If path is a link, this happens at its target, and path itself is saved. A
+// link that cannot be followed is refused.
 func (a *API) openDatabase(ctx context.Context, path string) error {
 	// Only a holder of the pause replaces a.conn, so it stays the same here.
 	a.dbMu.RLock()
@@ -114,7 +117,7 @@ func (a *API) openDatabase(ctx context.Context, path string) error {
 
 	// Open would create an empty database where one is missing. If a cut-off
 	// restore left the previous database aside there, that one comes back.
-	if err := recoverMissing(dbpkg.CleanPath(path)); err != nil {
+	if err := recoverMissing(path); err != nil {
 		return err
 	}
 	conn, err := dbpkg.Open(ctx, path)
