@@ -160,6 +160,31 @@ func LowerRole(ctx context.Context, admin *club.Club, tr transport.Transport, de
 			}
 		}
 	}
+	return publish(ctx, admin, tr, head, next)
+}
+
+// AddRole adds a role no device has yet with permissions the app does not
+// offer, but which every device accepts.
+func AddRole(ctx context.Context, admin *club.Club, tr transport.Transport, id string, r acl.Role) (*acl.Version, error) {
+	if _, err := admin.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	head := admin.Head()
+	if _, ok := head.Roles[id]; ok {
+		return nil, fmt.Errorf("clubtest: there is a role %s", id)
+	}
+	last, err := hlc.Parse(head.CreatedHLC)
+	if err != nil {
+		return nil, err
+	}
+	next := head.Next(admin.Device().ID, hlc.Timestamp{MS: last.MS + 1})
+	next.Roles[id] = r
+	return publish(ctx, admin, tr, head, next)
+}
+
+// publish signs next as the version after head with the admin's key and lets
+// the admin follow it.
+func publish(ctx context.Context, admin *club.Club, tr transport.Transport, head *acl.Version, next *acl.ACL) (*acl.Version, error) {
 	raw, sig, err := acl.Sign(next, admin.Device().Sign)
 	if err != nil {
 		return nil, err

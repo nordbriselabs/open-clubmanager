@@ -180,6 +180,22 @@ export interface ClubDevice {
     me: boolean;
     /** Only from `listDevices`: areas it could change earlier but not now. Removing it loses all its changes there. */
     formerWriteScopes?: string[];
+    /** Only from `listDevices`: areas whose changes by the device this computer has not read completely. Removing it can lose some. */
+    unknownScopes?: string[];
+    /** Those of `unknownScopes` this computer may not read: syncing here does not help. */
+    unreadableScopes?: string[];
+}
+
+/** The areas a removal is refused for (REVOKE_LOSES_CHANGES). */
+export type RevokeLoss = Pick<ErrorBody, 'lostScopes' | 'unknownScopes' | 'unreadableScopes'>;
+
+interface ErrorBody {
+    code?: string;
+    error?: string;
+    aclFork?: AccessListFork;
+    lostScopes?: string[];
+    unknownScopes?: string[];
+    unreadableScopes?: string[];
 }
 
 export interface ClubRole {
@@ -198,8 +214,8 @@ export interface SyncConflict {
 
 /** Error with the stable code the backend sends (e.g. LOCAL_DATA, WRONG_SAFETY_CODE). */
 export class CollaborationError extends Error {
-    /** `aclFork`: with ACL_FORK, the branches to choose from. `lostScopes`: with REVOKE_LOSES_CHANGES, the areas. */
-    constructor(public code: string, message: string, public aclFork?: AccessListFork, public lostScopes?: string[]) {
+    /** `aclFork`: with ACL_FORK, the branches to choose from. `loss`: with REVOKE_LOSES_CHANGES, the areas. */
+    constructor(public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss) {
         super(message);
     }
 }
@@ -209,8 +225,8 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
         return (await fn()).data;
     } catch (e) {
         if (axios.isAxiosError(e)) {
-            const data = e.response?.data as { code?: string; error?: string; aclFork?: AccessListFork; lostScopes?: string[] } | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data?.lostScopes);
+            const data = e.response?.data as ErrorBody | undefined;
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data);
         }
         throw e;
     }
@@ -270,9 +286,12 @@ export const rejectRequest = (deviceId: string) =>
 export const listDevices = () => call(() => api.get<ClubDevice[]>('/collaboration/devices'));
 export const changeDeviceRole = (deviceId: string, role: string) =>
     call(() => api.put<void>(`/collaboration/devices/${deviceId}/role`, { role }));
-/** `acceptedLostScopes`: the areas the person was shown and accepted to lose the device's earlier changes in. */
-export const revokeDevice = (deviceId: string, acceptedLostScopes: string[]) =>
-    call(() => api.post<void>(`/collaboration/devices/${deviceId}/revoke`, { acceptedLostScopes }));
+/**
+ * `acceptedLostScopes`: the areas the person was shown and accepted to lose the device's earlier changes in.
+ * `acceptedUnknownScopes`: those in which the person accepted to lose changes this computer does not know.
+ */
+export const revokeDevice = (deviceId: string, accepted: { acceptedLostScopes: string[]; acceptedUnknownScopes: string[] }) =>
+    call(() => api.post<void>(`/collaboration/devices/${deviceId}/revoke`, accepted));
 
 export const listRoles = () => call(() => api.get<ClubRole[]>('/collaboration/roles'));
 export const listConflicts = () => call(() => api.get<SyncConflict[]>('/collaboration/conflicts'));

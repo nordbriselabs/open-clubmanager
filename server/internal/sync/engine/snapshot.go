@@ -361,6 +361,11 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, rests); err != nil {
 		return err
 	}
+	// Until pull went through its streams: the positions of the base may lie
+	// behind the folder (club.Club.Revoke).
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE scope = ?`, s); err != nil {
+		return err
+	}
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
 		return err
 	}

@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -31,15 +34,16 @@ func TestPreparedSegmentWhileRaised(t *testing.T) {
 		raise  string
 		noSync bool // nobody syncs between role change and revocation
 		counts int  // number of prepared segments that count in the end
+		waits  bool // the stream waits at the revocation, so that the app asks
 	}{
 		{name: "next version, board role", names: []uint64{1}, raise: acl.RoleBoard, counts: 1},
 		{name: "next version, former role", names: []uint64{1}, raise: acl.RoleTreasurer},
 		{name: "next version, board role, no sync before the revocation",
-			names: []uint64{1}, raise: acl.RoleBoard, noSync: true},
+			names: []uint64{1}, raise: acl.RoleBoard, noSync: true, waits: true},
 		{name: "current version", names: []uint64{0}, raise: acl.RoleBoard},
-		{name: "version of the revocation", names: []uint64{2}, raise: acl.RoleBoard},
+		{name: "version of the revocation", names: []uint64{2}, raise: acl.RoleBoard, waits: true},
 		{name: "several versions, others published in between",
-			names: []uint64{1, 2, 3, 4}, others: 2, raise: acl.RoleBoard, counts: 1},
+			names: []uint64{1, 2, 3, 4}, others: 2, raise: acl.RoleBoard, counts: 1, waits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := transport.NewMemory()
@@ -91,7 +95,15 @@ func TestPreparedSegmentWhileRaised(t *testing.T) {
 			if !tc.noSync {
 				want("with the role", tc.counts)
 			}
-			if _, err := a.club.Revoke(ctx, w.dev.ID, nil); err != nil {
+			_, err = a.club.Revoke(ctx, w.dev.ID, nil)
+			if tc.waits {
+				var loss *club.ChangeLossError
+				if !errors.As(err, &loss) || len(loss.Scopes) != 0 || !slices.Equal(loss.Unknown, []db.Scope{core}) {
+					t.Fatalf("revocation with a waiting stream: %v", err)
+				}
+				_, err = a.club.Revoke(ctx, w.dev.ID, nil, club.AcceptUnknown(core))
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

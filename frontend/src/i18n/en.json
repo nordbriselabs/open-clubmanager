@@ -959,7 +959,7 @@
             "kitLabel": "Emergency key",
             "kitHelp": "Paste or type the whole text. The lines “club-id”, “root-sign-key”, “root-age-key” and “check” matter.",
             "submit": "Restore club",
-            "done": "The emergency key was accepted. This device is now a board device. Check the device list and remove devices that were lost.",
+            "done": "The emergency key was accepted. This device is now a board device. Check the device list. If a device was lost, first take away its access to the folder, synchronize completely, and only then remove it.",
             "reminder": "The emergency key stays valid. Keep it safe again.",
             "toPeople": "Go to people & devices"
         },
@@ -1178,6 +1178,21 @@
             "dismiss": "Dismiss reminder",
             "removeAnyway": "Remove anyway"
         },
+        "unknown": {
+            "both": "Two things come together here: this computer does not know all changes of the device yet, and the device could change more in the past than it can now. First settle the first one, then the second.",
+            "what": "This computer does not know all changes “{{device}}” may have made in these areas: {{areas}}. If you remove the device now, the unknown changes disappear for everyone, also for those who already have them. This can't be undone.",
+            "step": {
+                "folder": "If the device is lost or stolen, or if you no longer trust {{name}}: first take away the device's access to the shared folder. Change the password of the cloud account and sign the device out there; for a network drive, change the login details. Then you can synchronize without hurry.",
+                "sync": "Wait until the sync program of the folder has finished on this computer, and click “Synchronize now”. If this warning disappears, you can remove the device.",
+                "elsewhere": "If the warning stays, remove the device from another board device that may see these areas and is completely in sync.",
+                "unreadable": "This computer may not see these areas: {{areas}}. Synchronizing does not help here. Remove the device from a board device that may see them and is completely in sync."
+            },
+            "restored": "You have just given the device a role back. The unknown changes can then also be ones it prepared with a modified app. Synchronizing makes them valid. Afterwards check all areas the device can change with this role.",
+            "emergency": "If it has to be quick, you can still remove the device. Confirm the possible loss below.",
+            "still": "The synchronization is done, but this computer still does not know all changes. Perhaps the sync program has not finished yet.",
+            "syncFailed": "The synchronization did not work: {{error}}",
+            "accept": "I understand that changes of “{{device}}” this computer does not know can be lost in these areas: {{areas}}."
+        },
         "conflicts": {
             "title": "To resolve",
             "none": "Nothing to resolve.",
@@ -1271,7 +1286,7 @@
             "KIT_MISMATCH": "This emergency key belongs to another club.",
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
-            "REVOKE_LOSES_CHANGES": "The device was not removed because earlier changes would be lost. Open “Remove device” again: it shows which areas are affected.",
+            "REVOKE_LOSES_CHANGES": "The device was not removed because changes would or could be lost. Open “Remove device” again: it shows which areas are affected.",
             "ROLE_LOSES_WRITE": "With this role the device could change less than now. The role was not changed. This is only possible by removing the device and inviting it again. First read the section “A role with fewer permissions” under “People & devices” in the user guide, otherwise changes can be lost.",
             "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",

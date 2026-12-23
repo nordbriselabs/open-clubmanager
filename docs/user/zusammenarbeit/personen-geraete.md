@@ -116,7 +116,13 @@ So bleiben die Änderungen erhalten:
 
 Wenn ein Gerät verloren geht, gestohlen wird oder jemand aus dem Amt ausscheidet: **Personen & Geräte → Gerät entfernen** und den Grund wählen.
 
-**Warnt dich der Dialog vor verlorenen Änderungen?** Dann durfte das Gerät früher mehr bearbeiten als jetzt. Brich ab und lies zuerst [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Das gilt für jedes Gerät, auch bei Verlust oder Diebstahl. Entfernen lässt sich nicht rückgängig machen. Ist das Gerät noch da und vertraut ihr der Person, [gleicht vorher noch einmal ab](#rolle-mit-weniger-rechten).
+**Warnt dich der Dialog vor verlorenen Änderungen?** Dann brich ab und lies zuerst nach. Das gilt für jedes Gerät, auch bei Verlust oder Diebstahl. Entfernen lässt sich nicht rückgängig machen.
+
+- Der Dialog sagt, dass **dieser Computer nicht alle Änderungen kennt**: weiter mit [Dieser Computer kennt nicht alle Änderungen](#dieser-computer-kennt-nicht-alle-anderungen).
+- Der Dialog sagt, dass das Gerät **früher mehr bearbeiten durfte als jetzt**: weiter mit [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert)
+- **Beides:** Klärt zuerst das Erste, danach das Zweite.
+
+Ist das Gerät noch da und vertraut ihr der Person, [gleicht vorher noch einmal ab](#rolle-mit-weniger-rechten).
 
 Danach gilt:
 
@@ -131,3 +137,27 @@ Danach gilt:
     Geht ein Gerät mit Mitgliederdaten verloren, kann das eine Datenpanne sein, die innerhalb von **72 Stunden** der Datenschutzaufsichtsbehörde gemeldet werden muss (Art. 33 DSGVO). Festplattenverschlüsselung senkt das Risiko erheblich.
 
 Dein eigenes Gerät kannst du nicht entfernen. Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.
+
+### Dieser Computer kennt nicht alle Änderungen
+
+Entfernst du ein Gerät, gilt für alle im Verein nur noch, was **dein** Computer bis dahin von ihm kennt. Alles andere verschwindet, auch bei denen, die es schon haben. Kennt dein Computer in einem Bereich nicht alle Änderungen des Geräts, warnt der Dialog **Gerät entfernen** und nennt die Bereiche. Das kommt vor allem vor:
+
+- direkt nach dem [Notfallschlüssel](notfallschluessel.md#verwenden) oder nach dem Beitritt, solange der erste Abgleich nicht fertig ist,
+- nachdem dein Gerät eine Rolle bekommen hat, die mehr sehen darf,
+- wenn im Ordner noch Dateien fehlen oder erst halb angekommen sind,
+- wenn dein Gerät einen Bereich gar nicht sehen darf, den das andere bearbeitet.
+
+![Der Dialog „Gerät entfernen“ mit der Warnung vor unbekannten Änderungen](../assets/screenshots/collaboration-remove-unknown.png){ .screenshot }
+
+So bleiben die Änderungen erhalten:
+
+1. **Ist das Gerät verloren oder gestohlen, oder vertraut ihr der Person nicht mehr: Entzieht dem Gerät zuerst den Zugriff auf den gemeinsamen Ordner.** Ändert das Passwort des Cloud-Kontos und meldet das Gerät dort ab. Bei einem Netzlaufwerk ändert ihr die Zugangsdaten. Dann könnt ihr in Ruhe abgleichen.
+2. **Hat die Person das Gerät noch und vertraut ihr ihr:** Lasst es noch einmal synchronisieren und wartet, bis das Sync-Programm auf beiden Computern fertig ist.
+3. **Vollständig abgleichen.** Warte, bis das Sync-Programm des Ordners auf deinem Computer fertig ist, und klicke im Dialog auf **Jetzt synchronisieren**. Verschwindet die Warnung, kannst du das Gerät entfernen.
+4. **Bleibt die Warnung**, entfernt das Gerät von einem anderen Vorstandsgerät aus, das diese Bereiche sehen darf und vollständig abgeglichen ist. Steht im Dialog, dass dieser Computer einen Bereich nicht sehen darf, geht nur dieser Weg.
+
+**Muss es schnell gehen**, zum Beispiel weil der Abgleich nicht klappt, könnt ihr das Gerät trotzdem entfernen. **Trotzdem entfernen** geht erst, wenn du den möglichen Verlust ausdrücklich bestätigst. Kommt inzwischen ein Bereich dazu, fragt der Dialog noch einmal.
+
+Habt ihr dem Gerät eben erst [seine frühere Rolle zurückgegeben](#wurde-die-rolle-fruher-schon-verkleinert), können die unbekannten Änderungen auch solche sein, die es mit einer veränderten App vorbereitet hat. Mit dem Abgleich werden sie gültig. Prüft danach alle Bereiche, die es mit dieser Rolle bearbeiten darf.
+
+Vorstandsgeräte mit einer älteren App-Version entfernen weiter **ohne Warnung**. Aktualisiert sie zuerst.

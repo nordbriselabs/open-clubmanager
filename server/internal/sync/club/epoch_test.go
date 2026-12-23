@@ -459,7 +459,7 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 	e := s.joins(s.a, "e")
 	s.c.refresh()
 	for i, target := range []*node{d, e} {
-		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil); err != nil {
+		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.c.club.Head().Epochs[db.ScopeFinance]; got != uint64(3+i) {
@@ -473,12 +473,12 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 	// one stands.
 	f := s.joins(s.a, "f")
 	s.c.club.tr = &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errors.New("aborted") }}
-	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err == nil {
-		t.Fatal("setup")
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err == nil || errors.Is(err, ErrRevokeLosesChanges) {
+		t.Fatalf("setup: %v", err)
 	}
 	s.c.club.tr = s.mem
 	s.mem.Put(layout.KeyPath(db.ScopeFinance, 5, "x"), []byte("x"))
-	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err != nil {
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 		t.Fatal(err)
 	}
 	noKeys()

@@ -135,6 +135,9 @@ func (e *Engine) pull(ctx context.Context, chain []*acl.Version, cp *checkpoint.
 				return err
 			}
 		}
+		if _, err := e.DB.ExecContext(ctx, `UPDATE sync_scopes SET unread = 0 WHERE scope = ? AND unread = 1`, s); err != nil {
+			return err
+		}
 	}
 	// A started scope stays incomplete until every floor of the pinned
 	// checkpoint is reached (ADR 0005, section 6); its data is still shown

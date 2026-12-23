@@ -127,7 +127,7 @@ func TestFormerRightsUntilRevoked(t *testing.T) {
 			if tc.kept {
 				lost = nil
 			}
-			if _, err := a.club.Revoke(ctx, w.dev.ID, nil, lost...); err != nil {
+			if _, err := a.club.Revoke(ctx, w.dev.ID, nil, club.AcceptLost(lost...)); err != nil {
 				t.Fatal(err)
 			}
 			write("revoked", "0000019a1b2c-0003")

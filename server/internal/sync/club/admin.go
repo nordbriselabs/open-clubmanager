@@ -31,9 +31,10 @@ var (
 	// scope (§17.3), as a *WriteLossError with the scopes.
 	ErrRoleLosesWrite = errors.New("club: role change would remove write access; remove the device and invite it again")
 	// ErrRevokeLosesChanges is returned for a revocation that would discard
-	// what the device wrote with former rights (§17.4) unless the person agreed
-	// to it, as a *ChangeLossError with the scopes.
-	ErrRevokeLosesChanges = errors.New("club: removing the device would discard all its earlier changes in areas it may no longer change")
+	// what the device wrote with former rights, or that could discard changes
+	// this device does not know (§17.4), unless the person agreed to it, as a
+	// *ChangeLossError with the scopes.
+	ErrRevokeLosesChanges = errors.New("club: removing the device would or could discard changes it made")
 	// ErrKitMismatch is returned for a recovery kit of another club.
 	ErrKitMismatch = errors.New("club: recovery kit does not belong to this club")
 )
@@ -44,15 +45,6 @@ type WriteLossError struct{ Scopes []db.Scope }
 
 func (e *WriteLossError) Error() string { return fmt.Sprintf("%v: %v", ErrRoleLosesWrite, e.Scopes) }
 func (e *WriteLossError) Unwrap() error { return ErrRoleLosesWrite }
-
-// ChangeLossError reports all scopes in which a refused revocation would have
-// discarded the earlier changes of the device.
-type ChangeLossError struct{ Scopes []db.Scope }
-
-func (e *ChangeLossError) Error() string {
-	return fmt.Sprintf("%v: %v", ErrRevokeLosesChanges, e.Scopes)
-}
-func (e *ChangeLossError) Unwrap() error { return ErrRevokeLosesChanges }
 
 // keyJob is one key file to write before an ACL version is published.
 type keyJob struct {
@@ -262,16 +254,19 @@ func setRole(deviceID, role string) func(next *acl.ACL) error {
 // Every scope the device could read gets a new epoch.
 //
 // A scope the device could write only formerly gets no cutoff (§8.2 rule 9),
-// so nothing it ever wrote there counts any more. agreed are the scopes for
-// which the person accepted that. If another one is lost too, Revoke returns a
+// so nothing it ever wrote there counts any more. In a scope this device has
+// not read completely the cutoff may lie before changes others have applied
+// (acceptedCutoff); a caller that gives the cutoff knows the position. opts
+// name the scopes for which the person accepted either (AcceptLost,
+// AcceptUnknown). If another one is affected, Revoke returns a
 // *ChangeLossError with all of them, and no version is written.
-func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]acl.Cutoff, agreed ...db.Scope) (*acl.Version, error) {
+func (c *Club) Revoke(ctx context.Context, deviceID string, cutoff map[db.Scope]acl.Cutoff, opts ...RevokeOption) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.revoke(ctx, nil, deviceID, cutoff, agreed)
+	return c.revoke(ctx, nil, deviceID, cutoff, newConsent(opts))
 }
 
-func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, cutoff map[db.Scope]acl.Cutoff, agreed []db.Scope) (*acl.Version, error) {
+func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID string, given map[db.Scope]acl.Cutoff, agreed revokeConsent) (*acl.Version, error) {
 	// Not mutateRoot: it would outweigh a root-signed version on another
 	// branch that arrives while this one is written.
 	return c.mutate(ctx, root, "", nil, func(next *acl.ACL) error {
@@ -287,16 +282,17 @@ func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID stri
 		// Of the chain just read, which may differ from what the person saw.
 		// Without a named branch next always follows its last version, also
 		// during a fork (baseVersion).
-		lost := acl.FormerWrite(c.chain, deviceID)
-		if slices.ContainsFunc(lost, func(s db.Scope) bool { return !slices.Contains(agreed, s) }) {
-			return &ChangeLossError{lost}
-		}
+		loss := ChangeLossError{Scopes: acl.FormerWrite(c.chain, deviceID)}
+		cutoff := given
 		if cutoff == nil {
 			// next still equals the version it follows here.
 			var err error
-			if cutoff, err = c.acceptedCutoff(ctx, next, deviceID); err != nil {
+			if cutoff, loss.UnknownScopes, err = c.acceptedCutoff(ctx, next, deviceID); err != nil {
 				return err
 			}
+		}
+		if !covers(agreed.lost, loss.Scopes) || !covers(agreed.unknown, loss.Unknown) {
+			return &loss
 		}
 		d.Status, d.RevokedIn, d.Cutoff = acl.StatusRevoked, next.Version, cutoff
 		if root == nil && countAdmins(next) == 0 {
@@ -304,35 +300,6 @@ func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID stri
 		}
 		return nil
 	})
-}
-
-// acceptedCutoff returns, for every scope deviceID may currently write, the
-// highest contiguous stream position this device has verified and accepted
-// from it, with the complete-file hash of that segment (§17.4 step 2,
-// §8.2 rule 9).
-func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID string) (map[db.Scope]acl.Cutoff, error) {
-	cutoff := map[db.Scope]acl.Cutoff{}
-	for _, s := range db.Scopes {
-		if !head.Perm(deviceID, s).CanWrite() {
-			continue
-		}
-		var seq uint64
-		var hash sql.NullString
-		err := c.db.QueryRowContext(ctx, `SELECT seq, hash FROM sync_streams WHERE device_id = ? AND scope = ?`,
-			deviceID, s).Scan(&seq, &hash)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		cut := acl.Cutoff{Seq: seq}
-		if seq > 0 && hash.Valid {
-			h := hash.String
-			cut.Hash = &h
-		} else {
-			cut.Seq = 0
-		}
-		cutoff[s] = cut
-	}
-	return cutoff, nil
 }
 
 // Recover makes this device an admin device with the recovery kit (§17.5):
@@ -407,9 +374,9 @@ func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch 
 // differs from the recorded one, and an *OutvotedError for a kit decision
 // that arrived while a version was written and lost to it.
 //
-// agreed is as for Revoke. Only the revocation itself needs it, not adding the
-// missing second version.
-func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cutoff map[db.Scope]acl.Cutoff, agreed ...db.Scope) (*acl.Version, error) {
+// opts are as for Revoke. Only the revocation itself needs them, not adding
+// the missing second version.
+func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cutoff map[db.Scope]acl.Cutoff, opts ...RevokeOption) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	kit, err := c.openKit(kitText)
@@ -426,7 +393,7 @@ func (c *Club) RevokeWithRoot(ctx context.Context, kitText, deviceID string, cut
 			}
 		}
 	}
-	v, err := c.revoke(ctx, kit.Root, deviceID, cutoff, agreed)
+	v, err := c.revoke(ctx, kit.Root, deviceID, cutoff, newConsent(opts))
 	switch {
 	case v == nil && (errors.Is(err, ErrDeviceRevoked) || errors.Is(err, ErrACLFork)) && c.revocationFinal(deviceID):
 		err = ErrDeviceRevoked

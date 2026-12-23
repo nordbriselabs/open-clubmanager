@@ -2058,6 +2058,11 @@ it ever wrote and on every scope it writes now, and is revoked right after:
 2. It sets `cutoff[scope]` for every scope in which the device had `rw` to the
    highest **contiguous, verified and accepted** sequence and the complete-file
    hash at that sequence; use `{seq: 0, hash: null}` if no segment was accepted.
+   This entry has two meanings nobody can tell apart afterwards: the admin
+   device read the scope completely and nothing of the device counts there, or
+   it **does not know** the position. In the second case everything the device
+   ever wrote in the scope is discarded, also what others have applied. The app
+   asks before it does that (see below).
 3. Segments the revoked device writes later are rejected by everyone, as are
    segments the admin had not yet seen.
 4. A new epoch starts for every scope the device could read. The revoked device
@@ -2086,6 +2091,43 @@ apps from before it revoke without a warning.
 - The way to keep the changes is in [§17.3](#173-changing-a-role). The app
   explains it, but does not run it as one step: it cannot check whether the
   device can still reach the folder.
+
+**Warning when the position is not known** (issue #566). In a scope in which the
+device has `rw`, a cutoff that is too low discards, for everyone and for good,
+changes that others have applied; they have to rebuild the scope. So the app
+also refuses the revocation while it does not know the position in such a scope,
+unless the person agreed to all of these scopes. Like the rule above, this holds
+only for the revoking app, also with the recovery kit, and a refusal writes
+nothing.
+
+- **Not known** is the position in a scope that the revoking device
+  - may not read,
+  - has no starting state for yet, for example after the recovery kit, after
+    joining, or after a role that reads more,
+  - has loaded a starting state for, but not read through once since then
+    (`sync_scopes.unread`), because the sync stopped in between,
+  - still has to rebuild (`sync_rebuild_pending`),
+  - or has not read up to a floor of its enrollment checkpoint
+    (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
+    folder is then evidently incomplete;
+  - and also if the stream of the device itself is `waiting`.
+- **Known** is it in every other scope. If nothing of the device counts there,
+  `{seq: 0, hash: null}` is right and nothing is asked. A `quarantined` stream is
+  known too: revoking the device at its last valid segment is how such a stream
+  is resolved.
+- The check reads the database directly before signing, not the report of the
+  last sync. So it also holds before the first sync and after a restart.
+- With consent, the revocation always works, also if syncing never succeeds. A
+  position that is known in part is used as the cutoff as it is, not 0.
+- Consent to one kind of loss never covers the other: the way to avoid it is a
+  different one. Here the person syncs first or, without read access, revokes
+  from an admin device that may read the scope and is in sync. A stolen device
+  first loses its access to the folder, so that there is time for this.
+- If the device was given a role back just before ([§17.3](#173-changing-a-role)),
+  a waiting stream can hold prepared segments. Syncing then makes them count. The
+  club checks the content afterwards in any case.
+- Not covered is a position that is known but old, because the last sync was
+  long ago or a backup was restored (step 3).
 
 **With the recovery kit** (issue #515), the root key signs the revocation and
 directly after it a second version without changes. The revoked device can
@@ -2394,7 +2436,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |

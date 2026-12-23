@@ -194,7 +194,7 @@ const SHOTS = [
         await page.getByRole('heading', { name: t('profile.changePassword.title') }).waitFor();
     }],
     // The choice between two device lists. The docs database has no club, so the
-    // status is made up here. Keep this and the next one last: the app then
+    // status is made up here. Keep this and the next two last: the app then
     // believes it is in a club.
     ['collaboration-fork', '/collaboration', async (page) => {
         await page.route('**/api/v2/collaboration/status', (route) => route.fulfill({ json: forkStatus() }));
@@ -215,6 +215,16 @@ const SHOTS = [
         await page.getByRole('button', { name: `${coach.person} – ${coach.deviceName}` }).click();
         await page.getByRole('menuitem', { name: t('collaboration.people.removeDevice') }).click();
         await page.getByText(t('collaboration.loss.safeTitle')).waitFor();
+    }, { fullPage: true }],
+    // Removing a device whose changes this computer does not know yet, as after the recovery kit.
+    ['collaboration-remove-unknown', '/collaboration', async (page) => {
+        const [me, treasurer] = forkStatus().aclFork.branches[0].devices;
+        const lost = { ...treasurer, unknownScopes: ['members.bank', 'finance'], unreadableScopes: [] };
+        await page.route('**/api/v2/collaboration/devices', (route) => route.fulfill({ json: [me, lost] }));
+        await page.getByRole('tab', { name: t('collaboration.settings.tabs.people') }).click();
+        await page.getByRole('button', { name: `${lost.person} – ${lost.deviceName}` }).click();
+        await page.getByRole('menuitem', { name: t('collaboration.people.removeDevice') }).click();
+        await page.getByText(t('collaboration.unknown.emergency')).waitFor();
     }, { fullPage: true }],
 ];
 

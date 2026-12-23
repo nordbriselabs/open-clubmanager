@@ -74,6 +74,19 @@ components:
             §4.1) in which removing the device would discard all its earlier
             changes.
           items: { type: string }
+        unknownScopes:
+          type: array
+          description: |
+            With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
+            device could discard changes, since this computer has not read all
+            changes of the device there.
+          items: { type: string }
+        unreadableScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer may not read. Syncing here
+            does not help.
+          items: { type: string }
       required:
       - error
       additionalProperties: false
@@ -1774,6 +1787,20 @@ components:
             but not now. Removing it discards all its earlier changes there
             (§17.4). Always empty for a removed device.
           items: { type: string }
+        unknownScopes:
+          type: array
+          description: |
+            Only in `GET /collaboration/devices`: the data areas an active
+            device can change now, but whose changes by the device this computer
+            has not read completely. Removing it could discard some of them
+            (§17.4). Always empty for this computer and for a removed device.
+          items: { type: string }
+        unreadableScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer may not read. Syncing here
+            does not help.
+          items: { type: string }
       required: [deviceId, person, role, active, me]
     RevokeDeviceRequest:
       type: object
@@ -1783,6 +1810,13 @@ components:
           description: |
             The data areas the person was shown and accepted to lose the
             earlier changes of the device in.
+          items: { type: string }
+        acceptedUnknownScopes:
+          type: array
+          description: |
+            The data areas of `unknownScopes` in which the person was shown and
+            accepted that changes of the device can be lost. Counts only for
+            these, never for `lostScopes`.
           items: { type: string }
     ChangeDeviceRoleRequest:
       type: object
@@ -4235,11 +4269,17 @@ paths:
       tags: [collaboration]
       summary: Remove a device from the club
       description: |
-        Answers 409 with code REVOKE_LOSES_CHANGES and `lostScopes`, and changes
-        nothing, if the device could change more data areas earlier than now and
-        `acceptedLostScopes` does not name all of them: removing it discards all
-        its earlier changes there, for everyone and for good
-        (docs/sync-protocol.md §17.4). Otherwise the body can be left out.
+        Answers 409 with code REVOKE_LOSES_CHANGES and changes nothing unless
+        the body names all data areas affected (docs/sync-protocol.md §17.4).
+        One answer lists both kinds:
+        - `lostScopes`: the device could change them earlier, but not now.
+          Removing it discards all its earlier changes there, for everyone and
+          for good. `acceptedLostScopes` has to name all of them.
+        - `unknownScopes`: this computer has not read all changes of the device
+          there. Removing it discards those that are not known, for everyone and
+          for good. `acceptedUnknownScopes` has to name all of them.
+
+        If neither applies, the body can be left out.
       operationId: revokeCollaborationDevice
       security:
         - bearerAuth: []

@@ -116,7 +116,13 @@ This is how the changes are kept:
 
 If a device is lost or stolen, or someone leaves their position: **People & devices → Remove device**, and choose the reason.
 
-**Does the dialog warn you about lost changes?** Then the device could edit more in the past than it can now. Cancel and read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first. This applies to every device, also after loss or theft. A removal can't be undone. If the device is still there and you trust the person, [sync once more before](#a-role-with-fewer-permissions).
+**Does the dialog warn you about lost changes?** Then cancel and read on first. This applies to every device, also after loss or theft. A removal can't be undone.
+
+- The dialog says that **this computer does not know all changes**: go on with [This computer does not know all changes](#this-computer-does-not-know-all-changes).
+- The dialog says that the device **could change more in the past than it can now**: go on with [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier)
+- **Both:** first settle the first one, then the second.
+
+If the device is still there and you trust the person, [sync once more before](#a-role-with-fewer-permissions).
 
 Afterwards:
 
@@ -131,3 +137,27 @@ Afterwards:
     If a device with member data gets lost, this may be a data breach that must be reported to the data protection authority within **72 hours** (Art. 33 GDPR). Disk encryption reduces the risk considerably.
 
 You can't remove your own device. There must always be at least one device with the board role.
+
+### This computer does not know all changes
+
+When you remove a device, only what **your** computer knows of it by then counts for everyone in the club. Everything else disappears, also for those who already have it. If your computer does not know all changes of the device in an area, the dialog **Remove device** warns you and names the areas. This happens mainly:
+
+- right after the [emergency key](notfallschluessel.md#using-it) or after joining, as long as the first sync has not finished,
+- after your device got a role that may see more,
+- if files are still missing in the folder or have arrived only in part,
+- if your device may not see an area at all that the other one edits.
+
+![The dialog "Remove device" with the warning about unknown changes](../assets/screenshots/collaboration-remove-unknown.png){ .screenshot }
+
+This is how the changes are kept:
+
+1. **If the device is lost or stolen, or you no longer trust the person: first take away the device's access to the shared folder.** Change the password of the cloud account and sign the device out there. For a network drive, change the login details. Then you can synchronize without hurry.
+2. **If the person still has the device and you trust them:** let it synchronize once more, and wait until the sync program has finished on both computers.
+3. **Synchronize completely.** Wait until the sync program of the folder has finished on your computer, and click **Synchronize now** in the dialog. If the warning disappears, you can remove the device.
+4. **If the warning stays**, remove the device from another board device that may see these areas and is completely in sync. If the dialog says that this computer may not see an area, this is the only way.
+
+**If it has to be quick**, for example because synchronizing does not work, you can still remove the device. **Remove anyway** only works once you explicitly confirm the possible loss. If an area is added meanwhile, the dialog asks again.
+
+If you have just [given the device its former role back](#was-the-role-already-reduced-earlier), the unknown changes can also be ones it prepared with a modified app. Synchronizing makes them valid. Afterwards check all areas the device can edit with this role.
+
+Board devices with an older app version go on removing devices **without a warning**. Update them first.

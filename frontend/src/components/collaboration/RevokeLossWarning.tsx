@@ -39,11 +39,9 @@ export default function RevokeLossWarning(props: {
     deviceLabel: string;
     lostScopes: string[];
     roles: ClubRole[];
-    /** The server refused the removal because of these areas. */
-    refused: boolean;
     onRestoreRole: (role: ClubRole) => void;
 }) {
-    const { device, deviceLabel, lostScopes, roles, refused, onRestoreRole } = props;
+    const { device, deviceLabel, lostScopes, roles, onRestoreRole } = props;
     const { t, i18n } = useTranslation();
     const roleName = useRoleName();
     const scopeNames = useScopeNames();
@@ -57,7 +55,6 @@ export default function RevokeLossWarning(props: {
 
     return (
         <>
-            {refused && <Alert severity="info">{t('collaboration.loss.refused', text)}</Alert>}
             <Alert severity="error">
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{t('collaboration.loss.what', text)}</Typography>
                 <Typography variant="body2" sx={{ mt: 0.5 }}>{t('collaboration.loss.unsure', text)}</Typography>

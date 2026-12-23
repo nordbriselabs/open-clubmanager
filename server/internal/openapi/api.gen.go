@@ -694,6 +694,16 @@ type ClubDevice struct {
 	Me                bool      `json:"me"`
 	Person            string    `json:"person"`
 	Role              string    `json:"role"`
+
+	// UnknownScopes Only in `GET /collaboration/devices`: the data areas an active
+	// device can change now, but whose changes by the device this computer
+	// has not read completely. Removing it could discard some of them
+	// (§17.4). Always empty for this computer and for a removed device.
+	UnknownScopes *[]string `json:"unknownScopes,omitempty"`
+
+	// UnreadableScopes Those of `unknownScopes` this computer may not read. Syncing here
+	// does not help.
+	UnreadableScopes *[]string `json:"unreadableScopes,omitempty"`
 }
 
 // ClubInvite defines model for ClubInvite.
@@ -917,6 +927,15 @@ type ErrorResponse struct {
 	// §4.1) in which removing the device would discard all its earlier
 	// changes.
 	LostScopes *[]string `json:"lostScopes,omitempty"`
+
+	// UnknownScopes With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
+	// device could discard changes, since this computer has not read all
+	// changes of the device there.
+	UnknownScopes *[]string `json:"unknownScopes,omitempty"`
+
+	// UnreadableScopes Those of `unknownScopes` this computer may not read. Syncing here
+	// does not help.
+	UnreadableScopes *[]string `json:"unreadableScopes,omitempty"`
 }
 
 // Event A club event. Recurring events are stored once as a series and expanded
@@ -1552,6 +1571,11 @@ type RevokeDeviceRequest struct {
 	// AcceptedLostScopes The data areas the person was shown and accepted to lose the
 	// earlier changes of the device in.
 	AcceptedLostScopes *[]string `json:"acceptedLostScopes,omitempty"`
+
+	// AcceptedUnknownScopes The data areas of `unknownScopes` in which the person was shown and
+	// accepted that changes of the device can be lost. Counts only for
+	// these, never for `lostScopes`.
+	AcceptedUnknownScopes *[]string `json:"acceptedUnknownScopes,omitempty"`
 }
 
 // SafetyCodeResponse State of this device's pending join (ADR 0006). The safety code appears only
