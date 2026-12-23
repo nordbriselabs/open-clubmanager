@@ -36,7 +36,7 @@ Die Datenbank auf dem Gerät ist **nicht zusätzlich verschlüsselt**. Schütze 
 | **Berichtigung** (Art. 16) | Mitglied bearbeiten |
 | **Löschung** (Art. 17) | Mitglied löschen |
 | **Zugriffsbeschränkung** | [Benutzerrollen](erste-schritte/rollen.md) und [Geräterollen](zusammenarbeit/personen-geraete.md#rollen) |
-| **Nachvollziehbarkeit** | [Verlauf](funktionen/verlauf.md) aller Änderungen |
+| **Nachvollziehbarkeit** | [Verlauf](funktionen/verlauf.md) der Änderungen auf diesem Computer, nicht vollständig; was andere Geräte geändert oder gelöscht haben, steht dort nicht |
 | **Datenpanne** (Art. 33) | [Gerät entfernen](zusammenarbeit/personen-geraete.md#gerat-entfernen) mit Hinweis auf die 72-Stunden-Frist |
 | **Führungszeugnisse** (§ 72a SGB VIII) | [Nur Einsichtsdatum speichern](funktionen/qualifikationen.md#fuhrungszeugnisse-72a-sgb-viii) |
 

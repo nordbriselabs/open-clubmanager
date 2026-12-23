@@ -36,7 +36,7 @@ The database on the device is **not additionally encrypted**. Protect it by:
 | **Rectification** (Art. 16) | edit member |
 | **Erasure** (Art. 17) | delete member |
 | **Access restriction** | [user roles](erste-schritte/rollen.md) and [device roles](zusammenarbeit/personen-geraete.md#roles) |
-| **Accountability** | [history](funktionen/verlauf.md) of all changes |
+| **Accountability** | [history](funktionen/verlauf.md) of changes on this computer, not complete; what other devices changed or deleted is not listed there |
 | **Data breach** (Art. 33) | [remove device](zusammenarbeit/personen-geraete.md#removing-a-device) with a note on the 72-hour deadline |
 | **Police clearance certificates** (§ 72a SGB VIII, Germany) | [store inspection date only](funktionen/qualifikationen.md#police-clearance-certificates-72a-sgb-viii) |
 
