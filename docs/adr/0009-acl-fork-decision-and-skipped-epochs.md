@@ -6,6 +6,8 @@
 - **Refines:** §8.3 and §9 of the
   [sync protocol specification](../sync-protocol.md) (protocol version 1)
 - **Builds on:** [ADR 0005](0005-enrollment-checkpoint.md)
+- **Extended by:** [ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md)
+  (another reason for a new epoch)
 
 ## Context
 

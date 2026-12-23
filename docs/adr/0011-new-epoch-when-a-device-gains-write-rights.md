@@ -11,6 +11,8 @@
   only while the epoch they were made under is still the current one.
   Corrects one line of
   [ADR 0010](0010-own-stream-after-lost-acl-branch.md), see "Context"
+- **Extended by:** [ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md)
+  (another reason for a new epoch)
 
 ## Context
 
