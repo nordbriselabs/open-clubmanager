@@ -453,7 +453,8 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>` | `db.TakeOverLinkJournal`: the database file from before it got that journal | 30 days |
 | `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore of an older backup: the restored database from before its migration (`restoredBackupPath`); renamed after a successful switch, so it stays only after a failed or interrupted restore | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
@@ -552,10 +553,16 @@ folder `keys` with the device keys stays next to the configured path.
   Before the database is read, `db.TakeOverLinkJournal` checks on a copy that the
   `-wal` and the database are intact together. The `-wal` must not be older than
   the database, or the database must already hold all of it, and the database
-  must have no journal of its own. The `-wal` is then copied next to the database
-  and flushed, and the file next to the link is renamed to
-  `<link>.restore-failed-<stamp>-wal`, which expires. In every other case, also
-  for a `-journal`, it is an `ErrLinkJournal` and nothing is changed.
+  must have no journal of its own. No link on the way may be newer than the
+  `-wal`: a link turned or made again since may have led to another database. A
+  `-wal` does not name its database, and with one of a diverged copy SQLite can
+  still find the mix intact, so none of this proves that the two belong together.
+  The unmodified database file is therefore first copied to
+  `<target>.restore-failed-<stamp>` (mode 0600, flushed, compared). Only then is
+  the `-wal` copied next to the database and flushed, and the file next to the
+  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire, the `-wal` next
+  to every link of a chain. In every other case, also for a `-journal`, it is an
+  `ErrLinkJournal` and nothing is changed.
 - **Files of earlier versions next to the link.** They worked next to the link
   and moved the link itself to `<link>.restore-old`. If they were cut off then,
   the link is moved back first and then followed. Copies next to the configured
@@ -564,7 +571,8 @@ folder `keys` with the device keys stays next to the configured path.
   link; while there is no database at the target, it may be the only copy, and
   none is created (`ErrPreviousDatabaseAside`).
 - The file a link leads to is never cleaned up, even if its name is that of a
-  copy of the database at the link (`isDatabaseFile`).
+  copy of the database at the link (`isDatabaseFile`). Nor are files named after
+  it taken for staging files of the database at the link (`belongsToTarget`).
 
 Earlier versions replaced the link by the restored database and left the
 previous one at the target. The app does not delete it, since it cannot tell

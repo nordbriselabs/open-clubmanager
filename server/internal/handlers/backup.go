@@ -476,17 +476,22 @@ func stageBackup(src io.ReaderAt, size int64, dbPath string) (string, *restoreFa
 // previous database moved aside during a restore ("club.db.restore-old…") are
 // kept. If dbPath is a link, it does so at its target and next to the link.
 func RemoveRestoreStaging(dbPath string) {
-	paths, err := withCopies(dbPath)
+	loc, err := dbpkg.Locate(dbPath)
 	if err != nil {
 		log.Printf("restore: could not look for leftover staging files: %v", err)
 		return
 	}
-	for _, path := range paths {
-		removeRestoreStagingAt(path)
+	removeRestoreStagingAt(loc.Path, func(path string) bool { return isDatabaseFile(path, loc.Path) })
+	if len(loc.Links) > 0 {
+		removeRestoreStagingAt(loc.Links[0], func(path string) bool {
+			return isDatabaseFile(path, loc.Path) || belongsToTarget(path, loc.Path)
+		})
 	}
 }
 
-func removeRestoreStagingAt(dbPath string) {
+// removeRestoreStagingAt deletes the staging files next to dbPath and with its
+// name, except those keep reports.
+func removeRestoreStagingAt(dbPath string, keep func(path string) bool) {
 	dir, base := filepath.Split(dbPath)
 	if dir == "" {
 		dir = "."
@@ -503,7 +508,7 @@ func removeRestoreStagingAt(dbPath string) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
-		if isDatabaseFile(path, dbPath) {
+		if keep(path) {
 			continue
 		}
 		if err := os.Remove(path); err != nil {

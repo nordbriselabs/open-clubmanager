@@ -103,7 +103,8 @@ func followLink(path string) (string, error) {
 
 // KeptJournalInfix and CopyStampLayout make up the name under which a journal
 // file is kept out of the way: "<database file name>.restore-failed-<stamp>"
-// and the ending of the journal. The app deletes it after 30 days
+// and the ending of the journal. Without an ending it is the database file from
+// before a journal was taken over. The app deletes them after 30 days
 // (handlers.RemoveExpiredCopies).
 const (
 	KeptJournalInfix = ".restore-failed-"
@@ -119,12 +120,15 @@ var renameJournal = os.Rename
 // journal next to the link if it is given the link, as earlier versions did, so
 // after a crash the last changes are only there. The database must not be open.
 //
-// It takes over a -wal only if the database has none of its own, together with
-// it is intact, and has not changed after it, or already holds everything in it.
-// The journal is copied next to the database, flushed, and only then renamed
-// to a name with a time stamp next to the link, where it expires. In all other
-// cases, also for a rollback journal, nothing is changed and the error is an
-// ErrLinkJournal.
+// It takes over a -wal only if no link is newer than it, so that it was not
+// written while the link led elsewhere, and if the database has none of its
+// own, together with it is intact, and has not changed after it, or already
+// holds everything in it. This makes a -wal of another state of the database
+// unlikely, but cannot rule it out. So the database file is copied first, as it
+// is, to a name with a time stamp next to it. Then the journal is copied next to
+// the database, flushed, and only then renamed to a name with the same time
+// stamp next to its link. Both kept files expire. In all other cases, also for a
+// rollback journal, nothing is changed and the error is an ErrLinkJournal.
 func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	var found []string // links with a journal that may hold changes
 	for _, link := range loc.Links {
@@ -151,14 +155,42 @@ func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	if len(found) > 1 {
 		return fmt.Errorf("%w: there is more than one", ErrLinkJournal)
 	}
-	if err := takeOverWAL(ctx, found[0], loc.Path); err != nil {
+	err := linksOlderThan(loc.Links, found[0]+"-wal")
+	if err == nil {
+		err = takeOverWAL(ctx, found[0], loc.Path)
+	}
+	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrLinkJournal, filepath.Base(found[0]+"-wal"), withoutPath(err))
+	}
+	return nil
+}
+
+// linksOlderThan checks that none of links was made after the file wal. If one
+// was, it may have led to another database when wal was written.
+func linksOlderThan(links []string, wal string) error {
+	journal, err := os.Lstat(wal)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		info, err := os.Lstat(link)
+		if err != nil {
+			return err
+		}
+		if info.ModTime().After(journal.ModTime()) {
+			return fmt.Errorf("the link %s is newer", filepath.Base(link))
+		}
 	}
 	return nil
 }
 
 func takeOverWAL(ctx context.Context, link, path string) error {
 	source, dest := link+"-wal", path+"-wal"
+	stamp := KeptJournalInfix + now().UTC().Format(CopyStampLayout)
+	kept, keptDatabase := link+stamp, path+stamp
+	if err := ensureMissing(kept + "-wal"); err != nil {
+		return err
+	}
 	copied, err := journalCopied(source, path)
 	if err != nil {
 		return err
@@ -167,20 +199,27 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 		if err := checkWALFits(ctx, path, source); err != nil {
 			return err
 		}
-		if err := copyNoReplace(source, dest); err != nil {
-			return err
+	}
+	// The checks cannot prove that the two belong together: a WAL file does not
+	// name its database.
+	if err := keepDatabase(path, keptDatabase); err != nil {
+		return fmt.Errorf("keep the database: %w", err)
+	}
+	added := []string{keptDatabase}
+	if !copied {
+		if err = copyNoReplace(source, dest, path); err == nil {
+			added = []string{dest, keptDatabase}
 		}
 	}
-	kept := link + KeptJournalInfix + now().UTC().Format(CopyStampLayout)
-	err = ensureMissing(kept + "-wal")
 	if err == nil {
 		err = renameJournal(source, kept+"-wal")
 	}
 	if err != nil {
-		if !copied {
-			// It was not there before.
-			if err := os.Remove(dest); err != nil {
-				log.Printf("db: could not remove %s again: %v", filepath.Base(dest), withoutPath(err))
+		// The copy of the database last, and only without the journal.
+		for _, file := range added {
+			if rerr := os.Remove(file); rerr != nil {
+				log.Printf("db: could not remove %s again: %v", filepath.Base(file), withoutPath(rerr))
+				break
 			}
 		}
 		return err
@@ -190,8 +229,26 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	if err := syncBackupDir(filepath.Dir(link)); err != nil {
 		log.Printf("db: flush of the directory of the link failed: %v", withoutPath(err))
 	}
-	log.Printf("db: journal %s next to the link taken over to the database, the old file is kept as %s", filepath.Base(source), filepath.Base(kept+"-wal"))
+	log.Printf("db: journal %s next to the link taken over to the database; the old file is kept as %s, the database from before as %s",
+		filepath.Base(source), filepath.Base(kept+"-wal"), filepath.Base(keptDatabase))
 	return nil
+}
+
+// keepDatabase copies the database file at path, without its journal, to kept,
+// flushed to disk, and checks that the copy is the same. An existing kept is an
+// error. On an error no copy is left behind.
+func keepDatabase(path, kept string) error {
+	if err := copyNoReplace(path, kept, path); err != nil {
+		return err
+	}
+	same, err := sameContent(path, kept)
+	if err == nil && !same {
+		err = errors.New("the copy differs")
+	}
+	if err != nil {
+		_ = os.Remove(kept)
+	}
+	return err
 }
 
 // journalCopied reports whether an earlier takeOverWAL already copied source
@@ -276,10 +333,12 @@ func foldWAL(ctx context.Context, path string) error {
 	return conn.Close()
 }
 
-// copyNoReplace copies the file at source to dest, flushed to disk and under
-// that name only when it is complete. An existing dest is an error.
-func copyNoReplace(source, dest string) error {
-	tmp, err := copyToTemp(source, strings.TrimSuffix(dest, "-wal"))
+// copyNoReplace copies the file at source to dest next to the database at path,
+// flushed to disk and under that name only when it is complete. An existing
+// dest is an error. Until then it is a staging file, which the next start
+// deletes after a crash.
+func copyNoReplace(source, dest, path string) error {
+	tmp, err := copyToTemp(source, path)
 	if err != nil {
 		return err
 	}

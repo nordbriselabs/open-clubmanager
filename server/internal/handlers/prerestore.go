@@ -52,9 +52,9 @@ var (
 	restoreOldKind = copyKind{what: "previous database left by a restore", infix: asideSuffix + "-", fullName: true, layout: copyStampLayout}
 	// restoreFailedKind: journal files of a restored database whose switch
 	// was cut off (movePreviousBack), or found aside without a database
-	// (keepLeftovers), or found next to a link and taken over
-	// (dbpkg.TakeOverLinkJournal).
-	restoreFailedKind = copyKind{what: "journal files kept out of the way", infix: dbpkg.KeptJournalInfix, fullName: true, layout: copyStampLayout}
+	// (keepLeftovers), or found next to a link and taken over, and then also
+	// the database from before that (dbpkg.TakeOverLinkJournal).
+	restoreFailedKind = copyKind{what: "files kept out of the way", infix: dbpkg.KeptJournalInfix, fullName: true, layout: copyStampLayout}
 	// restoreDiscardedKind: the copy of a restored database from before its
 	// migration (restoredBackupPath). It keeps this name if the restore
 	// failed or was cut off before its switch was final.
@@ -260,20 +260,27 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 // have been ahead once. A .pre-uuid- copy is deleted only once the database
 // is known to be migrated. Failures are logged and never stop the start. If
 // dbPath is a link, the copies are those next to its target, and those earlier
-// versions left next to the link.
+// versions left next to the link. Next to the other links of a chain, only
+// journal files are deleted that were taken over from there
+// (dbpkg.TakeOverLinkJournal).
 func RemoveExpiredCopies(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
-	paths, err := withCopies(dbPath)
+	loc, err := dbpkg.Locate(dbPath)
 	if err != nil {
 		log.Printf("cleanup: could not look for expired copies of the database: %v", err)
 		return
 	}
-	for _, path := range paths {
-		removeExpiredCopiesAt(ctx, conn, path, now)
+	removeExpiredCopiesAt(ctx, conn, loc.Path, now, expiringKinds)
+	for i, link := range loc.Links {
+		kinds := expiringKinds
+		if i > 0 {
+			kinds = []*copyKind{&restoreFailedKind}
+		}
+		removeExpiredCopiesAt(ctx, conn, link, now, kinds)
 	}
 }
 
-func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
-	copies, err := listCopies(dbPath, expiringKinds...)
+func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now time.Time, kinds []*copyKind) {
+	copies, err := listCopies(dbPath, kinds...)
 	if err != nil {
 		log.Printf("cleanup: could not look for expired copies of the database: %v", unwrapPathError(err))
 		return

@@ -33,6 +33,8 @@ The devices do not have to update at the same time.
 Install the older version and restore the backup made before the update.
 Changes since the update are lost. The older version replaces the link with the database again when it restores the backup.
 
+**Windows:** Close Open ClubManager before you go back. If there is still a file ending in `-wal` next to the database at the target of the link after that, it can hold your latest changes. The older version looks for it only next to the link and does not see it. Do not move or delete it. First start the new version once more and close it again; then the changes are in the database.
+
 ## Next version – give roles only on updated board devices
 
 **Affects:** collaboration only, and only clubs with several board devices

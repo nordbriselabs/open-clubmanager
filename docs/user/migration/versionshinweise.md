@@ -33,6 +33,8 @@ Die Geräte müssen nicht gleichzeitig aktualisiert werden.
 Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
 Änderungen seit dem Update gehen dabei verloren. Die ältere Version ersetzt dabei den Link wieder durch die Datenbank.
 
+**Windows:** Schließe Open ClubManager, bevor du zurückgehst. Liegt danach am Ziel des Links neben der Datenbank noch eine Datei mit der Endung `-wal`, kann sie deine letzten Änderungen enthalten. Die ältere Version sucht sie nur neben dem Link und sieht sie nicht. Verschiebe und lösche sie nicht. Starte zuerst noch einmal die neue Version und schließe sie wieder; dann stehen die Änderungen in der Datenbank.
+
 ## Nächste Version – Rollen nur auf aktualisierten Vorstandsgeräten vergeben
 
 **Betrifft:** nur Zusammenarbeit, und nur Vereine mit mehreren Vorstandsgeräten

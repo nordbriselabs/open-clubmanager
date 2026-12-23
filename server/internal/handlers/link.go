@@ -13,7 +13,8 @@ import (
 // If the configured path is a symbolic link, everything a restore does happens
 // next to the database at its target (dbpkg.Locate). Earlier versions worked
 // next to the link, so what they left there is still dealt with, but only next
-// to the configured link itself: other links on the way are not the app's.
+// to the configured link itself: other links on the way are not the app's. The
+// one exception: journals taken over from there expire (RemoveExpiredCopies).
 
 // recoverThroughLink runs moveBack, which moves back what a cut-off restore
 // left aside, for the database at the configured path dbPath: at the target if
@@ -68,19 +69,14 @@ func recoverBesideLinks(loc dbpkg.Location, moveBack func(path string) error) er
 	return nil
 }
 
-// withCopies returns the paths next to which copies of the database at the
-// configured path dbPath can be: its target first, and the link, where earlier
-// versions wrote them.
-func withCopies(dbPath string) ([]string, error) {
-	loc, err := dbpkg.Locate(dbPath)
-	if err != nil {
-		return nil, err
-	}
-	paths := []string{loc.Path}
-	if len(loc.Links) > 0 {
-		paths = append(paths, loc.Links[0])
-	}
-	return paths, nil
+// belongsToTarget reports whether path, a file in the folder of the link, is
+// the database at target or named after it, like its journal files and copies.
+// A link may lead to a file in its own folder whose name looks like a staging
+// file of the database at the link; then those files look like one too.
+func belongsToTarget(path, target string) bool {
+	rest, ok := strings.CutPrefix(filepath.Base(path), filepath.Base(target))
+	return ok && (rest == "" || rest[0] == '-' || rest[0] == '.') &&
+		dbpkg.SameFile(filepath.Dir(path), filepath.Dir(target))
 }
 
 // isDatabaseFile reports whether path is the database that dbPath leads to, or

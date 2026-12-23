@@ -2,12 +2,14 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -144,10 +146,186 @@ func newJournalAtLink(t *testing.T) journalAtLink {
 	copyTo(t, src+"-wal", j.link+"-wal")
 	setTime(t, j.path, time.Now().Add(-time.Hour))
 	symlink(t, j.path, j.link)
+	// The journal is from after the link was made.
+	setTime(t, j.link+"-wal", time.Now())
 	if j.loc, err = Locate(j.link); err != nil {
 		t.Fatal(err)
 	}
 	return j
+}
+
+// newForeignJournalAtLink is a link to an older copy of a database: the copy
+// went on by itself, and the journal of the original is next to the link. Both
+// have the same pages, so SQLite takes the mix of the two for an intact
+// database.
+func newForeignJournalAtLink(t *testing.T) journalAtLink {
+	t.Helper()
+	exec := func(conn *sql.DB, statements ...string) {
+		t.Helper()
+		for _, s := range statements {
+			if _, err := conn.Exec(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	open := func(path string) *sql.DB {
+		t.Helper()
+		conn, err := Open(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.SetMaxOpenConns(1)
+		return conn
+	}
+	original := filepath.Join(t.TempDir(), "original.db")
+	conn := open(original)
+	defer conn.Close()
+	exec(conn, `INSERT INTO groups (id, name, created_at, updated_at) VALUES ('g1', 'Jugend', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		`PRAGMA wal_checkpoint(TRUNCATE)`)
+
+	j := journalAtLink{link: filepath.Join(realTempDir(t), "club.db"), path: filepath.Join(realTempDir(t), "data.db")}
+	copyTo(t, original, j.path)
+	older := open(j.path)
+	exec(older, `UPDATE groups SET name = 'Senior' WHERE id = 'g1'`, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err := older.Close(); err != nil {
+		t.Fatal(err)
+	}
+	exec(conn, `UPDATE groups SET name = 'Kinder' WHERE id = 'g1'`)
+	copyTo(t, original+"-wal", j.link+"-wal")
+
+	sizeOf := func(path string) int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	if a, b := sizeOf(original), sizeOf(j.path); a != b {
+		t.Fatalf("the databases have different sizes: %d and %d", a, b)
+	}
+	setTime(t, j.path, time.Now().Add(-time.Hour))
+	symlink(t, j.path, j.link)
+	var err error
+	if j.loc, err = Locate(j.link); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// groupName reads the name of the group g1 from a copy of the database at path.
+func groupName(t *testing.T, path string) string {
+	t.Helper()
+	tmp := filepath.Join(t.TempDir(), "club.db")
+	copyTo(t, path, tmp)
+	if exists(path + "-wal") {
+		copyTo(t, path+"-wal", tmp+"-wal")
+	}
+	conn, err := sql.Open("sqlite", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var name string
+	if err := conn.QueryRow(`SELECT name FROM groups WHERE id = 'g1'`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+// The link was turned to another copy of the database, or made again, after the
+// journal next to it was written: the journal is that of another database.
+func TestJournalFromBeforeTheLinkIsRefused(t *testing.T) {
+	refused := func(t *testing.T, j journalAtLink) {
+		t.Helper()
+		before := j.files(t)
+		conn, err := Open(context.Background(), j.link)
+		if err == nil {
+			conn.Close()
+		}
+		if !errors.Is(err, ErrLinkJournal) {
+			t.Errorf("error %v, want ErrLinkJournal", err)
+		}
+		if after := j.files(t); !maps.Equal(after, before) {
+			t.Errorf("files changed: %v, want %v (or other content)", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+		}
+		if got := groupName(t, j.path); got != "Senior" {
+			t.Errorf("the database holds %q, want its own change", got)
+		}
+	}
+	t.Run("one link", func(t *testing.T) {
+		j := newForeignJournalAtLink(t)
+		setTime(t, j.link+"-wal", time.Now().Add(-time.Minute))
+		refused(t, j)
+	})
+	// Each link of a chain can have been turned.
+	t.Run("another link of the chain", func(t *testing.T) {
+		j := newForeignJournalAtLink(t)
+		first := filepath.Join(filepath.Dir(j.link), "first.db")
+		setTime(t, j.link+"-wal", time.Now())
+		time.Sleep(20 * time.Millisecond) // the clock of the file system is coarse
+		symlink(t, j.link, first)
+		j.link = first
+		refused(t, j)
+	})
+	t.Run("copied by a start that was cut off", func(t *testing.T) {
+		j := newForeignJournalAtLink(t)
+		setTime(t, j.link+"-wal", time.Now().Add(-time.Minute))
+		copyTo(t, j.link+"-wal", j.path+"-wal")
+		before := j.files(t)
+		if err := TakeOverLinkJournal(context.Background(), j.loc); !errors.Is(err, ErrLinkJournal) {
+			t.Errorf("error %v, want ErrLinkJournal", err)
+		}
+		if !maps.Equal(j.files(t), before) {
+			t.Error("files changed")
+		}
+	})
+}
+
+// If the time of the link does not give the wrong journal away, the state of
+// the database from before is still there.
+func TestTakeOverLinkJournalKeepsTheDatabase(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, j journalAtLink){
+		"first try": func(*testing.T, journalAtLink) {},
+		"cut off after the copy": func(t *testing.T, j journalAtLink) {
+			copyTo(t, j.link+"-wal", j.path+"-wal")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := newForeignJournalAtLink(t)
+			setTime(t, j.link+"-wal", time.Now())
+			prepare(t, j)
+			before, err := os.ReadFile(j.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC)
+			fixNow(t, at)
+			conn, err := Open(context.Background(), j.link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			if got := groupName(t, j.path); got != "Kinder" {
+				t.Fatalf("the database holds %q; the test no longer mixes the two databases", got)
+			}
+
+			kept := j.path + KeptJournalInfix + at.Format(CopyStampLayout)
+			assertFiles(t, filepath.Dir(j.path), "data.db", filepath.Base(kept))
+			after, err := os.ReadFile(kept)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != string(before) {
+				t.Error("the copy differs from the database before")
+			}
+			if got := groupName(t, kept); got != "Senior" {
+				t.Errorf("the copy holds %q, want the change of the database", got)
+			}
+			if info, err := os.Stat(kept); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+				t.Errorf("mode of the copy: %v, %v; want 0600", info.Mode(), err)
+			}
+		})
+	}
 }
 
 func copyTo(t *testing.T, from, to string) {
@@ -283,13 +461,52 @@ func TestTakeOverLinkJournalRefuses(t *testing.T) {
 			second := filepath.Join(filepath.Dir(j.link), "second.db")
 			symlink(t, j.link, second)
 			copyTo(t, j.link+"-wal", second+"-wal")
+			setTime(t, j.link+"-wal", time.Now())
+			setTime(t, second+"-wal", time.Now())
 			j.link = second
 		},
-		"copy fails": func(t *testing.T, _ *journalAtLink) {
-			replaceHook(t, &linkFile, func(string, string) error { return fs.ErrExist })
+		"database cannot be kept": func(t *testing.T, _ *journalAtLink) {
+			replaceHook(t, &linkFile, func(_, to string) error {
+				if !strings.HasSuffix(to, "-wal") {
+					return fs.ErrExist
+				}
+				t.Error("the journal was copied without a copy of the database")
+				return fs.ErrExist
+			})
 		},
-		"directory not flushed": func(t *testing.T, _ *journalAtLink) {
+		"copy of the database differs": func(t *testing.T, _ *journalAtLink) {
+			replaceHook(t, &linkFile, func(from, to string) error {
+				if strings.HasSuffix(to, "-wal") {
+					t.Error("the journal was copied without a copy of the database")
+				} else if err := os.Truncate(from, 4096); err != nil {
+					t.Error(err)
+				}
+				return os.Link(from, to)
+			})
+		},
+		"directory not flushed after the copy of the database": func(t *testing.T, _ *journalAtLink) {
 			replaceHook(t, &syncBackupDir, func(string) error { return errors.New("disk full") })
+		},
+		"journal cannot be copied": func(t *testing.T, _ *journalAtLink) {
+			replaceHook(t, &linkFile, func(from, to string) error {
+				if strings.HasSuffix(to, "-wal") {
+					return fs.ErrExist
+				}
+				return os.Link(from, to)
+			})
+		},
+		"directory not flushed after the copy of the journal": func(t *testing.T, j *journalAtLink) {
+			path := j.path
+			replaceHook(t, &syncBackupDir, func(string) error {
+				if exists(path + "-wal") {
+					return errors.New("disk full")
+				}
+				return nil
+			})
+		},
+		"cut off after the copy, then the old journal cannot be renamed": func(t *testing.T, j *journalAtLink) {
+			copyTo(t, j.link+"-wal", j.path+"-wal")
+			replaceHook(t, &renameJournal, func(string, string) error { return os.ErrPermission })
 		},
 		"old journal cannot be renamed": func(t *testing.T, _ *journalAtLink) {
 			replaceHook(t, &renameJournal, func(from, to string) error {

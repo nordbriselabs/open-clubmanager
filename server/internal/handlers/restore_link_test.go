@@ -341,6 +341,79 @@ func TestJournalNextToLinkIsTakenOver(t *testing.T) {
 	})
 }
 
+// What is kept when a journal is taken over holds member data in clear text, so
+// it expires next to every link of a chain, and so does the copy of the
+// database at the target. Other copies are only the app's next to the
+// configured link.
+func TestTakenOverJournalExpiresNextToEveryLink(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "club.db")
+	link := makeLink(t, "chain", target)
+	loc, err := dbpkg.Locate(link)
+	if err != nil || len(loc.Links) != 3 {
+		t.Fatalf("links %v, %v; want three", loc.Links, err)
+	}
+	for _, at := range loc.Links {
+		t.Run(filepath.Base(at), func(t *testing.T) {
+			writePrevious(t, target, at)
+			before := string(readFile(t, target))
+			now := time.Now()
+			old := at + restoreOldKind.infix + now.Add(-2*preRestoreRetention).UTC().Format(copyStampLayout)
+			if at != link {
+				writeFiles(t, map[string]string{old: "x"})
+			}
+			if got := markersIn(t, startApp(t, link, now)); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users %v, want %v", got, previousMarkers)
+			}
+			kept := func(path string) []dbCopy {
+				t.Helper()
+				copies, err := listCopies(path, &restoreFailedKind)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return copies
+			}
+			if got := kept(at); len(got) != 1 {
+				t.Errorf("kept journals next to the link: %+v, want one", got)
+			}
+			if got := kept(target); len(got) != 1 || !slices.Equal(got[0].files, []string{got[0].name}) {
+				t.Errorf("copies of the database before: %+v, want one", got)
+			} else if string(readFile(t, filepath.Join(filepath.Dir(target), got[0].name))) != before {
+				t.Error("the copy differs from the database before")
+			}
+
+			_ = startApp(t, link, now.Add(preRestoreRetention-time.Hour)).Close()
+			if len(kept(at)) != 1 || len(kept(target)) != 1 {
+				t.Error("deleted before 30 days")
+			}
+			_ = startApp(t, link, now.Add(preRestoreRetention+time.Hour)).Close()
+			if got := append(kept(at), kept(target)...); len(got) != 0 {
+				t.Errorf("not deleted after 30 days: %+v", got)
+			}
+			if at != link {
+				assertExist(t, filepath.Dir(old), filepath.Base(old))
+			}
+		})
+	}
+}
+
+// The link leads to a file that is named like a staging file of the database at
+// the link. The files next to that one are not staging files.
+func TestStagingCleanupSparesFilesOfTheTarget(t *testing.T) {
+	dir := t.TempDir()
+	const name = "club.db.restore-1234"
+	link, target := filepath.Join(dir, "club.db"), filepath.Join(dir, name)
+	symlink(t, name, link)
+	writePrevious(t, target+asideSuffix, target+asideSuffix)
+	stamp := time.Now().UTC().Format(copyStampLayout)
+	createFiles(t, dir, name+dbpkg.KeptJournalInfix+stamp, name+"5", name+"5-wal", name+".restore-6")
+	RemoveRestoreStaging(link)
+	assertExist(t, dir, name+asideSuffix, name+asideSuffix+"-wal", name+dbpkg.KeptJournalInfix+stamp)
+	assertGone(t, dir, name+"5", name+"5-wal", name+".restore-6")
+	if got := markersIn(t, startApp(t, link, time.Now())); !slices.Equal(got, previousMarkers) {
+		t.Errorf("users %v, want %v", got, previousMarkers)
+	}
+}
+
 // A journal next to the link that cannot be taken over keeps everything
 // closed and unchanged.
 func TestForeignJournalNextToLinkChangesNothing(t *testing.T) {
