@@ -13,6 +13,14 @@ Shows which database file Open ClubManager uses. You can switch to another file 
 
 While a sync of the [collaboration](../zusammenarbeit/index.md) is running, the switch waits until it is done. If the sync does not end within 30 seconds (for example because the shared folder is not reachable), the database is not switched and the previous one stays active; try again later.
 
+With collaboration, this applies to the switch:
+
+- **Older copy of the same database:** Afterwards the data (members, fees and so on) is that of the copy. The switch does not turn the sync back: Open ClubManager takes the state of roles and devices, the number of changes you have already shared, used invites and the keys over into the copy. Invites that were still open no longer work. The previous file is not changed. Leave the copy in the folder of the previous database: its subfolder `keys` holds the keys of your device, and without them it cannot sync.
+- **Sync completely first, and only then remove devices.** Until then your computer may not know all changes of the others, and the **Remove device** dialog [warns you](../zusammenarbeit/personen-geraete.md#this-computer-does-not-know-all-changes). This warning comes after every switch to another file with a club.
+- **Sync blocked:** If the state of the copy cannot be safely matched with the previous database, nothing is shared from the copy, and a notice appears at the top. Then choose the previous file again. If sync was already blocked there [after restoring a backup](#restoring-a-backup), lift that block first and switch only then. Otherwise the copy is usually blocked too, and that stays stored in its file.
+- **Another club or a new file:** The switch takes nothing from one file into the other.
+- **Switch directly** to the copy, not by way of another file, and do not replace the database file outside the app. Otherwise Open ClubManager cannot take the state over, and your next changes may not reach the others.
+
 ## Language
 
 German, English or French. The setting applies to this device.
@@ -71,7 +79,7 @@ The copies contain all member and bank data, also of people you have deleted in 
 - Older copies are deleted, together with the files of the same name ending in `-wal`, `-shm` or `-journal`.
 - **If an update fails**, nothing is deleted. Even if it fails on several starts in a row, the copy from before the update is kept that way.
 - **Restoring a backup** from an older version also makes a copy before the update. Older copies are cleaned up only once the restore has worked. If it fails and the previous database stays in use, no older copy is deleted.
-- If you want to open one of these copies as your database (via the database path), **copy it to another place or give it another name first**. If you open it under its name in the same folder, it can be deleted on the next successful update of the original database.
+- If you want to open one of these copies as your database (via the database path), **copy it to another place or give it another name first**. If you open it under its name in the same folder, it can be deleted on the next successful update of the original database. With collaboration, give it another name in the same folder; [Database path](#database-path) says what happens to the sync.
 - Only files in the folder of the database whose name is built exactly as above are deleted. Files ending in `.tmp`, the copies made before a restore (`.pre-restore-`), copies with `.pre-uuid-`, copies of other databases and your own copies are left alone. To keep a copy longer, copy it to another place or give it another name.
 - If a copy cannot be deleted, Open ClubManager still starts; the other old copies are deleted, and the next successful update tries again.
 

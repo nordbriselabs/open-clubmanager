@@ -1925,11 +1925,11 @@
             }
         },
         "status": {
-            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Pour lever le blocage, restaurez la copie créée avant la restauration. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
+            "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée ou la base de données choisie n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Après une restauration, levez le blocage en restaurant la copie créée juste avant. Si vous avez changé de base de données, choisissez de nouveau le fichier précédent dans les paramètres. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
         "errors": {
             "CLUB_CREATE_NOT_AVAILABLE": "Des membres ont été effacés définitivement sur cet appareil. Cette version de l'application ne peut pas encore en faire une association partagée, car les autres appareils ne pourraient pas la rejoindre. Rien n'a été modifié. Veuillez mettre l'application à jour dès qu'une nouvelle version est disponible.",
-            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde, la synchronisation est bloquée. Rien n'a été modifié. Restaurez la copie d'avant la restauration pour lever le blocage.",
+            "SYNC_BLOCKED": "Après la restauration d'une sauvegarde ou un changement de base de données, la synchronisation est bloquée. Rien n'a été modifié. Pour lever le blocage, restaurez la copie d'avant la restauration ou choisissez de nouveau le fichier de base de données précédent.",
             "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",
             "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour.",
             "REVEAL_PENDING": "Le nouvel appareil n'a pas encore répondu. Attendez un instant, puis réessayez.",
@@ -1952,7 +1952,7 @@
             "cancelledNewInvite": "La demande d'adhésion a été retirée. Pour une nouvelle tentative, il vous faut une nouvelle invitation.",
             "failed": {
                 "foreign_challenge": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouvait dans le dossier partagé. L'adhésion a été interrompue. Veuillez demander une nouvelle invitation.",
-                "restored": "L'adhésion a été interrompue après la restauration d'une sauvegarde. Veuillez demander une nouvelle invitation."
+                "restored": "L'adhésion a été interrompue après la restauration d'une sauvegarde ou un changement de base de données. Veuillez demander une nouvelle invitation."
             },
             "errors": {
                 "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",

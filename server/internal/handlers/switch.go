@@ -1,0 +1,165 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+)
+
+var (
+	// errSwitchBusy: a request still used the database after
+	// switchPauseTimeout.
+	errSwitchBusy = errors.New("the database is still in use")
+	// errSwitchNotSaved: the new path could not be saved.
+	errSwitchNotSaved = errors.New("save the database path")
+)
+
+// Tests replace these to reach the error paths of a switch.
+var (
+	// readSwitchedSyncState reads the sync state of the database in use so far.
+	readSwitchedSyncState = club.ReadPreviousSyncState
+	// carryOverSwitched prepares the sync state of the chosen database.
+	carryOverSwitched = club.CarryOverSwitched
+	// switchStep is called after each step of a switch with its name.
+	switchStep = func(string) {}
+)
+
+// openDatabase makes the SQLite database at path the active one and saves the
+// path. The caller holds passwordMu and the pause of the collaboration service.
+// The order of the steps makes sure that a chosen database of the same club is
+// never used, also after a crash or power loss, without the sync state of the
+// one in use so far (docs/sync-protocol.md §8.4):
+//
+//  1. take the only connection of the current database, so that running
+//     requests end and no other one can write to it, and block new requests;
+//  2. read the sync state of the current database;
+//  3. open the chosen one, migrate it and carry the state over into it, in one
+//     transaction that is on disk before the next step;
+//  4. save the new path, which a start uses from then on;
+//  5. use the chosen database and close the previous one.
+//
+// Until step 5 the current database stays open. If a step fails, its
+// connection is given back and everything goes on as before; nothing was
+// written to it. Without an open database there is no state to carry over.
+//
+// Choosing the file already in use again, also through a link, does not change
+// its sync state.
+func (a *API) openDatabase(ctx context.Context, path string) error {
+	// Only a holder of the pause replaces a.conn, so it stays the same here.
+	a.dbMu.RLock()
+	old := a.conn
+	a.dbMu.RUnlock()
+
+	// Before a.dbMu: a running request may need that lock to finish.
+	var held *sql.Conn
+	if old != nil {
+		var err error
+		waitCtx, cancel := context.WithTimeout(ctx, switchPauseTimeout)
+		held, err = old.Conn(waitCtx)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errSwitchBusy
+		}
+		if err != nil {
+			return fmt.Errorf("use the current database: %w", err)
+		}
+		defer held.Close()
+	}
+	// From here on the switch is not cut off when the client goes away.
+	ctx = context.WithoutCancel(ctx)
+	a.dbMu.Lock()
+	defer a.dbMu.Unlock()
+
+	var prev *club.PreviousSyncState
+	same := false
+	if held != nil {
+		// The file SQLite has open, not the configured path: a link there may
+		// lead somewhere else by now.
+		file, err := dbpkg.MainFile(ctx, held)
+		if err != nil {
+			return err
+		}
+		same = dbpkg.SameFile(file, dbpkg.CleanPath(path))
+		if same && samePath(path, a.databasePath()) {
+			return a.saveDatabasePath(path)
+		}
+		// SQLite names the journal after the path. If the chosen path is
+		// another name of this file, changes still in the journal would be
+		// missing there.
+		if err := dbpkg.CheckpointWAL(ctx, held); err != nil {
+			if same {
+				return fmt.Errorf("write the journal into the database: %w", err)
+			}
+			log.Printf("switch database: journal of the previous database not written into it: %v", err)
+		}
+		if !same {
+			if prev, err = readSwitchedSyncState(ctx, held); err != nil {
+				return fmt.Errorf("read the sync state of the current database: %w", err)
+			}
+		}
+	}
+	switchStep("previous read")
+
+	conn, err := dbpkg.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	switchStep("opened")
+	if !same {
+		reason, err := carryOverSwitched(ctx, conn, prev)
+		if err != nil {
+			_ = conn.Close()
+			return fmt.Errorf("prepare the sync state of the chosen database: %w", err)
+		}
+		if reason != "" {
+			log.Printf("switch database: sync of the club in the chosen database is blocked (%s)", reason)
+		}
+	}
+	switchStep("carried over")
+	if err := a.saveDatabasePath(path); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	switchStep("path saved")
+	a.conn, a.st, a.openErr = conn, store.New(conn), nil
+	if old != nil {
+		// Closed while its connection is held: requests waiting for it fail
+		// instead of writing to the database left behind.
+		_ = old.Close()
+	}
+	return nil
+}
+
+// saveDatabasePath sets the path of the database and saves it. If it cannot be
+// saved, the previous path stays. The caller holds passwordMu.
+func (a *API) saveDatabasePath(path string) error {
+	set := func(p string) {
+		a.adminMu.Lock()
+		defer a.adminMu.Unlock()
+		a.cfg.DatabasePath = p
+	}
+	before := a.databasePath()
+	set(path)
+	if err := saveConfig(a); err != nil {
+		set(before)
+		return fmt.Errorf("%w: %w", errSwitchNotSaved, err)
+	}
+	return nil
+}
+
+// samePath reports whether two configured database paths are the same name.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	absA, errA := filepath.Abs(dbpkg.CleanPath(a))
+	absB, errB := filepath.Abs(dbpkg.CleanPath(b))
+	return errA == nil && errB == nil && absA == absB
+}
