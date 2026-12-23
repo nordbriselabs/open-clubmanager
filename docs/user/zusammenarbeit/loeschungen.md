@@ -15,7 +15,7 @@ Du findest sie unter **Zusammenarbeit → Endgültige Löschungen**, oder über 
 
 | Spalte | Bedeutung |
 |---|---|
-| **Zeitpunkt** | Wann die Löschung vorgenommen wurde. |
+| **Zeitpunkt** | Wann die Löschung vorgenommen wurde. **unbekannt** heißt: Das andere Gerät hat kein brauchbares Datum angegeben. |
 | **Was** | Welche Daten gelöscht wurden, z. B. *Mitglied (Stammdaten)*, *Bankdaten*, *Kontaktdaten* oder *Ausleihe*. |
 | **Mitglied** | Das Mitglied, zu dem die Daten gehörten. Weil die Daten gelöscht sind, steht hier meist **gelöscht**. **unbekannt** heißt: Dieses Gerät kannte das Mitglied nicht. |
 | **Von Gerät** | Das Gerät (Person und Gerätename), das die Löschung geschickt hat. Bei einer Momentaufnahme steht darunter, welches Gerät die Löschung laut Momentaufnahme vorgenommen hat – das kann dein Gerät nicht selbst prüfen. |

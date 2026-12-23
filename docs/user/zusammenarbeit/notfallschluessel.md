@@ -97,7 +97,7 @@ Achtet außerdem darauf:
 
 - **„Dieses Gerät folgt dieser Liste“** ist keine Empfehlung. Hat dieses Gerät von einer Entfernung noch nichts erfahren, folgt es der falschen Liste.
 - **„Zuerst geändert von“** nennt nur, wer die erste Änderung gemacht hat. Weitere Änderungen in derselben Liste können von anderen Geräten stammen.
-- Verlasst euch nicht auf die **Uhrzeit**. Sie stammt von der Uhr des anderen Geräts und ist nicht geprüft.
+- Verlasst euch nicht auf die **Uhrzeit**. Sie stammt von der Uhr des anderen Geräts und ist nicht geprüft. Hat das Gerät kein brauchbares Datum angegeben, steht dort, dass sie unbekannt ist.
 - **Was die App noch nicht zeigt:** ob eine Liste die Rechte einer Rolle geändert hat, und ob sie bei einem neu aufgenommenen Gerät einen anderen Schlüssel einträgt.
 - Warnt die App, dass es **mehr Listen gibt, als zu sehen sind**, kann die richtige fehlen. Wählt nur, wenn ihr die richtige sicher erkennt.
 - Ist **dieses Gerät** in der richtigen Liste entfernt, verwendet den Notfallschlüssel auf einem Gerät, das darin noch Zugriff hat.

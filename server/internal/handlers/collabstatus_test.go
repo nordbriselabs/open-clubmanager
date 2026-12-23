@@ -49,7 +49,7 @@ func TestAccessListForkInStatusAndError(t *testing.T) {
 		}
 		b := f.Branches[0]
 		if b.Id != last.Hash() || b.Version != 5 || !b.Own || b.AuthorDeviceId != "dev-a" || b.Author == nil || *b.Author != "Petra" ||
-			b.CreatedAt.IsZero() || len(b.Devices) != 2 || !b.Devices[0].Active || b.Devices[1].Active || b.Devices[0].Me != (name == "status") {
+			b.CreatedAt == nil || len(b.Devices) != 2 || !b.Devices[0].Active || b.Devices[1].Active || b.Devices[0].Me != (name == "status") {
 			t.Errorf("%s: branch %+v", name, b)
 		}
 	}

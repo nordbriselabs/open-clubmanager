@@ -137,7 +137,7 @@ func TestPurgeListAndWarning(t *testing.T) {
 				known = append(known, m.Known)
 			}
 			if e.Source != replica.PurgeSourceOp || e.Scope != wt.scope || e.Author != w.dev.ID || e.PurgeDevice != w.dev.ID || e.HLC != wt.hlc ||
-				e.Time.IsZero() || e.RowKnown != wt.row || !slices.Equal(known, wt.known) {
+				e.Time == nil || e.RowKnown != wt.row || !slices.Equal(known, wt.known) {
 				t.Errorf("%s: %s %v: %+v, want %+v", n.name, wt.table, wt.members, *e, wt)
 			}
 			if e.Suspicious != wt.warn {

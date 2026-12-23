@@ -36,6 +36,22 @@ func (ts Timestamp) Time() time.Time {
 	return time.UnixMilli(int64(ts.MS)).UTC()
 }
 
+// ClaimedTime returns the physical part of an encoded timestamp of another
+// device for display, or nil if there is none to show. A valid timestamp
+// reaches beyond the year 9999, which no JSON date can hold: it must not make
+// a whole answer of the API fail.
+func ClaimedTime(s string) *time.Time {
+	ts, err := Parse(s)
+	if err != nil {
+		return nil
+	}
+	t := ts.Time()
+	if t.Year() > 9999 {
+		return nil
+	}
+	return &t
+}
+
 // Compare returns -1, 0 or +1 as ts is before, equal to or after o.
 func (ts Timestamp) Compare(o Timestamp) int {
 	switch {

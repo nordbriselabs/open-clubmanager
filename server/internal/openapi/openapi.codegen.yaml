@@ -1372,7 +1372,7 @@ components:
           description: Every device that signed a version of the branch, once, in the order they first did; at most 20.
           items: { $ref: '#/components/schemas/AccessListAuthor' }
         authorsTruncated: { type: boolean, description: There are more authors than listed. }
-        createdAt: { type: string, format: date-time, description: Time of the author's clock, not verified. }
+        createdAt: { type: string, format: date-time, description: "Time of the author's clock, not verified. Missing if it is not a usable date." }
         devices:
           type: array
           description: Who has access under the newest version of the branch.
@@ -1395,7 +1395,7 @@ components:
             Only in the recovery preview: devices that are active in the
             branch although a revocation that lost named them.
           items: { $ref: '#/components/schemas/AccessListLostRevocation' }
-      required: [id, version, own, authorDeviceId, authors, authorsTruncated, createdAt, devices, nonDefaultRoles]
+      required: [id, version, own, authorDeviceId, authors, authorsTruncated, devices, nonDefaultRoles]
     AccessListLostRevocation:
       type: object
       description: |
@@ -1503,7 +1503,7 @@ components:
         authorDeviceId: { type: string, description: Device that wrote the purge op or the snapshot. }
         hlc: { type: string, description: Clock of the purge (for a snapshot mark the clock the mark asserts). }
         purgeDeviceId: { type: string, description: Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device). }
-        purgedAt: { type: string, format: date-time, description: Time of the purge's clock. }
+        purgedAt: { type: string, format: date-time, description: "Time of the purge's clock. Missing if it is not a usable date." }
         rowKnown: { type: boolean, description: This device held the row when it applied the purge (for a snapshot mark the row is in its table after the takeover). }
         members:
           type: array
@@ -1539,7 +1539,7 @@ components:
             state is not known, absent otherwise. It judges neither way: an
             older clock does not prove a forgery, a newer one does not prove
             honesty.
-      required: [source, table, scope, authorDeviceId, hlc, purgeDeviceId, purgedAt, rowKnown, members, warning, notReceived]
+      required: [source, table, scope, authorDeviceId, hlc, purgeDeviceId, rowKnown, members, warning, notReceived]
     PurgeListMember:
       type: object
       properties:

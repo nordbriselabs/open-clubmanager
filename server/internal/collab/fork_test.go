@@ -122,7 +122,7 @@ func TestStatusShowsACLFork(t *testing.T) {
 		if !own.Own || own.ID != chain[1].Hash() || own.AuthorID != acl.AuthorRoot || own.Author != "" {
 			t.Errorf("own branch = %+v", own)
 		}
-		if other.Own || other.ID != rival.Hash() || other.AuthorID != me || other.Author != "Petra" || other.CreatedAt.IsZero() ||
+		if other.Own || other.ID != rival.Hash() || other.AuthorID != me || other.Author != "Petra" || other.CreatedAt == nil ||
 			len(other.Devices) != 1 || !other.Devices[0].Me || !other.Devices[0].Active {
 			t.Errorf("other branch = %+v", other)
 		}

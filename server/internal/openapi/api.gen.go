@@ -424,8 +424,8 @@ type AccessListBranch struct {
 	// AuthorsTruncated There are more authors than listed.
 	AuthorsTruncated bool `json:"authorsTruncated"`
 
-	// CreatedAt Time of the author's clock, not verified.
-	CreatedAt time.Time `json:"createdAt"`
+	// CreatedAt Time of the author's clock, not verified. Missing if it is not a usable date.
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
 
 	// Devices Who has access under the newest version of the branch.
 	Devices []AccessListDevice `json:"devices"`
@@ -1441,8 +1441,8 @@ type PurgeListEntry struct {
 	// PurgeDeviceId Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device).
 	PurgeDeviceId string `json:"purgeDeviceId"`
 
-	// PurgedAt Time of the purge's clock.
-	PurgedAt time.Time `json:"purgedAt"`
+	// PurgedAt Time of the purge's clock. Missing if it is not a usable date.
+	PurgedAt *time.Time `json:"purgedAt,omitempty"`
 
 	// RowKnown This device held the row when it applied the purge (for a snapshot mark the row is in its table after the takeover).
 	RowKnown bool `json:"rowKnown"`

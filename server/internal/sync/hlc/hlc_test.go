@@ -12,6 +12,22 @@ func (f *fakeTime) now() time.Time              { return time.UnixMilli(f.ms) }
 func (f *fakeTime) sleep(d time.Duration)       { f.ms += d.Milliseconds() }
 func (f *fakeTime) clock(last Timestamp) *Clock { return NewWithSource(last, f.now, f.sleep) }
 
+func TestClaimedTime(t *testing.T) {
+	last := time.Date(9999, 12, 31, 23, 59, 59, int(999*time.Millisecond), time.UTC)
+	at := uint64(last.UnixMilli())
+	if got := ClaimedTime(Timestamp{MS: at, Counter: maxCounter}.String()); got == nil || !got.Equal(last) {
+		t.Errorf("end of 9999 = %v", got)
+	}
+	if got := ClaimedTime(Timestamp{}.String()); got == nil || got.UnixMilli() != 0 {
+		t.Errorf("zero = %v", got)
+	}
+	for _, s := range []string{Timestamp{MS: at + 1}.String(), Timestamp{MS: maxMS}.String(), "yesterday"} {
+		if got := ClaimedTime(s); got != nil {
+			t.Errorf("ClaimedTime(%s) = %v", s, got)
+		}
+	}
+}
+
 func TestEncoding(t *testing.T) {
 	ts := Timestamp{MS: 0x19a1b2c, Counter: 3}
 	if got := ts.String(); got != "0000019a1b2c-0003" {

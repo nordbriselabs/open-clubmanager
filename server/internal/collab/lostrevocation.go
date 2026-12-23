@@ -38,7 +38,7 @@ func lostRevocations(list []acl.LostRevocation) []LostRevocation {
 		x := LostRevocation{DeviceID: l.Device.DeviceID, Person: l.Device.Person, DeviceName: l.Device.DeviceName}
 		x.Truncated = len(l.By) > maxAuthors
 		for _, r := range l.By[:min(len(l.By), maxAuthors)] {
-			by := Revoker{BranchAuthor: BranchAuthor{DeviceID: r.Author, New: r.New}, At: claimedTime(r.Version)}
+			by := Revoker{BranchAuthor: BranchAuthor{DeviceID: r.Author, New: r.New}, At: hlc.ClaimedTime(r.Version.CreatedHLC)}
 			if r.Device != nil {
 				by.Person, by.DeviceName = r.Device.Person, r.Device.DeviceName
 			}
@@ -47,19 +47,4 @@ func lostRevocations(list []acl.LostRevocation) []LostRevocation {
 		out = append(out, x)
 	}
 	return out
-}
-
-// claimedTime returns the time v's author claims. The clock of a version
-// reaches beyond the year 9999, which no JSON date can hold: such a version
-// must not make the whole answer fail.
-func claimedTime(v *acl.Version) *time.Time {
-	ts, err := hlc.Parse(v.CreatedHLC)
-	if err != nil {
-		return nil
-	}
-	t := time.UnixMilli(int64(ts.MS)).UTC()
-	if t.Year() > 9999 {
-		return nil
-	}
-	return &t
 }

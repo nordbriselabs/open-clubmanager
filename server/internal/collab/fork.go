@@ -76,8 +76,8 @@ type BranchInfo struct {
 	Authors          []BranchAuthor
 	AuthorsTruncated bool
 	// CreatedAt is the time the author's clock gave the competing version. It
-	// is not verified.
-	CreatedAt time.Time
+	// is not verified, and nil if it is no date the API can express.
+	CreatedAt *time.Time
 	// Devices is the device list of the newest version.
 	Devices []BranchDevice
 	// RoleChanges are the roles of the newest version that differ from the
@@ -134,16 +134,13 @@ func NewForkInfo(f *acl.Fork, me string) *ForkInfo {
 	for _, t := range tips {
 		first := t.Branch[0]
 		b := BranchInfo{
-			ID: t.Hash(), Version: t.ACL.Version, Own: t.Accepted, AuthorID: first.Author,
+			ID: t.Hash(), Version: t.ACL.Version, Own: t.Accepted, AuthorID: first.Author, CreatedAt: hlc.ClaimedTime(first.CreatedHLC),
 			Devices: branchDevices(t, f.Base, me, differ), NonDefaultRoles: nonDefaultRoles(t.ACL),
 		}
 		b.Authors, b.AuthorsTruncated = branchAuthors(t, f.Base)
 		b.Author = b.Authors[0].Person
 		if f.Base != nil {
 			b.RoleChanges = roleChanges(f.Base.Roles, t.Roles)
-		}
-		if ts, err := hlc.Parse(first.CreatedHLC); err == nil {
-			b.CreatedAt = time.UnixMilli(int64(ts.MS)).UTC()
 		}
 		out.Branches = append(out.Branches, b)
 	}
