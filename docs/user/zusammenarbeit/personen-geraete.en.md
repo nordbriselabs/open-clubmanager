@@ -93,10 +93,17 @@ This is how the changes are kept:
 
 1. **Sync**, if the person still has the device and you trust them: as in step 1 under [A role with fewer permissions](#a-role-with-fewer-permissions). Otherwise go on with step 2.
 2. **Block the device's way to the shared folder.**
-    1. Only if the device is lost, stolen, sold or passed on: first change the password of the cloud account the device is signed in with, and sign the device out there. For a network drive, change the login details. If you hand the device over, do this beforehand, and also delete the old database file and [its copies](../funktionen/einstellungen.md#copies-made-automatically) on it.
+    1. Only if the device is lost, stolen, sold or passed on: first change the password of the cloud account the device is signed in with, and sign the device out there. For a network drive, change the login details. If you hand the device over, do this beforehand, and ideally reset the computer completely. Otherwise delete the old database file, [its copies](../funktionen/einstellungen.md#copies-made-automatically), the folder `keys` next to it and the sync folder on it, and empty the trash. Sign out of the sync program first, otherwise you delete the folder for everyone.
     2. Take away the person's access to the folder, at your cloud provider or on the network drive. Check that none of their devices can reach the folder any more. Only then go on. Two special cases:
-        - **The folder belongs to their account:** then their access can't be taken away, and the folder has to move to another account first. Wait until everything is in sync on all other devices of the club, and close Open ClubManager there. Copy the whole subfolder "Open ClubManager – *club name*" to the other account and share it there without the person. On every computer the new folder must have exactly the same path as before, because the app can't switch to another one. Open the app again only when the folder is complete there.
-        - **It is your own second device, and you remove it yourself:** keep your access, otherwise your computer no longer syncs. It is enough to change the password and sign the device out, if it is certainly signed out at the cloud provider afterwards. If you aren't sure, take away your account's access as well and have another board device do the remaining steps. If there is none, first share the folder with a new cloud account of yours, under the same path on your computer.
+        - **The folder belongs to their account:** then their access can't be taken away, and the folder has to move to another account first. Switch over **every** computer: one with the old folder goes on syncing with the person, and the app doesn't warn about it.
+            1. Wait until all other devices of the club show **"Everything is in sync"** **and** the sync program has finished everywhere, including on the computer that copies. Otherwise changes are missing from the new folder, and the app doesn't send them again. Then close Open ClubManager everywhere.
+            2. Copy the whole subfolder "Open ClubManager – *club name*" to the other account and share it there without the person.
+            3. On every computer, disconnect the old share in the sync program and **then** rename the old folder on the computer. Don't delete it. Some sync programs delete it themselves when disconnecting, so make a copy beforehand.
+            4. On every computer, set up the new folder under exactly the same path as before, because the app can't switch to another one. Open the app again only when the folder is complete there.
+            5. Keep the old folder or the copy until all devices show each other's latest changes through the new folder.
+        - **It is your own second device, and you remove it yourself:** your computer still needs the folder. It is enough to change the password and sign the device out, if it is certainly signed out at the cloud provider afterwards. If you aren't sure, your old account has to lose its access, even if another board device does the remaining steps. Only then go on with step 3:
+            - **The folder belongs to your old account:** sharing it with a new account is not enough. Move it to another account as in the first special case, and don't share it with your old one.
+            - **It belongs to someone else:** have it shared with a new cloud account of yours. Wait until your sync program has finished, close the app and switch over your computer as in the first special case, points 3 to 5. Then have your old account's access taken away.
     3. Wait until the sync program on **your** computer has finished, then click **Synchronize now**.
 3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now. Use the role the dialog **Remove device** names; it also leads you to **Change role**. After several changes another role may cover too little, even if the app accepts it. The dialog then goes on warning about earlier permissions: don't remove the device yet, but give it the role the dialog names now. If it says that no role fits, the earlier changes can't be kept completely in the app.
 
@@ -105,6 +112,9 @@ This is how the changes are kept:
     Give the role back only on an **updated** board device. With a modified app the device can have prepared changes for the new role beforehand. They do not become valid if the current app gives the role. If an [older app version](../migration/versionshinweise.md#next-version-give-roles-only-on-updated-board-devices) gives the role, they do.
 
 4. **Remove the device** right after that, also on an updated board device. If the dialog led you to **Change role**, a reminder under **People & devices** stays until the device is removed or you dismiss it.
+
+    If the folder moved in step 2, check on **every** device under **People & devices** after the next sync that the device is shown as "removed". If it isn't, that computer may still use the old folder: close the app there and switch it over as in step 2.
+
 5. **[Use the emergency key once more](notfallschluessel.md#after-removing-a-board-device)** if the device ever had the board role, even if only briefly in step 3. Check these two points first, because the emergency key confirms the present state:
     - Is there a device under **People & devices** that you don't know? Then remove it.
     - Does the **Roles** tab match the [table of device roles](../erste-schritte/rollen.md#device-roles-in-collaboration)? If not, after using the emergency key proceed as in step 7 under [Several device lists](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
@@ -112,7 +122,7 @@ This is how the changes are kept:
     - **Members:** also groups, sections, club positions, households, honours, qualifications, tasks, events, attendance, assemblies and resolutions
     - **Contact details:** also guardians
     - **Bank details:** also SEPA mandates, direct debit runs, the club's SEPA creditor details and bank details of transactions
-    - **Finances:** also fees, fee models, donors and donation receipts
+    - **Finances:** also fees, fee models, donors, donation receipts and the club's data for them in the settings
     - **Inventory:** also loans, inspections and maintenance
 
     Also check whether entries are **missing**. The history doesn't show what another device changed or deleted: compare with your records or earlier lists. Only [final erasures](loeschungen.md) are kept in a list by the app.

@@ -24,10 +24,12 @@ import { apppreference } from '../../lib/preferences';
 
 /**
  * A device that got a role back only to be removed right after. A plain id comes from an app version whose role
- * started no new epoch: what the device prepared for the role can become valid (ADR 0011).
+ * started no new epoch: what the device prepared for the role can become valid (ADR 0011). The list is read from
+ * storage, so only newEpoch === true counts as the current app.
  */
-type RestoredDevice = string | { id: string; newEpoch: true };
+type RestoredDevice = string | { id: string; newEpoch?: unknown };
 const restoredId = (r: RestoredDevice) => (typeof r === 'string' ? r : r.id);
+const restoredByOlderApp = (r: RestoredDevice) => typeof r === 'string' || r.newEpoch !== true;
 
 /** Kept on this computer, so that the reminder outlives the page and a restart: until then the device has the larger rights. */
 const RESTORED_KEY = 'collaborationRestoredDevices';
@@ -207,13 +209,14 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     const restoredBy = (deviceId: string): 'current' | 'older' | undefined => {
         const entries = restored.filter((r) => restoredId(r) === deviceId);
         if (entries.length === 0) return undefined;
-        return entries.some((r) => typeof r === 'string') ? 'older' : 'current';
+        return entries.some(restoredByOlderApp) ? 'older' : 'current';
     };
     const remindToRemove = (deviceId: string, remind: boolean) => {
         const stored = storedRestored();
         const list = stored.filter((r) => restoredId(r) !== deviceId);
         // Another role given now does not undo what an older app made valid.
-        if (remind) list.push(stored.includes(deviceId) ? deviceId : { id: deviceId, newEpoch: true });
+        const older = stored.some((r) => restoredId(r) === deviceId && restoredByOlderApp(r));
+        if (remind) list.push(older ? deviceId : { id: deviceId, newEpoch: true });
         setRestored(list);
         try {
             apppreference.set(RESTORED_KEY, list);
