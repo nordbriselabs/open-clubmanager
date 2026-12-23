@@ -333,7 +333,13 @@ func TestKeysDifferBetweenBranches(t *testing.T) {
 		swapped := []*acl.Version{c.next(c.v1, c.max, add(c.max.AgeRecipient()))}
 		if hidden {
 			// The branches are listed by hash, so all but one of Max's have the
-			// honest key: the one that differs is left out sooner or later.
+			// honest key: the one that differs is left out sooner or later. With
+			// one of the smallest hashes it would stay listed, so that one is
+			// replaced until about half of the others sort before it.
+			for swapped[0].Sum[0] < 0x80 {
+				c.all = c.all[:len(c.all)-1]
+				swapped[0] = c.next(c.v1, c.max, add(c.max.AgeRecipient()))
+			}
 			for i := 0; ; i++ {
 				if i == 200 {
 					t.Fatal("setup: the branch with the other key is always listed")
