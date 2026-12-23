@@ -40,7 +40,7 @@
     Not with collaboration at the moment: one club per device is supported. In local mode you can switch between database files in the [settings](../funktionen/einstellungen.md).
 
 ??? question "A laptop was stolen. What should I do?"
-    Remove the device immediately under [People & devices](../zusammenarbeit/personen-geraete.md#removing-a-device) and check whether you need to notify the data protection authority (72 hours, Art. 33 GDPR).
+    Change the password of the cloud account at once and sign the device out there. Then remove it under [People & devices](../zusammenarbeit/personen-geraete.md#removing-a-device); if the dialog warns you, read on there first. If it ever had the board role, you need the [emergency key](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device) afterwards. Also check whether you need to notify the data protection authority (72 hours, Art. 33 GDPR).
 
 ## Reporting problems
 

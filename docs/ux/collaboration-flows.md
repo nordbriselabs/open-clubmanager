@@ -494,9 +494,12 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
   - After a role that covers all these areas was given back, a notice on the page
     asks to remove the device at once and then to check the areas it could change
     before (all areas of the role if it could still reach the folder). This computer
-    remembers only the device id. The notice stays, also after a restart, until
-    the device is removed or somebody dismisses it. If the role is reduced again
-    meanwhile, the notice is hidden, as removing the device then loses changes.
+    remembers the device id and that an app with ADR 0011 gave the role. An entry
+    without that comes from an older app, whose role made prepared changes valid:
+    the notice then names all areas of the role. The notice stays, also after a
+    restart, until the device is removed or somebody dismisses it. If the role is
+    reduced again meanwhile, the notice is hidden, as removing the device then
+    loses changes.
 - **Unknown changes** (i18n keys `collaboration.unknown`, spec §17.4). If this
   computer has not read all changes of the device in areas it may change, the
   dialog names these areas and says that the unknown changes disappear for
@@ -523,7 +526,9 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
   - If the device just got a role back from this computer, the dialog says before
     the steps that syncing makes no changes valid which the device prepared for
     the role (ADR 0011), and that the areas it could change before have to be
-    checked afterwards.
+    checked afterwards, or all areas of the role if it could still reach the
+    folder. If an older app gave the role, it warns against syncing again instead
+    (spec §17.4).
 - For a device that has or had the role Vorstand the hint `adminRemoved` says that the
   recovery kit is used once more after the removal, and that a device that is
   gone or not trusted must not reach the folder any more by then (spec §17.3).

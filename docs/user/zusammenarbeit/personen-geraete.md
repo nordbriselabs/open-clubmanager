@@ -75,7 +75,7 @@ Frühere Versionen haben eine Rolle auch dann geändert, wenn das Gerät dadurch
 
 - **Ihr vertraut der Person, und das Gerät behält seine jetzige Rolle:** Ihr müsst nichts tun.
 - **Ihr vertraut der Person nicht mehr, und das Gerät ist noch aktiv:** Entfernt es, und zwar in der Reihenfolge unten.
-- **Das Gerät ist verloren oder gestohlen, wird ersetzt oder soll noch weniger Rechte bekommen:** Haltet ebenfalls die Reihenfolge unten ein, auch wenn ihr der Person vertraut.
+- **Das Gerät ist verloren oder gestohlen, wird verkauft, weitergegeben oder ersetzt oder soll noch weniger Rechte bekommen:** Haltet ebenfalls die Reihenfolge unten ein, auch wenn ihr der Person vertraut.
 
 !!! danger "Nicht einfach entfernen"
     Entfernst du das Gerät mit der kleineren Rolle, verschwinden bei allen auch die Änderungen, die es **früher** zu Recht in den entzogenen Bereichen gemacht hat. Das passiert auch, wenn alles abgeglichen ist.
@@ -93,23 +93,43 @@ So bleiben die Änderungen erhalten:
 
 1. **Abgleichen**, falls die Person das Gerät noch hat und ihr ihr vertraut: wie in Schritt 1 unter [Rolle mit weniger Rechten](#rolle-mit-weniger-rechten). Sonst weiter mit Schritt 2.
 2. **Dem Gerät den Weg zum gemeinsamen Ordner sperren.**
-    1. Nur bei Verlust oder Diebstahl: Ändert zuerst das Passwort des Cloud-Kontos, mit dem das Gerät angemeldet ist, und meldet das Gerät dort ab. Bei einem Netzlaufwerk ändert ihr die Zugangsdaten.
-    2. Entzieht der Person den Zugriff auf den Ordner, beim Cloud-Anbieter oder auf dem Netzlaufwerk. Prüft, dass keines ihrer Geräte mehr an den Ordner kommt. Erst dann geht es weiter.
+    1. Nur bei Verlust, Diebstahl, Verkauf oder Weitergabe: Ändert zuerst das Passwort des Cloud-Kontos, mit dem das Gerät angemeldet ist, und meldet das Gerät dort ab. Bei einem Netzlaufwerk ändert ihr die Zugangsdaten. Gebt ihr das Gerät aus der Hand, macht das vorher und setzt den Computer am besten ganz zurück. Sonst löscht darauf die alte Datenbankdatei, [ihre Kopien](../funktionen/einstellungen.md#automatisch-angelegte-kopien), den Ordner `keys` daneben und den Sync-Ordner, und leert den Papierkorb. Meldet das Sync-Programm vorher ab, sonst löscht ihr den Ordner bei allen.
+    2. Entzieht der Person den Zugriff auf den Ordner, beim Cloud-Anbieter oder auf dem Netzlaufwerk. Prüft, dass keines ihrer Geräte mehr an den Ordner kommt. Erst dann geht es weiter. Zwei Sonderfälle:
+        - **Der Ordner gehört ihrem Konto:** Dann lässt sich ihr der Zugriff nicht entziehen, und der Ordner muss zuerst in ein anderes Konto umziehen. Stellt dabei **jeden** Computer um: Einer mit dem alten Ordner gleicht weiter mit der Person ab, und die App warnt nicht davor.
+            1. Wartet, bis auf allen anderen Geräten des Vereins **„Alles synchronisiert“** steht **und** überall das Sync-Programm fertig ist, auch auf dem Computer, der kopiert. Sonst fehlen Änderungen im neuen Ordner, und die App schickt sie nicht noch einmal. Schließt dann überall Open ClubManager.
+            2. Kopiert den ganzen Unterordner „Open ClubManager – *Vereinsname*“ in das andere Konto und gebt ihn dort ohne die Person frei.
+            3. Trennt auf jedem Computer die alte Freigabe im Sync-Programm und benennt **danach** den alten Ordner auf dem Computer um. Löscht ihn nicht. Manche Sync-Programme löschen ihn beim Trennen selbst: Macht deshalb vorher eine Kopie.
+            4. Richtet auf jedem Computer den neuen Ordner genau unter dem bisherigen Pfad ein, denn die App kann keinen anderen übernehmen. Öffnet sie erst wieder, wenn er dort vollständig ist.
+            5. Behaltet den alten Ordner oder die Kopie, bis alle Geräte über den neuen Ordner die letzten Änderungen der anderen zeigen.
+        - **Es ist dein eigenes Zweitgerät, und du entfernst es selbst:** Dein Computer braucht den Ordner weiter. Es genügt, das Passwort zu ändern und das Gerät abzumelden, wenn es beim Cloud-Anbieter danach sicher abgemeldet ist. Bist du nicht sicher, muss dein altes Konto den Zugriff verlieren, auch wenn ein anderes Vorstandsgerät die weiteren Schritte macht. Erst danach geht es mit Schritt 3 weiter:
+            - **Der Ordner gehört deinem alten Konto:** Ihn für ein neues Konto freizugeben reicht nicht. Zieht ihn in ein anderes Konto um wie im ersten Sonderfall, und gebt ihn nicht für dein altes frei.
+            - **Er gehört jemand anderem:** Lass ihn für ein neues Cloud-Konto von dir freigeben. Warte, bis dein Sync-Programm fertig ist, schließe die App und stelle deinen Computer um wie im ersten Sonderfall, Punkte 3 bis 5. Lass dann deinem alten Konto den Zugriff entziehen.
     3. Warte, bis das Sync-Programm auf **deinem** Computer fertig ist, und klicke dann auf **Jetzt synchronisieren**.
-3. **Dem Gerät die frühere Rolle zurückgeben**, unter **Rolle ändern**. Mit ihr muss es alles bearbeiten dürfen, was es jemals durfte und was es jetzt darf. Der Dialog **Gerät entfernen** nennt eine passende Rolle und führt dich zu **Rolle ändern**. Sagt er, dass keine Rolle passt, lassen sich die früheren Änderungen in der App nicht vollständig erhalten.
+3. **Dem Gerät die frühere Rolle zurückgeben**, unter **Rolle ändern**. Mit ihr muss es alles bearbeiten dürfen, was es jemals durfte und was es jetzt darf. Nehmt die Rolle, die der Dialog **Gerät entfernen** nennt; er führt dich auch zu **Rolle ändern**. Eine andere kann nach mehreren Wechseln zu wenig umfassen, auch wenn die App sie annimmt. Dann warnt der Dialog weiter vor früheren Rechten: Entfernt das Gerät noch nicht, sondern gebt ihm die Rolle, die er jetzt nennt. Sagt er, dass keine Rolle passt, lassen sich die früheren Änderungen in der App nicht vollständig erhalten.
 
-    Nehmt die Rolle **Vorstand** nur, wenn die frühere Rolle nicht reicht oder ihr sie nicht kennt. Lehnt die App die frühere Rolle ab, reicht sie nicht. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Der Grund für die Vorsicht: Für die Rolle Vorstand liegen danach die Schlüssel zu allen Daten für das Gerät im Ordner, und ihr braucht den Notfallschlüssel (Schritt 5).
+    Nehmt die Rolle **Vorstand** nur, wenn der Dialog sie nennt. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Der Grund für die Vorsicht: Für die Rolle Vorstand liegen danach die Schlüssel zu allen Daten für das Gerät im Ordner, und ihr braucht den Notfallschlüssel (Schritt 5).
 
     Gebt die Rolle nur auf einem **aktualisierten** Vorstandsgerät zurück. Mit einer veränderten App kann das Gerät schon vorher Änderungen für die neue Rolle vorbereitet haben. Sie werden nicht gültig, wenn die aktuelle App die Rolle vergibt. Vergibt eine [ältere App-Version](../migration/versionshinweise.md#nachste-version-rollen-nur-auf-aktualisierten-vorstandsgeraten-vergeben) die Rolle, werden sie gültig.
 
 4. **Das Gerät sofort danach entfernen**, auch das auf einem aktualisierten Vorstandsgerät. Bist du über den Dialog zu **Rolle ändern** gekommen, erinnert dich ein Hinweis unter **Personen & Geräte** daran, bis das Gerät entfernt ist oder du ihn ausblendest.
+
+    Ist der Ordner in Schritt 2 umgezogen, seht nach dem nächsten Abgleich auf **jedem** Gerät unter **Personen & Geräte** nach, ob das Gerät dort als „entfernt“ steht. Wenn nicht, nutzt dieser Computer vielleicht noch den alten Ordner: Schließt dort die App und stellt ihn um wie in Schritt 2.
+
 5. **[Den Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats)**, wenn das Gerät jemals die Rolle Vorstand hatte, auch nur kurz in Schritt 3. Prüft vorher diese beiden Punkte, denn der Notfallschlüssel bestätigt den Stand:
     - Steht unter **Personen & Geräte** ein Gerät, das ihr nicht kennt? Dann entfernt es.
     - Stimmt der Reiter **Rollen** mit der [Tabelle der Geräterollen](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit) überein? Wenn nicht, geht nach dem Notfallschlüssel vor wie in Schritt 7 unter [Mehrere Gerätelisten](notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht).
-6. **Alle Bereiche prüfen, die das Gerät vor Schritt 3 jemals bearbeiten durfte**, die früher entzogenen und die mit der kleineren Rolle. Unerlaubte Änderungen des Geräts können dort gültig geworden sein, denn mit einer veränderten App konnte es seine alten Rechte weiter nutzen. Die App kann sie nicht von erlaubten unterscheiden. Hat in Schritt 3 eine ältere App-Version die Rolle vergeben, oder kam das Gerät danach noch an den Ordner, prüft **alle Bereiche der neuen Rolle**. Bei der Rolle Vorstand sind das Mitglieder, Kontaktdaten, Bankdaten, Finanzen und Inventar.
+6. **Alle Bereiche prüfen, die das Gerät vor Schritt 3 jemals bearbeiten durfte**, die früher entzogenen und die mit der kleineren Rolle. Unerlaubte Änderungen des Geräts können dort gültig geworden sein, denn mit einer veränderten App konnte es seine alten Rechte weiter nutzen. Die App kann sie nicht von erlaubten unterscheiden. Hat in Schritt 3 eine ältere App-Version die Rolle vergeben, oder kam das Gerät danach noch an den Ordner, prüft **alle Bereiche der neuen Rolle**, bei der Rolle Vorstand also alle fünf:
+    - **Mitglieder:** auch Gruppen, Abteilungen, Ämter, Haushalte, Ehrungen, Qualifikationen, Aufgaben, Termine, Anwesenheit, Versammlungen und Beschlüsse
+    - **Kontaktdaten:** auch Erziehungsberechtigte
+    - **Bankdaten:** auch SEPA-Mandate, Lastschriftläufe, die SEPA-Gläubigerdaten des Vereins und Bankangaben zu Buchungen
+    - **Finanzen:** auch Beiträge, Beitragsmodelle, Spender, Zuwendungsbestätigungen und die Vereinsdaten dafür in den Einstellungen
+    - **Inventar:** auch Ausleihen, Prüfungen und Wartungen
+
+    Prüft auch, ob Einträge **fehlen**. Der Verlauf zeigt nicht, was ein anderes Gerät geändert oder gelöscht hat: Vergleicht mit euren Unterlagen oder früheren Listen. Nur [endgültige Löschungen](loeschungen.md) führt die App in einer Liste.
+
 7. **Den Ordner nur wieder freigeben, wenn das alte Gerät ihn nicht in falschen Händen erreichen kann.** Die Schlüssel aus Schritt 3 liegen weiter dort. Mit ihnen lässt sich auf dem alten Gerät alles bis zum Entfernen lesen, was die zurückgegebene Rolle sehen darf, bei der Rolle Vorstand also alles.
     - **Ihr vertraut der Person nicht mehr:** Der Zugriff bleibt **dauerhaft** entzogen.
-    - **Das Gerät ist verloren oder gestohlen:** Gebt den Ordner erst frei, wenn das Gerät beim Cloud-Anbieter sicher abgemeldet ist. Seid ihr nicht sicher, gebt ihn nur für ein neues Cloud-Konto der Person frei.
+    - **Das Gerät ist verloren, gestohlen, verkauft oder weitergegeben:** Gebt den Ordner erst frei, wenn das Gerät beim Cloud-Anbieter sicher abgemeldet ist. Seid ihr nicht sicher, gebt ihn nur für ein neues Cloud-Konto der Person frei.
     - **Die Person hat das Gerät noch, und ihr vertraut ihr:** Ihr könnt den Ordner wieder freigeben.
 
     Danach [ladet ihr die Person mit der passenden Rolle neu ein](#person-einladen). Tritt sie auf demselben Computer bei, gilt dasselbe wie unter [Rolle mit weniger Rechten](#rolle-mit-weniger-rechten).

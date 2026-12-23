@@ -20,8 +20,11 @@ export default function RevokeUnknownWarning(props: {
     unknownScopes: string[];
     unreadableScopes: string[];
     stoppedScopes: string[];
-    /** The device got a role back only to be removed: what it prepared for that can be what is not known. */
-    restored: boolean;
+    /**
+     * The device got a role back only to be removed: what it prepared for that can be what is not known. After an
+     * 'older' app gave the role, syncing makes that valid (ADR 0011).
+     */
+    restored?: 'current' | 'older';
     syncing: boolean;
     /** What the last sync from here led to, empty before it. */
     syncResult: string;
@@ -48,7 +51,12 @@ export default function RevokeUnknownWarning(props: {
                     {t('collaboration.unknown.what', { device: deviceLabel, areas: scopeNames(unknownScopes) })}
                 </Typography>
             </Alert>
-            {restored && <Alert severity="warning"><Typography variant="body2">{t('collaboration.unknown.restored')}</Typography></Alert>}
+            {/* Before the steps: after an older app gave the role, syncing can do harm. */}
+            {restored && (
+                <Alert severity="warning">
+                    <Typography variant="body2">{t(restored === 'older' ? 'collaboration.unknown.restoredOld' : 'collaboration.unknown.restored')}</Typography>
+                </Alert>
+            )}
             <Alert severity="warning">
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{t('collaboration.loss.safeTitle')}</Typography>
                 <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 3 }}>

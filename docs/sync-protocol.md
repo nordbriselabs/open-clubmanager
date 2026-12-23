@@ -67,7 +67,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 | **Club** | One data set, identified by `club_id`. |
 | **Device** | An installation of the app with its own key pairs. A person can have several devices. |
 | **Scope** | A named partition of data with its own key and its own permissions. |
-| **Epoch** | A generation of a scope key. A new epoch starts on revocation. |
+| **Epoch** | A generation of a scope key. A new epoch starts for a scope when a device loses read on it, for example on revocation, and when a device gains write rights that affect it ([§9](#9-scope-keys-and-epochs)). |
 | **Operation (op)** | One change to one row, see [§10](#10-change-operations). |
 | **Segment** | An immutable, encrypted and signed file with a batch of ops of one scope from one device. |
 | **Stream** | The sequence of segments of one device in one scope. |

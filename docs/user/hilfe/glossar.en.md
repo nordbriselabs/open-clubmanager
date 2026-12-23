@@ -8,7 +8,7 @@
 | **Database file** | The file (`.db`) that stores all club data on your computer (SQLite format). |
 | **Device role** | In collaboration: which data areas a device receives (board, treasurer, secretary, coach, equipment manager). |
 | **Donation receipt** | Receipt after the official German template (*Zuwendungsbestätigung*) with which donors deduct a donation from their taxes. See [Donation receipts](../funktionen/finanzen.md#donation-receipts). |
-| **Emergency key** | Text for restoring administration when no board device is left. See [Emergency key](../zusammenarbeit/notfallschluessel.md). |
+| **Emergency key** | Text for restoring administration when no board device is left. Also needed after you removed a device that ever had the board role, and when there are several device lists. See [Emergency key](../zusammenarbeit/notfallschluessel.md). |
 | **Exemption notice** | Tax office notice that the club is charitable and exempt from corporate tax (*Freistellungsbescheid*). Basis for [donation receipts](../funktionen/finanzen.md#donation-receipts); valid for 5 years. |
 | **Group** | Thematic or organisational group of members, e.g. a training group. |
 | **Invite code** | 26-character code a new device uses to join a club. Passed on only in person or on the phone. Valid for 7 days, usable once. 24-character codes come from older app versions and no longer work. |

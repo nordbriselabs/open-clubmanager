@@ -37,7 +37,7 @@ Die Geräte müssen nicht gleichzeitig aktualisiert werden.
 
 ## Nächste Version – Rollen nur auf aktualisierten Vorstandsgeräten vergeben
 
-**Betrifft:** nur Zusammenarbeit, und nur Vereine mit mehreren Vorstandsgeräten
+**Betrifft:** nur Zusammenarbeit. Schritt 1 nach dem Update betrifft nur Vereine mit mehreren Vorstandsgeräten, Schritt 2 auch Vereine mit nur einem
 **Aufwand:** ca. 5 Minuten pro Vorstandsgerät
 
 ### Was ändert sich?
@@ -84,7 +84,7 @@ Das gilt auch, wenn es in eurem Verein schon früher dazu gekommen ist: Dann ste
 ### Nach dem Update
 
 1. Zeigt die App „Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“, geht nach der [Anleitung zum Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) vor. Sonst ist nichts zu tun.
-2. Habt ihr früher ein Vorstandsgerät entfernt, dem ihr nicht mehr vertraut: Prüft, dass die Person keinen Zugriff mehr auf den Ordner hat, und [verwendet den Notfallschlüssel dann noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
+2. Habt ihr früher ein Gerät entfernt, das jemals die Rolle Vorstand hatte: Vertraut ihr der Person nicht mehr oder ist das Gerät weg, prüft zuerst, dass es keinen Zugriff mehr auf den Ordner hat. [Verwendet dann den Notfallschlüssel noch einmal](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats).
 3. Habt ihr einem Gerät früher eine Rolle mit weniger Rechten gegeben, ihm zum Beispiel die Rolle Vorstand entzogen: Mit einer veränderten App kann es seine alten Rechte weiter nutzen. Vertraut ihr der Person nicht mehr, entfernt es. Haltet dabei immer [die beschriebene Reihenfolge](../zusammenarbeit/personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert) ein, auch wenn ihr ein solches Gerät später aus einem anderen Grund entfernt. Sonst gehen Daten verloren. Prüft danach alle Bereiche, die das Gerät **früher** bearbeiten durfte: Unerlaubte Änderungen des Geräts können dort gültig geworden sein. Habt ihr ihm vor dem Entfernen mit einer älteren Version eine Rolle gegeben, prüft alle Bereiche dieser Rolle. Bei der Rolle Vorstand sind das alle, auch Mitglieder, Kontaktdaten und Inventar. Ab dieser Version ändert die App eine Rolle nicht mehr, wenn das Gerät dadurch weniger bearbeiten dürfte. Und sie warnt, bevor beim Entfernen eines solchen Geräts Änderungen verloren gehen. Vorstandsgeräte mit einer älteren Version warnen nicht.
 4. Entfernt Geräte nur noch von aktualisierten Vorstandsgeräten aus. Ab dieser Version warnt die App auch, wenn dein Computer [nicht alle Änderungen des Geräts kennt](../zusammenarbeit/personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen), zum Beispiel direkt nach dem Notfallschlüssel oder nach dem Einspielen einer Sicherung. Ältere Versionen entfernen es ohne Warnung, und die unbekannten Änderungen gehen bei allen verloren. Gleicht dort vor dem Entfernen vollständig ab. Das gilt auch, wenn du auf deinem Gerät schon vor diesem Update eine Sicherung eingespielt und seitdem nicht abgeglichen hast: Dann kann die App nicht warnen.
 

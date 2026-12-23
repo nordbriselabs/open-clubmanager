@@ -9,7 +9,7 @@ The emergency key is generated once when you [set up the club](einrichten.md). W
 
 You also need it in two cases in which there still are board devices:
 
-- [after you removed a board device](#after-removing-a-board-device) you no longer trust, and
+- every time [after you removed a board device](#after-removing-a-board-device), even if you trust the person or the device only had the board role earlier, and
 - when [data exchange has stopped because there are several device lists](#several-device-lists-data-exchange-has-stopped).
 
 ## Keeping it safe
@@ -46,7 +46,7 @@ The emergency key stays valid; keep it safe again.
 If you remove a **board device**, keep to this order. You can skip step 2 only if the device is still there and you trust its owner.
 
 1. **Remove the device** under [People & devices](personen-geraete.md#removing-a-device).
-2. **Take away the person's access to the shared folder**, at your cloud provider or in your network. This isn't done in Open ClubManager. For a stolen device this means: change the password of the cloud account and sign the device out there.
+2. **Take away the person's access to the shared folder**, at your cloud provider or in your network. This isn't done in Open ClubManager. For a stolen device this means: change the password of the cloud account and sign the device out there. If the folder belongs to the person's account, or if it is your own second device, there is more to do: see step 2 under [Was the role already reduced earlier?](personen-geraete.md#was-the-role-already-reduced-earlier)
 3. **Use the emergency key once more**, under **Collaboration → Emergency** on the same device on which you removed the board device.
 
 The reason: a former board device can still write a second device list in which it keeps the board role. Data exchange then stops for the whole club. After step 3 such a list has no effect any more. Step 2 has to come first: whoever can still reach the folder can delete the file from step 3 before all devices have seen it. Those devices can then stop again.

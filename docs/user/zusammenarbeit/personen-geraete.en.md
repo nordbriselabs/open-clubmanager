@@ -75,7 +75,7 @@ Earlier versions changed a role even if it let the device edit less than before.
 
 - **You trust the person, and the device keeps its present role:** there is nothing to do.
 - **You no longer trust the person, and the device is still active:** remove it, in the order below.
-- **The device is lost or stolen, is being replaced or is to get even fewer permissions:** keep to the order below as well, even if you trust the person.
+- **The device is lost or stolen, is being sold, passed on or replaced, or is to get even fewer permissions:** keep to the order below as well, even if you trust the person.
 
 !!! danger "Don't simply remove it"
     If you remove the device while it has the smaller role, the changes it rightly made **earlier** in the areas it lost disappear for everyone too. This happens even if everything is in sync.
@@ -93,23 +93,43 @@ This is how the changes are kept:
 
 1. **Sync**, if the person still has the device and you trust them: as in step 1 under [A role with fewer permissions](#a-role-with-fewer-permissions). Otherwise go on with step 2.
 2. **Block the device's way to the shared folder.**
-    1. Only after loss or theft: first change the password of the cloud account the device is signed in with, and sign the device out there. For a network drive, change the login details.
-    2. Take away the person's access to the folder, at your cloud provider or on the network drive. Check that none of their devices can reach the folder any more. Only then go on.
+    1. Only if the device is lost, stolen, sold or passed on: first change the password of the cloud account the device is signed in with, and sign the device out there. For a network drive, change the login details. If you hand the device over, do this beforehand, and ideally reset the computer completely. Otherwise delete the old database file, [its copies](../funktionen/einstellungen.md#copies-made-automatically), the folder `keys` next to it and the sync folder on it, and empty the trash. Sign out of the sync program first, otherwise you delete the folder for everyone.
+    2. Take away the person's access to the folder, at your cloud provider or on the network drive. Check that none of their devices can reach the folder any more. Only then go on. Two special cases:
+        - **The folder belongs to their account:** then their access can't be taken away, and the folder has to move to another account first. Switch over **every** computer: one with the old folder goes on syncing with the person, and the app doesn't warn about it.
+            1. Wait until all other devices of the club show **"Everything is in sync"** **and** the sync program has finished everywhere, including on the computer that copies. Otherwise changes are missing from the new folder, and the app doesn't send them again. Then close Open ClubManager everywhere.
+            2. Copy the whole subfolder "Open ClubManager – *club name*" to the other account and share it there without the person.
+            3. On every computer, disconnect the old share in the sync program and **then** rename the old folder on the computer. Don't delete it. Some sync programs delete it themselves when disconnecting, so make a copy beforehand.
+            4. On every computer, set up the new folder under exactly the same path as before, because the app can't switch to another one. Open the app again only when the folder is complete there.
+            5. Keep the old folder or the copy until all devices show each other's latest changes through the new folder.
+        - **It is your own second device, and you remove it yourself:** your computer still needs the folder. It is enough to change the password and sign the device out, if it is certainly signed out at the cloud provider afterwards. If you aren't sure, your old account has to lose its access, even if another board device does the remaining steps. Only then go on with step 3:
+            - **The folder belongs to your old account:** sharing it with a new account is not enough. Move it to another account as in the first special case, and don't share it with your old one.
+            - **It belongs to someone else:** have it shared with a new cloud account of yours. Wait until your sync program has finished, close the app and switch over your computer as in the first special case, points 3 to 5. Then have your old account's access taken away.
     3. Wait until the sync program on **your** computer has finished, then click **Synchronize now**.
-3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now. The dialog **Remove device** names a suitable role and leads you to **Change role**. If it says that no role fits, the earlier changes can't be kept completely in the app.
+3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now. Use the role the dialog **Remove device** names; it also leads you to **Change role**. After several changes another role may cover too little, even if the app accepts it. The dialog then goes on warning about earlier permissions: don't remove the device yet, but give it the role the dialog names now. If it says that no role fits, the earlier changes can't be kept completely in the app.
 
-    Use the **board** role only if the former role is not enough or you don't know it. If the app refuses the former role, it is not enough. Example: a treasurer was made a secretary. The reason for this caution: with the board role, the keys to all data are then in the folder for the device, and you need the emergency key (step 5).
+    Use the **board** role only if the dialog names it. Example: a treasurer was made a secretary. The reason for this caution: with the board role, the keys to all data are then in the folder for the device, and you need the emergency key (step 5).
 
     Give the role back only on an **updated** board device. With a modified app the device can have prepared changes for the new role beforehand. They do not become valid if the current app gives the role. If an [older app version](../migration/versionshinweise.md#next-version-give-roles-only-on-updated-board-devices) gives the role, they do.
 
 4. **Remove the device** right after that, also on an updated board device. If the dialog led you to **Change role**, a reminder under **People & devices** stays until the device is removed or you dismiss it.
+
+    If the folder moved in step 2, check on **every** device under **People & devices** after the next sync that the device is shown as "removed". If it isn't, that computer may still use the old folder: close the app there and switch it over as in step 2.
+
 5. **[Use the emergency key once more](notfallschluessel.md#after-removing-a-board-device)** if the device ever had the board role, even if only briefly in step 3. Check these two points first, because the emergency key confirms the present state:
     - Is there a device under **People & devices** that you don't know? Then remove it.
     - Does the **Roles** tab match the [table of device roles](../erste-schritte/rollen.md#device-roles-in-collaboration)? If not, after using the emergency key proceed as in step 7 under [Several device lists](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
-6. **Check all areas the device could ever edit before step 3**, those it had lost and those of the smaller role. Changes the device wasn't allowed to make can have become valid there, because with a modified app it could go on using its old permissions. The app can't tell them apart from permitted ones. If an older app version gave the role in step 3, or if the device could still reach the folder afterwards, check **all areas of the new role**. With the board role these are members, contact details, bank details, finances and inventory.
+6. **Check all areas the device could ever edit before step 3**, those it had lost and those of the smaller role. Changes the device wasn't allowed to make can have become valid there, because with a modified app it could go on using its old permissions. The app can't tell them apart from permitted ones. If an older app version gave the role in step 3, or if the device could still reach the folder afterwards, check **all areas of the new role**, so with the board role all five:
+    - **Members:** also groups, sections, club positions, households, honours, qualifications, tasks, events, attendance, assemblies and resolutions
+    - **Contact details:** also guardians
+    - **Bank details:** also SEPA mandates, direct debit runs, the club's SEPA creditor details and bank details of transactions
+    - **Finances:** also fees, fee models, donors, donation receipts and the club's data for them in the settings
+    - **Inventory:** also loans, inspections and maintenance
+
+    Also check whether entries are **missing**. The history doesn't show what another device changed or deleted: compare with your records or earlier lists. Only [final erasures](loeschungen.md) are kept in a list by the app.
+
 7. **Share the folder again only if the old device can't reach it in the wrong hands.** The keys from step 3 remain there. With them, the old device can read everything up to the removal that the restored role may see, so with the board role everything.
     - **You no longer trust the person:** their access stays withdrawn **for good**.
-    - **The device is lost or stolen:** share the folder only once the device is certainly signed out at the cloud provider. If you aren't sure, share it only with a new cloud account of the person.
+    - **The device is lost, stolen, sold or passed on:** share the folder only once the device is certainly signed out at the cloud provider. If you aren't sure, share it only with a new cloud account of the person.
     - **The person still has the device, and you trust them:** you can share the folder again.
 
     Then [invite the person with the right role](#inviting-a-person). If they join on the same computer, the same applies as under [A role with fewer permissions](#a-role-with-fewer-permissions).

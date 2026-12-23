@@ -40,7 +40,7 @@
     Im Moment nicht gleichzeitig mit Zusammenarbeit – pro Gerät wird ein Verein unterstützt. Im lokalen Modus kannst du in den [Einstellungen](../funktionen/einstellungen.md) zwischen Datenbankdateien wechseln.
 
 ??? question "Ein Laptop wurde gestohlen. Was tun?"
-    Entferne das Gerät sofort unter [Personen & Geräte](../zusammenarbeit/personen-geraete.md#gerat-entfernen) und prüfe, ob eine Meldung an die Datenschutzaufsicht nötig ist (72 Stunden, Art. 33 DSGVO).
+    Ändere sofort das Passwort des Cloud-Kontos und melde das Gerät dort ab. Entferne es dann unter [Personen & Geräte](../zusammenarbeit/personen-geraete.md#gerat-entfernen); warnt der Dialog, lies dort zuerst nach. Hatte es jemals die Rolle Vorstand, braucht ihr danach den [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats). Prüfe außerdem, ob eine Meldung an die Datenschutzaufsicht nötig ist (72 Stunden, Art. 33 DSGVO).
 
 ## Probleme melden
 
