@@ -87,6 +87,13 @@ components:
             Those of `unknownScopes` this computer may not read. Syncing here
             does not help.
           items: { type: string }
+        stoppedScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` in which this computer stopped reading the
+            changes of the device, since a file could not be verified several
+            times. Syncing here does not help either.
+          items: { type: string }
       required:
       - error
       additionalProperties: false
@@ -1800,6 +1807,13 @@ components:
           description: |
             Those of `unknownScopes` this computer may not read. Syncing here
             does not help.
+          items: { type: string }
+        stoppedScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` in which this computer stopped reading the
+            changes of the device, since a file could not be verified several
+            times. Syncing here does not help either.
           items: { type: string }
       required: [deviceId, person, role, active, me]
     RevokeDeviceRequest:

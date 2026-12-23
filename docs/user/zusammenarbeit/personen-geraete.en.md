@@ -57,7 +57,7 @@ If the new role would no longer let the device edit an area, Open ClubManager do
 
 **Could the device edit more at some time in the past than it can now?** Then the dialog warns you. In this case don't follow the steps below, but the section [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) Otherwise earlier changes are lost, even if you trust the person.
 
-1. **Sync once more**, as long as you trust the person. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, remove the device at once.
+1. **Sync once more**, as long as you trust the person. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, skip this step. If the dialog warns when removing the device that your computer does not know all changes, follow [This computer does not know all changes](#this-computer-does-not-know-all-changes).
     1. The person waits until their device shows **"Everything is in sync"**. This only means that their changes are in the folder on their computer.
     2. Wait until the sync program of the folder (such as Nextcloud or OneDrive) has finished on **both** computers.
     3. Click **Synchronize now** on your device.
@@ -154,10 +154,11 @@ This is how the changes are kept:
 1. **If the device is lost or stolen, or you no longer trust the person: first take away the device's access to the shared folder.** Change the password of the cloud account and sign the device out there. For a network drive, change the login details. Then you can synchronize without hurry.
 2. **If the person still has the device and you trust them:** let it synchronize once more, and wait until the sync program has finished on both computers.
 3. **Synchronize completely.** Wait until the sync program of the folder has finished on your computer, and click **Synchronize now** in the dialog. If the warning disappears, you can remove the device.
-4. **If the warning stays**, remove the device from another board device that may see these areas and is completely in sync. If the dialog says that this computer may not see an area, this is the only way.
+4. **If the warning stays**, remove the device from another board device that may see these areas and is completely in sync. If the dialog says that this computer may not see an area or could not verify a file several times, this is the only way. Synchronizing does not help then.
+5. **If the warning stays there as well**, the device itself can be the cause: with a modified app the warning can be triggered on purpose. Then don't wait any longer and remove it anyway.
 
 **If it has to be quick**, for example because synchronizing does not work, you can still remove the device. **Remove anyway** only works once you explicitly confirm the possible loss. If an area is added meanwhile, the dialog asks again.
 
-If you have just [given the device its former role back](#was-the-role-already-reduced-earlier), the unknown changes can also be ones it prepared with a modified app. Synchronizing makes them valid. Afterwards check all areas the device can edit with this role.
+If you have just [given the device its former role back](#was-the-role-already-reduced-earlier) and **synchronized completely before that**, do not synchronize again now: this can make changes valid which the device prepared with a modified app. Confirm the possible loss and remove the device at once. If you did not synchronize before, follow the steps above. In any case, afterwards check all areas the device could edit with this role.
 
 Board devices with an older app version go on removing devices **without a warning**. Update them first.

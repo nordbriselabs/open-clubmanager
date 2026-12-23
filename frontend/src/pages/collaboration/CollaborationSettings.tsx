@@ -151,7 +151,8 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     const [acceptedUnknown, setAcceptedUnknown] = useState<string[]>([]);
     const [refused, setRefused] = useState(false);
     const [syncing, setSyncing] = useState(false);
-    const [syncResult, setSyncResult] = useState('');
+    // Shown only in the dialog of the device it was started for.
+    const [syncResult, setSyncResult] = useState<{ deviceId: string; text: string } | null>(null);
     // roleFor gets a role back only to be removed right after; restored: ids of the devices that have it now.
     const [restoring, setRestoring] = useState(false);
     const [restored, setRestored] = useState(storedRestored);
@@ -189,7 +190,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         setAcceptedLost([]);
         setAcceptedUnknown([]);
         setRefused(false);
-        setSyncResult('');
+        setSyncResult(null);
         // What this computer knows changes with every sync.
         void reloadDevice(d.deviceId);
     };
@@ -219,15 +220,24 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     // The device can be removed meanwhile, and also if this never succeeds.
     const syncForRemoval = async () => {
         if (!removing) return;
+        const { deviceId } = removing;
         setSyncing(true);
-        let result = t('collaboration.unknown.still');
+        setSyncResult(null);
+        let error: string | undefined;
         try {
-            await syncNow();
+            // A failed sync is answered with a status that says why.
+            const st = await syncNow();
+            if (st.syncBlocked) error = t('collaboration.errors.SYNC_BLOCKED');
+            else if (st.storageError) error = t('collaboration.errors.STORAGE_MISSING');
+            else if (st.aclFork) error = t('collaboration.errors.ACL_FORK');
+            else error = st.lastError;
         } catch (e) {
-            result = t('collaboration.unknown.syncFailed', { error: errorText(e) });
+            error = errorText(e);
         }
-        await reloadDevice(removing.deviceId);
-        setSyncResult(result);
+        const device = await reloadDevice(deviceId);
+        let text = t(device ? 'collaboration.unknown.still' : 'collaboration.unknown.notReloaded');
+        if (error) text = t('collaboration.unknown.syncFailed', { error });
+        setSyncResult({ deviceId, text });
         setSyncing(false);
         refresh();
     };
@@ -251,10 +261,11 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                 setRemoving({
                     ...(now ?? removing), formerWriteScopes: e.loss.lostScopes ?? [],
                     unknownScopes: e.loss.unknownScopes ?? [], unreadableScopes: e.loss.unreadableScopes ?? [],
+                    stoppedScopes: e.loss.stoppedScopes ?? [],
                 });
                 setAcceptedLost([]);
                 setAcceptedUnknown([]);
-                setSyncResult('');
+                setSyncResult(null);
                 setRefused(true);
                 return;
             }
@@ -376,8 +387,9 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                                 {unknownScopes.length > 0 && (
                                     <RevokeUnknownWarning
                                         deviceLabel={deviceLabel(removing)} name={removing.person} unknownScopes={unknownScopes}
-                                        unreadableScopes={removing.unreadableScopes ?? []} restored={restored.includes(removing.deviceId)}
-                                        syncing={syncing} syncResult={syncResult} onSync={syncForRemoval}
+                                        unreadableScopes={removing.unreadableScopes ?? []} stoppedScopes={removing.stoppedScopes ?? []}
+                                        restored={restored.includes(removing.deviceId)} syncing={syncing}
+                                        syncResult={syncResult?.deviceId === removing.deviceId ? syncResult.text : ''} onSync={syncForRemoval}
                                     />
                                 )}
                                 {lostScopes.length > 0 && (

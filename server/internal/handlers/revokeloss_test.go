@@ -154,6 +154,17 @@ func TestRevokeLossOverHTTP(t *testing.T) {
 			t.Errorf("%v: %d %s", body, code, text)
 		}
 	}
+	// A stopped stream is named apart: syncing does not help there.
+	if _, err := admin.api.conn.Exec(`INSERT INTO sync_streams (device_id, scope, status, failures) VALUES (?, 'finance', 'quarantined', 3)
+		ON CONFLICT (device_id, scope) DO UPDATE SET status = 'quarantined', failures = 3`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, target := list(); target.StoppedScopes == nil || !slices.Equal(*target.StoppedScopes, unknown) {
+		t.Errorf("stopped: %+v", target.StoppedScopes)
+	}
+	if code, text := admin.call(http.MethodPost, path, "{}"); code != http.StatusConflict || !strings.Contains(text, `"stoppedScopes":["finance"]`) {
+		t.Errorf("stopped: %d %s", code, text)
+	}
 	if code, text := admin.call(http.MethodPost, path, encode(map[string]any{"acceptedLostScopes": lost, "acceptedUnknownScopes": unknown})); code != http.StatusNoContent {
 		t.Fatalf("with consent: %d %s", code, text)
 	}

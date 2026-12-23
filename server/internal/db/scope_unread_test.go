@@ -31,8 +31,20 @@ func TestScopeUnreadMigration(t *testing.T) {
 	if _, err := conn.Exec(`INSERT INTO sync_scopes (scope, snapshot, hash, loaded_at, accepted, assumed) VALUES ('finance', 'a.snap', 'h', '2026-12-01', 'own', '{}')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, status, failures) VALUES ('dev-b', 'finance', 2, 'sha256:x', 'quarantined', 3)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := provider.UpTo(ctx, 48); err != nil {
 		t.Fatalf("migrate: %v", err)
+	}
+	const stream = `SELECT device_id || seq || hash || status || failures FROM sync_streams`
+	const wantStream = "dev-b2sha256:xquarantined3"
+	var fault int
+	if err := conn.QueryRow(`SELECT signed_fault FROM sync_streams`).Scan(&fault); err != nil || fault != 0 {
+		t.Errorf("signed_fault %d, %v", fault, err)
+	}
+	if _, err := conn.Exec(`UPDATE sync_streams SET signed_fault = 2`); err == nil {
+		t.Error("accepted an unknown fault")
 	}
 	const row = `SELECT scope || snapshot || hash || loaded_at || accepted || assumed FROM sync_scopes`
 	const want = "financea.snaph2026-12-01own{}"
@@ -55,5 +67,8 @@ func TestScopeUnreadMigration(t *testing.T) {
 	}
 	if err := conn.QueryRow(row).Scan(&got); err != nil || got != want {
 		t.Errorf("after down: %q, %v", got, err)
+	}
+	if err := conn.QueryRow(stream).Scan(&got); err != nil || got != wantStream {
+		t.Errorf("stream after down: %q, %v", got, err)
 	}
 }

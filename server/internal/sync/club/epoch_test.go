@@ -151,11 +151,13 @@ func TestRepeatRevocationAfterLosingFork(t *testing.T) {
 			s.a.refresh()
 			s.a.recover(s.kit, y.Hash())
 			target := tc.target(s)
+			// a left its branch and has not synced since (§17.4).
+			agreed := AcceptUnknown(db.Scopes...)
 			if tc.withKit {
-				if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, target.dev.ID, nil); err != nil {
+				if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, target.dev.ID, nil, agreed); err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := s.a.club.Revoke(ctx, target.dev.ID, nil); err != nil {
+			} else if _, err := s.a.club.Revoke(ctx, target.dev.ID, nil, agreed); err != nil {
 				t.Fatal(err)
 			}
 			head := s.a.club.Head()

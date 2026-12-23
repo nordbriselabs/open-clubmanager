@@ -661,6 +661,9 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		headVersion, headHash, status); err != nil {
 		return nil, err
 	}
+	if err := c.markUnread(ctx, tx, head); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

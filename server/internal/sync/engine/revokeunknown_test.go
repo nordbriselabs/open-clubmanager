@@ -101,6 +101,17 @@ func (c *unknownClub) recover() {
 	c.x.attach(v)
 }
 
+// stop lets x sync until w's finance stream is quarantined.
+func (c *unknownClub) stop() {
+	c.t.Helper()
+	for range DefaultMaxAttempts {
+		c.x.sync()
+	}
+	if st, seq := c.x.stream(c.w.dev.ID, fin); st != StatusQuarantined || seq != 1 {
+		c.t.Fatalf("setup: stream %s at %d", st, seq)
+	}
+}
+
 func (c *unknownClub) state() (files map[string]string, rows string, head [32]byte) {
 	c.t.Helper()
 	list, err := c.mem.List(ctx, "")
@@ -144,7 +155,7 @@ func (c *unknownClub) refused(revoke func(c *unknownClub, opts ...club.RevokeOpt
 	v, err := revoke(c, opts...)
 	var loss *club.ChangeLossError
 	if v != nil || !errors.As(err, &loss) || !slices.Equal(loss.Scopes, want.Scopes) || !slices.Equal(loss.Unknown, want.Unknown) ||
-		!slices.Equal(loss.Unreadable, want.Unreadable) {
+		!slices.Equal(loss.Unreadable, want.Unreadable) || !slices.Equal(loss.Stopped, want.Stopped) {
 		c.t.Fatalf("revoked %v, %v; want %v", v != nil, err, &want)
 	}
 	files2, rows2, head2 := c.state()
@@ -209,16 +220,43 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 			c.mem.Put(c.path(2), []byte("still syncing"))
 			c.x.sync()
 		}, want: unknown(fin), cutoff: 1},
-		// Its last valid segment is where such a stream is to end.
-		{name: "stream quarantined", setup: func(c *unknownClub) {
+		// A file that arrived only in part stops the stream after some syncs,
+		// but says nothing about how far it goes.
+		{name: "stream quarantined at half a file", setup: func(c *unknownClub) {
 			c.recover()
-			c.mem.Put(c.path(2), []byte("broken"))
-			for range DefaultMaxAttempts {
-				c.x.sync()
+			raw, err := c.mem.Get(ctx, c.path(2))
+			if err != nil {
+				c.t.Fatal(err)
 			}
-			if st, _ := c.x.stream(c.w.dev.ID, fin); st != StatusQuarantined {
-				c.t.Fatalf("setup: stream %s", st)
+			c.mem.Put(c.path(2), raw[:len(raw)/2])
+			c.stop()
+		}, want: club.ChangeLossError{UnknownScopes: club.UnknownScopes{Unknown: []db.Scope{fin}, Stopped: []db.Scope{fin}}}, cutoff: 1},
+		// It read the scope once, but not what was written while it could not.
+		{name: "read access lost and given back", setup: func(c *unknownClub) {
+			second, err := c.mem.Get(ctx, c.path(2))
+			if err != nil {
+				c.t.Fatal(err)
 			}
+			if err := c.mem.Delete(ctx, c.path(2)); err != nil {
+				c.t.Fatal(err)
+			}
+			c.recover()
+			c.x.sync()
+			c.a.refresh()
+			c.a.lowerRole(c.x, acl.RoleCoach)
+			c.x.sync()
+			c.mem.Put(c.path(2), second)
+			if _, err := c.a.club.ChangeRole(ctx, c.x.dev.ID, acl.RoleBoard); err != nil {
+				c.t.Fatal(err)
+			}
+		}, want: unknown(bank, fin), cutoff: 1},
+		// The device signed an invalid segment: nobody goes on behind it, and its
+		// last valid segment is where the stream is to end.
+		{name: "stream quarantined at a signed fault", setup: func(c *unknownClub) {
+			c.recover()
+			c.mem.Put(c.path(2), c.w.craft(craft{scope: fin, seq: 2, prev: &c.hashes[0], plain: []byte("no ops"),
+				ops: []op.Op{transactionOp("t2", "0000019a1b2c-0002", "income")}}))
+			c.stop()
 		}, cutoff: 1},
 		// The base is loaded and the first segment applied, and no stream shows
 		// that the sync stopped there. It goes on failing.
@@ -345,6 +383,46 @@ func TestRevokeUnknownAndFormerRights(t *testing.T) {
 			}
 			c.wantKept(0)
 		})
+	}
+}
+
+// After a branch of the ACL was left (§8.3) the positions are still those of
+// that branch: here a segment that was void there counts now. Until the next
+// sync has checked that, the app asks, also if the revocation itself is what
+// takes over the other branch.
+func TestRevokeAsksAfterBranchLeft(t *testing.T) {
+	for name, revoke := range map[string]func(d *node, kit, device string, opts ...club.RevokeOption) (*acl.Version, error){
+		"Revoke": func(d *node, _, device string, opts ...club.RevokeOption) (*acl.Version, error) {
+			return d.club.Revoke(ctx, device, nil, opts...)
+		},
+		"RevokeWithRoot": func(d *node, kit, device string, opts ...club.RevokeOption) (*acl.Version, error) {
+			return d.club.RevokeWithRoot(ctx, kit, device, nil, opts...)
+		},
+	} {
+		for _, refresh := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, refresh before %v", name, refresh), func(t *testing.T) {
+				s, member := voidThenCounts(t)
+				if refresh {
+					s.d.refresh()
+				}
+				v, err := revoke(s.d, s.a.kit, s.c.dev.ID)
+				var loss *club.ChangeLossError
+				if v != nil || !errors.As(err, &loss) || !slices.Equal(loss.Unknown, db.Scopes) || !s.d.club.Head().Device(s.c.dev.ID).Active() {
+					t.Fatalf("while the check is due: revoked %v, %v", v != nil, err)
+				}
+				s.d.sync()
+				if v, err = revoke(s.d, s.a.kit, s.c.dev.ID); err != nil {
+					t.Fatal(err)
+				}
+				if cut := v.Device(s.c.dev.ID).Cutoff[core]; cut.Seq != 1 {
+					t.Errorf("cutoff %+v, want 1", cut)
+				}
+				syncAll(s.a, s.d)
+				if !s.a.has(member) || !s.d.has(member) {
+					t.Error("the member is gone")
+				}
+			})
+		}
 	}
 }
 

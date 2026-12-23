@@ -57,7 +57,7 @@ Dürfte das Gerät mit der neuen Rolle in einem Bereich nichts mehr bearbeiten, 
 
 **Durfte das Gerät früher schon einmal mehr bearbeiten als jetzt?** Dann warnt dich der Dialog. Folge in diesem Fall nicht den Schritten unten, sondern dem Abschnitt [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Sonst gehen frühere Änderungen verloren, auch wenn ihr der Person vertraut.
 
-1. **Noch einmal abgleichen**, solange ihr der Person vertraut. Was beim Entfernen noch nicht auf deinem Gerät angekommen ist, geht verloren. Vertraut ihr der Person nicht mehr, entfernt das Gerät sofort.
+1. **Noch einmal abgleichen**, solange ihr der Person vertraut. Was beim Entfernen noch nicht auf deinem Gerät angekommen ist, geht verloren. Vertraut ihr der Person nicht mehr, überspringt diesen Schritt. Warnt der Dialog beim Entfernen, dass dein Computer nicht alle Änderungen kennt, geht nach [Dieser Computer kennt nicht alle Änderungen](#dieser-computer-kennt-nicht-alle-anderungen) vor.
     1. Die Person wartet, bis auf ihrem Gerät **„Alles synchronisiert“** steht. Das heißt nur, dass ihre Änderungen im Ordner auf ihrem Computer liegen.
     2. Wartet, bis das Sync-Programm des Ordners (z. B. Nextcloud oder OneDrive) auf **beiden** Computern fertig ist.
     3. Klicke auf deinem Gerät auf **Jetzt synchronisieren**.
@@ -154,10 +154,11 @@ So bleiben die Änderungen erhalten:
 1. **Ist das Gerät verloren oder gestohlen, oder vertraut ihr der Person nicht mehr: Entzieht dem Gerät zuerst den Zugriff auf den gemeinsamen Ordner.** Ändert das Passwort des Cloud-Kontos und meldet das Gerät dort ab. Bei einem Netzlaufwerk ändert ihr die Zugangsdaten. Dann könnt ihr in Ruhe abgleichen.
 2. **Hat die Person das Gerät noch und vertraut ihr ihr:** Lasst es noch einmal synchronisieren und wartet, bis das Sync-Programm auf beiden Computern fertig ist.
 3. **Vollständig abgleichen.** Warte, bis das Sync-Programm des Ordners auf deinem Computer fertig ist, und klicke im Dialog auf **Jetzt synchronisieren**. Verschwindet die Warnung, kannst du das Gerät entfernen.
-4. **Bleibt die Warnung**, entfernt das Gerät von einem anderen Vorstandsgerät aus, das diese Bereiche sehen darf und vollständig abgeglichen ist. Steht im Dialog, dass dieser Computer einen Bereich nicht sehen darf, geht nur dieser Weg.
+4. **Bleibt die Warnung**, entfernt das Gerät von einem anderen Vorstandsgerät aus, das diese Bereiche sehen darf und vollständig abgeglichen ist. Steht im Dialog, dass dieser Computer einen Bereich nicht sehen darf oder eine Datei mehrmals nicht prüfen konnte, geht nur dieser Weg. Abgleichen hilft dann nicht.
+5. **Bleibt die Warnung auch dort**, kann das Gerät selbst die Ursache sein: Mit einer veränderten App lässt sie sich absichtlich auslösen. Wartet dann nicht länger und entfernt es trotzdem.
 
 **Muss es schnell gehen**, zum Beispiel weil der Abgleich nicht klappt, könnt ihr das Gerät trotzdem entfernen. **Trotzdem entfernen** geht erst, wenn du den möglichen Verlust ausdrücklich bestätigst. Kommt inzwischen ein Bereich dazu, fragt der Dialog noch einmal.
 
-Habt ihr dem Gerät eben erst [seine frühere Rolle zurückgegeben](#wurde-die-rolle-fruher-schon-verkleinert), können die unbekannten Änderungen auch solche sein, die es mit einer veränderten App vorbereitet hat. Mit dem Abgleich werden sie gültig. Prüft danach alle Bereiche, die es mit dieser Rolle bearbeiten darf.
+Habt ihr dem Gerät eben erst [seine frühere Rolle zurückgegeben](#wurde-die-rolle-fruher-schon-verkleinert) und **vorher vollständig abgeglichen**, synchronisiert jetzt nicht noch einmal: Dabei können Änderungen gültig werden, die das Gerät mit einer veränderten App vorbereitet hat. Bestätigt den möglichen Verlust und entfernt das Gerät sofort. Habt ihr vorher nicht abgeglichen, geht nach den Schritten oben vor. Prüft danach in jedem Fall alle Bereiche, die es mit dieser Rolle bearbeiten durfte.
 
 Vorstandsgeräte mit einer älteren App-Version entfernen weiter **ohne Warnung**. Aktualisiert sie zuerst.

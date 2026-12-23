@@ -613,7 +613,7 @@ func (s *Service) Devices(ctx context.Context) ([]DeviceInfo, error) {
 	for i := range out {
 		d := &out[i]
 		d.FormerWrite = append([]db.Scope{}, acl.FormerWrite(chain, d.DeviceID)...)
-		d.Unknown = club.UnknownScopes{Unknown: []db.Scope{}, Unreadable: []db.Scope{}}
+		d.Unknown = club.UnknownScopes{Unknown: []db.Scope{}, Unreadable: []db.Scope{}, Stopped: []db.Scope{}}
 		if d.Me {
 			continue // it cannot be removed here
 		}
@@ -623,6 +623,7 @@ func (s *Service) Devices(ctx context.Context) ([]DeviceInfo, error) {
 		}
 		d.Unknown.Unknown = append(d.Unknown.Unknown, unknown.Unknown...)
 		d.Unknown.Unreadable = append(d.Unknown.Unreadable, unknown.Unreadable...)
+		d.Unknown.Stopped = append(d.Unknown.Stopped, unknown.Stopped...)
 	}
 	return out, nil
 }

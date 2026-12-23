@@ -185,10 +185,12 @@ export interface ClubDevice {
     unknownScopes?: string[];
     /** Those of `unknownScopes` this computer may not read: syncing here does not help. */
     unreadableScopes?: string[];
+    /** Those of `unknownScopes` in which this computer stopped reading its changes: syncing here does not help either. */
+    stoppedScopes?: string[];
 }
 
 /** The areas a removal is refused for (REVOKE_LOSES_CHANGES). */
-export type RevokeLoss = Pick<ErrorBody, 'lostScopes' | 'unknownScopes' | 'unreadableScopes'>;
+export type RevokeLoss = Pick<ErrorBody, 'lostScopes' | 'unknownScopes' | 'unreadableScopes' | 'stoppedScopes'>;
 
 interface ErrorBody {
     code?: string;
@@ -197,6 +199,7 @@ interface ErrorBody {
     lostScopes?: string[];
     unknownScopes?: string[];
     unreadableScopes?: string[];
+    stoppedScopes?: string[];
 }
 
 export interface ClubRole {

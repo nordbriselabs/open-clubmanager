@@ -1144,7 +1144,7 @@
             "roleLosesWrite": "With this role {{name}} could change less than now ({{areas}}). This is only possible by removing the device and inviting it again, because with a modified app it could otherwise go on using its old permissions.",
             "earlierRole": "“{{device}}” could change more in the past than it can now ({{areas}}). If you simply remove the device, all its earlier changes in these areas are lost. The next step shows how to keep them.",
             "adminRemoved": "After the removal, use the emergency key once more (Collaboration → Emergency). This is needed for every device that ever had the Board role. If you no longer trust {{name}} or the device is gone, block its access to the folder before you use the emergency key.",
-            "replaceStep1": "As long as you trust {{name}}: let the device “{{device}}” synchronize once more. Wait until the sync program of the folder has finished on both computers, then click “Synchronize now” on your device. Check that you can see the latest changes by {{name}}. Whatever has not arrived is lost. If you no longer trust {{name}}, remove the device at once.",
+            "replaceStep1": "As long as you trust {{name}}: let the device “{{device}}” synchronize once more. Wait until the sync program of the folder has finished on both computers, then click “Synchronize now” on your device. Check that you can see the latest changes by {{name}}. Whatever has not arrived is lost. If you no longer trust {{name}}, skip this step. If the app warns about unknown changes when you remove the device, it shows you what to do then.",
             "replaceStep2": "Remove the device.",
             "replaceStep3": "Invite {{name}} again with the role {{role}}. On the same computer the app needs a new database file with its full path for this (Settings → Database path).",
             "replaceNext": "Continue to removal",
@@ -1186,11 +1186,14 @@
                 "folder": "If the device is lost or stolen, or if you no longer trust {{name}}: first take away the device's access to the shared folder. Change the password of the cloud account and sign the device out there; for a network drive, change the login details. Then you can synchronize without hurry.",
                 "sync": "Wait until the sync program of the folder has finished on this computer, and click “Synchronize now”. If this warning disappears, you can remove the device.",
                 "elsewhere": "If the warning stays, remove the device from another board device that may see these areas and is completely in sync.",
-                "unreadable": "This computer may not see these areas: {{areas}}. Synchronizing does not help here. Remove the device from a board device that may see them and is completely in sync."
+                "unreadable": "This computer may not see these areas: {{areas}}. Synchronizing does not help here. Remove the device from a board device that may see them and is completely in sync.",
+                "stopped": "In these areas this computer could not verify a file of the device several times and has stopped reading: {{areas}}. Synchronizing does not help here. Remove the device from another board device that is completely in sync.",
+                "everywhere": "If the warning also stays on another board device that is completely in sync, the device itself can be the cause: with a modified app the warning can be triggered on purpose. Then don't wait any longer and remove it anyway."
             },
-            "restored": "You have just given the device a role back. The unknown changes can then also be ones it prepared with a modified app. Synchronizing makes them valid. Afterwards check all areas the device can change with this role.",
+            "restored": "You have just given the device a role back. If you synchronized completely before that, do not synchronize again now: this can make changes valid which the device prepared with a modified app. Confirm the possible loss and remove the device at once. If you did not synchronize before, follow the steps below. In any case, afterwards check all areas the device could change with this role.",
             "emergency": "If it has to be quick, you can still remove the device. Confirm the possible loss below.",
             "still": "The synchronization is done, but this computer still does not know all changes. Perhaps the sync program has not finished yet.",
+            "notReloaded": "The synchronization is done, but the list of devices could not be loaded. Close this dialog and open it again to see the new state.",
             "syncFailed": "The synchronization did not work: {{error}}",
             "accept": "I understand that changes of “{{device}}” this computer does not know can be lost in these areas: {{areas}}."
         },

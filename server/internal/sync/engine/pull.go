@@ -43,11 +43,23 @@ func (e *Engine) position(ctx context.Context, device string, s db.Scope) (posit
 
 // setStatus updates the status of a stream without moving its position.
 func (e *Engine) setStatus(ctx context.Context, device string, s db.Scope, status string, failures int, detail string) error {
+	return e.putStatus(ctx, device, s, status, failures, detail, false)
+}
+
+// quarantine stops a stream. signed tells whether a segment validly signed by
+// the stream's own device is at fault: then its last valid segment is known to
+// be the end. Any other file, e.g. one that arrived only in part, says nothing
+// about how far the stream goes, and a revocation asks first (§17.4).
+func (e *Engine) quarantine(ctx context.Context, device string, s db.Scope, failures int, detail string, signed bool) error {
+	return e.putStatus(ctx, device, s, StatusQuarantined, failures, detail, signed)
+}
+
+func (e *Engine) putStatus(ctx context.Context, device string, s db.Scope, status string, failures int, detail string, signed bool) error {
 	_, err := e.DB.ExecContext(ctx,
-		`INSERT INTO sync_streams (device_id, scope, seq, status, failures, detail) VALUES (?, ?, 0, ?, ?, ?)
+		`INSERT INTO sync_streams (device_id, scope, seq, status, failures, detail, signed_fault) VALUES (?, ?, 0, ?, ?, ?, ?)
 		 ON CONFLICT (device_id, scope) DO UPDATE SET status = excluded.status, failures = excluded.failures,
-		   detail = excluded.detail`,
-		device, s, status, failures, detail)
+		   detail = excluded.detail, signed_fault = excluded.signed_fault`,
+		device, s, status, failures, detail, signed)
 	return err
 }
 
@@ -188,6 +200,9 @@ type checked struct {
 	// authorized: signature, chain and rights are fine under the selected
 	// ACL chain (rules 1 to 5), whatever the verdict.
 	authorized bool
+	// signed: the signature of the stream's device over this very segment of
+	// the stream is valid (rules 1 to 3), whatever the verdict.
+	signed bool
 }
 
 // pullStream processes one stream strictly in seq order (§13.1 steps 2–3).
@@ -218,8 +233,8 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 		if err := e.baseForked(ctx, s, device, next, author); err != nil {
 			return err
 		}
-		return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
-			fmt.Sprintf("segment %d: prev is not the pinned snapshot's frontier", next))
+		return e.quarantine(ctx, device, s, pos.failures,
+			fmt.Sprintf("segment %d: prev is not the pinned snapshot's frontier", next), true)
 	}
 
 	// §13.2 rule 6: a device revoked in the latest ACL is accepted only up
@@ -262,7 +277,7 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			case wait:
 				return e.setStatus(ctx, device, s, StatusWaiting, pos.failures, reason)
 			case reject:
-				return e.fail(ctx, device, s, pos, reason)
+				return e.fail(ctx, device, s, pos, reason, false)
 			}
 		}
 	}
@@ -333,9 +348,9 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 					return err
 				}
 			}
-			return e.fail(ctx, device, s, pos, fmt.Sprintf("segment %d: %s", next, c.reason))
+			return e.fail(ctx, device, s, pos, fmt.Sprintf("segment %d: %s", next, c.reason), c.signed)
 		case fatal:
-			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures, fmt.Sprintf("segment %d: %s", next, c.reason))
+			return e.quarantine(ctx, device, s, pos.failures, fmt.Sprintf("segment %d: %s", next, c.reason), c.signed)
 		}
 		if fl != nil && fl.hash != "" && next == fl.seq && c.hash != fl.hash {
 			// Validly signed by device, yet not the segment the pinning admin
@@ -344,8 +359,8 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			if err := e.floorForked(ctx, s, device, *fl); err != nil {
 				return err
 			}
-			return e.setStatus(ctx, device, s, StatusQuarantined, pos.failures,
-				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next))
+			return e.quarantine(ctx, device, s, pos.failures,
+				fmt.Sprintf("segment %d: another hash than the floor of the enrollment checkpoint", next), true)
 		}
 		read = target{seq: next, hash: c.hash}
 		if c.verdict == void {
@@ -454,11 +469,12 @@ func (e *Engine) baseFork(ctx context.Context, head *acl.Version, device string,
 
 // fail counts a rejection of the next segment and quarantines the stream
 // after MaxAttempts consecutive ones (§13.2: a file still being synced
-// fails the signature check, so the device retries a few times first).
-func (e *Engine) fail(ctx context.Context, device string, s db.Scope, pos position, reason string) error {
+// fails the signature check, so the device retries a few times first). signed
+// is as for quarantine.
+func (e *Engine) fail(ctx context.Context, device string, s db.Scope, pos position, reason string, signed bool) error {
 	failures := pos.failures + 1
 	if failures >= e.maxAttempts() {
-		return e.setStatus(ctx, device, s, StatusQuarantined, failures, reason)
+		return e.quarantine(ctx, device, s, failures, reason, signed)
 	}
 	return e.setStatus(ctx, device, s, StatusWaiting, failures, "retrying: "+reason)
 }
@@ -504,9 +520,9 @@ func (e *Engine) checkCutoffPrefix(ctx context.Context, pos position, c acl.Cuto
 // waiting, void and rejected, so that every device reaches the same verdict.
 func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string, s db.Scope, seq uint64, prevHash string, raw []byte) (*checked, error) {
 	head := chain[len(chain)-1]
-	authorized := false
+	authorized, signed := false, false
 	no := func(v verdict, format string, args ...any) (*checked, error) {
-		return &checked{verdict: v, reason: fmt.Sprintf(format, args...), authorized: authorized}, nil
+		return &checked{verdict: v, reason: fmt.Sprintf(format, args...), authorized: authorized, signed: signed}, nil
 	}
 	f, err := segment.Parse(raw)
 	if err != nil {
@@ -537,6 +553,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		if err := f.Verify(pub); err != nil {
 			return no(reject, "%v", err)
 		}
+		signed = true
 	}
 	// Final acceptance needs the ACL chain the segment names (§13.2, last
 	// paragraph): its author may know a version this device has not seen, also
@@ -601,7 +618,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	// whether a value would be written, lose or wait on this device.
 	for i := range ops {
 		if err := replica.CheckValues(h.Schema, ops[i].T, ops[i].Set); err != nil {
-			return &checked{verdict: reject, reason: err.Error(), badValue: true, authorized: true}, nil
+			return &checked{verdict: reject, reason: err.Error(), badValue: true, authorized: true, signed: true}, nil
 		}
 	}
 	ops, err = upcastOps(h.Schema, ops)

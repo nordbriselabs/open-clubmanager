@@ -122,6 +122,7 @@ func collabError(w http.ResponseWriter, err error) {
 				out.LostScopes = scopeNames(loss.Scopes)
 				out.UnknownScopes = scopeNames(loss.Unknown)
 				out.UnreadableScopes = scopeNames(loss.Unreadable)
+				out.StoppedScopes = scopeNames(loss.Stopped)
 			}
 			writeJSON(w, m.status, out)
 			return
@@ -329,6 +330,7 @@ func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
 			DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName),
 			Role: d.Role, Active: d.Active, Me: d.Me, FormerWriteScopes: scopeNames(d.FormerWrite),
 			UnknownScopes: scopeNames(d.Unknown.Unknown), UnreadableScopes: scopeNames(d.Unknown.Unreadable),
+			StoppedScopes: scopeNames(d.Unknown.Stopped),
 		})
 	}
 	return out

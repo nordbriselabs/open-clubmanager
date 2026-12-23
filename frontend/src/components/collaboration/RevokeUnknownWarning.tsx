@@ -11,13 +11,15 @@ const GUIDE = {
 
 /**
  * Removing the device can lose its changes in `unknownScopes`, since this computer has not read all of them:
- * what that means and how to keep them. In `unreadableScopes`, a part of these, syncing here does not help.
+ * what that means and how to keep them. In `unreadableScopes` and `stoppedScopes`, parts of these, syncing here does
+ * not help.
  */
 export default function RevokeUnknownWarning(props: {
     deviceLabel: string;
     name: string;
     unknownScopes: string[];
     unreadableScopes: string[];
+    stoppedScopes: string[];
     /** The device got a role back only to be removed: what it prepared for that can be what is not known. */
     restored: boolean;
     syncing: boolean;
@@ -25,17 +27,18 @@ export default function RevokeUnknownWarning(props: {
     syncResult: string;
     onSync: () => void;
 }) {
-    const { deviceLabel, name, unknownScopes, unreadableScopes, restored, syncing, syncResult, onSync } = props;
+    const { deviceLabel, name, unknownScopes, unreadableScopes, stoppedScopes, restored, syncing, syncResult, onSync } = props;
     const { t, i18n } = useTranslation();
     const scopeNames = useScopeNames();
-    const syncHelps = unknownScopes.some((s) => !unreadableScopes.includes(s));
+    const syncHelps = unknownScopes.some((s) => !unreadableScopes.includes(s) && !stoppedScopes.includes(s));
     const steps = [
         t('collaboration.unknown.step.folder', { name }),
         t('collaboration.loss.step.lastSync', { name }),
         ...(syncHelps ? [t('collaboration.unknown.step.sync')] : []),
-        unreadableScopes.length > 0
-            ? t('collaboration.unknown.step.unreadable', { areas: scopeNames(unreadableScopes) })
-            : t('collaboration.unknown.step.elsewhere'),
+        ...(unreadableScopes.length > 0 ? [t('collaboration.unknown.step.unreadable', { areas: scopeNames(unreadableScopes) })] : []),
+        ...(stoppedScopes.length > 0 ? [t('collaboration.unknown.step.stopped', { areas: scopeNames(stoppedScopes) })] : []),
+        ...(syncHelps ? [t('collaboration.unknown.step.elsewhere')] : []),
+        t('collaboration.unknown.step.everywhere'),
     ];
 
     return (
@@ -45,12 +48,13 @@ export default function RevokeUnknownWarning(props: {
                     {t('collaboration.unknown.what', { device: deviceLabel, areas: scopeNames(unknownScopes) })}
                 </Typography>
             </Alert>
+            {/* Before the steps: here syncing can do harm. */}
+            {restored && <Alert severity="warning"><Typography variant="body2">{t('collaboration.unknown.restored')}</Typography></Alert>}
             <Alert severity="warning">
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{t('collaboration.loss.safeTitle')}</Typography>
                 <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 3 }}>
                     {steps.map((s) => <li key={s}><Typography variant="body2">{s}</Typography></li>)}
                 </Box>
-                {restored && <Typography variant="body2" sx={{ mt: 0.5 }}>{t('collaboration.unknown.restored')}</Typography>}
                 <Typography variant="body2" sx={{ mt: 0.5 }}>{t('collaboration.unknown.emergency')}</Typography>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
                     {syncHelps && (

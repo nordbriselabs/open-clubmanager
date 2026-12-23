@@ -20,7 +20,7 @@ type ChangeLossError struct {
 }
 
 func (e *ChangeLossError) Error() string {
-	return fmt.Sprintf("%v: former rights %v, position not known %v (no read access %v)", ErrRevokeLosesChanges, e.Scopes, e.Unknown, e.Unreadable)
+	return fmt.Sprintf("%v: former rights %v, position not known %v (no read access %v, stream stopped %v)", ErrRevokeLosesChanges, e.Scopes, e.Unknown, e.Unreadable, e.Stopped)
 }
 func (e *ChangeLossError) Unwrap() error { return ErrRevokeLosesChanges }
 
@@ -33,6 +33,10 @@ type UnknownScopes struct {
 	// Unreadable are those of Unknown this device may not read: syncing here
 	// does not help.
 	Unreadable []db.Scope
+	// Stopped are those of Unknown it may read, but in which it no longer
+	// tries to read the device's stream, since a file could not be verified
+	// several times. Syncing here does not help either.
+	Stopped []db.Scope
 }
 
 // RevokeOption is what the person accepted before a revocation.
@@ -76,6 +80,21 @@ func (c *Club) UnknownScopes(ctx context.Context, head *acl.ACL, deviceID string
 	return unknown, err
 }
 
+// markUnread records in tx which scopes this device may not read under head:
+// what others write there meanwhile passes it by, so its positions are not
+// known when it may read them again, until a sync has gone through them.
+func (c *Club) markUnread(ctx context.Context, tx *sql.Tx, head *acl.Version) error {
+	for _, s := range db.Scopes {
+		if head != nil && head.Perm(c.dev.ID, s).CanRead() {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE scope = ? AND unread = 0`, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // acceptedCutoff returns, for every scope deviceID may currently write, the
 // highest contiguous stream position this device has verified and accepted
 // from it, with the complete-file hash of that segment (§17.4 step 2,
@@ -84,11 +103,12 @@ func (c *Club) UnknownScopes(ctx context.Context, head *acl.ACL, deviceID string
 //
 // A scope is known if this device may read it, has a starting state it read on
 // from at least once, waits for no rebuild and no floor of its enrollment
-// checkpoint, and if the stream of deviceID does not wait for anything. Then
-// {0, null} means that no change of the device counts. A quarantined stream is
-// known: ending it at its last valid segment is how it is resolved. All of it
-// is read from the database, so it also holds before the first sync and after
-// a restart.
+// checkpoint, if no check after leaving a branch of the ACL is due (§8.3), and
+// if the stream of deviceID neither waits nor was stopped by a file that proves
+// nothing. Then {0, null} means that no change of the device counts. A stream
+// stopped by a segment its own device signed is known: ending it at its last
+// valid segment is how it is resolved. All of it is read from the database, so
+// it also holds before the first sync and after a restart.
 func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID string) (map[db.Scope]acl.Cutoff, UnknownScopes, error) {
 	cutoff := map[db.Scope]acl.Cutoff{}
 	var unknown UnknownScopes
@@ -96,7 +116,7 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 		if !head.Perm(deviceID, s).CanWrite() {
 			continue
 		}
-		var read bool
+		var read, stopped bool
 		var seq uint64
 		var hash sql.NullString
 		// One statement: a sync may run at the same time.
@@ -104,10 +124,12 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 			`SELECT EXISTS (SELECT 1 FROM sync_scopes WHERE scope = ?1 AND unread = 0)
 			   AND NOT EXISTS (SELECT 1 FROM sync_rebuild_pending WHERE scope = ?1)
 			   AND NOT EXISTS (SELECT 1 FROM sync_checkpoint_floors WHERE scope = ?1 AND reached_at IS NULL)
-			   AND NOT EXISTS (SELECT 1 FROM sync_streams WHERE scope = ?1 AND device_id = ?2 AND status = 'waiting'),
+			   AND NOT EXISTS (SELECT 1 FROM sync_streams WHERE scope = ?1 AND device_id = ?2 AND status = 'waiting')
+			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due' AND hash NOT IN (SELECT hash FROM sync_acl)),
+			 EXISTS (SELECT 1 FROM sync_streams WHERE scope = ?1 AND device_id = ?2 AND status = 'quarantined' AND signed_fault = 0),
 			 COALESCE((SELECT seq FROM sync_streams WHERE scope = ?1 AND device_id = ?2), 0),
 			 (SELECT hash FROM sync_streams WHERE scope = ?1 AND device_id = ?2)`,
-			s, deviceID).Scan(&read, &seq, &hash); err != nil {
+			s, deviceID).Scan(&read, &stopped, &seq, &hash); err != nil {
 			return nil, UnknownScopes{}, err
 		}
 		cut := acl.Cutoff{}
@@ -118,8 +140,10 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 		readable := head.Perm(c.dev.ID, s).CanRead()
 		if !readable {
 			unknown.Unreadable = append(unknown.Unreadable, s)
+		} else if stopped {
+			unknown.Stopped = append(unknown.Stopped, s)
 		}
-		if !readable || !read {
+		if !readable || stopped || !read {
 			unknown.Unknown = append(unknown.Unknown, s)
 		}
 	}

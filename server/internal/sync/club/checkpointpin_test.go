@@ -95,7 +95,9 @@ func (m *node) complete(code string) *RefreshResult {
 	if st, err := m.club.EnterCheckpointCode(ctx, code); err != nil || st.State != CheckpointPinned {
 		m.t.Fatalf("%s code: %+v, %v", m.name, st, err)
 	}
-	return m.refresh()
+	r := m.refresh()
+	m.readAll() // what its first sync does
+	return r
 }
 
 // wrongCode returns code with its last digit changed.

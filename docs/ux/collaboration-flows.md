@@ -505,7 +505,10 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
     a last sync of the device, if it is still there and trusted; then „Jetzt
     synchronisieren“, with a button in the dialog. If the warning stays, the
     device is removed from another board device that may see these areas and is
-    in sync. For areas this computer may not see, only that way is offered.
+    in sync. For areas this computer may not see, or in which it stopped reading
+    after a file could not be verified several times, only that way is offered.
+    If the warning stays there as well, the device itself can be the cause and is
+    removed anyway.
   - After the sync the dialog shows what applies then. If the sync fails, it
     says why. The device can be removed at any time, also during a sync.
   - „Trotzdem entfernen“ needs its own checkbox, which is never set beforehand.
@@ -513,9 +516,10 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
   - Together with the loss of earlier changes, the dialog says that two things
     come together and which one to settle first. Each has its own checkbox. The
     role to give back is only suggested for the areas lost with a former role.
-  - If the device just got a role back, the dialog says that syncing can make
-    changes valid which the device prepared, and that these areas have to be
-    checked.
+  - If the device just got a role back, the dialog says before the steps: whoever
+    synced completely before that does not sync again, as this can make changes
+    valid which the device prepared, but confirms the loss and removes the device
+    at once. The areas have to be checked in any case.
 - For a device that has or had the role Vorstand the hint `adminRemoved` says that the
   recovery kit is used once more after the removal, and that a device that is
   gone or not trusted must not reach the folder any more by then (spec §17.3).

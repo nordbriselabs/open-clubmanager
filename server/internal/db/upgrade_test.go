@@ -359,6 +359,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	},
 	48: {
 		{table: "sync_scopes", where: map[string]any{"scope": "members.core"}, set: map[string]any{"unread": 1}},
+		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"signed_fault": 1}},
 	},
 }
 

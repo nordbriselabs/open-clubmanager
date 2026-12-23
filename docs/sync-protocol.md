@@ -2105,16 +2105,29 @@ nothing.
   - has no starting state for yet, for example after the recovery kit, after
     joining, or after a role that reads more,
   - has loaded a starting state for, but not read through once since then
-    (`sync_scopes.unread`), because the sync stopped in between,
+    (`sync_scopes.unread`), because the sync stopped in between; the same holds
+    after it could not read the scope for a while,
   - still has to rebuild (`sync_rebuild_pending`),
   - or has not read up to a floor of its enrollment checkpoint
     (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
     folder is then evidently incomplete;
-  - and also if the stream of the device itself is `waiting`.
+  - and also if the stream of the device itself is `waiting`, or `quarantined`
+    after failed attempts by a file without a valid signature of the device. Such
+    a file may just have arrived in part, and another device may have read on.
+    Syncing does not help then, as the stream is not read again.
+- In all scopes it is not known while the check after leaving a branch of the ACL
+  is due ([§8.3](#83-concurrent-acl-edits)): the position stems from the other
+  branch, and segments that were void there may count now. This also holds if the
+  refresh of the revocation itself takes over the selected branch. The next sync
+  does the check.
 - **Known** is it in every other scope. If nothing of the device counts there,
-  `{seq: 0, hash: null}` is right and nothing is asked. A `quarantined` stream is
-  known too: revoking the device at its last valid segment is how such a stream
-  is resolved.
+  `{seq: 0, hash: null}` is right and nothing is asked. A stream `quarantined` for
+  a segment the device itself validly signed (`sync_streams.signed_fault`) is
+  known too: the fault is proven, and revoking the device at its last valid
+  segment is how such a stream is resolved.
+- A device can keep its stream `waiting` everywhere on purpose, with a gap or a
+  very high ACL version. If the warning stays on another admin device that is in
+  sync as well, the person should not wait but agree to the loss.
 - The check reads the database directly before signing, not the report of the
   last sync. So it also holds before the first sync and after a restart.
 - With consent, the revocation always works, also if syncing never succeeds. A
@@ -2124,7 +2137,9 @@ nothing.
   from an admin device that may read the scope and is in sync. A stolen device
   first loses its access to the folder, so that there is time for this.
 - If the device was given a role back just before ([§17.3](#173-changing-a-role)),
-  a waiting stream can hold prepared segments. Syncing then makes them count. The
+  a waiting stream can hold prepared segments. Syncing then makes them count. So
+  if the admin device synced completely before it gave the role back, the person
+  does not sync again, but agrees to the loss and revokes the device at once. The
   club checks the content afterwards in any case.
 - Not covered is a position that is known but old, because the last sync was
   long ago or a backup was restored (step 3).

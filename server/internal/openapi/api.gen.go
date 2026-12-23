@@ -695,6 +695,11 @@ type ClubDevice struct {
 	Person            string    `json:"person"`
 	Role              string    `json:"role"`
 
+	// StoppedScopes Those of `unknownScopes` in which this computer stopped reading the
+	// changes of the device, since a file could not be verified several
+	// times. Syncing here does not help either.
+	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
+
 	// UnknownScopes Only in `GET /collaboration/devices`: the data areas an active
 	// device can change now, but whose changes by the device this computer
 	// has not read completely. Removing it could discard some of them
@@ -927,6 +932,11 @@ type ErrorResponse struct {
 	// §4.1) in which removing the device would discard all its earlier
 	// changes.
 	LostScopes *[]string `json:"lostScopes,omitempty"`
+
+	// StoppedScopes Those of `unknownScopes` in which this computer stopped reading the
+	// changes of the device, since a file could not be verified several
+	// times. Syncing here does not help either.
+	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
 
 	// UnknownScopes With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
 	// device could discard changes, since this computer has not read all
