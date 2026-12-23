@@ -4,6 +4,35 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – question mark in the database path
+
+**Affects:** only Linux and macOS, and only if a folder or file name in the database path contains a question mark
+**Effort:** about 5 minutes
+
+### What changes?
+
+Earlier versions cut the path off at the first question mark. For `/home/max/Club?/club.db` the database was therefore in the file `/home/max/Club`, and after a restart usually no database was open. From this version on, Open ClubManager uses exactly the path in the settings. If there is still a database under the shortened name, it opens none and creates no new one, so that your data does not seem to be lost. It moves and deletes nothing by itself.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. Do not set anything up again. If you enter the path, the error message names the file that was found.
+2. Close Open ClubManager.
+3. If there already is a file at the path in the settings, move it to another folder, together with the files of the same name ending in `-wal`, `-shm` and `-journal`. Delete it only once everything is correct.
+4. Move the file that was found to the path in the settings, in the example `/home/max/Club` to `/home/max/Club?/club.db`. If there are files of the same name ending in `-wal`, `-shm` or `-journal` next to it, move them too: `/home/max/Club-wal` to `/home/max/Club?/club.db-wal`. The `-wal` file can hold your latest changes.
+5. Start Open ClubManager and check that all data is there.
+
+### Collaboration
+
+The devices do not have to update at the same time.
+
+### Back to the old version
+
+Close Open ClubManager and move the database to a path without a question mark, together with the files of the same name ending in `-wal`, `-shm` and `-journal` and the subfolder `keys`. Then install the older version, set this path and restore the backup made before the update. Changes since the update are lost.
+
 ## Next version – the database path is a symbolic link
 
 **Affects:** only if the database path in the settings is or was a symbolic link, for example to an encrypted drive

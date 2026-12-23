@@ -4,6 +4,35 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – Fragezeichen im Datenbankpfad
+
+**Betrifft:** nur Linux und macOS, und nur, wenn im eingestellten Datenbankpfad ein Ordner- oder Dateiname ein Fragezeichen enthält
+**Aufwand:** ca. 5 Minuten
+
+### Was ändert sich?
+
+Frühere Versionen haben den Pfad am ersten Fragezeichen abgeschnitten. Für `/home/max/Verein?/club.db` lag die Datenbank deshalb in der Datei `/home/max/Verein`, und nach einem Neustart war meist keine Datenbank geöffnet. Ab dieser Version verwendet Open ClubManager genau den eingestellten Pfad. Liegt am abgeschnittenen Namen noch eine Datenbank, öffnet es keine und legt keine neue an, damit deine Daten nicht verloren scheinen. Es verschiebt oder löscht nichts von selbst.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+
+### Nach dem Update
+
+1. Richte nichts neu ein. Stellst du den Pfad ein, nennt die Fehlermeldung die gefundene Datei.
+2. Schließe Open ClubManager.
+3. Liegt am eingestellten Pfad schon eine Datei, verschiebe sie samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Lösche sie erst, wenn alles stimmt.
+4. Verschiebe die gefundene Datei an den eingestellten Pfad, im Beispiel `/home/max/Verein` nach `/home/max/Verein?/club.db`. Gibt es daneben Dateien mit demselben Namen und der Endung `-wal`, `-shm` oder `-journal`, verschiebe sie mit: `/home/max/Verein-wal` nach `/home/max/Verein?/club.db-wal`. In der `-wal`-Datei können deine letzten Änderungen stehen.
+5. Starte Open ClubManager und prüfe, ob alle Daten da sind.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden.
+
+### Zurück zur alten Version
+
+Schließe Open ClubManager und verschiebe die Datenbank an einen Pfad ohne Fragezeichen, samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien und dem Unterordner `keys`. Installiere dann die ältere Version, stelle diesen Pfad ein und spiele die Datensicherung von vor dem Update ein. Änderungen seit dem Update gehen dabei verloren.
+
 ## Nächste Version – Datenbankpfad ist ein symbolischer Link
 
 **Betrifft:** nur, wenn der eingestellte Datenbankpfad ein symbolischer Link ist oder war, etwa auf ein verschlüsseltes Laufwerk

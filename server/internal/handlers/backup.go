@@ -997,7 +997,7 @@ func consolidateCopy(ctx context.Context, copyPath string) {
 func openCopy(copyPath string) (*sql.DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "trusted_schema(0)")
-	return sql.Open("sqlite", copyPath+"?"+q.Encode())
+	return dbpkg.OpenExisting(copyPath, q)
 }
 
 func syncFile(path string) error {

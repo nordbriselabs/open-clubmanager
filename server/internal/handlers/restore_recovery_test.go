@@ -261,7 +261,9 @@ func TestRecoverInterruptedRestoreLeavesJournalAsideIfOneIsInTheWay(t *testing.T
 }
 
 func TestOpenCopyDoesNotTrustSchema(t *testing.T) {
-	conn, err := openCopy(filepath.Join(t.TempDir(), "copy.db"))
+	path := filepath.Join(t.TempDir(), "copy.db")
+	writeFiles(t, map[string]string{path: ""})
+	conn, err := openCopy(path)
 	if err != nil {
 		t.Fatal(err)
 	}

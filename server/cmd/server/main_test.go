@@ -2,16 +2,19 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -283,6 +286,53 @@ func TestStartThroughLink(t *testing.T) {
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 2 {
 				t.Errorf("files next to the link: %v, %v; want only the link and the folder", entries, err)
+			}
+		})
+	}
+}
+
+// An earlier version kept the database for "Verein?/club.db" in "Verein" (#616).
+// The start names that file and puts nothing at the path.
+func TestStartNamesMisplacedDatabase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // no such names there
+	}
+	for name, atPath := range map[string]map[string]string{
+		"nothing at the path":       {},
+		"an empty file at the path": {"club.db": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			root := t.TempDir()
+			folder, short := filepath.Join(root, "Verein?"), filepath.Join(root, "Verein")
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, folder, atPath)
+			database := databaseBytes(t)
+			writeFiles(t, root, map[string]string{"Verein": database})
+
+			port := freePort(t)
+			stop, result := start(t, testConfig(t, port, filepath.Join(folder, "club.db")), 0)
+			waitUntilTaken(t, port)
+			if _, err := setupStatus(port); err != nil {
+				t.Errorf("the app does not answer: %v", err)
+			}
+			stop <- syscall.SIGTERM
+			if err := waitFor(t, result); err != nil {
+				t.Errorf("run: %v", err)
+			}
+
+			if !strings.Contains(logged.String(), "stays closed") || !strings.Contains(logged.String(), short+" ") {
+				t.Errorf("the log does not name %s:\n%s", short, logged.String())
+			}
+			if got := readFiles(t, folder); !maps.Equal(got, atPath) {
+				t.Errorf("the start changed files: %s", describe(atPath, got))
+			}
+			if got, err := os.ReadFile(short); err != nil || string(got) != database {
+				t.Errorf("the database changed (%v)", err)
 			}
 		})
 	}

@@ -63,6 +63,10 @@ func CleanPath(p string) string {
 // If path is a symbolic link, all of this happens at its target (Locate), and
 // changes in a journal next to the link are taken over first
 // (TakeOverLinkJournal). A link that cannot be followed is an ErrLink.
+//
+// Only the file at path is ever opened or created. If SQLite cannot be given
+// exactly this path, the error is an ErrUnsafePath; if an earlier version kept
+// the database under a shortened name, it is an ErrMisplacedDatabase.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return open(ctx, path, nil)
 }
@@ -152,6 +156,13 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	if err != nil {
 		return nil, err
 	}
+	// Before anything is read or changed.
+	if _, err := DSN(loc.Path, nil); err != nil {
+		return nil, err
+	}
+	if err := checkMisplaced(loc, runtime.GOOS == "windows"); err != nil {
+		return nil, err
+	}
 	// Before anything reads the database, since its last changes may be there.
 	if err := TakeOverLinkJournal(ctx, loc); err != nil {
 		return nil, err
@@ -189,9 +200,16 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	// instead of failing when upgrading a read transaction.
 	q.Set("_txlock", "immediate")
 
-	// A plain path (no "file:" URI) keeps Windows paths and characters such as
-	// '#' working; the driver strips the query part before opening.
-	db, err := sql.Open("sqlite", path+"?"+q.Encode())
+	// Only a missing database is created. If the file is there now, but not when
+	// SQLite opens it, that is an error, not a new, empty database.
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		q.Set("mode", "rw")
+	}
+	dsn, err := DSN(path, q)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -271,12 +289,12 @@ func exists(path string) bool {
 }
 
 func readSchemaVersionReadOnly(ctx context.Context, path string, immutable bool) error {
-	return readSchemaVersionURI(ctx, readOnlyDSN(path, immutable))
+	return readSchemaVersion(ctx, path, readOnly(immutable))
 }
 
-// readOnlyDSN opens the database at path read-only (SQLITE_OPEN_READONLY),
+// readOnly are the options to open a database read-only (SQLITE_OPEN_READONLY),
 // with immutable=1 if immutable, without any pragma that changes the file.
-func readOnlyDSN(path string, immutable bool) string {
+func readOnly(immutable bool) url.Values {
 	q := url.Values{}
 	q.Set("mode", "ro")
 	if immutable {
@@ -285,7 +303,7 @@ func readOnlyDSN(path string, immutable bool) string {
 	q.Add("_pragma", "query_only(1)")
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
-	return fileURI(path) + "?" + q.Encode()
+	return q
 }
 
 // readSchemaVersionRecovering reads the schema version over a read-write
@@ -302,57 +320,7 @@ func readSchemaVersionRecovering(ctx context.Context, path string) error {
 	q.Add("_pragma", "query_only(1)")
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
-	return readSchemaVersionURI(ctx, fileURI(path)+"?"+q.Encode())
-}
-
-func readSchemaVersionURI(ctx context.Context, dsn string) error {
-	conn, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return err
-	}
-	conn.SetMaxOpenConns(1)
-	err = checkSchemaVersion(ctx, conn)
-	if cerr := conn.Close(); cerr != nil && err == nil {
-		err = cerr
-	}
-	return err
-}
-
-// fileURI turns a file-system path into an SQLite "file:" URI, which is
-// needed for the mode parameter.
-func fileURI(path string) string {
-	return slashPathURI(filepath.ToSlash(path), runtime.GOOS == "windows")
-}
-
-// slashPathURI builds the URI for a path with forward slashes. Characters
-// SQLite would read as part of the URI syntax are percent-encoded. A path
-// starting with "/" (Unix, or a Windows UNC path after ToSlash) gets an empty
-// authority so that it is not taken for a host. On Windows the
-// extended-length prefix ("//?/" after ToSlash, "//?/UNC/" for a share) is
-// dropped: SQLite hands the decoded path to its own Windows path handling,
-// which builds the long-path form itself where it needs one, and keeping
-// the prefix would percent-encode its '?'.
-func slashPathURI(p string, windows bool) string {
-	if windows {
-		if rest, ok := strings.CutPrefix(p, "//?/UNC/"); ok {
-			p = "//" + rest
-		} else if rest, ok := strings.CutPrefix(p, "//?/"); ok {
-			p = rest
-		}
-	}
-	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		switch c := p[i]; c {
-		case '%', '?', '#':
-			fmt.Fprintf(&b, "%%%02X", c)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	if strings.HasPrefix(p, "/") {
-		return "file://" + b.String()
-	}
-	return "file:" + b.String()
+	return readSchemaVersion(ctx, path, q)
 }
 
 // migrate applies the pending migrations to db after writing the copy made
