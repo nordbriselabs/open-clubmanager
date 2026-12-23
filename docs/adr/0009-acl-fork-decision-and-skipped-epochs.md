@@ -47,7 +47,8 @@ status.
   have it.
 - Exception: files that are byte for byte this device's own, of an attempt that
   never became an ACL version, are used again if all their recipients still get
-  the key.
+  the key. [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md),
+  section 2, narrows this exception.
 - Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
   branch if the device has it and a known version of that branch commits to it,
   else for one it has from an aborted attempt or creates. Free paths under the epoch are

@@ -8,7 +8,8 @@
   specification changes with the implementation.
 - **Builds on:** [ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md); makes
   its exception for own files of an aborted attempt (section 2) narrower: they are
-  never used for an epoch that starts because a device gains rights.
+  never used for an epoch that starts because a device gains rights, and otherwise
+  only while the epoch they were made under is still the current one.
   Corrects one line of
   [ADR 0010](0010-own-stream-after-lost-acl-branch.md), see "Context"
 
@@ -44,6 +45,7 @@ in it. The stricter section 2 below came out of the review and was not run.
 | 3 | **The planned rule misses rights that come from `admin`.** A secretary has `rw` on `members.core` already. When it becomes a board member, that scope would get no new epoch. A purge prepared before then counts (with the purge gate open), and a prepared snapshot of the scope is usable. | tested |
 | 4 | **The planned rule fails after an aborted attempt.** `rotate` uses the files of an own attempt again if all recipients remain. The raised device may have read its key file since that attempt. A segment prepared with it counts, whether the aborted change was the raise or the revocation of somebody else. | tested |
 | 4a | **It is not enough to look at who got a file in that attempt.** `ownAttempt` allows new recipients, and `rotate` then only adds the missing file. So a raised device without a stored file there may know the key all the same: another reader passed it on, or the device made the attempt itself for a scope its role may not read, and now raises itself with the kit. | read |
+| 4b | **An attempt from before the raise may also be used after it**, by a later revocation, if it lies in a higher epoch than the raise got. `rotate` does not look at when an attempt was made. The epoch number alone does not tell either: after a fork the current epoch may have the same number on both branches and be from a raise only on one. | read |
 | 5 | A segment whose epoch is not the one of the named version is void **before** the key is looked up. The stream goes on, also on a device without any key of that epoch. | tested |
 | 6 | A segment that names the right epoch waits on a device that has no key for it yet. With the key it is void if the key does not open it, and the stream goes on. | tested |
 | 7 | A segment that names a version still above the head waits and holds up its own stream, as today. Once the version exists, 5 and 6 apply. A rightful segment behind the prepared ones is applied. | tested |
@@ -56,8 +58,8 @@ in it. The stricter section 2 below came out of the review and was not run.
 
 **The planned way is confirmed, with two changes**: it also covers rights that
 come from `admin`, and an epoch that starts because of a raise always gets a new
-key, never the one of an aborted attempt. No file format and no rule for readers
-changes.
+key, never the one of an aborted attempt. Attempts from before a raise are not
+used after it either. No file format and no rule for readers changes.
 
 ### 1. When a new epoch starts
 
@@ -85,28 +87,59 @@ starts a new epoch in all six scopes, whatever it could write before.
 The new key goes to every reader in the new version, the raised device included,
 and to `root`. A device that newly reads `S` also gets the older keys, as today.
 
-### 2. The key is always new
+### 2. No key from before the raise
 
-If an epoch of `S` starts because of section 1, alone or together with a lost
-read access, an own aborted attempt (ADR 0009, section 2) MUST NOT be used again,
-**whoever its recipients were**. The key of the new epoch is always generated
-anew. If files of the attempt are still in the folder, its epoch is skipped like
-any other occupied one, and its key is never a current one.
+**For the raise itself the key is always new.** If an epoch of `S` starts because
+of section 1, alone or together with a lost read access, an own aborted attempt
+(ADR 0009, section 2) MUST NOT be used again, **whoever its recipients were**. The
+key of the new epoch is always generated anew. If files of the attempt are still in
+the folder, its epoch is skipped like any other occupied one, and its key is never
+a current one.
 
 - Neither the folder nor the locally stored texts show who knows the key of an
   aborted attempt (finding 4a), so the rule does not depend on them.
 - The exception of ADR 0009 stays only for changes in which no device gains
-  rights in that scope by section 1, for example a repeated revocation.
-- **Attempts in a higher epoch.** An attempt may lie above the epoch the raise
-  gets, if a skipped epoch became free again. A later revocation could then use
-  it, although its key is older than the raise. So a device that accepts a version
-  with a new current epoch of `S`, its own or somebody else's, MUST delete its
-  stored texts of all higher epochs of `S`, in the same transaction. This holds for
-  every device, not only the one that makes the raise, since any admin device may
-  hold such an attempt. The drafted keys stay, so these epochs count as used. That
-  costs at most further skipped epochs.
-- All other rules of ADR 0009 stay: files first, read back, then the ACL version.
-  If anything fails, no version is published.
+  rights in that scope by section 1, for example a repeated revocation. The next
+  rule limits it further.
+
+**After the raise no older attempt is used.** An attempt may lie above the epoch the
+raise gets, if a skipped epoch became free again. A later revocation could then
+use it, although its key is older than the raise (finding 4b). So every attempt is
+bound to the epoch it was made under:
+
+- With the texts of an attempt the device stores its **base**: the `key_checks`
+  entry of the current epoch of `S` in the version the attempt follows.
+- `rotate` MUST use an attempt again only if its base equals that entry in the
+  version it now follows. Otherwise the epoch is skipped if the folder has files
+  there, else used with a new key.
+- Texts without a base, stored by an app from before this rule, are never used
+  again.
+
+Why this is enough (read in the code, not run):
+
+- **The entry identifies the key, not only the number.** It is a hash of scope,
+  epoch and key, the key is random, and an entry never changes along a chain
+  (`checkEpochs`). Two branches with epoch 2 have different entries unless they
+  share that key.
+- **Keys only get younger along a chain.** The key of a raise is generated for it.
+  An attempt with that key as its base was made later, and so was its own key. The
+  same holds for every following epoch. So after the raise no current key is older
+  than the key of the raise.
+- **It does not depend on when a device learns of the raise.** Only the stored base
+  and the version followed count. That covers attempts on other admin devices, a
+  change of branch, an app update after the raise was accepted, and an open fork.
+  There `mutate` follows the chosen branch before the device has accepted it. Today
+  only `Recover` can do that; `RevokeWithRoot` follows the device's own branch.
+- **A repeated revocation still uses its own files**, as ADR 0009 intends: an
+  aborted attempt changes no version, so the base stays the same. That also holds
+  if a version without a new epoch of `S` came in between, such as an admission. If
+  a new epoch did come in between, the attempt is given up. That costs at most one
+  skipped epoch for each such attempt.
+- A device that may not read `S` can apply the rule too, since `key_checks` is
+  public.
+
+All other rules of ADR 0009 stay: files first, read back, then the ACL version. If
+anything fails, no version is published.
 
 **The limit of 64 skipped epochs** (ADR 0009, section 2). A raise aborted after its
 key files were written uses up one epoch per attempt and scope. If more than 64
@@ -117,9 +150,8 @@ revocation.
   folder can put files under more than 64 epochs at once (ADR 0009,
   "Consequences").
 - Removing these files does not always help. If the read-back of the key files
-  failed, or the texts were deleted as described above, the device keeps a draft
-  without texts. For this device the epoch then stays used even if the folder is
-  empty.
+  failed, or a backup was restored, the device keeps a draft without texts. For
+  this device the epoch then stays used even if the folder is empty.
 - The way out is to remove the files and make the change on **another admin device
   that has no such drafts**. A newly admitted one will do, since admitting a
   device starts no epoch.
@@ -133,8 +165,10 @@ epoch is the one of that version, and the committed key opens it. From the raise
 on, every version with the new right has the new epoch or a later one. By section 2
 the key of the new epoch is random and generated for the very attempt that is
 published, so it is in no file and on no device before that. The key of a later
-epoch is new as well, or comes from an attempt made after the raise was accepted.
-So the segment was made after the key files of the raise were written.
+epoch is younger still: it is new, or comes from an attempt whose base is an epoch
+from the raise on. So the segment was made after the key of the raise was
+generated. This holds as long as updated devices make the raise and the later
+changes (see "Older apps").
 
 | Prepared segment names | Result |
 |---|---|
@@ -158,9 +192,10 @@ void segment as long as its device is active.
   the folder, they count when they lie below the cutoff. No rule for keys can
   prevent that, and neither can an ACL hash in the header: the accomplice knows
   that too. A key passed on **before** the raise no longer helps, not even one from
-  an aborted attempt, because section 2 uses it neither for the raise nor later.
-  Against one passed on afterwards, a revocation with cutoffs from before the
-  raise helps (see "Alternatives").
+  an aborted attempt, if the raise and the later new epochs are made on updated
+  devices: section 2 then uses it neither for the raise nor later. Against one
+  passed on afterwards, a revocation with cutoffs from before the raise helps
+  (see "Alternatives").
 - **Old versions.** Segments naming an old version in which the device had the
   right still count until it is revoked (#550).
 - **Raises that already happened.** Segments prepared for them count or go on
@@ -193,6 +228,13 @@ device could write **earlier**, and for raises made with an older app.
 - An older app does not follow section 2 either: a later revocation made there may
   still use an attempt from before the raise. So revocations belong on an updated
   device too.
+- **After the update** the device uses none of the attempts its old app stored,
+  because they have no base. So it does not matter whether it accepted a raise
+  before the update. A revocation that was aborted before the update takes a new
+  key when repeated, and a further epoch if its files are still in the folder.
+- After a raise made by an **older app** the current epoch is still the old one, so
+  an updated device may use an attempt from before that raise. This opens nothing
+  new: changes prepared for such a raise count anyway.
 
 ## ACL fork and recovery kit
 
@@ -200,6 +242,10 @@ device could write **earlier**, and for raises made with an older app.
   branch, not what a losing one gave the device. A raise repeated there takes the
   next epoch without files and a new key (tested: epoch 2 on the losing branch,
   3 on the chosen one). A key from the losing branch opens nothing.
+- The base of an attempt (section 2) is compared with the same version, the end of
+  the chosen branch. If the losing branch had started an epoch of its own, an
+  attempt made under it does not match, even if the current epoch has the same
+  number on both.
 - **More changes of a losing branch stop counting, in both directions.** Today they
   count if number and epoch fit.
   - A raise on the **losing** branch: everything written under its new epoch is
@@ -239,8 +285,12 @@ device could write **earlier**, and for raises made with an older app.
 - `ChangeRole` and the kit need no rule of their own; the check sits in `mutate`.
 - The rule has to ship before the purge gate opens (`applyPurges`). It does not
   cover purges prepared for earlier raises (see "What this does not solve").
-- Deleting the texts of higher epochs belongs where a device stores an accepted
-  version. The table exists (`sync_key_files`), so no migration is needed.
+- **A new migration is needed** for the base of an attempt: it adds a column to
+  `sync_key_files` that may be empty. All rows of an attempt hold the same value.
+  Existing rows stay as they are, without a value, and are never used again. The
+  table is local and never synced, so other devices notice nothing.
+- Both rules of section 2 sit in `rotate`, next to the check for an own attempt.
+  Nothing has to happen when a version is accepted.
 - Tests that expect no new epoch on a raise change: `TestMultiDeviceLifecycle`,
   `TestChangeRoleWriteLoss`, `TestPreparedSegmentWhileRaised`, and three fork tests
   that use a raise only as "some version" (`TestBranchLeftSnapshotUncheckable`,
@@ -265,7 +315,19 @@ device could write **earlier**, and for raises made with an older app.
    - The attempt lies in a higher epoch than the raise gets, once on the device
      that makes the raise and once on another admin device. A later revocation
      does not use its key.
-   - Without a raise, a repeated revocation still uses its own files again.
+   - The same with an **open fork**: the attempt is from before the raise and in a
+     higher epoch, a competing version arrives after the raise, and a device is
+     revoked with the kit on the branch of the raise. The key of the attempt is
+     not used.
+   - **The same epoch number on both branches**: the current epoch is 2 on both,
+     on the chosen one through a raise. The device made an attempt in epoch 3 on
+     the losing branch. The kit chooses the other one, then a device is revoked.
+     The key of the attempt is not used.
+   - **Update after an accepted raise**: a text without a base lies in a higher
+     epoch than the raise. The migration keeps the row, and a later revocation
+     does not use its key.
+   - Without a raise, a repeated revocation still uses its own files again, also
+     if a new device was admitted in between.
 3. The ordinary raise from `r` to `rw` uses coach to **secretary**. With coach to
    treasurer today's behaviour cannot be shown (finding 2).
 4. A fork with a raise on the losing branch, and one with a raise on the chosen
@@ -283,6 +345,9 @@ device could write **earlier**, and for raises made with an older app.
 | New epoch only where `rw` is new (the plan in #559) | Leaves purges and snapshots open (finding 3). |
 | New epoch only if the device could read the scope before | Saves files, but a key passed on earlier would work (finding 2). |
 | Use an aborted attempt again unless the raised device got a key file in it | Saves an epoch, but the device may know the key without a file (finding 4a). |
+| Delete the texts of higher epochs when a version with a new epoch is accepted | Fails where nothing was deleted in time: `mutate` follows a chosen branch before accepting it, an old app deletes nothing, and after a change of branch the epoch number may be the same. |
+| Compare the epoch number of an attempt with the current one | The same number may stand for different keys on two branches (finding 4b). |
+| Never use an aborted attempt again | Needs no migration, but each failed try in a slow or unreliable folder would use up an epoch, also for a revocation, and at most 64 can be skipped. |
 | Raise `clock_epochs` as well | They order conflicts and decide nothing about validity. Changes by offline devices would lose against older values. |
 | Send the raised device its key only after the ACL version | Closes the short window, but a crash in between would leave a listed reader without a key, which §9 avoids by writing keys first. |
 
