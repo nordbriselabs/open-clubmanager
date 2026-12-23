@@ -17,6 +17,6 @@ All areas of Open ClubManager at a glance. Which ones you see depends on your [r
 | [Tasks](aufgaben.md) | Who takes care of what |
 | [Reports](berichte.md) | Member list, cash report and more reports as PDF, CSV or Excel |
 | [Club structure](vereinsstruktur.md) | Sections, groups and roles |
-| [History](verlauf.md) | Who changed what and when |
+| [History](verlauf.md) | Who changed what and when on this computer |
 | [User management](benutzer.md) | Accounts and user roles |
 | [Settings](einstellungen.md) | Language, database, backup |
