@@ -132,9 +132,9 @@ func TestRestoreRolledBackKeepsPreMigrationBackups(t *testing.T) {
 	assertBackupOfRestoreDiscarded(t, dir, existing)
 }
 
-// The restored database was migrated, so a backup of it was written under
-// the name of the current database. After the rollback it must no longer be
-// a pre-migration backup, but one copy kept for 30 days.
+// The restored database was migrated, so a backup of it was written. After the
+// restore failed it must not be among the pre-migration backups of the current
+// database, but one copy kept for 30 days.
 func assertBackupOfRestoreDiscarded(t *testing.T, dir string, existing []string) {
 	t.Helper()
 	if got := newPreMigrationBackups(t, dir, existing); len(got) != 0 {
@@ -172,8 +172,8 @@ func TestRestoreFailingOpenDiscardsBackupOfRestoredDatabase(t *testing.T) {
 	existing := existingPreMigrationBackups(t, dir, version)
 
 	old := openRestored
-	openRestored = func(ctx context.Context, path string) (*sql.DB, dbpkg.DeferredBackup, error) {
-		conn, backup, err := old(ctx, path)
+	openRestored = func(ctx context.Context, path, backupPath string) (*sql.DB, dbpkg.RestoredBackup, error) {
+		conn, backup, err := old(ctx, path, backupPath)
 		if err == nil {
 			conn.Close()
 		}

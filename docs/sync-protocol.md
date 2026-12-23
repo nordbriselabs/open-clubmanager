@@ -663,7 +663,12 @@ dropped. The state of the
 replaced database is read only after nothing can write to it any more (no
 sync run or admin action is in progress); if a running one does not end
 within 30 seconds (for example while the folder is unreachable), the restore
-is refused and nothing changes. If the marks cannot be carried over
+is refused and nothing changes. The carry-over, including `unread` and a
+block, MUST be complete and on disk before the restored database takes the
+place of the replaced one; if that cannot be ensured, the replaced database
+stays in use. So after a crash or power loss at any point the device uses
+either the replaced database unchanged or the restored one with everything
+carried over, never a restored one without it. If the marks cannot be carried over
 safely — the backup belongs to another club or device identity, its newer ACL
 chain does not extend the replaced one, it holds a different own segment at an
 already used `seq`, its own stream is further along without its next pending

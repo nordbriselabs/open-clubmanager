@@ -473,11 +473,16 @@ func TestOpenRotatesAfterSuccessfulUpdate(t *testing.T) {
 	}
 }
 
-func TestOpenDeferringRotationRotatesOnlyWhenAsked(t *testing.T) {
+// restoredCopyName is a name for the copy of a restored database that is no
+// automatic backup name.
+const restoredCopyName = "club.db.discarded-restore-20261215-101500.000"
+
+func TestOpenRestoredRotatesOnlyWhenAdopted(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
+	staged := path + ".restore-123"
 	prev := previousVersion(t)
-	writeDBAtVersion(t, path, prev)
+	writeDBAtVersion(t, staged, prev)
 	old := []string{
 		backupName(prev, "20261201-090000.000"),
 		backupName(prev-1, "20261101-090000.000"),
@@ -487,37 +492,89 @@ func TestOpenDeferringRotationRotatesOnlyWhenAsked(t *testing.T) {
 	writeFiles(t, dir, old...)
 	fixNow(t, time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC))
 
-	conn, backup, err := OpenDeferringRotation(context.Background(), path)
+	copyPath := filepath.Join(dir, restoredCopyName)
+	conn, backup, err := OpenRestored(context.Background(), staged, copyPath)
 	if err != nil {
-		t.Fatalf("OpenDeferringRotation: %v", err)
+		t.Fatalf("OpenRestored: %v", err)
 	}
 	defer conn.Close()
-	if got := schemaVersion(t, path); got <= prev {
+	if got := schemaVersion(t, staged); got <= prev {
 		t.Errorf("schema version %d, want above %d", got, prev)
 	}
-	written := backupName(prev, "20261215-101500.000")
 	got := preMigrationBackups(t, dir)
-	want := append(slices.Clone(old), written)
+	want := slices.Clone(old)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("backups before rotate:\n got  %v\n want %v", got, want)
+		t.Errorf("backups before the copy is adopted:\n got  %v\n want %v", got, want)
+	}
+	if backup.Path() != copyPath {
+		t.Errorf("Path() = %s, want %s", backup.Path(), copyPath)
+	}
+	if got := schemaVersion(t, copyPath); got != prev {
+		t.Errorf("the copy has schema version %d, want %d", got, prev)
 	}
 
-	if got := filepath.Base(backup.Path()); got != written {
-		t.Errorf("Path() = %s, want %s", got, written)
-	}
-	backup.Rotate()
+	// The name keeps the time the copy was written.
+	fixNow(t, time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC))
+	backup.Adopt(path)
+	written := backupName(prev, "20261215-101500.000")
 	got = preMigrationBackups(t, dir)
 	want = []string{written, backupName(prev-1, "20261101-090000.000"), backupName(prev-2, "20261001-090000.000")}
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("backups after rotate:\n got  %v\n want %v", got, want)
+		t.Errorf("backups after the copy was adopted:\n got  %v\n want %v", got, want)
+	}
+	if exists(copyPath) {
+		t.Error("the copy is still under its first name")
 	}
 }
 
-func TestOpenDeferringRotationWithoutBackupDeletesNothing(t *testing.T) {
+// A taken name is never overwritten: the next counter is used.
+func TestAdoptKeepsTakenName(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	at := time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC)
+	taken := backupName(17, "20261215-101500.000")
+	writeFiles(t, dir, taken, restoredCopyName)
+
+	RestoredBackup{path: filepath.Join(dir, restoredCopyName), version: 17, at: at}.Adopt(path)
+
+	// As the newest backup of its version the copy replaces the taken one,
+	// but only through the rotation.
+	assertContent(t, filepath.Join(dir, backupName(17, "20261215-101500.000-1")), restoredCopyName)
+	assertMissing(t, filepath.Join(dir, restoredCopyName))
+}
+
+// If the copy cannot get its automatic name, it stays where it is and no
+// backup is deleted; the log names no directory.
+func TestAdoptFailureKeepsEverything(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC)
+	for name, version := range map[string]int64{"legacy name taken": 0, "folder missing": 17} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "club.db")
+			if version != 0 {
+				path = filepath.Join(dir, "missing", "club.db")
+			}
+			files := []string{restoredCopyName, "club.pre-uuid-20261215-101500.db", backupName(17, "20261101-090000.000"), backupName(17, "20261001-090000.000")}
+			writeFiles(t, dir, files...)
+			logs := captureLog(t)
+
+			RestoredBackup{path: filepath.Join(dir, restoredCopyName), version: version, at: at}.Adopt(path)
+
+			for _, f := range files {
+				assertContent(t, filepath.Join(dir, f), f)
+			}
+			if out := logs.String(); !strings.Contains(out, restoredCopyName) || strings.Contains(out, dir) {
+				t.Errorf("log: %q", out)
+			}
+		})
+	}
+}
+
+func TestOpenRestoredWithoutBackupDeletesNothing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	conn, err := Open(context.Background(), path)
@@ -534,15 +591,15 @@ func TestOpenDeferringRotationWithoutBackupDeletesNothing(t *testing.T) {
 	}
 	writeFiles(t, dir, old...)
 
-	conn, backup, err := OpenDeferringRotation(context.Background(), path)
+	conn, backup, err := OpenRestored(context.Background(), path, filepath.Join(dir, restoredCopyName))
 	if err != nil {
-		t.Fatalf("OpenDeferringRotation: %v", err)
+		t.Fatalf("OpenRestored: %v", err)
 	}
 	defer conn.Close()
-	if backup.Path() != "" {
-		t.Errorf("Path() = %q without a migration, want empty", backup.Path())
+	if backup.Path() != "" || exists(filepath.Join(dir, restoredCopyName)) {
+		t.Errorf("Path() = %q without a migration, want empty and no copy", backup.Path())
 	}
-	backup.Rotate()
+	backup.Adopt(path)
 	got := preMigrationBackups(t, dir)
 	slices.Sort(got)
 	want := slices.Clone(old)
@@ -552,9 +609,9 @@ func TestOpenDeferringRotationWithoutBackupDeletesNothing(t *testing.T) {
 	}
 }
 
-// A restore rolls back if opening the restored database fails; it must learn
-// which backup was written before the failure to move it out of the rotation.
-func TestOpenDeferringRotationReturnsBackupWhenMigrationFails(t *testing.T) {
+// The copy is written before the migrations and stays, under the name the
+// caller chose, when they fail.
+func TestOpenRestoredReturnsBackupWhenMigrationFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "club.db")
 	prev := previousVersion(t)
@@ -568,16 +625,41 @@ func TestOpenDeferringRotationReturnsBackupWhenMigrationFails(t *testing.T) {
 		fmt.Sprintf("%05d_broken.sql", latest+1): "-- +goose Up\nSELECT * FROM no_such_table;\n",
 	})
 
-	conn, backup, err := OpenDeferringRotation(context.Background(), path)
+	want := filepath.Join(dir, restoredCopyName)
+	conn, backup, err := OpenRestored(context.Background(), path, want)
 	if err == nil {
 		conn.Close()
-		t.Fatal("OpenDeferringRotation succeeded despite a broken migration")
+		t.Fatal("OpenRestored succeeded despite a broken migration")
 	}
-	want := filepath.Join(dir, backupName(prev, "20261215-101500.000"))
 	if backup.Path() != want {
 		t.Errorf("Path() = %q, want %q", backup.Path(), want)
 	}
 	if _, err := os.Stat(want); err != nil {
 		t.Errorf("backup missing: %v", err)
 	}
+	if got := preMigrationBackups(t, dir); len(got) != 0 {
+		t.Errorf("pre-migration backups: %v, want none", got)
+	}
+}
+
+// Without the copy nothing is migrated.
+func TestOpenRestoredMigratesNothingWithoutCopy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "club.db")
+	prev := previousVersion(t)
+	writeDBAtVersion(t, path, prev)
+	writeFiles(t, dir, restoredCopyName)
+
+	conn, backup, err := OpenRestored(context.Background(), path, filepath.Join(dir, restoredCopyName))
+	if err == nil {
+		conn.Close()
+		t.Fatal("OpenRestored succeeded although the name of the copy is taken")
+	}
+	if backup.Path() != "" {
+		t.Errorf("Path() = %q, want empty", backup.Path())
+	}
+	if got := schemaVersion(t, path); got != prev {
+		t.Errorf("schema version %d, want %d", got, prev)
+	}
+	assertContent(t, filepath.Join(dir, restoredCopyName), restoredCopyName)
 }

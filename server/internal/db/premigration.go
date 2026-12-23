@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pressly/goose/v3"
 )
@@ -37,6 +38,10 @@ const maxBackupNameTries = 100
 // checked, so an aborted copy is never found under a backup name.
 const tempBackupSuffix = ".tmp"
 
+// TempBackupSuffix is tempBackupSuffix for callers that name a copy
+// themselves (OpenRestored) and have to clean up after a crash.
+const TempBackupSuffix = tempBackupSuffix
+
 // Tests replace these to reach the error paths.
 var (
 	// verifyBackup checks a freshly written pre-migration backup.
@@ -56,20 +61,9 @@ var (
 // (schema version 0) holds nothing to save and gets no backup; the path is
 // then empty. Any error means no migration may run.
 func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Provider, path string) (string, error) {
-	pending, err := provider.HasPending(ctx)
-	if err != nil {
-		return "", fmt.Errorf("check pending migrations, no migration was attempted: %w", err)
-	}
-	if !pending {
-		return "", nil
-	}
-	// Read the same way as verifyBackupFile reads the copy's version.
-	version, err := appliedVersion(ctx, db)
-	if err != nil {
-		return "", fmt.Errorf("read schema version, no migration was attempted: %w", err)
-	}
-	if version == 0 {
-		return "", nil
+	version, err := versionToBackUp(ctx, db, provider)
+	if err != nil || version == 0 {
+		return "", err
 	}
 
 	check := func(tmp string) error { return verifyBackup(ctx, tmp, version) }
@@ -89,6 +83,51 @@ func backupBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Prov
 		maxBackupNameTries, version, fs.ErrExist)
 }
 
+// versionToBackUp returns the schema version of the database behind db if
+// provider has migrations to apply to it, or 0 if there is nothing to save: no
+// migration is pending, or the database is new.
+func versionToBackUp(ctx context.Context, db *sql.DB, provider *goose.Provider) (int64, error) {
+	pending, err := provider.HasPending(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("check pending migrations, no migration was attempted: %w", err)
+	}
+	if !pending {
+		return 0, nil
+	}
+	// Read the same way as verifyBackupFile reads the copy's version.
+	version, err := appliedVersion(ctx, db)
+	if err != nil {
+		return 0, fmt.Errorf("read schema version, no migration was attempted: %w", err)
+	}
+	return version, nil
+}
+
+// backupRestoredBeforeMigration is backupBeforeMigration for a restored
+// database (OpenRestored): the backup goes to target.dest.
+func backupRestoredBeforeMigration(ctx context.Context, db *sql.DB, provider *goose.Provider, target *restoredTarget) error {
+	version, err := versionToBackUp(ctx, db, provider)
+	if err != nil || version == 0 {
+		return err
+	}
+	return backupRestored(ctx, db, target, version)
+}
+
+// backupRestored writes the checked copy of a restored database at schema
+// version (0: the pre-UUID schema) to target.dest and records it in target.
+func backupRestored(ctx context.Context, db *sql.DB, target *restoredTarget, version int64) error {
+	at := now()
+	check := func(tmp string) error { return verifyBackup(ctx, tmp, version) }
+	if version == 0 {
+		check = func(tmp string) error { return verifyLegacyBackup(ctx, tmp) }
+	}
+	if err := writeBackup(ctx, db, target.dest, check); err != nil {
+		return fmt.Errorf("backup of the restored database to %s failed, no migration was attempted: %w", target.dest, err)
+	}
+	target.written = RestoredBackup{path: target.dest, version: version, at: at}
+	log.Printf("db: the restored database has pending migrations, backup written to %s", filepath.Base(target.dest))
+	return nil
+}
+
 // appliedVersion returns the schema version of the database behind conn: the
 // highest applied goose version, or 0 without a version table.
 func appliedVersion(ctx context.Context, conn *sql.DB) (int64, error) {
@@ -105,13 +144,17 @@ func appliedVersion(ctx context.Context, conn *sql.DB) (int64, error) {
 // preMigrationBackupPath returns the backup name for the database at path at
 // schema version; n > 0 adds a counter for when the name is taken.
 func preMigrationBackupPath(path string, version int64, n int) string {
+	return preMigrationBackupPathAt(path, version, n, now())
+}
+
+func preMigrationBackupPathAt(path string, version int64, n int, at time.Time) string {
 	ext := filepath.Ext(path)
 	counter := ""
 	if n > 0 {
 		counter = fmt.Sprintf("-%d", n)
 	}
 	return fmt.Sprintf("%s%s%05d-%s%s%s", strings.TrimSuffix(path, ext), preMigrationInfix, version,
-		now().UTC().Format("20060102-150405.000"), counter, ext)
+		at.UTC().Format("20060102-150405.000"), counter, ext)
 }
 
 // writeBackup copies the database behind db to dest with VACUUM INTO. The copy
@@ -225,6 +268,11 @@ func syncFile(path string) error {
 	}
 	return f.Close()
 }
+
+// SyncDir flushes the directory dir, so that names added to it and removed
+// from it stay so after a power loss. Where that is not possible (Windows, and
+// file systems that reject it, see checkDirSync) it is skipped without error.
+func SyncDir(dir string) error { return syncDir(dir) }
 
 // syncDir flushes the directory dir, so a new name in it survives a power
 // loss. Windows cannot flush directories, and some file systems reject it

@@ -401,10 +401,13 @@ func stageBackup(src io.ReaderAt, size int64, dbPath string) (string, *restoreFa
 }
 
 // RemoveRestoreStaging deletes staging files that a restore interrupted by a
-// crash or power loss left next to dbPath ("club.db.restore-<digits>" and their
-// journal files). They are uploads or unpacked backups that were never
-// switched in. Files of a previous database moved aside during a restore
-// ("club.db.restore-old…") are kept.
+// crash or power loss left next to dbPath: "club.db.restore-<digits>" and
+// their journal files, which are uploads or unpacked backups that were never
+// switched in, at whatever step of their preparation, and
+// "club.db.discarded-restore-<stamp>.tmp" with its journal files, a copy of
+// such a backup that was not finished. Finished copies and the files of a
+// previous database moved aside during a restore ("club.db.restore-old…") are
+// kept.
 func RemoveRestoreStaging(dbPath string) {
 	dir, base := filepath.Split(dbPath)
 	if dir == "" {
@@ -417,7 +420,8 @@ func RemoveRestoreStaging(dbPath string) {
 	prefix := base + ".restore-"
 	for _, e := range entries {
 		rest, ok := strings.CutPrefix(e.Name(), prefix)
-		if !ok || rest == "" || rest[0] < '0' || rest[0] > '9' || e.IsDir() {
+		staging := ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' && !e.IsDir()
+		if !staging && !(e.Type().IsRegular() && isUnfinishedRestoredBackup(dbPath, e.Name())) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
@@ -429,12 +433,34 @@ func RemoveRestoreStaging(dbPath string) {
 	}
 }
 
+// isUnfinishedRestoredBackup reports whether name is the temporary copy of a
+// restored database that was being written before its migration
+// (restoredBackupPath), or one of its journal files. The restored database was
+// not changed yet then, and it was not in use.
+func isUnfinishedRestoredBackup(dbPath, name string) bool {
+	for _, suffix := range dbFileSuffixes[1:] {
+		if main, ok := strings.CutSuffix(name, suffix); ok {
+			name = main
+			break
+		}
+	}
+	name, ok := strings.CutSuffix(name, dbpkg.TempBackupSuffix)
+	if !ok {
+		return false
+	}
+	_, ok = restoreDiscardedKind.created(dbPath, name)
+	return ok
+}
+
 // RecoverInterruptedRestore puts back the previous database that a restore
 // interrupted by a crash or power loss had already moved aside
 // ("club.db.restore-old"), but not yet replaced by the restored one. Without
 // this the app would find no database at dbPath and start the first-run
 // setup. It moves the main file back only when no database file exists at
-// dbPath, so a finished switch is never undone. It never deletes or
+// dbPath, so a finished switch is never undone: the restored database got the
+// sync state of the previous one before it was moved to dbPath
+// (swapInRestored), so it is complete, and carrying that state over again could
+// block a club that has long worked on. It never deletes or
 // overwrites a file: journal files in the way are kept under a name with a
 // time stamp.
 func RecoverInterruptedRestore(dbPath string) error {
@@ -449,7 +475,8 @@ func RecoverInterruptedRestore(dbPath string) error {
 	}
 	if dbThere {
 		if asideThere {
-			return nil // the switch finished; aside is a leftover
+			// The switch finished, sync state included; aside is a leftover.
+			return nil
 		}
 		return recoverJournalAfterRollback(dbPath, aside)
 	}
@@ -782,10 +809,26 @@ func previousSyncState(ctx context.Context, dbPath string) *club.PreviousSyncSta
 	return prev
 }
 
-// swapInRestored replaces the database at dbPath with the staged file, opens
-// it and carries the sync state of the replaced database over. On failure it
-// puts the previous files back and reopens them. The caller holds a.dbMu and
-// the pause of the collaboration service.
+// swapInRestored replaces the database at dbPath with the staged file. The
+// caller holds a.dbMu and the pause of the collaboration service. The order of
+// the steps makes sure that a restored database without the sync state of the
+// one it replaces is never used, also after a crash or power loss
+// (docs/sync-protocol.md §8.4):
+//
+//  1. close the current database and read its sync state;
+//  2. migrate the staged file and carry the sync state over into it
+//     (prepareRestored), write all of it into its main file, close it and
+//     flush it to disk;
+//  3. move the current database aside and the staged file to dbPath;
+//  4. open it, give the copy made before its migration its automatic name and
+//     only then delete the files aside.
+//
+// Until step 3 the current database stays untouched at dbPath, and the staged
+// file is a leftover the next start deletes (RemoveRestoreStaging). A crash
+// within step 3 leaves no database at dbPath, and the next start moves the
+// current one back (RecoverInterruptedRestore). From then on the database at
+// dbPath is complete by itself. If a step fails, the previous database is put
+// back where it was moved, and reopened.
 func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	aside := dbPath + ".restore-old"
 	if err := keepLeftovers(aside, time.Now()); err != nil {
@@ -804,38 +847,52 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 		}
 		prev = previousSyncState(ctx, dbPath)
 	}
+	restoreStep("previous closed")
+
+	backup, reason, err := prepareRestored(ctx, dbPath, staged, prev)
+	if err != nil {
+		return a.reopen(ctx, dbPath, hadConn, err)
+	}
+	restoreStep("prepared")
 
 	moved, err := moveDBFiles(dbPath, aside)
 	if err != nil {
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("move current database aside: %w", err))
 	}
+	restoreStep("previous aside")
 	if err := os.Rename(staged, dbPath); err != nil {
 		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("move restored database into place: %w", err))
 	}
-	// Old pre-migration backups are rotated only once the switch is final:
-	// until then a rollback can bring the previous database back, and the
-	// copies from before its updates are still needed.
-	conn, backup, err := openRestored(ctx, dbPath)
+	restoreStep("swapped")
+	conn, err := openSwapped(ctx, dbPath)
 	if err != nil {
+		cause := fmt.Errorf("open restored database: %w", err)
 		// Every file of the previous database was moved aside, so all files
-		// at dbPath now belong to the restored one.
-		removeDBFiles(dbPath)
-		discardRestoredBackup(dbPath, backup.Path(), time.Now())
-		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("open restored database: %w", err))
-	}
-	reason, err := carryOverSyncState(ctx, conn, prev)
-	if err != nil {
-		_ = conn.Close()
-		removeDBFiles(dbPath)
-		discardRestoredBackup(dbPath, backup.Path(), time.Now())
-		return a.rollback(ctx, dbPath, aside, moved, hadConn, fmt.Errorf("carry over sync state: %w", err))
+		// at dbPath now belong to the restored one. If one stays, the
+		// previous database is not moved next to it: SQLite could take a
+		// foreign journal for its own.
+		if err := removeSwapped(dbPath); err != nil {
+			return fmt.Errorf("%w; removing it failed, the previous database is at %s: %v", cause, aside, err)
+		}
+		return a.rollback(ctx, dbPath, aside, moved, hadConn, cause)
 	}
 	if reason != "" {
 		log.Printf("restore: sync of the restored club is blocked (%s)", reason)
 	}
 	a.conn, a.st, a.openErr = conn, store.New(conn), nil
-	backup.Rotate()
-	logSyncDir(filepath.Dir(dbPath))
+	// The switch is final. Only now the copy from before the migration of
+	// this database takes its place among the backups of the database at
+	// dbPath, and old ones are rotated.
+	backup.Adopt(dbPath)
+	restoreStep("backup adopted")
+	// The files aside are deleted only once the renames are on disk.
+	if err := syncDir(filepath.Dir(dbPath)); err != nil {
+		log.Printf("restore: sync of the database directory failed, the previous database is kept aside: %v", unwrapPathError(err))
+		if err := keepLeftovers(aside, time.Now()); err != nil {
+			log.Printf("restore: could not rename the previous database aside: %v", unwrapPathError(err))
+		}
+		return nil
+	}
 	// Main file last: if this is cut off, no journal file is left aside
 	// without its main file (see recoverJournalAfterRollback).
 	removeSideFiles(aside)
@@ -843,47 +900,84 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	return nil
 }
 
-// openRestored opens a restored database at the path of the current one; a
-// variable so tests can make it fail after it wrote a backup.
-var openRestored = dbpkg.OpenDeferringRotation
+// prepareRestored makes the staged file ready to take the place of the
+// database at dbPath: it migrates it, carries the sync state prev over into it
+// and closes it with everything in its main file and on disk. It returns the
+// copy made before the migration, and why sync of the restored club is
+// blocked, if it is. It never touches the database at dbPath. On an error the
+// staged file must not be used; the caller deletes it.
+func prepareRestored(ctx context.Context, dbPath, staged string, prev *club.PreviousSyncState) (dbpkg.RestoredBackup, string, error) {
+	backupPath, err := restoredBackupPath(dbPath, time.Now())
+	if err != nil {
+		return dbpkg.RestoredBackup{}, "", err
+	}
+	conn, backup, err := openRestored(ctx, staged, backupPath)
+	if err != nil {
+		return backup, "", fmt.Errorf("open restored database: %w", err)
+	}
+	restoreStep("migrated")
+	reason, err := carryOverSyncState(ctx, conn, prev)
+	if err != nil {
+		_ = conn.Close()
+		return backup, "", fmt.Errorf("carry over sync state: %w", err)
+	}
+	restoreStep("carried over")
+	if err := closeFlushed(ctx, conn, staged); err != nil {
+		return backup, "", fmt.Errorf("write restored database to disk: %w", err)
+	}
+	return backup, reason, nil
+}
 
-// maxDiscardNameTries bounds the time stamps discardRestoredBackup tries when
-// a name is taken.
+// Tests replace these to reach the error paths of a restore.
+var (
+	// openRestored opens and migrates the staged file.
+	openRestored = dbpkg.OpenRestored
+	// closeFlushed closes the staged file with everything on disk.
+	closeFlushed = dbpkg.CloseFlushed
+	// openSwapped opens the restored database at its final place.
+	openSwapped = dbpkg.Open
+	// syncDir flushes the directory of the database.
+	syncDir = dbpkg.SyncDir
+	// restoreStep is called after each step of a restore with its name; tests
+	// use it to look at the files a crash at that point would leave.
+	restoreStep = func(string) {}
+)
+
+// removeSwapped deletes the restored database at dbPath after it could not be
+// opened there, the main file last. If this is cut off, the next start either
+// uses the main file, which holds the whole database (prepareRestored), or
+// moves the previous one back without a foreign journal file next to it.
+func removeSwapped(dbPath string) error {
+	for _, suffix := range dbFileSuffixesMainLast {
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// maxDiscardNameTries bounds the time stamps restoredBackupPath tries when a
+// name is taken.
 const maxDiscardNameTries = 100
 
-// discardRestoredBackup moves the pre-migration backup at backup, written
-// when a restored database was opened, out of the rotation of pre-migration
-// backups after that restore was rolled back. The backup holds the restored
-// database, not the previous one, but carries the previous one's name and
-// the newest time stamp of its schema version: the next update would keep it
-// as the newest backup of that version and delete the previous database's
-// own backup from before its update. It is renamed to
-// "<database file name>.discarded-restore-<stamp>", which
-// RemoveExpiredCopies deletes after 30 days, like the other copies a restore
-// leaves. Nothing is deleted here. A failed rename is only logged, with file
-// names only, and never fails the rollback.
-func discardRestoredBackup(dbPath, backup string, now time.Time) {
-	if backup == "" {
-		return
-	}
+// restoredBackupPath names the copy of a restored database that is written
+// before it is migrated: "<database file name>.discarded-restore-<stamp>".
+// The copy holds the restored database, not the current one. Under a name of
+// the current database's pre-migration backups, the next update after a failed
+// or interrupted restore would keep it as the newest backup of its schema
+// version and delete the current database's own backup from before its update.
+// Under this name RemoveExpiredCopies deletes it after 30 days, like the other
+// copies a restore leaves. After a successful switch it gets its automatic
+// name (db.RestoredBackup.Adopt).
+func restoredBackupPath(dbPath string, now time.Time) (string, error) {
 	for i := range maxDiscardNameTries {
-		dest := dbPath + restoreDiscardedKind.infix +
+		path := dbPath + restoreDiscardedKind.infix +
 			now.Add(time.Duration(i)*time.Millisecond).UTC().Format(copyStampLayout)
-		if anyDBFileExists(dest) {
-			continue
+		if !anyDBFileExists(path) && !anyDBFileExists(path+dbpkg.TempBackupSuffix) {
+			return path, nil
 		}
-		// Main file last, as in keepLeftovers: journal files moved before a
-		// failure expire under the new name instead of piling up.
-		if _, err := moveFiles(backup, dest, dbFileSuffixesMainLast); err != nil {
-			log.Printf("restore: could not move the pre-migration backup %s of the rolled-back restore out of the rotation: %v",
-				filepath.Base(backup), unwrapPathError(err))
-			return
-		}
-		log.Printf("restore: pre-migration backup %s of the rolled-back restore kept as %s", filepath.Base(backup), filepath.Base(dest))
-		return
 	}
-	log.Printf("restore: could not move the pre-migration backup %s of the rolled-back restore out of the rotation: no free name",
-		filepath.Base(backup))
+	return "", errors.New("no free name for the backup of the restored database")
 }
 
 // anyDBFileExists reports whether path or one of its journal files exists,

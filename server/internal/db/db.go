@@ -60,61 +60,89 @@ func CleanPath(p string) string {
 // After the migrations succeeded, old pre-migration backups are rotated
 // (rotatePreMigrationBackups).
 func Open(ctx context.Context, path string) (*sql.DB, error) {
-	db, _, err := open(ctx, path, true)
-	return db, err
+	return open(ctx, path, nil)
 }
 
-// DeferredBackup is the pre-migration backup OpenDeferringRotation wrote, if
-// any, with the rotation it deferred.
-type DeferredBackup struct {
-	dbPath string // the database it is a backup of
-	path   string // the backup; empty if none was written
+// RestoredBackup is the copy OpenRestored wrote of a restored database before
+// migrating it, if any.
+type RestoredBackup struct {
+	path    string    // empty if none was written
+	version int64     // schema version it holds; 0 for the pre-UUID schema
+	at      time.Time // when it was written
 }
 
-// Path returns the path of the backup, or "" if none was written.
-func (b DeferredBackup) Path() string { return b.path }
+// Path returns where the copy is, or "" if none was written.
+func (b RestoredBackup) Path() string { return b.path }
 
-// Rotate deletes old pre-migration backups the way Open does after its
-// migrations succeeded, keeping this backup. It does nothing if no backup
-// was written.
-func (b DeferredBackup) Rotate() {
+// OpenRestored opens the database at path like Open, but writes the copy that
+// Open makes before migrating to backup instead of under an automatic name,
+// and rotates no old pre-migration backups. The copy is written and checked
+// the same way, and nothing is migrated without it.
+//
+// A restore uses it: it migrates the restored database before that one takes
+// the place of the current one. Until then the copy must not carry a backup
+// name of the current database, or the next update would take it for the
+// newest backup of its schema version and delete the current database's own
+// one. Once the switch is final, Adopt gives it its automatic name. The copy
+// is also returned when opening fails after it was written.
+func OpenRestored(ctx context.Context, path, backup string) (*sql.DB, RestoredBackup, error) {
+	target := &restoredTarget{dest: backup}
+	db, err := open(ctx, path, target)
+	return db, target.written, err
+}
+
+// restoredTarget says where open puts the copy of a restored database and
+// records the copy it wrote.
+type restoredTarget struct {
+	dest    string
+	written RestoredBackup
+}
+
+// Adopt makes the copy an automatic backup of the database at dbPath, which
+// the restored database has become: it gets the name Open would have given it,
+// without replacing a file, and old pre-migration backups are rotated as
+// after an update, keeping this one. If that is not possible, the copy stays
+// where it is and nothing is rotated; this is logged with file names only. It
+// does nothing if no copy was written.
+func (b RestoredBackup) Adopt(dbPath string) {
 	if b.path == "" {
 		return
 	}
+	dbPath = CleanPath(dbPath)
 	migrateMu.Lock()
 	defer migrateMu.Unlock()
-	rotatePreMigrationBackups(b.dbPath, b.path)
-}
-
-// OpenDeferringRotation opens the database at path like Open, but does not
-// rotate old pre-migration backups. It returns the backup it wrote before
-// migrating, whose Rotate does that rotation once called.
-//
-// A restore uses it: it opens the restored database at the path of the
-// current one and can still roll back to the current one afterwards. Until
-// the switch is final, the backups from before the current database's
-// updates are still needed, so the caller rotates only once it is. If the
-// restore is rolled back, the backup holds the restored database, not the
-// current one, but carries the current one's name; the caller must move it
-// out of the rotation (Path), or the next update would take it for the
-// newest backup of its schema version. For that, the backup is also
-// returned when opening fails after it was written.
-func OpenDeferringRotation(ctx context.Context, path string) (*sql.DB, DeferredBackup, error) {
-	db, backup, err := open(ctx, path, false)
-	deferred := DeferredBackup{dbPath: CleanPath(path), path: backup}
-	if err != nil {
-		return nil, deferred, err
+	tries := maxBackupNameTries
+	if b.version == 0 {
+		tries = 1 // the name of a legacy copy has no counter
 	}
-	return db, deferred, nil
+	err := error(fs.ErrExist)
+	for n := 0; n < tries && errors.Is(err, fs.ErrExist); n++ {
+		dest := preMigrationBackupPathAt(dbPath, b.version, n, b.at)
+		if b.version == 0 {
+			dest = legacyBackupPathAt(dbPath, b.at)
+		}
+		if err = moveNoReplace(b.path, dest); err != nil {
+			continue
+		}
+		if err := syncBackupDir(filepath.Dir(dest)); err != nil {
+			log.Printf("db: flush of the backup directory failed after naming %s: %v", filepath.Base(dest), withoutPath(err))
+		}
+		log.Printf("db: backup of the restored database kept as %s", filepath.Base(dest))
+		if b.version != 0 {
+			rotatePreMigrationBackups(dbPath, dest)
+		}
+		return
+	}
+	log.Printf("db: backup %s of the restored database could not get an automatic name, old backups are not rotated: %v",
+		filepath.Base(b.path), withoutPath(err))
 }
 
-// open is Open; it rotates old pre-migration backups only if rotate is set,
-// and returns the pre-migration backup it wrote ("" if none), also when it
-// fails after writing it.
-func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error) {
+// open is Open. With restored set it is OpenRestored: the copy made before
+// migrating goes to restored.dest, and nothing is rotated.
+func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, error) {
 	path = CleanPath(path)
 	if path == "" || path == "." {
-		return nil, "", errors.New("database path is empty")
+		return nil, errors.New("database path is empty")
 	}
 	// Temporary copies a crash left behind hold all data in clear text. They
 	// go first, before anything can fail or a new backup is written, unless
@@ -124,7 +152,7 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	// written by this one. The check runs before the connection below, whose
 	// pragmas (journal_mode) would already change the file.
 	if err := checkNotTooNew(ctx, path); err != nil {
-		return nil, "", fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
 
 	q := url.Values{}
@@ -149,7 +177,7 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	// '#' working; the driver strips the query part before opening.
 	db, err := sql.Open("sqlite", path+"?"+q.Encode())
 	if err != nil {
-		return nil, "", fmt.Errorf("open sqlite: %w", err)
+		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	// A single connection serialises access within this process; WAL still lets
 	// external readers (backups, tooling) proceed.
@@ -157,7 +185,7 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, "", fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
 	// The authoritative second gate: never migrate a database from a newer
 	// app version. It covers a file checkNotTooNew could not read at all,
@@ -166,12 +194,11 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	// in checkNotTooNew and this open.
 	if err := checkSchemaVersion(ctx, db); err != nil {
 		db.Close()
-		return nil, "", fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	backup, err := migrate(ctx, db, path, rotate)
-	if err != nil {
+	if err := migrate(ctx, db, path, restored); err != nil {
 		db.Close()
-		return nil, backup, err
+		return nil, err
 	}
 	// A WAL file left by a crash, or by a checkpoint after a purge that a
 	// reader blocked, may still hold erased values (ADR 0004 section 2.2).
@@ -180,7 +207,7 @@ func open(ctx context.Context, path string, rotate bool) (*sql.DB, string, error
 	if err := CheckpointWAL(ctx, db); err != nil {
 		log.Printf("open sqlite: %v; retried after the next erasure or on the next start", err)
 	}
-	return db, backup, nil
+	return db, nil
 }
 
 // checkNotTooNew returns ErrSchemaTooNew if the database at path was migrated
@@ -312,28 +339,32 @@ func slashPathURI(p string, windows bool) string {
 	return "file:" + b.String()
 }
 
-// migrate applies the pending migrations to db and returns the pre-migration
-// backup it wrote before them ("" if none), also when the migrations fail.
-// Old pre-migration backups are rotated only if rotate is set (see
-// OpenDeferringRotation).
-func migrate(ctx context.Context, db *sql.DB, path string, rotate bool) (string, error) {
+// migrate applies the pending migrations to db after writing the copy made
+// before them. Old pre-migration backups are rotated unless restored is set
+// (see OpenRestored).
+func migrate(ctx context.Context, db *sql.DB, path string, restored *restoredTarget) error {
 	legacy, err := hasLegacySchema(ctx, db)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if legacy {
-		if err := backupLegacy(ctx, db, path); err != nil {
-			return "", err
+		if restored != nil {
+			err = backupRestored(ctx, db, restored, 0)
+		} else {
+			err = backupLegacy(ctx, db, path)
+		}
+		if err != nil {
+			return err
 		}
 	}
 
 	migrations, err := migrationSource()
 	if err != nil {
-		return "", err
+		return err
 	}
 	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
 	if err != nil {
-		return "", fmt.Errorf("init migrations: %w", err)
+		return fmt.Errorf("init migrations: %w", err)
 	}
 	// Backup, migrations and rotation of one Open run under migrateMu, so
 	// that the rotation of one Open never deletes the backup another Open has
@@ -343,29 +374,34 @@ func migrate(ctx context.Context, db *sql.DB, path string, rotate bool) (string,
 	// A legacy database was backed up above; it has no schema version yet.
 	var backup string
 	if !legacy {
-		if backup, err = backupBeforeMigration(ctx, db, provider, path); err != nil {
-			return "", err
+		if restored != nil {
+			err = backupRestoredBeforeMigration(ctx, db, provider, restored)
+		} else {
+			backup, err = backupBeforeMigration(ctx, db, provider, path)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	results, err := provider.Up(ctx)
 	if err != nil {
-		return backup, fmt.Errorf("apply migrations: %w", err)
+		return fmt.Errorf("apply migrations: %w", err)
 	}
 	for _, r := range results {
 		log.Printf("db: applied migration %s (%s)", r.Source.Path, r.Duration)
 	}
 	// Only after every migration succeeded: a failed update deletes nothing.
-	if rotate && backup != "" {
+	if backup != "" {
 		rotatePreMigrationBackups(path, backup)
 	}
 
 	if legacy {
 		if err := importLegacy(ctx, db); err != nil {
-			return "", fmt.Errorf("import legacy data: %w", err)
+			return fmt.Errorf("import legacy data: %w", err)
 		}
 		log.Printf("db: legacy data imported")
 	}
-	return backup, nil
+	return nil
 }
 
 // backupLegacy writes a copy of the pre-UUID database at path next to it
@@ -409,7 +445,9 @@ const (
 	LegacyBackupStampLayout = "20060102-150405"
 )
 
-func legacyBackupPath(path string) string {
+func legacyBackupPath(path string) string { return legacyBackupPathAt(path, now()) }
+
+func legacyBackupPathAt(path string, at time.Time) string {
 	ext := filepath.Ext(path)
-	return strings.TrimSuffix(path, ext) + LegacyBackupInfix + now().UTC().Format(LegacyBackupStampLayout) + ext
+	return strings.TrimSuffix(path, ext) + LegacyBackupInfix + at.UTC().Format(LegacyBackupStampLayout) + ext
 }
