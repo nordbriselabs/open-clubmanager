@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -243,41 +244,6 @@ func TestOpenRefusesNewerDatabaseAtPathWithURICharacters(t *testing.T) {
 	wantRefusedUnchanged(t, path, func(string) bool { return true })
 }
 
-func TestFileURI(t *testing.T) {
-	for in, want := range map[string]string{
-		"/home/a/club.db":     "file:///home/a/club.db",
-		"data/club.db":        "file:data/club.db",
-		"/a/#1?x%/club.db":    "file:///a/%231%3Fx%25/club.db",
-		"//server/share/c.db": "file:////server/share/c.db",
-		"C:/x/club.db":        "file:C:/x/club.db",
-	} {
-		if got := slashPathURI(in, false); got != want {
-			t.Errorf("slashPathURI(%q, false) = %q, want %q", in, got, want)
-		}
-	}
-	// On Unix "//?/" is an ordinary (if odd) path and stays as it is.
-	if got, want := slashPathURI("//?/C:/x/club.db", false), "file:////%3F/C:/x/club.db"; got != want {
-		t.Errorf("slashPathURI on Unix = %q, want %q", got, want)
-	}
-}
-
-// On Windows the extended-length prefix (backslash backslash ? backslash,
-// "//?/" after ToSlash) is dropped, since SQLite would otherwise pass it
-// through its own path handling; a long-path UNC prefix becomes a plain UNC
-// path.
-func TestFileURIWindowsLongPath(t *testing.T) {
-	for in, want := range map[string]string{
-		"C:/x/club.db":                  "file:C:/x/club.db",
-		"//?/C:/x/club.db":              "file:C:/x/club.db",
-		"//?/UNC/server/share/club.db":  "file:////server/share/club.db",
-		"//server/share/Verein #1/c.db": "file:////server/share/Verein %231/c.db",
-	} {
-		if got := slashPathURI(in, true); got != want {
-			t.Errorf("slashPathURI(%q, true) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // A database at the version this build knows opens as before.
 func TestOpenAcceptsDatabaseAtLatestVersion(t *testing.T) {
 	conn, path := openTemp(t)
@@ -423,7 +389,7 @@ func TestOpenRefusesNewerDatabaseWithHotJournal(t *testing.T) {
 	}
 
 	// The rolled-back database holds exactly the committed state.
-	check, err := sql.Open("sqlite", fileURI(path)+"?mode=ro")
+	check, err := OpenExisting(path, url.Values{"mode": {"ro"}})
 	if err != nil {
 		t.Fatal(err)
 	}

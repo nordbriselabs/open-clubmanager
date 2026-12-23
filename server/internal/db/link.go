@@ -3,7 +3,6 @@ package db
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -377,7 +376,7 @@ func foldWAL(ctx context.Context, path string) error {
 	q := url.Values{}
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", "cell_size_check(1)")
-	conn, err := sql.Open("sqlite", path+"?"+q.Encode())
+	conn, err := OpenExisting(path, q)
 	if err != nil {
 		return err
 	}

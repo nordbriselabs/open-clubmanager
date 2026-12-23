@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -281,7 +280,7 @@ func readDatabaseVersion(ctx context.Context, path string) (int64, error) {
 		return 0, err
 	}
 	immutable := !exists(path+"-wal") && !exists(path+"-journal")
-	conn, err := sql.Open("sqlite", readOnlyDSN(path, immutable))
+	conn, err := OpenExisting(path, readOnly(immutable))
 	if err != nil {
 		return 0, err
 	}

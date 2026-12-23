@@ -81,7 +81,7 @@ func openForCheck(path string) (*sql.DB, error) {
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", "cell_size_check(1)")
 	q.Add("_pragma", "query_only(1)")
-	conn, err := sql.Open("sqlite", path+"?"+q.Encode())
+	conn, err := OpenExisting(path, q)
 	if err != nil {
 		return nil, err
 	}
