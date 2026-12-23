@@ -362,7 +362,7 @@ segment follows the last one written.
 | Attempt | Result |
 |---|---|
 | A revoked device writes on, or names an old version | The cutoff is checked before a segment can be void or count. Everything beyond it stays rejected. |
-| A device without `rw` writes segments and gets `rw` later | The old segments stay void for good, because they name a version without the right. Only new ones count. |
+| A device without `rw` writes segments and gets `rw` later | The old segments stay void for good, because they name a version without the right. Only new ones count. This does not hold for segments prepared for a version that does not exist yet, see [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md). |
 | A device pretends that its segments stem from a lost branch | There is no such claim. A segment counts only by its own signature, version, epoch and key. |
 | A device sends rejected content again | It needs `rw` in the selected chain, and can write any value with any HLC there anyway. |
 | A device without admin rights purges | Void, nothing is erased. Sending it again needs admin rights. |
