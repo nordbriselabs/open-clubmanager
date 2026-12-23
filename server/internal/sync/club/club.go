@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -472,7 +473,7 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 	if err != nil {
 		return nil, err
 	}
-	cands, err := c.remoteCandidates(ctx)
+	cands, alone, err := c.remoteCandidates(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +520,7 @@ func (c *Club) resolve(ctx context.Context, own *acl.Version) (*folderState, err
 			return nil, err
 		}
 	}
-	return &folderState{Resolution: resolved, cands: cands, read: found && len(cands) > 0, required: required, pinned: pinned}, nil
+	return &folderState{Resolution: resolved, cands: cands, alone: alone, read: found && len(cands) > 0, required: required, pinned: pinned}, nil
 }
 
 // refreshOwn is refresh right after this device published own, or with nil.
@@ -716,43 +717,60 @@ func (c *Club) checkRemoteGenesis(ctx context.Context) (found bool, err error) {
 	return true, g.Matches(c.genesis.ClubID, c.genesis.RootSignPub)
 }
 
+// unpaired are the names of ACL files that cannot be candidates because one
+// of the two files is not there: probably it is still being synced.
+type unpaired struct {
+	unsigned []string // without a signature
+	sigOnly  []string // of which there is only the signature
+}
+
 // remoteCandidates lists acl/ and pairs every ACL file with its signature.
-func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, error) {
+func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, unpaired, error) {
+	var alone unpaired
 	files, err := c.tr.List(ctx, layout.ACLDir)
 	if err != nil {
-		return nil, unreadable(err)
+		return nil, alone, unreadable(err)
 	}
-	sigs := map[string]bool{}
+	// Unknown names are ignored (§6).
+	lists, sigs := map[string]bool{}, map[string]bool{}
 	for _, f := range files {
-		if e, ok := layout.Parse(f.Path); ok && e.Kind == layout.KindACLSig {
+		if e, ok := layout.Parse(f.Path); ok && e.Kind == layout.KindACL {
+			lists[f.Path] = true
+		} else if ok && e.Kind == layout.KindACLSig {
 			sigs[f.Path] = true
+			// Until the list is seen as well.
+			alone.sigOnly = append(alone.sigOnly, strings.TrimSuffix(f.Path, layout.SigSuffix))
 		}
 	}
+	alone.sigOnly = slices.DeleteFunc(alone.sigOnly, func(p string) bool { return lists[p] })
 	var out []acl.Candidate
 	for _, f := range files {
-		e, ok := layout.Parse(f.Path)
-		if !ok || e.Kind != layout.KindACL || !sigs[layout.SigPath(f.Path)] {
-			// Unknown names are ignored (§6); an ACL file without its
-			// signature is probably still being synced.
+		if !lists[f.Path] {
+			continue
+		}
+		if !sigs[layout.SigPath(f.Path)] {
+			alone.unsigned = append(alone.unsigned, f.Path)
 			continue
 		}
 		raw, err := c.tr.Get(ctx, f.Path)
 		if errors.Is(err, transport.ErrNotExist) {
+			alone.sigOnly = append(alone.sigOnly, f.Path)
 			continue
 		}
 		if err != nil {
-			return nil, unreadable(err)
+			return nil, alone, unreadable(err)
 		}
 		sig, err := c.tr.Get(ctx, layout.SigPath(f.Path))
 		if errors.Is(err, transport.ErrNotExist) {
+			alone.unsigned = append(alone.unsigned, f.Path)
 			continue
 		}
 		if err != nil {
-			return nil, unreadable(err)
+			return nil, alone, unreadable(err)
 		}
 		out = append(out, acl.Candidate{Path: f.Path, Raw: raw, Sig: sig})
 	}
-	return out, nil
+	return out, alone, nil
 }
 
 // syncKeys makes sure this device holds, for every scope it may read, the

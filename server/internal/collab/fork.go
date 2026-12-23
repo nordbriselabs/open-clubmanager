@@ -86,6 +86,8 @@ type BranchInfo struct {
 	// NonDefaultRoles are those that differ from acl.DefaultRoles. The common
 	// state may have been manipulated before the fork already.
 	NonDefaultRoles []RoleChange
+	// LostRevocations are set by PreviewRecovery only, else nil.
+	LostRevocations []LostRevocation
 }
 
 // BranchAuthor is a device that signed versions of a branch, or

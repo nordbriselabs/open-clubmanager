@@ -191,6 +191,10 @@ var (
 	ErrRollback       = errors.New("acl: chain does not contain the accepted version") // §8.4
 )
 
+// ErrMissingPrev is the ErrBadPrev of a file whose previous version is not
+// among the valid ones, so nothing else in the file could be checked.
+var ErrMissingPrev = fmt.Errorf("%w: it is missing", ErrBadPrev)
+
 // Verify checks raw/sig as the version following prev (nil for version 1)
 // against all rules of §8.2.
 func Verify(g *Genesis, prev *Version, raw, sig []byte) (*Version, error) {
