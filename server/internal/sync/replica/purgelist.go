@@ -40,10 +40,11 @@ type PurgeEntry struct {
 	Author string
 	// HLC, PurgeDevice and Time are the clock of the purge. PurgeDevice is
 	// the device id in that clock: the author for a purge op, the device the
-	// snapshot names as writer of the purge for a snapshot mark.
+	// snapshot names as writer of the purge for a snapshot mark. Time is nil
+	// if it is no date the API can express.
 	HLC         string
 	PurgeDevice string
-	Time        time.Time
+	Time        *time.Time
 	// RowKnown is false when this device did not hold the row.
 	RowKnown bool
 	Members  []PurgeMember
@@ -407,9 +408,7 @@ func ReadPurgeList(ctx context.Context, q Queryer) ([]PurgeEntry, error) {
 			// Fail closed: an entry whose members cannot be read warns.
 			e.Members, e.Suspicious = nil, true
 		}
-		if ts, err := hlc.Parse(e.HLC); err == nil {
-			e.Time = ts.Time().UTC()
-		}
+		e.Time = hlc.ClaimedTime(e.HLC)
 		out = append(out, e)
 	}
 	return out, rows.Err()

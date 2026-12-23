@@ -158,7 +158,7 @@ export default function BranchChoice({ fork, value, onChange, disabled }: {
                             </Box>
                             {b.authorDeviceId !== ROOT && <DeviceId id={b.authorDeviceId} />}
                             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                                {t('collaboration.fork.time', { time: new Date(b.createdAt).toLocaleString() })}
+                                {b.createdAt ? t('collaboration.fork.time', { time: new Date(b.createdAt).toLocaleString() }) : t('collaboration.fork.timeUnknown')}
                                 {b.version > fork.version && ` ${t('collaboration.fork.later', { count: b.version - fork.version })}`}
                             </Typography>
                             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>

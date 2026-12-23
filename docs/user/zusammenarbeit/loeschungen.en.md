@@ -15,7 +15,7 @@ You find it under **Collaboration → Final erasures**, or via the sync status i
 
 | Column | Meaning |
 |---|---|
-| **Time** | When the erasure was made. |
+| **Time** | When the erasure was made. **unknown** means: the other device gave no usable date. |
 | **What** | Which data was erased, e.g. *Member (master data)*, *Bank details*, *Contact details* or *Loan*. |
 | **Member** | The member the data belonged to. Since the data is erased, this usually says **deleted**. **unknown** means: this device did not know the member. |
 | **From device** | The device (person and device name) that sent the erasure. For a snapshot, the line below says which device made the erasure according to the snapshot; your device cannot verify that itself. |

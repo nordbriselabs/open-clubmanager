@@ -116,8 +116,19 @@ func centsArg(v *float64) any {
 	return db.ToCents(*v)
 }
 
+// readTime parses a stored time. Another device can send any text for a date:
+// one outside the years 0 to 9999, which no JSON date can hold, counts as
+// unreadable, so that one row does not make a whole answer of the API fail.
+func readTime(s string) (time.Time, bool) {
+	t, ok := db.ParseTime(s)
+	if !ok || t.Year() < 0 || t.Year() > 9999 {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
 func parseTime(s string) time.Time {
-	t, _ := db.ParseTime(s)
+	t, _ := readTime(s)
 	return t
 }
 
@@ -125,7 +136,7 @@ func nullTime(ns sql.NullString) *time.Time {
 	if !ns.Valid || ns.String == "" {
 		return nil
 	}
-	t, ok := db.ParseTime(ns.String)
+	t, ok := readTime(ns.String)
 	if !ok {
 		return nil
 	}

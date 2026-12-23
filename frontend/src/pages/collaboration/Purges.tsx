@@ -107,7 +107,7 @@ export default function Purges() {
                                             <React.Fragment key={`${i}:${e.source}:${e.table}:${e.hlc}`}>
                                                 <TableRow sx={warn ? { bgcolor: warnBg, '& td': { borderBottom: 0 } } : undefined}>
                                                     <TableCell sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                                                        {new Date(e.purgedAt).toLocaleString()}
+                                                        {e.purgedAt ? new Date(e.purgedAt).toLocaleString() : t('collaboration.purges.timeUnknown')}
                                                     </TableCell>
                                                     <TableCell>{t(`collaboration.purges.tables.${e.table}`, { defaultValue: e.table })}</TableCell>
                                                     <TableCell>{memberLabel(e)}</TableCell>
