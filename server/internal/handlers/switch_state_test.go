@@ -465,7 +465,8 @@ func TestSwitchWithoutPreviousDatabase(t *testing.T) {
 }
 
 // The file in use under any name is the same database: nothing changes in its
-// sync state, and changes still in the journal are not lost.
+// sync state, and changes still in the journal are not lost. On Windows,
+// symbolic links need the developer mode; without it the test fails.
 func TestSwitchToSameFile(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -476,14 +477,14 @@ func TestSwitchToSameFile(t *testing.T) {
 		{"symbolic link", func(t *testing.T, e *switchEnv) string {
 			link := filepath.Join(filepath.Dir(e.dbPath), "link.db")
 			if err := os.Symlink(e.dbPath, link); err != nil {
-				t.Skip(err)
+				t.Fatal(err)
 			}
 			return link
 		}},
 		{"hard link", func(t *testing.T, e *switchEnv) string {
 			link := filepath.Join(filepath.Dir(e.dbPath), "hard.db")
 			if err := os.Link(e.dbPath, link); err != nil {
-				t.Skip(err)
+				t.Fatal(err)
 			}
 			return link
 		}},
@@ -514,7 +515,7 @@ func TestSwitchToSameFile(t *testing.T) {
 		e := newSwitchEnv(t)
 		link := filepath.Join(filepath.Dir(e.dbPath), "link.db")
 		if err := os.Symlink(e.dbPath, link); err != nil {
-			t.Skip(err)
+			t.Fatal(err)
 		}
 		e.mustSwitch(t, link)
 		if err := os.Remove(link); err != nil {

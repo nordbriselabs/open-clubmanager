@@ -66,7 +66,7 @@ func TestSameFile(t *testing.T) {
 	}
 	link := filepath.Join(dir, "hard")
 	if err := os.Link(a, link); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	if !SameFile(a, link) {
 		t.Error("a hard link counts as another file")
