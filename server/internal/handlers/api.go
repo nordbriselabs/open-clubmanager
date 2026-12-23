@@ -135,23 +135,6 @@ func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
 	return st, true
 }
 
-// openDatabase opens (and migrates) the SQLite database at path and makes it
-// the active one, closing the previous connection.
-func (a *API) openDatabase(ctx context.Context, path string) error {
-	conn, err := dbpkg.Open(ctx, path)
-	if err != nil {
-		return err
-	}
-	a.dbMu.Lock()
-	old := a.conn
-	a.conn, a.st, a.openErr = conn, store.New(conn), nil
-	a.dbMu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
-	return nil
-}
-
 // writeStoreError maps store errors to HTTP responses.
 func writeStoreError(w http.ResponseWriter, err error, notFound, failure string) {
 	var invalid *store.ValidationError
@@ -273,7 +256,8 @@ const codeDatabaseSwitchSyncBusy = "DATABASE_SWITCH_SYNC_BUSY"
 const defaultDatabasePath = "./clubmanager.db"
 
 // switchDatabase opens the database at path, makes it active and persists the
-// path. It writes an error response and returns false on failure.
+// path (openDatabase). It writes an error response and returns false on
+// failure; the database in use so far then stays active and saved.
 //
 // It holds passwordMu from the open until the config is saved, like every
 // other config write, so a concurrent save (an app preference, a password
@@ -286,8 +270,8 @@ const defaultDatabasePath = "./clubmanager.db"
 // Under passwordMu it also pauses the collaboration service before it
 // touches a.dbMu, the order sync runs and RestoreDatabase use: no sync run
 // may write to the old or the new connection across the switch, and a
-// restore cannot interleave with it. If a sync stays busy longer than
-// switchPauseTimeout, it answers 503 DATABASE_SWITCH_SYNC_BUSY and changes
+// restore cannot interleave with it. If a sync, or then a request using the
+// database, stays busy longer than switchPauseTimeout, it answers 503 DATABASE_SWITCH_SYNC_BUSY and changes
 // nothing. The pause ends when the switch is done, whether it succeeded or
 // not.
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
@@ -298,30 +282,32 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 	cancel()
 	if err != nil {
 		log.Printf("switch database: collaboration still busy after %s, nothing was changed: %v", switchPauseTimeout, err)
-		code := codeDatabaseSwitchSyncBusy
-		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
-			Error: "synchronisation is still running, the database was not switched; try again later"})
+		writeSwitchBusy(w)
 		return false
 	}
 	defer resume()
-	if err := a.openDatabase(r.Context(), path); err != nil {
-		log.Printf("open database %s: %v", path, err)
-		if errors.Is(err, dbpkg.ErrSchemaTooNew) {
-			writeDatabaseTooNew(w, http.StatusConflict)
-			return false
-		}
-		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to open database: " + err.Error()})
-		return false
+	err = a.openDatabase(r.Context(), path)
+	if err == nil {
+		return true
 	}
-	a.adminMu.Lock()
-	a.cfg.DatabasePath = path
-	a.adminMu.Unlock()
-	if err := saveConfig(a); err != nil {
-		log.Printf("save database path %s: %v", path, err)
+	log.Printf("switch database to %s: %v", path, err)
+	switch {
+	case errors.Is(err, dbpkg.ErrSchemaTooNew):
+		writeDatabaseTooNew(w, http.StatusConflict)
+	case errors.Is(err, errSwitchBusy):
+		writeSwitchBusy(w)
+	case errors.Is(err, errSwitchNotSaved):
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})
-		return false
+	default:
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to open database: " + err.Error()})
 	}
-	return true
+	return false
+}
+
+func writeSwitchBusy(w http.ResponseWriter) {
+	code := codeDatabaseSwitchSyncBusy
+	writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Code: &code,
+		Error: "synchronisation or a request is still running, the database was not switched; try again later"})
 }
 
 // InitializeSetup hashes the admin password and saves the admin credentials to

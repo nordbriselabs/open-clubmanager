@@ -21,7 +21,7 @@ var ErrCheckpointIncomplete = errors.New("wal checkpoint incomplete")
 // The error never contains values of the database. Callers that run it
 // after a committed purge log it and go on: the next purge, the next sync
 // that applies changes, or the next start (Open) checkpoints again.
-func CheckpointWAL(ctx context.Context, conn *sql.DB) error {
+func CheckpointWAL(ctx context.Context, conn RowQuerier) error {
 	var busy, logFrames, checkpointed int
 	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("wal checkpoint: %w", err)

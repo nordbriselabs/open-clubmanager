@@ -233,15 +233,24 @@ type PreviousSyncState struct {
 	// database, or nil if there are none (no club, or blocked without
 	// remembered marks).
 	Trusted *RestoreMarks
+	// own are the marks of the club in the replaced database, also if it is
+	// blocked; nil without a club. They only say which club and device it is
+	// (CarryOverSwitched).
+	own *RestoreMarks
+}
+
+// TxBeginner is a database or one connection to it.
+type TxBeginner interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
 // ReadPreviousSyncState reads the sync state of the database a restore is
-// about to replace. For a club that is not blocked these are its own marks;
-// otherwise the marks it remembered from an earlier restore, if any. Those
-// were always set by CarryOverSyncState from a database in use on this
+// about to replace, or a switch to leave. For a club that is not blocked these
+// are its own marks; otherwise the marks it remembered from an earlier restore
+// or switch, if any. Those were always set from a database in use on this
 // device, never taken from a backup. The caller makes sure nothing writes to
 // conn meanwhile.
-func ReadPreviousSyncState(ctx context.Context, conn *sql.DB) (*PreviousSyncState, error) {
+func ReadPreviousSyncState(ctx context.Context, conn TxBeginner) (*PreviousSyncState, error) {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -255,6 +264,7 @@ func ReadPreviousSyncState(ctx context.Context, conn *sql.DB) (*PreviousSyncStat
 	if err != nil {
 		return nil, err
 	}
+	prev.own = own
 	if own != nil && blocked == "" {
 		prev.Trusted = own
 		return prev, nil
@@ -493,8 +503,8 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 	// behind what they wrote since. Until the next sync has read on from them,
 	// no cutoff may be taken from them without asking (§17.4). This comes before
 	// all branches, as a blocked club can be released by a later restore.
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE unread = 0`); err != nil {
-		return "", fmt.Errorf("club: mark scopes as unread: %w", err)
+	if err := markAllUnread(ctx, tx); err != nil {
+		return "", err
 	}
 	res, _, err := readMarks(ctx, tx)
 	if err != nil {
