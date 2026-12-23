@@ -9,7 +9,7 @@ Der Notfallschlüssel wird beim [Einrichten des Vereins](einrichten.md) einmalig
 
 Ihr braucht ihn außerdem in zwei Fällen, in denen noch Vorstandsgeräte da sind:
 
-- [nachdem ihr ein Vorstandsgerät entfernt habt](#nach-dem-entfernen-eines-vorstandsgerats), dem ihr nicht mehr vertraut, und
+- jedes Mal, [nachdem ihr ein Vorstandsgerät entfernt habt](#nach-dem-entfernen-eines-vorstandsgerats), auch wenn ihr der Person vertraut oder das Gerät die Rolle Vorstand nur früher hatte, und
 - wenn [der Datenaustausch steht, weil es mehrere Gerätelisten gibt](#mehrere-geratelisten-der-datenaustausch-steht).
 
 ## Aufbewahren
@@ -46,7 +46,7 @@ Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 Entfernt ihr ein **Vorstandsgerät**, haltet diese Reihenfolge ein. Schritt 2 könnt ihr nur auslassen, wenn das Gerät noch da ist und ihr seinem Besitzer vertraut.
 
 1. **Gerät entfernen** unter [Personen & Geräte](personen-geraete.md#gerat-entfernen).
-2. **Der Person den Zugriff auf den gemeinsamen Ordner entziehen**, bei eurem Cloud-Anbieter oder im Netzwerk. Das geht nicht über Open ClubManager. Bei einem gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden.
+2. **Der Person den Zugriff auf den gemeinsamen Ordner entziehen**, bei eurem Cloud-Anbieter oder im Netzwerk. Das geht nicht über Open ClubManager. Bei einem gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden. Gehört der Ordner dem Konto der Person, muss er zuerst umziehen: siehe Schritt 2 unter [Wurde die Rolle früher schon verkleinert?](personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert)
 3. **Den Notfallschlüssel noch einmal verwenden**, unter **Zusammenarbeit → Notfall** auf demselben Gerät, auf dem du das Vorstandsgerät entfernt hast.
 
 Der Grund: Ein früheres Vorstandsgerät kann noch eine zweite Geräteliste schreiben, in der es weiter die Rolle Vorstand hat. Dann steht der Datenaustausch für den ganzen Verein. Nach Schritt 3 hat eine solche Liste keine Wirkung mehr. Schritt 2 muss vorher passieren: Wer noch in den Ordner kommt, kann die Datei aus Schritt 3 löschen, bevor alle Geräte sie gesehen haben. Diese Geräte können dann wieder anhalten.

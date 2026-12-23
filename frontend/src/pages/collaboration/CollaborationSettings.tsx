@@ -23,13 +23,17 @@ import { useCollaboration } from '../../context/CollaborationContext';
 import { apppreference } from '../../lib/preferences';
 
 /**
- * Ids of the devices that got a role back only to be removed right after. Kept on this computer, so that the
- * reminder outlives the page and a restart: until then the device has the larger rights.
+ * A device that got a role back only to be removed right after. A plain id comes from an app version whose role
+ * started no new epoch: what the device prepared for the role can become valid (ADR 0011).
  */
+type RestoredDevice = string | { id: string; newEpoch: true };
+const restoredId = (r: RestoredDevice) => (typeof r === 'string' ? r : r.id);
+
+/** Kept on this computer, so that the reminder outlives the page and a restart: until then the device has the larger rights. */
 const RESTORED_KEY = 'collaborationRestoredDevices';
-const storedRestored = (): string[] => {
-    const ids = apppreference.get(RESTORED_KEY);
-    return Array.isArray(ids) ? ids : [];
+const storedRestored = (): RestoredDevice[] => {
+    const list = apppreference.get(RESTORED_KEY);
+    return Array.isArray(list) ? list.filter((r) => typeof r === 'string' || typeof r?.id === 'string') : [];
 };
 
 type TabId = 'overview' | 'people' | 'invites' | 'roles' | 'emergency';
@@ -153,7 +157,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     const [syncing, setSyncing] = useState(false);
     // Shown only in the dialog of the device it was started for.
     const [syncResult, setSyncResult] = useState<{ deviceId: string; text: string } | null>(null);
-    // roleFor gets a role back only to be removed right after; restored: ids of the devices that have it now.
+    // roleFor gets a role back only to be removed right after; restored: the devices that have it now.
     const [restoring, setRestoring] = useState(false);
     const [restored, setRestored] = useState(storedRestored);
     const [approving, setApproving] = useState<ClubJoinRequest | null>(null);
@@ -200,12 +204,19 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         setRestoring(restore);
     };
 
+    const restoredBy = (deviceId: string): 'current' | 'older' | undefined => {
+        const entries = restored.filter((r) => restoredId(r) === deviceId);
+        if (entries.length === 0) return undefined;
+        return entries.some((r) => typeof r === 'string') ? 'older' : 'current';
+    };
     const remindToRemove = (deviceId: string, remind: boolean) => {
-        const ids = storedRestored().filter((id) => id !== deviceId);
-        if (remind) ids.push(deviceId);
-        setRestored(ids);
+        const stored = storedRestored();
+        const list = stored.filter((r) => restoredId(r) !== deviceId);
+        // Another role given now does not undo what an older app made valid.
+        if (remind) list.push(stored.includes(deviceId) ? deviceId : { id: deviceId, newEpoch: true });
+        setRestored(list);
         try {
-            apppreference.set(RESTORED_KEY, ids);
+            apppreference.set(RESTORED_KEY, list);
         } catch {
             // Without storage the reminder lasts as long as the page.
         }
@@ -311,9 +322,9 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         <Stack spacing={2}>
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
             {/* Not if its role was reduced again: removing it would lose changes, and the dialog warns about that. */}
-            {isAdmin && devices.filter((d) => d.active && !d.me && restored.includes(d.deviceId) && !d.formerWriteScopes?.length).map((d) => (
+            {isAdmin && devices.filter((d) => d.active && !d.me && restoredBy(d.deviceId) && !d.formerWriteScopes?.length).map((d) => (
                 <Alert key={d.deviceId} severity="warning">
-                    {t('collaboration.loss.restored', { device: deviceLabel(d), name: d.person, role: roleName(d.role) })}
+                    {t(restoredBy(d.deviceId) === 'older' ? 'collaboration.loss.restoredOld' : 'collaboration.loss.restored', { device: deviceLabel(d), name: d.person, role: roleName(d.role) })}
                     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
                         <Button color="inherit" size="small" variant="outlined" onClick={() => openRemove(d)}>{t('collaboration.people.removeDevice')}</Button>
                         <Button color="inherit" size="small" onClick={() => remindToRemove(d.deviceId, false)}>{t('collaboration.loss.dismiss')}</Button>
@@ -388,7 +399,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                                     <RevokeUnknownWarning
                                         deviceLabel={deviceLabel(removing)} name={removing.person} unknownScopes={unknownScopes}
                                         unreadableScopes={removing.unreadableScopes ?? []} stoppedScopes={removing.stoppedScopes ?? []}
-                                        restored={restored.includes(removing.deviceId)} syncing={syncing}
+                                        restored={restoredBy(removing.deviceId)} syncing={syncing}
                                         syncResult={syncResult?.deviceId === removing.deviceId ? syncResult.text : ''} onSync={syncForRemoval}
                                     />
                                 )}

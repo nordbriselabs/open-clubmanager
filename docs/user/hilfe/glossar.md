@@ -14,7 +14,7 @@
 | **Hauptzahler** | Mitglied, das die Beiträge eines [Haushalts](../funktionen/haushalte.md) bezahlt. |
 | **Klärungsbedarf** | Doppelt vergebene eindeutige Werte bei der Zusammenarbeit. Siehe [Klärungsbedarf](../zusammenarbeit/konflikte.md). |
 | **Migration (Datenbank)** | Automatische Anpassung der Datenbank an eine neue Programmversion beim Start. Siehe [Updates](../migration/updates.md). |
-| **Notfallschlüssel** | Text zum Wiederherstellen der Verwaltung, wenn kein Vorstandsgerät mehr da ist. Siehe [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md). |
+| **Notfallschlüssel** | Text zum Wiederherstellen der Verwaltung, wenn kein Vorstandsgerät mehr da ist. Auch nötig, nachdem ihr ein Gerät entfernt habt, das jemals die Rolle Vorstand hatte, und wenn es mehrere Gerätelisten gibt. Siehe [Notfallschlüssel](../zusammenarbeit/notfallschluessel.md). |
 | **Rolle (Vereinsstruktur)** | Amt eines Mitglieds im Verein, z. B. Jugendwart. Gibt keine Rechte im Programm. |
 | **Rücklastschrift** | Lastschrift, die die Bank des Mitglieds zurückgibt, z. B. mangels Deckung. Siehe [Zahlungsabgleich](../funktionen/finanzen.md#rucklastschriften). |
 | **Sammelbestätigung** | Eine [Zuwendungsbestätigung](../funktionen/finanzen.md#zuwendungsbestatigungen) über mehrere Zuwendungen eines Jahres, mit Anlage. |

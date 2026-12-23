@@ -1767,13 +1767,13 @@
         },
         "recover": {
             "title": "Utiliser la clé de secours",
-            "intro": "Utilisez la clé de secours si aucun appareil du comité n'est plus disponible, ou encore une fois après avoir retiré un appareil du comité perdu ou qui n'est plus digne de confiance. Cet appareil est ensuite un appareil du comité.",
+            "intro": "Utilisez la clé de secours si aucun appareil du comité n'est plus disponible, ou encore une fois après avoir retiré un appareil qui a eu un jour le rôle du comité. Cet appareil est ensuite un appareil du comité.",
             "introFork": "Utilisez de préférence la clé de secours sur un appareil du comité : l'appareil sur lequel vous l'utilisez a ensuite le rôle du comité. La liste choisie s'applique alors à tous les appareils. Si un appareil retiré ou qui n'est plus digne de confiance peut en être la cause, supprimez d'abord l'accès de la personne au dossier chez votre fournisseur cloud.",
             "stale": "La liste choisie n'existe plus. Rien n'a été modifié. Au prochain clic, l'application relit le dossier : s'il existe plusieurs listes, vous choisissez à nouveau. S'il n'en reste qu'une, la clé de secours est utilisée aussitôt pour celle-ci, sans que vous la voyiez auparavant.",
             "staleLocalData": "Les données du club sur cet appareil sont alors aussi remplacées.",
             "staleConfirm": "J'accepte que le club soit alors restauré aussitôt.",
             "submitFork": "Utiliser la liste choisie",
-            "afterRemove": "Si vous retirez un appareil du comité auquel vous ne faites plus confiance, ou si le rôle du comité lui a été enlevé auparavant, supprimez ensuite l'accès de la personne au dossier chez votre fournisseur cloud, puis utilisez encore une fois la clé de secours. Sinon, l'appareil retiré peut à nouveau arrêter l'échange de données.",
+            "afterRemove": "Si vous retirez un appareil du comité, utilisez ensuite dans tous les cas encore une fois la clé de secours. Sinon, l'appareil retiré peut à nouveau arrêter l'échange de données. Si vous ne faites plus confiance à la personne ou si l'appareil a disparu, bloquez son accès au dossier avant d'utiliser la clé de secours. Si le rôle du comité a été enlevé auparavant à un appareil, l'ordre est différent : avant de le retirer, lisez dans le guide (en anglais), sous « People & devices », la section « Was the role already reduced earlier? ».",
             "deviceRemoved": "Cet appareil est retiré dans la liste des appareils. Rien n'a été modifié. Utilisez la clé de secours sur un appareil qui a encore accès.",
             "notice": {
                 "found": "Il existe plusieurs listes d'appareils. Veuillez choisir ci-dessus celle qui doit s'appliquer.",
@@ -1860,6 +1860,7 @@
             "guide": "Toutes les étapes dans le guide (en anglais)",
             "beforeRole": "N'enregistrez que lorsque {{name}} n'a plus accès au dossier partagé et que vous avez synchronisé ensuite. Avec ce rôle, l'appareil « {{device}} » reçoit les clés de tout ce que le rôle peut voir.",
             "restored": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il a pu modifier avant de recevoir ce rôle. S'il avait encore accès au dossier partagé, vérifiez tous les domaines de ce rôle.",
+            "restoredOld": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il peut modifier avec ce rôle : une version plus ancienne de l'application l'a attribué, des modifications préparées par l'appareil peuvent donc devenir valables.",
             "accept": "Je comprends que toutes les modifications antérieures de « {{device}} » dans ces domaines seront perdues : {{areas}}.",
             "dismiss": "Masquer ce rappel",
             "removeAnyway": "Retirer quand même"
@@ -1875,7 +1876,8 @@
                 "stopped": "Dans ces domaines, cet ordinateur n'a pas pu vérifier des fichiers à plusieurs reprises, ou ils se contredisent : {{areas}}. Il n'y lit plus tout. Synchroniser n'aide pas ici. Retirez l'appareil depuis un autre appareil du comité qui est entièrement synchronisé.",
                 "everywhere": "Si l'avertissement reste aussi sur un autre appareil du comité entièrement synchronisé, l'appareil lui-même peut en être la cause : avec une application modifiée, on peut le provoquer volontairement. N'attendez alors plus et retirez-le quand même."
             },
-            "restored": "Vous venez de redonner un rôle à l'appareil. Suivez les étapes ci-dessous. Les modifications qu'il avait préparées à l'avance pour ce rôle ne deviennent pas valables lors de la synchronisation. Vérifiez ensuite tous les domaines que l'appareil a pu modifier avant de recevoir ce rôle.",
+            "restored": "Vous venez de redonner un rôle à l'appareil. Suivez les étapes ci-dessous. Les modifications qu'il avait préparées à l'avance pour ce rôle ne deviennent pas valables lors de la synchronisation. Vérifiez ensuite tous les domaines que l'appareil a pu modifier avant de recevoir ce rôle. S'il avait encore accès au dossier partagé avec ce rôle, vérifiez tous les domaines de ce rôle.",
+            "restoredOld": "Vous avez redonné un rôle à l'appareil avec une version plus ancienne de l'application. Si vous aviez entièrement synchronisé avant, ne synchronisez pas de nouveau maintenant : cela peut rendre valables des modifications que l'appareil a préparées avec une application modifiée. Confirmez la perte possible et retirez l'appareil immédiatement. Si vous n'aviez pas synchronisé avant, suivez les étapes ci-dessous. Dans tous les cas, vérifiez ensuite tous les domaines que l'appareil pouvait modifier avec ce rôle.",
             "emergency": "En cas d'urgence, vous pouvez retirer l'appareil quand même. Confirmez pour cela la perte possible ci-dessous.",
             "still": "La synchronisation est terminée, mais cet ordinateur ne connaît pas encore toutes les modifications. Le programme de synchronisation n'a peut-être pas encore terminé.",
             "notReloaded": "La synchronisation est terminée, mais la liste des appareils n'a pas pu être chargée. Fermez cette fenêtre et ouvrez-la à nouveau pour voir le nouvel état.",
