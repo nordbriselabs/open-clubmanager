@@ -5,11 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -31,24 +29,19 @@ func bearerAuthRequired(jwtMw openapi.MiddlewareFunc, h http.HandlerFunc) http.H
 }
 
 func main() {
-	cfg, err := config.Load()
-	if err != nil {
-		log.Fatalf("failed to load config: %v", err)
-	}
-	if err := run(cfg, portWait, make(chan os.Signal, 1)); err != nil {
+	if err := run(config.Load, portWait, make(chan os.Signal, 1)); err != nil {
 		log.Fatalf("server failed: %v", err)
 	}
 }
 
 // run starts the server and returns after a shutdown signal on stop, or with
-// an error if the port stays in use for wait.
-func run(cfg config.Config, wait time.Duration, stop chan os.Signal) error {
+// an error if the port stays in use for wait or load fails.
+func run(load func() (config.Config, error), wait time.Duration, stop chan os.Signal) error {
 	// Take the port before touching any database file and give it back last:
 	// a second instance started by accident ends here, so it cannot undo or
 	// clean up a restore the first one is working on. Requests that arrive
 	// during the start wait until srv.Serve below.
-	addr := net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port))
-	listener, err := listen(addr, wait)
+	cfg, listener, err := takePort(load, wait)
 	if err != nil {
 		return err
 	}
@@ -267,7 +260,7 @@ func run(cfg config.Config, wait time.Duration, stop chan os.Signal) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("listening on %s", addr)
+	log.Printf("listening on %s", listenAddr(cfg))
 	go func() {
 		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server failed: %v", err)

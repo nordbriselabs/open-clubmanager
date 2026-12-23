@@ -41,16 +41,20 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-func testConfig(t *testing.T, port int, dbPath string) config.Config {
+// loadFunc is how run gets its configuration, see config.Load.
+type loadFunc = func() (config.Config, error)
+
+func testConfig(t *testing.T, port int, dbPath string) loadFunc {
 	t.Helper()
 	// Nothing may reach the real config file of the user.
 	t.Setenv("SERVER_CONFIG_FILE", filepath.Join(t.TempDir(), "config.json"))
-	return config.Config{
+	cfg := config.Config{
 		Port:         port,
 		BindAddress:  config.DefaultBindAddress,
 		DatabasePath: dbPath,
 		JWTSecret:    "test-secret",
 	}
+	return func() (config.Config, error) { return cfg, nil }
 }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -99,11 +103,11 @@ func databaseBytes(t *testing.T) string {
 
 // start runs the server in the background. A signal on stop asks it to end;
 // result gets what run returned.
-func start(t *testing.T, cfg config.Config, wait time.Duration) (stop chan os.Signal, result chan error) {
+func start(t *testing.T, load loadFunc, wait time.Duration) (stop chan os.Signal, result chan error) {
 	t.Helper()
 	stop = make(chan os.Signal, 1)
 	result = make(chan error, 1)
-	go func() { result <- run(cfg, wait, stop) }()
+	go func() { result <- run(load, wait, stop) }()
 	return stop, result
 }
 
@@ -168,8 +172,8 @@ func TestSecondStartChangesNoFile(t *testing.T) {
 			defer close(stop)
 			err := waitFor(t, result)
 
-			if err == nil || !strings.Contains(err.Error(), "probably already running") {
-				t.Errorf("error = %v, want a hint that the app is already running", err)
+			if err == nil || !strings.Contains(err.Error(), "already running") || !strings.Contains(err.Error(), "another program") {
+				t.Errorf("error = %v, want a hint that the app or another program uses the port", err)
 			}
 			if got := readFiles(t, dir); !maps.Equal(got, files) {
 				t.Errorf("the second start changed files: %s", describe(files, got))
