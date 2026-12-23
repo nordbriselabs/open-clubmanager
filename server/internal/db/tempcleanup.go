@@ -144,7 +144,14 @@ func parseLeftover(path, name string) (leftover, bool) {
 // with the file name only (the directory usually holds the user's name) and
 // never stop Open.
 func removeLeftoverTempBackups(ctx context.Context, path string) {
-	dir := filepath.Dir(path)
+	removeLeftoverTempBackupsNamed(ctx, path, path)
+}
+
+// removeLeftoverTempBackupsNamed is removeLeftoverTempBackups for the database
+// at path, but looks for copies next to namedAfter and with its name: a link to
+// the database, where earlier versions wrote them.
+func removeLeftoverTempBackupsNamed(ctx context.Context, namedAfter, path string) {
+	dir := filepath.Dir(namedAfter)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -154,7 +161,8 @@ func removeLeftoverTempBackups(ctx context.Context, path string) {
 	}
 	var leftovers []leftover
 	for _, e := range entries {
-		if l, ok := parseLeftover(path, e.Name()); ok && e.Type().IsRegular() {
+		// The link may lead to a file with such a name.
+		if l, ok := parseLeftover(namedAfter, e.Name()); ok && e.Type().IsRegular() && !SameFile(filepath.Join(dir, l.tmp), path) {
 			leftovers = append(leftovers, l)
 		}
 	}

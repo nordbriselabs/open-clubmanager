@@ -4,6 +4,37 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – the database path is a symbolic link
+
+**Affects:** only if the database path in the settings is or was a symbolic link, for example to an encrypted drive, and you have restored a backup before
+**Effort:** about 10 minutes
+
+### What changes?
+
+When restoring a backup, earlier versions replaced the link with the restored database. The previous database stayed where the link pointed: **not encrypted** and without a time limit. From this version on, the link is kept and the database at its target is replaced (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)). Open ClubManager does not delete old files at the former target by itself, because it cannot know whom they belong to.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. Look in the folder the link used to point to. If there is still an old database, it holds member and bank data.
+2. Check in the settings which database Open ClubManager uses, and whether there is still a link at that path. If it points to the file you found, that file is **your current database: do not delete it.** There is nothing to do then.
+3. If there is no longer a link at the path in the settings, but the database itself, the file at the former target is an old state. First check that all data is there in Open ClubManager. If you no longer need the old state, delete it together with the files of the same name ending in `-wal`, `-shm` and `-journal`.
+4. In this case your current database may no longer be on the encrypted drive. If you want it back there, close Open ClubManager, move the database there together with the files of the same name ending in `-wal`, `-shm` and `-journal`, and create the link again. If there is already a file with the same name, do not overwrite it, but give all moved files the same new name before the ending (e.g. `club.db` and `club.db-wal`). Leave the subfolder `keys` where it is.
+
+### Collaboration
+
+The devices do not have to update at the same time.
+
+### Back to the old version
+
+Install the older version and restore the backup made before the update.
+Changes since the update are lost. The older version replaces the link with the database again when it restores the backup.
+
+**Windows:** Close Open ClubManager before you go back. If there is still a file ending in `-wal` next to the database at the target of the link after that, it can hold your latest changes. The older version looks for it only next to the link and does not see it. Do not move or delete it. First start the new version once more and close it again; then the changes are in the database.
+
 ## Next version – give roles only on updated board devices
 
 **Affects:** collaboration only. Step 1 after the update only concerns clubs with several board devices, step 2 also clubs with just one

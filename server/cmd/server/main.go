@@ -63,6 +63,9 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 		handlers.RemoveRestoreStaging(sqlitePath)
 		if errors.Is(recoverErr, handlers.ErrPreviousDatabaseAside) {
 			log.Printf("warning: the database stays closed until the previous one could be moved back")
+		} else if errors.Is(recoverErr, dbpkg.ErrLink) {
+			log.Printf("warning: the database stays closed until its link can be followed")
+			openErr = recoverErr
 		} else if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
 			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)
 		} else if statErr != nil {

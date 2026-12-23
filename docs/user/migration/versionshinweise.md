@@ -4,6 +4,37 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – Datenbankpfad ist ein symbolischer Link
+
+**Betrifft:** nur, wenn der eingestellte Datenbankpfad ein symbolischer Link ist oder war, etwa auf ein verschlüsseltes Laufwerk, und du schon einmal eine Sicherung eingespielt hast
+**Aufwand:** ca. 10 Minuten
+
+### Was ändert sich?
+
+Beim Einspielen einer Sicherung haben frühere Versionen den Link durch die eingespielte Datenbank ersetzt. Die bisherige Datenbank blieb dort liegen, wohin der Link zeigte: **unverschlüsselt** und ohne Frist. Ab dieser Version bleibt der Link erhalten, und die Datenbank an seinem Ziel wird ersetzt (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)). Alte Dateien am früheren Ziel löscht Open ClubManager nicht von selbst, weil es nicht wissen kann, wem sie gehören.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+
+### Nach dem Update
+
+1. Sieh im Ordner nach, auf den der Link früher gezeigt hat. Liegt dort noch eine alte Datenbank, enthält sie Mitglieder- und Bankdaten.
+2. Prüfe in den Einstellungen, welche Datenbank Open ClubManager verwendet, und ob an diesem Pfad noch ein Link liegt. Zeigt er auf die gefundene Datei, ist sie **deine aktuelle Datenbank: Lösche sie nicht.** Dann ist nichts zu tun.
+3. Liegt am eingestellten Pfad kein Link mehr, sondern die Datenbank selbst, ist die Datei am früheren Ziel ein alter Stand. Prüfe zuerst, ob in Open ClubManager alle Daten da sind. Brauchst du den alten Stand nicht mehr, lösche ihn samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien.
+4. Deine aktuelle Datenbank liegt in diesem Fall womöglich nicht mehr auf dem verschlüsselten Laufwerk. Willst du sie wieder dort haben, schließe Open ClubManager, verschiebe die Datenbank samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien dorthin und lege den Link neu an. Liegt dort schon eine Datei mit demselben Namen, überschreibe sie nicht, sondern gib den verschobenen Dateien alle denselben neuen Namen vor der Endung (z. B. `verein.db` und `verein.db-wal`). Den Unterordner `keys` lässt du, wo er ist.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Die ältere Version ersetzt dabei den Link wieder durch die Datenbank.
+
+**Windows:** Schließe Open ClubManager, bevor du zurückgehst. Liegt danach am Ziel des Links neben der Datenbank noch eine Datei mit der Endung `-wal`, kann sie deine letzten Änderungen enthalten. Die ältere Version sucht sie nur neben dem Link und sieht sie nicht. Verschiebe und lösche sie nicht. Starte zuerst noch einmal die neue Version und schließe sie wieder; dann stehen die Änderungen in der Datenbank.
+
 ## Nächste Version – Rollen nur auf aktualisierten Vorstandsgeräten vergeben
 
 **Betrifft:** nur Zusammenarbeit. Schritt 1 nach dem Update betrifft nur Vereine mit mehreren Vorstandsgeräten, Schritt 2 auch Vereine mit nur einem
