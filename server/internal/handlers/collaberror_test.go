@@ -16,6 +16,21 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 )
 
+// A refused role change reaches the UI as a code of its own, with the scopes
+// in the message.
+func TestCollabErrorRoleLosesWrite(t *testing.T) {
+	rec := httptest.NewRecorder()
+	collabError(rec, &club.WriteLossError{Scopes: []db.Scope{db.ScopeMembersBank, db.ScopeFinance}})
+	var e openapi.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || e.Code == nil || *e.Code != "ROLE_LOSES_WRITE" ||
+		!strings.Contains(e.Error, "members.bank") || !strings.Contains(e.Error, "finance") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
 // Every reason an approval fails for reaches the UI as a stable code; the
 // message of a reason in one scope names that scope.
 func TestCollabErrorApproval(t *testing.T) {

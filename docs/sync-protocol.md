@@ -2000,6 +2000,56 @@ has fixed a challenge, and then says so when the person cancels.
   for it ([§9](#9-scope-keys-and-epochs)).
 - If read is added, wrap all epochs of the new scope for the device.
 
+The second point is needed because a segment counts by the ACL version it
+names ([§13.2](#132-verification), rule 5), however old that is: without a
+cutoff the device could go on writing under its former role. The app refuses
+such a role change and writes nothing (issue #550). Earlier app versions
+published it, so chains can hold such versions; they stay valid. If the device
+is revoked later, there is no cutoff for the scopes it lost, and nothing of
+its streams there counts any more, also not what it wrote with the right to do
+so. This does not depend on trust or on the device being in sync.
+
+To keep these changes, the device first gets a role with `rw` on every scope
+it ever wrote and on every scope it writes now, and is revoked right after:
+
+- The role before the change is enough only if it covers all of that. With
+  crossing roles (treasurer, then secretary) the app refuses to give it back,
+  and after several changes it may cover only a part. Then the device gets the
+  board role, which has `rw` on every scope unless the ACL changed it. It is
+  only the fallback, because of the prepared segments below.
+- The role change wraps every epoch of the scopes the device can then read
+  ([§9](#9-scope-keys-and-epochs)), and these key files stay in the folder. With
+  access to the folder the old device can read what these epochs encrypt, also
+  after its revocation. So its access is withdrawn, and the withdrawal in
+  effect, before the role change.
+- What matters is whether the old device can reach the folder, not only whether
+  the club trusts the person. A lost or stolen device can still be signed in to
+  the person's storage account: first the password of the account is changed and
+  the device signed out there. The folder is shared with the person again only
+  when the device cannot reach it in the wrong hands, and never if the club does
+  not trust the person.
+- A device with an admin role, however briefly, can compete with its
+  revocation ([§8.3](#83-concurrent-acl-edits)). So the recovery kit is used
+  once more afterwards ([§17.5](#175-recovery)). The club checks the devices and
+  roles in the ACL before, as the kit confirms them.
+- The cutoffs are the admin device's own positions ([§17.4](#174-revoking-a-device)).
+  It syncs before the revocation; what has not arrived by then is lost.
+- Segments the device wrote with its former rights after the change, and which
+  the admin device accepted, lie below the cutoff and stay valid.
+- The same holds for **prepared segments**. A segment names its ACL version
+  only by number, and one above the head waits ([§13.2](#132-verification)).
+  Before its access is withdrawn, the device can put segments into the folder
+  that name the version of the coming role change, usually the head plus one, in
+  every scope whose current key it has. It need not know the number: it can
+  chain segments with different numbers, as one that names a version without
+  `rw` is void and does not stop the stream. If the new role has `rw` on the
+  scope, the matching segment counts, also where the device never had `rw`
+  before. If the admin device syncs before the revocation, which it also does in
+  the background, the segment lies below the cutoff for good.
+- Nothing tells these segments apart from rightful ones. So the club checks the
+  content of every scope the device had `rw` on with the role it got before the
+  revocation; with the board role these are all scopes.
+
 ### 17.4 Revoking a device
 
 1. The admin device marks the device `revoked` in a new ACL version.

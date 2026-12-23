@@ -11,8 +11,11 @@ import (
 	"fmt"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -111,6 +114,73 @@ func Approve(ctx context.Context, admin *club.Club, tr transport.Transport, devi
 		return "", err
 	}
 	return Write(ctx, admin, tr, c)
+}
+
+// LowerRole gives deviceID another role without the check of Club.ChangeRole,
+// as earlier app versions did when the device lost rw (issue #550): a version
+// signed by admin, with a new epoch for every scope a device can no longer
+// read. Clubs have such versions in their chains, and every device goes on
+// accepting them. The device may not gain read access.
+func LowerRole(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID, role string) (*acl.Version, error) {
+	if _, err := admin.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	head := admin.Head()
+	last, err := hlc.Parse(head.CreatedHLC)
+	if err != nil {
+		return nil, err
+	}
+	next := head.Next(admin.Device().ID, hlc.Timestamp{MS: last.MS + 1})
+	next.Device(deviceID).Role = role
+	for _, s := range db.Scopes {
+		before, after := head.Perm(deviceID, s), next.Perm(deviceID, s)
+		if after.CanRead() && !before.CanRead() {
+			return nil, fmt.Errorf("clubtest: role %s adds read on %s", role, s)
+		}
+		if after.CanRead() || !before.CanRead() {
+			continue
+		}
+		k, err := keys.New()
+		if err != nil {
+			return nil, err
+		}
+		next.Epochs[s]++
+		next.KeyChecks[s] = append(next.KeyChecks[s], keys.Check(s, next.Epochs[s], k))
+		recipients := map[string]string{layout.RootRecipient: admin.Genesis().RootAgeRecipient}
+		for _, id := range next.Readers(s) {
+			recipients[id] = next.Device(id).AgeRecipient
+		}
+		for id, r := range recipients {
+			w, err := keys.Wrap(k, r)
+			if err != nil {
+				return nil, err
+			}
+			if err := tr.Create(ctx, layout.KeyPath(s, next.Epochs[s], id), w); err != nil {
+				return nil, err
+			}
+		}
+	}
+	raw, sig, err := acl.Sign(next, admin.Device().Sign)
+	if err != nil {
+		return nil, err
+	}
+	v, err := acl.Verify(admin.Genesis(), head, raw, sig)
+	if err != nil {
+		return nil, err
+	}
+	if err := tr.Create(ctx, layout.SigPath(v.Path()), sig); err != nil {
+		return nil, err
+	}
+	if err := tr.Create(ctx, v.Path(), raw); err != nil {
+		return nil, err
+	}
+	if _, err := admin.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	if admin.Head().Sum != v.Sum {
+		return nil, errors.New("clubtest: the admin does not follow the new version")
+	}
+	return v, nil
 }
 
 // Complete finishes the join of an approved device: it refreshes, fixes the

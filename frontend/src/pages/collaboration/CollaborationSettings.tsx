@@ -116,7 +116,7 @@ function Overview({ roles }: { roles: ClubRole[] }) {
     );
 }
 
-function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void }) {
+function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: () => void; onInvite: () => void }) {
     const { t } = useTranslation();
     const roleName = useRoleName();
     const errorText = useErrorText();
@@ -128,6 +128,9 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
     const [reason, setReason] = useState<'lost' | 'left' | 'unused'>('lost');
     const [roleFor, setRoleFor] = useState<ClubDevice | null>(null);
     const [newRole, setNewRole] = useState('');
+    // The device in `removing` goes only to be invited again with this role.
+    const [replaceRole, setReplaceRole] = useState('');
+    const [inviteAgain, setInviteAgain] = useState<{ name: string; role: string } | null>(null);
     const [approving, setApproving] = useState<ClubJoinRequest | null>(null);
     const [error, setError] = useState('');
     const [toast, setToast] = useState('');
@@ -151,6 +154,7 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
         try {
             await revokeDevice(removing.deviceId);
             setToast(t('collaboration.people.removed'));
+            if (replaceRole) setInviteAgain({ name: removing.person, role: replaceRole });
             setRemoving(null);
             load();
             refresh();
@@ -161,13 +165,24 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
         }
     };
 
-    const lostAreas = (() => {
+    const areasLost = (perm: 'read' | 'write') => {
         if (!roleFor || !newRole) return [];
         const from = roles.find((r) => r.id === roleFor.role)?.permissions;
         const to = roles.find((r) => r.id === newRole)?.permissions;
         if (!from || !to) return [];
-        return AREAS.filter((a) => from[a] !== 'none' && to[a] === 'none').map((a) => t(`collaboration.areas.${a}`));
-    })();
+        return AREAS.filter((a) => (perm === 'write' ? from[a] === 'write' && to[a] !== 'write' : from[a] !== 'none' && to[a] === 'none'))
+            .map((a) => t(`collaboration.areas.${a}`));
+    };
+    const lostAreas = areasLost('read');
+    // The backend refuses this (ROLE_LOSES_WRITE): only removing the device ends its write access.
+    const lostWriteAreas = areasLost('write');
+
+    const writes = (d: ClubDevice, a: (typeof AREAS)[number]) => roles.find((r) => r.id === d.role)?.permissions[a] === 'write';
+    // Earlier app versions lowered roles without removing the device. Removing it then loses what it
+    // wrote in the areas it lost, so the guide has another way. A device that writes every area lost none.
+    const earlierRole = (d: ClubDevice) => !AREAS.every((a) => writes(d, a)) && (
+        <Alert severity="warning">{t('collaboration.people.earlierRole', { device: deviceLabel(d), name: d.person })}</Alert>
+    );
 
     const doChangeRole = async () => {
         if (!roleFor) return;
@@ -187,6 +202,11 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
     return (
         <Stack spacing={2}>
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+            {inviteAgain && (
+                <Alert severity="info" action={<Button color="inherit" size="small" onClick={onInvite}>{t('collaboration.invite.new')}</Button>}>
+                    {t('collaboration.people.replaceInvite', { name: inviteAgain.name, role: roleName(inviteAgain.role) })}
+                </Alert>
+            )}
             {isAdmin && requests.length > 0 && (
                 <Paper sx={{ p: 2 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>{t('collaboration.people.pending')}</Typography>
@@ -233,7 +253,7 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
                 <MenuItem onClick={() => { setRoleFor(menu!.device); setNewRole(menu!.device.role); setMenu(null); }}>
                     {t('collaboration.people.changeRole')}
                 </MenuItem>
-                <MenuItem onClick={() => { setRemoving(menu!.device); setReason('lost'); setMenu(null); }}>
+                <MenuItem onClick={() => { setRemoving(menu!.device); setReplaceRole(''); setReason('lost'); setMenu(null); }}>
                     {t('collaboration.people.removeDevice')}
                 </MenuItem>
             </Menu>
@@ -244,14 +264,22 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
                         <DialogTitle>{t('collaboration.people.removeTitle', { device: deviceLabel(removing), name: removing.person })}</DialogTitle>
                         <DialogContent>
                             <Stack spacing={1.5}>
-                                <Typography sx={{ fontWeight: 600 }}>{t('collaboration.people.why')}</Typography>
-                                {(['lost', 'left', 'unused'] as const).map((r) => (
-                                    <ChoiceCard key={r} selected={reason === r} onSelect={() => setReason(r)} title={t(`collaboration.people.reasons.${r}`)} />
-                                ))}
+                                {earlierRole(removing)}
+                                {replaceRole ? (
+                                    <Alert severity="warning">{t('collaboration.people.replaceSynced', { device: deviceLabel(removing) })}</Alert>
+                                ) : (
+                                    <>
+                                        <Typography sx={{ fontWeight: 600 }}>{t('collaboration.people.why')}</Typography>
+                                        {(['lost', 'left', 'unused'] as const).map((r) => (
+                                            <ChoiceCard key={r} selected={reason === r} onSelect={() => setReason(r)} title={t(`collaboration.people.reasons.${r}`)} />
+                                        ))}
+                                    </>
+                                )}
                                 <Box component="ul" sx={{ m: 0, pl: 3 }}>
                                     {[1, 2, 3].map((n) => <li key={n}><Typography>{t(`collaboration.people.consequence${n}`)}</Typography></li>)}
                                 </Box>
-                                {reason === 'lost' && <Alert severity="warning">{t('collaboration.people.breach')}</Alert>}
+                                {writes(removing, 'admin') && <Alert severity="info">{t('collaboration.people.adminRemoved', { name: removing.person })}</Alert>}
+                                {!replaceRole && reason === 'lost' && <Alert severity="warning">{t('collaboration.people.breach')}</Alert>}
                             </Stack>
                         </DialogContent>
                         <DialogActions>
@@ -272,14 +300,38 @@ function People({ roles, onChanged }: { roles: ClubRole[]; onChanged: () => void
                                     <ChoiceCard key={r.id} selected={newRole === r.id} onSelect={() => setNewRole(r.id)}
                                                 title={roleName(r.id)} description={t(`collaboration.roleDesc.${r.id}`, { defaultValue: '' })} />
                                 ))}
-                                {lostAreas.length > 0 && (
+                                {lostWriteAreas.length > 0 && earlierRole(roleFor)}
+                                {lostWriteAreas.length > 0 ? (
+                                    <Alert severity="warning">
+                                        <Typography variant="body2">
+                                            {t('collaboration.people.roleLosesWrite', { name: roleFor.person, areas: lostWriteAreas.join(', ') })}
+                                        </Typography>
+                                        <Box component="ol" sx={{ m: 0, mt: 1, pl: 3 }}>
+                                            {[1, 2, 3].map((n) => (
+                                                <li key={n}>
+                                                    <Typography variant="body2">
+                                                        {t(`collaboration.people.replaceStep${n}`, { name: roleFor.person, device: deviceLabel(roleFor), role: roleName(newRole) })}
+                                                    </Typography>
+                                                </li>
+                                            ))}
+                                        </Box>
+                                    </Alert>
+                                ) : lostAreas.length > 0 && (
                                     <Alert severity="info">{t('collaboration.people.roleLess', { name: roleFor.person, areas: lostAreas.join(', ') })}</Alert>
                                 )}
                             </Stack>
                         </DialogContent>
                         <DialogActions>
                             <Button onClick={() => setRoleFor(null)}>{t('buttons.abort')}</Button>
-                            <Button variant="contained" disabled={newRole === roleFor.role} onClick={doChangeRole}>{t('buttons.save')}</Button>
+                            {lostWriteAreas.length > 0 ? (
+                                <Button variant="contained" onClick={() => {
+                                    setRemoving(roleFor);
+                                    setReplaceRole(newRole);
+                                    setRoleFor(null);
+                                }}>{t('collaboration.people.replaceNext')}</Button>
+                            ) : (
+                                <Button variant="contained" disabled={newRole === roleFor.role} onClick={doChangeRole}>{t('buttons.save')}</Button>
+                            )}
                         </DialogActions>
                     </>
                 )}
@@ -421,7 +473,9 @@ export default function CollaborationSettings() {
                     <AclBranchLeftAlert at={status.aclBranchLeftAt} onDevices={current === 'people' ? undefined : () => setTab('people')} />
                 )}
                 {current === 'overview' && <Overview roles={roles} />}
-                {current === 'people' && <People roles={roles} onChanged={loadRoles} />}
+                {current === 'people' && (
+                    <People roles={roles} onChanged={loadRoles} onInvite={() => setParams({ tab: 'invites', new: '1' }, { replace: true })} />
+                )}
                 {current === 'invites' && <Invites roles={roles} startNew={params.get('new') === '1'} />}
                 {current === 'roles' && (
                     <Paper sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>

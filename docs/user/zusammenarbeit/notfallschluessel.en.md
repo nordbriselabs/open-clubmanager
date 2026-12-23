@@ -37,7 +37,7 @@ The emergency key stays valid; keep it safe again.
 
 ## After removing a board device
 
-If a **board device** was lost or stolen, or you no longer trust its owner, keep to this order:
+If you remove a **board device**, keep to this order. You can skip step 2 only if the device is still there and you trust its owner.
 
 1. **Remove the device** under [People & devices](personen-geraete.md#removing-a-device).
 2. **Take away the person's access to the shared folder**, at your cloud provider or in your network. This isn't done in Open ClubManager. For a stolen device this means: change the password of the cloud account and sign the device out there.
@@ -45,9 +45,9 @@ If a **board device** was lost or stolen, or you no longer trust its owner, keep
 
 The reason: a former board device can still write a second device list in which it keeps the board role. Data exchange then stops for the whole club. After step 3 such a list has no effect any more. Step 2 has to come first: whoever can still reach the folder can delete the file from step 3 before all devices have seen it. Those devices can then stop again.
 
-**The same applies if you only take the board role away from a device** because you no longer trust the person: change the role, take away the folder access, use the emergency key once more. Without the folder, however, the device can't sync at all any more. So it is usually right to remove the device completely.
+**The board role can only be taken away by removing the device** and, if needed, [inviting it again with the smaller role](personen-geraete.md#a-role-with-fewer-permissions). Earlier versions also changed the role directly. If you want to remove such a device, you need the emergency key as well and keep to this order: [Was the role already reduced earlier?](personen-geraete.md#was-the-role-already-reduced-earlier)
 
-Only for devices that **never** had the board role is the emergency key not needed. They cannot write a device list that counts.
+Only for devices that **never** had the board role, not even briefly, is the emergency key not needed. They cannot write a device list that counts.
 
 ## Several device lists: data exchange has stopped
 
@@ -68,7 +68,7 @@ What to do:
 4. **Compare the lists** as described in the next section. Each one shows who changed it first, which devices have access and which are removed. Differences in access, role and names are highlighted.
 5. **Choose the right list**, enter the emergency key and your password, and click **Use the chosen list**.
 6. Then check under [People & devices](personen-geraete.md) whether the devices and their roles are right. Changes to devices and roles from the other list that you want to keep have to be made there again.
-7. **Compare the permissions of the roles**: **Collaboration → Roles** must show the same as the table [Device roles in collaboration](../erste-schritte/rollen.md#device-roles-in-collaboration); the app says "see" for "view" and "change" for "edit". If a role differs or isn't in the table, the list changed it. This can't be reset in the app, and it applies to every device with that role, including newly invited ones. So immediately give each affected device a role whose permissions match the table under [People & devices](personen-geraete.md#changing-a-role), or remove it. Don't assign the changed role any more. If the **board** role itself was changed, the app has no replacement for it. If another changed role could edit the **administration** area, [After removing a board device](#after-removing-a-board-device) applies to these devices as well.
+7. **Compare the permissions of the roles**: **Collaboration → Roles** must show the same as the table [Device roles in collaboration](../erste-schritte/rollen.md#device-roles-in-collaboration); the app says "see" for "view" and "change" for "edit". If a role differs or isn't in the table, the list changed it. This can't be reset in the app, and it applies to every device with that role, including newly invited ones. So immediately give each affected device a role whose permissions match the table under [People & devices](personen-geraete.md#changing-a-role). If the app refuses because the device could then edit less, [remove it and invite it again with the right role](personen-geraete.md#a-role-with-fewer-permissions). If the device could edit more in the past than it can now, for example because the list reduced its role, read [Was the role already reduced earlier?](personen-geraete.md#was-the-role-already-reduced-earlier) before removing it. Don't assign the changed role any more. If the **board** role itself was changed, the app has no replacement for it. If another changed role could edit the **administration** area, [After removing a board device](#after-removing-a-board-device) applies to these devices as well.
 
 ### Recognising the right list
 

@@ -6,7 +6,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 ## Next version – several device lists stop data exchange
 
-**Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or the board role away from a device they no longer trust
+**Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or permissions away from a device
 **Effort:** about 10 minutes, you need the emergency key
 
 ### What changes?
@@ -19,11 +19,13 @@ This also applies if it happened in your club earlier: data exchange then stops 
 
 1. Create a backup (Settings → Back up now).
 2. Check where the emergency key is kept. Without it, stopped data exchange cannot be started again.
+3. Update all board devices first. Don't change any roles until then: an older version still reduces a role without removing the device.
 
 ### After the update
 
 1. If the app shows "Data exchange has stopped because there are several device lists", follow the [instructions for the emergency key](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped). Otherwise there is nothing to do.
-2. If you removed a board device earlier that you no longer trust, or took the board role away from it: check that the person can no longer reach the folder, and then [use the emergency key once more](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device).
+2. If you removed a board device earlier that you no longer trust: check that the person can no longer reach the folder, and then [use the emergency key once more](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device).
+3. If you gave a device a role with fewer permissions earlier, for example took the board role away from it: with a modified app it can go on using its old permissions. If you no longer trust the person, remove it. Always keep to [the order described](../zusammenarbeit/personen-geraete.md#was-the-role-already-reduced-earlier), also if you remove such a device later for another reason. Otherwise data is lost. Then check all areas the device could edit with the role you gave it before the removal: changes it wasn't allowed to make can have become valid there. With the board role that is all areas, including members, contact details and inventory. From this version on, the app no longer changes a role if the device could then edit less.
 
 ### Collaboration
 

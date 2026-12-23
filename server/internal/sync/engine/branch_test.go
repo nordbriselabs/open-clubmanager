@@ -222,7 +222,7 @@ func TestBranchLeftRoleLowered(t *testing.T) {
 		t.Fatalf("d holds c's stream at %d", seq)
 	}
 	s.choose([]*acl.Version{v}, func() (*acl.Version, error) {
-		return s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleCoach)
+		return s.a.lowerRole(s.c, acl.RoleCoach), nil
 	})
 	if rep := s.d.sync(); !slices.Contains(rep.Rebuilt, core) {
 		t.Fatalf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)

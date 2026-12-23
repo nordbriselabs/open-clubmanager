@@ -4123,6 +4123,11 @@ paths:
     put:
       tags: [collaboration]
       summary: Change the role of a device
+      description: |
+        Answers 409 with code ROLE_LOSES_WRITE, and changes nothing, if the new
+        role would take away write access to a data area the device may change
+        now; the message names the scopes. Revoke the device and invite it again
+        instead (docs/sync-protocol.md §17.3).
       operationId: changeCollaborationDeviceRole
       security:
         - bearerAuth: []

@@ -449,6 +449,13 @@ Max Muster                 Übungsleiter      [Rolle ändern] [⋯]
 - If the new role may see less:
   „Max kann neue Bankdaten ab sofort nicht mehr sehen. Was er bereits gesehen
   hat, bleibt auf seinem Gerät gespeichert.“
+- If the new role may change less (`rw` lost on any scope, spec §17.3), the
+  dialog offers no saving. It gives the reason in one sentence and leads on to
+  removing the device and inviting the person again, after a last sync of the
+  device as long as the club trusts the person. Above it the dialog shows the
+  warning `earlierRole` (i18n key), unless the device can change every area now:
+  if it could change more in the past, removing it loses its earlier changes, so
+  the person stops here and follows the user guide.
 - Changing a role applies to all devices of the person.
 
 ### Removing a device or a person
@@ -472,6 +479,11 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
 [Abbrechen]                                   [Gerät entfernen]
 ```
 
+- The warning `earlierRole` from [Changing a role](#changing-a-role) is shown
+  here too, for every device that cannot change every area.
+- For a device with the role Vorstand the hint `adminRemoved` says that the
+  recovery kit is used once more after the removal, and that a device that is
+  gone or not trusted must not reach the folder any more by then (spec §17.3).
 - **The last admin device cannot be removed.** The button is disabled with
   the hint „Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.“
 - Removing **one's own device** is only possible via [F13](#f13-leaving-collaboration).

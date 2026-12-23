@@ -235,9 +235,7 @@ func TestPinnedFloorLoweredToCutoff(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 		x.refresh()
-		if _, err := x.club.ChangeRole(ctx, b.dev.ID, acl.RoleCoach); err != nil {
-			t.Fatal(err)
-		}
+		x.lowerRole(b, acl.RoleCoach)
 		v, err := x.club.Revoke(ctx, b.dev.ID, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -37,7 +37,7 @@ Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 
 ## Nach dem Entfernen eines Vorstandsgeräts
 
-Ging ein **Vorstandsgerät** verloren, wurde es gestohlen oder vertraut ihr seinem Besitzer nicht mehr, haltet diese Reihenfolge ein:
+Entfernt ihr ein **Vorstandsgerät**, haltet diese Reihenfolge ein. Schritt 2 könnt ihr nur auslassen, wenn das Gerät noch da ist und ihr seinem Besitzer vertraut.
 
 1. **Gerät entfernen** unter [Personen & Geräte](personen-geraete.md#gerat-entfernen).
 2. **Der Person den Zugriff auf den gemeinsamen Ordner entziehen**, bei eurem Cloud-Anbieter oder im Netzwerk. Das geht nicht über Open ClubManager. Bei einem gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden.
@@ -45,9 +45,9 @@ Ging ein **Vorstandsgerät** verloren, wurde es gestohlen oder vertraut ihr sein
 
 Der Grund: Ein früheres Vorstandsgerät kann noch eine zweite Geräteliste schreiben, in der es weiter die Rolle Vorstand hat. Dann steht der Datenaustausch für den ganzen Verein. Nach Schritt 3 hat eine solche Liste keine Wirkung mehr. Schritt 2 muss vorher passieren: Wer noch in den Ordner kommt, kann die Datei aus Schritt 3 löschen, bevor alle Geräte sie gesehen haben. Diese Geräte können dann wieder anhalten.
 
-**Dasselbe gilt, wenn ihr einem Gerät nur die Rolle Vorstand entzieht**, weil ihr der Person nicht mehr vertraut: Rolle ändern, Zugriff auf den Ordner entziehen, Notfallschlüssel noch einmal verwenden. Ohne den Ordner kann das Gerät allerdings gar nicht mehr abgleichen. Meist ist es deshalb richtig, das Gerät ganz zu entfernen.
+**Die Rolle Vorstand lässt sich nur entziehen, indem ihr das Gerät entfernt** und bei Bedarf [mit der kleineren Rolle neu einladet](personen-geraete.md#rolle-mit-weniger-rechten). Frühere Versionen haben die Rolle auch so geändert. Wollt ihr ein solches Gerät entfernen, braucht ihr den Notfallschlüssel ebenfalls und haltet diese Reihenfolge ein: [Wurde die Rolle früher schon verkleinert?](personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert)
 
-Nur für Geräte, die **nie** die Rolle Vorstand hatten, ist der Notfallschlüssel nicht nötig. Sie können keine Geräteliste schreiben, die gilt.
+Nur für Geräte, die **nie** die Rolle Vorstand hatten, auch nicht kurz, ist der Notfallschlüssel nicht nötig. Sie können keine Geräteliste schreiben, die gilt.
 
 ## Mehrere Gerätelisten: Der Datenaustausch steht
 
@@ -68,7 +68,7 @@ So geht ihr vor:
 4. **Vergleiche die Listen**, wie im nächsten Abschnitt beschrieben. Bei jeder steht, wer sie zuerst geändert hat, welche Geräte Zugriff haben und welche entfernt sind. Unterschiede bei Zugriff, Rolle und Namen sind hervorgehoben.
 5. **Wähle die richtige Liste**, gib den Notfallschlüssel und dein Passwort ein und klicke auf **Gewählte Liste verwenden**.
 6. Prüfe danach unter [Personen & Geräte](personen-geraete.md), ob die Geräte und ihre Rollen stimmen. Änderungen an Geräten und Rollen aus der anderen Liste, die ihr behalten wollt, macht ihr dort noch einmal.
-7. **Vergleiche die Rechte der Rollen**: Unter **Zusammenarbeit → Rollen** muss dasselbe stehen wie in der Tabelle [Geräterollen bei der Zusammenarbeit](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit). Weicht eine Rolle ab oder steht sie nicht in der Tabelle, hat die Liste sie geändert. In der App lässt sich das nicht zurücksetzen, und es gilt für jedes Gerät mit dieser Rolle, auch für neu eingeladene. Gib deshalb jedem betroffenen Gerät unter [Personen & Geräte](personen-geraete.md#rolle-andern) sofort eine Rolle, deren Rechte mit der Tabelle übereinstimmen, oder entferne es. Vergib die geänderte Rolle nicht mehr. Ist die Rolle **Vorstand** selbst geändert, gibt es in der App keinen Ersatz für sie. Durfte eine andere geänderte Rolle den Bereich **Verwaltung** bearbeiten, gilt für diese Geräte auch [Nach dem Entfernen eines Vorstandsgeräts](#nach-dem-entfernen-eines-vorstandsgerats).
+7. **Vergleiche die Rechte der Rollen**: Unter **Zusammenarbeit → Rollen** muss dasselbe stehen wie in der Tabelle [Geräterollen bei der Zusammenarbeit](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit). Weicht eine Rolle ab oder steht sie nicht in der Tabelle, hat die Liste sie geändert. In der App lässt sich das nicht zurücksetzen, und es gilt für jedes Gerät mit dieser Rolle, auch für neu eingeladene. Gib deshalb jedem betroffenen Gerät unter [Personen & Geräte](personen-geraete.md#rolle-andern) sofort eine Rolle, deren Rechte mit der Tabelle übereinstimmen. Lehnt die App das ab, weil das Gerät dann weniger bearbeiten dürfte, [entferne es und lade es mit der passenden Rolle neu ein](personen-geraete.md#rolle-mit-weniger-rechten). Durfte das Gerät früher mehr bearbeiten als jetzt, zum Beispiel weil die Liste seine Rolle verkleinert hat, lies vor dem Entfernen [Wurde die Rolle früher schon verkleinert?](personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert) Vergib die geänderte Rolle nicht mehr. Ist die Rolle **Vorstand** selbst geändert, gibt es in der App keinen Ersatz für sie. Durfte eine andere geänderte Rolle den Bereich **Verwaltung** bearbeiten, gilt für diese Geräte auch [Nach dem Entfernen eines Vorstandsgeräts](#nach-dem-entfernen-eines-vorstandsgerats).
 
 ### Die richtige Liste erkennen
 

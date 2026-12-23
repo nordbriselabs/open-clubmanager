@@ -223,9 +223,7 @@ func TestRebuildDetachesUnreadableRows(t *testing.T) {
 	if !c.has(beyond.ID) || c.count(bank) != 1 {
 		t.Fatal("c did not apply b's member with its bank details")
 	}
-	if _, err := a.club.ChangeRole(ctx, c.dev.ID, acl.RoleSecretary); err != nil {
-		t.Fatal(err)
-	}
+	a.lowerRole(c, acl.RoleSecretary)
 	if _, err := a.club.Revoke(ctx, b.dev.ID, nil); err != nil {
 		t.Fatal(err)
 	}
