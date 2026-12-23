@@ -22,7 +22,7 @@ import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
-import {isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
+import {DATABASE_SWITCH_SYNC_UNSAFE, isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
 import {validatePath} from "../../api/validation";
 import {createBackup, restoreBackup, type PreRestoreCopy} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
@@ -46,9 +46,9 @@ const DATABASE_SWITCH_SYNC_BUSY = 'DATABASE_SWITCH_SYNC_BUSY';
 /** The message for a failed save of the database settings. */
 function saveErrorKey(error: unknown): string {
     if (isDatabaseTooNew(error)) return "databaseTooNew.switch";
-    if (isAxiosError(error) && error.response?.data?.code === DATABASE_SWITCH_SYNC_BUSY) {
-        return "settings.labels.saveSyncBusy";
-    }
+    const code = isAxiosError(error) ? error.response?.data?.code : undefined;
+    if (code === DATABASE_SWITCH_SYNC_BUSY) return "settings.labels.saveSyncBusy";
+    if (code === DATABASE_SWITCH_SYNC_UNSAFE) return "settings.labels.saveSyncUnsafe";
     return "settings.labels.saveFails";
 }
 

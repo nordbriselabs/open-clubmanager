@@ -490,7 +490,8 @@
             "save": "Chemin de la base de données",
             "saveSuccess": "Paramètres enregistrés avec succès !",
             "saveFails": "Échec de l’enregistrement des paramètres !",
-            "saveSyncBusy": "La synchronisation est encore en cours, la base de données n'a donc pas été changée. La base de données précédente reste active. Veuillez réessayer plus tard."
+            "saveSyncBusy": "La synchronisation est encore en cours, la base de données n'a donc pas été changée. La base de données précédente reste active. Veuillez réessayer plus tard.",
+            "saveSyncUnsafe": "L'état de synchronisation du fichier choisi ne correspond pas de façon sûre à celui de la base de données précédente, la base de données n'a donc pas été changée. Le fichier choisi n'a pas été bloqué et la base de données précédente reste active. Si la synchronisation y est bloquée, levez d'abord ce blocage. Sinon, effectuez-y d'abord une synchronisation complète. Réessayez ensuite."
         },
         "print": {
             "title": "Impressions",

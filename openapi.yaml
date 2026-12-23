@@ -76,12 +76,18 @@ components:
             open, 409 when switching to such a database).
             `DATABASE_SWITCH_SYNC_BUSY`: a database switch (503) gave up
             because a sync run did not end in time; nothing was changed.
+            `DATABASE_SWITCH_SYNC_UNSAFE`: a database switch (409) was refused
+            because the sync state of the chosen database cannot be safely
+            matched with the one in use; neither was changed, and the chosen
+            one was not blocked. If sync of the database in use is blocked
+            (`syncBlocked`), that block has to be lifted first.
             `RESTORE_DATABASE_SWITCHED`: a restore (`POST /system/restore`,
             not part of this spec) answers 409 when the database was switched
             while the backup was being checked; neither database file was
             changed, and the backup has to be restored again.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
-            DATABASE_SWITCH_SYNC_BUSY, RESTORE_DATABASE_SWITCHED]
+            DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
+            RESTORE_DATABASE_SWITCHED]
         error:
           type: string
         fields:
@@ -1265,10 +1271,11 @@ components:
           type: string
           enum: [unverified, other_club, other_device, acl_mismatch, stream_mismatch]
           description: |
-            Set after restoring a database backup whose sync state could not be
-            checked against the replaced database (docs/sync-protocol.md §8.4).
-            Nothing is exchanged with the storage location until a database
-            the block can be checked against is restored.
+            Set after restoring a database backup or switching to another
+            database file whose sync state could not be checked against the
+            database used before (docs/sync-protocol.md §8.4). Nothing is
+            exchanged with the storage location until a database the block can
+            be checked against is restored or chosen.
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
         aclBranchLeftAt:
           type: string
@@ -2572,11 +2579,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-    DatabaseTooNew:
+    DatabaseSwitchRefused:
       description: >-
-        The chosen database was migrated by a newer app version (code
-        `DATABASE_TOO_NEW`). It was neither migrated nor changed, and the
-        previous database stays active. The app has to be updated first.
+        The chosen database cannot be used, and the previous database stays
+        active and its path saved. Either it was migrated by a newer app
+        version (code `DATABASE_TOO_NEW`): it was neither migrated nor changed,
+        and the app has to be updated first. Or its sync state cannot be safely
+        matched with the previous database (code `DATABASE_SWITCH_SYNC_UNSAFE`):
+        it was not blocked, and its sync state was not changed. A block of the
+        previous database has to be lifted first.
       content:
         application/json:
           schema:
@@ -2655,7 +2666,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
-          $ref: '#/components/responses/DatabaseTooNew'
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -3711,7 +3722,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SetDbPathResponse'
         '409':
-          $ref: '#/components/responses/DatabaseTooNew'
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -3772,7 +3783,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
-          $ref: '#/components/responses/DatabaseTooNew'
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':

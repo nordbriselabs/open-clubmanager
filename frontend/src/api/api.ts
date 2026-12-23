@@ -79,6 +79,12 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
  */
 export const DATABASE_TOO_NEW = 'DATABASE_TOO_NEW';
 
+/**
+ * Error code of the server when the sync state of the chosen database cannot
+ * be safely matched with the one in use, so the database was not switched.
+ */
+export const DATABASE_SWITCH_SYNC_UNSAFE = 'DATABASE_SWITCH_SYNC_UNSAFE';
+
 /** Reports whether an API error carries the code DATABASE_TOO_NEW. */
 export const isDatabaseTooNew = (error: unknown): boolean => {
     const data = (error as AxiosError<{ code?: string }> | undefined)?.response?.data;
