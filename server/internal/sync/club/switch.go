@@ -21,6 +21,17 @@ import (
 // other case the two clubs have nothing to do with each other: nothing is
 // blocked, and a block of the chosen database stays.
 //
+// Unlike a restore, which writes to a copy, a switch writes to the person's
+// file, so two cases of the first kind differ:
+//   - If the two do not fit and the marks of prev are not those of its own,
+//     unblocked club, the switch is refused with ErrSwitchUnsafe. They may
+//     belong to another club, and the chosen file may be healthy.
+//   - If the chosen database is blocked, the marks it remembers are never
+//     lost: if they go on from those of prev, the block and the marks stay and
+//     the reason of the block is returned; if neither goes on from the other,
+//     the switch is refused too. They may come from a foreign backup, so they
+//     only keep a block and never lift one.
+//
 // Only one thing is taken over then, also into a database without a club: if
 // the chosen database remembers older marks of the club and device prev has
 // newer ones of, these are raised (raiseRemembered).
@@ -31,7 +42,7 @@ import (
 func CarryOverSwitched(ctx context.Context, conn *sql.DB, prev *PreviousSyncState) (string, error) {
 	var reason string
 	err := db.DurableTx(ctx, conn, func(tx *sql.Tx) error {
-		chosen, _, err := readMarks(ctx, tx)
+		chosen, blocked, err := readMarks(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -41,20 +52,60 @@ func CarryOverSwitched(ctx context.Context, conn *sql.DB, prev *PreviousSyncStat
 			}
 			return markAllUnread(ctx, tx)
 		}
-		if reason, err = carryOver(ctx, tx, prev); err != nil {
-			return err
+		// From here on, prev.Trusted is set and of the chosen club and device.
+		if prev.Trusted == nil || prev.Trusted != prev.own {
+			if why := incompatible(prev.Trusted, chosen); why != "" {
+				return fmt.Errorf("%w (%s)", ErrSwitchUnsafe, why)
+			}
 		}
-		// The database in use so far was blocked itself and remembers the
-		// marks of another club: they do not belong here.
-		if reason != "" && prev.Trusted != nil && !sameClub(prev.Trusted, chosen) {
-			return remember(ctx, tx, nil)
+		if blocked != "" {
+			keep, err := keepsBlock(ctx, tx, prev.Trusted)
+			if err != nil {
+				return err
+			}
+			if keep {
+				reason = blocked
+				if err := raiseClock(ctx, tx, prev.HLC); err != nil {
+					return err
+				}
+				return markAllUnread(ctx, tx)
+			}
 		}
-		return nil
+		reason, err = carryOver(ctx, tx, prev)
+		return err
 	})
 	if err != nil {
 		return "", err
 	}
 	return reason, nil
+}
+
+// ErrSwitchUnsafe is returned by CarryOverSwitched if the sync state of the
+// chosen database cannot be safely matched with the one in use so far. Nothing
+// was changed.
+var ErrSwitchUnsafe = errors.New("club: the sync states of the two databases do not fit together")
+
+// keepsBlock reports whether the blocked database behind tx stays blocked with
+// the marks it remembers, because they are ahead of trusted, the marks of the
+// database in use so far. It returns false if trusted covers them or there are
+// none, and ErrSwitchUnsafe if neither covers the other or they are unreadable:
+// whichever were kept, the state of the other would be lost.
+//
+// The two are not merged. If both are ahead in something, the same own seq may
+// already have been used in both databases, which marks do not show.
+func keepsBlock(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) (bool, error) {
+	kept, err := readRemembered(ctx, tx)
+	switch {
+	case errors.Is(err, errMarksUnreadable):
+		return false, fmt.Errorf("%w: %w", ErrSwitchUnsafe, err)
+	case err != nil:
+		return false, err
+	case kept == nil || goesOnFrom(trusted, kept):
+		return false, nil
+	case goesOnFrom(kept, trusted):
+		return true, nil
+	}
+	return false, fmt.Errorf("%w (remembered marks)", ErrSwitchUnsafe)
 }
 
 // raiseRemembered replaces the marks the chosen database remembers by the
@@ -107,6 +158,13 @@ func goesOnFrom(cur, old *RestoreMarks) bool {
 	for _, o := range old.Streams {
 		i := slices.IndexFunc(cur.Streams, func(c markStream) bool { return c.Scope == o.Scope })
 		if i < 0 || cur.Streams[i].Seq < o.Seq || cur.Streams[i].Seq == o.Seq && strOr(cur.Streams[i].Hash) != strOr(o.Hash) {
+			return false
+		}
+	}
+	// Unlike drafts, a stored key is never deleted while the device is in the
+	// club, so a missing one means an older state.
+	for _, o := range old.Keys {
+		if !slices.ContainsFunc(cur.Keys, func(c markKey) bool { return c.Scope == o.Scope && c.Epoch == o.Epoch }) {
 			return false
 		}
 	}
