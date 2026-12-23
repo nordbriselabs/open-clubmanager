@@ -185,7 +185,7 @@ export interface ClubDevice {
     unknownScopes?: string[];
     /** Those of `unknownScopes` this computer may not read: syncing here does not help. */
     unreadableScopes?: string[];
-    /** Those of `unknownScopes` in which this computer stopped reading its changes: syncing here does not help either. */
+    /** Those of `unknownScopes` this computer does not read completely any more, also because of files of another device: syncing here does not help either. */
     stoppedScopes?: string[];
 }
 

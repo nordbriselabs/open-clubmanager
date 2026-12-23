@@ -2118,11 +2118,21 @@ nothing.
   - still has to rebuild (`sync_rebuild_pending`),
   - or has not read up to a floor of its enrollment checkpoint
     (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
-    folder is then evidently incomplete;
+    folder is then evidently incomplete. A fork stored at such a floor
+    (`fork_seen_at`, `base_fork_seq`, [§13.1](#131-discovery)) keeps it from ever
+    being reached, so syncing does not help then;
   - and also if the stream of the device itself is `waiting`, or `quarantined`
-    after failed attempts by a file without a valid signature of the device. Such
-    a file may just have arrived in part, and another device may have read on.
-    Syncing does not help then, as the stream is not read again.
+    after failed attempts by one of these files. Syncing does not help then, as
+    the stream is not read again:
+    - A file without a valid signature of the device. It may just have arrived in
+      part, and another device may have read on.
+    - A segment the device validly signed whose `prev` does not match
+      ([§13.2](#132-verification) rule 4, issue #579). The signature proves who
+      wrote it, not that this device stands where it has to connect to. The
+      position may stem from a snapshot with a wrong hash at its frontier, or
+      the device signed two segments at one `seq` and the others follow the other
+      one.
+- Where syncing does not help, the app says so and does not offer it.
 - In all scopes it is not known while the check after leaving a branch of the ACL
   is due ([§8.3](#83-concurrent-acl-edits)): the position stems from the other
   branch, and segments that were void there may count now. This also holds if the
@@ -2130,9 +2140,11 @@ nothing.
   does the check.
 - **Known** is it in every other scope. If nothing of the device counts there,
   `{seq: 0, hash: null}` is right and nothing is asked. A stream `quarantined` for
-  a segment the device itself validly signed (`sync_streams.signed_fault`) is
-  known too: the fault is proven, and revoking the device at its last valid
-  segment is how such a stream is resolved.
+  a segment the device itself validly signed and whose `prev` matches
+  (`sync_streams.signed_fault`) is known too: the fault is proven, and revoking
+  the device at its last valid segment is how such a stream is resolved. This
+  does not hold for a stream stopped by a fork at a floor, which sets
+  `signed_fault` as well: the floor above leaves its scope unknown.
 - A device can keep its stream `waiting` everywhere on purpose, with a gap or a
   very high ACL version. If the warning stays on another admin device that is in
   sync as well, the person should not wait but agree to the loss.
