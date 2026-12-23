@@ -453,7 +453,7 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file (`keepLeftovers`) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`) | 30 days |
 | `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore of an older backup: the restored database from before its migration (`restoredBackupPath`); renamed after a successful switch, so it stays only after a failed or interrupted restore | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
@@ -493,7 +493,15 @@ states before it opens the database:
   `-journal` files are deleted (`RemoveRestoreStaging`).
 - `club.db.restore-old` without `club.db`: the previous database is moved back
   (`RecoverInterruptedRestore`). An empty `club.db`, as the path check of earlier
-  versions left it, counts as missing.
+  versions left it, counts as missing: it is removed first, then the journal
+  files are moved and the main file last. So the database is never at `club.db`
+  without its journal, wherever this is cut off. A rollback uses the same order.
+- `club.db` and only journal files under `club.db.restore-old`: an earlier version,
+  which moved the main file back first, was cut off. They can hold the last
+  changes and are moved back. If `club.db` was written to without them, they no
+  longer belong to it (`journalBelongs`) and are renamed to
+  `club.db.restore-failed-<stamp>`. If `club.db` has journal files of its own, they
+  stay where they are, and the database is opened.
 - both: the switch is finished, sync state included
   (`docs/sync-protocol.md` §8.4). `club.db` is used. `club.db.restore-old` is a
   leftover: it is renamed to `club.db.restore-old-<stamp>` with the time of this
@@ -505,10 +513,10 @@ states before it opens the database:
 
 `club.db.restore-old` without `club.db` can be the only copy of the previous
 database, so it never gets a time stamp, and nothing is put next to it. If moving
-it back fails (`ErrPreviousDatabaseAside`), the start opens no database; the setup,
-a switch to that path and a restore try again and otherwise fail without changing
-anything; and the path check (`validateSQLitePath`) never leaves a file at the
-path.
+it or a journal file with its changes back fails (`ErrPreviousDatabaseAside`), the
+start opens no database; the setup, a switch to that path and a restore try again
+and otherwise fail without opening or creating a database there; and the path
+check (`validateSQLitePath`) never leaves a file at the path.
 
 ## Adding a migration
 

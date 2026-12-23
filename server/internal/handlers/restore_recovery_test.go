@@ -237,6 +237,7 @@ func TestRecoverInterruptedRestoreMovesJournalBackAfterRollback(t *testing.T) {
 		dbPath + ".restore-old-wal": "previous wal",
 		dbPath + ".restore-old-shm": "previous shm",
 	})
+	setModTime(t, dbPath, time.Now().Add(-time.Hour))
 	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}

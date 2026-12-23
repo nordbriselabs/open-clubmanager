@@ -470,9 +470,10 @@ func isUnfinishedRestoredBackup(dbPath, name string) bool {
 const asideSuffix = ".restore-old"
 
 // ErrPreviousDatabaseAside: a cut-off restore had moved the database aside, and
-// it could not be moved back. No database may be opened or created at its path
-// then: the next start would take the previous one for a leftover and let it
-// expire.
+// it, or a journal file with its last changes, could not be moved back. No
+// database may be opened or created at its path then: the next start would take
+// the previous one for a leftover and let it expire, or the changes in the
+// journal would be lost.
 var ErrPreviousDatabaseAside = errors.New("the previous database could not be moved back after an interrupted restore")
 
 // RecoverInterruptedRestore cleans up on start after a restore that was
@@ -483,6 +484,9 @@ var ErrPreviousDatabaseAside = errors.New("the previous database could not be mo
 // moves the previous one back. Without this the app would find no database at
 // dbPath and start the first-run setup. If that fails, the error is an
 // ErrPreviousDatabaseAside.
+//
+// If only journal files are aside, an earlier version was cut off while it
+// moved the previous database back: recoverJournalAfterRollback.
 //
 // If a database exists at dbPath too, the switch was finished, and it is never
 // undone: the restored database got the sync state of the previous one before
@@ -507,7 +511,7 @@ func RecoverInterruptedRestore(dbPath string, now time.Time) error {
 			return fmt.Errorf("look for %s: %w", filepath.Base(dbPath), unwrapPathError(err))
 		}
 		if dbThere {
-			return recoverJournalAfterRollback(dbPath, aside)
+			return recoverJournalAfterRollback(dbPath, aside, now)
 		}
 		return nil
 	}
@@ -552,12 +556,19 @@ func databaseExists(dbPath string) (bool, error) {
 }
 
 // recoverMissing runs RecoverInterruptedRestore if there is no database at
-// dbPath, before something opens or creates one there. An error means that
-// neither may happen. The caller holds a.dbMu, and no database is open at
-// dbPath, so no restore is running.
+// dbPath, or if journal files of the one there may still be aside, before
+// something opens or creates one there. An error means that neither may happen.
+// The caller holds a.dbMu, and no database is open at dbPath, so no restore is
+// running.
 func recoverMissing(dbPath string) error {
 	if there, err := fileExists(dbPath + asideSuffix); err == nil && !there {
-		return nil
+		err := RecoverInterruptedRestore(dbPath, time.Now())
+		if err != nil && !errors.Is(err, ErrPreviousDatabaseAside) {
+			// Like on start, the database can be opened.
+			log.Printf("restore: %v", err)
+			return nil
+		}
+		return err
 	}
 	if there, err := databaseExists(dbPath); err == nil && there {
 		return nil
@@ -565,9 +576,35 @@ func recoverMissing(dbPath string) error {
 	return RecoverInterruptedRestore(dbPath, time.Now())
 }
 
+// removeEmptyFile deletes the empty file at path, if there is one. It checks
+// right before that the file is still empty.
+func removeEmptyFile(path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look for %s: %w", filepath.Base(path), unwrapPathError(err))
+	}
+	if !info.Mode().IsRegular() || info.Size() > 0 {
+		return fmt.Errorf("%s is no longer empty", filepath.Base(path))
+	}
+	if err := removeFile(path); err != nil {
+		return fmt.Errorf("remove the empty file %s: %w", filepath.Base(path), unwrapPathError(err))
+	}
+	return nil
+}
+
 // movePreviousBack moves the previous database from aside back to dbPath,
-// where no database is. If it fails, the previous one stays complete at aside.
+// where no database is. The main file goes last: until then there is no database
+// at dbPath, and if this fails or is cut off, the next call goes on. The main
+// file is never at dbPath without its journal files.
 func movePreviousBack(dbPath, aside string, now time.Time) error {
+	// First, so that no journal file ever stands next to an empty file
+	// (databaseExists).
+	if err := removeEmptyFile(dbPath); err != nil {
+		return err
+	}
 	// Moving the previous database aside renamed each of its files away from
 	// dbPath, so a journal file at dbPath whose counterpart is aside belongs
 	// to the restored database: removing it after a failed open was cut off
@@ -599,7 +636,7 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 			log.Printf("restore: journal file %s of the restored database kept as %s", filepath.Base(dbPath+suffix), filepath.Base(kept+suffix))
 		}
 	}
-	if err := moveTogether(aside, dbPath, dbFileSuffixes); err != nil {
+	if err := moveTogether(aside, dbPath, dbFileSuffixesMainLast); err != nil {
 		return err
 	}
 	logSyncDir(filepath.Dir(dbPath))
@@ -607,42 +644,120 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 	return nil
 }
 
-// recoverJournalAfterRollback handles a rollback that was cut off after it
-// had moved the previous main file back to dbPath but before its journal
-// files: they are still aside without a main file there. They are moved back
-// only if no journal file exists at dbPath, so nothing is overwritten and a
-// journal is never paired with a database it does not belong to. Moving
-// aside and removing aside both handle the main file last or first in a way
-// that never leaves this state otherwise.
-func recoverJournalAfterRollback(dbPath, aside string) error {
+// recoverJournalAfterRollback handles journal files that are still aside while
+// the main file is at dbPath. Earlier versions left them when moving the
+// previous database back was cut off after the main file; this one moves the
+// main file last. The last changes may be only in them, so they are moved back,
+// and if that fails, the error is an ErrPreviousDatabaseAside: the database must
+// not be opened without them.
+//
+// They stay out of the way if the database went on without them. If it has
+// journal files of its own, those aside stay there, and the error is an ordinary
+// one, so that the database can be opened. If it was written to since
+// (journalBelongs), they are kept under a name with a time stamp
+// (keepLeftovers). Next to a database they do not belong to, SQLite would
+// overwrite newer data with them.
+func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	var back []string
+	foreign := false
 	for _, suffix := range dbFileSuffixes[1:] {
 		there, err := fileExists(aside + suffix)
 		if err != nil {
-			return fmt.Errorf("look for %s: %w", filepath.Base(aside+suffix), unwrapPathError(err))
+			return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(aside+suffix), unwrapPathError(err))
 		}
-		if there {
+		if !there {
+			continue
+		}
+		belongs, err := journalBelongs(dbPath, aside, suffix)
+		if err != nil {
+			return fmt.Errorf("%w: look at %s: %w", ErrPreviousDatabaseAside, filepath.Base(aside+suffix), unwrapPathError(err))
+		}
+		if belongs {
 			back = append(back, suffix)
+		} else {
+			foreign = true
 		}
 	}
-	if len(back) == 0 {
+	if len(back) == 0 && !foreign {
 		return nil
 	}
 	for _, suffix := range dbFileSuffixes[1:] {
 		if there, err := fileExists(dbPath + suffix); err != nil {
-			return fmt.Errorf("journal files of %s not moved back: look for %s: %w", filepath.Base(aside), filepath.Base(dbPath+suffix), unwrapPathError(err))
+			return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(dbPath+suffix), unwrapPathError(err))
 		} else if there {
 			return fmt.Errorf("journal files of %s not moved back: %s exists", filepath.Base(aside), filepath.Base(dbPath+suffix))
 		}
 	}
+	var indexErr error
 	for _, suffix := range back {
-		if err := renameFile(aside+suffix, dbPath+suffix); err != nil {
-			return fmt.Errorf("move journal file %s back: %w", filepath.Base(aside+suffix), unwrapPathError(err))
+		err := renameFile(aside+suffix, dbPath+suffix)
+		if err == nil {
+			continue
+		}
+		err = fmt.Errorf("move journal file %s back: %w", filepath.Base(aside+suffix), unwrapPathError(err))
+		if suffix != "-shm" {
+			return fmt.Errorf("%w: %w", ErrPreviousDatabaseAside, err)
+		}
+		indexErr = err // holds no data, SQLite builds it again
+	}
+	if len(back) > 0 {
+		logSyncDir(filepath.Dir(dbPath))
+		log.Printf("restore: an interrupted rollback had left journal files of %s; moved them back next to %s", filepath.Base(aside), filepath.Base(dbPath))
+	}
+	if foreign {
+		log.Printf("restore: %s was used without the journal files left at %s; they no longer belong to it", filepath.Base(dbPath), filepath.Base(aside))
+		if _, err := keepLeftovers(dbPath, now); err != nil {
+			return err
 		}
 	}
-	logSyncDir(filepath.Dir(dbPath))
-	log.Printf("restore: an interrupted rollback had left journal files of %s; moved them back next to %s", filepath.Base(aside), filepath.Base(dbPath))
-	return nil
+	return indexErr
+}
+
+// journalBelongs reports whether the journal file aside with this suffix can
+// still belong to the database at dbPath, that is, whether that one was not
+// written to without it:
+//
+//   - "-wal": the database has not changed after it. Changes go to the -wal
+//     first, and a database closed in good order has none.
+//   - "-journal": the database is not in WAL mode. The app switches every
+//     database it opens to WAL mode, which uses no such file. The time says
+//     nothing here, since SQLite writes this file before the database.
+//   - "-shm": it goes with the -wal.
+func journalBelongs(dbPath, aside, suffix string) (bool, error) {
+	if suffix == "-journal" {
+		wal, err := inWALMode(dbPath)
+		return !wal, err
+	}
+	journal, err := os.Stat(aside + "-wal")
+	if suffix == "-shm" && errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	main, err := os.Stat(dbPath)
+	if err != nil {
+		return false, err
+	}
+	return !main.ModTime().After(journal.ModTime()), nil
+}
+
+// inWALMode reads from the header of the database file at path whether it is in
+// WAL mode (https://www.sqlite.org/fileformat.html, "File format version
+// numbers").
+func inWALMode(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	header := make([]byte, 20)
+	if _, err := io.ReadFull(f, header); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return header[18] == 2, nil
 }
 
 func fileExists(path string) (bool, error) {
@@ -1176,19 +1291,33 @@ func cutOffCopy(dbPath string, present []string) (string, error) {
 	return "", nil
 }
 
-// rollback moves the previous database files back and reopens them.
+// rollback moves the previous database files back and reopens them. The main
+// file goes last, as in movePreviousBack, so that the next start or switch goes
+// on if this is cut off.
 func (a *API) rollback(ctx context.Context, dbPath, aside string, moved []string, hadConn bool, cause error) error {
-	if err := moveTogether(aside, dbPath, moved); err != nil {
-		return fmt.Errorf("%w; moving the previous database back failed, it is at %s: %v", cause, aside, err)
+	var back []string
+	for _, suffix := range dbFileSuffixesMainLast {
+		if slices.Contains(moved, suffix) {
+			back = append(back, suffix)
+		}
+	}
+	if err := moveTogether(aside, dbPath, back); err != nil {
+		return fmt.Errorf("%w; moving the previous database back failed, it should be at %s: %v", cause, aside, err)
 	}
 	logSyncDir(filepath.Dir(dbPath))
 	return a.reopen(ctx, dbPath, hadConn, cause)
 }
 
-// reopen opens the previous database again if one was open before.
+// reopen opens the previous database again if one was open before. It never
+// creates an empty one in its place.
 func (a *API) reopen(ctx context.Context, dbPath string, hadConn bool, cause error) error {
 	if !hadConn {
 		return cause
+	}
+	if there, err := fileExists(dbPath); err != nil {
+		return fmt.Errorf("%w; reopening the previous database failed: %v", cause, unwrapPathError(err))
+	} else if !there {
+		return fmt.Errorf("%w; reopening the previous database failed: %s is missing", cause, filepath.Base(dbPath))
 	}
 	conn, err := dbpkg.Open(ctx, dbPath)
 	if err != nil {
@@ -1201,14 +1330,15 @@ func (a *API) reopen(ctx context.Context, dbPath string, hadConn bool, cause err
 // moveDBFiles renames the database files at from to to and returns the
 // suffixes it moved.
 func moveDBFiles(from, to string) ([]string, error) {
-	return moveFiles(from, to, dbFileSuffixes)
+	return moveFiles(from, to, dbFileSuffixes, false)
 }
 
 // moveTogether renames the database files at from to to in the given order of
 // suffixes. If one fails, it renames the others back, so that the files of a
-// database are not separated. Its error names files without their directory.
+// database are not separated. If the main file is among the suffixes, it must
+// exist. Its error names files without their directory.
 func moveTogether(from, to string, suffixes []string) error {
-	moved, err := moveFiles(from, to, suffixes)
+	moved, err := moveFiles(from, to, suffixes, true)
 	if err == nil {
 		return nil
 	}
@@ -1221,11 +1351,12 @@ func moveTogether(from, to string, suffixes []string) error {
 }
 
 // moveFiles renames the database files at from to to in the given order of
-// suffixes and returns the suffixes it moved.
-func moveFiles(from, to string, suffixes []string) ([]string, error) {
+// suffixes and returns the suffixes it moved. Files that do not exist are
+// skipped; with needMain a missing main file is an error.
+func moveFiles(from, to string, suffixes []string, needMain bool) ([]string, error) {
 	var moved []string
 	for _, suffix := range suffixes {
-		if _, err := os.Stat(from + suffix); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(from + suffix); errors.Is(err, os.ErrNotExist) && !(needMain && suffix == "") {
 			continue
 		}
 		if err := renameFile(from+suffix, to+suffix); err != nil {

@@ -78,6 +78,7 @@ func TestRecoverJournalAfterRollbackLogsNoDirectory(t *testing.T) {
 		dbPath:                      "previous",
 		dbPath + ".restore-old-wal": "previous wal",
 	})
+	setModTime(t, dbPath, time.Now().Add(-time.Hour))
 	logs := captureLog(t)
 
 	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {

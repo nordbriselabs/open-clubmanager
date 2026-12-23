@@ -409,7 +409,8 @@ func TestRecoverInterruptedRestoreReplacesEmptyFile(t *testing.T) {
 	if rec := e.switchTo(t, e.dbPath); rec.Code != http.StatusInternalServerError {
 		t.Errorf("switch: %d %s", rec.Code, rec.Body)
 	}
-	assertFiles(t, map[string]string{e.dbPath: ""})
+	// The empty file made room first; the previous database is still aside.
+	e.assertStuck(t)
 
 	fix()
 	conn := startApp(t, e.dbPath, time.Now())
