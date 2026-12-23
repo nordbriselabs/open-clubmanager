@@ -123,7 +123,7 @@ func TestDraftsAfterFailedRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		then *forkSetup
-	}{{"same club", s}, {"another club", other}} {
+	}{{"another club", other}, {"same club", s}} { // the last one resets the roles of s
 		d := newDevice(t, "d", s.mem)
 		seen := 0
 		if _, err := reset(s, d, s.mem, MakeRoom(func(context.Context) error { seen = drafts(d); return stop })); !errors.Is(err, stop) {
