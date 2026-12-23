@@ -685,9 +685,15 @@ type ClubDevice struct {
 	Active     bool    `json:"active"`
 	DeviceId   string  `json:"deviceId"`
 	DeviceName *string `json:"deviceName,omitempty"`
-	Me         bool    `json:"me"`
-	Person     string  `json:"person"`
-	Role       string  `json:"role"`
+
+	// FormerWriteScopes Only in `GET /collaboration/devices`: the data areas
+	// (docs/sync-protocol.md §4.1) an active device could change earlier,
+	// but not now. Removing it discards all its earlier changes there
+	// (§17.4). Always empty for a removed device.
+	FormerWriteScopes *[]string `json:"formerWriteScopes,omitempty"`
+	Me                bool      `json:"me"`
+	Person            string    `json:"person"`
+	Role              string    `json:"role"`
 }
 
 // ClubInvite defines model for ClubInvite.
@@ -906,6 +912,11 @@ type ErrorResponse struct {
 
 	// Fields The problems per field of a `VALIDATION_FAILED` response.
 	Fields *[]FieldError `json:"fields,omitempty"`
+
+	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
+	// §4.1) in which removing the device would discard all its earlier
+	// changes.
+	LostScopes *[]string `json:"lostScopes,omitempty"`
 }
 
 // Event A club event. Recurring events are stored once as a series and expanded
@@ -1536,6 +1547,13 @@ type ResetPasswordRequest struct {
 	Token       string `json:"token"`
 }
 
+// RevokeDeviceRequest defines model for RevokeDeviceRequest.
+type RevokeDeviceRequest struct {
+	// AcceptedLostScopes The data areas the person was shown and accepted to lose the
+	// earlier changes of the device in.
+	AcceptedLostScopes *[]string `json:"acceptedLostScopes,omitempty"`
+}
+
 // SafetyCodeResponse State of this device's pending join (ADR 0006). The safety code appears only
 // after the admin device's challenge has arrived and was fixed.
 type SafetyCodeResponse struct {
@@ -1777,6 +1795,9 @@ type ResetPasswordJSONRequestBody = ResetPasswordRequest
 
 // CreateCollaborationClubJSONRequestBody defines body for CreateCollaborationClub for application/json ContentType.
 type CreateCollaborationClubJSONRequestBody = CreateClubRequest
+
+// RevokeCollaborationDeviceJSONRequestBody defines body for RevokeCollaborationDevice for application/json ContentType.
+type RevokeCollaborationDeviceJSONRequestBody = RevokeDeviceRequest
 
 // ChangeCollaborationDeviceRoleJSONRequestBody defines body for ChangeCollaborationDeviceRole for application/json ContentType.
 type ChangeCollaborationDeviceRoleJSONRequestBody = ChangeDeviceRoleRequest
@@ -6793,6 +6814,7 @@ func (response ListCollaborationDevices401JSONResponse) VisitListCollaborationDe
 
 type RevokeCollaborationDeviceRequestObject struct {
 	DeviceId string `json:"deviceId"`
+	Body     *RevokeCollaborationDeviceJSONRequestBody
 }
 
 type RevokeCollaborationDeviceResponseObject interface {
@@ -6804,6 +6826,20 @@ type RevokeCollaborationDevice204Response = NoContentResponse
 func (response RevokeCollaborationDevice204Response) VisitRevokeCollaborationDeviceResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type RevokeCollaborationDevice400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RevokeCollaborationDevice400JSONResponse) VisitRevokeCollaborationDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RevokeCollaborationDevice401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -12409,6 +12445,16 @@ func (sh *strictHandler) RevokeCollaborationDevice(w http.ResponseWriter, r *htt
 	var request RevokeCollaborationDeviceRequestObject
 
 	request.DeviceId = deviceId
+
+	var body RevokeCollaborationDeviceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.RevokeCollaborationDevice(ctx, request.(RevokeCollaborationDeviceRequestObject))

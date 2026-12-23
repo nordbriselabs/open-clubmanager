@@ -55,7 +55,7 @@ Under **People & devices → Change role**. This works if the new role still let
 
 If the new role would no longer let the device edit an area, Open ClubManager doesn't change the role. Example: a treasurer becomes a coach. The reason: with a modified app the device could otherwise go on using its old permissions. Only once it is removed do its later changes no longer count. The dialog guides you through the steps below.
 
-**Could the device edit more at some time in the past than it can now?** Then don't follow the dialog, but the section [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) Otherwise earlier changes are lost, even if you trust the person.
+**Could the device edit more at some time in the past than it can now?** Then the dialog warns you. In this case don't follow the steps below, but the section [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) Otherwise earlier changes are lost, even if you trust the person.
 
 1. **Sync once more**, as long as you trust the person. Whatever hasn't reached your device when you remove theirs is lost. If you no longer trust the person, remove the device at once.
     1. The person waits until their device shows **"Everything is in sync"**. This only means that their changes are in the folder on their computer.
@@ -80,16 +80,27 @@ Earlier versions changed a role even if it let the device edit less than before.
 !!! danger "Don't simply remove it"
     If you remove the device while it has the smaller role, the changes it rightly made **earlier** in the areas it lost disappear for everyone too. This happens even if everything is in sync.
 
+The dialog **Remove device** warns about this. It names the affected areas and a role that keeps the changes.
+
+- The app also warns if the device perhaps never changed anything there. It can't find that out for certain.
+- **Remove anyway** only works once you explicitly confirm the loss. This can be right if it has to be quick, for example after a theft, and the earlier changes matter less to you.
+- If something has changed meanwhile, for example through another board device, the dialog shows the new areas and asks again.
+- Board devices with an older app version go on removing devices **without a warning**. Update them first.
+
+![The dialog "Remove device" with the warning about lost changes](../assets/screenshots/collaboration-remove-loss.png){ .screenshot }
+
+This is how the changes are kept:
+
 1. **Sync**, if the person still has the device and you trust them: as in step 1 under [A role with fewer permissions](#a-role-with-fewer-permissions). Otherwise go on with step 2.
 2. **Block the device's way to the shared folder.**
     1. Only after loss or theft: first change the password of the cloud account the device is signed in with, and sign the device out there. For a network drive, change the login details.
     2. Take away the person's access to the folder, at your cloud provider or on the network drive. Check that none of their devices can reach the folder any more. Only then go on.
     3. Wait until the sync program on **your** computer has finished, then click **Synchronize now**.
-3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now.
+3. **Give the device its former role back** under **Change role**. With this role it must be able to edit everything it ever could and everything it can edit now. The dialog **Remove device** names a suitable role and leads you to **Change role**. If it says that no role fits, the earlier changes can't be kept completely in the app.
 
-    Use the **board** role only if the former role is not enough or you don't know it. If the app refuses the former role, it is not enough; then don't follow the dialog that leads to the removal. Example: a treasurer was made a secretary. The reason for this caution: with a modified app the device can have prepared changes that only become valid with the new role. With the board role this includes areas it was never allowed to edit.
+    Use the **board** role only if the former role is not enough or you don't know it. If the app refuses the former role, it is not enough. Example: a treasurer was made a secretary. The reason for this caution: with a modified app the device can have prepared changes that only become valid with the new role. With the board role this includes areas it was never allowed to edit.
 
-4. **Remove the device** right after that.
+4. **Remove the device** right after that. If the dialog led you to **Change role**, a reminder under **People & devices** stays until the device is removed or you dismiss it. Even this is no sure protection against changes it has already prepared, because the app also synchronizes in the background. That is why step 6 matters.
 5. **[Use the emergency key once more](notfallschluessel.md#after-removing-a-board-device)** if the device ever had the board role, even if only briefly in step 3. Check these two points first, because the emergency key confirms the present state:
     - Is there a device under **People & devices** that you don't know? Then remove it.
     - Does the **Roles** tab match the [table of device roles](../erste-schritte/rollen.md#device-roles-in-collaboration)? If not, after using the emergency key proceed as in step 7 under [Several device lists](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
@@ -105,7 +116,7 @@ Earlier versions changed a role even if it let the device edit less than before.
 
 If a device is lost or stolen, or someone leaves their position: **People & devices → Remove device**, and choose the reason.
 
-**Check first:** could the device edit more in the past with another role than it can now? Then read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first. This applies to every device, also after loss or theft. A removal can't be undone. If the device is still there and you trust the person, [sync once more before](#a-role-with-fewer-permissions).
+**Does the dialog warn you about lost changes?** Then the device could edit more in the past than it can now. Cancel and read [Was the role already reduced earlier?](#was-the-role-already-reduced-earlier) first. This applies to every device, also after loss or theft. A removal can't be undone. If the device is still there and you trust the person, [sync once more before](#a-role-with-fewer-permissions).
 
 Afterwards:
 

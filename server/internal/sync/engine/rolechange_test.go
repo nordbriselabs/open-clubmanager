@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -108,12 +109,25 @@ func TestFormerRightsUntilRevoked(t *testing.T) {
 					t.Fatalf("former role back: %v", err)
 				}
 			}
+			// The app warns before it loses these changes (issue #557). Only
+			// after the safe way nobody has to agree to a loss.
+			lost := []db.Scope{db.ScopeMembersBank, fin}
+			if tc.lowered != "" {
+				var loss *club.ChangeLossError
+				if _, err := a.club.Revoke(ctx, w.dev.ID, nil); !errors.As(err, &loss) || !slices.Equal(loss.Scopes, lost) {
+					t.Fatalf("revocation without consent: %v", err)
+				}
+				want("before", true)
+			}
 			if tc.raise != "" {
 				if _, err := a.club.ChangeRole(ctx, w.dev.ID, tc.raise); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := a.club.Revoke(ctx, w.dev.ID, nil); err != nil {
+			if tc.kept {
+				lost = nil
+			}
+			if _, err := a.club.Revoke(ctx, w.dev.ID, nil, lost...); err != nil {
 				t.Fatal(err)
 			}
 			write("revoked", "0000019a1b2c-0003")

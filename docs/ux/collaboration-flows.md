@@ -452,10 +452,9 @@ Max Muster                 Übungsleiter      [Rolle ändern] [⋯]
 - If the new role may change less (`rw` lost on any scope, spec §17.3), the
   dialog offers no saving. It gives the reason in one sentence and leads on to
   removing the device and inviting the person again, after a last sync of the
-  device as long as the club trusts the person. Above it the dialog shows the
-  warning `earlierRole` (i18n key), unless the device can change every area now:
-  if it could change more in the past, removing it loses its earlier changes, so
-  the person stops here and follows the user guide.
+  device as long as the club trusts the person. If the device could change more
+  areas in the past than now, the warning `earlierRole` (i18n key) names them
+  above it: the next step, removing the device, shows how to keep its changes.
 - Changing a role applies to all devices of the person.
 
 ### Removing a device or a person
@@ -479,9 +478,25 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
 [Abbrechen]                                   [Gerät entfernen]
 ```
 
-- The warning `earlierRole` from [Changing a role](#changing-a-role) is shown
-  here too, for every device that cannot change every area.
-- For a device with the role Vorstand the hint `adminRemoved` says that the
+- **Loss of earlier changes** (i18n keys `collaboration.loss`, spec §17.4). If
+  the device could change more areas in the past than now, the dialog names
+  these areas and says that all its earlier changes there disappear for
+  everyone, whatever the reason for the removal.
+  - It lists the steps that keep the changes and links to the user guide. The
+    first one is a last sync, if the person still has the device and is trusted.
+    It names the role with the fewest further rights that covers all present and
+    former areas, and leads to „Rolle ändern“ with it. If only a role that
+    manages the club covers them, it says why this is the last choice and that
+    the recovery kit is needed afterwards. If no role does, it says so.
+  - „Trotzdem entfernen“ needs its own checkbox, which is never set beforehand.
+  - If the backend refuses the removal because the areas have changed, the same
+    dialog shows the present ones, and the checkbox is empty again.
+  - After a role that covers all these areas was given back, a notice on the page
+    asks to remove the device at once and then to check the areas. This computer
+    remembers only the device id. The notice stays, also after a restart, until
+    the device is removed or somebody dismisses it. If the role is reduced again
+    meanwhile, the notice is hidden, as removing the device then loses changes.
+- For a device that has or had the role Vorstand the hint `adminRemoved` says that the
   recovery kit is used once more after the removal, and that a device that is
   gone or not trusted must not reach the folder any more by then (spec §17.3).
 - **The last admin device cannot be removed.** The button is disabled with

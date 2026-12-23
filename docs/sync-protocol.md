@@ -2007,7 +2007,9 @@ such a role change and writes nothing (issue #550). Earlier app versions
 published it, so chains can hold such versions; they stay valid. If the device
 is revoked later, there is no cutoff for the scopes it lost, and nothing of
 its streams there counts any more, also not what it wrote with the right to do
-so. This does not depend on trust or on the device being in sync.
+so. This does not depend on trust or on the device being in sync. The app warns
+before such a revocation and asks for consent ([§17.4](#174-revoking-a-device),
+"Warning before a loss").
 
 To keep these changes, the device first gets a role with `rw` on every scope
 it ever wrote and on every scope it writes now, and is revoked right after:
@@ -2063,6 +2065,27 @@ it ever wrote and on every scope it writes now, and is revoked right after:
    not make it a recipient ([§9](#9-scope-keys-and-epochs)). Exception: the
    recovery kit is used on a device that does not know the revocation
    ([§17.5](#175-recovery)).
+
+**Warning before a loss** (issue #557). A scope in which the device had `rw` in
+any earlier version of the accepted chain, but not directly before the
+revocation, gets no cutoff ([§8.2](#82-validity), rule 9). Everything the device
+ever wrote there then stops counting on every device, for good. So the app
+refuses the revocation with these scopes, unless the person agreed to all of
+them. This is a rule for the revoking app, not for the validity of a version:
+apps from before it revoke without a warning.
+
+- Every version counts, so crossing roles and changed permissions of a role are
+  covered. The check uses the chain read directly before signing. If a scope was
+  added since the person agreed, the app refuses again.
+- No scope is left out because no change of the device is known there. That
+  proves nothing: the folder may lag behind, files may be gone, or the revoking
+  device cannot read the scope, while another device has applied such changes.
+- A refusal writes no key file and no version. The check applies in the same way
+  to a revocation with the recovery kit. Adding the second version to an
+  existing revocation needs no consent, as it loses nothing more.
+- The way to keep the changes is in [§17.3](#173-changing-a-role). The app
+  explains it, but does not run it as one step: it cannot check whether the
+  device can still reach the folder.
 
 **With the recovery kit** (issue #515), the root key signs the revocation and
 directly after it a second version without changes. The revoked device can

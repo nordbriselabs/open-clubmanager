@@ -194,11 +194,27 @@ const SHOTS = [
         await page.getByRole('heading', { name: t('profile.changePassword.title') }).waitFor();
     }],
     // The choice between two device lists. The docs database has no club, so the
-    // status is made up here. Keep it last: the app then believes it is in a club.
+    // status is made up here. Keep this and the next one last: the app then
+    // believes it is in a club.
     ['collaboration-fork', '/collaboration', async (page) => {
         await page.route('**/api/v2/collaboration/status', (route) => route.fulfill({ json: forkStatus() }));
         await navigate(page, '/collaboration/recover');
         await page.getByRole('heading', { name: t('collaboration.fork.choose') }).waitFor();
+    }, { fullPage: true }],
+    // Removing a device whose role was reduced earlier, with the warning about lost changes.
+    ['collaboration-remove-loss', '/collaboration', async (page) => {
+        const { aclFork, ...status } = forkStatus();
+        const [me, treasurer] = aclFork.branches[0].devices;
+        const coach = { ...treasurer, role: 'coach', formerWriteScopes: ['members.bank', 'finance'] };
+        await page.route('**/api/v2/collaboration/status', (route) => route.fulfill({ json: status }));
+        await page.route('**/api/v2/collaboration/devices', (route) => route.fulfill({ json: [me, coach] }));
+        await page.route('**/api/v2/collaboration/requests', (route) => route.fulfill({ json: [] }));
+        // The status is polled every 30 seconds.
+        await page.getByText(t('collaboration.fork.title')).first().waitFor({ state: 'hidden', timeout: 45_000 });
+        await page.getByRole('tab', { name: t('collaboration.settings.tabs.people') }).click();
+        await page.getByRole('button', { name: `${coach.person} – ${coach.deviceName}` }).click();
+        await page.getByRole('menuitem', { name: t('collaboration.people.removeDevice') }).click();
+        await page.getByText(t('collaboration.loss.safeTitle')).waitFor();
     }, { fullPage: true }],
 ];
 

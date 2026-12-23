@@ -45,7 +45,7 @@ If you remove a **board device**, keep to this order. You can skip step 2 only i
 
 The reason: a former board device can still write a second device list in which it keeps the board role. Data exchange then stops for the whole club. After step 3 such a list has no effect any more. Step 2 has to come first: whoever can still reach the folder can delete the file from step 3 before all devices have seen it. Those devices can then stop again.
 
-**The board role can only be taken away by removing the device** and, if needed, [inviting it again with the smaller role](personen-geraete.md#a-role-with-fewer-permissions). Earlier versions also changed the role directly. If you want to remove such a device, you need the emergency key as well and keep to this order: [Was the role already reduced earlier?](personen-geraete.md#was-the-role-already-reduced-earlier)
+**The board role can only be taken away by removing the device** and, if needed, [inviting it again with the smaller role](personen-geraete.md#a-role-with-fewer-permissions). Earlier versions also changed the role directly. When you remove such a device, the app warns that its earlier changes will be lost, and names the areas. If you want to remove such a device, you need the emergency key as well and keep to this order: [Was the role already reduced earlier?](personen-geraete.md#was-the-role-already-reduced-earlier)
 
 Only for devices that **never** had the board role, not even briefly, is the emergency key not needed. They cannot write a device list that counts.
 

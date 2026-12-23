@@ -55,7 +55,7 @@ Unter **Personen & Geräte → Rolle ändern**. Das geht, wenn das Gerät mit de
 
 Dürfte das Gerät mit der neuen Rolle in einem Bereich nichts mehr bearbeiten, ändert Open ClubManager die Rolle nicht. Beispiel: Ein Kassierer wird Übungsleiter. Der Grund: Mit einer veränderten App könnte das Gerät seine alten Rechte sonst weiter nutzen. Erst wenn es entfernt ist, gelten seine späteren Änderungen nicht mehr. Der Dialog führt dich durch die Schritte unten.
 
-**Durfte das Gerät früher schon einmal mehr bearbeiten als jetzt?** Dann folge nicht dem Dialog, sondern dem Abschnitt [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Sonst gehen frühere Änderungen verloren, auch wenn ihr der Person vertraut.
+**Durfte das Gerät früher schon einmal mehr bearbeiten als jetzt?** Dann warnt dich der Dialog. Folge in diesem Fall nicht den Schritten unten, sondern dem Abschnitt [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Sonst gehen frühere Änderungen verloren, auch wenn ihr der Person vertraut.
 
 1. **Noch einmal abgleichen**, solange ihr der Person vertraut. Was beim Entfernen noch nicht auf deinem Gerät angekommen ist, geht verloren. Vertraut ihr der Person nicht mehr, entfernt das Gerät sofort.
     1. Die Person wartet, bis auf ihrem Gerät **„Alles synchronisiert“** steht. Das heißt nur, dass ihre Änderungen im Ordner auf ihrem Computer liegen.
@@ -80,16 +80,27 @@ Frühere Versionen haben eine Rolle auch dann geändert, wenn das Gerät dadurch
 !!! danger "Nicht einfach entfernen"
     Entfernst du das Gerät mit der kleineren Rolle, verschwinden bei allen auch die Änderungen, die es **früher** zu Recht in den entzogenen Bereichen gemacht hat. Das passiert auch, wenn alles abgeglichen ist.
 
+Der Dialog **Gerät entfernen** warnt davor. Er nennt die betroffenen Bereiche und eine Rolle, mit der die Änderungen erhalten bleiben.
+
+- Die App warnt auch dann, wenn das Gerät dort vielleicht nie etwas geändert hat. Sicher feststellen kann sie das nicht.
+- **Trotzdem entfernen** geht erst, wenn du den Verlust ausdrücklich bestätigst. Das kann richtig sein, wenn es schnell gehen muss, zum Beispiel nach einem Diebstahl, und euch die früheren Änderungen weniger wichtig sind.
+- Hat sich inzwischen etwas geändert, zum Beispiel durch ein anderes Vorstandsgerät, zeigt der Dialog die neuen Bereiche und fragt noch einmal.
+- Vorstandsgeräte mit einer älteren App-Version entfernen weiter **ohne Warnung**. Aktualisiert sie zuerst.
+
+![Der Dialog „Gerät entfernen“ mit der Warnung vor verlorenen Änderungen](../assets/screenshots/collaboration-remove-loss.png){ .screenshot }
+
+So bleiben die Änderungen erhalten:
+
 1. **Abgleichen**, falls die Person das Gerät noch hat und ihr ihr vertraut: wie in Schritt 1 unter [Rolle mit weniger Rechten](#rolle-mit-weniger-rechten). Sonst weiter mit Schritt 2.
 2. **Dem Gerät den Weg zum gemeinsamen Ordner sperren.**
     1. Nur bei Verlust oder Diebstahl: Ändert zuerst das Passwort des Cloud-Kontos, mit dem das Gerät angemeldet ist, und meldet das Gerät dort ab. Bei einem Netzlaufwerk ändert ihr die Zugangsdaten.
     2. Entzieht der Person den Zugriff auf den Ordner, beim Cloud-Anbieter oder auf dem Netzlaufwerk. Prüft, dass keines ihrer Geräte mehr an den Ordner kommt. Erst dann geht es weiter.
     3. Warte, bis das Sync-Programm auf **deinem** Computer fertig ist, und klicke dann auf **Jetzt synchronisieren**.
-3. **Dem Gerät die frühere Rolle zurückgeben**, unter **Rolle ändern**. Mit ihr muss es alles bearbeiten dürfen, was es jemals durfte und was es jetzt darf.
+3. **Dem Gerät die frühere Rolle zurückgeben**, unter **Rolle ändern**. Mit ihr muss es alles bearbeiten dürfen, was es jemals durfte und was es jetzt darf. Der Dialog **Gerät entfernen** nennt eine passende Rolle und führt dich zu **Rolle ändern**. Sagt er, dass keine Rolle passt, lassen sich die früheren Änderungen in der App nicht vollständig erhalten.
 
-    Nehmt die Rolle **Vorstand** nur, wenn die frühere Rolle nicht reicht oder ihr sie nicht kennt. Lehnt die App die frühere Rolle ab, reicht sie nicht; folgt dann nicht dem Dialog, der zum Entfernen führt. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Der Grund für die Vorsicht: Mit einer veränderten App kann das Gerät Änderungen vorbereitet haben, die erst mit der neuen Rolle gültig werden. Als Vorstand betrifft das auch Bereiche, die es nie bearbeiten durfte.
+    Nehmt die Rolle **Vorstand** nur, wenn die frühere Rolle nicht reicht oder ihr sie nicht kennt. Lehnt die App die frühere Rolle ab, reicht sie nicht. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Der Grund für die Vorsicht: Mit einer veränderten App kann das Gerät Änderungen vorbereitet haben, die erst mit der neuen Rolle gültig werden. Als Vorstand betrifft das auch Bereiche, die es nie bearbeiten durfte.
 
-4. **Das Gerät sofort danach entfernen.**
+4. **Das Gerät sofort danach entfernen.** Bist du über den Dialog zu **Rolle ändern** gekommen, erinnert dich ein Hinweis unter **Personen & Geräte** daran, bis das Gerät entfernt ist oder du ihn ausblendest. Vor Änderungen, die es schon vorbereitet hat, schützt auch das nicht sicher: Der Abgleich läuft auch im Hintergrund. Deshalb ist Schritt 6 wichtig.
 5. **[Den Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats)**, wenn das Gerät jemals die Rolle Vorstand hatte, auch nur kurz in Schritt 3. Prüft vorher diese beiden Punkte, denn der Notfallschlüssel bestätigt den Stand:
     - Steht unter **Personen & Geräte** ein Gerät, das ihr nicht kennt? Dann entfernt es.
     - Stimmt der Reiter **Rollen** mit der [Tabelle der Geräterollen](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit) überein? Wenn nicht, geht nach dem Notfallschlüssel vor wie in Schritt 7 unter [Mehrere Gerätelisten](notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht).
@@ -105,7 +116,7 @@ Frühere Versionen haben eine Rolle auch dann geändert, wenn das Gerät dadurch
 
 Wenn ein Gerät verloren geht, gestohlen wird oder jemand aus dem Amt ausscheidet: **Personen & Geräte → Gerät entfernen** und den Grund wählen.
 
-**Vorher prüfen:** Durfte das Gerät früher mit einer anderen Rolle mehr bearbeiten als jetzt? Dann lies zuerst [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Das gilt für jedes Gerät, auch bei Verlust oder Diebstahl. Entfernen lässt sich nicht rückgängig machen. Ist das Gerät noch da und vertraut ihr der Person, [gleicht vorher noch einmal ab](#rolle-mit-weniger-rechten).
+**Warnt dich der Dialog vor verlorenen Änderungen?** Dann durfte das Gerät früher mehr bearbeiten als jetzt. Brich ab und lies zuerst [Wurde die Rolle früher schon verkleinert?](#wurde-die-rolle-fruher-schon-verkleinert) Das gilt für jedes Gerät, auch bei Verlust oder Diebstahl. Entfernen lässt sich nicht rückgängig machen. Ist das Gerät noch da und vertraut ihr der Person, [gleicht vorher noch einmal ab](#rolle-mit-weniger-rechten).
 
 Danach gilt:
 

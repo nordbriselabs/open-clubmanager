@@ -587,6 +587,10 @@ type DeviceInfo struct {
 	Active     bool
 	Me         bool
 	AddedIn    uint64
+	// FormerWrite are the scopes the device could write earlier, but not now:
+	// removing it loses all it wrote there (acl.FormerWrite). Only Devices sets
+	// it; it is nil elsewhere.
+	FormerWrite []db.Scope
 }
 
 // Devices lists the devices of the current ACL, active ones first, grouped
@@ -596,11 +600,15 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	head := c.Head()
-	if head == nil {
+	chain := c.Chain()
+	if len(chain) == 0 {
 		return []DeviceInfo{}, nil
 	}
-	return deviceInfos(head.ACL, c.Device().ID), nil
+	out := deviceInfos(chain[len(chain)-1].ACL, c.Device().ID)
+	for i := range out {
+		out[i].FormerWrite = append([]db.Scope{}, acl.FormerWrite(chain, out[i].DeviceID)...)
+	}
+	return out, nil
 }
 
 // deviceInfos lists the devices of a, active ones first, grouped by person,
@@ -652,8 +660,10 @@ func (s *Service) ChangeRole(ctx context.Context, deviceID, role string) error {
 }
 
 // Revoke removes another device (UX F6). The cutoff is computed by the club
-// from the streams this device accepted.
-func (s *Service) Revoke(ctx context.Context, deviceID string) error {
+// from the streams this device accepted. agreed are the scopes the person was
+// shown and accepted to lose the device's earlier changes in; if another one
+// is lost too, Revoke fails with a *club.ChangeLossError and writes nothing.
+func (s *Service) Revoke(ctx context.Context, deviceID string, agreed ...db.Scope) error {
 	c, done, err := s.useClub()
 	if err != nil {
 		return err
@@ -662,6 +672,6 @@ func (s *Service) Revoke(ctx context.Context, deviceID string) error {
 	if deviceID == c.Device().ID {
 		return ErrOwnDevice
 	}
-	_, err = c.Revoke(ctx, deviceID, nil)
+	_, err = c.Revoke(ctx, deviceID, nil, agreed...)
 	return err
 }
