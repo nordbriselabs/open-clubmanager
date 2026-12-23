@@ -165,6 +165,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
+	use.resetPublished()
 	after, err := c.refreshOwn(ctx, v, nil)
 	if err != nil {
 		return nil, err
@@ -175,6 +176,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			// version still outweighs (mutateRoot).
 			return v, nil
 		}
+		use.resetLost()
 		return nil, acl.ErrLostConcurrent
 	}
 	if root != nil {
@@ -333,13 +335,17 @@ func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch 
 		return nil, err
 	}
 	defer kit.Wipe()
-	v, err := c.mutateRoot(ctx, kit.Root, branch, use, func(next *acl.ACL) error {
+	return c.mutateRoot(ctx, kit.Root, branch, use, func(next *acl.ACL) error {
 		d := next.Device(c.dev.ID)
 		role := acl.RoleBoard
 		if use.reset == nil {
 			role = adminRole(next)
 		} else if d == nil || d.Active() {
-			if err := use.reset.apply(next, c.dev.ID); err != nil {
+			line := c.chain
+			if c.fork != nil {
+				line = c.fork.Tip(*next.Prev).Line
+			}
+			if err := use.reset.apply(next, c.dev.ID, line); err != nil {
 				return err
 			}
 		}
@@ -356,10 +362,6 @@ func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch 
 		}
 		return nil
 	}, func(*acl.ACL) error { return nil })
-	if v != nil && use.reset != nil && use.reset.losses != nil {
-		*use.reset.losses = use.reset.found
-	}
-	return v, err
 }
 
 // RevokeWithRoot revokes a device with the recovery kit, e.g. a compromised

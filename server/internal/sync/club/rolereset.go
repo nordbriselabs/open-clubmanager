@@ -39,9 +39,12 @@ func (e *RolesNeededError) Error() string {
 }
 func (e *RolesNeededError) Unwrap() error { return ErrRolesNeeded }
 
-// WriteLoss names a device that a reset of the roles took rw from, and the
-// scopes. It can still write there with segments that name an older version of
-// the access list (§13.2 rule 5); only revoking it ends that.
+// WriteLoss names an active device that has no rw on some scopes after a reset
+// of the roles, but had it in an earlier version of the access list
+// (acl.FormerWrite): taken by the reset, by an earlier one or by another
+// change. It can still write there with segments that name the older version
+// (§13.2 rule 5); only revoking it ends that. Since the chain says so, and not
+// what the reset itself changed, a repeated reset names it again.
 type WriteLoss struct {
 	Device acl.Device // with its role after the reset
 	Scopes []db.Scope
@@ -54,7 +57,9 @@ type WriteLoss struct {
 // is a *RolesNeededError. It works only together with Confirmed.
 //
 // losses, if not nil, is set once the version is published, also if an error is
-// returned with it.
+// returned, unless the version lost to another one of the root key. Only if
+// writing the version itself failed it is not set, although the version may be
+// in the folder; the next reset then names the devices.
 func ResetRoles(roles map[string]string, losses *[]WriteLoss) RecoverOption {
 	return func(r *recovery) { r.reset = &roleReset{roles: roles, losses: losses} }
 }
@@ -67,9 +72,8 @@ type roleReset struct {
 }
 
 // apply resets the roles of the draft next, in which the device self is not
-// revoked. The caller gives self the board role.
-func (r *roleReset) apply(next *acl.ACL, self string) error {
-	before := next.Clone()
+// revoked. The caller gives self the board role. line is the chain next follows.
+func (r *roleReset) apply(next *acl.ACL, self string, line []*acl.Version) error {
 	next.Roles = acl.DefaultRoles()
 	needed := &RolesNeededError{}
 	for i := range next.Devices {
@@ -104,19 +108,29 @@ func (r *roleReset) apply(next *acl.ACL, self string) error {
 		return needed
 	}
 	r.found = nil
+	chain := append(slices.Clone(line), &acl.Version{ACL: next})
 	for _, d := range next.Devices {
 		if d.DeviceID == self {
 			continue
 		}
-		var lost []db.Scope
-		for _, s := range db.Scopes {
-			if before.Perm(d.DeviceID, s).CanWrite() && !next.Perm(d.DeviceID, s).CanWrite() {
-				lost = append(lost, s)
-			}
-		}
-		if lost != nil {
+		if lost := acl.FormerWrite(chain, d.DeviceID); lost != nil {
 			r.found = append(r.found, WriteLoss{Device: d, Scopes: lost})
 		}
 	}
 	return nil
+}
+
+// resetPublished hands out the losses once a version with the reset roles is in the
+// folder, whatever fails after that.
+func (r *recovery) resetPublished() {
+	if r != nil && r.reset != nil && r.reset.losses != nil {
+		*r.reset.losses = r.reset.found
+	}
+}
+
+// resetLost takes the losses back: another decision of the root key won.
+func (r *recovery) resetLost() {
+	if r != nil && r.reset != nil && r.reset.losses != nil {
+		*r.reset.losses = nil
+	}
 }

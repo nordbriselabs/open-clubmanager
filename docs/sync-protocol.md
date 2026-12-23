@@ -2562,10 +2562,18 @@ them. On request it also sets the roles of the ACL to exactly the default roles
   a revocation ([§17.3](#173-changing-a-role)). A segment counts by the ACL
   version it names, so a manipulated device can go on writing with a version from
   before the reset until it is revoked. The answer to the recovery therefore names
-  every device that lost `rw`, with the scopes. Whoever does not trust one has to
-  remove it. For the scopes it lost there is then no cutoff, and nothing it ever
-  wrote there counts any more, also not what it wrote rightfully; the app asks
-  before ([§17.4](#174-revoking-a-device), "Warning before a loss").
+  every active device that had `rw` on a scope in an earlier version of the chain
+  and has not now, with the scopes. It does not matter whether this reset took the
+  right or an earlier change. As the list follows from the chain, every further
+  reset names the device again until it is revoked, also if the answer to the
+  first one was lost. An error answer has the list as well once the version is
+  written. Only if writing it reports an error, the version can be in the folder
+  without the list in the answer; the next reset then has it. **An empty list is no
+  all-clear:** a device that keeps its `rw` is not in it, whatever it did before.
+  Whoever does not trust a device has to remove it. For the scopes it lost there
+  is then no cutoff, and nothing it ever wrote there counts any more, also not
+  what it wrote rightfully; the app asks before
+  ([§17.4](#174-revoking-a-device), "Warning before a loss").
 - **The manipulated device goes on.** A reset does not remove it. While it is an
   admin device it can sign a competitor of the version that resets the roles. That
   is a fork, which nobody follows, and the kit has to decide again. A competitor of

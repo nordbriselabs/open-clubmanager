@@ -171,14 +171,16 @@ func TestRecoverWithRoleReset(t *testing.T) {
 	if confirmed, differ = state(); differ != 0 {
 		t.Errorf("%d roles still differ", differ)
 	}
-	// With the default roles already in place there is nothing to report.
-	if code, text := recover(confirmed, map[string]any{}); code != http.StatusOK || !strings.Contains(text, `"writeLosses":[]`) {
+	// The device is named until it is removed: it can still use the old version.
+	if code, text := recover(confirmed, map[string]any{}); code != http.StatusOK || !strings.Contains(text, `"writeLosses":[{"deviceId":"`+other) {
 		t.Errorf("second reset: %d %s", code, text)
+	}
+	if text, err := json.Marshal(openapi.CollaborationStatus{WriteLosses: writeLosses(nil)}); err != nil || !strings.Contains(string(text), `"writeLosses":[]`) {
+		t.Errorf("without a loss: %s, %v", text, err)
 	}
 }
 
-// An error after the reset still names the devices that lost rights: the next
-// attempt finds nothing to change.
+// An error after the reset still names the devices that lost rights.
 func TestErrorAfterRoleResetNamesLosses(t *testing.T) {
 	losses := []club.WriteLoss{{Device: acl.Device{DeviceID: "dev", Person: "Max", Role: acl.RoleCoach}, Scopes: []db.Scope{db.ScopeFinance}}}
 	for _, err := range []error{club.ErrFolderUnreadable, errors.New("disk full")} {

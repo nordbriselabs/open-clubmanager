@@ -102,7 +102,8 @@ func TestResetRoles(t *testing.T) {
 		name   string
 		change func(s *forkSetup, next *acl.ACL)
 		roles  func(s *forkSetup) map[string]string // of the devices that need one
-		lostB  []db.Scope                           // rw that b loses
+		lostB  []db.Scope                           // rw that b had, but not any more
+		lostA  []db.Scope                           // the same for a, also if it was taken before the reset
 		epochs []db.Scope                           // new ones if a does the reset
 	}{
 		{
@@ -126,8 +127,8 @@ func TestResetRoles(t *testing.T) {
 				next.Device(s.a.dev.ID).Role = acl.RoleCoach
 				delete(next.Roles, acl.RoleBoard)
 			},
-			roles:  func(s *forkSetup) map[string]string { return map[string]string{s.c.dev.ID: acl.RoleBoard} },
-			epochs: db.Scopes,
+			roles: func(s *forkSetup) map[string]string { return map[string]string{s.c.dev.ID: acl.RoleBoard} },
+			lostA: db.Scopes, epochs: db.Scopes,
 		},
 		{
 			name: "unknown role",
@@ -188,6 +189,9 @@ func TestResetRoles(t *testing.T) {
 					wantLost := map[string]string{}
 					if tc.lostB != nil && n != s.b {
 						wantLost[s.b.dev.ID] = fmt.Sprint(tc.lostB)
+					}
+					if tc.lostA != nil && n != s.a {
+						wantLost[s.a.dev.ID] = fmt.Sprint(tc.lostA)
 					}
 					if got := lossNames(losses); !maps.Equal(got, wantLost) {
 						t.Errorf("losses %v, want %v", got, wantLost)
@@ -406,6 +410,98 @@ func TestResetRolesAborted(t *testing.T) {
 	}
 }
 
+// afterACL fails once after the file of an ACL version was written: the Create
+// itself, or the next listing of acl/.
+type afterACL struct {
+	transport.Transport
+	inCreate, written, done bool
+}
+
+func (f *afterACL) Create(c context.Context, path string, data []byte) error {
+	err := f.Transport.Create(c, path, data)
+	if e, ok := layout.Parse(path); err != nil || f.done || !ok || e.Kind != layout.KindACL {
+		return err
+	}
+	if f.written = true; f.inCreate {
+		f.done = true
+		return errAborted
+	}
+	return nil
+}
+
+func (f *afterACL) List(c context.Context, prefix string) ([]transport.FileInfo, error) {
+	if f.written && !f.done && prefix == layout.ACLDir {
+		f.done = true
+		return nil, errAborted
+	}
+	return f.Transport.List(c, prefix)
+}
+
+// If something fails once the version is in the folder, the roles are reset
+// already. The devices that lost rw are still named, by the attempt itself if
+// it knows that the version is published, and in any case by the next one.
+func TestResetRolesNamesLossesAfterAnError(t *testing.T) {
+	for _, inCreate := range []bool{false, true} {
+		for _, fresh := range []bool{false, true} {
+			t.Run(fmt.Sprintf("publish fails=%v new=%v", inCreate, fresh), func(t *testing.T) {
+				s := newForkSetup(t)
+				bad := s.manipulated(func(next *acl.ACL) { next.Roles[acl.RoleCoach][core] = acl.ReadWrite })
+				want := map[string]string{s.b.dev.ID: fmt.Sprint([]db.Scope{core})}
+				tr := &afterACL{Transport: s.mem, inCreate: inCreate}
+				var losses []WriteLoss
+				opts := []RecoverOption{Confirmed(s.preview(s.a).ID), ResetRoles(nil, &losses)}
+				n := s.a
+				var err error
+				if fresh {
+					n = newNode(t, "d", s.mem)
+					_, _, err = RecoverNew(ctx, n.conn, n.dev, tr, s.kit, "D", "PC", "", opts...)
+				} else {
+					n.club.tr = tr
+					_, err = n.club.Recover(ctx, s.kit, "", "", "", opts...)
+				}
+				if !errors.Is(err, errAborted) || s.preview(s.b).Head.ACL.Version != bad.ACL.Version+1 {
+					t.Fatalf("setup: the version is not in the folder, %v", err)
+				}
+				if got := lossNames(losses); !inCreate && !maps.Equal(got, want) {
+					t.Errorf("failed attempt: losses %v, want %v", got, want)
+				}
+				n.reopen()
+				v, losses, err := s.reset(n, "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantDefaultRoles(t, v, n.dev.ID)
+				if got := lossNames(losses); !maps.Equal(got, want) {
+					t.Errorf("next attempt: losses %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// A reset that loses to another decision of the kit names no losses: it is not
+// in effect.
+func TestResetRolesLosesToRootBranch(t *testing.T) {
+	s := newForkSetup(t)
+	s.manipulated(func(next *acl.ACL) { next.Roles[acl.RoleCoach][core] = acl.ReadWrite })
+	y := s.signed(s.c, s.base, 8, nil)
+	y5 := s.rootSigned(y, 9)
+	y6 := s.rootSigned(y5, 10)
+	arrived := false
+	id := s.preview(s.a).ID
+	s.a.club.tr = &onACLCreate{Transport: s.mem, fn: func() {
+		if !arrived {
+			arrived = true
+			s.publish(y, y5, y6)
+		}
+	}}
+	var losses []WriteLoss
+	if _, err := s.a.club.Recover(ctx, s.kit, "", "", "", Confirmed(id), ResetRoles(nil, &losses)); !errors.Is(err, acl.ErrLostConcurrent) || losses != nil {
+		t.Fatalf("losses %v, %v", losses, err)
+	}
+	s.a.mustFollow(y6)
+}
+
 // The manipulated device goes on: a competitor of the version that resets the
 // roles is a fork nobody follows, and one of an earlier version loses. The kit
 // then decides for the reset.
@@ -439,7 +535,8 @@ func TestCompetitorOfRoleReset(t *testing.T) {
 				}
 			}
 			next, losses, err := s.reset(s.a, v.Hash(), nil)
-			if err != nil || len(losses) != 0 {
+			// b lost the rights with the first reset; they are named again.
+			if err != nil || !maps.Equal(lossNames(losses), map[string]string{s.b.dev.ID: fmt.Sprint([]db.Scope{core})}) {
 				t.Fatalf("decision: losses %v, %v", losses, err)
 			}
 			wantDefaultRoles(t, next, s.a.dev.ID)

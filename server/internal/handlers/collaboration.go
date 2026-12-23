@@ -604,8 +604,8 @@ func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 }
 
 // recoverError is collabError for a recovery that may have reset the roles
-// before err: the person still has to learn which devices lost rw by it, since
-// the next attempt changes nothing any more.
+// before err: the person still has to learn which devices lost rw, also if they
+// do not try again.
 func recoverError(w http.ResponseWriter, err error, losses []club.WriteLoss) {
 	status, out := collabFailure(err)
 	if len(losses) > 0 {

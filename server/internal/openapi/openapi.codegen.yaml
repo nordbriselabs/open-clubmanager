@@ -106,7 +106,9 @@ components:
           description: |
             Only in `POST /collaboration/recover` with `resetRoles`: the roles
             were reset, and only something after that failed. Otherwise as in
-            the status.
+            the status. Without it the roles may have been reset too, if the
+            error occurred while the access list was written; the next reset
+            then names the devices.
           items: { $ref: '#/components/schemas/DeviceWriteLoss' }
       required:
       - error
@@ -1354,9 +1356,13 @@ components:
           type: array
           description: |
             Only in the answer to `POST /collaboration/recover` with
-            `resetRoles`: the devices that lost write access. A manipulated
-            device can still write there with an older version of the access
-            list, until it is removed (docs/sync-protocol.md §17.3).
+            `resetRoles`: the active devices that could change data areas in an
+            earlier version of the access list, but not now, whether this reset
+            took that away or an earlier change. A manipulated device can still
+            write there with the older version, until it is removed
+            (docs/sync-protocol.md §17.3), and is named by every reset until
+            then. An empty list does not mean that all devices can be trusted:
+            one that keeps its write access is not listed.
           items: { $ref: '#/components/schemas/DeviceWriteLoss' }
       required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns]
     AccessListFork:
@@ -1728,14 +1734,15 @@ components:
             whose role is not a default role. If one is missing: 409
             `ROLES_NEEDED` with the devices in `devicesWithoutRole`. 400
             `ROLE_NOT_NEEDED`: a device keeps its own role, is removed, or is
-            this one. 400 `UNKNOWN_ROLE`: not a default role. Nothing is
+            this one. 400 `UNKNOWN_ROLE`: not a default role. 404
+            `UNKNOWN_DEVICE`: not in the access list. Nothing is
             written in any of these cases, nor with 409 `MISSING_KEY`: a device
             would get read access back, but a key of the data area named in
             `error` is not in the storage location.
           additionalProperties: { type: string }
     DeviceWriteLoss:
       type: object
-      description: A device that lost write access when the roles were reset.
+      description: A device that lost write access, by a reset of the roles or before it.
       properties:
         deviceId: { type: string }
         person: { type: string }
@@ -4134,6 +4141,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/recover/preview:
     post:
