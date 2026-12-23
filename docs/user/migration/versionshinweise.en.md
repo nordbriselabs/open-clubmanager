@@ -6,18 +6,27 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 ## Next version – the database path is a symbolic link
 
-**Affects:** only if the database path in the settings is or was a symbolic link, for example to an encrypted drive, and you have restored a backup before
+**Affects:** only if the database path in the settings is or was a symbolic link, for example to an encrypted drive
 **Effort:** about 10 minutes
 
 ### What changes?
 
 When restoring a backup, earlier versions replaced the link with the restored database. The previous database stayed where the link pointed: **not encrypted** and without a time limit. From this version on, the link is kept and the database at its target is replaced (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)). Open ClubManager does not delete old files at the former target by itself, because it cannot know whom they belong to.
 
+**Windows:** Until now, the latest changes were often in a file ending in `-wal` next to the link there. On the first start, the new version takes them over into the database. Links as the database path have **not been tested on a real Windows system**, nor with drives mounted in a folder or network drives. So back up before the update and check your latest entries after it.
+
 ### Before the update
 
-1. Create a backup (Settings → Back up now).
+1. Create a backup (Settings → Back up now). Note what you entered last.
 
 ### After the update
+
+1. Check that your latest entries are there. If something is missing or the database does not open, do not enter anything new and do not set another database path. Do not delete anything, above all no file ending in `-wal`. Then do this:
+    1. Close Open ClubManager. Copy the folder with the link and the folder with the database to an encrypted drive. The copies contain member and bank data and are **not encrypted** themselves.
+    2. Only then go back to the old version, as described below in the section "Back to the old version". You may not be able to restore a backup in the new version either: if a `-wal` file next to the link does not fit the database, it refuses to.
+    3. Once all data is back, delete the two copies.
+
+You only need the following steps if you have restored a backup with an earlier version before:
 
 1. Look in the folder the link used to point to. If there is still an old database, it holds member and bank data.
 2. Check in the settings which database Open ClubManager uses, and whether there is still a link at that path. If it points to the file you found, that file is **your current database: do not delete it.** There is nothing to do then.

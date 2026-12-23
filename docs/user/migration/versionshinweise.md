@@ -6,18 +6,27 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 ## Nächste Version – Datenbankpfad ist ein symbolischer Link
 
-**Betrifft:** nur, wenn der eingestellte Datenbankpfad ein symbolischer Link ist oder war, etwa auf ein verschlüsseltes Laufwerk, und du schon einmal eine Sicherung eingespielt hast
+**Betrifft:** nur, wenn der eingestellte Datenbankpfad ein symbolischer Link ist oder war, etwa auf ein verschlüsseltes Laufwerk
 **Aufwand:** ca. 10 Minuten
 
 ### Was ändert sich?
 
 Beim Einspielen einer Sicherung haben frühere Versionen den Link durch die eingespielte Datenbank ersetzt. Die bisherige Datenbank blieb dort liegen, wohin der Link zeigte: **unverschlüsselt** und ohne Frist. Ab dieser Version bleibt der Link erhalten, und die Datenbank an seinem Ziel wird ersetzt (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)). Alte Dateien am früheren Ziel löscht Open ClubManager nicht von selbst, weil es nicht wissen kann, wem sie gehören.
 
+**Windows:** Bisher lagen die letzten Änderungen dort oft in einer Datei mit der Endung `-wal` neben dem Link. Beim ersten Start übernimmt die neue Version sie in die Datenbank. Links als Datenbankpfad sind unter Windows **nicht an einem echten System getestet**, auch nicht mit Laufwerken, die in einem Ordner eingehängt sind, oder mit Netzlaufwerken. Sichere deshalb vor dem Update und prüfe danach deine letzten Eingaben.
+
 ### Vor dem Update
 
-1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern). Merke dir, was du zuletzt eingegeben hast.
 
 ### Nach dem Update
+
+1. Prüfe, ob deine letzten Eingaben da sind. Fehlt etwas oder öffnet sich die Datenbank nicht, gib nichts Neues ein und stelle keinen anderen Datenbankpfad ein. Lösche nichts, vor allem keine Datei mit der Endung `-wal`. Geh dann so vor:
+    1. Schließe Open ClubManager. Kopiere den Ordner mit dem Link und den Ordner mit der Datenbank auf ein verschlüsseltes Laufwerk. Die Kopien enthalten Mitglieder- und Bankdaten und sind selbst **nicht verschlüsselt**.
+    2. Geh erst danach zurück zur alten Version, wie es weiter unten im Abschnitt „Zurück zur alten Version“ steht. In der neuen Version kannst du womöglich auch keine Sicherung einspielen: Passt eine `-wal`-Datei neben dem Link nicht zur Datenbank, lehnt sie das ab.
+    3. Sind alle Daten wieder da, lösche die beiden Kopien.
+
+Die folgenden Schritte brauchst du nur, wenn du mit einer früheren Version schon einmal eine Sicherung eingespielt hast:
 
 1. Sieh im Ordner nach, auf den der Link früher gezeigt hat. Liegt dort noch eine alte Datenbank, enthält sie Mitglieder- und Bankdaten.
 2. Prüfe in den Einstellungen, welche Datenbank Open ClubManager verwendet, und ob an diesem Pfad noch ein Link liegt. Zeigt er auf die gefundene Datei, ist sie **deine aktuelle Datenbank: Lösche sie nicht.** Dann ist nichts zu tun.

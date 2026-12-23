@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // The configured database path can be a symbolic link. The app then works with
@@ -68,6 +69,9 @@ func Locate(p string) (Location, error) {
 	}
 }
 
+// evalSymlinks is a variable so tests can make it fail as on Windows.
+var evalSymlinks = filepath.EvalSymlinks
+
 // followLink returns where the link at path leads. The folder must exist, the
 // file need not.
 func followLink(path string) (string, error) {
@@ -88,17 +92,70 @@ func followLink(path string) (string, error) {
 	if name == "" || name == "." || name == ".." {
 		return "", errors.New("it leads to a folder")
 	}
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+	if dir, err = resolveFolder(dir); err != nil {
 		return "", fmt.Errorf("folder of its target: %w", withoutPath(err))
 	}
+	return filepath.Join(dir, name), nil
+}
+
+// resolveFolder returns the existing folder dir without links in its path. If
+// EvalSymlinks cannot follow the path but the system can open it, it returns
+// the path as it is, only without "." and "..": on Windows, a folder in which a
+// drive is mounted and a junction are neither a link nor a folder for Go, and
+// EvalSymlinks fails with "not a directory" (#605).
+func resolveFolder(dir string) (string, error) {
+	resolved, evalErr := evalSymlinks(dir)
+	if evalErr != nil {
+		var err error
+		if resolved, err = withoutDots(dir); err == nil {
+			err = checkFolder(resolved)
+		}
+		// If a folder is missing, evalErr tells more. On Windows, ENOTDIR
+		// counts as fs.ErrNotExist too, but does not mean that: then err tells
+		// more, also if a folder is missing.
+		if err != nil && errors.Is(evalErr, fs.ErrNotExist) && !errors.Is(evalErr, syscall.ENOTDIR) {
+			err = evalErr
+		}
+		return resolved, err
+	}
+	return resolved, checkFolder(resolved)
+}
+
+// checkFolder checks that the system can open dir and that it is a folder.
+func checkFolder(dir string) error {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !info.IsDir() {
-		return "", errors.New("the folder of its target is a file")
+		return errors.New("it is a file")
 	}
-	return filepath.Join(dir, name), nil
+	return nil
+}
+
+// withoutDots removes "." and ".." from path without following links. Going up
+// from a link, a junction or a mounted drive is an error: whether that leads to
+// the folder it is in or to the one above its target depends on who follows the
+// path.
+func withoutDots(path string) (string, error) {
+	rest := path[len(filepath.VolumeName(path)):]
+	done := path[:len(path)-len(rest)]
+	if rest != "" && os.IsPathSeparator(rest[0]) {
+		done += string(filepath.Separator)
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rest), "/") {
+		if part == ".." {
+			info, err := os.Lstat(filepath.Clean(done))
+			if err != nil {
+				return "", err
+			}
+			if !info.IsDir() {
+				return "", errors.New("it cannot go up from something that is not an ordinary folder")
+			}
+		}
+		done = filepath.Join(done, part) // drops an empty part and "."
+	}
+	return filepath.Clean(done), nil
 }
 
 // KeptJournalInfix and CopyStampLayout make up the name under which a journal
@@ -120,10 +177,10 @@ var renameJournal = os.Rename
 // journal next to the link if it is given the link, as earlier versions did, so
 // after a crash the last changes are only there. The database must not be open.
 //
-// It takes over a -wal only if no link is newer than it, so that it was not
+// It takes over a -wal only if every link is older than it, so that it was not
 // written while the link led elsewhere, and if the database has none of its
-// own, together with it is intact, and has not changed after it, or already
-// holds everything in it. This makes a -wal of another state of the database
+// own, together with it is intact, and is older than it, or already holds
+// everything in it. This makes a -wal of another state of the database
 // unlikely, but cannot rule it out. So the database file is copied first, as it
 // is, to a name with a time stamp next to it. Then the journal is copied next to
 // the database, flushed, and only then renamed to a name with the same time
@@ -165,8 +222,10 @@ func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	return nil
 }
 
-// linksOlderThan checks that none of links was made after the file wal. If one
-// was, it may have led to another database when wal was written.
+// linksOlderThan checks that all links were made before the file wal. If one was
+// not, it may have led to another database when wal was written. Lstat gives the
+// time of the link itself, also on Windows, not that of its target. Equal times
+// count as newer, since the times of a file system can be coarse.
 func linksOlderThan(links []string, wal string) error {
 	journal, err := os.Lstat(wal)
 	if err != nil {
@@ -177,8 +236,8 @@ func linksOlderThan(links []string, wal string) error {
 		if err != nil {
 			return err
 		}
-		if info.ModTime().After(journal.ModTime()) {
-			return fmt.Errorf("the link %s is newer", filepath.Base(link))
+		if !info.ModTime().Before(journal.ModTime()) {
+			return fmt.Errorf("the link %s is not older", filepath.Base(link))
 		}
 	}
 	return nil
@@ -272,8 +331,8 @@ func journalCopied(source, path string) (bool, error) {
 }
 
 // checkWALFits checks on a copy that the database at path with the WAL file wal
-// is intact. If the database changed after wal, it must already hold all of it:
-// a WAL file from before those changes would undo them.
+// is intact. If the database is not older than wal, it must already hold all of
+// it: a WAL file from before its last changes would undo them.
 func checkWALFits(ctx context.Context, path, wal string) error {
 	main, err := os.Stat(path)
 	if err != nil {
@@ -299,7 +358,7 @@ func checkWALFits(ctx context.Context, path, wal string) error {
 	if err := foldWAL(ctx, tmp); err != nil {
 		return err
 	}
-	if !main.ModTime().After(journal.ModTime()) {
+	if main.ModTime().Before(journal.ModTime()) {
 		return nil
 	}
 	same, err := sameContent(path, tmp)

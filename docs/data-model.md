@@ -545,24 +545,37 @@ even if one of its folders is a link. A link in a circle, or to a missing
 folder, is an `ErrLink`: nothing is opened, created, moved or deleted. Only the
 folder `keys` with the device keys stays next to the configured path.
 
+- **Junctions and mounted drives on Windows.** A folder in which a drive is
+  mounted and a junction are neither a link nor a folder for Go, so
+  `filepath.EvalSymlinks` fails if one is on the way to the target. If the system
+  can open the folder, the path is used without resolving it further. A `..` is
+  then only removed after an ordinary folder; after a link, a junction or a
+  mounted drive it is an `ErrLink`, since it is not clear where it leads.
 - **Restore.** The link is never moved. Before the copy is made, the open
   database must still be the file the link leads to (`checkLinkedDatabase`);
   otherwise the restore would replace a file it has no copy of, and is refused.
 - **Journal next to the link.** On Windows, SQLite puts the journal next to the
   path it is given, so earlier versions left it next to the link after a crash.
   Before the database is read, `db.TakeOverLinkJournal` checks on a copy that the
-  `-wal` and the database are intact together. The `-wal` must not be older than
-  the database, or the database must already hold all of it, and the database
-  must have no journal of its own. No link on the way may be newer than the
-  `-wal`: a link turned or made again since may have led to another database. A
-  `-wal` does not name its database, and with one of a diverged copy SQLite can
-  still find the mix intact, so none of this proves that the two belong together.
+  `-wal` and the database are intact together. The `-wal` must be newer than the
+  database, or the database must already hold all of it, and the database
+  must have no journal of its own. Every link on the way must be older than the
+  `-wal`: a link turned or made again since may have led to another database.
+  Since the times of a file system can be coarse, a link with the same time as
+  the `-wal` does not pass, and a database with the same time only if it already
+  holds all of the `-wal`. A `-wal` does not name its database, and with one of a
+  diverged copy SQLite can still find the mix intact, so none of this proves that
+  the two belong together. **Residual risk:** the database can look older than a
+  `-wal` that does not belong to it, because its time is coarse (2 seconds on
+  FAT), the clock of a network drive is wrong, or another drive was mounted in
+  the same place. Then its content is not compared, and the `-wal` is taken over
+  if the mix is intact. What remains is the copy of the database from before.
   The unmodified database file is therefore first copied to
   `<target>.restore-failed-<stamp>` (mode 0600, flushed, compared). Only then is
   the `-wal` copied next to the database and flushed, and the file next to the
-  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire, the `-wal` next
-  to every link of a chain. In every other case, also for a `-journal`, it is an
-  `ErrLinkJournal` and nothing is changed.
+  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire after 30 days,
+  the `-wal` next to every link of a chain. In every other case, also for a
+  `-journal`, it is an `ErrLinkJournal` and nothing is changed.
 - **Files of earlier versions next to the link.** They worked next to the link
   and moved the link itself to `<link>.restore-old`. If they were cut off then,
   the link is moved back first and then followed. Copies next to the configured

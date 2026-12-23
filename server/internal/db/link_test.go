@@ -257,6 +257,17 @@ func TestJournalFromBeforeTheLinkIsRefused(t *testing.T) {
 		setTime(t, j.link+"-wal", time.Now().Add(-time.Minute))
 		refused(t, j)
 	})
+	// The times of a file system can be coarse. If they are equal, nobody knows
+	// what was first.
+	t.Run("same time", func(t *testing.T) {
+		j := newForeignJournalAtLink(t)
+		info, err := os.Lstat(j.link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setTime(t, j.link+"-wal", info.ModTime())
+		refused(t, j)
+	})
 	// Each link of a chain can have been turned.
 	t.Run("another link of the chain", func(t *testing.T) {
 		j := newForeignJournalAtLink(t)
@@ -399,11 +410,23 @@ func (j journalAtLink) foldIntoMain(t *testing.T) {
 	setTime(t, j.path, time.Now().Add(time.Hour))
 }
 
+// sameTime gives the database and the journal next to the link the same time.
+func (j journalAtLink) sameTime(t *testing.T) {
+	t.Helper()
+	at := time.Now().Add(time.Hour)
+	setTime(t, j.path, at)
+	setTime(t, j.link+"-wal", at)
+}
+
 func TestTakeOverLinkJournal(t *testing.T) {
 	for name, prepare := range map[string]func(t *testing.T, j journalAtLink){
 		"database older than the journal": func(*testing.T, journalAtLink) {},
 		// It is newer then, but holds the same changes.
 		"journal already written into the database": func(t *testing.T, j journalAtLink) { j.foldIntoMain(t) },
+		"journal written into the database at the same time": func(t *testing.T, j journalAtLink) {
+			j.foldIntoMain(t)
+			j.sameTime(t)
+		},
 		"cut off after the copy": func(t *testing.T, j journalAtLink) {
 			copyTo(t, j.link+"-wal", j.path+"-wal")
 		},
@@ -429,8 +452,9 @@ func TestTakeOverLinkJournalRefuses(t *testing.T) {
 		}
 	}
 	for name, prepare := range map[string]func(t *testing.T, j *journalAtLink){
-		"database changed without it": func(t *testing.T, j *journalAtLink) { setTime(t, j.path, time.Now().Add(time.Hour)) },
-		"database has its own":        func(t *testing.T, j *journalAtLink) { write(t, j.path+"-wal") },
+		"database changed without it":       func(t *testing.T, j *journalAtLink) { setTime(t, j.path, time.Now().Add(time.Hour)) },
+		"database changed at the same time": func(t *testing.T, j *journalAtLink) { j.sameTime(t) },
+		"database has its own":              func(t *testing.T, j *journalAtLink) { write(t, j.path+"-wal") },
 		"database has a rollback journal": func(t *testing.T, j *journalAtLink) {
 			write(t, j.path+"-journal")
 		},
