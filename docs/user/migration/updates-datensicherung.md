@@ -53,6 +53,8 @@ Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Ein
 !!! note "Bei der Zusammenarbeit"
     Das Einspielen setzt nur die Vereinsdaten auf den Stand der Sicherung zurück, nicht den Abgleich mit den anderen Geräten. Was dabei genau passiert und wann die Synchronisierung gesperrt bleibt, steht unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen).
 
+    **Gleicht nach dem Einspielen erst vollständig ab, bevor ihr ein Gerät entfernt.** Dein Computer kennt bis dahin nur die Änderungen der anderen aus der Sicherung. Entfernst du vorher ein Gerät, gehen seine neueren Änderungen bei allen verloren. Die App [warnt davor](../zusammenarbeit/personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen). Das gilt auch, wenn du die Sicherung wegen falscher Änderungen genau dieses Geräts eingespielt hast.
+
 ## Hinweis „neuere Version“ { #hinweis-neuere-version }
 
 Open ClubManager zeigt den Hinweis **„Bitte aktualisiere Open ClubManager“**, wenn die Datenbank schon von einer **neueren** Version geöffnet und umgestellt wurde, etwa weil du eine ältere Version installiert oder die Datenbank von einem schon aktualisierten Computer mitgenommen hast.

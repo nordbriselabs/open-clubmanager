@@ -454,7 +454,9 @@ func readRemembered(ctx context.Context, q queryer) (*RestoreMarks, error) {
 // CarryOverSyncState brings the sync state of a restored database (conn, not
 // yet in use) up to the marks of the database it replaces (§8.4): the ACL
 // chain, own stream positions and pending uploads, invites, scope keys and
-// clock never fall behind. If the marks cannot be carried over safely, sync
+// clock never fall behind. The positions of the other devices stay those of the
+// backup, so every scope counts as unread until a sync has gone through it
+// (§17.4). If the marks cannot be carried over safely, sync
 // of the restored club is blocked and the marks are remembered, so a later
 // restore can still be checked against them; the returned reason is then not
 // empty. Everything happens in one transaction: on error nothing is changed.
@@ -486,6 +488,13 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return "", err
 		}
+	}
+	// The positions of the other devices are those of the backup, which may lie
+	// behind what they wrote since. Until the next sync has read on from them,
+	// no cutoff may be taken from them without asking (§17.4). This comes before
+	// all branches, as a blocked club can be released by a later restore.
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE unread = 0`); err != nil {
+		return "", fmt.Errorf("club: mark scopes as unread: %w", err)
 	}
 	res, _, err := readMarks(ctx, tx)
 	if err != nil {

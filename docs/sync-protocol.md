@@ -646,7 +646,13 @@ about files, not about positions, and the device passes over a run only where
 it follows the stream's position. Quarantined streams are checked once more, as
 [§13.2](#132-verification) says. The record of the device's own snapshots and
 of how it accepted its bases ([§15.1](#151-snapshots)) is dropped, since it
-describes another state of the database. Purges of the replaced database
+describes another state of the database. The positions of the **other** devices'
+streams are not carried over: they belong to the restored data, and the next sync
+reads on from them. With higher ones it would skip changes the restored data
+lacks. Until a sync has gone through a scope, its positions count as not known
+when a device is removed ([§17.4](#174-revoking-a-device)); every restore sets
+this for all scopes (`sync_scopes.unread`), also one that leaves the club
+blocked. Purges of the replaced database
 ([§15.3](#153-erasure-gdpr)) are applied to the restored data as well, so that
 a backup never brings erased values back; if the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
@@ -2106,7 +2112,9 @@ nothing.
     joining, or after a role that reads more,
   - has loaded a starting state for, but not read through once since then
     (`sync_scopes.unread`), because the sync stopped in between; the same holds
-    after it could not read the scope for a while,
+    after it could not read the scope for a while, and in every scope after a
+    database backup was restored ([§8.4](#84-rollback-protection)), as the
+    positions are then those of the backup,
   - still has to rebuild (`sync_rebuild_pending`),
   - or has not read up to a floor of its enrollment checkpoint
     (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
@@ -2141,8 +2149,15 @@ nothing.
   if the admin device synced completely before it gave the role back, the person
   does not sync again, but agrees to the loss and revokes the device at once. The
   club checks the content afterwards in any case.
-- Not covered is a position that is known but old, because the last sync was
-  long ago or a backup was restored (step 3).
+- **Not covered** is a position that is known but old:
+  - because the last sync was long ago (step 3);
+  - because the newest files of a stream had not reached the folder on this
+    device when it synced. Nothing shows that they are missing;
+  - because the device lost read access to a scope and got it back, but never
+    read the ACL in between. Then it does not know that it could not read the
+    scope for a while, and its old position stays known;
+  - because a backup was restored before the app had this rule, and the device
+    has not synced since. This cannot be told afterwards.
 
 **With the recovery kit** (issue #515), the root key signs the revocation and
 directly after it a second version without changes. The revoked device can
@@ -2453,7 +2468,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded ([§17.4](#174-revoking-a-device)) |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded or a backup was restored ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |

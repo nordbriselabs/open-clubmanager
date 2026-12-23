@@ -143,6 +143,7 @@ You can't remove your own device. There must always be at least one device with 
 When you remove a device, only what **your** computer knows of it by then counts for everyone in the club. Everything else disappears, also for those who already have it. If your computer does not know all changes of the device in an area, the dialog **Remove device** warns you and names the areas. This happens mainly:
 
 - right after the [emergency key](notfallschluessel.md#using-it) or after joining, as long as the first sync has not finished,
+- after you [restored a backup](../migration/updates-datensicherung.md#going-back-to-a-backup), until the next complete sync,
 - after your device got a role that may see more,
 - if files are still missing in the folder or have arrived only in part,
 - if your device may not see an area at all that the other one edits.

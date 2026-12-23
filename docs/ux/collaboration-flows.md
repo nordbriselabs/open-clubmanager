@@ -499,7 +499,8 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
 - **Unknown changes** (i18n keys `collaboration.unknown`, spec §17.4). If this
   computer has not read all changes of the device in areas it may change, the
   dialog names these areas and says that the unknown changes disappear for
-  everyone. Typical is the time right after the recovery kit.
+  everyone. Typical is the time right after the recovery kit or after restoring
+  a backup.
   - It lists the steps that keep the changes and links to the user guide: after
     loss, theft or lost trust, first take away the device's access to the folder;
     a last sync of the device, if it is still there and trusted; then „Jetzt
