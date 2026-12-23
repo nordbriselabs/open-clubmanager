@@ -2530,6 +2530,35 @@ active can only be noticed by the person who reads the list. Without a fork the
 app has nothing to compare names and devices with, and during one the last common
 state may already have been manipulated: the person has to check them too.
 
+**Going on after an interruption** (issue #544). On a new device a recovery can
+stop halfway: the folder cannot be written, or the app ends. The access list may
+name the device by then. So a new device forgets the club again only if nothing
+was signed yet, with its keys and the drafts of new ones. Otherwise it keeps what
+it stored, and the recovery stays **interrupted** until the kit is used again.
+- **State.** The app stores the storage location last. A club without one is an
+  interrupted recovery, unless the device joins with an invitation, created the
+  club, or has read or written changes. A member whose folder cannot be reached
+  has a storage location and is never touched. Devices that got stuck with an
+  earlier version are recognized the same way; nothing is migrated.
+- Until then the status is `recovering`, the device may not read or change data,
+  and every other action, joining and creating a club included, fails with
+  `RECOVERY_PENDING`.
+- **Same club.** `club_id` and the root keys in the folder have to be those of the
+  stored club, and the kit has to match them. Otherwise nothing is changed.
+- **Same device.** The device keys stay the same. If the device is in the access
+  list already, its entry is used and no second one is added. Existing key files
+  are not overwritten: a key file already written holds the right key, and
+  prepared epochs follow the rules for an aborted attempt
+  ([§9](#9-scope-keys-and-epochs)).
+- **Preview and confirmation** work as above, and count what the device stored as
+  well. A version the first attempt wrote is a new state: it has to be shown and
+  confirmed again. The kit then signs a further version. Together with a reset of
+  the roles the answer again names the devices that lost `rw`, also if the first
+  attempt had reset the roles.
+- **Local data.** The backup of the first attempt stays. Data that came since is
+  cleared only if the person agrees, and after a backup of its own, which does not
+  hold the interrupted recovery. If going on fails, nothing stored is forgotten.
+
 **Resetting the roles** (issue #551). A manipulated admin device can change the
 permissions of the roles. Without a reset the kit takes them over and so confirms
 them. On request it also sets the roles of the ACL to exactly the default roles

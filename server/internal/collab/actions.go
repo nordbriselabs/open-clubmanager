@@ -46,6 +46,16 @@ func refuseCreateWithPurges(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+// refuseWhileRecovering returns club.ErrRecoveryPending while a recovery on
+// this device is interrupted.
+func refuseWhileRecovering(ctx context.Context, conn *sql.DB) error {
+	pending, err := club.RecoveryPending(ctx, conn)
+	if err == nil && pending {
+		err = club.ErrRecoveryPending
+	}
+	return err
+}
+
 // ClubFolderName is the subfolder Create makes inside the chosen folder.
 func ClubFolderName(clubName string) string {
 	name := strings.Map(func(r rune) rune {
@@ -88,6 +98,9 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	defer s.mu.Unlock()
 	conn, err := s.current()
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseWhileRecovering(ctx, conn); err != nil {
 		return nil, err
 	}
 	if err := refuseCreateWithPurges(ctx, conn); err != nil {
@@ -142,7 +155,12 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, password string, replaceLocalData bool) (*club.JoinState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.current(); err != nil {
+	conn, err := s.current()
+	if err != nil {
+		return nil, err
+	}
+	// Before local data is cleared for the join.
+	if err := refuseWhileRecovering(ctx, conn); err != nil {
 		return nil, err
 	}
 	if _, _, err := club.ParseInviteCode(code); err != nil {
@@ -239,6 +257,9 @@ func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 // list or its branches differ by the time of signing, Recover fails with
 // club.ErrStateChanged, and nothing was signed or cleared. nil signs without
 // a confirmation. opts are further ones for the club, e.g. club.ResetRoles.
+//
+// After an interrupted recovery on a new device (ModeRecovering) Recover goes
+// on with it, called as on a device without a club.
 func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string, confirmed *string, opts ...club.RecoverOption) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -278,7 +299,16 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 // before the new version is signed. A backup of data that was not cleared is
 // removed again.
 func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string, opts []club.RecoverOption) (*club.Club, error) {
-	if err := club.CheckRecovery(ctx, tr, kitText, branch, opts...); err != nil {
+	pending, err := club.RecoveryPending(ctx, s.conn)
+	if err != nil {
+		return nil, err
+	}
+	if pending {
+		err = club.CheckInterrupted(ctx, s.conn, tr, kitText, branch, opts...)
+	} else {
+		err = club.CheckRecovery(ctx, tr, kitText, branch, opts...)
+	}
+	if err != nil {
 		return nil, err
 	}
 	dev, err := s.device(ctx, password)
@@ -304,6 +334,9 @@ func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitTex
 				}
 			}()
 		}
+	}
+	if s.recoverFolder != nil {
+		tr = s.recoverFolder(tr)
 	}
 	c, _, err := club.RecoverNew(ctx, s.conn, dev, tr, kitText, strings.TrimSpace(person), strings.TrimSpace(deviceName), branch, opts...)
 	return c, err
@@ -333,9 +366,9 @@ type RecoveryPreview struct {
 
 // PreviewRecovery reads the storage location anew and returns the access list
 // the recovery kit would confirm now: of this device's club, or on a device
-// without one of the club in folder. The kit is checked first. Nothing is
-// written: not to the folder, not to the database, and no device keys are
-// created.
+// without one, or with an interrupted recovery, of the club in folder. The kit
+// is checked first. Nothing is written: not to the folder, not to the
+// database, and no device keys are created.
 func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (*RecoveryPreview, error) {
 	// Not under s.mu while the folder is read: the status must stay available.
 	c, err := s.openClub()
@@ -346,7 +379,20 @@ func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (
 		me = c.Device().ID
 		st, err = c.PreviewRecovery(ctx, kitText)
 	case errors.Is(err, club.ErrNoClub):
-		st, err = previewFolder(ctx, folder, kitText)
+		st, err = previewFolder(folder, func(tr transport.Transport) (*club.RecoveryState, error) {
+			return club.PreviewRecovery(ctx, tr, kitText)
+		})
+	case errors.Is(err, club.ErrRecoveryPending):
+		s.mu.Lock()
+		conn, dev := s.conn, s.dev
+		s.mu.Unlock()
+		if dev == nil {
+			return nil, ErrLocked // the database was switched meanwhile
+		}
+		me = dev.ID
+		st, err = previewFolder(folder, func(tr transport.Transport) (*club.RecoveryState, error) {
+			return club.PreviewInterrupted(ctx, conn, tr, kitText)
+		})
 	}
 	if err != nil {
 		return nil, err
@@ -368,7 +414,7 @@ func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (
 	return out, nil
 }
 
-func previewFolder(ctx context.Context, folder, kitText string) (*club.RecoveryState, error) {
+func previewFolder(folder string, read func(transport.Transport) (*club.RecoveryState, error)) (*club.RecoveryState, error) {
 	dir, err := clubDir(folder)
 	if err != nil {
 		return nil, err
@@ -378,7 +424,7 @@ func previewFolder(ctx context.Context, folder, kitText string) (*club.RecoveryS
 		return nil, fmt.Errorf("%w: %v", ErrStorageMissing, err)
 	}
 	defer tr.Close()
-	return club.PreviewRecovery(ctx, tr, kitText)
+	return read(tr)
 }
 
 // clubDir returns folder if it holds a club, or its only subfolder that does.
@@ -409,7 +455,8 @@ func (s *Service) backupAndClear(ctx context.Context) error {
 
 // backupLocalData writes a copy of the database next to it, for
 // club.ClearSyncedData with mark. It returns "" if there is nothing to back
-// up.
+// up. The copy does not hold an interrupted recovery: whoever restores it wants
+// the data, not a device that waits for the recovery kit.
 func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64, err error) {
 	empty, err := s.syncedTablesEmpty(ctx)
 	if err != nil || empty {
@@ -427,6 +474,14 @@ func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64,
 	path = loc.Path
 	path = strings.TrimSuffix(path, filepath.Ext(path)) + "-vor-beitritt-" + s.Now().Format("20060102-150405") + ".db"
 	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
+	}
+	pending, err := club.RecoveryPending(ctx, s.conn)
+	if err == nil && pending {
+		err = club.ForgetInterruptedInCopy(ctx, s.conn, path)
+	}
+	if err != nil {
+		_ = os.Remove(path)
 		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
 	}
 	return path, mark, nil

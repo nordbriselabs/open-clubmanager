@@ -813,6 +813,7 @@
             "attention": "Please have a look",
             "locked": "Locked – log in with the account that set up collaboration.",
             "joining": "Waiting for your request to be approved",
+            "recovering": "The recovery with the emergency key is not finished yet. Start it again, with the same emergency key and the same folder. Until then the app shows no club data on this device.",
             "revoked": "This device was removed from the club. It no longer receives new data.",
             "syncBlocked": "Sync blocked: the restored backup or the chosen database could not be safely matched with this device's previous sync state. You can keep working locally, but changes are not shared. After a restore, lift the block by restoring the copy that was made before it. If you switched the database, choose the previous file again in the settings. If this device is still waiting for its join to be approved, you can also cancel the join and join again with a new invite."
         },
@@ -1293,6 +1294,8 @@
             "BAD_RECOVERY_KIT": "The emergency key is incomplete or contains a typo.",
             "KIT_MISMATCH": "This emergency key belongs to another club.",
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
+            "RECOVERY_PENDING": "The recovery with the emergency key is not finished yet. Start it again under \"Collaboration\", with the same emergency key and the same folder.",
+            "RECOVERY_OTHER_CLUB": "This folder belongs to a different club than the recovery you started. Nothing was changed. Please choose the folder you chose the first time.",
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
             "REVOKE_LOSES_CHANGES": "The device was not removed because changes would or could be lost. Open “Remove device” again: it shows which areas are affected.",
             "ROLE_LOSES_WRITE": "With this role the device could change less than now. The role was not changed. This is only possible by removing the device and inviting it again. First read the section “A role with fewer permissions” under “People & devices” in the user guide, otherwise changes can be lost.",

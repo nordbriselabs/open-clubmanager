@@ -41,6 +41,18 @@ The emergency key stays valid; keep it safe again.
 
     The reason: unless the app shows several lists to choose from, the emergency key confirms the list this device knows at that moment. If the removed device was a board device, its owner can hide the removal from other devices. They can also cause a situation on purpose in which you need the emergency key. If you then use it on a device that doesn't know about the removal, they can read the new data again.
 
+### The recovery was interrupted
+
+On a new device the recovery can stop halfway, for example because the folder could not be reached or the app was closed. Open ClubManager then says: **"The recovery with the emergency key is not finished yet"**. This also applies to devices that got stuck with an earlier version.
+
+To continue, also after a restart:
+
+1. Make sure that the shared folder can be reached.
+2. Click **Use the emergency key**.
+3. Enter **the same emergency key** and choose **the same folder** as the first time. For another club the app refuses and changes nothing.
+
+Until then the app shows no club data on this device, and you can neither join nor set up a club. If the device had club data of its own before and it was already replaced, its backup is still next to the database. If there still is data, the app asks before it replaces it, and makes a backup first.
+
 ## After removing a board device
 
 If you remove a **board device**, keep to this order. You can skip step 2 only if the device is still there and you trust its owner.
@@ -124,5 +136,7 @@ This note appears on a device that had followed another list until the decision.
 |---|---|
 | "The emergency key is incomplete or contains a typo" | check the text, especially the `check` line |
 | "This emergency key belongs to a different club" | wrong key or wrong folder |
+| "The recovery with the emergency key is not finished yet" | [start it again](#the-recovery-was-interrupted), with the same key and folder |
+| "This folder belongs to a different club than the recovery you started" | choose the folder from the first time |
 | "This device is removed in the device list" | use the emergency key on a device that still has access |
 | "There is a key file in the storage location that this device did not write" | try again; if the message returns, check who has access to the folder |

@@ -71,6 +71,12 @@ func CheckRecovery(ctx context.Context, tr transport.Transport, kitText, branch 
 		return err
 	}
 	defer kit.Wipe()
+	return c.checkRecovery(s, kit, branch, opts)
+}
+
+// checkRecovery checks what CheckRecovery promises for the state s. It sets
+// the chain and the fork of c, which nobody else may use.
+func (c *Club) checkRecovery(s *folderState, kit *identity.RecoveryKit, branch string, opts []RecoverOption) error {
 	if err := newRecovery(opts).check(s); err != nil {
 		return err
 	}

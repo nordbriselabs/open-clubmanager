@@ -667,6 +667,10 @@ verwenden“) and from Settings → Zusammenarbeit → Notfall.
 5. Reminder: „Der Notfallschlüssel bleibt gültig. Bewahre ihn wieder sicher
    auf.“
 
+If this stops halfway on a new device, every page says that the recovery is not
+finished, with a link to start it again with the same key and the same folder
+([spec §17.5](../sync-protocol.md#175-recovery), "Going on after an interruption").
+
 ## F13 Leaving collaboration
 
 Settings → Zusammenarbeit → „Dieses Gerät abmelden“.

@@ -813,6 +813,7 @@
             "attention": "Bitte ansehen",
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
             "joining": "Warte auf Bestätigung deines Beitritts",
+            "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie noch einmal, mit demselben Notfallschlüssel und demselben Ordner. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
             "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",
             "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung oder die gewählte Datenbank ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Du kannst lokal weiterarbeiten, aber Änderungen werden nicht geteilt. Nach einer Wiederherstellung hebst du die Sperre auf, indem du die Kopie wiederherstellst, die vorher angelegt wurde. Hast du die Datenbank gewechselt, wähle in den Einstellungen wieder die bisherige Datei. Wartet dieses Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten."
         },
@@ -1293,6 +1294,8 @@
             "BAD_RECOVERY_KIT": "Der Notfallschlüssel ist unvollständig oder enthält einen Tippfehler.",
             "KIT_MISMATCH": "Dieser Notfallschlüssel gehört zu einem anderen Verein.",
             "ALREADY_IN_CLUB": "Auf diesem Gerät ist schon ein Verein eingerichtet. Mehrere Vereine werden noch nicht unterstützt.",
+            "RECOVERY_PENDING": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie unter „Zusammenarbeit“ noch einmal, mit demselben Notfallschlüssel und demselben Ordner.",
+            "RECOVERY_OTHER_CLUB": "Dieser Ordner gehört zu einem anderen Verein als die begonnene Wiederherstellung. Es wurde nichts geändert. Bitte wähle den Ordner, den du beim ersten Mal gewählt hast.",
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
             "REVOKE_LOSES_CHANGES": "Das Gerät wurde nicht entfernt, weil dabei Änderungen verloren gehen oder verloren gehen können. Öffne „Gerät entfernen“ noch einmal: Dort steht, welche Bereiche betroffen sind.",
             "ROLE_LOSES_WRITE": "Mit dieser Rolle dürfte das Gerät weniger bearbeiten als jetzt. Die Rolle wurde nicht geändert. Das geht nur, wenn du das Gerät entfernst und neu einlädst. Lies vorher im Handbuch unter „Personen & Geräte“ den Abschnitt „Rolle mit weniger Rechten“, sonst können Änderungen verloren gehen.",

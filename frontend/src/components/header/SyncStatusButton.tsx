@@ -19,7 +19,7 @@ function voidWarningDevices(st: CollaborationStatus): number {
 
 export function syncState(st: CollaborationStatus): State {
     if (st.syncing) return 'syncing';
-    if (st.locked || st.aclFork || st.mode === 'revoked' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
+    if (st.locked || st.aclFork || st.mode === 'revoked' || st.mode === 'recovering' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
         || voidWarningDevices(st) > 0 || purgeWarnings(st.purges, st.isAdmin) > 0) {
         return 'attention';
     }
@@ -88,12 +88,17 @@ export default function SyncStatusButton() {
                     {status.aclFork && <AclForkAlert fork={status.aclFork} onResolve={() => go('/collaboration/recover')} />}
                     {status.locked && <Alert severity="warning">{t('collaboration.status.locked')}</Alert>}
                     {status.mode === 'revoked' && <Alert severity="error">{t('collaboration.status.revoked')}</Alert>}
+                    {status.mode === 'recovering' && !status.locked && (
+                        <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => go('/collaboration/recover')}>{t('collaboration.popover.view')}</Button>}>
+                            {t('collaboration.status.recovering')}
+                        </Alert>
+                    )}
                     {status.mode === 'joining' && (
                         <Alert severity="info" action={<Button size="small" onClick={() => go('/collaboration/join')}>{t('collaboration.popover.view')}</Button>}>
                             {t('collaboration.status.joining')}
                         </Alert>
                     )}
-                    {!status.locked && (
+                    {!status.locked && status.mode !== 'recovering' && (
                         <>
                             <Typography variant="body2">
                                 {status.syncing ? t('collaboration.status.syncing')
@@ -143,7 +148,7 @@ export default function SyncStatusButton() {
                     )}
                     <Box sx={{ display: 'flex', gap: 1, justifyContent: 'space-between', alignItems: 'center' }}>
                         <Button size="small" onClick={() => go('/collaboration')}>{t('collaboration.popover.settings')}</Button>
-                        <Button variant="contained" size="small" onClick={sync} disabled={status.syncing || status.locked}>
+                        <Button variant="contained" size="small" onClick={sync} disabled={status.syncing || status.locked || status.mode === 'recovering'}>
                             {t('collaboration.popover.syncNow')}
                         </Button>
                     </Box>

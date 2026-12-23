@@ -620,6 +620,14 @@ export default function CollaborationSettings() {
         body = <Alert severity="warning">{t('collaboration.errors.LOCKED')}</Alert>;
     } else if (status.mode === 'joining') {
         body = <JoiningMode />;
+    } else if (status.mode === 'recovering') {
+        body = (
+            <Alert severity="warning" action={
+                <Button color="inherit" onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button>
+            }>
+                {t('collaboration.status.recovering')}
+            </Alert>
+        );
     } else if (status.mode === 'revoked') {
         body = <Alert severity="error">{t('collaboration.status.revoked')}</Alert>;
     } else {

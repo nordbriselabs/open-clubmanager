@@ -285,6 +285,11 @@ func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transpor
 }
 
 func requireNoClub(ctx context.Context, conn *sql.DB) error {
+	if pending, err := RecoveryPending(ctx, conn); err != nil {
+		return err
+	} else if pending {
+		return ErrRecoveryPending
+	}
 	var n int
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_club`).Scan(&n); err != nil {
 		return err

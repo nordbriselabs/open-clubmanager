@@ -81,6 +81,9 @@ type Service struct {
 	// afterRewrap runs in ChangePassphrase between writing the re-encrypted
 	// keys and reading them back; tests use it to break the key folder.
 	afterRewrap func()
+	// recoverFolder replaces the storage location while recoverNew uses the
+	// kit; tests use it to interrupt that.
+	recoverFolder func(transport.Transport) transport.Transport
 
 	mu       sync.Mutex
 	conn     *sql.DB // database the state below belongs to
@@ -276,7 +279,7 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 		return err
 	}
 	s.dev = dev
-	if err := s.openClubLocked(ctx); err != nil && !errors.Is(err, club.ErrNoClub) {
+	if err := s.openClubLocked(ctx); err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, club.ErrRecoveryPending) {
 		s.lastErr = err.Error()
 		return nil
 	}
@@ -360,6 +363,9 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 	}
 	var st storage
 	if err := json.Unmarshal([]byte(raw), &st); err != nil || st.Path == "" {
+		if err := refuseWhileRecovering(ctx, s.conn); err != nil {
+			return err
+		}
 		return fmt.Errorf("collab: no storage location recorded: %w", ErrStorageMissing)
 	}
 	tr, err := transport.OpenLocalFolder(st.Path)
@@ -406,7 +412,8 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	}
 	if s.club == nil {
 		if err := s.openClubLocked(ctx); err != nil {
-			if !errors.Is(err, club.ErrNoClub) {
+			// The mode says that a recovery was interrupted.
+			if !errors.Is(err, club.ErrNoClub) && !errors.Is(err, club.ErrRecoveryPending) {
 				s.lastErr = err.Error()
 			}
 			s.mu.Unlock()
@@ -605,9 +612,14 @@ const (
 	PermWrite = "write"
 )
 
+// ModeRecovering is Status.Mode while a recovery on this new device was
+// interrupted and has to be started again with the recovery kit
+// (club.RecoveryPending). Until then the device may not read or change data.
+const ModeRecovering = "recovering"
+
 // Status is what the UI shows about collaboration (UX F7).
 type Status struct {
-	// Mode is "local", "joining", "member" or "revoked".
+	// Mode is "local", "joining", "member", "revoked" or ModeRecovering.
 	Mode string
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
@@ -694,7 +706,13 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
-	if status == club.StatusJoining {
+	recovering, err := club.RecoveryPending(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if recovering {
+		st.Mode = ModeRecovering
+	} else if status == club.StatusJoining {
 		// Without a stored request (an older app) there is no checkpoint
 		// state; the next sync fails the join.
 		if cs, err := club.StoredCheckpointStatus(ctx, conn); err == nil {
@@ -728,7 +746,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	st.DeviceID = s.dev.ID
 	st.StoragePath = s.path
-	st.StorageError = s.club == nil
+	st.StorageError = s.club == nil && !recovering
 	st.LastError, st.Syncing = s.lastErr, s.syncing
 	st.LostChanges, st.BadKeys = s.lostOwn, s.badKeys
 	st.IncompleteAreas = len(s.incomplete)

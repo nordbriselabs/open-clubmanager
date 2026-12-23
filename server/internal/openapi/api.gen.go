@@ -113,10 +113,11 @@ func (e CollaborationStatusJoinFailed) Valid() bool {
 
 // Defines values for CollaborationStatusMode.
 const (
-	CollaborationStatusModeJoining CollaborationStatusMode = "joining"
-	CollaborationStatusModeLocal   CollaborationStatusMode = "local"
-	CollaborationStatusModeMember  CollaborationStatusMode = "member"
-	CollaborationStatusModeRevoked CollaborationStatusMode = "revoked"
+	CollaborationStatusModeJoining    CollaborationStatusMode = "joining"
+	CollaborationStatusModeLocal      CollaborationStatusMode = "local"
+	CollaborationStatusModeMember     CollaborationStatusMode = "member"
+	CollaborationStatusModeRecovering CollaborationStatusMode = "recovering"
+	CollaborationStatusModeRevoked    CollaborationStatusMode = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the CollaborationStatusMode enum.
@@ -127,6 +128,8 @@ func (e CollaborationStatusMode) Valid() bool {
 	case CollaborationStatusModeLocal:
 		return true
 	case CollaborationStatusModeMember:
+		return true
+	case CollaborationStatusModeRecovering:
 		return true
 	case CollaborationStatusModeRevoked:
 		return true
@@ -793,7 +796,13 @@ type CollaborationStatus struct {
 	Locked bool `json:"locked"`
 
 	// LostChanges Own ACL changes that lost against a concurrent change and must be redone.
-	LostChanges     int                     `json:"lostChanges"`
+	LostChanges int `json:"lostChanges"`
+
+	// Mode recovering: a recovery with the recovery kit on this new device was
+	// interrupted. Every other action answers 409 `RECOVERY_PENDING`.
+	// `POST /collaboration/recover` with the same kit and the folder of the
+	// same club goes on, called as in mode local; for another club it
+	// answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
 	Mode            CollaborationStatusMode `json:"mode"`
 	PendingChanges  int                     `json:"pendingChanges"`
 	PendingRequests int                     `json:"pendingRequests"`
@@ -850,7 +859,11 @@ type CollaborationStatus struct {
 // with a new invitation. Reset by the next join attempt.
 type CollaborationStatusJoinFailed string
 
-// CollaborationStatusMode defines model for CollaborationStatus.Mode.
+// CollaborationStatusMode recovering: a recovery with the recovery kit on this new device was
+// interrupted. Every other action answers 409 `RECOVERY_PENDING`.
+// `POST /collaboration/recover` with the same kit and the folder of the
+// same club goes on, called as in mode local; for another club it
+// answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
 type CollaborationStatusMode string
 
 // CollaborationStatusSyncBlocked Set after restoring a database backup or switching to another

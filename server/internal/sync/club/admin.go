@@ -551,21 +551,38 @@ func adminRole(a *acl.ACL) string {
 // MakeRoom clears is then still there, unless the clearing itself succeeded
 // and one of the two database steps between it and signing failed; the
 // caller's backup holds the data in that case.
+//
+// If it fails later, or the app ends, the club stays stored without a storage
+// location (RecoveryPending), as the folder may name the device already. The
+// next RecoverNew goes on with it, with the same device keys: only with the
+// folder of the same club (ErrOtherClub), and it does not forget the club,
+// whatever fails. The caller records the storage location at the end.
 func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string, opts ...RecoverOption) (*Club, *acl.Version, error) {
 	use := newRecovery(opts)
-	if err := requireNoClub(ctx, conn); err != nil {
+	pending, err := RecoveryPending(ctx, conn)
+	if err != nil {
 		return nil, nil, err
+	}
+	if !pending {
+		if err := requireNoClub(ctx, conn); err != nil {
+			return nil, nil, err
+		}
 	}
 	if use.room == nil {
 		if err := requireEmptySyncedData(ctx, conn); err != nil {
 			return nil, nil, err
 		}
 	}
-	g, gRaw, gSig, err := fetchGenesis(ctx, tr)
+	c := &Club{db: conn, dev: dev, tr: tr, status: StatusJoining, Now: time.Now}
+	var gRaw, gSig []byte
+	if pending {
+		c, err = openInterrupted(ctx, conn, dev, tr)
+	} else {
+		c.genesis, gRaw, gSig, err = fetchGenesis(ctx, tr)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	c := &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, Now: time.Now}
 	kit, err := c.openKit(kitText)
 	if err != nil {
 		return nil, nil, err
@@ -589,11 +606,13 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		signing = true
 		return nil
 	}
-	if _, err := conn.ExecContext(ctx,
-		`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)
-		 VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
-		g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining); err != nil {
-		return nil, nil, err
+	if g := c.genesis; !pending {
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO sync_club (id, club_id, name, root_sign_pub, root_age_recipient, genesis, genesis_sig, status)
+			 VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+			g.ClubID, g.Name, g.RootSignPub, g.RootAgeRecipient, gRaw, gSig, StatusJoining); err != nil {
+			return nil, nil, err
+		}
 	}
 	v, err := c.recover(ctx, kitText, person, deviceName, branch, use)
 	if v != nil {
@@ -605,8 +624,11 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 			return c, nil, err
 		}
 		// Forget the club again, so that the person can check or choose again,
-		// also when the request that started this is gone.
-		err = errors.Join(err, c.forgetNew(context.WithoutCancel(ctx)))
+		// also when the request that started this is gone. Nobody knows whether
+		// an interrupted attempt signed something: then its club and drafts stay.
+		if !pending {
+			err = errors.Join(err, c.forgetNew(context.WithoutCancel(ctx)))
+		}
 	}
 	return nil, nil, err
 }
@@ -618,19 +640,4 @@ func (c *Club) listed() bool {
 		return true
 	}
 	return c.fork != nil && slices.ContainsFunc(c.fork.Tips, func(t *acl.Tip) bool { return t.Device(c.dev.ID) != nil })
-}
-
-// forgetNew removes what RecoverNew stored before its first ACL version.
-func (c *Club) forgetNew(ctx context.Context) error {
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, t := range []string{"sync_acl", "sync_acl_branches", "sync_keys", "sync_club"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
