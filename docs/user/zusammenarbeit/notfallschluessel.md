@@ -45,7 +45,7 @@ Entfernt ihr ein **Vorstandsgerät**, haltet diese Reihenfolge ein. Schritt 2 k�
 
 Der Grund: Ein früheres Vorstandsgerät kann noch eine zweite Geräteliste schreiben, in der es weiter die Rolle Vorstand hat. Dann steht der Datenaustausch für den ganzen Verein. Nach Schritt 3 hat eine solche Liste keine Wirkung mehr. Schritt 2 muss vorher passieren: Wer noch in den Ordner kommt, kann die Datei aus Schritt 3 löschen, bevor alle Geräte sie gesehen haben. Diese Geräte können dann wieder anhalten.
 
-**Die Rolle Vorstand lässt sich nur entziehen, indem ihr das Gerät entfernt** und bei Bedarf [mit der kleineren Rolle neu einladet](personen-geraete.md#rolle-mit-weniger-rechten). Frühere Versionen haben die Rolle auch so geändert. Wollt ihr ein solches Gerät entfernen, braucht ihr den Notfallschlüssel ebenfalls und haltet diese Reihenfolge ein: [Wurde die Rolle früher schon verkleinert?](personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert)
+**Die Rolle Vorstand lässt sich nur entziehen, indem ihr das Gerät entfernt** und bei Bedarf [mit der kleineren Rolle neu einladet](personen-geraete.md#rolle-mit-weniger-rechten). Frühere Versionen haben die Rolle auch so geändert. Beim Entfernen eines solchen Geräts warnt die App, dass seine früheren Änderungen verloren gehen, und nennt die Bereiche. Wollt ihr ein solches Gerät entfernen, braucht ihr den Notfallschlüssel ebenfalls und haltet diese Reihenfolge ein: [Wurde die Rolle früher schon verkleinert?](personen-geraete.md#wurde-die-rolle-fruher-schon-verkleinert)
 
 Nur für Geräte, die **nie** die Rolle Vorstand hatten, auch nicht kurz, ist der Notfallschlüssel nicht nötig. Sie können keine Geräteliste schreiben, die gilt.
 

@@ -344,7 +344,8 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 	if _, err := a.club.Revoke(ctx, a.dev.ID, nil); !errors.Is(err, ErrLastAdmin) {
 		t.Errorf("revoking the last admin: %v", err)
 	}
-	v5, err := a.club.Revoke(ctx, b.dev.ID, nil)
+	// It was a treasurer first, so its changes from then are lost (§17.4).
+	v5, err := a.club.Revoke(ctx, b.dev.ID, nil, db.ScopeMembersBank, db.ScopeFinance)
 	if err != nil {
 		t.Fatal(err)
 	}

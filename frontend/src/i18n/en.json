@@ -1142,7 +1142,7 @@
             "roleTitle": "Change role of {{name}}",
             "roleLess": "From now on {{name}} cannot see new data in these areas: {{areas}}. What was already seen stays on the device.",
             "roleLosesWrite": "With this role {{name}} could change less than now ({{areas}}). This is only possible by removing the device and inviting it again, because with a modified app it could otherwise go on using its old permissions.",
-            "earlierRole": "Could “{{device}}” change more in the past with another role than it can now? Then stop here, even if you trust {{name}}: removing the device would lose its earlier changes. The user guide describes the safe way under “People & devices”, section “Was the role already reduced earlier?”.",
+            "earlierRole": "“{{device}}” could change more in the past than it can now ({{areas}}). If you simply remove the device, all its earlier changes in these areas are lost. The next step shows how to keep them.",
             "adminRemoved": "After the removal, use the emergency key once more (Collaboration → Emergency). This is needed for every device that ever had the Board role. If you no longer trust {{name}} or the device is gone, block its access to the folder before you use the emergency key.",
             "replaceStep1": "As long as you trust {{name}}: let the device “{{device}}” synchronize once more. Wait until the sync program of the folder has finished on both computers, then click “Synchronize now” on your device. Check that you can see the latest changes by {{name}}. Whatever has not arrived is lost. If you no longer trust {{name}}, remove the device at once.",
             "replaceStep2": "Remove the device.",
@@ -1153,6 +1153,31 @@
             "removed": "Device removed",
             "roleChanged": "Role changed",
             "pending": "Join requests"
+        },
+        "loss": {
+            "refused": "The device was not removed. Something has changed meanwhile: these are the areas that apply now. Please decide again.",
+            "what": "“{{device}}” could change more in the past than it can now. If you remove it like this, all earlier changes of this device in these areas disappear for everyone: {{areas}}. This can't be undone.",
+            "unsure": "This applies whatever the reason, and even if everything is in sync. The app can't say for certain whether the device changed anything there.",
+            "safeTitle": "How to keep the changes",
+            "step": {
+                "lastSync": "If {{name}} still has the device and you trust {{name}}: let it synchronize once more, and wait until the sync program has finished on both computers. Otherwise go on with the next step.",
+                "folder": "Take away {{name}}'s access to the shared folder. After loss or theft, first change the password of the cloud account and sign the device out there; for a network drive, change the login details.",
+                "sync": "Only then wait until your sync program has finished, and click “Synchronize now”.",
+                "role": "Give the device the role {{role}} back. It covers everything the device could change in the past and can change now.",
+                "roleAdmin": "Give the device the role {{role}}. Only this role covers everything the device could change in the past and can change now. Use it for this purpose only: with a modified app the device can have prepared changes that then become valid, also in areas it was never allowed to change.",
+                "remove": "Remove the device right after that. Even this is no sure protection against prepared changes, because the app also synchronizes in the background.",
+                "kit": "The emergency key is needed afterwards: check the devices and roles, then use it once more (Collaboration → Emergency).",
+                "check": "Check all areas the device can change with the role {{role}}: {{writes}}. What it changed after its role was reduced is kept as well. The app can't tell changes that were not allowed from permitted ones.",
+                "share": "Share the folder again only when the old device can't reach it in the wrong hands any more. If you aren't sure, share it only with a new cloud account. If you no longer trust {{name}}, the access stays withdrawn for good."
+            },
+            "noRole": "No role covers everything the device could change in the past and can change now. So its earlier changes can't be kept completely in the app.",
+            "toRole": "Continue to “Change role”",
+            "guide": "All steps in the user guide",
+            "beforeRole": "Save only when {{name}} no longer has access to the shared folder and you have synchronized after that. With the role, “{{device}}” gets the keys for everything the role may see.",
+            "restored": "“{{device}}” of {{name}} now has the role {{role}}, so that its earlier changes are kept. Remove the device at once. Then check all areas it can change with this role.",
+            "accept": "I understand that all earlier changes of “{{device}}” in these areas will be lost: {{areas}}.",
+            "dismiss": "Dismiss reminder",
+            "removeAnyway": "Remove anyway"
         },
         "conflicts": {
             "title": "To resolve",
@@ -1248,6 +1273,7 @@
             "KIT_MISMATCH": "This emergency key belongs to another club.",
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
+            "REVOKE_LOSES_CHANGES": "The device was not removed because earlier changes would be lost. Open “Remove device” again: it shows which areas are affected.",
             "ROLE_LOSES_WRITE": "With this role the device could change less than now. The role was not changed. This is only possible by removing the device and inviting it again. First read the section “A role with fewer permissions” under “People & devices” in the user guide, otherwise changes can be lost.",
             "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",
