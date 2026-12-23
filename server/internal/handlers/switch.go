@@ -51,6 +51,11 @@ var (
 //
 // Choosing the file already in use again, also through a link, does not change
 // its sync state.
+//
+// If there is no database at path, but a cut-off restore left the previous one
+// aside there, that one is moved back and opened. If that fails, nothing is
+// opened: an empty database at path would make the next start take the previous
+// one for a leftover that expires (RecoverInterruptedRestore).
 func (a *API) openDatabase(ctx context.Context, path string) error {
 	// Only a holder of the pause replaces a.conn, so it stays the same here.
 	a.dbMu.RLock()
@@ -107,6 +112,11 @@ func (a *API) openDatabase(ctx context.Context, path string) error {
 	}
 	switchStep("previous read")
 
+	// Open would create an empty database where one is missing. If a cut-off
+	// restore left the previous database aside there, that one comes back.
+	if err := recoverMissing(dbpkg.CleanPath(path)); err != nil {
+		return err
+	}
 	conn, err := dbpkg.Open(ctx, path)
 	if err != nil {
 		return err

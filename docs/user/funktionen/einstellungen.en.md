@@ -118,8 +118,8 @@ In some cases Open ClubManager itself makes copies of the database in the folder
 | File (example for `clubmanager.db`) | When is it made? | How long is it kept? |
 |---|---|---|
 | `clubmanager.pre-restore-<date>-<time>.db` | when you restore a backup: the previous database | only the newest one, at most 30 days |
-| `clubmanager.db.restore-old-<date>-<time>` | after a restore that was cut off: files of the previous database | 30 days |
-| `clubmanager.db.restore-failed-<date>-<time>-wal` (or `-shm`, `-journal`) | after a restore that was cut off: parts of the restored database | 30 days |
+| `clubmanager.db.restore-old-<date>-<time>` | after a restore that was cut off, or at the end of which the previous database could not be deleted (for example because a virus scanner kept it open): files of the previous database | 30 days |
+| `clubmanager.db.restore-failed-<date>-<time>-wal` (or `-shm`, `-journal`) | after a restore that was cut off: parts of the restored or the previous database | 30 days |
 | `clubmanager.db.discarded-restore-<date>-<time>` | after a failed or cut-off restore of a backup from an older version: the copy before the update of the restored database, made while restoring. This way it does not push out the copy of your own database from before an update | 30 days |
 | `clubmanager.pre-uuid-<date>-<time>.db` | when a database from a very old version is converted | 30 days, but only once the conversion has worked |
 | `clubmanager.pre-migration-v<version>-<date>-<time>.db` | before an update that changes the database (see [above](#automatic-backup-on-updates)) | the newest per version, for the three most recent versions; deleted after a successful update |
@@ -129,4 +129,11 @@ This is how Open ClubManager goes about it:
 - The age comes from the date and time in the file name (in UTC). A copy is deleted on the **first start** after the 30 days are over, together with the files of the same name ending in `-wal`, `-shm` or `-journal`. Files whose name is not built exactly like this are left alone.
 - As long as **sync is blocked after a restore**, or whether it is blocked cannot be read, **nothing** is deleted.
 - If a file cannot be deleted, Open ClubManager starts anyway and tries again on the next start.
+- A file `clubmanager.db.restore-old` **without** date and time is the previous database of a restore that was cut off. If `clubmanager.db` is next to it, the restore was finished: on the next start the file gets the date and time of that start, and the 30 days run from then on. If `clubmanager.db` is missing, the file **is your database – do not delete it**: Open ClubManager brings it back on the next start. If that fails, for example because another program keeps it open, Open ClubManager does not create a new database in that place or restore a backup either. Then close the other program and restart Open ClubManager. The same applies to a file `clubmanager.db.restore-old-wal` or `clubmanager.db.restore-old-journal`: it can hold your latest changes, so do not delete it.
+- If the **first-time setup appears although a database already existed**, do **not set up anything anew**. Close Open ClubManager and all programs that use the folder of the database, and restart Open ClubManager.
+- If that does not help, look in the folder of the database. If there is an **empty** `clubmanager.db` (0 bytes) next to `clubmanager.db.restore-old`, together with a file `clubmanager.db-wal`, `clubmanager.db-shm` or `clubmanager.db-journal`, Open ClubManager cannot tell which database that file belongs to and changes nothing. This is how you get your database back:
+    1. Close Open ClubManager.
+    2. First copy **all** files of the folder to a safe place. They contain member and bank data.
+    3. Move the empty `clubmanager.db` and the files `clubmanager.db-wal`, `clubmanager.db-shm` and `clubmanager.db-journal`, as far as they exist, to another folder. Leave all files with `.restore-old` in their name where they are.
+    4. Start Open ClubManager. It brings the previous database back. Check that your latest changes are there, and keep the copies until everything is correct.
 - To keep one of these copies for longer, move it together with its `-wal`, `-shm` and `-journal` files to another folder. Open ClubManager deletes nothing there.

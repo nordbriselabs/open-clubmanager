@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,7 +25,9 @@ func (a *API) ValidateDbPath(w http.ResponseWriter, r *http.Request) {
 }
 
 // validateSQLitePath checks that path can hold a SQLite database: the parent
-// directory must exist and the file must be creatable/writable.
+// directory must exist and the file must be creatable/writable. It never leaves
+// a file at path: next to a database that a cut-off restore moved aside, the
+// next start could take an empty one for the finished restore.
 func validateSQLitePath(raw string) openapi.ValidationResponse {
 	invalid := func(token string) openapi.ValidationResponse {
 		return openapi.ValidationResponse{Valid: false, I18nToken: &token}
@@ -38,8 +41,14 @@ func validateSQLitePath(raw string) openapi.ValidationResponse {
 		return invalid("error.parentdirnotfound")
 	}
 
-	// Try creating/opening the file to verify write permission.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// Open the file, or create another one next to it, to verify write
+	// permission.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		if f, err = os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".check-*"); err == nil {
+			defer func() { _ = os.Remove(f.Name()) }()
+		}
+	}
 	if err != nil {
 		return invalid("error.notwritable")
 	}

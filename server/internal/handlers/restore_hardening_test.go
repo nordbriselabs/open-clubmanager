@@ -266,7 +266,7 @@ func TestRestoreKeepsFilesOfInterruptedRestore(t *testing.T) {
 
 func TestKeepLeftoversWithoutFilesDoesNothing(t *testing.T) {
 	dir := t.TempDir()
-	if err := keepLeftovers(filepath.Join(dir, "club.db.restore-old"), time.Now()); err != nil {
+	if _, err := keepLeftovers(filepath.Join(dir, "club.db"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
