@@ -258,6 +258,12 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 				ops: []op.Op{transactionOp("t2", "0000019a1b2c-0002", "income")}}))
 			c.stop()
 		}, cutoff: 1},
+		{name: "stream quarantined at a signed value the tables refuse", setup: func(c *unknownClub) {
+			c.recover()
+			c.mem.Put(c.path(2), c.w.craft(craft{scope: fin, seq: 2, prev: &c.hashes[0],
+				ops: []op.Op{transactionOp("t2", "0000019a1b2c-0002", "neither")}}))
+			c.stop()
+		}, cutoff: 1},
 		// The base is loaded and the first segment applied, and no stream shows
 		// that the sync stopped there. It goes on failing.
 		{name: "first sync interrupted", setup: func(c *unknownClub) {
