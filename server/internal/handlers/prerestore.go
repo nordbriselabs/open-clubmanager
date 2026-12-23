@@ -50,10 +50,10 @@ var (
 	// restoreFailedKind: journal files of a restored database whose switch
 	// was cut off (RecoverInterruptedRestore).
 	restoreFailedKind = copyKind{what: "journal files kept by a failed restore", infix: ".restore-failed-", fullName: true, layout: copyStampLayout}
-	// restoreDiscardedKind: the pre-migration backup that opening a restored
-	// database wrote, moved out of the rotation of pre-migration backups
-	// after that restore was rolled back (discardRestoredBackup).
-	restoreDiscardedKind = copyKind{what: "backup of a rolled-back restore", infix: ".discarded-restore-", fullName: true, layout: copyStampLayout}
+	// restoreDiscardedKind: the copy of a restored database from before its
+	// migration (restoredBackupPath). It keeps this name if the restore
+	// failed or was cut off before its switch was final.
+	restoreDiscardedKind = copyKind{what: "backup of a restore that was not finished", infix: ".discarded-restore-", fullName: true, layout: copyStampLayout}
 	// preUUIDKind: the copy of a database in the pre-UUID schema written
 	// before its data was carried over (db.Open).
 	preUUIDKind = copyKind{what: "copy of the pre-UUID database", infix: dbpkg.LegacyBackupInfix, layout: dbpkg.LegacyBackupStampLayout}

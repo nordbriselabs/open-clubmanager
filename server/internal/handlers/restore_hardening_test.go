@@ -277,8 +277,15 @@ func TestKeepLeftoversWithoutFilesDoesNothing(t *testing.T) {
 func TestRemoveRestoreStaging(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "club.db")
-	removed := []string{"club.db.restore-123456", "club.db.restore-123456-journal", "club.db.restore-987"}
+	removed := []string{
+		"club.db.restore-123456", "club.db.restore-123456-journal", "club.db.restore-987",
+		"club.db.restore-55", "club.db.restore-55-wal", "club.db.restore-55-shm", "club.db.restore-66-wal",
+		"club.db.discarded-restore-20261215-101500.123.tmp", "club.db.discarded-restore-20261215-101500.123.tmp-journal",
+	}
 	kept := []string{
+		"club.db.discarded-restore-20261215-101500.123", "club.db.discarded-restore-20261215-101500.123-wal",
+		"club.db.discarded-restore-2026.tmp", "other.db.discarded-restore-20261215-101500.123.tmp",
+		"club.pre-migration-v00017-20261215-101500.123.db.tmp",
 		"club.db", "club.db-wal", "club.db.restore-old", "club.db.restore-old-wal",
 		"club.db.restore-old-20261215-101500.123", "club.pre-restore-20261215-101500.123.db",
 		"other.db.restore-123", "club.db.restore-",

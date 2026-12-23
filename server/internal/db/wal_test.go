@@ -121,6 +121,65 @@ func TestCheckpointWALReportsIncomplete(t *testing.T) {
 	}
 }
 
+// After CloseFlushed the database file alone holds everything committed.
+func TestCloseFlushedLeavesEverythingInTheFile(t *testing.T) {
+	conn, path := openTemp(t)
+	if _, err := conn.Exec(`INSERT INTO roles (id, name) VALUES ('r1', ?)`, walValue); err != nil {
+		t.Fatal(err)
+	}
+	if walSize(t, path) == 0 {
+		t.Fatal("setup: nothing in the WAL")
+	}
+	if err := CloseFlushed(context.Background(), conn, path); err != nil {
+		t.Fatalf("CloseFlushed: %v", err)
+	}
+	if err := conn.Ping(); err == nil {
+		t.Error("the connection is still open")
+	}
+	if n := walSize(t, path); n != 0 {
+		t.Errorf("WAL has %d bytes, want 0", n)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(walValue)) {
+		t.Error("the committed value is not in the database file")
+	}
+}
+
+// If the WAL cannot be written into the file completely, that is an error, and
+// the connection is closed all the same.
+func TestCloseFlushedReportsIncomplete(t *testing.T) {
+	conn, path := openTemp(t)
+	reader, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	rtx, err := reader.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rtx.Rollback()
+	var n int
+	if err := rtx.QueryRow(`SELECT COUNT(*) FROM roles`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO roles (id, name) VALUES ('r1', ?)`, walValue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`PRAGMA busy_timeout = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloseFlushed(context.Background(), conn, path); !errors.Is(err, ErrCheckpointIncomplete) {
+		t.Errorf("CloseFlushed with an open reader: %v, want ErrCheckpointIncomplete", err)
+	}
+	if err := conn.Ping(); err == nil {
+		t.Error("the connection is still open")
+	}
+}
+
 // Open truncates a WAL file left over from an earlier run, so a checkpoint
 // that failed after an erasure is retried on the next start.
 func TestOpenCheckpointsLeftoverWAL(t *testing.T) {
