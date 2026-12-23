@@ -120,6 +120,9 @@ func collabError(w http.ResponseWriter, err error) {
 			var loss *club.ChangeLossError
 			if errors.As(err, &loss) {
 				out.LostScopes = scopeNames(loss.Scopes)
+				out.UnknownScopes = scopeNames(loss.Unknown)
+				out.UnreadableScopes = scopeNames(loss.Unreadable)
+				out.StoppedScopes = scopeNames(loss.Stopped)
 			}
 			writeJSON(w, m.status, out)
 			return
@@ -148,6 +151,18 @@ func scopeNames(scopes []dbpkg.Scope) *[]string {
 		out = append(out, string(s))
 	}
 	return &out
+}
+
+// namedScopes is the reverse of scopeNames.
+func namedScopes(names *[]string) []dbpkg.Scope {
+	if names == nil {
+		return nil
+	}
+	out := make([]dbpkg.Scope, 0, len(*names))
+	for _, n := range *names {
+		out = append(out, dbpkg.Scope(n))
+	}
+	return out
 }
 
 func strPtr(s string) *string {
@@ -314,6 +329,8 @@ func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
 		out = append(out, openapi.ClubDevice{
 			DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName),
 			Role: d.Role, Active: d.Active, Me: d.Me, FormerWriteScopes: scopeNames(d.FormerWrite),
+			UnknownScopes: scopeNames(d.Unknown.Unknown), UnreadableScopes: scopeNames(d.Unknown.Unreadable),
+			StoppedScopes: scopeNames(d.Unknown.Stopped),
 		})
 	}
 	return out
@@ -688,8 +705,8 @@ func (a *API) RejectCollaborationRequest(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) ListCollaborationDevices(w http.ResponseWriter, _ *http.Request) {
-	devs, err := a.collab.Devices()
+func (a *API) ListCollaborationDevices(w http.ResponseWriter, r *http.Request) {
+	devs, err := a.collab.Devices(r.Context())
 	if err != nil {
 		collabError(w, err)
 		return
@@ -716,13 +733,9 @@ func (a *API) RevokeCollaborationDevice(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
 	}
-	var agreed []dbpkg.Scope
-	if req.AcceptedLostScopes != nil {
-		for _, s := range *req.AcceptedLostScopes {
-			agreed = append(agreed, dbpkg.Scope(s))
-		}
-	}
-	if err := a.collab.Revoke(r.Context(), deviceId, agreed...); err != nil {
+	if err := a.collab.Revoke(r.Context(), deviceId,
+		club.AcceptLost(namedScopes(req.AcceptedLostScopes)...),
+		club.AcceptUnknown(namedScopes(req.AcceptedUnknownScopes)...)); err != nil {
 		collabError(w, err)
 		return
 	}

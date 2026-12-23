@@ -204,7 +204,7 @@ func TestCreateInviteJoinApprove(t *testing.T) {
 		t.Fatalf("invite by non-admin: %v", err)
 	}
 
-	devs, err := a.svc.Devices()
+	devs, err := a.svc.Devices(ctx)
 	if err != nil || len(devs) != 2 {
 		t.Fatalf("devices = %+v, %v", devs, err)
 	}

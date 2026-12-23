@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -212,8 +215,13 @@ func TestTamperedAndPartialSegments(t *testing.T) {
 	}
 
 	// Recovery (§17.4): revoking the blocked device at its last valid
-	// segment ends the stream and lifts the quarantine.
-	v, err := b.club.Revoke(ctx, a.dev.ID, nil)
+	// segment ends the stream and lifts the quarantine. The bad file proves
+	// nothing about how far the stream goes, so the app asks first.
+	var loss *club.ChangeLossError
+	if _, err := b.club.Revoke(ctx, a.dev.ID, nil); !errors.As(err, &loss) || !slices.Equal(loss.Stopped, []db.Scope{db.ScopeMembersCore}) {
+		t.Fatalf("without consent: %v", err)
+	}
+	v, err := b.club.Revoke(ctx, a.dev.ID, nil, club.AcceptUnknown(db.ScopeMembersCore))
 	if err != nil {
 		t.Fatal(err)
 	}

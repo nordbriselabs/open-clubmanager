@@ -10,13 +10,14 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
     AREAS, cancelJoin, changeDeviceRole, ClubDevice, ClubInvite, ClubJoinRequest, ClubRole, CollaborationError, listDevices, listInvites,
-    listRequests, listRoles, revokeDevice, withdrawInvite,
+    listRequests, listRoles, revokeDevice, syncNow, withdrawInvite,
 } from '../../api/collaboration';
 import PageHeader from '../../components/common/PageHeader';
 import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration/AclForkAlert';
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
 import InviteWizard from '../../components/collaboration/InviteWizard';
 import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
+import RevokeUnknownWarning from '../../components/collaboration/RevokeUnknownWarning';
 import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { apppreference } from '../../lib/preferences';
@@ -144,9 +145,14 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     // The device in `removing` goes only to be invited again with this role.
     const [replaceRole, setReplaceRole] = useState('');
     const [inviteAgain, setInviteAgain] = useState<{ name: string; role: string } | null>(null);
-    // The person agreed to lose the earlier changes of the device in `removing`; refused: the server asked for it.
-    const [acceptLoss, setAcceptLoss] = useState(false);
+    // The areas in which the person agreed to lose changes of the device in `removing`; one that is added later is not
+    // covered. refused: the server asked for it.
+    const [acceptedLost, setAcceptedLost] = useState<string[]>([]);
+    const [acceptedUnknown, setAcceptedUnknown] = useState<string[]>([]);
     const [refused, setRefused] = useState(false);
+    const [syncing, setSyncing] = useState(false);
+    // Shown only in the dialog of the device it was started for.
+    const [syncResult, setSyncResult] = useState<{ deviceId: string; text: string } | null>(null);
     // roleFor gets a role back only to be removed right after; restored: ids of the devices that have it now.
     const [restoring, setRestoring] = useState(false);
     const [restored, setRestored] = useState(storedRestored);
@@ -168,12 +174,25 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         return acc;
     }, {});
 
+    /** Loads the devices again, also for the open dialog. Returns the device, or undefined if it could not be loaded. */
+    const reloadDevice = async (deviceId: string): Promise<ClubDevice | undefined> => {
+        const now = await listDevices().catch(() => null);
+        if (!now) return undefined;
+        setDevices(now);
+        const device = now.find((d) => d.deviceId === deviceId);
+        if (device) setRemoving((shown) => (shown?.deviceId === deviceId ? device : shown));
+        return device;
+    };
     const openRemove = (d: ClubDevice, replaceWith = '') => {
         setRemoving(d);
         setReplaceRole(replaceWith);
         setReason('lost');
-        setAcceptLoss(false);
+        setAcceptedLost([]);
+        setAcceptedUnknown([]);
         setRefused(false);
+        setSyncResult(null);
+        // What this computer knows changes with every sync.
+        void reloadDevice(d.deviceId);
     };
     const openRole = (d: ClubDevice, role: string, restore = false) => {
         setRoleFor(d);
@@ -193,11 +212,40 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     };
 
     const lostScopes = removing?.formerWriteScopes ?? [];
+    const unknownScopes = removing?.unknownScopes ?? [];
+    const lossAccepted = lostScopes.every((s) => acceptedLost.includes(s));
+    const unknownAccepted = unknownScopes.every((s) => acceptedUnknown.includes(s));
+    const loses = lostScopes.length > 0 || unknownScopes.length > 0;
+
+    // The device can be removed meanwhile, and also if this never succeeds.
+    const syncForRemoval = async () => {
+        if (!removing) return;
+        const { deviceId } = removing;
+        setSyncing(true);
+        setSyncResult(null);
+        let error: string | undefined;
+        try {
+            // A failed sync is answered with a status that says why.
+            const st = await syncNow();
+            if (st.syncBlocked) error = t('collaboration.errors.SYNC_BLOCKED');
+            else if (st.storageError) error = t('collaboration.errors.STORAGE_MISSING');
+            else if (st.aclFork) error = t('collaboration.errors.ACL_FORK');
+            else error = st.lastError;
+        } catch (e) {
+            error = errorText(e);
+        }
+        const device = await reloadDevice(deviceId);
+        let text = t(device ? 'collaboration.unknown.still' : 'collaboration.unknown.notReloaded');
+        if (error) text = t('collaboration.unknown.syncFailed', { error });
+        setSyncResult({ deviceId, text });
+        setSyncing(false);
+        refresh();
+    };
 
     const doRemove = async () => {
         if (!removing) return;
         try {
-            await revokeDevice(removing.deviceId, acceptLoss ? lostScopes : []);
+            await revokeDevice(removing.deviceId, { acceptedLostScopes: acceptedLost, acceptedUnknownScopes: acceptedUnknown });
             setToast(t('collaboration.people.removed'));
             remindToRemove(removing.deviceId, false);
             if (replaceRole) setInviteAgain({ name: removing.person, role: replaceRole });
@@ -206,13 +254,18 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
             refresh();
             onChanged();
         } catch (e) {
-            if (e instanceof CollaborationError && e.code === 'REVOKE_LOSES_CHANGES' && e.lostScopes?.length) {
+            if (e instanceof CollaborationError && e.code === 'REVOKE_LOSES_CHANGES' && (e.loss?.lostScopes?.length || e.loss?.unknownScopes?.length)) {
                 // Something changed since the list was loaded: the same dialog again, with what applies now.
-                const now = await listDevices().catch(() => null);
-                if (now) setDevices(now);
+                const now = await reloadDevice(removing.deviceId);
                 onChanged();
-                setRemoving({ ...(now?.find((d) => d.deviceId === removing.deviceId) ?? removing), formerWriteScopes: e.lostScopes });
-                setAcceptLoss(false);
+                setRemoving({
+                    ...(now ?? removing), formerWriteScopes: e.loss.lostScopes ?? [],
+                    unknownScopes: e.loss.unknownScopes ?? [], unreadableScopes: e.loss.unreadableScopes ?? [],
+                    stoppedScopes: e.loss.stoppedScopes ?? [],
+                });
+                setAcceptedLost([]);
+                setAcceptedUnknown([]);
+                setSyncResult(null);
                 setRefused(true);
                 return;
             }
@@ -329,9 +382,19 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                         <DialogTitle>{t('collaboration.people.removeTitle', { device: deviceLabel(removing), name: removing.person })}</DialogTitle>
                         <DialogContent>
                             <Stack spacing={1.5}>
+                                {refused && loses && <Alert severity="info">{t('collaboration.loss.refused')}</Alert>}
+                                {lostScopes.length > 0 && unknownScopes.length > 0 && <Alert severity="info">{t('collaboration.unknown.both')}</Alert>}
+                                {unknownScopes.length > 0 && (
+                                    <RevokeUnknownWarning
+                                        deviceLabel={deviceLabel(removing)} name={removing.person} unknownScopes={unknownScopes}
+                                        unreadableScopes={removing.unreadableScopes ?? []} stoppedScopes={removing.stoppedScopes ?? []}
+                                        restored={restored.includes(removing.deviceId)} syncing={syncing}
+                                        syncResult={syncResult?.deviceId === removing.deviceId ? syncResult.text : ''} onSync={syncForRemoval}
+                                    />
+                                )}
                                 {lostScopes.length > 0 && (
                                     <RevokeLossWarning
-                                        device={removing} deviceLabel={deviceLabel(removing)} lostScopes={lostScopes} roles={roles} refused={refused}
+                                        device={removing} deviceLabel={deviceLabel(removing)} lostScopes={lostScopes} roles={roles}
                                         onRestoreRole={(role) => { openRole(removing, role.id, true); setRemoving(null); }}
                                     />
                                 )}
@@ -352,9 +415,15 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                                     <Alert severity="info">{t('collaboration.people.adminRemoved', { name: removing.person })}</Alert>
                                 )}
                                 {!replaceRole && reason === 'lost' && <Alert severity="warning">{t('collaboration.people.breach')}</Alert>}
+                                {unknownScopes.length > 0 && (
+                                    <FormControlLabel
+                                        control={<Checkbox checked={unknownAccepted} onChange={(e) => setAcceptedUnknown(e.target.checked ? unknownScopes : [])} />}
+                                        label={t('collaboration.unknown.accept', { device: deviceLabel(removing), areas: scopeNames(unknownScopes) })}
+                                    />
+                                )}
                                 {lostScopes.length > 0 && (
                                     <FormControlLabel
-                                        control={<Checkbox checked={acceptLoss} onChange={(e) => setAcceptLoss(e.target.checked)} />}
+                                        control={<Checkbox checked={lossAccepted} onChange={(e) => setAcceptedLost(e.target.checked ? lostScopes : [])} />}
                                         label={t('collaboration.loss.accept', { device: deviceLabel(removing), areas: scopeNames(lostScopes) })}
                                     />
                                 )}
@@ -362,8 +431,8 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                         </DialogContent>
                         <DialogActions>
                             <Button onClick={() => setRemoving(null)}>{t('buttons.abort')}</Button>
-                            <Button color="error" variant="contained" disabled={lostScopes.length > 0 && !acceptLoss} onClick={doRemove}>
-                                {t(lostScopes.length > 0 ? 'collaboration.loss.removeAnyway' : 'collaboration.people.removeDevice')}
+                            <Button color="error" variant="contained" disabled={!lossAccepted || !unknownAccepted} onClick={doRemove}>
+                                {t(loses ? 'collaboration.loss.removeAnyway' : 'collaboration.people.removeDevice')}
                             </Button>
                         </DialogActions>
                     </>

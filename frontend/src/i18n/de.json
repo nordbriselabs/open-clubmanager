@@ -959,7 +959,7 @@
             "kitLabel": "Notfallschlüssel",
             "kitHelp": "Den ganzen Text einfügen oder abtippen. Wichtig sind die Zeilen „club-id“, „root-sign-key“, „root-age-key“ und „check“.",
             "submit": "Verein wiederherstellen",
-            "done": "Der Notfallschlüssel wurde angenommen. Dieses Gerät ist jetzt ein Vorstandsgerät. Prüfe die Geräteliste und entferne Geräte, die verloren gegangen sind.",
+            "done": "Der Notfallschlüssel wurde angenommen. Dieses Gerät ist jetzt ein Vorstandsgerät. Prüfe die Geräteliste. Ist ein Gerät verloren gegangen, entzieht ihm zuerst den Zugriff auf den Ordner, gleicht vollständig ab und entfernt es erst dann.",
             "reminder": "Der Notfallschlüssel bleibt gültig. Bewahre ihn wieder sicher auf.",
             "toPeople": "Zu Personen & Geräte"
         },
@@ -1144,7 +1144,7 @@
             "roleLosesWrite": "Mit dieser Rolle dürfte {{name}} weniger bearbeiten als jetzt ({{areas}}). Das geht nur, wenn du das Gerät entfernst und neu einlädst, denn mit einer veränderten App könnte es die alten Rechte sonst weiter nutzen.",
             "earlierRole": "„{{device}}“ durfte früher mehr bearbeiten als jetzt ({{areas}}). Entfernst du das Gerät einfach, gehen alle seine früheren Änderungen in diesen Bereichen verloren. Der nächste Schritt zeigt, wie ihr sie erhaltet.",
             "adminRemoved": "Verwende nach dem Entfernen den Notfallschlüssel noch einmal (Zusammenarbeit → Notfall). Das ist bei jedem Gerät nötig, das jemals die Rolle Vorstand hatte. Vertraut ihr {{name}} nicht mehr oder ist das Gerät weg, sperre ihm vor dem Notfallschlüssel den Zugriff auf den Ordner.",
-            "replaceStep1": "Solange ihr {{name}} vertraut: Lass das Gerät „{{device}}“ noch einmal synchronisieren. Warte, bis das Sync-Programm des Ordners auf beiden Computern fertig ist, und klicke dann auf deinem Gerät auf „Jetzt synchronisieren“. Prüfe, ob du die letzten Änderungen von {{name}} siehst. Was noch nicht angekommen ist, geht verloren. Vertraut ihr {{name}} nicht mehr, entferne das Gerät sofort.",
+            "replaceStep1": "Solange ihr {{name}} vertraut: Lass das Gerät „{{device}}“ noch einmal synchronisieren. Warte, bis das Sync-Programm des Ordners auf beiden Computern fertig ist, und klicke dann auf deinem Gerät auf „Jetzt synchronisieren“. Prüfe, ob du die letzten Änderungen von {{name}} siehst. Was noch nicht angekommen ist, geht verloren. Vertraut ihr {{name}} nicht mehr, überspringe diesen Schritt. Warnt die App beim Entfernen vor unbekannten Änderungen, zeigt sie dir, was dann zu tun ist.",
             "replaceStep2": "Entferne das Gerät.",
             "replaceStep3": "Lade {{name}} mit der Rolle {{role}} neu ein. Auf demselben Computer braucht die App dafür eine neue Datenbankdatei mit vollständigem Pfad (Einstellungen → Datenbankpfad).",
             "replaceNext": "Weiter zum Entfernen",
@@ -1178,6 +1178,24 @@
             "accept": "Mir ist klar, dass alle früheren Änderungen von „{{device}}“ in diesen Bereichen verloren gehen: {{areas}}.",
             "dismiss": "Hinweis ausblenden",
             "removeAnyway": "Trotzdem entfernen"
+        },
+        "unknown": {
+            "both": "Hier kommt zweierlei zusammen: Dieser Computer kennt noch nicht alle Änderungen des Geräts, und es durfte früher mehr bearbeiten als jetzt. Klärt zuerst das Erste und danach das Zweite.",
+            "what": "Dieser Computer kennt nicht alle Änderungen, die „{{device}}“ in diesen Bereichen gemacht haben kann: {{areas}}. Entfernst du das Gerät jetzt, verschwinden die unbekannten Änderungen bei allen im Verein, auch bei denen, die sie schon haben. Das lässt sich nicht rückgängig machen.",
+            "step": {
+                "folder": "Ist das Gerät verloren oder gestohlen oder vertraut ihr {{name}} nicht mehr: Entzieht dem Gerät zuerst den Zugriff auf den gemeinsamen Ordner. Ändert das Passwort des Cloud-Kontos und meldet das Gerät dort ab, beim Netzlaufwerk ändert ihr die Zugangsdaten. Dann könnt ihr in Ruhe abgleichen.",
+                "sync": "Warte, bis das Sync-Programm des Ordners auf diesem Computer fertig ist, und klicke auf „Jetzt synchronisieren“. Verschwindet diese Warnung, kannst du das Gerät entfernen.",
+                "elsewhere": "Bleibt die Warnung, entfernt das Gerät von einem anderen Vorstandsgerät aus, das diese Bereiche sehen darf und vollständig abgeglichen ist.",
+                "unreadable": "Diese Bereiche darf dieser Computer nicht sehen: {{areas}}. Abgleichen hilft hier nicht. Entfernt das Gerät von einem Vorstandsgerät aus, das sie sehen darf und vollständig abgeglichen ist.",
+                "stopped": "In diesen Bereichen konnte dieser Computer eine Datei des Geräts mehrmals nicht prüfen und liest nicht weiter: {{areas}}. Abgleichen hilft hier nicht. Entfernt das Gerät von einem anderen Vorstandsgerät aus, das vollständig abgeglichen ist.",
+                "everywhere": "Bleibt die Warnung auch auf einem anderen, vollständig abgeglichenen Vorstandsgerät, kann das Gerät selbst die Ursache sein: Mit einer veränderten App lässt sie sich absichtlich auslösen. Wartet dann nicht länger und entfernt es trotzdem."
+            },
+            "restored": "Ihr habt dem Gerät eben erst eine Rolle zurückgegeben. Habt ihr vorher vollständig abgeglichen, synchronisiert jetzt nicht noch einmal: Dabei können Änderungen gültig werden, die das Gerät mit einer veränderten App vorbereitet hat. Bestätigt den möglichen Verlust und entfernt das Gerät sofort. Habt ihr vorher nicht abgeglichen, geht nach den Schritten unten vor. Prüft danach in jedem Fall alle Bereiche, die es mit dieser Rolle bearbeiten durfte.",
+            "emergency": "Muss es schnell gehen, kannst du das Gerät trotzdem entfernen. Bestätige dafür unten den möglichen Verlust.",
+            "still": "Der Abgleich ist durchgelaufen, aber dieser Computer kennt noch nicht alle Änderungen. Vielleicht ist das Sync-Programm noch nicht fertig.",
+            "notReloaded": "Der Abgleich ist durchgelaufen, aber die Geräteliste ließ sich nicht laden. Schließe diesen Dialog und öffne ihn noch einmal, um den neuen Stand zu sehen.",
+            "syncFailed": "Der Abgleich hat nicht geklappt: {{error}}",
+            "accept": "Mir ist klar, dass Änderungen von „{{device}}“ verloren gehen können, die dieser Computer nicht kennt, und zwar in diesen Bereichen: {{areas}}."
         },
         "conflicts": {
             "title": "Klärungsbedarf",
@@ -1273,7 +1291,7 @@
             "KIT_MISMATCH": "Dieser Notfallschlüssel gehört zu einem anderen Verein.",
             "ALREADY_IN_CLUB": "Auf diesem Gerät ist schon ein Verein eingerichtet. Mehrere Vereine werden noch nicht unterstützt.",
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
-            "REVOKE_LOSES_CHANGES": "Das Gerät wurde nicht entfernt, weil dabei frühere Änderungen verloren gehen. Öffne „Gerät entfernen“ noch einmal: Dort steht, welche Bereiche betroffen sind.",
+            "REVOKE_LOSES_CHANGES": "Das Gerät wurde nicht entfernt, weil dabei Änderungen verloren gehen oder verloren gehen können. Öffne „Gerät entfernen“ noch einmal: Dort steht, welche Bereiche betroffen sind.",
             "ROLE_LOSES_WRITE": "Mit dieser Rolle dürfte das Gerät weniger bearbeiten als jetzt. Die Rolle wurde nicht geändert. Das geht nur, wenn du das Gerät entfernst und neu einlädst. Lies vorher im Handbuch unter „Personen & Geräte“ den Abschnitt „Rolle mit weniger Rechten“, sonst können Änderungen verloren gehen.",
             "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",

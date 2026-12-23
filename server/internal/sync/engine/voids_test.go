@@ -10,6 +10,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
@@ -269,7 +270,7 @@ func TestVoidNoCutoffSegmentCounts(t *testing.T) {
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("vc")
 	c.a.lowerRole(c.w, acl.RoleCoach)
-	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil, db.Scopes...); err != nil {
+	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil, club.AcceptLost(db.Scopes...)); err != nil {
 		t.Fatal(err)
 	}
 	c.r.sync()
@@ -339,7 +340,7 @@ func TestVoidNoCutoffInvalidContent(t *testing.T) {
 	c.write("v")
 	c.mem.Put(c.path(2), c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0], plain: []byte("no ops"), ops: []op.Op{memberOp("m2", "0000019a1b2c-0002", 2)}}))
 	c.a.lowerRole(c.w, acl.RoleCoach)
-	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil, db.Scopes...); err != nil {
+	if _, err := c.a.club.Revoke(ctx, c.w.dev.ID, nil, club.AcceptLost(db.Scopes...)); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

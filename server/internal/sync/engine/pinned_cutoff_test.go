@@ -8,6 +8,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -236,7 +237,7 @@ func TestPinnedFloorLoweredToCutoff(t *testing.T) {
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 		x.refresh()
 		x.lowerRole(b, acl.RoleCoach)
-		v, err := x.club.Revoke(ctx, b.dev.ID, nil, db.Scopes...)
+		v, err := x.club.Revoke(ctx, b.dev.ID, nil, club.AcceptLost(db.Scopes...))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1758,6 +1758,7 @@
     },
     "collaboration": {
         "popover": {
+            "syncNow": "Synchroniser maintenant",
             "purges": "Effacements définitifs : {{count}}",
             "voidWarnings": "Avertissement de sécurité : {{count}} appareil(s) ont envoyé des modifications sans y être autorisés. Ces modifications n'ont pas été appliquées. Veuillez vérifier sous « Personnes et appareils » que tous les appareils font encore partie du club.",
             "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s).",
@@ -1782,7 +1783,7 @@
             "kitLabel": "Clé de secours",
             "kitHelp": "Collez ou recopiez tout le texte. Les lignes « club-id », « root-sign-key », « root-age-key » et « check » sont importantes.",
             "submit": "Restaurer le club",
-            "done": "La clé de secours a été acceptée. Cet appareil est maintenant un appareil du comité. Vérifiez la liste des appareils et retirez ceux qui ont été perdus.",
+            "done": "La clé de secours a été acceptée. Cet appareil est maintenant un appareil du comité. Vérifiez la liste des appareils. Si un appareil a été perdu, retirez-lui d'abord l'accès au dossier, synchronisez entièrement et ne le retirez qu'ensuite.",
             "reminder": "La clé de secours reste valable. Conservez-la à nouveau en lieu sûr.",
             "toPeople": "Vers personnes et appareils"
         },
@@ -1830,7 +1831,7 @@
             "roleLosesWrite": "Avec ce rôle, {{name}} pourrait modifier moins de données qu'actuellement ({{areas}}). Pour cela, il faut retirer l'appareil et l'inviter à nouveau, car avec une application modifiée il pourrait sinon continuer à utiliser ses anciens droits.",
             "earlierRole": "L'appareil « {{device}} » pouvait auparavant modifier plus de données qu'actuellement ({{areas}}). Si vous le retirez simplement, toutes ses modifications antérieures dans ces domaines seront perdues. L'étape suivante montre comment les conserver.",
             "adminRemoved": "Après le retrait, utilisez encore une fois la clé de secours (Collaboration → Emergency). C'est nécessaire pour tout appareil qui a eu un jour le rôle du comité. Si vous ne faites plus confiance à {{name}} ou si l'appareil a disparu, bloquez son accès au dossier avant d'utiliser la clé de secours.",
-            "replaceStep1": "Tant que vous faites confiance à {{name}} : laissez l'appareil « {{device}} » se synchroniser encore une fois. Attendez que le programme de synchronisation du dossier ait terminé sur les deux ordinateurs, puis lancez la synchronisation sur votre appareil. Vérifiez que vous voyez les dernières modifications de {{name}}. Ce qui ne vous est pas encore parvenu sera perdu. Si vous ne faites plus confiance à {{name}}, retirez l'appareil immédiatement.",
+            "replaceStep1": "Tant que vous faites confiance à {{name}} : laissez l'appareil « {{device}} » se synchroniser encore une fois. Attendez que le programme de synchronisation du dossier ait terminé sur les deux ordinateurs, puis lancez la synchronisation sur votre appareil. Vérifiez que vous voyez les dernières modifications de {{name}}. Ce qui ne vous est pas encore parvenu sera perdu. Si vous ne faites plus confiance à {{name}}, passez cette étape. Si l'application avertit de modifications inconnues lors du retrait, elle vous montre alors quoi faire.",
             "replaceStep2": "Retirez l'appareil.",
             "replaceStep3": "Invitez à nouveau {{name}} avec le rôle {{role}}. Sur le même ordinateur, l'application a besoin pour cela d'un nouveau fichier de base de données, indiqué avec son chemin complet (Paramètres → chemin de la base de données).",
             "replaceNext": "Continuer vers le retrait",
@@ -1861,6 +1862,24 @@
             "accept": "Je comprends que toutes les modifications antérieures de « {{device}} » dans ces domaines seront perdues : {{areas}}.",
             "dismiss": "Masquer ce rappel",
             "removeAnyway": "Retirer quand même"
+        },
+        "unknown": {
+            "both": "Deux choses se rejoignent ici : cet ordinateur ne connaît pas encore toutes les modifications de l'appareil, et celui-ci pouvait auparavant modifier plus de données qu'actuellement. Réglez d'abord le premier point, puis le second.",
+            "what": "Cet ordinateur ne connaît pas toutes les modifications que « {{device}} » a pu faire dans ces domaines : {{areas}}. Si vous retirez l'appareil maintenant, les modifications inconnues disparaîtront chez tout le monde, même chez ceux qui les ont déjà. C'est irréversible.",
+            "step": {
+                "folder": "Si l'appareil est perdu ou volé, ou si vous ne faites plus confiance à {{name}} : retirez d'abord à l'appareil l'accès au dossier partagé. Changez le mot de passe du compte cloud et déconnectez-y l'appareil ; pour un lecteur réseau, changez les identifiants. Vous pourrez alors synchroniser sans vous presser.",
+                "sync": "Attendez que le programme de synchronisation du dossier ait terminé sur cet ordinateur, puis cliquez sur « Synchroniser maintenant ». Si cet avertissement disparaît, vous pouvez retirer l'appareil.",
+                "elsewhere": "Si l'avertissement reste, retirez l'appareil depuis un autre appareil du comité qui peut voir ces domaines et qui est entièrement synchronisé.",
+                "unreadable": "Cet ordinateur ne peut pas voir ces domaines : {{areas}}. Synchroniser n'aide pas ici. Retirez l'appareil depuis un appareil du comité qui peut les voir et qui est entièrement synchronisé.",
+                "stopped": "Dans ces domaines, cet ordinateur n'a pas pu vérifier un fichier de l'appareil à plusieurs reprises et a arrêté la lecture : {{areas}}. Synchroniser n'aide pas ici. Retirez l'appareil depuis un autre appareil du comité qui est entièrement synchronisé.",
+                "everywhere": "Si l'avertissement reste aussi sur un autre appareil du comité entièrement synchronisé, l'appareil lui-même peut en être la cause : avec une application modifiée, on peut le provoquer volontairement. N'attendez alors plus et retirez-le quand même."
+            },
+            "restored": "Vous venez de redonner un rôle à l'appareil. Si vous aviez entièrement synchronisé avant, ne synchronisez pas de nouveau maintenant : cela peut rendre valables des modifications que l'appareil a préparées avec une application modifiée. Confirmez la perte possible et retirez l'appareil immédiatement. Si vous n'aviez pas synchronisé avant, suivez les étapes ci-dessous. Dans tous les cas, vérifiez ensuite tous les domaines que l'appareil pouvait modifier avec ce rôle.",
+            "emergency": "En cas d'urgence, vous pouvez retirer l'appareil quand même. Confirmez pour cela la perte possible ci-dessous.",
+            "still": "La synchronisation est terminée, mais cet ordinateur ne connaît pas encore toutes les modifications. Le programme de synchronisation n'a peut-être pas encore terminé.",
+            "notReloaded": "La synchronisation est terminée, mais la liste des appareils n'a pas pu être chargée. Fermez cette fenêtre et ouvrez-la à nouveau pour voir le nouvel état.",
+            "syncFailed": "La synchronisation a échoué : {{error}}",
+            "accept": "Je comprends que des modifications de « {{device}} » que cet ordinateur ne connaît pas peuvent être perdues dans ces domaines : {{areas}}."
         },
         "purges": {
             "title": "Effacements définitifs",
@@ -1916,7 +1935,7 @@
             "REVEAL_PENDING": "Le nouvel appareil n'a pas encore répondu. Attendez un instant, puis réessayez.",
             "OUTDATED_REQUEST": "Cette demande provient d'une ancienne version de l'application. Veuillez mettre l'application à jour sur le nouvel appareil et recommencer l'adhésion.",
             "FOREIGN_FILE": "Avertissement de sécurité : un fichier étranger se trouve dans le dossier. Cette demande ne peut pas être confirmée.",
-            "REVOKE_LOSES_CHANGES": "L'appareil n'a pas été retiré, car des modifications antérieures seraient perdues. Ouvrez à nouveau le retrait de l'appareil : les domaines concernés y sont indiqués.",
+            "REVOKE_LOSES_CHANGES": "L'appareil n'a pas été retiré, car des modifications seraient ou pourraient être perdues. Ouvrez à nouveau le retrait de l'appareil : les domaines concernés y sont indiqués.",
             "ROLE_LOSES_WRITE": "Avec ce rôle, l'appareil pourrait modifier moins de données qu'actuellement. Le rôle n'a pas été changé. Pour cela, il faut retirer l'appareil et l'inviter à nouveau. Lisez d'abord dans le guide d'utilisation (en anglais), sous « People & devices », la section « A role with fewer permissions », sinon des modifications peuvent être perdues.",
             "ACL_FORK": "Ce n'est pas possible pour le moment, car il existe plusieurs listes d'appareils. Quelqu'un doit d'abord décider avec la clé de secours laquelle s'applique.",
             "ACL_BRANCH_UNKNOWN": "La liste d'appareils choisie n'existe plus. Rien n'a été modifié. Veuillez choisir à nouveau.",

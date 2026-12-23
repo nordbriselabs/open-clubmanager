@@ -26,7 +26,13 @@ Only use it in the three cases above. The device you use it on has the board rol
 2. Paste or type the whole text of the emergency key. The lines `club-id`, `root-sign-key`, `root-age-key` and `check` are the important ones.
 3. Click **Restore club**.
 
-This device is then a **board device**. Next, remove all lost devices under [People & devices](personen-geraete.md#removing-a-device). If one of them was a board device, go on with the next section.
+This device is then a **board device**. If another device was lost or stolen, now keep to this order:
+
+1. **Take away the lost device's access to the shared folder:** change the password of the cloud account and sign the device out there.
+2. **Synchronize completely.** Wait until the sync program of the folder has finished, and click **Synchronize now** until everything is in sync.
+3. **Only then remove the device**, under [People & devices](personen-geraete.md#removing-a-device).
+
+If your device does not know all changes of the other one yet when you remove it, they are lost for everyone. The app [warns about this](personen-geraete.md#this-computer-does-not-know-all-changes). If synchronizing does not work, you can still remove the device. If one of them was a board device, go on with the next section.
 
 The emergency key stays valid; keep it safe again.
 

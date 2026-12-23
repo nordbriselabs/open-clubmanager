@@ -245,7 +245,8 @@ func TestRecovery(t *testing.T) {
 	}
 	assertNoRootKey(t, kitText, e.dir)
 
-	// The recovered admin revokes the lost admin device.
+	// The recovered admin syncs and revokes the lost admin device.
+	e.readAll()
 	if _, err := e.club.Revoke(ctx, a.dev.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -269,6 +270,7 @@ func TestRecovery(t *testing.T) {
 	}
 
 	// Root revocation without any admin device.
+	b.readAll() // it may read more scopes now, and synced
 	if _, err := b.club.RevokeWithRoot(ctx, kitText, e.dev.ID, nil); err != nil {
 		t.Fatal(err)
 	}

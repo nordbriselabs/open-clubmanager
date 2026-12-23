@@ -26,7 +26,13 @@ Verwende ihn nur in den drei Fällen oben. Das Gerät, auf dem du ihn verwendest
 2. Füge den ganzen Text des Notfallschlüssels ein oder tippe ihn ab. Wichtig sind die Zeilen `club-id`, `root-sign-key`, `root-age-key` und `check`.
 3. Klicke auf **Verein wiederherstellen**.
 
-Dieses Gerät ist danach ein **Vorstandsgerät**. Entferne als Nächstes unter [Personen & Geräte](personen-geraete.md#gerat-entfernen) alle Geräte, die verloren gegangen sind. War ein Vorstandsgerät dabei, geht es mit dem nächsten Abschnitt weiter.
+Dieses Gerät ist danach ein **Vorstandsgerät**. Ist ein anderes Gerät verloren gegangen oder gestohlen, haltet jetzt diese Reihenfolge ein:
+
+1. **Dem verlorenen Gerät den Zugriff auf den gemeinsamen Ordner entziehen:** das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden.
+2. **Vollständig abgleichen.** Warte, bis das Sync-Programm des Ordners fertig ist, und klicke auf **Jetzt synchronisieren**, bis alles synchronisiert ist.
+3. **Erst dann das Gerät entfernen**, unter [Personen & Geräte](personen-geraete.md#gerat-entfernen).
+
+Kennt dein Gerät beim Entfernen noch nicht alle Änderungen des anderen, gehen diese bei allen verloren. Die App [warnt davor](personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen). Klappt der Abgleich nicht, könnt ihr das Gerät trotzdem entfernen. War ein Vorstandsgerät dabei, geht es mit dem nächsten Abschnitt weiter.
 
 Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 

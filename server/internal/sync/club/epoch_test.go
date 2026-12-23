@@ -151,11 +151,13 @@ func TestRepeatRevocationAfterLosingFork(t *testing.T) {
 			s.a.refresh()
 			s.a.recover(s.kit, y.Hash())
 			target := tc.target(s)
+			// a left its branch and has not synced since (§17.4).
+			agreed := AcceptUnknown(db.Scopes...)
 			if tc.withKit {
-				if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, target.dev.ID, nil); err != nil {
+				if _, err := s.a.club.RevokeWithRoot(ctx, s.kit, target.dev.ID, nil, agreed); err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := s.a.club.Revoke(ctx, target.dev.ID, nil); err != nil {
+			} else if _, err := s.a.club.Revoke(ctx, target.dev.ID, nil, agreed); err != nil {
 				t.Fatal(err)
 			}
 			head := s.a.club.Head()
@@ -459,7 +461,7 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 	e := s.joins(s.a, "e")
 	s.c.refresh()
 	for i, target := range []*node{d, e} {
-		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil); err != nil {
+		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 			t.Fatal(err)
 		}
 		if got := s.c.club.Head().Epochs[db.ScopeFinance]; got != uint64(3+i) {
@@ -473,12 +475,12 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 	// one stands.
 	f := s.joins(s.a, "f")
 	s.c.club.tr = &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errors.New("aborted") }}
-	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err == nil {
-		t.Fatal("setup")
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err == nil || errors.Is(err, ErrRevokeLosesChanges) {
+		t.Fatalf("setup: %v", err)
 	}
 	s.c.club.tr = s.mem
 	s.mem.Put(layout.KeyPath(db.ScopeFinance, 5, "x"), []byte("x"))
-	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil); err != nil {
+	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 		t.Fatal(err)
 	}
 	noKeys()

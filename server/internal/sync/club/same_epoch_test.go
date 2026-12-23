@@ -617,7 +617,7 @@ func lostAfterCrash(t *testing.T) *forkSetup {
 	s.c.refresh()
 	rival := s.signed(s.a, s.a.club.Head(), 1<<41+1, nil)
 	s.c.club.tr = &crashAfterACL{Transport: s.mem}
-	if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil); !errors.Is(err, errCrash) {
+	if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); !errors.Is(err, errCrash) {
 		t.Fatalf("setup: %v", err)
 	}
 	s.c.club.tr = s.mem
@@ -648,7 +648,7 @@ func TestDraftOfLostVersionWithoutReadRight(t *testing.T) {
 	}
 	// c can still revoke; the files of the lost version stay as they are.
 	before := s.snapshotOf("")
-	if _, err := s.c.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+	if _, err := s.c.club.Revoke(ctx, s.b.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 		t.Fatal(err)
 	}
 	s.unchanged(before)
@@ -727,7 +727,7 @@ func TestRestoreLeavesNoKeyWithoutReadRight(t *testing.T) {
 			}
 			return nil
 		}}
-		if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil); err != nil {
+		if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 			t.Fatal(err)
 		}
 		if n := s.c.financeKeys(); n != 0 {

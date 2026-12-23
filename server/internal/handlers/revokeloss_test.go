@@ -129,10 +129,43 @@ func TestRevokeLossOverHTTP(t *testing.T) {
 	if code, text := admin.call(http.MethodPost, path, `{"acceptedLostScopes":`); code != http.StatusBadRequest {
 		t.Errorf("broken body: %d %s", code, text)
 	}
-	if _, target := list(); !target.Active {
-		t.Fatal("the device is removed without consent")
+	if _, target := list(); !target.Active || target.UnknownScopes == nil || len(*target.UnknownScopes) != 0 || target.UnreadableScopes == nil {
+		t.Fatalf("the device is removed without consent, or a position is unknown: %+v", target)
 	}
-	if code, text := admin.call(http.MethodPost, path, encode(map[string]any{"acceptedLostScopes": lost})); code != http.StatusNoContent {
+
+	// Not knowing the position in another area is named in fields of its own,
+	// in the same answer, and needs its own consent (issue #566).
+	if _, err := admin.api.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES ('finance', 'dev-x', 'finance', 'no_base')`); err != nil {
+		t.Fatal(err)
+	}
+	unknown := []string{"finance"}
+	if own, target := list(); len(*own.UnknownScopes) != 0 || !slices.Equal(*target.UnknownScopes, unknown) || len(*target.UnreadableScopes) != 0 {
+		t.Fatalf("own %v, target %v", *own.UnknownScopes, *target.UnknownScopes)
+	}
+	for _, body := range []map[string]any{{}, {"acceptedLostScopes": lost}, {"acceptedUnknownScopes": unknown},
+		{"acceptedLostScopes": append([]string{"finance"}, lost...)}} {
+		code, text := admin.call(http.MethodPost, path, encode(body))
+		var e openapi.ErrorResponse
+		if err := json.Unmarshal([]byte(text), &e); err != nil {
+			t.Fatal(err)
+		}
+		if code != http.StatusConflict || e.Code == nil || *e.Code != "REVOKE_LOSES_CHANGES" || e.LostScopes == nil || !slices.Equal(*e.LostScopes, lost) ||
+			e.UnknownScopes == nil || !slices.Equal(*e.UnknownScopes, unknown) || e.UnreadableScopes != nil {
+			t.Errorf("%v: %d %s", body, code, text)
+		}
+	}
+	// A stopped stream is named apart: syncing does not help there.
+	if _, err := admin.api.conn.Exec(`INSERT INTO sync_streams (device_id, scope, status, failures) VALUES (?, 'finance', 'quarantined', 3)
+		ON CONFLICT (device_id, scope) DO UPDATE SET status = 'quarantined', failures = 3`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, target := list(); target.StoppedScopes == nil || !slices.Equal(*target.StoppedScopes, unknown) {
+		t.Errorf("stopped: %+v", target.StoppedScopes)
+	}
+	if code, text := admin.call(http.MethodPost, path, "{}"); code != http.StatusConflict || !strings.Contains(text, `"stoppedScopes":["finance"]`) {
+		t.Errorf("stopped: %d %s", code, text)
+	}
+	if code, text := admin.call(http.MethodPost, path, encode(map[string]any{"acceptedLostScopes": lost, "acceptedUnknownScopes": unknown})); code != http.StatusNoContent {
 		t.Fatalf("with consent: %d %s", code, text)
 	}
 	if _, target := list(); target.Active || len(*target.FormerWriteScopes) != 0 {

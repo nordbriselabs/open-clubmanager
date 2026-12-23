@@ -591,11 +591,15 @@ type DeviceInfo struct {
 	// removing it loses all it wrote there (acl.FormerWrite). Only Devices sets
 	// it; it is nil elsewhere.
 	FormerWrite []db.Scope
+	// Unknown are the scopes the device can write now whose changes this device
+	// has not read completely: removing it can lose some (club.UnknownScopes).
+	// Set for the same devices as FormerWrite.
+	Unknown club.UnknownScopes
 }
 
 // Devices lists the devices of the current ACL, active ones first, grouped
 // by person.
-func (s *Service) Devices() ([]DeviceInfo, error) {
+func (s *Service) Devices(ctx context.Context) ([]DeviceInfo, error) {
 	c, err := s.openClub()
 	if err != nil {
 		return nil, err
@@ -604,9 +608,22 @@ func (s *Service) Devices() ([]DeviceInfo, error) {
 	if len(chain) == 0 {
 		return []DeviceInfo{}, nil
 	}
-	out := deviceInfos(chain[len(chain)-1].ACL, c.Device().ID)
+	head := chain[len(chain)-1].ACL
+	out := deviceInfos(head, c.Device().ID)
 	for i := range out {
-		out[i].FormerWrite = append([]db.Scope{}, acl.FormerWrite(chain, out[i].DeviceID)...)
+		d := &out[i]
+		d.FormerWrite = append([]db.Scope{}, acl.FormerWrite(chain, d.DeviceID)...)
+		d.Unknown = club.UnknownScopes{Unknown: []db.Scope{}, Unreadable: []db.Scope{}, Stopped: []db.Scope{}}
+		if d.Me {
+			continue // it cannot be removed here
+		}
+		unknown, err := c.UnknownScopes(ctx, head, d.DeviceID)
+		if err != nil {
+			return nil, err
+		}
+		d.Unknown.Unknown = append(d.Unknown.Unknown, unknown.Unknown...)
+		d.Unknown.Unreadable = append(d.Unknown.Unreadable, unknown.Unreadable...)
+		d.Unknown.Stopped = append(d.Unknown.Stopped, unknown.Stopped...)
 	}
 	return out, nil
 }
@@ -660,10 +677,11 @@ func (s *Service) ChangeRole(ctx context.Context, deviceID, role string) error {
 }
 
 // Revoke removes another device (UX F6). The cutoff is computed by the club
-// from the streams this device accepted. agreed are the scopes the person was
-// shown and accepted to lose the device's earlier changes in; if another one
-// is lost too, Revoke fails with a *club.ChangeLossError and writes nothing.
-func (s *Service) Revoke(ctx context.Context, deviceID string, agreed ...db.Scope) error {
+// from the streams this device accepted. agreed names the scopes the person was
+// shown and accepted a loss in (club.AcceptLost, club.AcceptUnknown); if
+// another one is affected, Revoke fails with a *club.ChangeLossError and writes
+// nothing.
+func (s *Service) Revoke(ctx context.Context, deviceID string, agreed ...club.RevokeOption) error {
 	c, done, err := s.useClub()
 	if err != nil {
 		return err

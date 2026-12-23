@@ -48,7 +48,20 @@ func newNode(t *testing.T, name string, tr transport.Transport) *node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &node{t: t, name: name, dir: dir, conn: conn, dev: dev, tr: tr}
+	n := &node{t: t, name: name, dir: dir, conn: conn, dev: dev, tr: tr}
+	n.readAll()
+	return n
+}
+
+// readAll makes n count as having read all scopes completely, as a sync
+// leaves it. This package has no engine, and Revoke asks otherwise (§17.4).
+func (n *node) readAll() {
+	n.t.Helper()
+	for _, s := range db.Scopes {
+		if _, err := n.conn.Exec(`INSERT OR REPLACE INTO sync_scopes (scope, snapshot, hash) VALUES (?, 'synthetic', 'synthetic')`, s); err != nil {
+			n.t.Fatal(err)
+		}
+	}
 }
 
 // folder returns a new handle on a shared sync folder.
@@ -345,7 +358,7 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 		t.Errorf("revoking the last admin: %v", err)
 	}
 	// It was a treasurer first, so its changes from then are lost (§17.4).
-	v5, err := a.club.Revoke(ctx, b.dev.ID, nil, db.ScopeMembersBank, db.ScopeFinance)
+	v5, err := a.club.Revoke(ctx, b.dev.ID, nil, AcceptLost(db.ScopeMembersBank, db.ScopeFinance))
 	if err != nil {
 		t.Fatal(err)
 	}

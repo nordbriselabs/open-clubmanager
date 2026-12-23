@@ -496,6 +496,30 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
     remembers only the device id. The notice stays, also after a restart, until
     the device is removed or somebody dismisses it. If the role is reduced again
     meanwhile, the notice is hidden, as removing the device then loses changes.
+- **Unknown changes** (i18n keys `collaboration.unknown`, spec §17.4). If this
+  computer has not read all changes of the device in areas it may change, the
+  dialog names these areas and says that the unknown changes disappear for
+  everyone. Typical is the time right after the recovery kit.
+  - It lists the steps that keep the changes and links to the user guide: after
+    loss, theft or lost trust, first take away the device's access to the folder;
+    a last sync of the device, if it is still there and trusted; then „Jetzt
+    synchronisieren“, with a button in the dialog. If the warning stays, the
+    device is removed from another board device that may see these areas and is
+    in sync. For areas this computer may not see, or in which it stopped reading
+    after a file could not be verified several times, only that way is offered.
+    If the warning stays there as well, the device itself can be the cause and is
+    removed anyway.
+  - After the sync the dialog shows what applies then. If the sync fails, it
+    says why. The device can be removed at any time, also during a sync.
+  - „Trotzdem entfernen“ needs its own checkbox, which is never set beforehand.
+    It covers only the areas shown: if one is added, it is empty again.
+  - Together with the loss of earlier changes, the dialog says that two things
+    come together and which one to settle first. Each has its own checkbox. The
+    role to give back is only suggested for the areas lost with a former role.
+  - If the device just got a role back, the dialog says before the steps: whoever
+    synced completely before that does not sync again, as this can make changes
+    valid which the device prepared, but confirms the loss and removes the device
+    at once. The areas have to be checked in any case.
 - For a device that has or had the role Vorstand the hint `adminRemoved` says that the
   recovery kit is used once more after the removal, and that a device that is
   gone or not trusted must not reach the folder any more by then (spec §17.3).
@@ -627,8 +651,10 @@ verwenden“) and from Settings → Zusammenarbeit → Notfall.
    Vorstand mehr verfügbar ist.“
 2. Enter or scan the key, choose the storage location (as in [F4](#f4-joining-a-club)).
 3. Name and device name. This device becomes a Vorstand device.
-4. Afterwards: „Du bist jetzt Vorstand. Entferne Geräte, die verloren
-   gegangen sind“, with a link to [F6](#f6-changing-a-role-removing-a-device).
+4. Afterwards the app says that this is now a Vorstand device, and names the
+   order for a lost device: take away its access to the folder, synchronize
+   completely, and only then remove it ([F6](#f6-changing-a-role-removing-a-device),
+   „Unknown changes“), with a link to „Personen & Geräte“.
 5. Reminder: „Der Notfallschlüssel bleibt gültig. Bewahre ihn wieder sicher
    auf.“
 

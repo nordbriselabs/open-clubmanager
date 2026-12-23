@@ -14,12 +14,12 @@ import (
 // revokeWays are the two calls that share Club.revoke.
 var revokeWays = []struct {
 	name   string
-	revoke func(n *node, kit, device string, agreed ...db.Scope) (*acl.Version, error)
+	revoke func(n *node, kit, device string, agreed ...RevokeOption) (*acl.Version, error)
 }{
-	{"Revoke", func(n *node, _, device string, agreed ...db.Scope) (*acl.Version, error) {
+	{"Revoke", func(n *node, _, device string, agreed ...RevokeOption) (*acl.Version, error) {
 		return n.club.Revoke(ctx, device, nil, agreed...)
 	}},
-	{"RevokeWithRoot", func(n *node, kit, device string, agreed ...db.Scope) (*acl.Version, error) {
+	{"RevokeWithRoot", func(n *node, kit, device string, agreed ...RevokeOption) (*acl.Version, error) {
 		return n.club.RevokeWithRoot(ctx, kit, device, nil, agreed...)
 	}},
 }
@@ -38,12 +38,20 @@ func (n *node) setPermissions(role string, r acl.Role) {
 	}
 }
 
-// mustRefuseLoss checks that a revocation was refused for exactly lost.
+// mustRefuseLoss checks that a revocation was refused for exactly lost, with
+// every position known.
 func mustRefuseLoss(t *testing.T, v *acl.Version, err error, lost ...db.Scope) {
 	t.Helper()
+	mustRefuse(t, v, err, ChangeLossError{Scopes: lost})
+}
+
+// mustRefuse checks that a revocation was refused for exactly want.
+func mustRefuse(t *testing.T, v *acl.Version, err error, want ChangeLossError) {
+	t.Helper()
 	var loss *ChangeLossError
-	if v != nil || !errors.Is(err, ErrRevokeLosesChanges) || !errors.As(err, &loss) || !slices.Equal(loss.Scopes, lost) {
-		t.Fatalf("got %v, %v; want a loss on %v", v, err, lost)
+	if v != nil || !errors.Is(err, ErrRevokeLosesChanges) || !errors.As(err, &loss) || !slices.Equal(loss.Scopes, want.Scopes) ||
+		!slices.Equal(loss.Unknown, want.Unknown) || !slices.Equal(loss.Unreadable, want.Unreadable) {
+		t.Fatalf("got %v, %v; want %v", v, err, &want)
 	}
 }
 
@@ -101,14 +109,15 @@ func TestRevokeAsksBeforeLosingChanges(t *testing.T) {
 				count := queryInt(t, a.conn, rows)
 				if len(tc.lost) > 0 {
 					for _, agreed := range [][]db.Scope{nil, tc.lost[1:]} {
-						v, err := way.revoke(a, text, b.dev.ID, agreed...)
+						// Consent to the other kind of loss does not count.
+						v, err := way.revoke(a, text, b.dev.ID, AcceptLost(agreed...), AcceptUnknown(db.Scopes...))
 						mustRefuseLoss(t, v, err, tc.lost...)
 						if a.club.Head().Sum != head.Sum || !maps.Equal(files(t, mem), before) || queryInt(t, a.conn, rows) != count {
 							t.Error("the refused revocation was written")
 						}
 					}
 				}
-				v, err := way.revoke(a, text, b.dev.ID, tc.lost...)
+				v, err := way.revoke(a, text, b.dev.ID, AcceptLost(tc.lost...))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -147,13 +156,13 @@ func TestRevokeRefusesStaleConsent(t *testing.T) {
 			r.refresh()
 			r.lowerRole(b.dev.ID, acl.RoleCoach) // a has not seen this yet
 
-			v, err := way.revoke(a, text, b.dev.ID, shown...)
+			v, err := way.revoke(a, text, b.dev.ID, AcceptLost(shown...))
 			mustRefuseLoss(t, v, err, core, contact, bank, fin)
 			if !a.club.Head().Device(b.dev.ID).Active() {
 				t.Error("the device is revoked")
 			}
 			// More than what is lost is fine.
-			if _, err := way.revoke(a, text, b.dev.ID, db.Scopes...); err != nil {
+			if _, err := way.revoke(a, text, b.dev.ID, AcceptLost(db.Scopes...)); err != nil {
 				t.Error(err)
 			}
 		})
@@ -185,7 +194,7 @@ func TestConfirmRevocationWithoutConsent(t *testing.T) {
 	kit.Wipe()
 	a.admit(b, acl.RoleTreasurer)
 	a.lowerRole(b.dev.ID, acl.RoleCoach)
-	if _, err := a.club.Revoke(ctx, b.dev.ID, nil, db.ScopeMembersBank, db.ScopeFinance); err != nil {
+	if _, err := a.club.Revoke(ctx, b.dev.ID, nil, AcceptLost(db.ScopeMembersBank, db.ScopeFinance)); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := a.club.RevokeWithRoot(ctx, text, b.dev.ID, nil); err != nil || v.Author != acl.AuthorRoot {
