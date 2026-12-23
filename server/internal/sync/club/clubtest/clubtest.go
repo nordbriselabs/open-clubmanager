@@ -163,6 +163,47 @@ func LowerRole(ctx context.Context, admin *club.Club, tr transport.Transport, de
 	return publish(ctx, admin, tr, head, next)
 }
 
+// RaiseRole gives deviceID a role with more rights as app versions from before
+// ADR 0011 did: the device gets the keys of the scopes it can now read, but no
+// scope gets a new epoch. Clubs have such versions in their chains, and an
+// admin device that is not updated goes on writing them. The device may not
+// lose read access.
+func RaiseRole(ctx context.Context, admin *club.Club, tr transport.Transport, deviceID, role string) (*acl.Version, error) {
+	if _, err := admin.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	head := admin.Head()
+	last, err := hlc.Parse(head.CreatedHLC)
+	if err != nil {
+		return nil, err
+	}
+	next := head.Next(admin.Device().ID, hlc.Timestamp{MS: last.MS + 1})
+	next.Device(deviceID).Role = role
+	for _, s := range db.Scopes {
+		before, after := head.Perm(deviceID, s), next.Perm(deviceID, s)
+		if before.CanRead() && !after.CanRead() {
+			return nil, fmt.Errorf("clubtest: role %s removes read on %s", role, s)
+		}
+		if before.CanRead() || !after.CanRead() {
+			continue
+		}
+		for e := uint64(1); e <= head.Epochs[s]; e++ {
+			k, err := admin.ScopeKey(ctx, s, e)
+			if err != nil {
+				return nil, err
+			}
+			w, err := keys.Wrap(k, next.Device(deviceID).AgeRecipient)
+			if err != nil {
+				return nil, err
+			}
+			if err := tr.Create(ctx, layout.KeyPath(s, e, deviceID), w); err != nil && !errors.Is(err, transport.ErrExists) {
+				return nil, err
+			}
+		}
+	}
+	return publish(ctx, admin, tr, head, next)
+}
+
 // AddRole adds a role no device has yet with permissions the app does not
 // offer, but which every device accepts.
 func AddRole(ctx context.Context, admin *club.Club, tr transport.Transport, id string, r acl.Role) (*acl.Version, error) {

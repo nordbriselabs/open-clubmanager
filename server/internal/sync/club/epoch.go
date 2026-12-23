@@ -21,10 +21,27 @@ import (
 // to a key for good, so a version must never commit to a current key whose
 // files are not exactly the ones this device wrote: the key would be lost to
 // everybody else, and nobody could admit a reader any more.
+//
+// Nor may it make a key the current one that is older than the write rights of
+// a device (ADR 0011): what the device prepared with it before would count.
 
 // maxSkippedEpochs bounds how many occupied epochs one rotation skips. More
 // files than that do not come from lost branches; the rotation then fails.
 const maxSkippedEpochs = 64
+
+// gainsRights reports whether a device that is active in head gains rights on
+// scope s in next: rw on s, or rw on admin while it has rw on s, which purges
+// and snapshots of s need as well. Then s gets a new epoch, so that nothing the
+// device prepared before counts (§9, ADR 0011 section 1). It compares rights,
+// not roles. A new device is left out: its first segments may arrive before the
+// version that admits it (ADR 0010 section 1).
+func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
+	return slices.ContainsFunc(head.Devices, func(d acl.Device) bool {
+		id := d.DeviceID
+		return d.Active() && next.Perm(id, s).CanWrite() &&
+			(!head.Perm(id, s).CanWrite() || next.IsAdmin(id) && !head.IsAdmin(id))
+	})
+}
 
 // rotate gives scope s of next, which follows head, a new current epoch with
 // a key only readers get: the first epoch after head's without any file in
@@ -33,12 +50,15 @@ const maxSkippedEpochs = 64
 // they are, and key_checks gets an entry for each such epoch, which no ACL
 // version ever has as its current one. The only occupied epoch used again is
 // one holding nothing but this device's own files of an aborted attempt for
-// readers that all remain.
+// readers that all remain. Nobody can tell who knows its key by now, so it is
+// not used if a device gains rights on s in next (gained, see gainsRights), nor
+// if one may have since: only while the epoch the attempt was made under, its
+// base, is the current one of head (ADR 0011 section 2).
 //
 // lost are the known versions outside the chain. The keys and the exact
 // texts of the current epoch's files are stored before rotate returns the
 // files to write.
-func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s db.Scope, readers []string, lost []*acl.Version) (jobs []keyJob, err error) {
+func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s db.Scope, readers []string, gained bool, lost []*acl.Version) (jobs []keyJob, err error) {
 	defer func() {
 		if err != nil {
 			wipeJobs(jobs)
@@ -55,6 +75,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	}
 	ids := append(slices.Clone(readers), layout.RootRecipient)
 	checks := slices.Clone(head.KeyChecks[s])
+	base := checks[head.Epochs[s]-1]
 
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -68,7 +89,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if err != nil {
 			return jobs, err
 		}
-		texts, err := keyFiles(ctx, tx, s, e)
+		texts, madeUnder, err := keyFiles(ctx, tx, s, e)
 		if err != nil {
 			return jobs, err
 		}
@@ -79,11 +100,13 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if len(occupied[e]) == 0 && (local.draft == nil || len(texts) > 0) {
 			break
 		}
-		if own, err = c.ownAttempt(ctx, s, e, occupied[e], recipients, local.draft, texts, lost); err != nil {
-			return jobs, err
-		}
-		if own {
-			break
+		if !gained && madeUnder != "" && madeUnder == base {
+			if own, err = c.ownAttempt(ctx, s, e, occupied[e], recipients, local.draft, texts, lost); err != nil {
+				return jobs, err
+			}
+			if own {
+				break
+			}
 		}
 		if e-head.Epochs[s] > maxSkippedEpochs {
 			return jobs, fmt.Errorf("%w: more than %d epochs of %s are occupied", ErrKeyConflict, maxSkippedEpochs, s)
@@ -109,7 +132,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		return jobs, err
 	}
 	defer clear(k)
-	texts, err := keyFiles(ctx, tx, s, e)
+	texts, _, err := keyFiles(ctx, tx, s, e)
 	if err != nil {
 		return jobs, err
 	}
@@ -118,8 +141,8 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 			if texts[id], err = keys.Wrap(k, recipients[id]); err != nil {
 				return jobs, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_key_files (scope, epoch, recipient, wrapped) VALUES (?, ?, ?, ?)`,
-				s, e, id, texts[id]); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_key_files (scope, epoch, recipient, wrapped, base) VALUES (?, ?, ?, ?, ?)`,
+				s, e, id, texts[id], base); err != nil {
 				return jobs, err
 			}
 		}
@@ -293,20 +316,26 @@ func unwrapDraft(ctx context.Context, tx *sql.Tx, c *Club, s db.Scope, e uint64)
 	return keys.Unwrap(l.draft, c.dev.Age)
 }
 
-// keyFiles returns the stored texts of the key files of epoch e by
-// recipient.
-func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	err := scanAll(ctx, q, `SELECT recipient, wrapped FROM sync_key_files WHERE scope = ? AND epoch = ?`, func(r scanner) error {
+// keyFiles returns the stored texts of the key files of epoch e by recipient,
+// and their base: the key_checks entry of the epoch that was the current one
+// when the attempt was made. The base is "" unless every text has the same one;
+// texts from before migration 49 have none.
+func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (texts map[string][]byte, base string, err error) {
+	texts = map[string][]byte{}
+	bases := map[string]bool{}
+	err = scanAll(ctx, q, `SELECT recipient, wrapped, COALESCE(base, '') FROM sync_key_files WHERE scope = ? AND epoch = ?`, func(r scanner) error {
 		var id string
 		var w []byte
-		if err := r.Scan(&id, &w); err != nil {
+		if err := r.Scan(&id, &w, &base); err != nil {
 			return err
 		}
-		out[id] = w
+		texts[id], bases[base] = w, true
 		return nil
 	}, s, e)
-	return out, err
+	if len(bases) != 1 {
+		base = ""
+	}
+	return texts, base, err
 }
 
 // writeKeys writes the key files of jobs. A file of a new current epoch must

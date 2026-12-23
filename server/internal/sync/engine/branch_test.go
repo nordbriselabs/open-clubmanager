@@ -338,10 +338,8 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 		t.Run(fmt.Sprintf("offline %v", offline), func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
 			initial := s.a.initialSnapshot(core)
-			v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// Without a new epoch, which alone would make the snapshot invalid.
+			v := s.b.oldRaise(s.c, acl.RoleBoard)
 			s.follow(s.b, s.c)
 			if !offline {
 				s.follow(s.d)
@@ -558,10 +556,7 @@ func TestBranchLeftOwnStreamChecked(t *testing.T) {
 // A decision that touches nothing applied rebuilds nothing.
 func TestBranchLeftWithoutEffect(t *testing.T) {
 	s := newBranchClub(t, acl.RoleCoach)
-	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
-	if err != nil {
-		t.Fatal(err)
-	}
+	v := s.b.oldRaise(s.c, acl.RoleBoard) // no new epoch, so b's change counts
 	s.b.member(2, "Fine", "Everywhere")
 	s.follow(s.b, s.d)
 	s.choose([]*acl.Version{v}, s.unchanged)
@@ -588,10 +583,8 @@ func TestBranchLeftSnapshotNotUsed(t *testing.T) {
 		t.Run(author, func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
 			initial := s.a.initialSnapshot(core)
-			v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// Without a new epoch, which alone would make the snapshots invalid.
+			v := s.b.oldRaise(s.c, acl.RoleBoard)
 			s.follow(s.b, s.c, s.d)
 			bad := s.c.member(2, "Not", "Allowed").ID
 			s.follow(s.c, s.b, s.d)
@@ -689,10 +682,7 @@ func TestBranchLeftSegmentMissing(t *testing.T) {
 	})
 	t.Run("counts", func(t *testing.T) {
 		s := newBranchClub(t, acl.RoleCoach)
-		v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
-		if err != nil {
-			t.Fatal(err)
-		}
+		v := s.b.oldRaise(s.c, acl.RoleBoard) // no new epoch, so b's change counts
 		s.b.member(2, "Fine", "Everywhere")
 		s.follow(s.b, s.d)
 		s.choose([]*acl.Version{v}, s.unchanged)

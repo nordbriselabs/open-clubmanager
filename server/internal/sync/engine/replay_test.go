@@ -77,6 +77,12 @@ func (n *node) writeSnapshotHLC(s db.Scope, hlc string, mutate func(*replica.Sna
 // its path and bytes.
 func (n *node) sealSnapshot(s db.Scope, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
 	n.t.Helper()
+	return n.sealSnapshotFor(s, n.club.Head().ACL.Version, hlc, mutate, streams)
+}
+
+// sealSnapshotFor is sealSnapshot naming the ACL version aclVersion.
+func (n *node) sealSnapshotFor(s db.Scope, aclVersion uint64, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -102,7 +108,7 @@ func (n *node) sealSnapshot(s db.Scope, hlc string, mutate func(*replica.Snapsho
 	nonce, _ := segment.NewNonce()
 	hdr := segment.SnapshotHeader{
 		Type: segment.SnapshotType, ClubID: n.club.Genesis().ClubID, DeviceID: n.dev.ID, Scope: s,
-		Streams: streams, Epoch: epoch, ACLVersion: head.ACL.Version, Schema: segment.SchemaVersion,
+		Streams: streams, Epoch: epoch, ACLVersion: aclVersion, Schema: segment.SchemaVersion,
 		Nonce: nonce, HLC: hlc,
 	}
 	data, err := segment.Seal(hdr, nonce, plain, key, n.dev.Sign)

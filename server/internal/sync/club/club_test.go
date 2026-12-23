@@ -305,19 +305,26 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 		t.Errorf("coach invites: %v", err)
 	}
 
-	// §17.3: role upgrade wraps all epochs of the new scopes, no new epoch.
+	// §17.3: role upgrade wraps all epochs of the new scopes and starts one
+	// where b gains rw.
 	v3, err := a.club.ChangeRole(ctx, b.dev.ID, acl.RoleTreasurer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range db.Scopes {
-		if v3.Epochs[s] != 1 {
-			t.Errorf("upgrade started epoch %d of %s", v3.Epochs[s], s)
+		want := uint64(1)
+		if s == db.ScopeFinance || s == db.ScopeMembersBank {
+			want = 2
+		}
+		if v3.Epochs[s] != want {
+			t.Errorf("after upgrade %s is at epoch %d, want %d", s, v3.Epochs[s], want)
 		}
 	}
 	b.refresh()
-	if !bytes.Equal(b.key(db.ScopeFinance, 1), a.key(db.ScopeFinance, 1)) {
-		t.Error("treasurer has another finance key")
+	for e := uint64(1); e <= 2; e++ {
+		if !bytes.Equal(b.key(db.ScopeFinance, e), a.key(db.ScopeFinance, e)) {
+			t.Errorf("treasurer has another finance key %d", e)
+		}
 	}
 
 	// §17.3: a downgrade that removes rw is refused. The one an earlier app
@@ -327,24 +334,24 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 	}
 	v4 := a.lowerRole(b.dev.ID, acl.RoleCoach)
 	for _, s := range db.Scopes {
-		want := uint64(1)
+		want := v3.Epochs[s]
 		if s == db.ScopeFinance || s == db.ScopeMembersBank || s == db.ScopeMembersContact {
-			want = 2
+			want++
 		}
 		if v4.Epochs[s] != want {
 			t.Errorf("after downgrade %s is at epoch %d, want %d", s, v4.Epochs[s], want)
 		}
 	}
-	a.key(db.ScopeFinance, 2)
-	if _, err := a.tr.Get(ctx, layout.KeyPath(db.ScopeFinance, 2, layout.RootRecipient)); err != nil {
+	a.key(db.ScopeFinance, 3)
+	if _, err := a.tr.Get(ctx, layout.KeyPath(db.ScopeFinance, 3, layout.RootRecipient)); err != nil {
 		t.Errorf("root lacks the new epoch: %v", err)
 	}
-	if _, err := a.tr.Get(ctx, layout.KeyPath(db.ScopeFinance, 2, b.dev.ID)); !errors.Is(err, transport.ErrNotExist) {
+	if _, err := a.tr.Get(ctx, layout.KeyPath(db.ScopeFinance, 3, b.dev.ID)); !errors.Is(err, transport.ErrNotExist) {
 		t.Errorf("new epoch wrapped for the downgraded device: %v", err)
 	}
 	b.refresh()
-	b.key(db.ScopeFinance, 1) // history stays readable
-	if _, err := b.club.ScopeKey(ctx, db.ScopeFinance, 2); !errors.Is(err, ErrMissingKey) {
+	b.key(db.ScopeFinance, 2) // history stays readable
+	if _, err := b.club.ScopeKey(ctx, db.ScopeFinance, 3); !errors.Is(err, ErrMissingKey) {
 		t.Errorf("downgraded device reads new epoch: %v", err)
 	}
 
@@ -367,7 +374,7 @@ func TestMultiDeviceLifecycle(t *testing.T) {
 		len(rb.Cutoff) != 0 {
 		t.Errorf("revoked entry %+v", rb)
 	}
-	if v5.Epochs[db.ScopeMembersCore] != 2 || v5.Epochs[db.ScopeInventory] != 2 || v5.Epochs[db.ScopeFinance] != 2 {
+	if v5.Epochs[db.ScopeMembersCore] != 2 || v5.Epochs[db.ScopeInventory] != 2 || v5.Epochs[db.ScopeFinance] != 3 {
 		t.Errorf("epochs after revocation: %v", v5.Epochs)
 	}
 	b.refresh()

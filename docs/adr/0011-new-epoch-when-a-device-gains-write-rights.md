@@ -1,11 +1,10 @@
 # ADR 0011: A new epoch when a device gains write rights
 
-- **Status:** Accepted; not implemented yet (#559)
+- **Status:** Accepted; implemented with #559
 - **Date:** 2026-12-23
 - **Issue:** #559
 - **Refines:** §9, §13.2 and §17.3 of the
-  [sync protocol specification](../sync-protocol.md) (protocol version 1). The
-  specification changes with the implementation.
+  [sync protocol specification](../sync-protocol.md) (protocol version 1)
 - **Builds on:** [ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md); makes
   its exception for own files of an aborted attempt (section 2) narrower: they are
   never used for an epoch that starts because a device gains rights, and otherwise
