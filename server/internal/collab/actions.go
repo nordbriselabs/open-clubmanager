@@ -325,6 +325,11 @@ type RecoveryPreview struct {
 	// differ from acl.DefaultRoles; nil if Version is 0.
 	NonDefaultRoles []RoleChange
 	Fork            *ForkInfo
+	// LostRevocations are warnings about Devices; those of a branch are in
+	// Fork. Gaps says whether the access list in the folder is recognizably
+	// incomplete. Neither blocks anything.
+	LostRevocations []LostRevocation
+	Gaps            club.Gaps
 }
 
 // PreviewRecovery reads the storage location anew and returns the access list
@@ -347,7 +352,16 @@ func (s *Service) PreviewRecovery(ctx context.Context, folder, kitText string) (
 	if err != nil {
 		return nil, err
 	}
-	out := &RecoveryPreview{StateID: st.ID, ClubName: st.ClubName, Devices: []DeviceInfo{}, Fork: NewForkInfo(st.Fork, me)}
+	out := &RecoveryPreview{
+		StateID: st.ID, ClubName: st.ClubName, Devices: []DeviceInfo{}, Fork: NewForkInfo(st.Fork, me),
+		LostRevocations: lostRevocations(st.LostRevocations(nil)), Gaps: st.Gaps,
+	}
+	if out.Fork != nil {
+		for i := range out.Fork.Branches {
+			b := &out.Fork.Branches[i]
+			b.LostRevocations = lostRevocations(st.LostRevocations(st.Fork.Tip(b.ID)))
+		}
+	}
 	if st.Head != nil {
 		out.Version, out.Devices = st.Head.ACL.Version, deviceInfos(st.Head.ACL, me)
 		out.NonDefaultRoles = nonDefaultRoles(st.Head.ACL)

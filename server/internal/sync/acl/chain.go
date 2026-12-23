@@ -239,7 +239,11 @@ func parentOf(genesis *node, valid map[[32]byte]*node, raw []byte, n uint64) (*n
 	}
 	if link.Prev != nil {
 		if sum, err := wire.ParseHash(*link.Prev); err == nil {
-			if p := valid[sum]; p != nil && p.v.ACL.Version == n-1 {
+			p := valid[sum]
+			if p == nil {
+				return nil, fmt.Errorf("%w: no valid version %d", ErrMissingPrev, n-1)
+			}
+			if p.v.ACL.Version == n-1 {
 				return p, nil
 			}
 		}

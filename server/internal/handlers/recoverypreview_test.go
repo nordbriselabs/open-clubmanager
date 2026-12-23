@@ -9,9 +9,38 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
+
+// Lost revocations in the answer: what is unknown is missing, a branch
+// without the hint has an empty list, and the status has none at all.
+func TestLostRevocationsInAnswer(t *testing.T) {
+	at := time.UnixMilli(1_800_000_000_000).UTC()
+	list := []collab.LostRevocation{{DeviceID: "dev-c", Person: "Max", DeviceName: "PC", Truncated: true, By: []collab.Revoker{
+		{BranchAuthor: collab.BranchAuthor{DeviceID: "dev-a", Person: "Petra", DeviceName: "Laptop"}, At: &at},
+		{BranchAuthor: collab.BranchAuthor{DeviceID: "dev-n", New: true}},
+	}}}
+	fork := toFork(&collab.ForkInfo{Branches: []collab.BranchInfo{{LostRevocations: list}, {LostRevocations: []collab.LostRevocation{}}, {}}})
+	raw, err := json.Marshal(fork.Branches[0].LostRevocations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"deviceId":"dev-c","deviceName":"PC","person":"Max","revokedBy":[` +
+		`{"deviceId":"dev-a","deviceName":"Laptop","new":false,"person":"Petra","revokedAt":"2027-01-15T08:00:00Z"},` +
+		`{"deviceId":"dev-n","new":true}],"revokedByTruncated":true}]`
+	if string(raw) != want {
+		t.Errorf("got  %s\nwant %s", raw, want)
+	}
+	if l := fork.Branches[1].LostRevocations; l == nil || *l == nil || len(*l) != 0 {
+		t.Errorf("without a hint: %v", l)
+	}
+	if l := fork.Branches[2].LostRevocations; l != nil {
+		t.Errorf("status: %v", *l)
+	}
+}
 
 // The preview and the confirmation over HTTP, on a member and on a new device.
 // Neither the kit nor the password gets into a log, an answer or the files of
@@ -81,6 +110,9 @@ func TestRecoveryPreviewAndConfirmation(t *testing.T) {
 
 	own := preview(member, map[string]any{"recoveryKit": kit})
 	first := preview(fresh, map[string]any{"recoveryKit": kit, "folder": shared})
+	if first.LostRevocations == nil || len(first.LostRevocations) != 0 || first.Gaps != (openapi.AccessListGaps{}) {
+		t.Errorf("hints without a reason: %+v", first)
+	}
 	if own.StateId != first.StateId || first.ClubName != "TSV" || first.Version != 1 || first.AclFork != nil ||
 		len(first.Devices) != 1 || first.Devices[0].Person != "Petra" || !first.Devices[0].Active {
 		t.Errorf("previews %+v and %+v", own, first)
@@ -105,7 +137,30 @@ func TestRecoveryPreviewAndConfirmation(t *testing.T) {
 	}
 	refused(fresh, "recover", recover(first.StateId), http.StatusConflict, "RECOVERY_STATE_CHANGED")
 	refused(fresh, "recover", recover(""), http.StatusConflict, "RECOVERY_STATE_CHANGED")
-	code, text := fresh.call("recover", recover(preview(fresh, map[string]any{"recoveryKit": kit, "folder": shared}).StateId))
+
+	// A file that arrives after the preview refuses the confirmation once.
+	// The preview then names the kind of problem and nothing from the file.
+	seen := preview(fresh, map[string]any{"recoveryKit": kit, "folder": shared})
+	broken := filepath.Join(created.Path, "acl", "00000007-0123456789abcdef.json")
+	if err := os.WriteFile(broken, []byte(`{"devices":[{"device_id":"planted","person":"Planted Person"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused(fresh, "recover", recover(seen.StateId), http.StatusConflict, "RECOVERY_STATE_CHANGED")
+	hinted := preview(fresh, map[string]any{"recoveryKit": kit, "folder": shared})
+	if hinted.Gaps != (openapi.AccessListGaps{MissingSignature: true}) || len(hinted.Devices) != 1 {
+		t.Errorf("with an unsigned file: %+v", hinted)
+	}
+	if err := os.WriteFile(broken+".sig", []byte("Planted Signature"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hinted = preview(fresh, map[string]any{"recoveryKit": kit, "folder": shared})
+	if hinted.Gaps != (openapi.AccessListGaps{InvalidFile: true}) {
+		t.Errorf("with an invalid file: %+v", hinted)
+	}
+	if strings.Contains(strings.ToLower(answers), "planted") || strings.Contains(answers, "0123456789abcdef") {
+		t.Error("an answer holds something from an unverified file")
+	}
+	code, text := fresh.call("recover", recover(hinted.StateId))
 	answers += text
 	if code != http.StatusOK || !strings.Contains(text, `"isAdmin":true`) {
 		t.Fatalf("recover on the new device: %d %s", code, text)

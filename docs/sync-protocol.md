@@ -2205,8 +2205,8 @@ or more if there are more authors, so that each author has at least one;
   device follows and the ends of all branches of an undecided fork, also of those
   the list leaves out. Each of these
   hashes covers all versions before it. Versions the root key already decided
-  against are not part of it. The ID stays on the device; it is not part of the
-  protocol between devices.
+  against are not part of it, but the ID also lists the hints described below.
+  The ID stays on the device; it is not part of the protocol between devices.
 - With this ID, the device signs only that state. It compares the ID when it
   reads the folder, before it changes anything, and again after a last reading of
   the ACL files directly before signing. If the state differs, or the folder
@@ -2236,8 +2236,53 @@ or more if there are more authors, so that each author has at least one;
 - For now the confirmation is optional in the API; without it the current state
   is signed unseen.
 
-**Limit:** the app cannot report a revocation this device does not know, for
-example one held back in the folder. The confirmation only guarantees that what
+**Hints that the access list may be wrong** (issue #545). The preview also
+reports what the folder and the versions this device remembers say about
+revocations that are missing from the list. Hints never block the recovery.
+- **Lost revocations.** Devices that are active in the list shown although a
+  valid version on a branch the root key decided against revoked them, for
+  example one that was held back in the folder until the kit had signed another
+  branch. During a fork this is reported for each branch. A device that was
+  removed after all is not reported. The app does not say that anything is wrong:
+  whoever used the kit may have chosen the other branch knowingly. It does not
+  repeat the revocation; a person decides that. A revocation on an undecided
+  branch is not lost: the fork shows it.
+  - Reported are the device, who signed such a version (each author once, with
+    its highest one, at most 20), and the time its clock gave the version, which
+    is not verified.
+  - The names of the device and of the author are those of the last version that
+    the list shown and the lost one both follow, as for the branches of a fork
+    ([§8.3](#83-concurrent-acl-edits)), and never those of the lost version. An
+    author that was not part of it is marked as new and listed last.
+- **Gaps.** The access list in the folder is recognizably incomplete. Four kinds
+  are told apart: a version without its signature, a signature without its
+  version, a version whose previous one is missing or not valid, and a file that
+  is damaged, forged or signed without authority. A file of a version that this
+  device already has as a valid one causes no hint, and neither do names that
+  match no pattern ([§6](#6-storage-layout)), such as conflict copies. Nothing
+  from the files is reported, as they could not be verified.
+- **Confirmation.** A hint that was not there in the preview refuses the
+  confirmation like another state. What counts is the kind of gap, and for lost
+  revocations the device; not the number of files or versions, and not who
+  signed them. A hint that is gone again refuses nothing. This applies until the
+  first root-signed version is written. Further ones that outweigh other branches
+  go by the versions alone, so that a broken file cannot leave the fork open
+  halfway.
+- **Who can delay a recovery.** Broken files that stay as they are refuse at most
+  four confirmations, one for each kind of gap, however many there are and
+  whatever devices they name. A lost revocation takes a version signed by an
+  admin device, also by a former one, based on a version in which it was an
+  admin; these refuse at most one confirmation for each device with access.
+  **Limit:** somebody who watches the folder can make a hint go away before each
+  preview, by deleting the file or by adding the missing one, and cause it again
+  after the preview. That can go on refusing confirmations. It is no new power:
+  whoever can write to the folder can also delete the access list, which prevents
+  the recovery as well. The person SHOULD then take away the other's access to the
+  folder, or pause the cloud client while using the kit.
+
+**Limit:** a file that is missing altogether and that nothing refers to cannot
+be noticed. The app cannot report a revocation this device does not know, for
+example one still held back in the folder. The confirmation only guarantees that what
 is signed is what was shown. That a device which should be gone is still listed as
 active can only be noticed by the person who reads the list. Without a fork the
 app has nothing to compare names and devices with, and during one the last common

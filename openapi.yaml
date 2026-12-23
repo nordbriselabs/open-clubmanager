@@ -1356,7 +1356,55 @@ components:
             Roles whose permissions differ from the default roles of the app,
             also if they were changed before the fork.
           items: { $ref: '#/components/schemas/AccessListRoleChange' }
+        lostRevocations:
+          type: array
+          description: |
+            Only in the recovery preview: devices that are active in the
+            branch although a revocation that lost named them.
+          items: { $ref: '#/components/schemas/AccessListLostRevocation' }
       required: [id, version, own, authorDeviceId, authors, authorsTruncated, createdAt, devices, nonDefaultRoles]
+    AccessListLostRevocation:
+      type: object
+      description: |
+        A device that is active in the access list shown although a valid
+        version revoked it. That version lies on a branch the recovery kit
+        decided against, which may have been intended: this is a hint and
+        blocks nothing. The names are those of the last version before the
+        branches parted, never those of the version that lost.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        revokedBy:
+          type: array
+          description: "Who signed such a version, each once; at most 20. Devices that were in the access list before the branches parted come first."
+          items: { $ref: '#/components/schemas/AccessListRevoker' }
+        revokedByTruncated: { type: boolean, description: There are more than listed. }
+      required: [deviceId, person, revokedBy, revokedByTruncated]
+    AccessListRevoker:
+      type: object
+      properties:
+        deviceId: { type: string, description: "Whole device id, or `root` for the recovery kit." }
+        person: { type: string, description: "Missing for the recovery kit, and for a device that only the lost branch knows." }
+        deviceName: { type: string }
+        new: { type: boolean, description: The device was not in the access list before the branches parted. }
+        revokedAt: { type: string, format: date-time, description: "Time of the author's clock, not verified. Missing if it is not a usable date." }
+      required: [deviceId, new]
+    AccessListGaps:
+      type: object
+      description: |
+        Whether the access list in the storage location is recognizably
+        incomplete, so that a revocation may be missing, for example because
+        it is not fully synced yet. Everybody with access to the location can
+        cause each of these: they are hints and block nothing. Nothing from
+        the files is returned, as they could not be verified. A file that is
+        gone and that nothing refers to is not noticed.
+      properties:
+        missingSignature: { type: boolean, description: A version is there without its signature. }
+        missingList: { type: boolean, description: A signature is there without its version. }
+        missingPrevious: { type: boolean, description: The version that another one follows is not there or not valid. }
+        invalidFile: { type: boolean, description: "A version or its signature is damaged, forged or signed without authority." }
+      required: [missingSignature, missingList, missingPrevious, invalidFile]
     AccessListAuthor:
       type: object
       properties:
@@ -1590,7 +1638,9 @@ components:
             The `stateId` of the preview (`POST /collaboration/recover/preview`)
             the person agreed to. The server reads the storage location again
             directly before signing. If the access list has changed since the
-            preview, or a competing version was added, it answers 409
+            preview, a competing version was added, or there is a hint the
+            preview did not show (another kind of `gaps`, or another device in
+            `lostRevocations`), it answers 409
             `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
             cleared. The storage location holds at most new copies of this
             device's own keys (docs/sync-protocol.md §17.5). Show the preview
@@ -1613,7 +1663,7 @@ components:
         know cannot be reported: only the person can notice that a device that
         should be removed is still active (docs/sync-protocol.md §17.5).
       properties:
-        stateId: { type: string, description: Names exactly this state in `confirmedState`. }
+        stateId: { type: string, description: Names exactly this state and its hints in `confirmedState`. }
         clubName: { type: string }
         version: { type: integer, format: int64, description: "Number of the access list in `devices`, 0 if there is none yet." }
         devices:
@@ -1630,7 +1680,15 @@ components:
             nothing.
           items: { $ref: '#/components/schemas/AccessListRoleChange' }
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
-      required: [stateId, clubName, version, devices]
+        lostRevocations:
+          type: array
+          description: |
+            Devices that are active in `devices` although a revocation that
+            lost named them. During a fork those of the chosen branch in
+            `aclFork` count instead.
+          items: { $ref: '#/components/schemas/AccessListLostRevocation' }
+        gaps: { $ref: '#/components/schemas/AccessListGaps' }
+      required: [stateId, clubName, version, devices, lostRevocations, gaps]
     LocalDataResponse:
       type: object
       properties:

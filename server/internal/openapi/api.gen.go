@@ -433,6 +433,10 @@ type AccessListBranch struct {
 	// Id Names the branch in `aclBranch`.
 	Id string `json:"id"`
 
+	// LostRevocations Only in the recovery preview: devices that are active in the
+	// branch although a revocation that lost named them.
+	LostRevocations *[]AccessListLostRevocation `json:"lostRevocations,omitempty"`
+
 	// NonDefaultRoles Roles whose permissions differ from the default roles of the app,
 	// also if they were changed before the fork.
 	NonDefaultRoles []AccessListRoleChange `json:"nonDefaultRoles"`
@@ -499,10 +503,63 @@ type AccessListFork struct {
 	Version int64 `json:"version"`
 }
 
+// AccessListGaps Whether the access list in the storage location is recognizably
+// incomplete, so that a revocation may be missing, for example because
+// it is not fully synced yet. Everybody with access to the location can
+// cause each of these: they are hints and block nothing. Nothing from
+// the files is returned, as they could not be verified. A file that is
+// gone and that nothing refers to is not noticed.
+type AccessListGaps struct {
+	// InvalidFile A version or its signature is damaged, forged or signed without authority.
+	InvalidFile bool `json:"invalidFile"`
+
+	// MissingList A signature is there without its version.
+	MissingList bool `json:"missingList"`
+
+	// MissingPrevious The version that another one follows is not there or not valid.
+	MissingPrevious bool `json:"missingPrevious"`
+
+	// MissingSignature A version is there without its signature.
+	MissingSignature bool `json:"missingSignature"`
+}
+
+// AccessListLostRevocation A device that is active in the access list shown although a valid
+// version revoked it. That version lies on a branch the recovery kit
+// decided against, which may have been intended: this is a hint and
+// blocks nothing. The names are those of the last version before the
+// branches parted, never those of the version that lost.
+type AccessListLostRevocation struct {
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+	Person     string  `json:"person"`
+
+	// RevokedBy Who signed such a version, each once; at most 20. Devices that were in the access list before the branches parted come first.
+	RevokedBy []AccessListRevoker `json:"revokedBy"`
+
+	// RevokedByTruncated There are more than listed.
+	RevokedByTruncated bool `json:"revokedByTruncated"`
+}
+
 // AccessListNames The names a branch gives a device, if they differ from the last common state.
 type AccessListNames struct {
 	DeviceName *string `json:"deviceName,omitempty"`
 	Person     string  `json:"person"`
+}
+
+// AccessListRevoker defines model for AccessListRevoker.
+type AccessListRevoker struct {
+	// DeviceId Whole device id, or `root` for the recovery kit.
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+
+	// New The device was not in the access list before the branches parted.
+	New bool `json:"new"`
+
+	// Person Missing for the recovery kit, and for a device that only the lost branch knows.
+	Person *string `json:"person,omitempty"`
+
+	// RevokedAt Time of the author's clock, not verified. Missing if it is not a usable date.
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
 }
 
 // AccessListRoleChange A role with other permissions. Without `before` the role is new,
@@ -1407,7 +1464,9 @@ type RecoverRequest struct {
 	// ConfirmedState The `stateId` of the preview (`POST /collaboration/recover/preview`)
 	// the person agreed to. The server reads the storage location again
 	// directly before signing. If the access list has changed since the
-	// preview, or a competing version was added, it answers 409
+	// preview, a competing version was added, or there is a hint the
+	// preview did not show (another kind of `gaps`, or another device in
+	// `lostRevocations`), it answers 409
 	// `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
 	// cleared. The storage location holds at most new copies of this
 	// device's own keys (docs/sync-protocol.md §17.5). Show the preview
@@ -1439,12 +1498,25 @@ type RecoveryPreview struct {
 	// devices of the chosen branch in `aclFork` count instead.
 	Devices []ClubDevice `json:"devices"`
 
+	// Gaps Whether the access list in the storage location is recognizably
+	// incomplete, so that a revocation may be missing, for example because
+	// it is not fully synced yet. Everybody with access to the location can
+	// cause each of these: they are hints and block nothing. Nothing from
+	// the files is returned, as they could not be verified. A file that is
+	// gone and that nothing refers to is not noticed.
+	Gaps AccessListGaps `json:"gaps"`
+
+	// LostRevocations Devices that are active in `devices` although a revocation that
+	// lost named them. During a fork those of the chosen branch in
+	// `aclFork` count instead.
+	LostRevocations []AccessListLostRevocation `json:"lostRevocations"`
+
 	// NonDefaultRoles Roles of the same access list whose permissions differ from the
 	// default roles of the app. Missing if `version` is 0. It blocks
 	// nothing.
 	NonDefaultRoles *[]AccessListRoleChange `json:"nonDefaultRoles,omitempty"`
 
-	// StateId Names exactly this state in `confirmedState`.
+	// StateId Names exactly this state and its hints in `confirmedState`.
 	StateId string `json:"stateId"`
 
 	// Version Number of the access list in `devices`, 0 if there is none yet.

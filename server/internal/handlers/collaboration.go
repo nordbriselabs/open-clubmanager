@@ -246,6 +246,10 @@ func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 		if roles := roleChanges(b.NonDefaultRoles); roles != nil {
 			branch.NonDefaultRoles = *roles
 		}
+		if b.LostRevocations != nil {
+			list := lostRevocations(b.LostRevocations)
+			branch.LostRevocations = &list
+		}
 		for _, x := range b.Authors {
 			branch.Authors = append(branch.Authors, openapi.AccessListAuthor{
 				DeviceId: x.DeviceID, Person: strPtr(x.Person), DeviceName: strPtr(x.DeviceName), New: x.New,
@@ -499,7 +503,30 @@ func (a *API) PreviewCollaborationRecovery(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, openapi.RecoveryPreview{
 		StateId: p.StateID, ClubName: p.ClubName, Version: int64(p.Version),
 		Devices: clubDevices(p.Devices), NonDefaultRoles: roleChanges(p.NonDefaultRoles), AclFork: toFork(p.Fork),
+		LostRevocations: lostRevocations(p.LostRevocations),
+		Gaps: openapi.AccessListGaps{
+			MissingSignature: p.Gaps.MissingSignature, MissingList: p.Gaps.MissingList,
+			MissingPrevious: p.Gaps.MissingPrevious, InvalidFile: p.Gaps.InvalidFile,
+		},
 	})
+}
+
+// lostRevocations is never nil.
+func lostRevocations(list []collab.LostRevocation) []openapi.AccessListLostRevocation {
+	out := make([]openapi.AccessListLostRevocation, 0, len(list))
+	for _, l := range list {
+		x := openapi.AccessListLostRevocation{
+			DeviceId: l.DeviceID, Person: l.Person, DeviceName: strPtr(l.DeviceName),
+			RevokedBy: []openapi.AccessListRevoker{}, RevokedByTruncated: l.Truncated,
+		}
+		for _, r := range l.By {
+			x.RevokedBy = append(x.RevokedBy, openapi.AccessListRevoker{
+				DeviceId: r.DeviceID, Person: strPtr(r.Person), DeviceName: strPtr(r.DeviceName), New: r.New, RevokedAt: r.At,
+			})
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {

@@ -23,9 +23,9 @@ var (
 	// read, or holds no club, where only its current content counts.
 	ErrFolderUnreadable = errors.New("club: the storage location cannot be read")
 	// ErrStateChanged is returned when the access list or its competing
-	// branches are no longer the ones the person confirmed. Nothing was
-	// signed; the folder holds at most a new copy of this device's own key
-	// (parkKey).
+	// branches are no longer the ones the person confirmed, or there is a
+	// hint they did not see. Nothing was signed; the folder holds at most a
+	// new copy of this device's own key (parkKey).
 	ErrStateChanged = errors.New("club: the access list has changed since it was shown; check it again")
 )
 
@@ -36,6 +36,7 @@ func unreadable(err error) error { return fmt.Errorf("%w: %w", ErrFolderUnreadab
 type folderState struct {
 	*acl.Resolution
 	cands []acl.Candidate
+	alone unpaired
 	// read is set if the folder itself held the club and ACL files. Without
 	// it the state rests on what this device remembers alone.
 	read bool
@@ -65,12 +66,12 @@ func (s *folderState) ends() []string {
 	return out
 }
 
-// id names the state: the version this device follows and every branch of an
-// undecided fork, also those a list for the person leaves out. Each hash
-// covers all versions before it. Versions the root key already decided
-// against are not part of it: they change neither the access list nor what
-// can be chosen.
-func (s *folderState) id() string {
+// versionsID names the versions of the state: the one this device follows and
+// every branch of an undecided fork, also those a list for the person leaves
+// out. Each hash covers all versions before it. Versions the root key already
+// decided against are not part of it: they change neither the access list nor
+// what can be chosen. If one revoked a device, that is a hint (see id).
+func (s *folderState) versionsID() string {
 	head := ""
 	if h := s.head(); h != nil {
 		head = h.Hash()
@@ -80,7 +81,7 @@ func (s *folderState) id() string {
 
 // RecoveryState is what a person checks before the recovery kit is used.
 type RecoveryState struct {
-	// ID names exactly this state for Confirmed.
+	// ID names exactly this state and its hints for Confirmed.
 	ID       string
 	ClubName string
 	// Head is the version this device follows; during a fork that may be the
@@ -88,6 +89,22 @@ type RecoveryState struct {
 	Head *acl.Version
 	// Fork is the undecided fork, or nil.
 	Fork *acl.Fork
+	// Gaps says whether the access list in the folder is recognizably
+	// incomplete.
+	Gaps Gaps
+
+	chain []*acl.Version
+	lost  *acl.Lost
+}
+
+// LostRevocations returns the devices that are active in Head, or in the
+// given branch of the fork, although a version the root key decided against
+// revoked them.
+func (st *RecoveryState) LostRevocations(branch *acl.Tip) []acl.LostRevocation {
+	if branch != nil {
+		return st.lost.Revocations(branch.Line)
+	}
+	return st.lost.Revocations(st.chain)
 }
 
 func (s *folderState) recovery(g *acl.Genesis) (*RecoveryState, error) {
@@ -97,7 +114,10 @@ func (s *folderState) recovery(g *acl.Genesis) (*RecoveryState, error) {
 	case s.head() == nil && s.Fork == nil:
 		return nil, ErrNotMember
 	}
-	return &RecoveryState{ID: s.id(), ClubName: g.Name, Head: s.head(), Fork: s.Fork}, nil
+	lost := s.Lost()
+	return &RecoveryState{
+		ID: s.id(), ClubName: g.Name, Head: s.head(), Fork: s.Fork, Gaps: s.gaps(lost), chain: s.Chain, lost: lost,
+	}, nil
 }
 
 // PreviewRecovery reads the folder anew and returns the access list Recover
@@ -149,7 +169,7 @@ func openFolder(ctx context.Context, tr transport.Transport, kitText string) (*C
 		return nil, nil, nil, err
 	}
 	s := &folderState{}
-	if s.cands, err = c.remoteCandidates(ctx); err == nil {
+	if s.cands, s.alone, err = c.remoteCandidates(ctx); err == nil {
 		s.read = len(s.cands) > 0
 		s.Resolution, err = acl.Resolve(g, s.cands, nil)
 	}
@@ -165,7 +185,8 @@ type RecoverOption func(*recovery)
 
 // Confirmed lets the root key sign only the state with the ID a preview
 // returned (RecoveryState.ID). The folder is read again directly before
-// signing; if the state differs by then, the recovery fails with
+// signing; if the state differs by then, or there is a hint the person did not
+// see (RecoveryState.Gaps and LostRevocations), the recovery fails with
 // ErrStateChanged, and with ErrFolderUnreadable if the folder cannot be read.
 //
 // If further versions are needed to outweigh competing branches, none is
@@ -205,7 +226,10 @@ func newRecovery(opts []RecoverOption) *recovery {
 }
 
 // check fails unless s is the state the person confirmed or, after a version
-// was published, that state with only this device's versions added.
+// was published, that state with only this device's versions added. Hints
+// count only until then: the first version decided what they are about, and a
+// file that anybody with access to the folder can write must not leave the
+// fork open halfway.
 func (r *recovery) check(s *folderState) error {
 	if r == nil || !r.confirmed {
 		return nil
@@ -214,7 +238,7 @@ func (r *recovery) check(s *folderState) error {
 		return ErrFolderUnreadable
 	}
 	ends := s.ends()
-	if r.known == nil && s.id() != r.state ||
+	if r.known == nil && !s.confirmedBy(r.state) ||
 		r.known != nil && slices.ContainsFunc(ends, func(h string) bool { return !r.known[h] }) {
 		return ErrStateChanged
 	}
