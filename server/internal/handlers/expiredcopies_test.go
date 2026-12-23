@@ -97,12 +97,15 @@ func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
 // The name comes from the code that makes the copy, not only from the test.
 func TestRemoveExpiredCopiesFindsDiscardedBackupOfARestore(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
-	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
-	createFiles(t, dir, filepath.Base(backup), filepath.Base(backup)+"-wal")
-	discardRestoredBackup(dbPath, backup, daysAgo(31))
+	path, err := restoredBackupPath(dbPath, daysAgo(31))
+	if err != nil {
+		t.Fatal(err)
+	}
 	kept := discardedRestoreName(daysAgo(31))
-	assertExist(t, dir, kept, kept+"-wal")
-	assertGone(t, dir, filepath.Base(backup), filepath.Base(backup)+"-wal")
+	if path != filepath.Join(dir, kept) {
+		t.Fatalf("copy named %s, want %s", path, kept)
+	}
+	createFiles(t, dir, kept, kept+"-wal")
 
 	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
@@ -110,38 +113,23 @@ func TestRemoveExpiredCopiesFindsDiscardedBackupOfARestore(t *testing.T) {
 }
 
 // A taken name is never overwritten: the next millisecond is used.
-func TestDiscardRestoredBackupKeepsTakenName(t *testing.T) {
+func TestRestoredBackupPathSkipsTakenNames(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "club.db")
 	now := time.Date(2026, 12, 15, 10, 15, 0, 123e6, time.UTC)
-	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
-	taken := discardedRestoreName(now)
-	createFiles(t, dir, filepath.Base(backup), taken+"-wal")
+	createFiles(t, dir, discardedRestoreName(now)+"-wal", discardedRestoreName(now.Add(time.Millisecond))+".tmp")
 
-	discardRestoredBackup(dbPath, backup, now)
+	path, err := restoredBackupPath(dbPath, now)
 
-	assertExist(t, dir, discardedRestoreName(now.Add(time.Millisecond)), taken+"-wal")
-	assertGone(t, dir, filepath.Base(backup), taken)
-}
-
-// A failed rename is logged with file names only and leaves the backup where
-// it is; it never stops the rollback, which goes on regardless.
-func TestDiscardRestoredBackupLogsFailedRename(t *testing.T) {
-	dir := t.TempDir()
-	backup := filepath.Join(dir, "club.pre-migration-v00019-20261215-101500.123.db")
-	createFiles(t, dir, filepath.Base(backup))
-	logged := captureLog(t)
-
-	// The target folder does not exist, so the rename fails.
-	discardRestoredBackup(filepath.Join(dir, "missing", "club.db"), backup, time.Now())
-
-	assertExist(t, dir, filepath.Base(backup))
-	out := logged.String()
-	if !strings.Contains(out, "could not move") || !strings.Contains(out, filepath.Base(backup)) {
-		t.Errorf("failure not logged: %q", out)
+	if want := filepath.Join(dir, discardedRestoreName(now.Add(2*time.Millisecond))); err != nil || path != want {
+		t.Errorf("restoredBackupPath = %s, %v; want %s", path, err, want)
 	}
-	if strings.Contains(out, dir) {
-		t.Errorf("log names the directory: %q", out)
+
+	for i := range maxDiscardNameTries {
+		createFiles(t, dir, discardedRestoreName(now.Add(time.Duration(i)*time.Millisecond)))
+	}
+	if path, err := restoredBackupPath(dbPath, now); err == nil {
+		t.Errorf("restoredBackupPath = %s although every name is taken", path)
 	}
 }
 

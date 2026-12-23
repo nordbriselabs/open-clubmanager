@@ -367,23 +367,23 @@ so one `Open` never rotates away the backup another one is about to migrate
 from. The cleanup of leftover temporary copies (`removeLeftoverTempBackups`,
 see below) runs earlier in `Open`, outside `migrateMu`.
 
-A restore (`handlers.swapInRestored`) opens the restored database at the path
-of the current one with `db.OpenDeferringRotation`: it migrates and backs up
-like `Open`, but does not rotate. It returns the backup it wrote, also when
-opening fails after writing it, and calls its `Rotate` (under `migrateMu`)
-only after the sync state was carried over and the switch is final. If the
-restore is rolled back (opening the restored database or carrying the sync
-state over failed), the previous database is back in place and no older
-pre-migration backup was deleted. The backup of the restored database written
-on open holds the restored data under the previous database's name and the
-newest time stamp of its schema version, so the next update would keep it as
-the newest backup of that version and rotate away the previous database's own
-backup from before its update. The rollback therefore renames it, with its
-`-wal`, `-shm` and `-journal` files, to `club.db.discarded-restore-<stamp>`
-(`handlers.discardRestoredBackup`), outside the pre-migration pattern; it
-expires after 30 days like the other copies of a restore (see below). Nothing
-is deleted at that point. A failed rename is logged with file names only and
-does not fail the rollback; the backup then stays in the rotation.
+A restore (`handlers.swapInRestored`) migrates the unpacked backup while it is
+still a staging file (`club.db.restore-<digits>`), with `db.OpenRestored`: it
+backs up and migrates like `Open`, but does not rotate, and writes the copy
+from before the migration (also of a legacy database) to
+`club.db.discarded-restore-<stamp>` (`handlers.restoredBackupPath`). This copy
+holds the restored data, not that of the current database. Under a
+pre-migration name of the current database, the next update after a failed or
+interrupted restore would keep it as the newest backup of its schema version
+and rotate away the current database's own backup from before its update. Only
+once the switch is final, `RestoredBackup.Adopt` gives it its automatic name
+(`.pre-migration-` or `.pre-uuid-`, with the time it was written, without
+replacing a file) and, for a pre-migration backup, rotates under `migrateMu`.
+If the restore fails or is cut off before that, or the copy cannot be renamed,
+no older backup is deleted and the copy expires after 30 days like the other
+copies of a restore (see below). Its unfinished form
+(`club.db.discarded-restore-<stamp>.tmp`) is deleted on the next start
+(`handlers.RemoveRestoreStaging`).
 
 A backup the user opened in place as a database (database switch) still has a
 backup name of the original database and is rotated like any other. The user
@@ -454,7 +454,7 @@ Names are shown for `club.db`; time stamps are UTC.
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | an interrupted restore: files of the previous database (`keepLeftovers`) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`RecoverInterruptedRestore`) | 30 days |
-| `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a rolled-back restore: the pre-migration backup of the restored database (`discardRestoredBackup`) | 30 days |
+| `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore of an older backup: the restored database from before its migration (`restoredBackupPath`); renamed after a successful switch, so it stays only after a failed or interrupted restore | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
 
@@ -475,6 +475,25 @@ last, stopping at the first failure). Rules:
   next start tries again.
 
 See `server/internal/handlers/prerestore.go`.
+
+A restore never puts a database in place that is not finished. In this order
+(`handlers.swapInRestored`), the current database is closed and its sync state
+read; the staging file is migrated, gets that sync state, is checkpointed
+completely into its main file, closed and flushed (`db.CloseFlushed`); the
+current database is moved to `club.db.restore-old`; the staging file is renamed
+to `club.db` and opened; and only when the renames are flushed too,
+`club.db.restore-old` is deleted. If that flush fails, it is kept as
+`club.db.restore-old-<stamp>` instead. After a crash or power loss, the next start
+finds one of these states before it opens the database:
+
+- `club.db` without `club.db.restore-old`: the previous database, untouched, or
+  the finished restored one. Staging files with their `-wal`, `-shm` and
+  `-journal` files are deleted (`RemoveRestoreStaging`).
+- `club.db.restore-old` without `club.db`: the previous database is moved back
+  (`RecoverInterruptedRestore`).
+- both: the switch is finished, sync state included
+  (`docs/sync-protocol.md` §8.4). `club.db` is used; `club.db.restore-old` is a
+  leftover that the next restore renames to `club.db.restore-old-<stamp>`.
 
 ## Adding a migration
 
