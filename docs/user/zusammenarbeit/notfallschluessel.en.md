@@ -37,7 +37,7 @@ The emergency key stays valid; keep it safe again.
 
 ## After removing a board device
 
-If a **board device** was lost or stolen, or you no longer trust its owner, keep to this order:
+If you remove a **board device**, keep to this order. You can skip step 2 only if the device is still there and you trust its owner.
 
 1. **Remove the device** under [People & devices](personen-geraete.md#removing-a-device).
 2. **Take away the person's access to the shared folder**, at your cloud provider or in your network. This isn't done in Open ClubManager. For a stolen device this means: change the password of the cloud account and sign the device out there.

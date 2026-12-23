@@ -37,7 +37,7 @@ Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 
 ## Nach dem Entfernen eines Vorstandsgeräts
 
-Ging ein **Vorstandsgerät** verloren, wurde es gestohlen oder vertraut ihr seinem Besitzer nicht mehr, haltet diese Reihenfolge ein:
+Entfernt ihr ein **Vorstandsgerät**, haltet diese Reihenfolge ein. Schritt 2 könnt ihr nur auslassen, wenn das Gerät noch da ist und ihr seinem Besitzer vertraut.
 
 1. **Gerät entfernen** unter [Personen & Geräte](personen-geraete.md#gerat-entfernen).
 2. **Der Person den Zugriff auf den gemeinsamen Ordner entziehen**, bei eurem Cloud-Anbieter oder im Netzwerk. Das geht nicht über Open ClubManager. Bei einem gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden.
