@@ -59,6 +59,10 @@ func CleanPath(p string) string {
 // schema version newer than this build knows is refused with ErrSchemaTooNew.
 // After the migrations succeeded, old pre-migration backups are rotated
 // (rotatePreMigrationBackups).
+//
+// If path is a symbolic link, all of this happens at its target (Locate), and
+// changes in a journal next to the link are taken over first
+// (TakeOverLinkJournal). A link that cannot be followed is an ErrLink.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return open(ctx, path, nil)
 }
@@ -144,10 +148,22 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	if path == "" || path == "." {
 		return nil, errors.New("database path is empty")
 	}
+	loc, err := Locate(path)
+	if err != nil {
+		return nil, err
+	}
+	// Before anything reads the database, since its last changes may be there.
+	if err := TakeOverLinkJournal(ctx, loc); err != nil {
+		return nil, err
+	}
+	path = loc.Path
 	// Temporary copies a crash left behind hold all data in clear text. They
 	// go first, before anything can fail or a new backup is written, unless
 	// one may be the only backup from before a migration.
 	removeLeftoverTempBackups(ctx, path)
+	if len(loc.Links) > 0 {
+		removeLeftoverTempBackupsNamed(ctx, loc.Links[0], path)
+	}
 	// A database a newer app version has migrated is never migrated or
 	// written by this one. The check runs before the connection below, whose
 	// pragmas (journal_mode) would already change the file.
@@ -196,7 +212,7 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 		db.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	if err := migrate(ctx, db, path, restored); err != nil {
+	if err := migrate(ctx, db, loc, restored); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -342,7 +358,8 @@ func slashPathURI(p string, windows bool) string {
 // migrate applies the pending migrations to db after writing the copy made
 // before them. Old pre-migration backups are rotated unless restored is set
 // (see OpenRestored).
-func migrate(ctx context.Context, db *sql.DB, path string, restored *restoredTarget) error {
+func migrate(ctx context.Context, db *sql.DB, loc Location, restored *restoredTarget) error {
+	path := loc.Path
 	legacy, err := hasLegacySchema(ctx, db)
 	if err != nil {
 		return err
@@ -393,6 +410,9 @@ func migrate(ctx context.Context, db *sql.DB, path string, restored *restoredTar
 	// Only after every migration succeeded: a failed update deletes nothing.
 	if backup != "" {
 		rotatePreMigrationBackups(path, backup)
+		if len(loc.Links) > 0 {
+			rotateBesideLink(loc.Links[0], path, backup)
+		}
 	}
 
 	if legacy {

@@ -533,6 +533,43 @@ start opens no database; the setup, a switch to that path and a restore try agai
 and otherwise fail without opening or creating a database there; and the path
 check (`validateSQLitePath`) never leaves a file at the path.
 
+### If the database path is a symbolic link
+
+The path in `config.json` stays the one the user chose. `db.Locate` follows it,
+also through several links, relative ones and to a file that does not exist
+yet, and everything above happens next to the target and with its name: start,
+restore, switch, path check, and the copy before a join
+(`collab.backupLocalData`). A path that is not a link itself stays as it is,
+even if one of its folders is a link. A link in a circle, or to a missing
+folder, is an `ErrLink`: nothing is opened, created, moved or deleted. Only the
+folder `keys` with the device keys stays next to the configured path.
+
+- **Restore.** The link is never moved. Before the copy is made, the open
+  database must still be the file the link leads to (`checkLinkedDatabase`);
+  otherwise the restore would replace a file it has no copy of, and is refused.
+- **Journal next to the link.** On Windows, SQLite puts the journal next to the
+  path it is given, so earlier versions left it next to the link after a crash.
+  Before the database is read, `db.TakeOverLinkJournal` checks on a copy that the
+  `-wal` and the database are intact together. The `-wal` must not be older than
+  the database, or the database must already hold all of it, and the database
+  must have no journal of its own. The `-wal` is then copied next to the database
+  and flushed, and the file next to the link is renamed to
+  `<link>.restore-failed-<stamp>-wal`, which expires. In every other case, also
+  for a `-journal`, it is an `ErrLinkJournal` and nothing is changed.
+- **Files of earlier versions next to the link.** They worked next to the link
+  and moved the link itself to `<link>.restore-old`. If they were cut off then,
+  the link is moved back first and then followed. Copies next to the configured
+  link expire and rotate by the rules above, and staging files are deleted.
+  Another database aside there (`<link>.restore-old`) is never moved over the
+  link; while there is no database at the target, it may be the only copy, and
+  none is created (`ErrPreviousDatabaseAside`).
+- The file a link leads to is never cleaned up, even if its name is that of a
+  copy of the database at the link (`isDatabaseFile`).
+
+Earlier versions replaced the link by the restored database and left the
+previous one at the target. The app does not delete it, since it cannot tell
+whose it is; the update notes ask the user to look for it.
+
 ## Adding a migration
 
 1. Add `server/internal/db/migrations/000NN_description.sql` with

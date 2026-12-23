@@ -136,4 +136,9 @@ So geht Open ClubManager dabei vor:
     2. Kopiere zuerst **alle** Dateien des Ordners an einen sicheren Ort. Sie enthalten Mitglieder- und Bankdaten.
     3. Verschiebe die leere `clubmanager.db` und die Dateien `clubmanager.db-wal`, `clubmanager.db-shm` und `clubmanager.db-journal`, soweit vorhanden, in einen anderen Ordner. Lass alle Dateien mit `.restore-old` im Namen liegen.
     4. Starte Open ClubManager. Es holt die bisherige Datenbank zurück. Prüfe, ob deine letzten Änderungen da sind, und behalte die Kopien, bis alles stimmt.
+- Ist der eingestellte Datenbankpfad ein **symbolischer Link**, etwa auf ein verschlüsseltes Laufwerk, arbeitet Open ClubManager mit der Datei, auf die er zeigt:
+    - Alle Kopien liegen **dort** und heißen wie diese Datei, nicht wie der Link. Der Link bleibt auch beim Einspielen einer Sicherung erhalten. Nur der Unterordner `keys` mit den Schlüsseln der Zusammenarbeit liegt weiter neben dem Link.
+    - Kopien, die eine frühere Version neben dem Link angelegt hat, werden nach denselben Regeln gelöscht.
+    - Führt der Link im Kreis oder fehlt der Ordner, auf den er zeigt (etwa weil das Laufwerk nicht verbunden ist), öffnet Open ClubManager keine Datenbank und legt keine an. Verbinde das Laufwerk und starte Open ClubManager neu.
+    - Liegt neben dem **Link** eine Datei mit der Endung `-wal` oder `-journal`, kann sie deine letzten Änderungen enthalten. Open ClubManager übernimmt eine `-wal`-Datei beim Start, wenn sie sicher zur Datenbank passt, und hebt sie danach 30 Tage unter einem Namen mit `.restore-failed-` auf. Sonst öffnet es die Datenbank nicht und ändert nichts. Kopiere dann zuerst die Datenbank und diese Datei an einen sicheren Ort und lösche keine von beiden.
 - Willst du eine dieser Kopien länger aufheben, verschiebe sie samt ihrer `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.

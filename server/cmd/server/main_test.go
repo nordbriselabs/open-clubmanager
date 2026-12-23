@@ -232,6 +232,62 @@ func TestStartWaitsForThePort(t *testing.T) {
 	}
 }
 
+// The configured path is a link (#595): the start works at its target, and if
+// it cannot follow the link, it creates and changes nothing.
+func TestStartThroughLink(t *testing.T) {
+	for name, tc := range map[string]struct {
+		target string // of the link, relative to its folder
+		opens  bool
+	}{
+		"previous database aside at the target": {filepath.Join("data", "club.db"), true},
+		"circle":                                {"club.db", false},
+		"folder of the target missing":          {filepath.Join("missing", "club.db"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			data := filepath.Join(dir, "data")
+			if err := os.Mkdir(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{"club.db.restore-old": databaseBytes(t)}
+			writeFiles(t, data, files)
+			link := filepath.Join(dir, "club.db")
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Fatal(err)
+			}
+
+			port := freePort(t)
+			stop, result := start(t, testConfig(t, port, link), 0)
+			waitUntilTaken(t, port)
+			body, err := setupStatus(port)
+			if err != nil || strings.Contains(body, `"databaseConfigured":true`) != tc.opens {
+				t.Errorf("setup status = %q, %v; want the database open: %v", body, err, tc.opens)
+			}
+			stop <- syscall.SIGTERM
+			if err := waitFor(t, result); err != nil {
+				t.Errorf("run: %v", err)
+			}
+
+			if to, err := os.Readlink(link); err != nil || to != tc.target {
+				t.Errorf("link = %q, %v; want %q", to, err, tc.target)
+			}
+			if tc.opens {
+				if _, err := os.Stat(filepath.Join(data, "club.db")); err != nil {
+					t.Errorf("the previous database was not moved back: %v", err)
+				}
+				return
+			}
+			if got := readFiles(t, data); !maps.Equal(got, files) {
+				t.Errorf("the start changed files: %s", describe(files, got))
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 2 {
+				t.Errorf("files next to the link: %v, %v; want only the link and the folder", entries, err)
+			}
+		})
+	}
+}
+
 // The port is taken before the database is opened, but a request that arrives
 // in between is only answered when the start is finished.
 func TestRequestsWaitForTheStart(t *testing.T) {

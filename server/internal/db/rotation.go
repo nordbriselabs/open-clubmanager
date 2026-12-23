@@ -125,7 +125,9 @@ func rotatePreMigrationBackups(path, keep string) {
 		if e.Name() == kept.name || !e.Type().IsRegular() {
 			continue
 		}
-		if b, ok := parsePreMigrationBackup(path, e.Name()); ok {
+		// If path is a link (rotateBesideLink), it may lead to a file with such
+		// a name.
+		if b, ok := parsePreMigrationBackup(path, e.Name()); ok && !SameFile(filepath.Join(dir, e.Name()), path) {
 			backups = append(backups, b)
 		}
 	}

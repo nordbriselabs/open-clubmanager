@@ -430,6 +430,32 @@ func TestJoinWithLocalData(t *testing.T) {
 	}
 }
 
+// The copy made before a join is not encrypted. If the database path is a link,
+// it goes next to the database, which may be on an encrypted drive (#595).
+func TestJoinThroughLinkKeepsCopyAtTarget(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	if _, err := n.conn.Exec(`INSERT INTO groups (id, name, created_at, updated_at) VALUES ('g1', 'Jugend', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	target := n.path
+	n.path = filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(target, n.path); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := n.svc.HasLocalData(ctx); err != nil || !has { // uses the database
+		t.Fatalf("HasLocalData = %v, %v", has, err)
+	}
+	copyPath, _, err := n.svc.backupLocalData(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atTarget, err := filepath.Glob(filepath.Join(filepath.Dir(target), "clubmanager-vor-beitritt-*.db"))
+	if err != nil || len(atTarget) != 1 || !db.SameFile(atTarget[0], copyPath) {
+		t.Errorf("copies next to the database: %v, %v; want %s", atTarget, err, copyPath)
+	}
+}
+
 func TestCheckFolderKinds(t *testing.T) {
 	dir := t.TempDir()
 	nc := filepath.Join(dir, "Nextcloud", "Verein")

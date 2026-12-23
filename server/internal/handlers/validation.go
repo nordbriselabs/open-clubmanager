@@ -35,7 +35,14 @@ func validateSQLitePath(raw string) openapi.ValidationResponse {
 	if strings.TrimSpace(raw) == "" {
 		return invalid("error.emptypath")
 	}
-	path := dbpkg.CleanPath(strings.TrimSpace(raw))
+	// The database is at the target of a link.
+	loc, err := dbpkg.Locate(strings.TrimSpace(raw))
+	if errors.Is(err, os.ErrNotExist) {
+		return invalid("error.parentdirnotfound")
+	} else if err != nil {
+		return invalid("error.notwritable")
+	}
+	path := loc.Path
 
 	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
 		return invalid("error.parentdirnotfound")

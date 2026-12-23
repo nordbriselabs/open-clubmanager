@@ -1,0 +1,381 @@
+package db
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// The configured database path can be a symbolic link. The app then works with
+// the file at its target: SQLite keeps the journal there (except on Windows,
+// if it is given the link), and a restore must replace that file, not the
+// link. Locate is the one place that follows the link; only the path the user
+// chose is saved.
+
+// ErrLink: the database path is a link that cannot be followed. No database may
+// be opened or created, and no file moved.
+var ErrLink = errors.New("the link at the database path cannot be followed")
+
+// ErrLinkJournal: journal files next to the link may hold the last changes of
+// the database and could not be safely taken over. The database must not be
+// opened without them.
+var ErrLinkJournal = errors.New("journal files next to the link of the database could not be taken over, nothing was changed")
+
+// maxLinks bounds how many links in a row Locate follows, like Linux does.
+const maxLinks = 40
+
+// Location is where a configured database path leads.
+type Location struct {
+	// Path is the database file itself, whether it exists or not.
+	Path string
+	// Links are the links that lead to it, the configured one first. Empty if
+	// the configured path is not a link.
+	Links []string
+}
+
+// Locate follows the link at the configured path p, also to a file that does
+// not exist yet. A path that is not a link itself stays as CleanPath returns
+// it, whatever its folders are. The error is an ErrLink, which wraps
+// fs.ErrNotExist if a folder is missing; it names files without their
+// directory.
+func Locate(p string) (Location, error) {
+	loc := Location{Path: CleanPath(p)}
+	for {
+		info, err := os.Lstat(loc.Path)
+		if err != nil && len(loc.Links) > 0 && !errors.Is(err, fs.ErrNotExist) {
+			return Location{}, fmt.Errorf("%w: %s: %w", ErrLink, filepath.Base(loc.Path), withoutPath(err))
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			return loc, nil
+		}
+		link := loc.Path
+		if len(loc.Links) == maxLinks {
+			return Location{}, fmt.Errorf("%w: %s leads in a circle", ErrLink, filepath.Base(loc.Links[0]))
+		}
+		loc.Links = append(loc.Links, link)
+		if loc.Path, err = followLink(link); err != nil {
+			return Location{}, fmt.Errorf("%w: %s: %w", ErrLink, filepath.Base(link), withoutPath(err))
+		}
+	}
+}
+
+// followLink returns where the link at path leads. The folder must exist, the
+// file need not.
+func followLink(path string) (string, error) {
+	to, err := os.Readlink(path)
+	if err != nil {
+		return "", err
+	}
+	// Not filepath.Join: it would drop "folder/.." although folder may be a
+	// link. EvalSymlinks follows the parts one by one.
+	switch {
+	case filepath.IsAbs(to):
+	case to != "" && os.IsPathSeparator(to[0]): // Windows: on the same drive
+		to = filepath.VolumeName(path) + to
+	default:
+		to = filepath.Dir(path) + string(filepath.Separator) + to
+	}
+	dir, name := filepath.Split(to)
+	if name == "" || name == "." || name == ".." {
+		return "", errors.New("it leads to a folder")
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return "", fmt.Errorf("folder of its target: %w", withoutPath(err))
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("the folder of its target is a file")
+	}
+	return filepath.Join(dir, name), nil
+}
+
+// KeptJournalInfix and CopyStampLayout make up the name under which a journal
+// file is kept out of the way: "<database file name>.restore-failed-<stamp>"
+// and the ending of the journal. The app deletes it after 30 days
+// (handlers.RemoveExpiredCopies).
+const (
+	KeptJournalInfix = ".restore-failed-"
+	CopyStampLayout  = "20060102-150405.000"
+)
+
+// renameJournal renames the journal next to a link; a variable so tests can
+// make it fail.
+var renameJournal = os.Rename
+
+// TakeOverLinkJournal moves the changes of a journal file that lies next to a
+// link of loc to the database at the target. On Windows, SQLite puts the
+// journal next to the link if it is given the link, as earlier versions did, so
+// after a crash the last changes are only there. The database must not be open.
+//
+// It takes over a -wal only if the database has none of its own, together with
+// it is intact, and has not changed after it, or already holds everything in it.
+// The journal is copied next to the database, flushed, and only then renamed
+// to a name with a time stamp next to the link, where it expires. In all other
+// cases, also for a rollback journal, nothing is changed and the error is an
+// ErrLinkJournal.
+func TakeOverLinkJournal(ctx context.Context, loc Location) error {
+	var found []string // links with a journal that may hold changes
+	for _, link := range loc.Links {
+		for _, suffix := range []string{"-wal", "-journal"} {
+			info, err := os.Lstat(link + suffix)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("%w: %s: %w", ErrLinkJournal, filepath.Base(link+suffix), withoutPath(err))
+			}
+			if SameFile(link+suffix, loc.Path+suffix) || info.Mode().IsRegular() && info.Size() == 0 {
+				continue // the journal at the target itself, or nothing in it
+			}
+			if suffix == "-journal" || !info.Mode().IsRegular() {
+				return fmt.Errorf("%w: %s", ErrLinkJournal, filepath.Base(link+suffix))
+			}
+			found = append(found, link)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	if len(found) > 1 {
+		return fmt.Errorf("%w: there is more than one", ErrLinkJournal)
+	}
+	if err := takeOverWAL(ctx, found[0], loc.Path); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrLinkJournal, filepath.Base(found[0]+"-wal"), withoutPath(err))
+	}
+	return nil
+}
+
+func takeOverWAL(ctx context.Context, link, path string) error {
+	source, dest := link+"-wal", path+"-wal"
+	copied, err := journalCopied(source, path)
+	if err != nil {
+		return err
+	}
+	if !copied {
+		if err := checkWALFits(ctx, path, source); err != nil {
+			return err
+		}
+		if err := copyNoReplace(source, dest); err != nil {
+			return err
+		}
+	}
+	kept := link + KeptJournalInfix + now().UTC().Format(CopyStampLayout)
+	err = ensureMissing(kept + "-wal")
+	if err == nil {
+		err = renameJournal(source, kept+"-wal")
+	}
+	if err != nil {
+		if !copied {
+			// It was not there before.
+			if err := os.Remove(dest); err != nil {
+				log.Printf("db: could not remove %s again: %v", filepath.Base(dest), withoutPath(err))
+			}
+		}
+		return err
+	}
+	// Only an index, which SQLite builds again.
+	_ = renameJournal(link+"-shm", kept+"-shm")
+	if err := syncBackupDir(filepath.Dir(link)); err != nil {
+		log.Printf("db: flush of the directory of the link failed: %v", withoutPath(err))
+	}
+	log.Printf("db: journal %s next to the link taken over to the database, the old file is kept as %s", filepath.Base(source), filepath.Base(kept+"-wal"))
+	return nil
+}
+
+// journalCopied reports whether an earlier takeOverWAL already copied source
+// next to the database at path and was cut off then. Any other journal file of
+// the database is an error.
+func journalCopied(source, path string) (bool, error) {
+	if exists(path + "-journal") {
+		return false, errors.New("the database has a journal of its own")
+	}
+	if !exists(path + "-wal") {
+		return false, nil
+	}
+	same, err := sameContent(source, path+"-wal")
+	if err != nil {
+		return false, err
+	}
+	if !same {
+		return false, errors.New("the database has a journal of its own")
+	}
+	return true, nil
+}
+
+// checkWALFits checks on a copy that the database at path with the WAL file wal
+// is intact. If the database changed after wal, it must already hold all of it:
+// a WAL file from before those changes would undo them.
+func checkWALFits(ctx context.Context, path, wal string) error {
+	main, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if err := checkHeader(path); err != nil {
+		return err
+	}
+	journal, err := os.Stat(wal)
+	if err != nil {
+		return err
+	}
+	// The name is that of a staging file of a restore, which the next start
+	// deletes after a crash (handlers.RemoveRestoreStaging).
+	tmp, err := copyToTemp(path, path)
+	if err != nil {
+		return err
+	}
+	defer removeBackup(tmp)
+	if err := copyInto(wal, tmp+"-wal", os.O_CREATE|os.O_EXCL); err != nil {
+		return err
+	}
+	if err := foldWAL(ctx, tmp); err != nil {
+		return err
+	}
+	if !main.ModTime().After(journal.ModTime()) {
+		return nil
+	}
+	same, err := sameContent(path, tmp)
+	if err != nil {
+		return err
+	}
+	if !same {
+		return errors.New("the database was changed without it")
+	}
+	return nil
+}
+
+// foldWAL writes the WAL of the database copy at path into it and checks that
+// the result is intact.
+func foldWAL(ctx context.Context, path string) error {
+	q := url.Values{}
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", "cell_size_check(1)")
+	conn, err := sql.Open("sqlite", path+"?"+q.Encode())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	if err := checkIntegrity(ctx, conn); err != nil {
+		return err
+	}
+	if err := CheckpointWAL(ctx, conn); err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+// copyNoReplace copies the file at source to dest, flushed to disk and under
+// that name only when it is complete. An existing dest is an error.
+func copyNoReplace(source, dest string) error {
+	tmp, err := copyToTemp(source, strings.TrimSuffix(dest, "-wal"))
+	if err != nil {
+		return err
+	}
+	if err := moveNoReplace(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := syncBackupDir(filepath.Dir(dest)); err != nil {
+		_ = os.Remove(dest)
+		return err
+	}
+	return nil
+}
+
+// copyToTemp copies the file at source to a new staging file of the database
+// at path and flushes it.
+func copyToTemp(source, path string) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".restore-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	if err = f.Close(); err == nil {
+		err = copyInto(source, tmp, os.O_TRUNC)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
+}
+
+func copyInto(source, dest string, flags int) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|flags, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func sameContent(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer fb.Close()
+	bufA, bufB := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		na, errA := io.ReadFull(fa, bufA)
+		nb, errB := io.ReadFull(fb, bufB)
+		if !bytes.Equal(bufA[:na], bufB[:nb]) {
+			return false, nil
+		}
+		endA, endB := isEOF(errA), isEOF(errB)
+		if errA != nil && !endA {
+			return false, errA
+		}
+		if errB != nil && !endB {
+			return false, errB
+		}
+		if endA || endB {
+			return endA && endB, nil
+		}
+	}
+}
+
+func isEOF(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// rotateBesideLink rotates the pre-migration backups that earlier versions
+// wrote next to link instead of next to the database at path, as if the backup
+// written, which was just made there, were next to the link too.
+func rotateBesideLink(link, path, written string) {
+	ext := filepath.Ext(path)
+	rest, ok := strings.CutPrefix(filepath.Base(written), strings.TrimSuffix(filepath.Base(path), ext))
+	if !ok {
+		return
+	}
+	linkExt := filepath.Ext(link)
+	rotatePreMigrationBackups(link, strings.TrimSuffix(link, linkExt)+strings.TrimSuffix(rest, ext)+linkExt)
+}

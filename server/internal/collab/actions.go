@@ -419,7 +419,13 @@ func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64,
 	if mark, err = club.LocalChangeMark(ctx, s.conn); err != nil {
 		return "", 0, err
 	}
-	path = db.CleanPath(s.DBPath())
+	// Next to the database itself, not next to a link that leads to it: the
+	// copy is not encrypted, and the link may be outside an encrypted drive.
+	loc, err := db.Locate(s.DBPath())
+	if err != nil {
+		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
+	}
+	path = loc.Path
 	path = strings.TrimSuffix(path, filepath.Ext(path)) + "-vor-beitritt-" + s.Now().Format("20060102-150405") + ".db"
 	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return "", 0, fmt.Errorf("collab: backup before join: %w", err)

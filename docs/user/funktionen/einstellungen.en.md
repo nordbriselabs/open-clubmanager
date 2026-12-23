@@ -136,4 +136,9 @@ This is how Open ClubManager goes about it:
     2. First copy **all** files of the folder to a safe place. They contain member and bank data.
     3. Move the empty `clubmanager.db` and the files `clubmanager.db-wal`, `clubmanager.db-shm` and `clubmanager.db-journal`, as far as they exist, to another folder. Leave all files with `.restore-old` in their name where they are.
     4. Start Open ClubManager. It brings the previous database back. Check that your latest changes are there, and keep the copies until everything is correct.
+- If the database path in the settings is a **symbolic link**, for example to an encrypted drive, Open ClubManager works with the file it points to:
+    - All copies are **there** and are named after that file, not after the link. The link is kept, also when you restore a backup. Only the subfolder `keys` with the keys of the collaboration stays next to the link.
+    - Copies an earlier version made next to the link are deleted by the same rules.
+    - If the link leads in a circle, or the folder it points to is missing (for example because the drive is not connected), Open ClubManager opens no database and creates none. Connect the drive and restart Open ClubManager.
+    - If there is a file ending in `-wal` or `-journal` next to the **link**, it can hold your latest changes. Open ClubManager takes over a `-wal` file on start if it safely fits the database, and then keeps it for 30 days under a name with `.restore-failed-`. Otherwise it does not open the database and changes nothing. In that case first copy the database and this file to a safe place, and delete neither of them.
 - To keep one of these copies for longer, move it together with its `-wal`, `-shm` and `-journal` files to another folder. Open ClubManager deletes nothing there.

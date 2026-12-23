@@ -24,7 +24,7 @@ const preRestoreRetention = 30 * 24 * time.Hour
 
 // copyStampLayout is the time stamp in the names of pre-restore copies and of
 // the files an interrupted or failed restore keeps.
-const copyStampLayout = "20060102-150405.000"
+const copyStampLayout = dbpkg.CopyStampLayout
 
 // removeFile deletes one file; a variable so tests can make it fail.
 var removeFile = os.Remove
@@ -52,8 +52,9 @@ var (
 	restoreOldKind = copyKind{what: "previous database left by a restore", infix: asideSuffix + "-", fullName: true, layout: copyStampLayout}
 	// restoreFailedKind: journal files of a restored database whose switch
 	// was cut off (movePreviousBack), or found aside without a database
-	// (keepLeftovers).
-	restoreFailedKind = copyKind{what: "journal files kept by a failed restore", infix: ".restore-failed-", fullName: true, layout: copyStampLayout}
+	// (keepLeftovers), or found next to a link and taken over
+	// (dbpkg.TakeOverLinkJournal).
+	restoreFailedKind = copyKind{what: "journal files kept out of the way", infix: dbpkg.KeptJournalInfix, fullName: true, layout: copyStampLayout}
 	// restoreDiscardedKind: the copy of a restored database from before its
 	// migration (restoredBackupPath). It keeps this name if the restore
 	// failed or was cut off before its switch was final.
@@ -139,7 +140,7 @@ func listCopies(dbPath string, kinds ...*copyKind) ([]dbCopy, error) {
 					break
 				}
 			}
-			if c == nil {
+			if c == nil || isDatabaseFile(filepath.Join(dir, main), dbPath) {
 				continue
 			}
 			byName[main] = c
@@ -257,8 +258,21 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 // way to lift it (docs/sync-protocol.md §8.4), and that need not be the
 // newest one, nor the one with the newest time stamp, since the clock may
 // have been ahead once. A .pre-uuid- copy is deleted only once the database
-// is known to be migrated. Failures are logged and never stop the start.
+// is known to be migrated. Failures are logged and never stop the start. If
+// dbPath is a link, the copies are those next to its target, and those earlier
+// versions left next to the link.
 func RemoveExpiredCopies(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
+	paths, err := withCopies(dbPath)
+	if err != nil {
+		log.Printf("cleanup: could not look for expired copies of the database: %v", err)
+		return
+	}
+	for _, path := range paths {
+		removeExpiredCopiesAt(ctx, conn, path, now)
+	}
+}
+
+func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now time.Time) {
 	copies, err := listCopies(dbPath, expiringKinds...)
 	if err != nil {
 		log.Printf("cleanup: could not look for expired copies of the database: %v", unwrapPathError(err))

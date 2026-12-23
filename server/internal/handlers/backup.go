@@ -153,7 +153,13 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Error: "database path is not configured"})
 		return
 	}
-	dbPath := dbpkg.CleanPath(configured)
+	// If the configured path is a link, everything happens at its target.
+	loc, err := dbpkg.Locate(configured)
+	if err != nil {
+		nothingChanged(err).write(w)
+		return
+	}
+	dbPath := loc.Path
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	archive, failure := receiveUpload(r, dbPath)
@@ -211,9 +217,7 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// file while config.json names the new one. Nothing is changed then; the
 	// deferred cleanup removes the staging files.
 	if current := a.databasePath(); current != configured {
-		log.Printf("restore: the database was switched during the restore, nothing was changed")
-		(&restoreFailure{http.StatusConflict, "RESTORE_DATABASE_SWITCHED",
-			"the database was switched while the backup was being checked, nothing was changed; restore the backup again"}).write(w)
+		databaseSwitched().write(w)
 		return
 	}
 
@@ -221,9 +225,23 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// be aside, as the only copy. It is moved back first, so that it is copied
 	// like in every restore.
 	if a.conn == nil {
-		if err := recoverMissing(dbPath); err != nil {
-			log.Printf("restore: nothing was changed: %v", err)
-			(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "nothing was changed: " + err.Error()}).write(w)
+		if err := recoverMissing(configured); err != nil {
+			nothingChanged(err).write(w)
+			return
+		}
+	}
+	// The same for a link that was turned to another file in the meantime, or
+	// that recoverMissing has just moved back.
+	if now, err := dbpkg.Locate(configured); err != nil {
+		nothingChanged(err).write(w)
+		return
+	} else if now.Path != dbPath {
+		databaseSwitched().write(w)
+		return
+	}
+	if len(loc.Links) > 0 {
+		if err := a.checkLinkedDatabase(ctx, loc); err != nil {
+			nothingChanged(err).write(w)
 			return
 		}
 	}
@@ -255,14 +273,51 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		// in the app no longer reach. Under a block they are all kept.
 		if keepOlder {
 			log.Printf("restore: sync of the previous database was blocked or its state unknown, older pre-restore copies are kept")
-		} else if err := removeOtherPreRestoreCopies(dbPath, copyPath); err != nil {
-			log.Printf("restore: some older pre-restore copies could not be deleted")
+		} else {
+			err := removeOtherPreRestoreCopies(dbPath, copyPath)
+			if len(loc.Links) > 0 {
+				err = errors.Join(err, removeOtherPreRestoreCopies(loc.Links[0], copyPath))
+			}
+			if err != nil {
+				log.Printf("restore: some older pre-restore copies could not be deleted")
+			}
 		}
 		resp.PreRestoreCopy = newPreRestoreCopyInfo(dbPath, copyPath)
 	} else {
 		log.Printf("restore: database restored, there was no previous database to keep")
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// nothingChanged is a restore that stopped before it changed anything.
+func nothingChanged(err error) *restoreFailure {
+	log.Printf("restore: nothing was changed: %v", err)
+	return &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "nothing was changed: " + err.Error()}
+}
+
+func databaseSwitched() *restoreFailure {
+	log.Printf("restore: the database was switched during the restore, nothing was changed")
+	return &restoreFailure{http.StatusConflict, "RESTORE_DATABASE_SWITCHED",
+		"the database was switched while the backup was being checked, nothing was changed; restore the backup again"}
+}
+
+// checkLinkedDatabase makes sure that a restore through a link replaces the
+// database it copies before, with its last changes. The open one must be the
+// file at loc: if the link was turned to another file since, that file would be
+// replaced without a copy. If none is open, changes in a journal next to the
+// link are taken over first. The caller holds a.dbMu.
+func (a *API) checkLinkedDatabase(ctx context.Context, loc dbpkg.Location) error {
+	if a.conn == nil {
+		return dbpkg.TakeOverLinkJournal(ctx, loc)
+	}
+	file, err := dbpkg.MainFile(ctx, a.conn)
+	if err != nil {
+		return err
+	}
+	if !dbpkg.SameFile(file, loc.Path) {
+		return errors.New("the link at the database path leads to another file than the open database; choose the database again in the settings")
+	}
+	return nil
 }
 
 // restoreResponse is the answer to a successful restore.
@@ -419,8 +474,19 @@ func stageBackup(src io.ReaderAt, size int64, dbPath string) (string, *restoreFa
 // "club.db.discarded-restore-<stamp>.tmp" with its journal files, a copy of
 // such a backup that was not finished. Finished copies and the files of a
 // previous database moved aside during a restore ("club.db.restore-old…") are
-// kept.
+// kept. If dbPath is a link, it does so at its target and next to the link.
 func RemoveRestoreStaging(dbPath string) {
+	paths, err := withCopies(dbPath)
+	if err != nil {
+		log.Printf("restore: could not look for leftover staging files: %v", err)
+		return
+	}
+	for _, path := range paths {
+		removeRestoreStagingAt(path)
+	}
+}
+
+func removeRestoreStagingAt(dbPath string) {
 	dir, base := filepath.Split(dbPath)
 	if dir == "" {
 		dir = "."
@@ -437,6 +503,9 @@ func RemoveRestoreStaging(dbPath string) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
+		if isDatabaseFile(path, dbPath) {
+			continue
+		}
 		if err := os.Remove(path); err != nil {
 			log.Printf("restore: could not remove leftover staging file %s: %v", e.Name(), unwrapPathError(err))
 			continue
@@ -499,9 +568,17 @@ var ErrPreviousDatabaseAside = errors.New("the previous database could not be mo
 // It never deletes a file with content or overwrites one: journal files in the
 // way are kept under a name with a time stamp. Errors name files without their
 // directory, which may hold the name of a person.
+//
+// If dbPath is a link, all of this happens at its target, also if an earlier
+// version had moved the link itself aside (recoverThroughLink). If the link
+// cannot be followed, the error is a dbpkg.ErrLink, and nothing was moved.
 func RecoverInterruptedRestore(dbPath string, now time.Time) error {
+	return recoverThroughLink(dbPath, func(path string) error { return recoverAt(path, now) })
+}
+
+func recoverAt(dbPath string, now time.Time) error {
 	aside := dbPath + asideSuffix
-	asideThere, err := fileExists(aside)
+	asideThere, err := nameExists(aside)
 	if err != nil {
 		return fmt.Errorf("look for %s: %w", filepath.Base(aside), unwrapPathError(err))
 	}
@@ -561,8 +638,12 @@ func databaseExists(dbPath string) (bool, error) {
 // The caller holds a.dbMu, and no database is open at dbPath, so no restore is
 // running.
 func recoverMissing(dbPath string) error {
-	if there, err := fileExists(dbPath + asideSuffix); err == nil && !there {
-		err := RecoverInterruptedRestore(dbPath, time.Now())
+	return recoverThroughLink(dbPath, recoverMissingAt)
+}
+
+func recoverMissingAt(dbPath string) error {
+	if there, err := nameExists(dbPath + asideSuffix); err == nil && !there {
+		err := recoverAt(dbPath, time.Now())
 		if err != nil && !errors.Is(err, ErrPreviousDatabaseAside) {
 			// Like on start, the database can be opened.
 			log.Printf("restore: %v", err)
@@ -573,7 +654,7 @@ func recoverMissing(dbPath string) error {
 	if there, err := databaseExists(dbPath); err == nil && there {
 		return nil
 	}
-	return RecoverInterruptedRestore(dbPath, time.Now())
+	return recoverAt(dbPath, time.Now())
 }
 
 // removeEmptyFile deletes the empty file at path, if there is one. It checks
