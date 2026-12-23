@@ -67,6 +67,13 @@ components:
           items:
             $ref: '#/components/schemas/FieldError'
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        lostScopes:
+          type: array
+          description: |
+            With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
+            §4.1) in which removing the device would discard all its earlier
+            changes.
+          items: { type: string }
       required:
       - error
       additionalProperties: false
@@ -1759,7 +1766,24 @@ components:
         role: { type: string }
         active: { type: boolean }
         me: { type: boolean }
+        formerWriteScopes:
+          type: array
+          description: |
+            Only in `GET /collaboration/devices`: the data areas
+            (docs/sync-protocol.md §4.1) an active device could change earlier,
+            but not now. Removing it discards all its earlier changes there
+            (§17.4). Always empty for a removed device.
+          items: { type: string }
       required: [deviceId, person, role, active, me]
+    RevokeDeviceRequest:
+      type: object
+      properties:
+        acceptedLostScopes:
+          type: array
+          description: |
+            The data areas the person was shown and accepted to lose the
+            earlier changes of the device in.
+          items: { type: string }
     ChangeDeviceRoleRequest:
       type: object
       properties:
@@ -4210,6 +4234,12 @@ paths:
     post:
       tags: [collaboration]
       summary: Remove a device from the club
+      description: |
+        Answers 409 with code REVOKE_LOSES_CHANGES and `lostScopes`, and changes
+        nothing, if the device could change more data areas earlier than now and
+        `acceptedLostScopes` does not name all of them: removing it discards all
+        its earlier changes there, for everyone and for good
+        (docs/sync-protocol.md §17.4). Otherwise the body can be left out.
       operationId: revokeCollaborationDevice
       security:
         - bearerAuth: []
@@ -4218,8 +4248,14 @@ paths:
           in: path
           required: true
           schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevokeDeviceRequest' }
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

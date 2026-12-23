@@ -11,6 +11,12 @@ export const AREAS: Area[] = ['membersCore', 'membersContact', 'membersBank', 'f
 
 export type AreaPermissions = Record<Area, AreaPermission>;
 
+/** Data areas by the names the API uses in lists (docs/sync-protocol.md §4.1). */
+export const SCOPE_AREAS: Partial<Record<string, Area>> = {
+    'members.core': 'membersCore', 'members.contact': 'membersContact', 'members.bank': 'membersBank',
+    finance: 'finance', inventory: 'inventory', admin: 'admin',
+};
+
 export interface CollaborationStatus {
     mode: 'local' | 'joining' | 'member' | 'revoked';
     locked: boolean;
@@ -172,6 +178,8 @@ export interface ClubDevice {
     role: string;
     active: boolean;
     me: boolean;
+    /** Only from `listDevices`: areas it could change earlier but not now. Removing it loses all its changes there. */
+    formerWriteScopes?: string[];
 }
 
 export interface ClubRole {
@@ -190,8 +198,8 @@ export interface SyncConflict {
 
 /** Error with the stable code the backend sends (e.g. LOCAL_DATA, WRONG_SAFETY_CODE). */
 export class CollaborationError extends Error {
-    /** `aclFork`: with ACL_FORK, the branches to choose from. */
-    constructor(public code: string, message: string, public aclFork?: AccessListFork) {
+    /** `aclFork`: with ACL_FORK, the branches to choose from. `lostScopes`: with REVOKE_LOSES_CHANGES, the areas. */
+    constructor(public code: string, message: string, public aclFork?: AccessListFork, public lostScopes?: string[]) {
         super(message);
     }
 }
@@ -201,8 +209,8 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
         return (await fn()).data;
     } catch (e) {
         if (axios.isAxiosError(e)) {
-            const data = e.response?.data as { code?: string; error?: string; aclFork?: AccessListFork } | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork);
+            const data = e.response?.data as { code?: string; error?: string; aclFork?: AccessListFork; lostScopes?: string[] } | undefined;
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data?.lostScopes);
         }
         throw e;
     }
@@ -262,8 +270,9 @@ export const rejectRequest = (deviceId: string) =>
 export const listDevices = () => call(() => api.get<ClubDevice[]>('/collaboration/devices'));
 export const changeDeviceRole = (deviceId: string, role: string) =>
     call(() => api.put<void>(`/collaboration/devices/${deviceId}/role`, { role }));
-export const revokeDevice = (deviceId: string) =>
-    call(() => api.post<void>(`/collaboration/devices/${deviceId}/revoke`));
+/** `acceptedLostScopes`: the areas the person was shown and accepted to lose the device's earlier changes in. */
+export const revokeDevice = (deviceId: string, acceptedLostScopes: string[]) =>
+    call(() => api.post<void>(`/collaboration/devices/${deviceId}/revoke`, { acceptedLostScopes }));
 
 export const listRoles = () => call(() => api.get<ClubRole[]>('/collaboration/roles'));
 export const listConflicts = () => call(() => api.get<SyncConflict[]>('/collaboration/conflicts'));

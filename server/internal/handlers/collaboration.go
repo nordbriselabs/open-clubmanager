@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -100,6 +101,7 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrLastAdmin, http.StatusConflict, "LAST_ADMIN"},
 		// The message names the scopes (club.WriteLossError).
 		{club.ErrRoleLosesWrite, http.StatusConflict, "ROLE_LOSES_WRITE"},
+		{club.ErrRevokeLosesChanges, http.StatusConflict, "REVOKE_LOSES_CHANGES"},
 		{club.ErrUnknownDevice, http.StatusNotFound, "UNKNOWN_DEVICE"},
 		{club.ErrDeviceRevoked, http.StatusConflict, "DEVICE_REVOKED"},
 		{club.ErrNotMember, http.StatusConflict, "NOT_MEMBER"},
@@ -114,6 +116,10 @@ func collabError(w http.ResponseWriter, err error) {
 			if errors.As(err, &fork) {
 				// A new device has no status to read the branches from.
 				out.AclFork = toFork(collab.NewForkInfo(fork.Fork, ""))
+			}
+			var loss *club.ChangeLossError
+			if errors.As(err, &loss) {
+				out.LostScopes = scopeNames(loss.Scopes)
 			}
 			writeJSON(w, m.status, out)
 			return
@@ -130,6 +136,18 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// scopeNames maps scopes; nil stays nil and is not an empty list.
+func scopeNames(scopes []dbpkg.Scope) *[]string {
+	if scopes == nil {
+		return nil
+	}
+	out := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		out = append(out, string(s))
+	}
+	return &out
 }
 
 func strPtr(s string) *string {
@@ -295,7 +313,7 @@ func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
 	for _, d := range devs {
 		out = append(out, openapi.ClubDevice{
 			DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName),
-			Role: d.Role, Active: d.Active, Me: d.Me,
+			Role: d.Role, Active: d.Active, Me: d.Me, FormerWriteScopes: scopeNames(d.FormerWrite),
 		})
 	}
 	return out
@@ -692,7 +710,19 @@ func (a *API) ChangeCollaborationDeviceRole(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *API) RevokeCollaborationDevice(w http.ResponseWriter, r *http.Request, deviceId string) {
-	if err := a.collab.Revoke(r.Context(), deviceId); err != nil {
+	// The body is optional.
+	var req openapi.RevokeDeviceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
+		return
+	}
+	var agreed []dbpkg.Scope
+	if req.AcceptedLostScopes != nil {
+		for _, s := range *req.AcceptedLostScopes {
+			agreed = append(agreed, dbpkg.Scope(s))
+		}
+	}
+	if err := a.collab.Revoke(r.Context(), deviceId, agreed...); err != nil {
 		collabError(w, err)
 		return
 	}
