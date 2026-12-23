@@ -476,6 +476,19 @@ last, stopping at the first failure). Rules:
 
 See `server/internal/handlers/prerestore.go`.
 
+A start takes the port of the API before it touches any of these files
+(`run` in `server/cmd/server/main.go`), in this order: take the port; clean up
+after an interrupted restore; open and migrate the database; delete expired
+copies; answer requests, which wait until then. If the port is in use, the app is
+probably already running, maybe in the middle of a restore. The start then tries
+again for 20 seconds, in case the previous process is just ending, and exits
+without having changed a file. A shutdown keeps the port until the running
+requests are done and the database is closed.
+
+This only separates instances that use the same port and bind address on one
+computer. Two instances with different ones that use the same database, or two
+computers that open the same file on a network drive, are not kept apart.
+
 A restore never puts a database in place that is not finished. In this order
 (`handlers.swapInRestored`), the current database is closed and its sync state
 read; the staging file is migrated, gets that sync state, is checkpointed

@@ -34,6 +34,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
+	if err := run(cfg, portWait, make(chan os.Signal, 1)); err != nil {
+		log.Fatalf("server failed: %v", err)
+	}
+}
+
+// run starts the server and returns after a shutdown signal on stop, or with
+// an error if the port stays in use for wait.
+func run(cfg config.Config, wait time.Duration, stop chan os.Signal) error {
+	// Take the port before touching any database file and give it back last:
+	// a second instance started by accident ends here, so it cannot undo or
+	// clean up a restore the first one is working on. Requests that arrive
+	// during the start wait until srv.Serve below.
+	addr := net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port))
+	listener, err := listen(addr, wait)
+	if err != nil {
+		return err
+	}
+	defer listener.release()
 
 	// Open the database if already configured (e.g. on subsequent launches).
 	// A missing file is not created here so that the first-run setup decides
@@ -241,26 +259,27 @@ func main() {
 	go api.Collab().Run(collabCtx)
 
 	srv := &http.Server{
-		Addr:              net.JoinHostPort(cfg.BindAddress, strconv.Itoa(cfg.Port)),
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("listening on %s", srv.Addr)
+	log.Printf("listening on %s", addr)
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server failed: %v", err)
 		}
 	}()
 
-	shutdownSignal := make(chan os.Signal, 1)
-	signal.Notify(shutdownSignal, syscall.SIGINT, syscall.SIGTERM)
-	<-shutdownSignal
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
 	if err := srv.Shutdown(ctx); err != nil {
+		// Ends the process at once: a request may still be changing files, so
+		// the port must not become free before that.
 		log.Fatalf("graceful shutdown failed: %v", err)
 	}
+	return nil
 }
