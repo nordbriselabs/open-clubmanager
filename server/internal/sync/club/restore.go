@@ -445,6 +445,8 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 	return m, blocked.String, nil
 }
 
+var errMarksUnreadable = errors.New("remembered marks are unreadable")
+
 func readRemembered(ctx context.Context, q queryer) (*RestoreMarks, error) {
 	var raw string
 	err := q.QueryRowContext(ctx, `SELECT marks FROM sync_restore_marks WHERE id = 1`).Scan(&raw)
@@ -456,7 +458,7 @@ func readRemembered(ctx context.Context, q queryer) (*RestoreMarks, error) {
 	}
 	var m RestoreMarks
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return nil, fmt.Errorf("club: remembered marks are unreadable: %w", err)
+		return nil, fmt.Errorf("club: %w: %w", errMarksUnreadable, err)
 	}
 	m.remembered = true
 	return &m, nil

@@ -699,8 +699,19 @@ another file as the database in the settings, for example an older copy.
   join. If the database in use so far is itself blocked and keeps marks of
   another club, those marks are not written into the chosen one.
 - **Anything else** (another club, another device identity, no club in one of
-  them, or no database in use before): the switch goes ahead without a block,
-  and nothing of one database gets into the other.
+  them, or no database in use before): the switch goes ahead without a new
+  block, a block of the chosen database stays, and nothing of one database gets
+  into the other, with one exception. The chosen database, also one without a
+  club, may keep marks from an earlier restore or switch. If they are of the
+  club and device identity whose marks the database in use so far holds or
+  keeps, and these go on from them, they are replaced by the newer ones, and the
+  HLC is raised. Otherwise they would go stale while the club goes on elsewhere:
+  on the way back they would block the current database, and an older copy
+  raised to them would use a `seq` again. They are not deleted, as they are also
+  what lifts a block and what an older copy is checked against. Marks are never
+  lowered: if the newer ones are behind in anything that never goes back, or
+  contradict them (another segment at the same `seq`, an ACL chain without
+  their version), the kept ones stay.
 - In both cases every scope of a club in the chosen database counts as unread
   (`sync_scopes.unread`, [§17.4](#174-revoking-a-device)).
 - **The file already in use**, also through a link or another spelling of its
@@ -719,7 +730,9 @@ changed in the configuration file, or a second computer working on a copy of the
 same database. The marks are lost if the switch goes by way of a third database,
 or if the database in use so far could not be opened; in these two cases
 `unread` still makes the app ask before a removal, but an own `seq` can be used
-again.
+again. Likewise, kept marks are not raised if the switch to their database goes
+by way of a third one that knows nothing of the club; switching from there to
+the current database then blocks it.
 
 ## 9. Scope keys and epochs
 

@@ -568,6 +568,118 @@ func TestSwitchFromBlockedDatabase(t *testing.T) {
 	})
 }
 
+// A file that remembers marks of the club stays around while the club goes on in
+// another one. Leaving that one raises the marks, so they neither block the
+// current database later nor let an old copy use a seq again.
+func TestSwitchRaisesRememberedMarks(t *testing.T) {
+	// start restores backup over the current database, which then remembers its
+	// marks at seq 4, and lets the club go on to seq 9 in the older copy.
+	start := func(t *testing.T, backup func(t *testing.T, e *switchEnv) []byte) (*switchEnv, string) {
+		t.Helper()
+		e := newSwitchEnv(t)
+		execAll(t, e.api.conn, `INSERT INTO sync_clock_epochs (scope, clock_epoch) VALUES ('finance', 2)`)
+		oldest := e.place(t, "oldest.db", readFile(t, e.older))
+		if status, resp := e.restore(t, zipOf(t, zipEntry{backupEntry, backup(t, e)})); status != http.StatusOK {
+			t.Fatalf("restore: %d %s", status, resp.Error)
+		}
+		conn := e.mustSwitch(t, e.older)
+		assertState(t, conn, "", 4, true)
+		// Everything up to 9 is uploaded.
+		setOwnSeq(t, conn, e.id, 9)
+		execAll(t, conn, `DELETE FROM sync_uploads`, `UPDATE sync_device SET hlc = 'ffff00000001-0000'`)
+		return e, oldest
+	}
+	backups := []struct {
+		name, blocked string
+		data          func(t *testing.T, e *switchEnv) []byte
+	}{
+		{"another club", club.BlockOtherClub, func(t *testing.T, e *switchEnv) []byte {
+			other := e.place(t, "other.db", nil)
+			changeDB(t, other, func(conn *sql.DB) { createClub(t, conn, "FC") })
+			return readFile(t, other)
+		}},
+		{"no club", "", func(t *testing.T, _ *switchEnv) []byte { return backupDB(t, "local@example.org") }},
+	}
+	for _, b := range backups {
+		t.Run(b.name, func(t *testing.T) {
+			e, oldest := start(t, b.data)
+			for range 2 {
+				conn := e.mustSwitch(t, e.dbPath)
+				if got, err := club.SyncBlocked(context.Background(), conn); err != nil || got != b.blocked {
+					t.Errorf("file with the marks: blocked %q, %v, want %q", got, err, b.blocked)
+				}
+				if n := countIn(t, conn, `SELECT COUNT(*) FROM sync_uploads WHERE path = 'waiting'`); n != 0 {
+					t.Error("an upload of the club got into the file with the marks")
+				}
+				assertState(t, e.mustSwitch(t, e.older), "", 9, true)
+			}
+			// Any older copy is raised to the newest position and clock too.
+			e.mustSwitch(t, e.dbPath)
+			conn := e.mustSwitch(t, oldest)
+			assertState(t, conn, "", 9, true)
+			if n := countIn(t, conn, `SELECT COUNT(*) FROM sync_device WHERE hlc >= 'ffff00000001-0000'`); n != 1 {
+				t.Error("the clock of the older copy is behind")
+			}
+		})
+		t.Run(b.name+", restore instead", func(t *testing.T) {
+			e, oldest := start(t, b.data)
+			e.mustSwitch(t, e.dbPath)
+			if status, resp := e.restore(t, zipOf(t, zipEntry{backupEntry, readFile(t, oldest)})); status != http.StatusOK {
+				t.Fatalf("restore: %d %s", status, resp.Error)
+			}
+			assertState(t, e.active(t), "", 9, true)
+		})
+		// By way of a second file with old marks of the same club.
+		t.Run(b.name+", two files with marks", func(t *testing.T) {
+			e, _ := start(t, b.data)
+			second := e.place(t, "second.db", readFile(t, e.dbPath))
+			changeDB(t, second, func(conn *sql.DB) {
+				execAll(t, conn, `UPDATE sync_club SET club_id = 'third'`)
+			})
+			e.mustSwitch(t, e.dbPath)
+			e.mustSwitch(t, second)
+			assertState(t, e.mustSwitch(t, e.older), "", 9, true)
+		})
+		// The recovery kit selected another branch of the access list since.
+		t.Run(b.name+", branch left", func(t *testing.T) {
+			e, _ := start(t, b.data)
+			execAll(t, e.api.conn,
+				`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at)
+				 VALUES ('sha256:acl2', 2, x'00', x'00', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
+				`UPDATE sync_acl SET hash = 'sha256:root2' WHERE version = 2`,
+				`UPDATE sync_club SET acl_hash = 'sha256:root2'`,
+				`UPDATE sync_clock_epochs SET clock_epoch = 1`)
+			e.mustSwitch(t, e.dbPath)
+			assertState(t, e.mustSwitch(t, e.older), "", 9, true)
+		})
+		// Marks the current database does not go on from are never lowered.
+		for _, c := range []struct{ name, change string }{
+			{"lower seq", `UPDATE sync_streams SET seq = 3, hash = 'sha256:seg3' WHERE scope = 'finance'`},
+			{"other segment", `UPDATE sync_streams SET seq = 4, hash = 'sha256:fork' WHERE scope = 'finance'`},
+			{"no stream", `DELETE FROM sync_streams WHERE scope = 'finance'`},
+			{"other access list", `UPDATE sync_acl SET hash = 'sha256:fork' WHERE version = 2`},
+			{"used invite open", `UPDATE sync_invites SET used_at = NULL`},
+			{"lower clock epoch", `UPDATE sync_clock_epochs SET clock_epoch = 1`},
+			{"other device", `UPDATE sync_device SET device_id = 'other'`},
+			{"unreadable marks", ``},
+		} {
+			t.Run(b.name+", "+c.name, func(t *testing.T) {
+				e, _ := start(t, b.data)
+				if c.change == "" {
+					changeDB(t, e.dbPath, func(conn *sql.DB) { execAll(t, conn, `UPDATE sync_restore_marks SET marks = 'not json'`) })
+				} else {
+					execAll(t, e.api.conn, c.change)
+				}
+				want := syncTablesOf(t, e.dbPath)["sync_restore_marks"]
+				got := syncTables(t, e.mustSwitch(t, e.dbPath))["sync_restore_marks"]
+				if len(want) != 1 || !reflect.DeepEqual(got, want) {
+					t.Error("the remembered marks changed")
+				}
+			})
+		}
+	}
+}
+
 // A copy that was further along than the current database allows no safe
 // carry-over: it is blocked, and the marks are kept for a later restore or
 // switch.
