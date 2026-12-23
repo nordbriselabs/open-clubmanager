@@ -506,8 +506,10 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
     a last sync of the device, if it is still there and trusted; then „Jetzt
     synchronisieren“, with a button in the dialog. If the warning stays, the
     device is removed from another board device that may see these areas and is
-    in sync. For areas this computer may not see, or in which it stopped reading
-    after a file could not be verified several times, only that way is offered.
+    in sync. For areas this computer may not see, or in which it no longer
+    reads everything because files could not be verified several times or
+    contradict each other (also those of another device), only that way is
+    offered.
     If the warning stays there as well, the device itself can be the cause and is
     removed anyway.
   - After the sync the dialog shows what applies then. If the sync fails, it

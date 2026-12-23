@@ -46,10 +46,12 @@ func (e *Engine) setStatus(ctx context.Context, device string, s db.Scope, statu
 	return e.putStatus(ctx, device, s, status, failures, detail, false)
 }
 
-// quarantine stops a stream. signed tells whether a segment validly signed by
-// the stream's own device is at fault: then its last valid segment is known to
-// be the end. Any other file, e.g. one that arrived only in part, says nothing
-// about how far the stream goes, and a revocation asks first (§17.4).
+// quarantine stops a stream. signed tells whether a segment is at fault that
+// the stream's own device validly signed: then its last valid segment is known
+// to be the end, unless that segment names another predecessor (checked.signed).
+// Any other file, e.g. one that arrived only in part, says nothing about how
+// far the stream goes, and a revocation asks first (§17.4). For a fork stored
+// at a floor signed is true, but the scope stays unknown because of the floor.
 func (e *Engine) quarantine(ctx context.Context, device string, s db.Scope, failures int, detail string, signed bool) error {
 	return e.putStatus(ctx, device, s, StatusQuarantined, failures, detail, signed)
 }
@@ -200,8 +202,10 @@ type checked struct {
 	// authorized: signature, chain and rights are fine under the selected
 	// ACL chain (rules 1 to 5), whatever the verdict.
 	authorized bool
-	// signed: the signature of the stream's device over this very segment of
-	// the stream is valid (rules 1 to 3), whatever the verdict.
+	// signed: the stream's device validly signed this very segment, and it
+	// connects to the accepted one before it (rules 1 to 4), whatever the
+	// verdict. A wrong prev leaves it false: the signature proves who wrote the
+	// segment, but the position it has to connect to may be the wrong one.
 	signed bool
 }
 
@@ -553,7 +557,6 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 		if err := f.Verify(pub); err != nil {
 			return no(reject, "%v", err)
 		}
-		signed = true
 	}
 	// Final acceptance needs the ACL chain the segment names (§13.2, last
 	// paragraph): its author may know a version this device has not seen, also
@@ -568,6 +571,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	if (h.Prev == nil) != (prevHash == "") || (h.Prev != nil && *h.Prev != prevHash) {
 		return no(reject, "prev does not match the accepted segment %d", seq-1)
 	}
+	signed = true
 	without := func(reason string) (*checked, error) {
 		return &checked{verdict: void, reason: "void: " + reason, hdr: h, hash: f.Hash(),
 			cause: voidCause{Reason: reason, ACL: h.ACLVersion, Epoch: h.Epoch}}, nil

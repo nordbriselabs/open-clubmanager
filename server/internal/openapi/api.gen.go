@@ -695,9 +695,10 @@ type ClubDevice struct {
 	Person            string    `json:"person"`
 	Role              string    `json:"role"`
 
-	// StoppedScopes Those of `unknownScopes` in which this computer stopped reading the
-	// changes of the device, since a file could not be verified several
-	// times. Syncing here does not help either.
+	// StoppedScopes Those of `unknownScopes` this computer does not read completely any
+	// more, since files of the device or of another one could not be
+	// verified several times or contradict each other. Syncing here does
+	// not help either.
 	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
 
 	// UnknownScopes Only in `GET /collaboration/devices`: the data areas an active
@@ -933,9 +934,10 @@ type ErrorResponse struct {
 	// changes.
 	LostScopes *[]string `json:"lostScopes,omitempty"`
 
-	// StoppedScopes Those of `unknownScopes` in which this computer stopped reading the
-	// changes of the device, since a file could not be verified several
-	// times. Syncing here does not help either.
+	// StoppedScopes Those of `unknownScopes` this computer does not read completely any
+	// more, since files of the device or of another one could not be
+	// verified several times or contradict each other. Syncing here does
+	// not help either.
 	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
 
 	// UnknownScopes With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
