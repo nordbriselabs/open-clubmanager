@@ -53,6 +53,8 @@ If you stay on the new version, the restored database is brought up to date agai
 !!! note "With collaboration"
     A restore only resets the club data to the state of the backup, not the exchange with the other devices. What exactly happens and when syncing stays blocked is described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup).
 
+    **After restoring, synchronize completely before you remove a device.** Until then your computer only knows the changes of the others that are in the backup. If you remove a device before that, its newer changes are lost for everyone. The app [warns about this](../zusammenarbeit/personen-geraete.md#this-computer-does-not-know-all-changes). This also applies if you restored the backup because of wrong changes from that very device.
+
 ## The "newer version" notice { #newer-version-notice }
 
 Open ClubManager shows the notice **"Please update Open ClubManager"** when the database has already been opened and changed by a **newer** version, for example because you installed an older version or brought the database over from a computer that was already updated.

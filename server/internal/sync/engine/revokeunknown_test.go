@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -109,6 +110,34 @@ func (c *unknownClub) stop() {
 	}
 	if st, seq := c.x.stream(c.w.dev.ID, fin); st != StatusQuarantined || seq != 1 {
 		c.t.Fatalf("setup: stream %s at %d", st, seq)
+	}
+}
+
+// restoreOld lets x restore a backup from before w's second finance segment,
+// although it had read that one since (issue #578).
+func (c *unknownClub) restoreOld() {
+	c.t.Helper()
+	second, err := c.mem.Get(ctx, c.path(2))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := c.mem.Delete(ctx, c.path(2)); err != nil {
+		c.t.Fatal(err)
+	}
+	c.recover()
+	c.x.sync()
+	backup := filepath.Join(c.t.TempDir(), "backup.db")
+	c.x.exec(`VACUUM INTO ?`, backup)
+	c.mem.Put(c.path(2), second)
+	syncAll(c.a, c.x)
+	if _, seq := c.x.stream(c.w.dev.ID, fin); seq != 2 {
+		c.t.Fatalf("setup: x read up to %d before the restore", seq)
+	}
+	if reason := c.x.restoreBackup(backup); reason != "" {
+		c.t.Fatalf("setup: restore blocked: %s", reason)
+	}
+	if st, seq := c.x.stream(c.w.dev.ID, fin); st != StatusOK || seq != 1 {
+		c.t.Fatalf("setup: stream %s at %d after the restore", st, seq)
 	}
 }
 
@@ -281,6 +310,17 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 				}
 			}
 		}, want: unknown(bank, fin)},
+		// The position fell back to the backup, and no stream shows it. With
+		// consent it is the cutoff, not 0.
+		{name: "backup restored", setup: (*unknownClub).restoreOld, want: unknown(bank, fin), cutoff: 1},
+		// Only the scopes the sync went through since are known again.
+		{name: "backup restored, next sync interrupted", setup: func(c *unknownClub) {
+			c.restoreOld()
+			c.blocked = c.path(2)
+			if _, err := c.x.eng.Sync(ctx); !errors.Is(err, errBlocked) {
+				c.t.Fatalf("setup: %v", err)
+			}
+		}, want: unknown(fin), cutoff: 1},
 	} {
 		for name, revoke := range revokeWays {
 			t.Run(tc.name+", "+name, func(t *testing.T) {
@@ -323,21 +363,48 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 // The safe way: after a sync nobody has to agree to anything, and the others
 // keep the changes.
 func TestRevokeAfterSyncKeepsChanges(t *testing.T) {
-	for name, revoke := range revokeWays {
-		t.Run(name, func(t *testing.T) {
-			c := newUnknownClub(t)
-			c.recover()
-			c.refused(revoke, unknown(bank, fin))
-			c.x.sync()
-			v, err := revoke(c)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cut := v.Device(c.w.dev.ID).Cutoff[fin]; cut.Seq != 2 {
-				t.Errorf("cutoff %+v", cut)
-			}
-			c.wantKept(2)
-		})
+	for before, setup := range map[string]func(c *unknownClub){
+		"recovered":       (*unknownClub).recover,
+		"backup restored": (*unknownClub).restoreOld,
+	} {
+		for name, revoke := range revokeWays {
+			t.Run(before+", "+name, func(t *testing.T) {
+				c := newUnknownClub(t)
+				setup(c)
+				c.refused(revoke, unknown(bank, fin))
+				c.x.sync()
+				v, err := revoke(c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cut := v.Device(c.w.dev.ID).Cutoff[fin]; cut.Seq != 2 {
+					t.Errorf("cutoff %+v", cut)
+				}
+				c.wantKept(2)
+			})
+		}
+	}
+}
+
+// A club with one device has nobody to remove: a restore changes nothing for
+// it, and the next sync goes through.
+func TestRestoreOfSingleDeviceClub(t *testing.T) {
+	a := newNode(t, "a", transport.NewMemory())
+	a.create()
+	a.member(1, "Anna", "A")
+	a.sync()
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	a.exec(`VACUUM INTO ?`, backup)
+	if reason := a.restoreBackup(backup); reason != "" {
+		t.Fatalf("restore blocked: %s", reason)
+	}
+	if rep := a.sync(); len(rep.Incomplete) != 0 {
+		t.Errorf("incomplete %v", rep.Incomplete)
+	}
+	a.member(2, "Bert", "B")
+	a.sync()
+	if n := a.count(`SELECT COUNT(*) FROM sync_scopes WHERE unread = 1`); n != 0 {
+		t.Errorf("%d scopes unread after a sync", n)
 	}
 }
 
