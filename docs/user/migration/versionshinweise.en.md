@@ -21,7 +21,10 @@ When restoring a backup, earlier versions replaced the link with the restored da
 
 ### After the update
 
-1. Check that your latest entries are there. If something is missing or the database does not open, do not enter anything new and do not set another database path. Close Open ClubManager and first copy the folder of the link and the folder of the database to a safe place. Do not delete anything, above all no file ending in `-wal`. The copies contain member and bank data.
+1. Check that your latest entries are there. If something is missing or the database does not open, do not enter anything new and do not set another database path. Do not delete anything, above all no file ending in `-wal`. Then do this:
+    1. Close Open ClubManager. Copy the folder with the link and the folder with the database to an encrypted drive. The copies contain member and bank data and are **not encrypted** themselves.
+    2. Only then go back to the old version, as described below in the section "Back to the old version". You may not be able to restore a backup in the new version either: if a `-wal` file next to the link does not fit the database, it refuses to.
+    3. Once all data is back, delete the two copies.
 
 You only need the following steps if you have restored a backup with an earlier version before:
 

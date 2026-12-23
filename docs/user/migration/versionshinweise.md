@@ -21,7 +21,10 @@ Beim Einspielen einer Sicherung haben frühere Versionen den Link durch die eing
 
 ### Nach dem Update
 
-1. Prüfe, ob deine letzten Eingaben da sind. Fehlt etwas oder öffnet sich die Datenbank nicht, gib nichts Neues ein und stelle keinen anderen Datenbankpfad ein. Schließe Open ClubManager und kopiere zuerst den Ordner mit dem Link und den Ordner mit der Datenbank an einen sicheren Ort. Lösche nichts, vor allem keine Datei mit der Endung `-wal`. Die Kopien enthalten Mitglieder- und Bankdaten.
+1. Prüfe, ob deine letzten Eingaben da sind. Fehlt etwas oder öffnet sich die Datenbank nicht, gib nichts Neues ein und stelle keinen anderen Datenbankpfad ein. Lösche nichts, vor allem keine Datei mit der Endung `-wal`. Geh dann so vor:
+    1. Schließe Open ClubManager. Kopiere den Ordner mit dem Link und den Ordner mit der Datenbank auf ein verschlüsseltes Laufwerk. Die Kopien enthalten Mitglieder- und Bankdaten und sind selbst **nicht verschlüsselt**.
+    2. Geh erst danach zurück zur alten Version, wie es weiter unten im Abschnitt „Zurück zur alten Version“ steht. In der neuen Version kannst du womöglich auch keine Sicherung einspielen: Passt eine `-wal`-Datei neben dem Link nicht zur Datenbank, lehnt sie das ab.
+    3. Sind alle Daten wieder da, lösche die beiden Kopien.
 
 Die folgenden Schritte brauchst du nur, wenn du mit einer früheren Version schon einmal eine Sicherung eingespielt hast:
 

@@ -561,15 +561,21 @@ folder `keys` with the device keys stays next to the configured path.
   database, or the database must already hold all of it, and the database
   must have no journal of its own. Every link on the way must be older than the
   `-wal`: a link turned or made again since may have led to another database.
-  Equal times do not pass, since the times of a file system can be coarse. A
-  `-wal` does not name its database, and with one of a diverged copy SQLite can
-  still find the mix intact, so none of this proves that the two belong together.
+  Since the times of a file system can be coarse, a link with the same time as
+  the `-wal` does not pass, and a database with the same time only if it already
+  holds all of the `-wal`. A `-wal` does not name its database, and with one of a
+  diverged copy SQLite can still find the mix intact, so none of this proves that
+  the two belong together. **Residual risk:** the database can look older than a
+  `-wal` that does not belong to it, because its time is coarse (2 seconds on
+  FAT), the clock of a network drive is wrong, or another drive was mounted in
+  the same place. Then its content is not compared, and the `-wal` is taken over
+  if the mix is intact. What remains is the copy of the database from before.
   The unmodified database file is therefore first copied to
   `<target>.restore-failed-<stamp>` (mode 0600, flushed, compared). Only then is
   the `-wal` copied next to the database and flushed, and the file next to the
-  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire, the `-wal` next
-  to every link of a chain. In every other case, also for a `-journal`, it is an
-  `ErrLinkJournal` and nothing is changed.
+  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire after 30 days,
+  the `-wal` next to every link of a chain. In every other case, also for a
+  `-journal`, it is an `ErrLinkJournal` and nothing is changed.
 - **Files of earlier versions next to the link.** They worked next to the link
   and moved the link itself to `<link>.restore-old`. If they were cut off then,
   the link is moved back first and then followed. Copies next to the configured

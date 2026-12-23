@@ -11,6 +11,17 @@ import (
 	"testing"
 )
 
+// windowsNotDir is what EvalSymlinks returns on Windows for a part of the path
+// that is no folder: ENOTDIR is ERROR_PATH_NOT_FOUND there, which also counts as
+// fs.ErrNotExist.
+type windowsNotDir struct{}
+
+func (windowsNotDir) Error() string { return "The system cannot find the path specified." }
+
+func (windowsNotDir) Is(target error) bool {
+	return target == syscall.ENOTDIR || target == fs.ErrNotExist
+}
+
 // MountedFolders makes EvalSymlinks fail for paths through folders with these
 // names, as it does on Windows if a drive is mounted in the folder or it is a
 // junction (#605). In the tests such a folder is a symbolic link: like on
@@ -21,7 +32,7 @@ func MountedFolders(t *testing.T, names ...string) {
 	replaceHook(t, &evalSymlinks, func(path string) (string, error) {
 		for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 			if slices.Contains(names, part) {
-				return "", syscall.ENOTDIR
+				return "", windowsNotDir{}
 			}
 		}
 		return filepath.EvalSymlinks(path)
@@ -109,6 +120,8 @@ func TestLocateInMountedFolderRefuses(t *testing.T) {
 		"up from a linked folder":             {slashed("folder", "..", "mounted", "x.db"), false},
 		"up from a missing folder":            {slashed("none", "..", "..", "mounted", "x.db"), true},
 		"folder missing":                      {at("mounted", "none", "x.db"), true},
+		"folder missing, not mounted":         {at("none", "x.db"), true},
+		"folder missing after a linked one":   {slashed("folder", "..", "none", "x.db"), true},
 		"folder is a file":                    {at("mounted", "file", "x.db"), false},
 		"circle":                              {at("mounted", "a.db"), false},
 	} {

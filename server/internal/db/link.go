@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // The configured database path can be a symbolic link. The app then works with
@@ -109,8 +110,11 @@ func resolveFolder(dir string) (string, error) {
 		if resolved, err = withoutDots(dir); err == nil {
 			err = checkFolder(resolved)
 		}
-		if err != nil && errors.Is(evalErr, fs.ErrNotExist) {
-			err = evalErr // tells more: the folder is missing
+		// If a folder is missing, evalErr tells more. On Windows, ENOTDIR
+		// counts as fs.ErrNotExist too, but does not mean that: then err tells
+		// more, also if a folder is missing.
+		if err != nil && errors.Is(evalErr, fs.ErrNotExist) && !errors.Is(evalErr, syscall.ENOTDIR) {
+			err = evalErr
 		}
 		return resolved, err
 	}
