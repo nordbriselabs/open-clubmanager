@@ -47,7 +47,7 @@ func crashImage(t *testing.T, dbPath string) string {
 // startApp does what main.go does with the database on every start.
 func startApp(t *testing.T, dbPath string, now time.Time) *sql.DB {
 	t.Helper()
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, now); err != nil {
 		t.Fatalf("RecoverInterruptedRestore: %v", err)
 	}
 	RemoveRestoreStaging(dbPath)
@@ -277,7 +277,7 @@ func TestCrashDuringRestore(t *testing.T) {
 	// The first step from which on the restored database is used.
 	const switched = "swapped"
 	want := []string{"previous closed", "copy being written", "migrating", "migrated", "carried over", "prepared",
-		"previous aside", switched, "backup adopted", "done"}
+		"previous aside", switched, "backup adopted", "aside stamped", "done"}
 
 	run := func(t *testing.T, e *crashEnv, backup []byte, reason string) {
 		steps, images := e.crashPoints(t, backup)
@@ -293,7 +293,7 @@ func TestCrashDuringRestore(t *testing.T) {
 				if restored := e.assertStarted(t, conn, reason); restored != restoredExpected {
 					t.Errorf("restored database in use: %v, want %v", restored, restoredExpected)
 				}
-				e.assertLeftovers(t, dbPath, restoredExpected, step == "backup adopted" || step == "done")
+				e.assertLeftovers(t, dbPath, restoredExpected, step == "backup adopted" || step == "aside stamped" || step == "done")
 				if err := conn.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -344,11 +344,8 @@ func (e *crashEnv) assertLeftovers(t *testing.T, dbPath string, restored, adopte
 			t.Errorf("left behind: %s", entry.Name())
 		}
 	}
-	if !restored {
-		if _, err := os.Stat(dbPath + ".restore-old"); err == nil {
-			t.Error("the previous database is still aside")
-		}
-	}
+	// Either moved back or given a time stamp, so that it expires (#586).
+	assertNoAside(t, dbPath)
 	added := newPreMigrationBackups(t, dir, []string{e.ownCopy})
 	if adopted {
 		assertGone(t, dir, e.ownCopy)

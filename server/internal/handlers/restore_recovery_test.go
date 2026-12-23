@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
@@ -95,7 +96,7 @@ func interruptedRestore(t *testing.T) string {
 
 func TestRecoverInterruptedRestoreMovesDatabaseBack(t *testing.T) {
 	dbPath := interruptedRestore(t)
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, suffix := range dbFileSuffixes {
@@ -122,7 +123,7 @@ func TestRecoverInterruptedRestoreMovesBackWhenOnlyMainFileWasMoved(t *testing.T
 	if err := os.WriteFile(dbPath+"-wal", []byte("wal"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{dbPath: "main", dbPath + "-wal": "wal"} {
@@ -140,10 +141,10 @@ func TestRecoverInterruptedRestoreKeepsExistingDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{dbPath: "restored", dbPath + ".restore-old": "previous"} {
+	for name, want := range map[string]string{dbPath: "restored", filepath.Join(dir, restoreOldName(expiryNow)): "previous"} {
 		if data, err := os.ReadFile(name); err != nil || string(data) != want {
 			t.Errorf("%s = %q (%v), want %q", name, data, err, want)
 		}
@@ -152,7 +153,7 @@ func TestRecoverInterruptedRestoreKeepsExistingDatabase(t *testing.T) {
 
 func TestRecoverInterruptedRestoreWithoutLeftoversDoesNothing(t *testing.T) {
 	dir := t.TempDir()
-	if err := RecoverInterruptedRestore(filepath.Join(dir, "club.db")); err != nil {
+	if err := RecoverInterruptedRestore(filepath.Join(dir, "club.db"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -201,7 +202,7 @@ func TestRecoverInterruptedRestoreKeepsOrphanedJournalOfRestoredDatabase(t *test
 		dbPath + "-wal":             "restored wal",
 		dbPath + "-shm":             "restored shm",
 	})
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, map[string]string{dbPath: "previous", dbPath + "-wal": "previous wal", dbPath + "-shm": "previous shm"})
@@ -236,7 +237,7 @@ func TestRecoverInterruptedRestoreMovesJournalBackAfterRollback(t *testing.T) {
 		dbPath + ".restore-old-wal": "previous wal",
 		dbPath + ".restore-old-shm": "previous shm",
 	})
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, map[string]string{dbPath: "previous", dbPath + "-wal": "previous wal", dbPath + "-shm": "previous shm"})
@@ -252,7 +253,7 @@ func TestRecoverInterruptedRestoreLeavesJournalAsideIfOneIsInTheWay(t *testing.T
 		dbPath + ".restore-old-wal": "previous wal",
 	}
 	writeFiles(t, files)
-	if err := RecoverInterruptedRestore(dbPath); err == nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err == nil {
 		t.Fatal("journal moved back over an existing one")
 	}
 	assertFiles(t, files)

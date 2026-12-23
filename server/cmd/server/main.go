@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -44,11 +45,14 @@ func main() {
 		sqlitePath := dbpkg.CleanPath(cfg.DatabasePath)
 		// Before deciding on setup: a restore cut off half-way may have left
 		// the database moved aside.
-		if err := handlers.RecoverInterruptedRestore(sqlitePath); err != nil {
-			log.Printf("warning: %v", err)
+		recoverErr := handlers.RecoverInterruptedRestore(sqlitePath, time.Now())
+		if recoverErr != nil {
+			log.Printf("warning: %v", recoverErr)
 		}
 		handlers.RemoveRestoreStaging(sqlitePath)
-		if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
+		if errors.Is(recoverErr, handlers.ErrPreviousDatabaseAside) {
+			log.Printf("warning: the database stays closed until the previous one could be moved back")
+		} else if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
 			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)
 		} else if statErr != nil {
 			log.Printf("warning: failed to stat sqlite database %s: %v", sqlitePath, statErr)
