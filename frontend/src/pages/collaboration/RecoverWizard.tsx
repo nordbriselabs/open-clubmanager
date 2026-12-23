@@ -30,7 +30,8 @@ export default function RecoverWizard() {
     const navigate = useNavigate();
     const errorText = useErrorText();
     const { status, refresh } = useCollaboration();
-    const needsFolder = !status || status.mode === 'local';
+    // An interrupted recovery is started again like the first time.
+    const needsFolder = !status || status.mode === 'local' || status.mode === 'recovering';
 
     const [kit, setKit] = useState('');
     const [folder, setFolder] = useState<FolderInfo | null>(null);
@@ -176,6 +177,7 @@ export default function RecoverWizard() {
     return (
         <WizardFrame title={t('collaboration.recover.title')}>
             <Stack spacing={2} component="form" onSubmit={(e: React.FormEvent) => { e.preventDefault(); submit(); }}>
+                {status?.mode === 'recovering' && <Alert severity="info">{t('collaboration.status.recovering')}</Alert>}
                 {fork && <AclForkAlert fork={fork} withoutClub={needsFolder} />}
                 <Alert severity="warning">{t(fork ? 'collaboration.recover.introFork' : 'collaboration.recover.intro')}</Alert>
                 {fork && <BranchChoice fork={fork} value={branch} onChange={setBranch} disabled={busy} />}

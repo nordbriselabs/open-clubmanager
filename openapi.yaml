@@ -1259,7 +1259,13 @@ components:
       properties:
         mode:
           type: string
-          enum: [local, joining, member, revoked]
+          enum: [local, joining, member, revoked, recovering]
+          description: |
+            recovering: a recovery with the recovery kit on this new device was
+            interrupted. Every other action answers 409 `RECOVERY_PENDING`.
+            `POST /collaboration/recover` with the same kit and the folder of the
+            same club goes on, called as in mode local; for another club it
+            answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
         locked:
           type: boolean
           description: Device keys exist but are locked until the user who set up collaboration logs in.

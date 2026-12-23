@@ -18,7 +18,8 @@ export const SCOPE_AREAS: Partial<Record<string, Area>> = {
 };
 
 export interface CollaborationStatus {
-    mode: 'local' | 'joining' | 'member' | 'revoked';
+    /** `recovering`: a recovery with the emergency key was interrupted on this device and has to be started again. */
+    mode: 'local' | 'joining' | 'member' | 'revoked' | 'recovering';
     locked: boolean;
     /** Only in local mode: an admin rejected this device's join request. */
     joinRejected?: boolean;

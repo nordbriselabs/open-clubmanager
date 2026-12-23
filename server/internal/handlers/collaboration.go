@@ -58,6 +58,8 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 		{collab.ErrLocked, http.StatusForbidden, "LOCKED"},
 		{club.ErrNoClub, http.StatusConflict, "NO_CLUB"},
 		{club.ErrAlreadyInClub, http.StatusConflict, "ALREADY_IN_CLUB"},
+		{club.ErrRecoveryPending, http.StatusConflict, "RECOVERY_PENDING"},
+		{club.ErrOtherClub, http.StatusConflict, "RECOVERY_OTHER_CLUB"},
 		{club.ErrNotJoining, http.StatusConflict, "NOT_JOINING"},
 		{club.ErrLocalData, http.StatusConflict, "LOCAL_DATA"},
 		{collab.ErrClubExists, http.StatusConflict, "CLUB_EXISTS"},

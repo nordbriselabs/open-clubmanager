@@ -41,6 +41,18 @@ Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 
     Der Grund: Zeigt die App nicht mehrere Listen zur Auswahl, bestätigt der Notfallschlüssel die Liste, die das Gerät gerade kennt. War das entfernte Gerät ein Vorstandsgerät, kann sein Besitzer die Entfernung vor anderen Geräten verbergen. Er kann auch absichtlich dafür sorgen, dass ihr den Notfallschlüssel braucht. Benutzt ihr ihn dann auf einem Gerät, das nichts von der Entfernung weiß, kann er die neuen Daten wieder lesen.
 
+### Die Wiederherstellung wurde unterbrochen
+
+Auf einem neuen Gerät kann die Wiederherstellung mittendrin abbrechen, zum Beispiel weil der Ordner nicht erreichbar war oder die App beendet wurde. Open ClubManager meldet dann: **„Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen“**. Das gilt auch für Geräte, die mit einer früheren Version hängen geblieben sind.
+
+So setzt du sie fort, auch nach einem Neustart:
+
+1. Sorge dafür, dass der gemeinsame Ordner erreichbar ist.
+2. Klicke auf **Notfallschlüssel verwenden**.
+3. Gib **denselben Notfallschlüssel** ein und wähle **denselben Ordner** wie beim ersten Mal. Bei einem anderen Verein lehnt die App ab und ändert nichts.
+
+Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten, und du kannst weder einem Verein beitreten noch einen einrichten. Hatte das Gerät vorher eigene Vereinsdaten und wurden sie schon ersetzt, liegt die Sicherung davon weiter neben der Datenbank. Sind noch Daten da, fragt die App, bevor sie sie ersetzt, und legt vorher eine Sicherung an.
+
 ## Nach dem Entfernen eines Vorstandsgeräts
 
 Entfernt ihr ein **Vorstandsgerät**, haltet diese Reihenfolge ein. Schritt 2 könnt ihr nur auslassen, wenn das Gerät noch da ist und ihr seinem Besitzer vertraut.
@@ -124,5 +136,7 @@ Diesen Hinweis zeigt ein Gerät, das bis zur Entscheidung einer anderen Liste ge
 |---|---|
 | „Der Notfallschlüssel ist unvollständig oder enthält einen Tippfehler“ | Text prüfen, besonders die Zeile `check` |
 | „Dieser Notfallschlüssel gehört zu einem anderen Verein“ | falscher Schlüssel oder falscher Ordner |
+| „Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen“ | [noch einmal starten](#die-wiederherstellung-wurde-unterbrochen), mit demselben Schlüssel und Ordner |
+| „Dieser Ordner gehört zu einem anderen Verein als die begonnene Wiederherstellung“ | den Ordner vom ersten Mal wählen |
 | „Dieses Gerät ist in der Geräteliste entfernt“ | den Notfallschlüssel auf einem Gerät verwenden, das noch Zugriff hat |
 | „Im Speicherort liegt eine Schlüsseldatei, die nicht von diesem Gerät stammt“ | noch einmal versuchen; kommt die Meldung wieder, prüfen, wer auf den Ordner zugreifen kann |

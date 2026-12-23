@@ -31,6 +31,14 @@ export default function CollaborationBanner() {
             </Stack>
         );
     }
+    if (status.mode === 'recovering' && !status.locked) {
+        return (
+            <Alert severity="warning" sx={{ mb: 2 }}
+                   action={<Button color="inherit" size="small" onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button>}>
+                {t('collaboration.status.recovering')}
+            </Alert>
+        );
+    }
     if (status.mode === 'joining') {
         return (
             <Alert severity="info" sx={{ mb: 2 }}
