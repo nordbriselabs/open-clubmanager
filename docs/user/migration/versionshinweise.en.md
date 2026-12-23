@@ -33,6 +33,35 @@ The devices do not have to update at the same time.
 Install the older version and restore the backup made before the update.
 Changes since the update are lost. The older version replaces the link with the database again when it restores the backup.
 
+## Next version – give roles only on updated board devices
+
+**Affects:** collaboration only, and only clubs with several board devices
+**Effort:** about 5 minutes per board device
+
+### What changes?
+
+With a modified app a device can prepare changes it isn't allowed to make yet. If it later got a role with more permissions, they became valid until now. From this version on, the larger role starts a new key for the areas concerned. What was prepared before does not count then. All existing data stays readable.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. **Update all board devices first.** From now on, change roles and remove devices only there. If a board device with an older version gives a larger role, prepared changes still become valid, on all devices. This can't be repaired afterwards. When removing a device, an older version can also still use a key from before the larger role.
+2. The new version doesn't protect larger roles you gave **before** this update. The app can't tell prepared changes from permitted ones. If you no longer trust a person who got such a role, check the areas they can edit with it.
+
+### Collaboration
+
+The other devices don't have to update at the same time. Devices with an older version can handle the new keys and get them as they did before when a device was removed.
+
+If there are [several device lists](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped) and a device got a larger role in one of them, more changes than before no longer count after the decision with the emergency key: those that were sent under the list you didn't choose. **They then exist only on the device they were made on.** If it is lost, they are gone. The app can't send them again yet. So agree with each other before two board devices change roles or devices, and back up such a device.
+
+### Back to the old version
+
+Install the older version and restore the backup from before the update.
+Changes since the update are lost.
+
 ## Next version – several device lists stop data exchange
 
 **Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or permissions away from a device
@@ -54,7 +83,7 @@ This also applies if it happened in your club earlier: data exchange then stops 
 
 1. If the app shows "Data exchange has stopped because there are several device lists", follow the [instructions for the emergency key](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped). Otherwise there is nothing to do.
 2. If you removed a board device earlier that you no longer trust: check that the person can no longer reach the folder, and then [use the emergency key once more](../zusammenarbeit/notfallschluessel.md#after-removing-a-board-device).
-3. If you gave a device a role with fewer permissions earlier, for example took the board role away from it: with a modified app it can go on using its old permissions. If you no longer trust the person, remove it. Always keep to [the order described](../zusammenarbeit/personen-geraete.md#was-the-role-already-reduced-earlier), also if you remove such a device later for another reason. Otherwise data is lost. Then check all areas the device could edit with the role you gave it before the removal: changes it wasn't allowed to make can have become valid there. With the board role that is all areas, including members, contact details and inventory. From this version on, the app no longer changes a role if the device could then edit less. It also warns before removing such a device loses changes. Board devices with an older version don't warn.
+3. If you gave a device a role with fewer permissions earlier, for example took the board role away from it: with a modified app it can go on using its old permissions. If you no longer trust the person, remove it. Always keep to [the order described](../zusammenarbeit/personen-geraete.md#was-the-role-already-reduced-earlier), also if you remove such a device later for another reason. Otherwise data is lost. Then check all areas the device could edit **earlier**: changes it wasn't allowed to make can have become valid there. If you gave it a role with an older version before the removal, check all areas of that role. With the board role that is all of them, including members, contact details and inventory. From this version on, the app no longer changes a role if the device could then edit less. It also warns before removing such a device loses changes. Board devices with an older version don't warn.
 4. From now on, remove devices only from updated board devices. From this version on, the app also warns if your computer [does not know all changes of the device](../zusammenarbeit/personen-geraete.md#this-computer-does-not-know-all-changes), for example right after the emergency key or after restoring a backup. Older versions remove it without a warning, and the unknown changes are lost for everyone. Synchronize completely there before you remove a device. This also applies if you restored a backup on your device before this update and have not synchronized since: the app cannot warn you then.
 
 ### Collaboration

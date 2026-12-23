@@ -492,7 +492,8 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
   - If the backend refuses the removal because the areas have changed, the same
     dialog shows the present ones, and the checkbox is empty again.
   - After a role that covers all these areas was given back, a notice on the page
-    asks to remove the device at once and then to check the areas. This computer
+    asks to remove the device at once and then to check the areas it could change
+    before (all areas of the role if it could still reach the folder). This computer
     remembers only the device id. The notice stays, also after a restart, until
     the device is removed or somebody dismisses it. If the role is reduced again
     meanwhile, the notice is hidden, as removing the device then loses changes.
@@ -519,10 +520,10 @@ Gerät „Laptop“ von Erika Mustermann entfernen?
   - Together with the loss of earlier changes, the dialog says that two things
     come together and which one to settle first. Each has its own checkbox. The
     role to give back is only suggested for the areas lost with a former role.
-  - If the device just got a role back, the dialog says before the steps: whoever
-    synced completely before that does not sync again, as this can make changes
-    valid which the device prepared, but confirms the loss and removes the device
-    at once. The areas have to be checked in any case.
+  - If the device just got a role back from this computer, the dialog says before
+    the steps that syncing makes no changes valid which the device prepared for
+    the role (ADR 0011), and that the areas it could change before have to be
+    checked afterwards.
 - For a device that has or had the role Vorstand the hint `adminRemoved` says that the
   recovery kit is used once more after the removal, and that a device that is
   gone or not trusted must not reach the folder any more by then (spec §17.3).
