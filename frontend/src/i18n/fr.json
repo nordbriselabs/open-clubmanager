@@ -1860,7 +1860,7 @@
             "guide": "Toutes les étapes dans le guide (en anglais)",
             "beforeRole": "N'enregistrez que lorsque {{name}} n'a plus accès au dossier partagé et que vous avez synchronisé ensuite. Avec ce rôle, l'appareil « {{device}} » reçoit les clés de tout ce que le rôle peut voir.",
             "restored": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il a pu modifier avant de recevoir ce rôle. S'il avait encore accès au dossier partagé, vérifiez tous les domaines de ce rôle.",
-            "restoredOld": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il peut modifier avec ce rôle : une version plus ancienne de l'application l'a attribué, des modifications préparées par l'appareil peuvent donc devenir valables.",
+            "restoredOld": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il peut modifier avec ce rôle : une version plus ancienne de l'application lui a donné un rôle, des modifications préparées peuvent donc devenir valables.",
             "accept": "Je comprends que toutes les modifications antérieures de « {{device}} » dans ces domaines seront perdues : {{areas}}.",
             "dismiss": "Masquer ce rappel",
             "removeAnyway": "Retirer quand même"

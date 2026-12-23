@@ -71,7 +71,11 @@ Die Geräte müssen nicht gleichzeitig aktualisiert werden.
 Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
 Änderungen seit dem Update gehen dabei verloren. Die ältere Version ersetzt dabei den Link wieder durch die Datenbank.
 
-**Windows:** Schließe Open ClubManager, bevor du zurückgehst. Liegt danach am Ziel des Links neben der Datenbank noch eine Datei mit der Endung `-wal`, kann sie deine letzten Änderungen enthalten. Die ältere Version sucht sie nur neben dem Link und sieht sie nicht. Verschiebe und lösche sie nicht. Starte zuerst noch einmal die neue Version und schließe sie wieder; dann stehen die Änderungen in der Datenbank.
+**Windows:** Schließe Open ClubManager, bevor du zurückgehst. Liegt danach am Ziel des Links neben der Datenbank noch eine Datei mit der Endung `-wal`, kann sie deine letzten Änderungen enthalten. Die ältere Version sucht sie nur neben dem Link und sieht sie nicht. Verschiebe und lösche sie nicht. So kommen die Änderungen in die Datenbank:
+
+1. Starte noch einmal die neue Version. Melde dich **nicht** an und gib nichts ein, denn schon das Anmelden schreibt wieder in die `-wal`-Datei. Warte etwa eine Minute und schließe Open ClubManager.
+2. Sieh nach, wie groß die `-wal`-Datei ist. Hat sie **0 Byte** oder gibt es sie nicht mehr, stehen alle Änderungen in der Datenbank. Eine leere Datei darf liegen bleiben.
+3. Ist sie größer, wiederhole Schritt 1 und 2. Bleibt sie auch nach mehreren Versuchen größer, geh nicht zurück und hebe die Datenbank und die `-wal`-Datei auf.
 
 ## Nächste Version – Rollen nur auf aktualisierten Vorstandsgeräten vergeben
 

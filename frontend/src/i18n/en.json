@@ -1177,7 +1177,7 @@
             "guide": "All steps in the user guide",
             "beforeRole": "Save only when {{name}} no longer has access to the shared folder and you have synchronized after that. With the role, “{{device}}” gets the keys for everything the role may see.",
             "restored": "“{{device}}” of {{name}} now has the role {{role}}, so that its earlier changes are kept. Remove the device at once. Then check all areas it could ever change before this role. If it could still reach the shared folder, check all areas of this role.",
-            "restoredOld": "“{{device}}” of {{name}} now has the role {{role}}, so that its earlier changes are kept. Remove the device at once. Then check all areas it can change with this role: an older app version gave the role, so changes the device prepared can become valid.",
+            "restoredOld": "“{{device}}” of {{name}} now has the role {{role}}, so that its earlier changes are kept. Remove the device at once. Then check all areas it can change with this role: an older app version gave it a role, so changes it prepared can become valid.",
             "accept": "I understand that all earlier changes of “{{device}}” in these areas will be lost: {{areas}}.",
             "dismiss": "Dismiss reminder",
             "removeAnyway": "Remove anyway"
