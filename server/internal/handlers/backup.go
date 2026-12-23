@@ -239,6 +239,13 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		databaseSwitched().write(w)
 		return
 	}
+	// With the configured path, since only here the names of the links are known,
+	// and before anything is copied or closed: swapInRestored could not reopen
+	// the current database either, so this holds for an open one too.
+	if err := dbpkg.CheckMisplaced(configured); err != nil {
+		nothingChanged(err).write(w)
+		return
+	}
 	if len(loc.Links) > 0 {
 		if err := a.checkLinkedDatabase(ctx, loc); err != nil {
 			nothingChanged(err).write(w)

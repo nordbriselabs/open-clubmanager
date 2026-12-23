@@ -85,7 +85,9 @@ func (b RestoredBackup) Path() string { return b.path }
 // OpenRestored opens the database at path like Open, but writes the copy that
 // Open makes before migrating to backup instead of under an automatic name,
 // and rotates no old pre-migration backups. The copy is written and checked
-// the same way, and nothing is migrated without it.
+// the same way, and nothing is migrated without it. It does not look for a
+// database under a shortened name: the caller does that with the path of the
+// current database (CheckMisplaced).
 //
 // A restore uses it: it migrates the restored database before that one takes
 // the place of the current one. Until then the copy must not carry a backup
@@ -160,8 +162,13 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	if _, err := DSN(loc.Path, nil); err != nil {
 		return nil, err
 	}
-	if err := checkMisplaced(loc, runtime.GOOS == "windows"); err != nil {
-		return nil, err
+	// Not for the staging file of a restore: the error would tell the user to
+	// move the database to its name, and the next start deletes such files. The
+	// restore checks the path of the database itself (CheckMisplaced).
+	if restored == nil {
+		if err := checkMisplaced(loc, runtime.GOOS == "windows"); err != nil {
+			return nil, err
+		}
 	}
 	// Before anything reads the database, since its last changes may be there.
 	if err := TakeOverLinkJournal(ctx, loc); err != nil {

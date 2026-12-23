@@ -15,11 +15,11 @@ Frühere Versionen haben den Pfad am ersten Fragezeichen abgeschnitten. Für `/h
 
 ### Vor dem Update
 
-1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern). Ist nach einem Neustart keine Datenbank geöffnet, stelle vorher den bisherigen Datenbankpfad **unverändert** noch einmal ein und klicke auf **Speichern**. Prüfe vor der Sicherung, ob deine Daten zu sehen sind.
 
 ### Nach dem Update
 
-1. Richte nichts neu ein. Stellst du den Pfad ein, nennt die Fehlermeldung die gefundene Datei.
+1. Es ist keine Datenbank geöffnet. Versuchst du in den Einstellungen, den Pfad zu speichern, erscheint nur „Fehler beim Speichern der Einstellungen!“. Richte nichts neu ein und stelle keinen anderen Pfad ein. Deine Datenbank ist die Datei, deren Pfad **vor dem ersten Fragezeichen** endet: bei `/home/max/Verein?/club.db` also `/home/max/Verein`, bei `/home/max/Verein/club?.db` die Datei `/home/max/Verein/club`. Eine Dateiendung hat sie meist nicht. Gibt es dort keine Datei, ist dieser Abschnitt nicht die Ursache; verschiebe dann nichts.
 2. Schließe Open ClubManager.
 3. Liegt am eingestellten Pfad schon eine Datei, verschiebe sie samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Lösche sie erst, wenn alles stimmt.
 4. Verschiebe die gefundene Datei an den eingestellten Pfad, im Beispiel `/home/max/Verein` nach `/home/max/Verein?/club.db`. Gibt es daneben Dateien mit demselben Namen und der Endung `-wal`, `-shm` oder `-journal`, verschiebe sie mit: `/home/max/Verein-wal` nach `/home/max/Verein?/club.db-wal`. In der `-wal`-Datei können deine letzten Änderungen stehen.

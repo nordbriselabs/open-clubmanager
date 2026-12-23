@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,40 +127,124 @@ func TestMisplacedDatabaseIsNotHidden(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // no such names there
 	}
-	root := t.TempDir()
-	path, short := filepath.Join(root, "Verein?", "club.db"), filepath.Join(root, "Verein")
-	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+	for name, tc := range map[string]struct {
+		target, link, short string // below the root
+		database            bool   // there is one at the target too
+	}{
+		"nothing at the path":      {target: "Verein?/club.db", short: "Verein"},
+		"another one at the path":  {target: "Verein?/club.db", short: "Verein", database: true},
+		"link, nothing at target":  {target: "data/club.db", link: "links/club?.db", short: "links/club"},
+		"link, database at target": {target: "data/club.db", link: "links/club?.db", short: "links/club", database: true},
+	} {
+		// setUp returns the folder, the configured path, the database file it
+		// leads to and the one an earlier version used.
+		setUp := func(t *testing.T) (root, configured, target, short string) {
+			t.Helper()
+			root = t.TempDir()
+			root, err := filepath.EvalSymlinks(root) // macOS has a link in it
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, short = filepath.Join(root, tc.target), filepath.Join(root, tc.short)
+			configured = target
+			if err := os.Mkdir(filepath.Dir(target), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link != "" {
+				configured = filepath.Join(root, tc.link)
+				if err := os.Mkdir(filepath.Dir(configured), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, target, configured)
+			}
+			return root, configured, target, short
+		}
+		place := func(t *testing.T, path, marker string) {
+			t.Helper()
+			if err := os.WriteFile(path, backupDB(t, marker), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The way out it names must not lead to a file the app deletes.
+		assertMessage := func(t *testing.T, what string, status int, message, target, short string) {
+			t.Helper()
+			if status != http.StatusInternalServerError || !strings.Contains(message, "it is at "+short+" instead of "+target+";") {
+				t.Errorf("%s: %d %s, want an error that names %s and %s", what, status, message, short, target)
+			}
+			if strings.Contains(message, ".restore-") {
+				t.Errorf("%s: the message names a staging file: %s", what, message)
+			}
+		}
+		restore := func(t *testing.T, e *restoreEnv) (int, string) {
+			t.Helper()
+			status, resp := e.restore(t, zipOf(t, zipEntry{backupEntry, backupDB(t, "restored@example.org")}))
+			return status, resp.Error
+		}
+
+		t.Run(name, func(t *testing.T) {
+			root, configured, target, short := setUp(t)
+			place(t, short, "earlier@example.org")
+			if tc.database {
+				place(t, target, "other@example.org")
+			}
+			before := filesBelow(t, root)
+
+			e := newRestoreEnv(t)
+			rec := e.switchTo(t, configured)
+			assertMessage(t, "switch", rec.Code, rec.Body.String(), target, short)
+			if got := e.markers(t); !slices.Equal(got, []string{"current@example.org"}) {
+				t.Errorf("users after the refused switch %v", got)
+			}
+			if after := filesBelow(t, root); !maps.Equal(before, after) {
+				t.Errorf("the switch changed files: %q", slices.Sorted(maps.Keys(after)))
+			}
+
+			e.closeDB(t)
+			e.api.cfg.DatabasePath = configured
+			status, message := restore(t, e)
+			assertMessage(t, "restore", status, message, target, short)
+			if after := filesBelow(t, root); !maps.Equal(before, after) {
+				t.Errorf("the restore changed files: %q", slices.Sorted(maps.Keys(after)))
+			}
+		})
+
+		// The file appeared while the database at the path was in use. The
+		// restore must stop before it closes that one, since it could not be
+		// opened again.
+		if tc.database {
+			t.Run(name+", in use", func(t *testing.T) {
+				root, configured, target, short := setUp(t)
+				place(t, target, "current@example.org")
+				e := newRestoreEnv(t)
+				e.mustSwitch(t, configured)
+				place(t, short, "earlier@example.org")
+				before := slices.Sorted(maps.Keys(filesBelow(t, root)))
+
+				status, message := restore(t, e)
+				assertMessage(t, "restore", status, message, target, short)
+				if got := e.markers(t); !slices.Equal(got, []string{"current@example.org"}) {
+					t.Errorf("users after the refused restore %v", got)
+				}
+				if after := slices.Sorted(maps.Keys(filesBelow(t, root))); !slices.Equal(before, after) {
+					t.Errorf("files after the restore %q, want %q", after, before)
+				}
+			})
+		}
+	}
+}
+
+// filesBelow returns the content of all files below root.
+func filesBelow(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			files[path] = string(readFile(t, path))
+		}
+		return err
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	data := backupDB(t, "earlier@example.org")
-	if err := os.WriteFile(short, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	assertNothingChanged := func(what string) {
-		t.Helper()
-		if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 0 {
-			t.Errorf("%s: files at the path: %v, %v", what, entries, err)
-		}
-		if string(readFile(t, short)) != string(data) {
-			t.Errorf("%s: the database changed", what)
-		}
-	}
-
-	e := newRestoreEnv(t)
-	if rec := e.switchTo(t, path); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), short+" ") {
-		t.Errorf("switch: %d %s, want an error naming %s", rec.Code, rec.Body, short)
-	}
-	if got := e.markers(t); !slices.Equal(got, []string{"current@example.org"}) {
-		t.Errorf("users after the refused switch %v", got)
-	}
-	assertNothingChanged("switch")
-
-	e.closeDB(t)
-	e.api.cfg.DatabasePath = path
-	status, resp := e.restore(t, zipOf(t, zipEntry{backupEntry, backupDB(t, "restored@example.org")}))
-	if status != http.StatusInternalServerError || !strings.Contains(resp.Error, short+" ") {
-		t.Errorf("restore: %d %s, want an error naming %s", status, resp.Error, short)
-	}
-	assertNothingChanged("restore")
+	return files
 }

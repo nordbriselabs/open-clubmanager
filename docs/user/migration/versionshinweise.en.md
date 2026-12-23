@@ -15,11 +15,11 @@ Earlier versions cut the path off at the first question mark. For `/home/max/Clu
 
 ### Before the update
 
-1. Create a backup (Settings → Back up now).
+1. Create a backup (Settings → Back up now). If no database is open after a restart, first enter the previous database path again **unchanged** and click **Save**. Check that you can see your data before you create the backup.
 
 ### After the update
 
-1. Do not set anything up again. If you enter the path, the error message names the file that was found.
+1. No database is open. If you try to save the path in the settings, only "Failed to save settings!" appears. Do not set anything up again and do not set another path. Your database is the file whose path ends **before the first question mark**: for `/home/max/Club?/club.db` that is `/home/max/Club`, for `/home/max/Club/club?.db` it is the file `/home/max/Club/club`. It usually has no file extension. If there is no file there, this section is not the cause; do not move anything then.
 2. Close Open ClubManager.
 3. If there already is a file at the path in the settings, move it to another folder, together with the files of the same name ending in `-wal`, `-shm` and `-journal`. Delete it only once everything is correct.
 4. Move the file that was found to the path in the settings, in the example `/home/max/Club` to `/home/max/Club?/club.db`. If there are files of the same name ending in `-wal`, `-shm` or `-journal` next to it, move them too: `/home/max/Club-wal` to `/home/max/Club?/club.db-wal`. The `-wal` file can hold your latest changes.
