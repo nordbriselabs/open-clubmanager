@@ -29,6 +29,9 @@ const copyStampLayout = "20060102-150405.000"
 // removeFile deletes one file; a variable so tests can make it fail.
 var removeFile = os.Remove
 
+// renameFile renames one file; a variable so tests can make it fail.
+var renameFile = os.Rename
+
 // copyKind is one kind of unencrypted copy of the database that the app
 // leaves next to it. Its name is the database name, an infix, a time stamp in
 // UTC and, unless fullName is set, the extension of the database:
@@ -44,11 +47,12 @@ var (
 	// preRestoreKind: the copy a restore keeps of the previous database
 	// (preRestorePath).
 	preRestoreKind = copyKind{what: "pre-restore copy", infix: ".pre-restore-", layout: copyStampLayout}
-	// restoreOldKind: the files of a previous database that an interrupted
-	// restore had moved aside (keepLeftovers).
-	restoreOldKind = copyKind{what: "copy left by an interrupted restore", infix: ".restore-old-", fullName: true, layout: copyStampLayout}
+	// restoreOldKind: the files of a previous database that a restore had
+	// moved aside and replaced, but not deleted (keepLeftovers).
+	restoreOldKind = copyKind{what: "previous database left by a restore", infix: asideSuffix + "-", fullName: true, layout: copyStampLayout}
 	// restoreFailedKind: journal files of a restored database whose switch
-	// was cut off (RecoverInterruptedRestore).
+	// was cut off (movePreviousBack), or found aside without a database
+	// (keepLeftovers).
 	restoreFailedKind = copyKind{what: "journal files kept by a failed restore", infix: ".restore-failed-", fullName: true, layout: copyStampLayout}
 	// restoreDiscardedKind: the copy of a restored database from before its
 	// migration (restoredBackupPath). It keeps this name if the restore

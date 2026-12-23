@@ -125,7 +125,7 @@ func TestRestoredBackupPathSkipsTakenNames(t *testing.T) {
 		t.Errorf("restoredBackupPath = %s, %v; want %s", path, err, want)
 	}
 
-	for i := range maxDiscardNameTries {
+	for i := range maxCopyNameTries {
 		createFiles(t, dir, discardedRestoreName(now.Add(time.Duration(i)*time.Millisecond)))
 	}
 	if path, err := restoredBackupPath(dbPath, now); err == nil {
@@ -136,9 +136,8 @@ func TestRestoredBackupPathSkipsTakenNames(t *testing.T) {
 // The names come from the code that makes the copies, not only from the test.
 func TestRemoveExpiredCopiesFindsLeftoversOfAnInterruptedRestore(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
-	aside := dbPath + ".restore-old"
 	createFiles(t, dir, "club.db.restore-old", "club.db.restore-old-wal")
-	if err := keepLeftovers(aside, daysAgo(31)); err != nil {
+	if _, err := keepLeftovers(dbPath, daysAgo(31)); err != nil {
 		t.Fatal(err)
 	}
 	kept := restoreOldName(daysAgo(31))

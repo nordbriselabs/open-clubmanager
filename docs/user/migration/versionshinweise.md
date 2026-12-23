@@ -116,10 +116,12 @@ Die Geräte müssen nicht gleichzeitig aktualisiert werden, und es gehen keine �
 
 Beim Einspielen einer Sicherung legt Open ClubManager eine Kopie der bisherigen Datenbank an (`<Name>.pre-restore-<Datum>-<Uhrzeit>.db` im Ordner der Datenbank). Bisher blieben diese Kopien für immer liegen. Ab dieser Version bleibt nur die neueste Kopie erhalten, und sie wird nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)). Dasselbe gilt für die Dateien eines abgebrochenen Einspielens (`.restore-old-`, `.restore-failed-`) und für die Kopie einer Datenbank aus einer sehr alten Version (`.pre-uuid-`). Schon beim **ersten Start nach dem Update** werden vorhandene Kopien gelöscht, die älter als 30 Tage sind – außer solange die Synchronisierung nach einem Einspielen gesperrt ist. Kopien vor Updates (`.pre-migration-`) bleiben liegen.
 
+Nach einem abgebrochenen Einspielen kann neben deiner Datenbank auch eine Datei liegen, deren Name auf `.restore-old` endet, **ohne** Datum und Uhrzeit. Sie enthält die Datenbank von vor dem Einspielen. Beim ersten Start nach dem Update bekommt sie Datum und Uhrzeit dieses Starts und wird 30 Tage später gelöscht.
+
 ### Vor dem Update
 
 1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
-2. Im Ordner der Datenbank nach Dateien suchen, deren Name `.pre-restore-`, `.restore-old-`, `.restore-failed-` oder `.pre-uuid-` enthält. Willst du eine davon behalten, verschiebe sie samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.
+2. Im Ordner der Datenbank nach Dateien suchen, deren Name `.pre-restore-`, `.restore-old-`, `.restore-failed-` oder `.pre-uuid-` enthält. Willst du eine davon behalten, verschiebe sie samt gleichnamiger `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts. Eine Datei mit `.restore-old` ohne Datum und Uhrzeit verschiebst du nur, wenn deine Datenbank selbst (z. B. `clubmanager.db`) daneben liegt. Fehlt sie, ist die Datei deine Datenbank, und Open ClubManager holt sie beim Start zurück.
 
 ### Nach dem Update
 

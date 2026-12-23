@@ -116,10 +116,12 @@ Changes made since the update are lost.
 
 When you restore a backup, Open ClubManager keeps a copy of the previous database (`<name>.pre-restore-<date>-<time>.db` in the folder of the database). Until now these copies stayed forever. From this version on, only the newest copy is kept, and it is deleted after 30 days (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)). The same applies to the files of a restore that was cut off (`.restore-old-`, `.restore-failed-`) and to the copy of a database from a very old version (`.pre-uuid-`). Already on the **first start after the update**, existing copies older than 30 days are deleted, except while sync is blocked after a restore. Copies made before updates (`.pre-migration-`) are kept.
 
+After a restore that was cut off, there can also be a file next to your database whose name ends in `.restore-old`, **without** date and time. It holds the database from before the restore. On the first start after the update it gets the date and time of that start, and it is deleted 30 days later.
+
 ### Before the update
 
 1. Create a backup (Settings → Back up now).
-2. Look in the folder of the database for files whose name contains `.pre-restore-`, `.restore-old-`, `.restore-failed-` or `.pre-uuid-`. If you want to keep one of them, move it together with the files of the same name ending in `-wal`, `-shm` and `-journal` to another folder. Open ClubManager deletes nothing there.
+2. Look in the folder of the database for files whose name contains `.pre-restore-`, `.restore-old-`, `.restore-failed-` or `.pre-uuid-`. If you want to keep one of them, move it together with the files of the same name ending in `-wal`, `-shm` and `-journal` to another folder. Open ClubManager deletes nothing there. Only move a file with `.restore-old` without date and time if your database itself (e.g. `clubmanager.db`) is next to it. If it is missing, the file is your database, and Open ClubManager brings it back on start.
 
 ### After the update
 

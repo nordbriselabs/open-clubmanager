@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // assertNoDirInLog fails if the log names the directory dir, in either slash
@@ -59,7 +60,7 @@ func TestRecoverInterruptedRestoreLogsNoDirectory(t *testing.T) {
 	logs := captureLog(t)
 
 	RemoveRestoreStaging(dbPath)
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"club.db.restore-12345", "club.db-wal", "club.db.restore-old"} {
@@ -77,9 +78,10 @@ func TestRecoverJournalAfterRollbackLogsNoDirectory(t *testing.T) {
 		dbPath:                      "previous",
 		dbPath + ".restore-old-wal": "previous wal",
 	})
+	setModTime(t, dbPath, time.Now().Add(-time.Hour))
 	logs := captureLog(t)
 
-	if err := RecoverInterruptedRestore(dbPath); err != nil {
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	assertNoDirInLog(t, logs.String(), dir)
