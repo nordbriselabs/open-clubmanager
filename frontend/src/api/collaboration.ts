@@ -84,8 +84,8 @@ export interface AccessListBranch {
     /** Device that signed the competing version, or `root` for the recovery kit. */
     authorDeviceId: string;
     author?: string;
-    /** Time of the author's clock, not verified. */
-    createdAt: string;
+    /** Time of the author's clock, not verified. Missing if it is not a usable date. */
+    createdAt?: string;
     /** Device list of the newest version, removed devices included. */
     devices: AccessListDevice[];
 }
@@ -125,7 +125,8 @@ export interface PurgeListEntry {
     hlc: string;
     /** Device in the purge's clock; for a snapshot only claimed by its author, not verified. */
     purgeDeviceId: string;
-    purgedAt: string;
+    /** Missing if the purge's clock is not a usable date. */
+    purgedAt?: string;
     rowKnown: boolean;
     members: PurgeListMember[];
     warning: boolean;

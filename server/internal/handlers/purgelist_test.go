@@ -27,12 +27,12 @@ func TestStatusPurgeList(t *testing.T) {
 	at := time.Date(2027, 3, 1, 10, 0, 0, 0, time.UTC)
 	out := toStatus(&collab.Status{Mode: "member", Purges: []engine.PurgeEntry{{
 		PurgeEntry: replica.PurgeEntry{Source: replica.PurgeSourceSnapshot, Table: "member_guardians", PK: `{"id":"g"}`,
-			Scope: dbpkg.ScopeMembersContact, Author: "dev-w", HLC: "01a28ed96b65-0001", PurgeDevice: "dev-x", Time: at, RowKnown: true,
+			Scope: dbpkg.ScopeMembersContact, Author: "dev-w", HLC: "01a28ed96b65-0001", PurgeDevice: "dev-x", Time: &at, RowKnown: true,
 			Members: []replica.PurgeMember{{ID: "m1", Known: true}, {ID: "m2", Known: false}}, Suspicious: true},
 		Warning: true,
 	}}})
 	want := openapi.PurgeListEntry{Source: openapi.Snapshot, Table: "member_guardians", Scope: openapi.MembersContact,
-		AuthorDeviceId: "dev-w", Hlc: "01a28ed96b65-0001", PurgeDeviceId: "dev-x", PurgedAt: at, RowKnown: true,
+		AuthorDeviceId: "dev-w", Hlc: "01a28ed96b65-0001", PurgeDeviceId: "dev-x", PurgedAt: &at, RowKnown: true,
 		Members: []openapi.PurgeListMember{{Id: "m1", Known: true}, {Id: "m2", Known: false}}, Warning: true}
 	if len(out.Purges) != 1 {
 		t.Fatalf("purges %+v", out.Purges)

@@ -91,7 +91,7 @@ Also note:
 
 - **"This device follows this list"** is not a recommendation. If this device hasn't heard of a removal yet, it follows the wrong list.
 - **"First changed by"** only names who made the first change. Further changes in the same list can come from other devices.
-- Don't rely on the **time**. It comes from the clock of the other device and is not verified.
+- Don't rely on the **time**. It comes from the clock of the other device and is not verified. If that device gave no usable date, the app says that it is unknown.
 - **What the app doesn't show yet:** whether a list changed the permissions of a role, and whether it enters a different key for a newly admitted device.
 - If the app warns that there are **more lists than shown**, the right one may be missing. Only choose if you are sure you recognise the right one.
 - If **this device** is removed in the right list, use the emergency key on a device that still has access in it.

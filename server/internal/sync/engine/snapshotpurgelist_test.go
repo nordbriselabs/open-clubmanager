@@ -315,7 +315,7 @@ func TestSnapshotPurgeMarksListedOnJoin(t *testing.T) {
 				continue
 			}
 			if e.Source != replica.PurgeSourceSnapshot || e.Scope != wt.scope || e.Author != a.dev.ID ||
-				e.PurgeDevice != markDev || e.HLC != marks[wt.member] || e.Time.IsZero() || e.RowKnown != wt.known ||
+				e.PurgeDevice != markDev || e.HLC != marks[wt.member] || e.Time == nil || e.RowKnown != wt.known ||
 				len(e.Members) != 1 || e.Members[0].Known != wt.known {
 				t.Errorf("%s: %s %s: %+v, want %+v", n.name, wt.table, wt.member, *e, wt)
 			}

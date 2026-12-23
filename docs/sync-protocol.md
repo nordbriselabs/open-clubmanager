@@ -2272,7 +2272,9 @@ revocations that are missing from the list. Hints never block the recovery.
   branch is not lost: the fork shows it.
   - Reported are the device, who signed such a version (each author once, with
     its highest one, at most 20), and the time its clock gave the version, which
-    is not verified.
+    is not verified. A clock after the year 9999 is valid
+    ([§12](#12-hybrid-logical-clock)), but its time is not shown; the same holds
+    for the branches of a fork and for the purge list.
   - The names of the device and of the author are those of the last version that
     the list shown and the lost one both follow, as for the branches of a fork
     ([§8.3](#83-concurrent-acl-edits)), and never those of the lost version. An

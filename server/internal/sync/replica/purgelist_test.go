@@ -117,7 +117,7 @@ func recordPurgeOp(t *testing.T, exit string, at time.Time) PurgeEntry {
 		t.Fatalf("purge list: %+v", list)
 	}
 	e := list[0]
-	if e.HLC != ts || !e.Time.Equal(time.UnixMilli(at.UnixMilli())) {
+	if e.HLC != ts || e.Time == nil || !e.Time.Equal(time.UnixMilli(at.UnixMilli())) {
 		t.Errorf("entry clock %s at %v, want the author's %s at %v", e.HLC, e.Time, ts, at)
 	}
 	return e
