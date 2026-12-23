@@ -60,9 +60,10 @@ type keyJob struct {
 
 // mutate creates, signs and publishes the next ACL version. fn edits the
 // draft; mutate then derives the key changes of §9 from the difference in
-// readers per scope:
-//   - a scope where some device lost read access gets a new epoch, wrapped
-//     for all remaining readers and root (rotate; §9, §17.3, §17.4 step 4);
+// rights per scope:
+//   - a scope where some device lost read access, or an admitted one gained
+//     rights (gainsRights, ADR 0011), gets a new epoch, wrapped for all
+//     readers of the new version and root (rotate; §9, §17.3, §17.4 step 4);
 //   - devices that gained read access receive the keys of all existing
 //     epochs (§9, §17.2 step 5, §17.3).
 //
@@ -116,8 +117,8 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	for _, s := range db.Scopes {
 		before, after := head.Readers(s), next.Readers(s)
 		lost := slices.ContainsFunc(before, func(id string) bool { return !slices.Contains(after, id) })
-		if lost {
-			rotated, err := c.rotate(ctx, head, next, s, after, others)
+		if gained := gainsRights(head, next, s); lost || gained {
+			rotated, err := c.rotate(ctx, head, next, s, after, gained, others)
 			if err != nil {
 				return nil, err
 			}
@@ -200,7 +201,8 @@ func countAdmins(a *acl.ACL) int {
 }
 
 // ChangeRole gives an active device another role (§17.3). Scopes it can no
-// longer read get a new epoch; scopes it can now read are wrapped for it.
+// longer read, and scopes where it gains write rights, get a new epoch
+// (mutate); scopes it can now read are wrapped for it.
 //
 // A change that removes rw on any scope is refused with a *WriteLossError and
 // no version is written: segments naming an older ACL version still count

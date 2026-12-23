@@ -764,17 +764,36 @@ the current database is then refused, and an older copy raised to them can use a
   1. create a new epoch for `S`,
   2. wrap the new key for all remaining readers and `root`,
   3. publish the new epoch in the next ACL version.
+- The same MUST happen when a device that is listed and active in the version
+  the change follows **gains rights** on `S`
+  ([ADR 0011](adr/0011-new-epoch-when-a-device-gains-write-rights.md)): it has
+  `rw` on `S` in the new version and did not have it before, or it has `rw` on
+  `S` and on `admin` there and did not have `rw` on `admin` before. Otherwise
+  segments, purges and snapshots it prepared before would count
+  ([§13.2](#132-verification)). Rights are compared, not roles, so this also
+  holds for changed permissions of a role and for the recovery kit. Several
+  reasons in one version start one epoch per scope. A new device starts none.
 - The new epoch is the first one after the current epoch for which the folder
   holds **no file at all**, with a new key; it can be more than one higher
   ([§8.2](#82-validity) rule 4). Files under an earlier epoch come from a branch
   that lost a fork ([§8.3](#83-concurrent-acl-edits)), an aborted attempt or
   somebody else, and MUST NOT be replaced. Only when they are byte for byte the
-  device's own of an unpublished attempt, for recipients that all remain, is
-  that epoch used. `key_checks` commits for every skipped epoch to the key of
+  device's own of an unpublished attempt, for recipients that all remain, may
+  that epoch be used, and only under the two conditions of the next point.
+  `key_checks` commits for every skipped epoch to the key of
   the lost branch if the device has it, else to one it has or creates. At most 64
   epochs are skipped; beyond that the change fails. Nothing is ever encrypted
   with the key of a skipped epoch (one that no version of the chain has as its
   current epoch), so a device that lacks it can still grant read on `S`.
+- **No key from before a raise.** Nobody can tell who knows the key of an
+  unpublished attempt. So it MUST NOT become the key of a current epoch if a
+  device gains rights on `S` in the new version, nor if one may have gained them
+  since: with the files of an attempt the device stores its **base**, the
+  `key_checks` entry of the epoch of `S` that was current in the version the
+  attempt follows, and it uses the attempt again only if this is the entry of
+  the current epoch in the version it now follows. An attempt without a base,
+  from an app version before this rule, is never used again. In all these cases
+  the key is new, and the epoch is skipped if the folder holds files for it.
 - An ACL version MUST NOT be published unless the key files of its new epochs
   hold exactly the bytes its author wrote, read back directly before. The
   author keeps each new key until the accepted ACL commits to it. Then it
@@ -1115,6 +1134,13 @@ A segment is **accepted** only if all of these hold:
 The verdict follows from the bytes, the selected chain and the committed key.
 It depends neither on the order of arrival nor on what a device knows about a
 fork, so all devices agree.
+
+**Prepared segments.** Line 2 lets a device write segments for a version that
+does not exist yet. The first segments of a new device need that. For a device
+that gains rights later, lines 4 and 6 make such segments void: the scope gets a
+new epoch with a new key in the version that gives the right
+([§9](#9-scope-keys-and-epochs)). This holds only if an updated app wrote that
+version ([§17.3](#173-changing-a-role), "Limits").
 
 Handling failures:
 - **Rejected:** the stream is quarantined from that `seq` on. A file that is
@@ -2073,6 +2099,9 @@ has fixed a challenge, and then says so when the person cancels.
 - If read on a scope is removed while `rw` is not removed, start a new epoch
   for it ([§9](#9-scope-keys-and-epochs)).
 - If read is added, wrap all epochs of the new scope for the device.
+- If `rw` on a scope is added, start a new epoch for it. If `rw` on `admin` is
+  added, start one for every scope the device then has `rw` on
+  ([§9](#9-scope-keys-and-epochs), "Prepared segments" below).
 
 The second point is needed because a segment counts by the ACL version it
 names ([§13.2](#132-verification), rule 5), however old that is: without a
@@ -2092,7 +2121,8 @@ it ever wrote and on every scope it writes now, and is revoked right after:
   crossing roles (treasurer, then secretary) the app refuses to give it back,
   and after several changes it may cover only a part. Then the device gets the
   board role, which has `rw` on every scope unless the ACL changed it. It is
-  only the fallback, because of the prepared segments below.
+  only the fallback, because the device can then get the keys of all scopes and
+  compete with its revocation (below).
 - The role change wraps every epoch of the scopes the device can then read
   ([§9](#9-scope-keys-and-epochs)), and these key files stay in the folder. With
   access to the folder the old device can read what these epochs encrypt, also
@@ -2112,19 +2142,44 @@ it ever wrote and on every scope it writes now, and is revoked right after:
   It syncs before the revocation; what has not arrived by then is lost.
 - Segments the device wrote with its former rights after the change, and which
   the admin device accepted, lie below the cutoff and stay valid.
-- The same holds for **prepared segments**. A segment names its ACL version
-  only by number, and one above the head waits ([§13.2](#132-verification)).
-  Before its access is withdrawn, the device can put segments into the folder
-  that name the version of the coming role change, usually the head plus one, in
-  every scope whose current key it has. It need not know the number: it can
-  chain segments with different numbers, as one that names a version without
-  `rw` is void and does not stop the stream. If the new role has `rw` on the
-  scope, the matching segment counts, also where the device never had `rw`
-  before. If the admin device syncs before the revocation, which it also does in
-  the background, the segment lies below the cutoff for good.
-- Nothing tells these segments apart from rightful ones. So the club checks the
-  content of every scope the device had `rw` on with the role it got before the
-  revocation; with the board role these are all scopes.
+  Nothing tells them apart from rightful ones. So the club checks the content of
+  every scope the device had `rw` on before the role was given back, then or
+  earlier.
+
+**Prepared segments**
+([ADR 0011](adr/0011-new-epoch-when-a-device-gains-write-rights.md)). A segment
+names its ACL version only by number, and one above the head waits
+([§13.2](#132-verification)). So a device can put segments into the folder that
+name the version of a role change to come. They do not count: the scope gets a new
+epoch with a key that did not exist before ([§9](#9-scope-keys-and-epochs)). A
+prepared segment names the old epoch or is not encrypted with the new key, and is
+void either way, whether or not somebody syncs before a revocation. The same
+holds for prepared purges and snapshots. **Limits:**
+
+- **Older apps.** A larger role given by an admin device with an app version from
+  before this rule starts no epoch, and prepared segments count on all devices.
+  Updated devices MUST NOT refuse such a version or judge segments under it
+  differently: existing chains hold such versions, and older apps would decide
+  otherwise. So the admin devices are updated first, and roles are given only on
+  updated ones. If an older app gave the role, the club checks every scope the
+  device has `rw` on with it; with the board role these are all scopes.
+- **Revocations belong on an updated device too.** An older app may still use the
+  key of an attempt from before the larger role for the epoch of a later
+  revocation.
+- **Older versions.** Segments naming a version in which the device had the right
+  count until it is revoked.
+- **The new key itself.** It is in the folder shortly before the ACL version. A
+  device that can still reach the folder can write with it from then on, and any
+  reader can pass it on. So the access is withdrawn first, as above.
+- **Larger roles from before the update.** What was prepared for them counts. The
+  app cannot find it.
+- **ACL forks.** Because more versions start an epoch, more changes from a losing
+  branch no longer count after the decision ([§8.3](#83-concurrent-acl-edits)):
+  those written under an epoch of a larger role there, and those that name the
+  number of a larger role on the selected branch but the old epoch. They stay on
+  the device of their author, and **only there**: if it is lost, so are they,
+  until sending them again ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md),
+  section 2) is implemented.
 
 ### 17.4 Revoking a device
 
@@ -2226,10 +2281,12 @@ nothing.
   from an admin device that may read the scope and is in sync. A stolen device
   first loses its access to the folder, so that there is time for this.
 - If the device was given a role back just before ([§17.3](#173-changing-a-role)),
-  a waiting stream can hold prepared segments. Syncing then makes them count. So
-  if the admin device synced completely before it gave the role back, the person
-  does not sync again, but agrees to the loss and revokes the device at once. The
-  club checks the content afterwards in any case.
+  a waiting stream can hold prepared segments. Syncing does not make them count,
+  so the person syncs as in every other case. Only if an app version from before
+  [ADR 0011](adr/0011-new-epoch-when-a-device-gains-write-rights.md) gave the role
+  back, syncing makes them count: an admin device that synced completely before
+  does then not sync again, but the person agrees to the loss and revokes the
+  device at once. The club checks the content afterwards in any case.
 - **Not covered** is a position that is known but old:
   - because the last sync was long ago (step 3);
   - because the newest files of a stream had not reached the folder on this
@@ -2545,7 +2602,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
-| `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
+| `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |

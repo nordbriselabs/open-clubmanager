@@ -48,7 +48,6 @@ export default function RevokeUnknownWarning(props: {
                     {t('collaboration.unknown.what', { device: deviceLabel, areas: scopeNames(unknownScopes) })}
                 </Typography>
             </Alert>
-            {/* Before the steps: here syncing can do harm. */}
             {restored && <Alert severity="warning"><Typography variant="body2">{t('collaboration.unknown.restored')}</Typography></Alert>}
             <Alert severity="warning">
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{t('collaboration.loss.safeTitle')}</Typography>

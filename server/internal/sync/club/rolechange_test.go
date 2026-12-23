@@ -53,20 +53,26 @@ func TestChangeRoleWriteLoss(t *testing.T) {
 	for _, tc := range []struct {
 		from, to string
 		lost     []db.Scope
+		epochs   []db.Scope // scopes that get one new epoch
 	}{
-		{acl.RoleTreasurer, acl.RoleCoach, []db.Scope{db.ScopeMembersBank, db.ScopeFinance}},
+		{acl.RoleTreasurer, acl.RoleCoach, []db.Scope{db.ScopeMembersBank, db.ScopeFinance}, nil},
 		// Gains rw on members.core and members.contact as well.
-		{acl.RoleTreasurer, acl.RoleSecretary, []db.Scope{db.ScopeMembersBank, db.ScopeFinance}},
-		{acl.RoleSecretary, acl.RoleTreasurer, []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact}},
-		{acl.RoleEquipmentManager, acl.RoleCoach, []db.Scope{db.ScopeInventory}},
-		{acl.RoleBoard, acl.RoleTreasurer, []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact, db.ScopeInventory, db.ScopeAdmin}},
-		{acl.RoleBoard, readOnlyBoard, all},
+		{acl.RoleTreasurer, acl.RoleSecretary, []db.Scope{db.ScopeMembersBank, db.ScopeFinance}, nil},
+		{acl.RoleSecretary, acl.RoleTreasurer, []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact}, nil},
+		{acl.RoleEquipmentManager, acl.RoleCoach, []db.Scope{db.ScopeInventory}, nil},
+		{acl.RoleBoard, acl.RoleTreasurer, []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact, db.ScopeInventory, db.ScopeAdmin}, nil},
+		{acl.RoleBoard, readOnlyBoard, all, nil},
 
-		{acl.RoleCoach, acl.RoleTreasurer, nil},
-		{acl.RoleTreasurer, acl.RoleBoard, nil},
-		{acl.RoleTreasurer, acl.RoleTreasurer, nil},
+		{acl.RoleCoach, acl.RoleTreasurer, nil, []db.Scope{db.ScopeMembersBank, db.ScopeFinance}},
+		{acl.RoleCoach, acl.RoleSecretary, nil, []db.Scope{db.ScopeMembersCore, db.ScopeMembersContact}},
+		// Also where it had rw: rw on admin allows more there (ADR 0011).
+		{acl.RoleTreasurer, acl.RoleBoard, nil, all},
+		{acl.RoleTreasurer, acl.RoleTreasurer, nil, nil},
 		// Loses read, but no rw.
-		{contactReader, acl.RoleCoach, nil},
+		{contactReader, acl.RoleCoach, nil, []db.Scope{db.ScopeMembersContact}},
+		// Loses read on some scopes and gains rw on others.
+		{readOnlyBoard, acl.RoleSecretary, nil,
+			[]db.Scope{db.ScopeMembersCore, db.ScopeMembersContact, db.ScopeMembersBank, db.ScopeFinance, db.ScopeAdmin}},
 	} {
 		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
 			mem := transport.NewMemory()
@@ -101,7 +107,7 @@ func TestChangeRoleWriteLoss(t *testing.T) {
 				}
 				for _, s := range db.Scopes {
 					want := head.Epochs[s]
-					if head.Perm(b.dev.ID, s).CanRead() && !v.Perm(b.dev.ID, s).CanRead() {
+					if slices.Contains(tc.epochs, s) {
 						want++
 					}
 					if v.Epochs[s] != want {

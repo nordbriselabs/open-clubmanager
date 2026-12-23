@@ -59,7 +59,7 @@ Only for devices that **never** had the board role, not even briefly, is the eme
 
 If Open ClubManager reports **"Security warning: data exchange has stopped because there are several device lists"**, two board devices changed independently who has access. This can be an accident. It can also be a former board device that wants to undo its removal or the loss of its role. The app doesn't decide this by itself.
 
-Until it is decided, all of you can keep working, and every device keeps its changes. Afterwards they are exchanged. This doesn't apply to a device that is removed or has fewer permissions in the chosen list: the others then don't take over its changes, or only some of them. Until the decision you can't admit new devices, change roles or remove devices.
+Until it is decided, all of you can keep working, and every device keeps its changes. Afterwards they are exchanged. This doesn't apply to a device that is removed or has fewer permissions in the chosen list: the others then don't take over its changes, or only some of them. If a device was removed or got a larger role in one of the lists, other devices can be affected too: what they already sent under the list you didn't choose no longer counts and stays only on the device it was made on. Until the decision you can't admit new devices, change roles or remove devices.
 
 !!! danger "Without the emergency key there is no way out"
     Only the emergency key can decide which list applies. The Open ClubManager developers can't do it for you either.

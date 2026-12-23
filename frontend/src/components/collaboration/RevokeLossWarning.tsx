@@ -18,15 +18,19 @@ export function useScopeNames(): (scopes: string[]) => string {
 
 const writeAreas = (role?: ClubRole): Area[] => AREAS.filter((a) => role?.permissions[a] === 'write');
 
+/** The areas a device can change now or could change earlier (`lostScopes`); undefined for one this app does not know. */
+const everWritten = (device: ClubDevice, lostScopes: string[], roles: ClubRole[]): (Area | undefined)[] =>
+    [...writeAreas(roles.find((r) => r.id === device.role)), ...lostScopes.map((s) => SCOPE_AREAS[s])];
+
 /** The roles that let a device change all it can change now and all it could change earlier (`lostScopes`). */
 export function coveringRoles(device: ClubDevice, lostScopes: string[], roles: ClubRole[]): ClubRole[] {
-    const needed: (Area | undefined)[] = [...writeAreas(roles.find((r) => r.id === device.role)), ...lostScopes.map((s) => SCOPE_AREAS[s])];
+    const needed = everWritten(device, lostScopes, roles);
     return roles.filter((r) => needed.every((a) => a && r.permissions[a] === 'write'));
 }
 
 /**
- * The covering role with as few further rights as possible: with a modified app the device can have prepared
- * changes that become valid with it. A role that manages the club is the last choice. Undefined if there is none.
+ * The covering role with as few further rights as possible: the device gets the keys for all the role may see.
+ * A role that manages the club is the last choice. Undefined if there is none.
  */
 function coveringRole(device: ClubDevice, lostScopes: string[], roles: ClubRole[]): ClubRole | undefined {
     const cost = (r: ClubRole) => writeAreas(r).length + (r.permissions.admin === 'write' ? AREAS.length : 0);
@@ -47,9 +51,11 @@ export default function RevokeLossWarning(props: {
     const scopeNames = useScopeNames();
     const role = coveringRole(device, lostScopes, roles);
     const admin = role?.permissions.admin === 'write';
+    // What it prepared for the role does not count (ADR 0011), but its former rights did until now.
+    const written = everWritten(device, lostScopes, roles);
     const text = {
         device: deviceLabel, name: device.person, role: roleName(role?.id), areas: scopeNames(lostScopes),
-        writes: writeAreas(role).map((a) => t(`collaboration.areas.${a}`)).join(', '),
+        writes: AREAS.filter((a) => written.includes(a)).map((a) => t(`collaboration.areas.${a}`)).join(', '),
     };
     const steps = ['lastSync', 'folder', 'sync', admin ? 'roleAdmin' : 'role', 'remove', ...(admin ? ['kit'] : []), 'check', 'share'];
 
