@@ -209,6 +209,7 @@ type recovery struct {
 	confirmed bool
 	state     string
 	room      func(ctx context.Context) error
+	reset     *roleReset // nil leaves the roles as they are
 	// ready runs once, directly before the first version is signed.
 	ready func(ctx context.Context) error
 	// last are the ends the last check accepted. After the first version was
@@ -231,10 +232,14 @@ func newRecovery(opts []RecoverOption) *recovery {
 // file that anybody with access to the folder can write must not leave the
 // fork open halfway.
 func (r *recovery) check(s *folderState) error {
-	if r == nil || !r.confirmed {
+	switch {
+	case r == nil:
 		return nil
-	}
-	if !s.read {
+	case !r.confirmed && r.reset != nil:
+		return ErrResetUnconfirmed
+	case !r.confirmed:
+		return nil
+	case !s.read:
 		return ErrFolderUnreadable
 	}
 	ends := s.ends()

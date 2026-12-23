@@ -165,6 +165,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
+	use.resetPublished()
 	after, err := c.refreshOwn(ctx, v, nil)
 	if err != nil {
 		return nil, err
@@ -175,6 +176,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			// version still outweighs (mutateRoot).
 			return v, nil
 		}
+		use.resetLost()
 		return nil, acl.ErrLostConcurrent
 	}
 	if root != nil {
@@ -207,7 +209,7 @@ func countAdmins(a *acl.ACL) int {
 // A change that removes rw on any scope is refused with a *WriteLossError and
 // no version is written: segments naming an older ACL version still count
 // (§13.2 rule 5), so only a revocation with its cutoffs ends the device's
-// former rights.
+// former rights. Only ResetRoles may do it, and names the devices.
 func (c *Club) ChangeRole(ctx context.Context, deviceID, role string) (*acl.Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -317,7 +319,10 @@ func (c *Club) revoke(ctx context.Context, root *identity.KeyPair, deviceID stri
 // fork branch is "" or the head's hash. A version returned together with an
 // error is published; Fork then says that the fork is still open.
 //
-// With Confirmed only the state the person saw is signed.
+// With Confirmed only the state the person saw is signed. With ResetRoles the
+// same version also resets the roles, so the root key never confirms the ones
+// from before. Otherwise they stay as they are, unless none grants rw on admin
+// (adminRole).
 func (c *Club) Recover(ctx context.Context, kitText, person, deviceName, branch string, opts ...RecoverOption) (*acl.Version, error) {
 	return c.recover(ctx, kitText, person, deviceName, branch, newRecovery(opts))
 }
@@ -331,8 +336,19 @@ func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch 
 	}
 	defer kit.Wipe()
 	return c.mutateRoot(ctx, kit.Root, branch, use, func(next *acl.ACL) error {
-		role := adminRole(next)
 		d := next.Device(c.dev.ID)
+		role := acl.RoleBoard
+		if use.reset == nil {
+			role = adminRole(next)
+		} else if d == nil || d.Active() {
+			line := c.chain
+			if c.fork != nil {
+				line = c.fork.Tip(*next.Prev).Line
+			}
+			if err := use.reset.apply(next, c.dev.ID, line); err != nil {
+				return err
+			}
+		}
 		switch {
 		case d == nil:
 			next.Devices = append(next.Devices, acl.Device{

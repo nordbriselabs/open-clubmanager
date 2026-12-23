@@ -238,14 +238,13 @@ func (s *Service) JoinState(ctx context.Context) (*club.JoinState, error) {
 // confirmed is the StateID of the preview the person agreed to. If the access
 // list or its branches differ by the time of signing, Recover fails with
 // club.ErrStateChanged, and nothing was signed or cleared. nil signs without
-// a confirmation.
-func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string, confirmed *string) error {
+// a confirmation. opts are further ones for the club, e.g. club.ResetRoles.
+func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceName, password string, replaceLocalData bool, branch string, confirmed *string, opts ...club.RecoverOption) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.current(); err != nil {
 		return err
 	}
-	var opts []club.RecoverOption
 	if confirmed != nil {
 		opts = append(opts, club.Confirmed(*confirmed))
 	}

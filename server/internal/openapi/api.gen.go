@@ -832,6 +832,16 @@ type CollaborationStatus struct {
 
 	// WaitingStreams Change streams of other devices waiting for a missing file, key, ACL version or app update.
 	WaitingStreams int `json:"waitingStreams"`
+
+	// WriteLosses Only in the answer to `POST /collaboration/recover` with
+	// `resetRoles`: the active devices that could change data areas in an
+	// earlier version of the access list, but not now, whether this reset
+	// took that away or an earlier change. A manipulated device can still
+	// write there with the older version, until it is removed
+	// (docs/sync-protocol.md §17.3), and is named by every reset until
+	// then. An empty list does not mean that all devices can be trusted:
+	// one that keeps its write access is not listed.
+	WriteLosses *[]DeviceWriteLoss `json:"writeLosses,omitempty"`
 }
 
 // CollaborationStatusJoinFailed Only in mode local: the pending join ended without admission because a
@@ -917,6 +927,19 @@ type DbPathResponse struct {
 	DbPath *string `json:"dbPath"`
 }
 
+// DeviceWriteLoss A device that lost write access, by a reset of the roles or before it.
+type DeviceWriteLoss struct {
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+	Person     string  `json:"person"`
+
+	// Role The role after the reset.
+	Role string `json:"role"`
+
+	// Scopes The data areas (docs/sync-protocol.md §4.1) it could change before, but not now.
+	Scopes []string `json:"scopes"`
+}
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	// AclFork Security warning: competing versions of the access list are known, and
@@ -926,7 +949,11 @@ type ErrorResponse struct {
 	// kept. `POST /collaboration/recover` with `aclBranch` decides.
 	AclFork *AccessListFork `json:"aclFork,omitempty"`
 	Code    *string         `json:"code,omitempty"`
-	Error   string          `json:"error"`
+
+	// DevicesWithoutRole With `ROLES_NEEDED`: the devices whose role is not a default role
+	// of the app. `resetRoles` has to name one for each of them.
+	DevicesWithoutRole *[]ClubDevice `json:"devicesWithoutRole,omitempty"`
+	Error              string        `json:"error"`
 
 	// Fields The problems per field of a `VALIDATION_FAILED` response.
 	Fields *[]FieldError `json:"fields,omitempty"`
@@ -950,6 +977,13 @@ type ErrorResponse struct {
 	// UnreadableScopes Those of `unknownScopes` this computer may not read. Syncing here
 	// does not help.
 	UnreadableScopes *[]string `json:"unreadableScopes,omitempty"`
+
+	// WriteLosses Only in `POST /collaboration/recover` with `resetRoles`: the roles
+	// were reset, and only something after that failed. Otherwise as in
+	// the status. Without it the roles may have been reset too, if the
+	// error occurred while the access list was written; the next reset
+	// then names the devices.
+	WriteLosses *[]DeviceWriteLoss `json:"writeLosses,omitempty"`
 }
 
 // Event A club event. Recurring events are stored once as a series and expanded
@@ -1523,6 +1557,14 @@ type RecoverRequest struct {
 	Person           string  `json:"person"`
 	RecoveryKit      string  `json:"recoveryKit"`
 	ReplaceLocalData *bool   `json:"replaceLocalData,omitempty"`
+
+	// ResetRoles Also resets all roles to the default roles of the app, in the same
+	// signed version of the access list; without it the roles stay as they
+	// are. This device gets the role `board`. Only together with
+	// `confirmedState`, else 400 `RESET_UNCONFIRMED`. During a fork the
+	// devices of the chosen branch count. The answer names in `writeLosses`
+	// the devices that lost write access.
+	ResetRoles *RoleReset `json:"resetRoles,omitempty"`
 }
 
 // RecoveryPreview The access list the recovery kit would confirm now, as read from the
@@ -1590,6 +1632,25 @@ type RevokeDeviceRequest struct {
 	// accepted that changes of the device can be lost. Counts only for
 	// these, never for `lostScopes`.
 	AcceptedUnknownScopes *[]string `json:"acceptedUnknownScopes,omitempty"`
+}
+
+// RoleReset Also resets all roles to the default roles of the app, in the same
+// signed version of the access list; without it the roles stay as they
+// are. This device gets the role `board`. Only together with
+// `confirmedState`, else 400 `RESET_UNCONFIRMED`. During a fork the
+// devices of the chosen branch count. The answer names in `writeLosses`
+// the devices that lost write access.
+type RoleReset struct {
+	// DeviceRoles The new role by `deviceId`, for exactly the other active devices
+	// whose role is not a default role. If one is missing: 409
+	// `ROLES_NEEDED` with the devices in `devicesWithoutRole`. 400
+	// `ROLE_NOT_NEEDED`: a device keeps its own role, is removed, or is
+	// this one. 400 `UNKNOWN_ROLE`: not a default role. 404
+	// `UNKNOWN_DEVICE`: not in the access list. Nothing is
+	// written in any of these cases, nor with 409 `MISSING_KEY`: a device
+	// would get read access back, but a key of the data area named in
+	// `error` is not in the storage location.
+	DeviceRoles *map[string]string `json:"deviceRoles,omitempty"`
 }
 
 // SafetyCodeResponse State of this device's pending join (ADR 0006). The safety code appears only
@@ -7570,6 +7631,20 @@ func (response RecoverCollaborationClub403JSONResponse) VisitRecoverCollaboratio
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecoverCollaborationClub404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RecoverCollaborationClub404JSONResponse) VisitRecoverCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
