@@ -145,7 +145,7 @@ func (c *unknownClub) refused(revoke func(c *unknownClub, opts ...club.RevokeOpt
 	var loss *club.ChangeLossError
 	if v != nil || !errors.As(err, &loss) || !slices.Equal(loss.Scopes, want.Scopes) || !slices.Equal(loss.Unknown, want.Unknown) ||
 		!slices.Equal(loss.Unreadable, want.Unreadable) {
-		c.t.Fatalf("got %v, %v; want %v", v, err, &want)
+		c.t.Fatalf("revoked %v, %v; want %v", v != nil, err, &want)
 	}
 	files2, rows2, head2 := c.state()
 	if !maps.Equal(files, files2) || rows != rows2 || head != head2 {
