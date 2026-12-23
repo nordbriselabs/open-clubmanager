@@ -143,6 +143,11 @@ New clubs start with these:
 
 `rw` on `admin` makes a device an **admin device**: it can sign ACL versions.
 
+The app never changes the permissions of a role, but every device accepts a
+version that does, so a manipulated admin device can change them, also those of
+`board`. The recovery kit can reset all roles to the ones above
+([§17.5](#175-recovery), "Resetting the roles").
+
 ## 5. Identities and keys
 
 ### 5.1 Device keys
@@ -2095,7 +2100,9 @@ has fixed a challenge, and then says so when the person cancels.
 - A new ACL version with the new role.
 - If the change removes `rw` on any scope, it MUST be done by revoking the old
   device with cutoffs and inviting a new device with a new key pair. A revoked
-  device is never reactivated.
+  device is never reactivated. The only exception is resetting the roles with
+  the recovery kit ([§17.5](#175-recovery)): it cannot wait for a new device of
+  everybody whose rights were enlarged, and it names the devices that lose `rw`.
 - If read on a scope is removed while `rw` is not removed, start a new epoch
   for it ([§9](#9-scope-keys-and-epochs)).
 - If read is added, wrap all epochs of the new scope for the device.
@@ -2522,6 +2529,48 @@ is signed is what was shown. That a device which should be gone is still listed 
 active can only be noticed by the person who reads the list. Without a fork the
 app has nothing to compare names and devices with, and during one the last common
 state may already have been manipulated: the person has to check them too.
+
+**Resetting the roles** (issue #551). A manipulated admin device can change the
+permissions of the roles. Without a reset the kit takes them over and so confirms
+them. On request it also sets the roles of the ACL to exactly the default roles
+([§4.2](#42-default-roles)): missing ones are back, others are gone.
+- It happens in the same root-signed version that makes the device an admin
+  device, so the kit never confirms the changed roles, not even briefly. The
+  format and the rules of [§8.2](#82-validity) stay as they are, and older apps
+  accept the version. The app never resets roles by itself.
+- It needs the confirmed ID of the state. If the state differs, nothing is
+  signed (above). During a fork it applies to the chosen branch.
+- The device with the kit gets the role `board`. Every other active device keeps
+  the id of its role. If there is no default role with this id, the person has to
+  choose one for the device; otherwise nothing is written, and the answer names
+  the devices. The app does not guess.
+- The key changes are those of any other version ([§9](#9-scope-keys-and-epochs)):
+  a new epoch for every scope a device can no longer read or gains rights on, and
+  the keys of the earlier epochs for a device that can read a scope again. If such
+  a key is neither on this device nor in the root's key files, nothing is written
+  to the folder (`MISSING_KEY` with the scope).
+- An open invitation with a role that is gone fails when the device is approved.
+  It is never approved with another role.
+- What a device had not sent when it lost `rw` stays on it and is counted in the
+  sync status as not sent. It is sent if the device may write the scope again.
+
+**Limits of a reset:**
+- **Read data.** What a device has read cannot be taken back.
+- **Applied changes.** Changes that were applied under the changed roles stay. The
+  club checks the content of the scopes concerned.
+- **Older versions.** This is the exception to the rule that `rw` ends only with
+  a revocation ([§17.3](#173-changing-a-role)). A segment counts by the ACL
+  version it names, so a manipulated device can go on writing with a version from
+  before the reset until it is revoked. The answer to the recovery therefore names
+  every device that lost `rw`, with the scopes. Whoever does not trust one has to
+  remove it. For the scopes it lost there is then no cutoff, and nothing it ever
+  wrote there counts any more, also not what it wrote rightfully; the app asks
+  before ([§17.4](#174-revoking-a-device), "Warning before a loss").
+- **The manipulated device goes on.** A reset does not remove it. While it is an
+  admin device it can sign a competitor of the version that resets the roles. That
+  is a fork, which nobody follows, and the kit has to decide again. A competitor of
+  an earlier version loses ([§8.3](#83-concurrent-acl-edits)). After the reset it
+  can also change the roles again like any admin device.
 
 **On which device.** The kit confirms the access list as the device knows it. If
 devices were revoked lately and one that made or knows the revocations is still

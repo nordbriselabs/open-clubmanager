@@ -42,6 +42,12 @@ func newCollab(a *API) *collab.Service {
 // collabError maps errors of the collaboration layer to responses. code is a
 // stable identifier the frontend uses to pick a message.
 func collabError(w http.ResponseWriter, err error) {
+	status, out := collabFailure(err)
+	writeJSON(w, status, out)
+}
+
+// collabFailure is the response of collabError.
+func collabFailure(err error) (int, openapi.ErrorResponse) {
 	type mapping struct {
 		target error
 		status int
@@ -108,6 +114,9 @@ func collabError(w http.ResponseWriter, err error) {
 		{club.ErrSyncBlocked, http.StatusConflict, "SYNC_BLOCKED"},
 		{club.ErrStateChanged, http.StatusConflict, "RECOVERY_STATE_CHANGED"},
 		{club.ErrFolderUnreadable, http.StatusConflict, "STORAGE_MISSING"},
+		{club.ErrResetUnconfirmed, http.StatusBadRequest, "RESET_UNCONFIRMED"},
+		{club.ErrRolesNeeded, http.StatusConflict, "ROLES_NEEDED"},
+		{club.ErrRoleNotNeeded, http.StatusBadRequest, "ROLE_NOT_NEEDED"},
 	} {
 		if errors.Is(err, m.target) {
 			code := m.code
@@ -124,13 +133,22 @@ func collabError(w http.ResponseWriter, err error) {
 				out.UnreadableScopes = scopeNames(loss.Unreadable)
 				out.StoppedScopes = scopeNames(loss.Stopped)
 			}
-			writeJSON(w, m.status, out)
-			return
+			var roles *club.RolesNeededError
+			if errors.As(err, &roles) {
+				devs := make([]openapi.ClubDevice, 0, len(roles.Devices))
+				for _, d := range roles.Devices {
+					devs = append(devs, openapi.ClubDevice{
+						DeviceId: d.DeviceID, Person: d.Person, DeviceName: strPtr(d.DeviceName), Role: d.Role, Active: d.Active(),
+					})
+				}
+				out.DevicesWithoutRole = &devs
+			}
+			return m.status, out
 		}
 	}
 	log.Printf("collaboration: %v", err)
 	code := "INTERNAL_ERROR"
-	writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code, Error: "collaboration request failed"})
+	return http.StatusInternalServerError, openapi.ErrorResponse{Code: &code, Error: "collaboration request failed"}
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -569,19 +587,61 @@ func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if !a.recoverClub(w, r, &req) {
+	var losses []club.WriteLoss
+	if !a.recoverClub(w, r, &req, &losses) {
 		return
 	}
-	a.SyncCollaboration(w, r)
+	st, err := a.collab.Sync(r.Context())
+	if err != nil {
+		recoverError(w, err, losses)
+		return
+	}
+	out := toStatus(st)
+	if req.ResetRoles != nil {
+		out.WriteLosses = writeLosses(losses)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// recoverError is collabError for a recovery that may have reset the roles
+// before err: the person still has to learn which devices lost rw by it, since
+// the next attempt changes nothing any more.
+func recoverError(w http.ResponseWriter, err error, losses []club.WriteLoss) {
+	status, out := collabFailure(err)
+	if len(losses) > 0 {
+		out.WriteLosses = writeLosses(losses)
+	}
+	writeJSON(w, status, out)
+}
+
+// writeLosses is never nil.
+func writeLosses(losses []club.WriteLoss) *[]openapi.DeviceWriteLoss {
+	out := make([]openapi.DeviceWriteLoss, 0, len(losses))
+	for _, l := range losses {
+		out = append(out, openapi.DeviceWriteLoss{
+			DeviceId: l.Device.DeviceID, Person: l.Device.Person, DeviceName: strPtr(l.Device.DeviceName),
+			Role: l.Device.Role, Scopes: *scopeNames(l.Scopes),
+		})
+	}
+	return &out
 }
 
 // recoverClub checks the password and stores the recovered device keys with
 // it while holding a.passwordMu; the sync afterwards runs without the lock.
-func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.RecoverRequest) bool {
+// It sets losses if the roles were reset, whatever it returns.
+func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.RecoverRequest, losses *[]club.WriteLoss) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
 	if !a.requirePassword(w, r, req.Password) {
 		return false
+	}
+	var opts []club.RecoverOption
+	if req.ResetRoles != nil {
+		var roles map[string]string
+		if req.ResetRoles.DeviceRoles != nil {
+			roles = *req.ResetRoles.DeviceRoles
+		}
+		opts = append(opts, club.ResetRoles(roles, losses))
 	}
 	folder := ""
 	if req.Folder != nil {
@@ -592,8 +652,8 @@ func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.R
 		branch = *req.AclBranch
 	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch, req.ConfirmedState); err != nil {
-		collabError(w, err)
+	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch, req.ConfirmedState, opts...); err != nil {
+		recoverError(w, err, *losses)
 		return false
 	}
 	return true

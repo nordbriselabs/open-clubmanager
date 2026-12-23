@@ -95,6 +95,19 @@ components:
             verified several times or contradict each other. Syncing here does
             not help either.
           items: { type: string }
+        devicesWithoutRole:
+          type: array
+          description: |
+            With `ROLES_NEEDED`: the devices whose role is not a default role
+            of the app. `resetRoles` has to name one for each of them.
+          items: { $ref: '#/components/schemas/ClubDevice' }
+        writeLosses:
+          type: array
+          description: |
+            Only in `POST /collaboration/recover` with `resetRoles`: the roles
+            were reset, and only something after that failed. Otherwise as in
+            the status.
+          items: { $ref: '#/components/schemas/DeviceWriteLoss' }
       required:
       - error
       additionalProperties: false
@@ -1337,6 +1350,14 @@ components:
             with `warning` are security warnings; they occur on admin
             devices only.
           items: { $ref: '#/components/schemas/VoidRun' }
+        writeLosses:
+          type: array
+          description: |
+            Only in the answer to `POST /collaboration/recover` with
+            `resetRoles`: the devices that lost write access. A manipulated
+            device can still write there with an older version of the access
+            list, until it is removed (docs/sync-protocol.md §17.3).
+          items: { $ref: '#/components/schemas/DeviceWriteLoss' }
       required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns]
     AccessListFork:
       type: object
@@ -1688,7 +1709,43 @@ components:
             device's own keys (docs/sync-protocol.md §17.5). Show the preview
             again. Optional for now;
             without it the current state is signed unseen.
+        resetRoles: { $ref: '#/components/schemas/RoleReset' }
       required: [recoveryKit, person, deviceName, password]
+    RoleReset:
+      type: object
+      description: |
+        Also resets all roles to the default roles of the app, in the same
+        signed version of the access list; without it the roles stay as they
+        are. This device gets the role `board`. Only together with
+        `confirmedState`, else 400 `RESET_UNCONFIRMED`. During a fork the
+        devices of the chosen branch count. The answer names in `writeLosses`
+        the devices that lost write access.
+      properties:
+        deviceRoles:
+          type: object
+          description: |
+            The new role by `deviceId`, for exactly the other active devices
+            whose role is not a default role. If one is missing: 409
+            `ROLES_NEEDED` with the devices in `devicesWithoutRole`. 400
+            `ROLE_NOT_NEEDED`: a device keeps its own role, is removed, or is
+            this one. 400 `UNKNOWN_ROLE`: not a default role. Nothing is
+            written in any of these cases, nor with 409 `MISSING_KEY`: a device
+            would get read access back, but a key of the data area named in
+            `error` is not in the storage location.
+          additionalProperties: { type: string }
+    DeviceWriteLoss:
+      type: object
+      description: A device that lost write access when the roles were reset.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        role: { type: string, description: The role after the reset. }
+        scopes:
+          type: array
+          description: The data areas (docs/sync-protocol.md §4.1) it could change before, but not now.
+          items: { type: string }
+      required: [deviceId, person, role, scopes]
     RecoveryPreviewRequest:
       type: object
       properties:
