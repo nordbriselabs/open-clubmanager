@@ -100,7 +100,7 @@ So bleiben die Änderungen erhalten:
 
     Nehmt die Rolle **Vorstand** nur, wenn die frühere Rolle nicht reicht oder ihr sie nicht kennt. Lehnt die App die frühere Rolle ab, reicht sie nicht. Beispiel: Aus einem Kassierer wurde ein Schriftführer. Der Grund für die Vorsicht: Mit einer veränderten App kann das Gerät Änderungen vorbereitet haben, die erst mit der neuen Rolle gültig werden. Als Vorstand betrifft das auch Bereiche, die es nie bearbeiten durfte.
 
-4. **Das Gerät sofort danach entfernen.** Vor Änderungen, die es schon vorbereitet hat, schützt auch das nicht sicher: Der Abgleich läuft auch im Hintergrund. Deshalb ist Schritt 6 wichtig.
+4. **Das Gerät sofort danach entfernen.** Bist du über den Dialog zu **Rolle ändern** gekommen, erinnert dich ein Hinweis unter **Personen & Geräte** daran, bis das Gerät entfernt ist oder du ihn ausblendest. Vor Änderungen, die es schon vorbereitet hat, schützt auch das nicht sicher: Der Abgleich läuft auch im Hintergrund. Deshalb ist Schritt 6 wichtig.
 5. **[Den Notfallschlüssel noch einmal verwenden](notfallschluessel.md#nach-dem-entfernen-eines-vorstandsgerats)**, wenn das Gerät jemals die Rolle Vorstand hatte, auch nur kurz in Schritt 3. Prüft vorher diese beiden Punkte, denn der Notfallschlüssel bestätigt den Stand:
     - Steht unter **Personen & Geräte** ein Gerät, das ihr nicht kennt? Dann entfernt es.
     - Stimmt der Reiter **Rollen** mit der [Tabelle der Geräterollen](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit) überein? Wenn nicht, geht nach dem Notfallschlüssel vor wie in Schritt 7 unter [Mehrere Gerätelisten](notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht).

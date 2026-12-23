@@ -16,9 +16,20 @@ import PageHeader from '../../components/common/PageHeader';
 import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration/AclForkAlert';
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
 import InviteWizard from '../../components/collaboration/InviteWizard';
-import RevokeLossWarning, { useScopeNames } from '../../components/collaboration/RevokeLossWarning';
+import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
 import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
 import { useCollaboration } from '../../context/CollaborationContext';
+import { apppreference } from '../../lib/preferences';
+
+/**
+ * Ids of the devices that got a role back only to be removed right after. Kept on this computer, so that the
+ * reminder outlives the page and a restart: until then the device has the larger rights.
+ */
+const RESTORED_KEY = 'collaborationRestoredDevices';
+const storedRestored = (): string[] => {
+    const ids = apppreference.get(RESTORED_KEY);
+    return Array.isArray(ids) ? ids : [];
+};
 
 type TabId = 'overview' | 'people' | 'invites' | 'roles' | 'emergency';
 
@@ -136,9 +147,9 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     // The person agreed to lose the earlier changes of the device in `removing`; refused: the server asked for it.
     const [acceptLoss, setAcceptLoss] = useState(false);
     const [refused, setRefused] = useState(false);
-    // roleFor gets a role back only to be removed right after; restored: it has it now.
+    // roleFor gets a role back only to be removed right after; restored: ids of the devices that have it now.
     const [restoring, setRestoring] = useState(false);
-    const [restored, setRestored] = useState<ClubDevice | null>(null);
+    const [restored, setRestored] = useState(storedRestored);
     const [approving, setApproving] = useState<ClubJoinRequest | null>(null);
     const [error, setError] = useState('');
     const [toast, setToast] = useState('');
@@ -170,6 +181,17 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         setRestoring(restore);
     };
 
+    const remindToRemove = (deviceId: string, remind: boolean) => {
+        const ids = storedRestored().filter((id) => id !== deviceId);
+        if (remind) ids.push(deviceId);
+        setRestored(ids);
+        try {
+            apppreference.set(RESTORED_KEY, ids);
+        } catch {
+            // Without storage the reminder lasts as long as the page.
+        }
+    };
+
     const lostScopes = removing?.formerWriteScopes ?? [];
 
     const doRemove = async () => {
@@ -177,7 +199,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         try {
             await revokeDevice(removing.deviceId, acceptLoss ? lostScopes : []);
             setToast(t('collaboration.people.removed'));
-            if (restored?.deviceId === removing.deviceId) setRestored(null);
+            remindToRemove(removing.deviceId, false);
             if (replaceRole) setInviteAgain({ name: removing.person, role: replaceRole });
             setRemoving(null);
             load();
@@ -218,7 +240,10 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
         try {
             await changeDeviceRole(roleFor.deviceId, newRole);
             setToast(t('collaboration.people.roleChanged'));
-            if (restoring) setRestored({ ...roleFor, role: newRole, formerWriteScopes: undefined });
+            // Another role than the suggested one may not keep all earlier changes: then nothing is promised.
+            if (restoring && coveringRoles(roleFor, roleFor.formerWriteScopes ?? [], roles).some((r) => r.id === newRole)) {
+                remindToRemove(roleFor.deviceId, true);
+            }
             setRoleFor(null);
             load();
         } catch (e) {
@@ -232,11 +257,16 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     return (
         <Stack spacing={2}>
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
-            {restored && (
-                <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => openRemove(devices.find((d) => d.deviceId === restored.deviceId) ?? restored)}>{t('collaboration.people.removeDevice')}</Button>}>
-                    {t('collaboration.loss.restored', { device: deviceLabel(restored), name: restored.person, role: roleName(restored.role) })}
+            {/* Not if its role was reduced again: removing it would lose changes, and the dialog warns about that. */}
+            {isAdmin && devices.filter((d) => d.active && !d.me && restored.includes(d.deviceId) && !d.formerWriteScopes?.length).map((d) => (
+                <Alert key={d.deviceId} severity="warning">
+                    {t('collaboration.loss.restored', { device: deviceLabel(d), name: d.person, role: roleName(d.role) })}
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+                        <Button color="inherit" size="small" variant="outlined" onClick={() => openRemove(d)}>{t('collaboration.people.removeDevice')}</Button>
+                        <Button color="inherit" size="small" onClick={() => remindToRemove(d.deviceId, false)}>{t('collaboration.loss.dismiss')}</Button>
+                    </Box>
                 </Alert>
-            )}
+            ))}
             {inviteAgain && (
                 <Alert severity="info" action={<Button color="inherit" size="small" onClick={onInvite}>{t('collaboration.invite.new')}</Button>}>
                     {t('collaboration.people.replaceInvite', { name: inviteAgain.name, role: roleName(inviteAgain.role) })}

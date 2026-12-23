@@ -18,17 +18,19 @@ export function useScopeNames(): (scopes: string[]) => string {
 
 const writeAreas = (role?: ClubRole): Area[] => AREAS.filter((a) => role?.permissions[a] === 'write');
 
+/** The roles that let a device change all it can change now and all it could change earlier (`lostScopes`). */
+export function coveringRoles(device: ClubDevice, lostScopes: string[], roles: ClubRole[]): ClubRole[] {
+    const needed: (Area | undefined)[] = [...writeAreas(roles.find((r) => r.id === device.role)), ...lostScopes.map((s) => SCOPE_AREAS[s])];
+    return roles.filter((r) => needed.every((a) => a && r.permissions[a] === 'write'));
+}
+
 /**
- * The role that lets a device change all it can change now and all it could change earlier, with as few
- * further rights as possible: with a modified app the device can have prepared changes that become valid
- * with it. A role that manages the club is the last choice. Undefined if there is none.
+ * The covering role with as few further rights as possible: with a modified app the device can have prepared
+ * changes that become valid with it. A role that manages the club is the last choice. Undefined if there is none.
  */
 function coveringRole(device: ClubDevice, lostScopes: string[], roles: ClubRole[]): ClubRole | undefined {
-    const needed: (Area | undefined)[] = [...writeAreas(roles.find((r) => r.id === device.role)), ...lostScopes.map((s) => SCOPE_AREAS[s])];
     const cost = (r: ClubRole) => writeAreas(r).length + (r.permissions.admin === 'write' ? AREAS.length : 0);
-    return roles
-        .filter((r) => needed.every((a) => a && r.permissions[a] === 'write'))
-        .sort((a, b) => cost(a) - cost(b))[0];
+    return coveringRoles(device, lostScopes, roles).sort((a, b) => cost(a) - cost(b))[0];
 }
 
 /** Removing the device loses its earlier changes in `lostScopes`: what that means and how to keep them. */
@@ -51,7 +53,7 @@ export default function RevokeLossWarning(props: {
         device: deviceLabel, name: device.person, role: roleName(role?.id), areas: scopeNames(lostScopes),
         writes: writeAreas(role).map((a) => t(`collaboration.areas.${a}`)).join(', '),
     };
-    const steps = ['folder', 'sync', admin ? 'roleAdmin' : 'role', 'remove', ...(admin ? ['kit'] : []), 'check', 'share'];
+    const steps = ['lastSync', 'folder', 'sync', admin ? 'roleAdmin' : 'role', 'remove', ...(admin ? ['kit'] : []), 'check', 'share'];
 
     return (
         <>

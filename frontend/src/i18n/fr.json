@@ -1842,6 +1842,7 @@
             "unsure": "Cela vaut quelle que soit la raison du retrait, et même si tout est synchronisé. L'application ne peut pas dire avec certitude si l'appareil y a modifié quelque chose.",
             "safeTitle": "Comment conserver les modifications",
             "step": {
+                "lastSync": "Si {{name}} a encore l'appareil et que vous lui faites confiance : laissez l'appareil se synchroniser encore une fois et attendez que le programme de synchronisation ait terminé sur les deux ordinateurs. Sinon, passez à l'étape suivante.",
                 "folder": "Retirez à {{name}} l'accès au dossier partagé. En cas de perte ou de vol, changez d'abord le mot de passe du compte cloud et déconnectez-y l'appareil ; pour un lecteur réseau, changez les identifiants.",
                 "sync": "Ensuite seulement, attendez que votre programme de synchronisation ait terminé, puis lancez la synchronisation dans l'application.",
                 "role": "Redonnez à l'appareil le rôle {{role}}. Il couvre tout ce que l'appareil pouvait modifier auparavant et peut modifier maintenant.",
@@ -1857,6 +1858,7 @@
             "beforeRole": "N'enregistrez que lorsque {{name}} n'a plus accès au dossier partagé et que vous avez synchronisé ensuite. Avec ce rôle, l'appareil « {{device}} » reçoit les clés de tout ce que le rôle peut voir.",
             "restored": "L'appareil « {{device}} » de {{name}} a maintenant le rôle {{role}}, afin que ses modifications antérieures soient conservées. Retirez-le immédiatement. Vérifiez ensuite tous les domaines qu'il peut modifier avec ce rôle.",
             "accept": "Je comprends que toutes les modifications antérieures de « {{device}} » dans ces domaines seront perdues : {{areas}}.",
+            "dismiss": "Masquer ce rappel",
             "removeAnyway": "Retirer quand même"
         },
         "purges": {

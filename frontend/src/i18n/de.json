@@ -1159,6 +1159,7 @@
             "unsure": "Das gilt bei jedem Grund, auch wenn alles abgeglichen ist. Ob das Gerät dort etwas geändert hat, kann die App nicht sicher sagen.",
             "safeTitle": "So bleiben die Änderungen erhalten",
             "step": {
+                "lastSync": "Hat {{name}} das Gerät noch und vertraut ihr {{name}}: Lasst es noch einmal synchronisieren und wartet, bis das Sync-Programm auf beiden Computern fertig ist. Sonst weiter mit dem nächsten Schritt.",
                 "folder": "Entzieht {{name}} den Zugriff auf den gemeinsamen Ordner. Bei Verlust oder Diebstahl zuerst: Ändert das Passwort des Cloud-Kontos und meldet das Gerät dort ab, beim Netzlaufwerk ändert ihr die Zugangsdaten.",
                 "sync": "Warte erst dann, bis dein Sync-Programm fertig ist, und klicke auf „Jetzt synchronisieren“.",
                 "role": "Gib dem Gerät die Rolle {{role}} zurück. Sie umfasst alles, was es früher durfte und jetzt darf.",
@@ -1174,6 +1175,7 @@
             "beforeRole": "Speichere erst, wenn {{name}} keinen Zugriff auf den gemeinsamen Ordner mehr hat und du danach synchronisiert hast. Mit der Rolle bekommt „{{device}}“ die Schlüssel für alles, was sie sehen darf.",
             "restored": "„{{device}}“ von {{name}} hat jetzt die Rolle {{role}}, damit seine früheren Änderungen erhalten bleiben. Entferne das Gerät sofort. Prüft danach alle Bereiche, die es mit dieser Rolle bearbeiten darf.",
             "accept": "Mir ist klar, dass alle früheren Änderungen von „{{device}}“ in diesen Bereichen verloren gehen: {{areas}}.",
+            "dismiss": "Hinweis ausblenden",
             "removeAnyway": "Trotzdem entfernen"
         },
         "conflicts": {

@@ -1159,6 +1159,7 @@
             "unsure": "This applies whatever the reason, and even if everything is in sync. The app can't say for certain whether the device changed anything there.",
             "safeTitle": "How to keep the changes",
             "step": {
+                "lastSync": "If {{name}} still has the device and you trust {{name}}: let it synchronize once more, and wait until the sync program has finished on both computers. Otherwise go on with the next step.",
                 "folder": "Take away {{name}}'s access to the shared folder. After loss or theft, first change the password of the cloud account and sign the device out there; for a network drive, change the login details.",
                 "sync": "Only then wait until your sync program has finished, and click “Synchronize now”.",
                 "role": "Give the device the role {{role}} back. It covers everything the device could change in the past and can change now.",
@@ -1174,6 +1175,7 @@
             "beforeRole": "Save only when {{name}} no longer has access to the shared folder and you have synchronized after that. With the role, “{{device}}” gets the keys for everything the role may see.",
             "restored": "“{{device}}” of {{name}} now has the role {{role}}, so that its earlier changes are kept. Remove the device at once. Then check all areas it can change with this role.",
             "accept": "I understand that all earlier changes of “{{device}}” in these areas will be lost: {{areas}}.",
+            "dismiss": "Dismiss reminder",
             "removeAnyway": "Remove anyway"
         },
         "conflicts": {

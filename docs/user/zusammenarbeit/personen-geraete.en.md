@@ -100,7 +100,7 @@ This is how the changes are kept:
 
     Use the **board** role only if the former role is not enough or you don't know it. If the app refuses the former role, it is not enough. Example: a treasurer was made a secretary. The reason for this caution: with a modified app the device can have prepared changes that only become valid with the new role. With the board role this includes areas it was never allowed to edit.
 
-4. **Remove the device** right after that. Even this is no sure protection against changes it has already prepared, because the app also synchronizes in the background. That is why step 6 matters.
+4. **Remove the device** right after that. If the dialog led you to **Change role**, a reminder under **People & devices** stays until the device is removed or you dismiss it. Even this is no sure protection against changes it has already prepared, because the app also synchronizes in the background. That is why step 6 matters.
 5. **[Use the emergency key once more](notfallschluessel.md#after-removing-a-board-device)** if the device ever had the board role, even if only briefly in step 3. Check these two points first, because the emergency key confirms the present state:
     - Is there a device under **People & devices** that you don't know? Then remove it.
     - Does the **Roles** tab match the [table of device roles](../erste-schritte/rollen.md#device-roles-in-collaboration)? If not, after using the emergency key proceed as in step 7 under [Several device lists](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
