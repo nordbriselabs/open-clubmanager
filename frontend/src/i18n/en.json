@@ -490,7 +490,8 @@
             "save": "Database Path",
             "saveSuccess": "Settings saved successfully!",
             "saveFails": "Failed to save settings!",
-            "saveSyncBusy": "Synchronisation is still running, so the database was not switched. The previous database stays active. Please try again later."
+            "saveSyncBusy": "Synchronisation is still running, so the database was not switched. The previous database stays active. Please try again later.",
+            "saveSyncUnsafe": "The sync state of the chosen file cannot be safely matched with the previous database, so the database was not switched. The chosen file was not blocked by this, and the previous database stays active. If sync is blocked there, lift that block first. Otherwise sync completely there first. Then try again."
         },
         "print": {
             "title": "Printouts",

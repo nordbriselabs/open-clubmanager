@@ -490,7 +490,8 @@
             "save": "Speichern",
             "saveSuccess": "Einstellungen erfolgreich gespeichert!",
             "saveFails": "Fehler beim Speichern der Einstellungen!",
-            "saveSyncBusy": "Die Synchronisierung läuft noch, daher wurde die Datenbank nicht gewechselt. Die bisherige Datenbank bleibt aktiv. Bitte versuchen Sie es später erneut."
+            "saveSyncBusy": "Die Synchronisierung läuft noch, daher wurde die Datenbank nicht gewechselt. Die bisherige Datenbank bleibt aktiv. Bitte versuchen Sie es später erneut.",
+            "saveSyncUnsafe": "Der Sync-Stand der gewählten Datei passt nicht sicher zu dem der bisherigen Datenbank, daher wurde die Datenbank nicht gewechselt. Die gewählte Datei wurde dabei nicht gesperrt, und die bisherige Datenbank bleibt aktiv. Ist dort die Synchronisierung gesperrt, heben Sie zuerst diese Sperre auf. Sonst gleichen Sie dort erst vollständig ab. Versuchen Sie es danach erneut."
         },
         "print": {
             "title": "Ausdrucke",

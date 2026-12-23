@@ -813,10 +813,11 @@ type CollaborationStatus struct {
 	StorageError *bool   `json:"storageError,omitempty"`
 	StoragePath  *string `json:"storagePath,omitempty"`
 
-	// SyncBlocked Set after restoring a database backup whose sync state could not be
-	// checked against the replaced database (docs/sync-protocol.md §8.4).
-	// Nothing is exchanged with the storage location until a database
-	// the block can be checked against is restored.
+	// SyncBlocked Set after restoring a database backup or switching to another
+	// database file whose sync state could not be checked against the
+	// database used before (docs/sync-protocol.md §8.4). Nothing is
+	// exchanged with the storage location until a database the block can
+	// be checked against is restored or chosen.
 	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
 	Syncing     bool                            `json:"syncing"`
 
@@ -842,10 +843,11 @@ type CollaborationStatusJoinFailed string
 // CollaborationStatusMode defines model for CollaborationStatus.Mode.
 type CollaborationStatusMode string
 
-// CollaborationStatusSyncBlocked Set after restoring a database backup whose sync state could not be
-// checked against the replaced database (docs/sync-protocol.md §8.4).
-// Nothing is exchanged with the storage location until a database
-// the block can be checked against is restored.
+// CollaborationStatusSyncBlocked Set after restoring a database backup or switching to another
+// database file whose sync state could not be checked against the
+// database used before (docs/sync-protocol.md §8.4). Nothing is
+// exchanged with the storage location until a database the block can
+// be checked against is restored or chosen.
 type CollaborationStatusSyncBlocked string
 
 // ConfigureDatabaseRequest defines model for ConfigureDatabaseRequest.

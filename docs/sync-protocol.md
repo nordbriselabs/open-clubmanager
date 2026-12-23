@@ -689,15 +689,32 @@ or fixed challenge
 ([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
 behaviour only; files and formats do not change.
 
-**Switching to another database file** (issue #582). The person can also choose
-another file as the database in the settings, for example an older copy.
+**Switching to another database file** (issues #582 and #589). The person
+can also choose another file as the database in the settings, for example an
+older copy.
 
 - **Same club and same device identity** in both databases, or in the chosen one
   and in the marks the database in use so far keeps from an earlier block: the
   rules of a restore above apply, with the database in use so far as the
   replaced one. That covers the block, what lifts it, open invites and a pending
-  join. If the database in use so far is itself blocked and keeps marks of
-  another club, those marks are not written into the chosen one.
+  join. Two cases differ, because a restore writes to a copy and a switch to the
+  person's own file:
+  - **Refused switch.** If the chosen database cannot be checked and the marks it
+    would be checked against are not those of an unblocked club in the database
+    in use so far (that one is blocked, or has no club and only keeps marks), the
+    switch MUST be refused. Those marks may belong to another club, and the
+    chosen file may be healthy. Neither database changes, and the one in use so
+    far stays in use. To go on, its block is lifted first; a refusal lifts none.
+  - **Kept block.** If the chosen database is blocked and the marks it keeps are
+    ahead of those it is checked against in anything that never goes back (ACL
+    chain, own positions, scope keys, clock epochs, used invites, the enrollment
+    checkpoint), it stays blocked with its marks; the switch goes ahead, so that
+    the data stays within reach. If both are ahead in something, contradict each
+    other or belong to different clubs or devices, or the kept marks are
+    unreadable, the switch is refused as above, since either state would be lost.
+    The two are not merged: the same own `seq` may have been used in both. The
+    HLC only ever goes up. Kept marks of the chosen database may come from a
+    foreign backup, so they only keep a block and never lift one.
 - **Anything else** (another club, another device identity, no club in one of
   them, or no database in use before): the switch goes ahead without a new
   block, a block of the chosen database stays, and nothing of one database gets
@@ -732,7 +749,8 @@ or if the database in use so far could not be opened; in these two cases
 `unread` still makes the app ask before a removal, but an own `seq` can be used
 again. Likewise, kept marks are not raised if the switch to their database goes
 by way of a third one that knows nothing of the club; switching from there to
-the current database then blocks it.
+the current database is then refused, and an older copy raised to them can use a
+`seq` again.
 
 ## 9. Scope keys and epochs
 

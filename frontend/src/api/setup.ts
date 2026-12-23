@@ -1,5 +1,5 @@
 import { BACKEND_V2_URL } from './baseUrl';
-import { DATABASE_TOO_NEW, resetDatabaseTooNew } from './api';
+import { DATABASE_SWITCH_SYNC_UNSAFE, DATABASE_TOO_NEW, resetDatabaseTooNew } from './api';
 
 const SETUP_URL = `${BACKEND_V2_URL}/setup`;
 
@@ -30,6 +30,7 @@ export async function configureDatabase(databaseUrl?: string): Promise<void> {
     if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.code === DATABASE_TOO_NEW) throw new DatabaseTooNewError();
+        if (data.code === DATABASE_SWITCH_SYNC_UNSAFE) throw new DatabaseSwitchUnsafeError();
         throw new Error(data.error || 'Database configuration failed');
     }
     resetDatabaseTooNew();
@@ -40,6 +41,14 @@ export class DatabaseTooNewError extends Error {
     constructor() {
         super(DATABASE_TOO_NEW);
         this.name = 'DatabaseTooNewError';
+    }
+}
+
+/** The sync state of the chosen database does not fit (DATABASE_SWITCH_SYNC_UNSAFE). */
+export class DatabaseSwitchUnsafeError extends Error {
+    constructor() {
+        super(DATABASE_SWITCH_SYNC_UNSAFE);
+        this.name = 'DatabaseSwitchUnsafeError';
     }
 }
 

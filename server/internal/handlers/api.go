@@ -22,6 +22,7 @@ import (
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 )
 
 type API struct {
@@ -253,6 +254,11 @@ func (a *API) ConfigureSetupDatabase(w http.ResponseWriter, r *http.Request) {
 // time, so the database was not switched.
 const codeDatabaseSwitchSyncBusy = "DATABASE_SWITCH_SYNC_BUSY"
 
+// codeDatabaseSwitchSyncUnsafe tells the client that the sync state of the
+// chosen database cannot be safely matched with the one in use, so the database
+// was not switched and the chosen one was not blocked.
+const codeDatabaseSwitchSyncUnsafe = "DATABASE_SWITCH_SYNC_UNSAFE"
+
 // defaultDatabasePath is used when setup does not name a database file.
 const defaultDatabasePath = "./clubmanager.db"
 
@@ -273,8 +279,10 @@ const defaultDatabasePath = "./clubmanager.db"
 // may write to the old or the new connection across the switch, and a
 // restore cannot interleave with it. If a sync, or then a request using the
 // database, stays busy longer than switchPauseTimeout, it answers 503
-// DATABASE_SWITCH_SYNC_BUSY and changes nothing. The pause ends when the
-// switch is done, whether it succeeded or not.
+// DATABASE_SWITCH_SYNC_BUSY and changes nothing. If the sync states of the two
+// databases do not fit together (club.ErrSwitchUnsafe), it answers 409
+// DATABASE_SWITCH_SYNC_UNSAFE and changes nothing either. The pause ends when
+// the switch is done, whether it succeeded or not.
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
@@ -297,6 +305,10 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 		writeDatabaseTooNew(w, http.StatusConflict)
 	case errors.Is(err, errSwitchBusy):
 		writeSwitchBusy(w)
+	case errors.Is(err, club.ErrSwitchUnsafe):
+		code := codeDatabaseSwitchSyncUnsafe
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+			Error: "the sync state of the chosen database cannot be safely matched with the current one; the database was not switched and the chosen one was not blocked"})
 	case errors.Is(err, errSwitchNotSaved):
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save configuration"})
 	default:
