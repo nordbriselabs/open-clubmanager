@@ -13,7 +13,7 @@ The code is valid for **7 days** and works **once**. The person needs the **curr
 !!! tip "Update all board devices first"
     Update Open ClubManager on all devices with the board role before you invite new people. A board device with an older version creates invites with the old, weaker safety code.
 
-Invites created with an older app version or before a backup was restored are shown as **outdated** in the **Invites** tab. They no longer work; create a new one if needed.
+Invites created with an older app version or before a backup was restored or a [copy of the database was chosen](../funktionen/einstellungen.md#database-path) are shown as **outdated** in the **Invites** tab. They no longer work; create a new one if needed.
 
 ## Approving a join request
 
@@ -143,7 +143,7 @@ You can't remove your own device. There must always be at least one device with 
 When you remove a device, only what **your** computer knows of it by then counts for everyone in the club. Everything else disappears, also for those who already have it. If your computer does not know all changes of the device in an area, the dialog **Remove device** warns you and names the areas. This happens mainly:
 
 - right after the [emergency key](notfallschluessel.md#using-it) or after joining, as long as the first sync has not finished,
-- after you [restored a backup](../migration/updates-datensicherung.md#going-back-to-a-backup), until the next complete sync,
+- after you [restored a backup](../migration/updates-datensicherung.md#going-back-to-a-backup) or chose [another database file](../funktionen/einstellungen.md#database-path), until the next complete sync,
 - after your device got a role that may see more,
 - if files are still missing in the folder or have arrived only in part,
 - if your device may not see an area at all that the other one edits.

@@ -13,6 +13,14 @@ Zeigt, welche Datenbankdatei Open ClubManager verwendet. Du kannst hier auf eine
 
 Läuft gerade ein Abgleich der [Zusammenarbeit](../zusammenarbeit/index.md), wartet der Wechsel, bis er fertig ist. Endet der Abgleich nicht innerhalb von 30 Sekunden (etwa weil der gemeinsame Ordner nicht erreichbar ist), wird die Datenbank nicht gewechselt und die bisherige bleibt aktiv; versuche es dann später erneut.
 
+Das gilt für den Wechsel bei der Zusammenarbeit:
+
+- **Ältere Kopie derselben Datenbank:** Die Daten (Mitglieder, Beiträge …) haben danach den Stand der Kopie. Den Abgleich dreht der Wechsel nicht zurück: Den Stand von Rollen und Geräten, die Zahl deiner bereits geteilten Änderungen, benutzte Einladungen und die Schlüssel übernimmt Open ClubManager in die Kopie. Einladungen, die noch offen waren, gelten nicht mehr. Die bisherige Datei wird nicht verändert. Lass die Kopie im Ordner der bisherigen Datenbank: Dort liegen im Unterordner `keys` die Schlüssel deines Geräts, ohne die es nicht abgleichen kann.
+- **Gleicht danach erst vollständig ab und entfernt erst dann Geräte.** Bis dahin kennt dein Computer vielleicht nicht alle Änderungen der anderen, und der Dialog **Gerät entfernen** [warnt davor](../zusammenarbeit/personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen). Diese Warnung kommt nach jedem Wechsel zu einer anderen Datei mit einem Verein.
+- **Synchronisierung gesperrt:** Passt der Stand der Kopie nicht sicher zu dem der bisherigen Datenbank, wird in der Kopie nichts geteilt, und oben erscheint ein Hinweis. Stelle dann wieder die bisherige Datei ein. War die Synchronisierung schon dort [nach dem Einspielen einer Sicherung](#sicherung-einspielen) gesperrt, hebe diese Sperre zuerst auf und wechsle erst danach. Sonst wird meist auch die Kopie gesperrt, und das bleibt in ihrer Datei gespeichert.
+- **Anderer Verein oder neue Datei:** Der Wechsel überträgt nichts von einer Datei in die andere.
+- **Wechsle direkt** zu der Kopie, nicht über eine andere Datei dazwischen, und tausche die Datenbankdatei nicht außerhalb der App aus. Sonst kann Open ClubManager den Stand nicht übernehmen, und deine nächsten Änderungen kommen bei den anderen vielleicht nicht an.
+
 ## Sprache
 
 Deutsch, Englisch oder Französisch. Die Einstellung gilt für dieses Gerät.
@@ -71,7 +79,7 @@ Die Kopien enthalten alle Mitglieder- und Bankdaten, auch von Personen, die du i
 - Ältere Kopien werden gelöscht, zusammen mit den gleichnamigen Dateien mit der Endung `-wal`, `-shm` oder `-journal`.
 - **Scheitert ein Update**, wird nichts gelöscht. Auch wenn es bei mehreren Starts hintereinander scheitert, bleibt so die Kopie von vor dem Update erhalten.
 - Beim **Einspielen einer Sicherung** aus einer älteren Version entsteht ebenfalls eine Kopie vor dem Update. Aufgeräumt wird dabei erst, wenn das Einspielen gelungen ist. Scheitert es und bleibt die bisherige Datenbank in Gebrauch, wird keine ältere Kopie gelöscht.
-- Willst du eine dieser Kopien als Datenbank öffnen (über den Datenbankpfad), **kopiere sie vorher an einen anderen Ort oder gib ihr einen anderen Namen**. Öffnest du sie unter ihrem Namen im selben Ordner, kann sie beim nächsten gelungenen Update der ursprünglichen Datenbank gelöscht werden.
+- Willst du eine dieser Kopien als Datenbank öffnen (über den Datenbankpfad), **kopiere sie vorher an einen anderen Ort oder gib ihr einen anderen Namen**. Öffnest du sie unter ihrem Namen im selben Ordner, kann sie beim nächsten gelungenen Update der ursprünglichen Datenbank gelöscht werden. Bei der Zusammenarbeit gib ihr einen anderen Namen im selben Ordner; was dabei mit dem Abgleich passiert, steht unter [Datenbankpfad](#datenbankpfad).
 - Gelöscht werden nur Dateien im Ordner der Datenbank, deren Name genau so aufgebaut ist wie oben. Dateien mit `.tmp` am Ende, die Kopien vor dem Einspielen (`.pre-restore-`), Kopien mit `.pre-uuid-`, Kopien anderer Datenbanken und deine eigenen Kopien bleiben unberührt. Willst du eine Kopie länger aufheben, kopiere sie an einen anderen Ort oder gib ihr einen anderen Namen.
 - Lässt sich eine Kopie nicht löschen, startet Open ClubManager trotzdem; die übrigen alten Kopien werden gelöscht, und beim nächsten gelungenen Update wird es erneut versucht.
 

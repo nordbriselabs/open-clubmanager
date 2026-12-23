@@ -20,7 +20,8 @@ import (
 // against the replaced one (docs/sync-protocol.md §8.4, "Restoring a
 // database backup"). Restoring a database the block can be checked against
 // (such as the copy kept before the restore) lifts it; a joining device can
-// also cancel its join.
+// also cancel its join. A switch to another database file blocks and lifts
+// under the same conditions (CarryOverSwitched).
 var ErrSyncBlocked = errors.New("club: sync is blocked after restoring a backup")
 
 // Reasons why sync is blocked after a restore (sync_club.restore_blocked).

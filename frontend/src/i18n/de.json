@@ -813,7 +813,7 @@
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
             "joining": "Warte auf Bestätigung deines Beitritts",
             "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",
-            "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Du kannst lokal weiterarbeiten, aber Änderungen werden nicht geteilt. Die Sperre hebst du auf, indem du die Kopie wiederherstellst, die vor der Wiederherstellung angelegt wurde. Wartet dieses Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten."
+            "syncBlocked": "Synchronisierung gesperrt: Die wiederhergestellte Sicherung oder die gewählte Datenbank ließ sich nicht sicher mit dem bisherigen Sync-Stand dieses Geräts abgleichen. Du kannst lokal weiterarbeiten, aber Änderungen werden nicht geteilt. Nach einer Wiederherstellung hebst du die Sperre auf, indem du die Kopie wiederherstellst, die vorher angelegt wurde. Hast du die Datenbank gewechselt, wähle in den Einstellungen wieder die bisherige Datei. Wartet dieses Gerät noch auf die Bestätigung seines Beitritts, kannst du den Beitritt auch abbrechen und mit einer neuen Einladung erneut beitreten."
         },
         "popover": {
             "lastSync": "Zuletzt synchronisiert: {{time}}",
@@ -937,7 +937,7 @@
             "cancelledNewInvite": "Die Beitrittsanfrage wurde zurückgezogen. Für einen neuen Versuch brauchst du eine neue Einladung.",
             "failed": {
                 "foreign_challenge": "Sicherheitswarnung: Im gemeinsamen Ordner lag eine fremde Datei zu deinem Beitritt. Der Beitritt wurde abgebrochen. Bitte frag nach einer neuen Einladung.",
-                "restored": "Nach der Wiederherstellung einer Sicherung wurde der Beitritt abgebrochen. Bitte frag nach einer neuen Einladung."
+                "restored": "Nach der Wiederherstellung einer Sicherung oder einem Wechsel der Datenbank wurde der Beitritt abgebrochen. Bitte frag nach einer neuen Einladung."
             }
         },
         "recover": {
@@ -1295,7 +1295,7 @@
             "ROLE_LOSES_WRITE": "Mit dieser Rolle dürfte das Gerät weniger bearbeiten als jetzt. Die Rolle wurde nicht geändert. Das geht nur, wenn du das Gerät entfernst und neu einlädst. Lies vorher im Handbuch unter „Personen & Geräte“ den Abschnitt „Rolle mit weniger Rechten“, sonst können Änderungen verloren gehen.",
             "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",
-            "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung ist die Synchronisierung gesperrt. Es wurde nichts geändert. Stelle die Kopie von vor der Wiederherstellung wieder her, um die Sperre aufzuheben.",
+            "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung oder einem Wechsel der Datenbank ist die Synchronisierung gesperrt. Es wurde nichts geändert. Um die Sperre aufzuheben, stelle die Kopie von vor der Wiederherstellung wieder her oder wähle wieder die bisherige Datenbankdatei.",
             "OWN_DEVICE": "Dein eigenes Gerät kannst du hier nicht ändern.",
             "READ_ONLY_AREA": "Deine Rolle darf diese Daten nur ansehen.",
             "COLLAB_STATUS_UNAVAILABLE": "Die Berechtigungen dieses Geräts im Verein konnten nicht ermittelt werden. Es wurde nichts geändert. Bitte später erneut versuchen.",

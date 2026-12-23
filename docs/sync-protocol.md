@@ -689,6 +689,38 @@ or fixed challenge
 ([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
 behaviour only; files and formats do not change.
 
+**Switching to another database file** (issue #582). The person can also choose
+another file as the database in the settings, for example an older copy.
+
+- **Same club and same device identity** in both databases, or in the chosen one
+  and in the marks the database in use so far keeps from an earlier block: the
+  rules of a restore above apply, with the database in use so far as the
+  replaced one. That covers the block, what lifts it, open invites and a pending
+  join. If the database in use so far is itself blocked and keeps marks of
+  another club, those marks are not written into the chosen one.
+- **Anything else** (another club, another device identity, no club in one of
+  them, or no database in use before): the switch goes ahead without a block,
+  and nothing of one database gets into the other.
+- In both cases every scope of a club in the chosen database counts as unread
+  (`sync_scopes.unread`, [§17.4](#174-revoking-a-device)).
+- **The file already in use**, also through a link or another spelling of its
+  path: its sync state does not change.
+
+The state of the database in use so far is read only after nothing can write to
+it any more, and the switch does not change that database, so the same rules
+apply when it is chosen again. The carry-over, including `unread` and a block,
+MUST be on disk before the path of the chosen database is saved, and the path
+MUST be saved before that database is used. If a step fails, the database in use
+so far stays in use and its path stays saved. So after a crash the device never
+starts with a chosen database that lacks the carry-over.
+
+Limits. The device does not notice a file replaced outside the app, a path
+changed in the configuration file, or a second computer working on a copy of the
+same database. The marks are lost if the switch goes by way of a third database,
+or if the database in use so far could not be opened; in these two cases
+`unread` still makes the app ask before a removal, but an own `seq` can be used
+again.
+
 ## 9. Scope keys and epochs
 
 - Each scope `S` and epoch `e` has a random 32-byte key `K(S,e)`.
@@ -2118,8 +2150,9 @@ nothing.
   - has loaded a starting state for, but not read through once since then
     (`sync_scopes.unread`), because the sync stopped in between; the same holds
     after it could not read the scope for a while, and in every scope after a
-    database backup was restored ([§8.4](#84-rollback-protection)), as the
-    positions are then those of the backup,
+    database backup was restored or another database file was chosen
+    ([§8.4](#84-rollback-protection)), as the positions are then those of the
+    backup or of that file,
   - still has to rebuild (`sync_rebuild_pending`),
   - or has not read up to a floor of its enrollment checkpoint
     (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
@@ -2485,7 +2518,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded or a backup was restored ([§17.4](#174-revoking-a-device)) |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment |
@@ -2496,7 +2529,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
 | `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
-| `sync_restore_marks` | High-water marks of a database replaced by a restore that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
+| `sync_restore_marks` | High-water marks of a database replaced by a restore, or left for a copy of it, that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
 Local writes go through the store package. In the same transaction as the

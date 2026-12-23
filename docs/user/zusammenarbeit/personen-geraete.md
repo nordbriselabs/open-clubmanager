@@ -13,7 +13,7 @@ Der Code ist **7 Tage** gültig und funktioniert **einmal**. Die Person braucht 
 !!! tip "Zuerst alle Vorstandsgeräte aktualisieren"
     Aktualisiert Open ClubManager zuerst auf allen Geräten mit der Rolle Vorstand, bevor ihr neue Personen einladet. Ein Vorstandsgerät mit einer älteren Version erstellt Einladungen mit dem alten, schwächeren Sicherheitscode.
 
-Einladungen, die mit einer älteren App-Version oder vor der Wiederherstellung einer Sicherung erstellt wurden, zeigt der Reiter **Einladungen** als **veraltet**. Sie funktionieren nicht mehr; erstelle bei Bedarf eine neue.
+Einladungen, die mit einer älteren App-Version oder vor der Wiederherstellung einer Sicherung oder dem [Wechsel auf eine Kopie der Datenbank](../funktionen/einstellungen.md#datenbankpfad) erstellt wurden, zeigt der Reiter **Einladungen** als **veraltet**. Sie funktionieren nicht mehr; erstelle bei Bedarf eine neue.
 
 ## Beitrittsanfrage bestätigen
 
@@ -143,7 +143,7 @@ Dein eigenes Gerät kannst du nicht entfernen. Es muss immer mindestens ein Ger�
 Entfernst du ein Gerät, gilt für alle im Verein nur noch, was **dein** Computer bis dahin von ihm kennt. Alles andere verschwindet, auch bei denen, die es schon haben. Kennt dein Computer in einem Bereich nicht alle Änderungen des Geräts, warnt der Dialog **Gerät entfernen** und nennt die Bereiche. Das kommt vor allem vor:
 
 - direkt nach dem [Notfallschlüssel](notfallschluessel.md#verwenden) oder nach dem Beitritt, solange der erste Abgleich nicht fertig ist,
-- nachdem du eine [Sicherung eingespielt](../migration/updates-datensicherung.md#zu-einer-sicherung-zuruckgehen) hast, bis zum nächsten vollständigen Abgleich,
+- nachdem du eine [Sicherung eingespielt](../migration/updates-datensicherung.md#zu-einer-sicherung-zuruckgehen) oder eine [andere Datenbankdatei gewählt](../funktionen/einstellungen.md#datenbankpfad) hast, bis zum nächsten vollständigen Abgleich,
 - nachdem dein Gerät eine Rolle bekommen hat, die mehr sehen darf,
 - wenn im Ordner noch Dateien fehlen oder erst halb angekommen sind,
 - wenn dein Gerät einen Bereich gar nicht sehen darf, den das andere bearbeitet.

@@ -29,15 +29,6 @@ const (
 	lateClock    = "ffff00000000-0000"
 )
 
-func mustExec(t *testing.T, conn *sql.DB, stmts ...string) {
-	t.Helper()
-	for _, s := range stmts {
-		if _, err := conn.Exec(s); err != nil {
-			t.Fatalf("%s: %v", s, err)
-		}
-	}
-}
-
 // changeDB lets change write to the database file at path, which is not in use.
 func changeDB(t *testing.T, path string, change func(*sql.DB)) {
 	t.Helper()
@@ -118,11 +109,11 @@ func newSwitchEnv(t *testing.T) *switchEnv {
 	if _, err := c.CreateInvite(context.Background(), acl.RoleCoach, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, conn, `UPDATE sync_scopes SET unread = 0`)
+	execAll(t, conn, `UPDATE sync_scopes SET unread = 0`)
 	e.older = e.place(t, "older.db", snapshotOf(t, conn))
 
 	setOwnSeq(t, conn, e.id, 4)
-	mustExec(t, conn,
+	execAll(t, conn,
 		`INSERT INTO sync_uploads (path, data) VALUES ('waiting', x'04')`,
 		`INSERT INTO sync_acl (version, hash, body, sig) VALUES (2, 'sha256:acl2', x'00', x'00')`,
 		`UPDATE sync_club SET acl_version = 2, acl_hash = 'sha256:acl2'`,
@@ -208,7 +199,7 @@ func TestSwitchCarriesSyncStateOver(t *testing.T) {
 	}
 
 	setOwnSeq(t, conn, e.id, 9)
-	mustExec(t, conn, `UPDATE sync_scopes SET unread = 0`)
+	execAll(t, conn, `UPDATE sync_scopes SET unread = 0`)
 	assertState(t, e.mustSwitch(t, e.dbPath), "", 9, true)
 }
 
@@ -232,14 +223,14 @@ func TestSwitchFailureChangesNothing(t *testing.T) {
 			t.Cleanup(func() { carryOverSwitched = old })
 		}},
 		{"mark as unread", func(t *testing.T, e *switchEnv) {
-			changeDB(t, e.older, func(conn *sql.DB) { mustExec(t, conn, noUnread) })
+			changeDB(t, e.older, func(conn *sql.DB) { execAll(t, conn, noUnread) })
 		}},
 		{"mark another club as unread", func(t *testing.T, e *switchEnv) {
-			changeDB(t, e.older, func(conn *sql.DB) { mustExec(t, conn, `UPDATE sync_club SET club_id = 'other'`, noUnread) })
+			changeDB(t, e.older, func(conn *sql.DB) { execAll(t, conn, `UPDATE sync_club SET club_id = 'other'`, noUnread) })
 		}},
 		{"carry over at its last step", func(t *testing.T, e *switchEnv) {
 			changeDB(t, e.older, func(conn *sql.DB) {
-				mustExec(t, conn, `CREATE TRIGGER block_fails BEFORE UPDATE OF restore_blocked ON sync_club BEGIN SELECT RAISE(ABORT, 'broken'); END`)
+				execAll(t, conn, `CREATE TRIGGER block_fails BEFORE UPDATE OF restore_blocked ON sync_club BEGIN SELECT RAISE(ABORT, 'broken'); END`)
 			})
 		}},
 	} {
@@ -425,12 +416,12 @@ func TestSwitchToUnrelatedDatabase(t *testing.T) {
 			if _, err := c.CreateInvite(context.Background(), acl.RoleCoach, "", 0); err != nil {
 				t.Fatal(err)
 			}
-			mustExec(t, conn, `UPDATE sync_scopes SET unread = 0`)
+			execAll(t, conn, `UPDATE sync_scopes SET unread = 0`)
 		})
 		want := syncTablesOf(t, other)
 		conn := e.mustSwitch(t, other)
 		assertState(t, conn, "", 2, true)
-		mustExec(t, conn, `UPDATE sync_scopes SET unread = 0`)
+		execAll(t, conn, `UPDATE sync_scopes SET unread = 0`)
 		if !reflect.DeepEqual(syncTables(t, conn), want) {
 			t.Error("more than unread changed in the other club")
 		}
@@ -439,7 +430,7 @@ func TestSwitchToUnrelatedDatabase(t *testing.T) {
 	t.Run("another device", func(t *testing.T) {
 		e := newSwitchEnv(t)
 		changeDB(t, e.older, func(conn *sql.DB) {
-			mustExec(t, conn, `UPDATE sync_device SET device_id = 'other'`, `UPDATE sync_streams SET device_id = 'other'`)
+			execAll(t, conn, `UPDATE sync_device SET device_id = 'other'`, `UPDATE sync_streams SET device_id = 'other'`)
 		})
 		conn := e.mustSwitch(t, e.older)
 		assertState(t, conn, "", 3, true)
@@ -499,7 +490,7 @@ func TestSwitchToSameFile(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSwitchEnv(t)
-			mustExec(t, e.api.conn, `UPDATE sync_club SET join_nonce = x'01'`)
+			execAll(t, e.api.conn, `UPDATE sync_club SET join_nonce = x'01'`)
 			want := syncTables(t, e.api.conn)
 			path := tt.path(t, e)
 			conn := e.mustSwitch(t, path)
@@ -564,7 +555,7 @@ func TestSwitchFromBlockedDatabase(t *testing.T) {
 	})
 	t.Run("nothing to check against", func(t *testing.T) {
 		e := newSwitchEnv(t)
-		mustExec(t, e.api.conn, `UPDATE sync_club SET restore_blocked = 'unverified'`)
+		execAll(t, e.api.conn, `UPDATE sync_club SET restore_blocked = 'unverified'`)
 		assertState(t, e.mustSwitch(t, e.older), club.BlockUnverified, 3, true)
 	})
 	t.Run("backup without a club restored before", func(t *testing.T) {
@@ -577,7 +568,8 @@ func TestSwitchFromBlockedDatabase(t *testing.T) {
 }
 
 // A copy that was further along than the current database allows no safe
-// carry-over: it is blocked, and the marks are kept for a later restore.
+// carry-over: it is blocked, and the marks are kept for a later restore or
+// switch.
 func TestSwitchToMismatchedCopyBlocks(t *testing.T) {
 	e := newSwitchEnv(t)
 	changeDB(t, e.older, func(conn *sql.DB) { setOwnSeq(t, conn, e.id, 8) })
@@ -586,4 +578,6 @@ func TestSwitchToMismatchedCopyBlocks(t *testing.T) {
 	if n := countIn(t, conn, keptMarks); n != 1 {
 		t.Error("the marks of the previous database are not kept")
 	}
+	// The previous database is not blocked when it is chosen again.
+	assertState(t, e.mustSwitch(t, e.dbPath), "", 4, true)
 }

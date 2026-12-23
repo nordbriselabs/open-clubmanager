@@ -115,16 +115,6 @@ func (d *boardDevice) deviceID() string {
 	return id
 }
 
-// countIn returns the number a query yields.
-func countIn(t *testing.T, conn *sql.DB, query string, args ...any) int {
-	t.Helper()
-	var n int
-	if err := conn.QueryRow(query, args...).Scan(&n); err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-	return n
-}
-
 // boardPair is a club of two board devices in sync.
 type boardPair struct {
 	admin, other *boardDevice

@@ -32,8 +32,9 @@ type API struct {
 	// Lock order of the whole API (#304): setupMu, then passwordMu, then the
 	// pause of the collaboration service (collab.Pause), then dbMu; adminMu
 	// last. Every step may be skipped, never reversed: a database switch
-	// takes passwordMu, the pause, then dbMu; a restore takes the pause, then
-	// dbMu; a sync run holds the service (the lock behind the pause) and
+	// takes passwordMu, the pause, the only connection of the database (it
+	// gives up after switchPauseTimeout), then dbMu; a restore takes the pause,
+	// then dbMu; a sync run holds the service (the lock behind the pause) and
 	// takes dbMu through the database getter; a login holds passwordMu and
 	// takes the service lock to unlock the device keys.
 
@@ -271,9 +272,9 @@ const defaultDatabasePath = "./clubmanager.db"
 // touches a.dbMu, the order sync runs and RestoreDatabase use: no sync run
 // may write to the old or the new connection across the switch, and a
 // restore cannot interleave with it. If a sync, or then a request using the
-// database, stays busy longer than switchPauseTimeout, it answers 503 DATABASE_SWITCH_SYNC_BUSY and changes
-// nothing. The pause ends when the switch is done, whether it succeeded or
-// not.
+// database, stays busy longer than switchPauseTimeout, it answers 503
+// DATABASE_SWITCH_SYNC_BUSY and changes nothing. The pause ends when the
+// switch is done, whether it succeeded or not.
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
