@@ -118,8 +118,8 @@ Open ClubManager legt in einigen Fällen selbst Kopien der Datenbank im Ordner d
 | Datei (Beispiel für `clubmanager.db`) | Wann entsteht sie? | Wie lange bleibt sie? |
 |---|---|---|
 | `clubmanager.pre-restore-<Datum>-<Uhrzeit>.db` | beim Einspielen einer Sicherung: die bisherige Datenbank | nur die neueste, höchstens 30 Tage |
-| `clubmanager.db.restore-old-<Datum>-<Uhrzeit>` | nach einem abgebrochenen Einspielen: Dateien der bisherigen Datenbank | 30 Tage |
-| `clubmanager.db.restore-failed-<Datum>-<Uhrzeit>-wal` (oder `-shm`, `-journal`) | nach einem abgebrochenen Einspielen: Teile der eingespielten Datenbank | 30 Tage |
+| `clubmanager.db.restore-old-<Datum>-<Uhrzeit>` | nach einem Einspielen, das abgebrochen ist oder bei dem sich die bisherige Datenbank am Ende nicht löschen ließ (etwa weil ein Virenscanner sie offen hielt): Dateien der bisherigen Datenbank | 30 Tage |
+| `clubmanager.db.restore-failed-<Datum>-<Uhrzeit>-wal` (oder `-shm`, `-journal`) | nach einem abgebrochenen Einspielen: Teile der eingespielten oder der bisherigen Datenbank | 30 Tage |
 | `clubmanager.db.discarded-restore-<Datum>-<Uhrzeit>` | nach einem fehlgeschlagenen oder abgebrochenen Einspielen einer Sicherung aus einer älteren Version: die beim Einspielen angelegte Kopie vor dem Update der eingespielten Datenbank. So verdrängt sie nicht die Kopie deiner eigenen Datenbank vor einem Update | 30 Tage |
 | `clubmanager.pre-uuid-<Datum>-<Uhrzeit>.db` | beim Umstellen einer Datenbank aus einer sehr alten Version | 30 Tage, aber erst, wenn die Umstellung geklappt hat |
 | `clubmanager.pre-migration-v<Stand>-<Datum>-<Uhrzeit>.db` | vor einem Update, das die Datenbank ändert (siehe [oben](#automatische-sicherung-bei-updates)) | je Stand die neueste, für die drei jüngsten Stände; gelöscht wird nach einem gelungenen Update |
@@ -129,4 +129,5 @@ So geht Open ClubManager dabei vor:
 - Das Alter ergibt sich aus Datum und Uhrzeit im Dateinamen (in UTC). Gelöscht wird beim **ersten Start** nach Ablauf der 30 Tage, zusammen mit den gleichnamigen Dateien mit der Endung `-wal`, `-shm` oder `-journal`. Dateien, deren Name nicht genau so aufgebaut ist, bleiben liegen.
 - Solange die **Synchronisierung nach dem Einspielen gesperrt** ist oder sich nicht lesen lässt, ob sie gesperrt ist, wird **nichts** gelöscht.
 - Lässt sich eine Datei nicht löschen, startet Open ClubManager trotzdem und versucht es beim nächsten Start erneut.
+- Eine Datei `clubmanager.db.restore-old` **ohne** Datum und Uhrzeit ist die bisherige Datenbank eines abgebrochenen Einspielens. Liegt `clubmanager.db` daneben, war das Einspielen fertig: Die Datei bekommt beim nächsten Start Datum und Uhrzeit dieses Starts, und ab dann laufen die 30 Tage. Fehlt `clubmanager.db`, ist sie **deine Datenbank – lösche sie nicht**: Open ClubManager holt sie beim nächsten Start zurück. Gelingt das nicht, etwa weil ein anderes Programm sie offen hält, legt Open ClubManager an dieser Stelle auch keine neue Datenbank an und spielt keine Sicherung ein. Schließe dann das andere Programm und starte Open ClubManager neu.
 - Willst du eine dieser Kopien länger aufheben, verschiebe sie samt ihrer `-wal`-, `-shm`- und `-journal`-Dateien in einen anderen Ordner. Dort löscht Open ClubManager nichts.

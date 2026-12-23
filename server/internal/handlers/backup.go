@@ -577,11 +577,11 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 	for _, suffix := range dbFileSuffixes[1:] {
 		atAside, err := fileExists(aside + suffix)
 		if err != nil {
-			return err
+			return fmt.Errorf("look for %s: %w", filepath.Base(aside+suffix), unwrapPathError(err))
 		}
 		atDB, err := fileExists(dbPath + suffix)
 		if err != nil {
-			return err
+			return fmt.Errorf("look for %s: %w", filepath.Base(dbPath+suffix), unwrapPathError(err))
 		}
 		if atAside && atDB {
 			orphans = append(orphans, suffix)
@@ -619,7 +619,7 @@ func recoverJournalAfterRollback(dbPath, aside string) error {
 	for _, suffix := range dbFileSuffixes[1:] {
 		there, err := fileExists(aside + suffix)
 		if err != nil {
-			return err
+			return fmt.Errorf("look for %s: %w", filepath.Base(aside+suffix), unwrapPathError(err))
 		}
 		if there {
 			back = append(back, suffix)
