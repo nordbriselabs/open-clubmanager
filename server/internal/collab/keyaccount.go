@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -11,13 +12,16 @@ import (
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 )
 
 // Which local account opens the device keys, so that the app can name it while
-// they are locked. The id of the account is kept in a small file next to the
-// key file. It protects nothing: the key file alone decides which password
-// opens the keys. Without the file, as before this was recorded, the account
-// is unknown until its next login.
+// they are locked, and ask before it is deleted (KeyLoss). The id of the
+// account is kept in a small file next to the key file. It protects nothing and
+// gives no rights: the key file alone decides which password opens the keys.
+// Without the file, as before this was recorded, the account is unknown until
+// its next login.
 
 type accountKey struct{}
 
@@ -99,6 +103,11 @@ func (s *Service) rememberKeyAccount(ctx context.Context, deviceID string) {
 	}
 	if err := atomicfile.WriteFile(path, []byte(account+"\n")); err != nil {
 		s.logAccount("record", err)
+		// An unknown account is better than the wrong one: KeyLoss would let
+		// the right one be deleted without a question.
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.logAccount("forget", err)
+		}
 	}
 }
 
@@ -113,4 +122,159 @@ func (s *Service) forgetKeyAccount(ctx context.Context, deviceID string) {
 	if err := os.Remove(s.accountFile(deviceID)); err != nil {
 		s.logAccount("forget", err)
 	}
+}
+
+// KeyLoss is what a person has to know before a local account is deleted
+// whose password may be the only one that opens the device keys.
+type KeyLoss struct {
+	// AccountKnown: the account is recorded as the one that opens the keys.
+	// Otherwise it is unknown which one does.
+	AccountKnown bool
+	// Locked: the keys are not open, so TakeOverKeys cannot save them.
+	Locked bool
+	// Mode is Status.Mode.
+	Mode string
+	// Unsent is the number of changes made here that are not in the storage
+	// location yet, including those in files that wait for their upload.
+	Unsent int
+}
+
+// unsentChanges counts the changes in the outbox and those in own segments
+// that are written but not uploaded.
+const unsentChanges = `SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM sync_history h
+	WHERE h.device_id = (SELECT device_id FROM sync_device WHERE id = 1) AND EXISTS (SELECT 1 FROM sync_uploads u
+		WHERE u.path = 'segments/' || h.device_id || '/' || h.scope || '/' || printf('%012d', h.seq) || '.seg'))`
+
+// KeyLoss reports what is at stake if the local account accountID is deleted.
+// It returns nil if that is nothing: this device has no club, neither
+// pending nor in use, or another account, which exists, is recorded as the one
+// that opens the keys. exists reports whether a local account does.
+func (s *Service) KeyLoss(ctx context.Context, accountID string, exists func(id string) bool) (*KeyLoss, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conn, err := s.current()
+	if err != nil {
+		return nil, err
+	}
+	loss := &KeyLoss{Locked: s.dev == nil}
+	err = conn.QueryRowContext(ctx, `SELECT status FROM sync_club WHERE id = 1`).Scan(&loss.Mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch recorded := s.keyAccount(deviceID(ctx, conn)); {
+	case recorded == accountID:
+		loss.AccountKnown = true
+	case recorded != "" && exists(recorded):
+		return nil, nil
+	}
+	creating, err := club.CreationPending(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	recovering, err := club.RecoveryPending(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case creating:
+		loss.Mode = ModeCreating
+	case recovering:
+		loss.Mode = ModeRecovering
+	}
+	if err := conn.QueryRowContext(ctx, unsentChanges).Scan(&loss.Unsent); err != nil {
+		return nil, err
+	}
+	return loss, nil
+}
+
+// TakeOverKeys protects the open device keys with password, the login password
+// of the account of ctx, whatever protected them before. The keys themselves
+// stay the same. Afterwards only this password opens them.
+//
+// It fails with club.ErrNoClub without a club and with ErrLocked if the keys
+// are not open; then nothing is changed. After any other error the former
+// password still opens them, except for ErrKeysPassphraseUnknown.
+func (s *Service) TakeOverKeys(ctx context.Context, password string) error {
+	account, _ := ctx.Value(accountKey{}).(string)
+	if password == "" || account == "" {
+		return errors.New("collab: take over device keys: no password or account")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conn, err := s.current()
+	if err != nil {
+		return err
+	}
+	if err := club.RequireNoClub(ctx, conn); err == nil {
+		return club.ErrNoClub
+	} else if !errors.Is(err, club.ErrAlreadyInClub) && !errors.Is(err, club.ErrRecoveryPending) && !errors.Is(err, club.ErrCreationPending) {
+		return err
+	}
+	if s.dev == nil {
+		return ErrLocked
+	}
+	dev, ks := s.dev, s.keyStore(password)
+	var id, ref string
+	if err := conn.QueryRowContext(ctx, `SELECT device_id, sign_key_ref FROM sync_device WHERE id = 1`).Scan(&id, &ref); err != nil {
+		return err
+	}
+	if id != dev.ID || ref != ks.Ref(dev.ID) {
+		// Save would write another file than the one the database names.
+		return errors.New("collab: take over device keys: the open keys are not those of the database")
+	}
+
+	// The former password is not known, so the former file is kept as it is.
+	// Without one the keys exist in memory only, and any file is a gain.
+	path := ks.Path(dev.ID)
+	former, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("collab: take over device keys: read the former file: %w", withoutPath(err))
+	}
+	// If the app ends in between, the account is unknown, not the wrong one.
+	recorded := s.keyAccount(dev.ID)
+	if err := os.Remove(s.accountFile(dev.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("collab: take over device keys: forget the former account: %w", withoutPath(err))
+	}
+	restoreRecord := func() {
+		if recorded != "" {
+			s.rememberKeyAccount(WithAccount(ctx, recorded), dev.ID)
+		}
+	}
+	if _, err := ks.Save(dev); err != nil {
+		restoreRecord()
+		return fmt.Errorf("collab: take over device keys: %w", withoutPath(err))
+	}
+	if s.afterRewrap != nil {
+		s.afterRewrap()
+	}
+	if err := opensKeys(ks, ref, dev); err != nil {
+		err = withoutPath(err)
+		if former == nil {
+			return fmt.Errorf("%w: read the new file: %v; there was no former one", ErrKeysPassphraseUnknown, err)
+		}
+		if werr := atomicfile.WriteFile(path, former); werr != nil {
+			return fmt.Errorf("%w: read the new file: %v; restore the former one: %v", ErrKeysPassphraseUnknown, err, withoutPath(werr))
+		}
+		restoreRecord()
+		return fmt.Errorf("collab: take over device keys: read the new file: %w", err)
+	}
+	s.rememberKeyAccount(ctx, dev.ID)
+	return nil
+}
+
+// opensKeys checks that ks reads the keys of dev from ref.
+func opensKeys(ks *identity.PassphraseFileStore, ref string, dev *identity.Device) error {
+	k, err := ks.Load(ref)
+	if err != nil {
+		return err
+	}
+	stored := identity.NewDevice(k)
+	defer stored.Wipe()
+	if stored.ID != dev.ID || stored.AgeRecipient() != dev.AgeRecipient() {
+		return errors.New("it holds other keys")
+	}
+	return nil
 }

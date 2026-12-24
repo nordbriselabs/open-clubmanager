@@ -109,6 +109,11 @@ func (s *PassphraseFileStore) Ref(deviceID string) string {
 	return fileRefPrefix + fileName(deviceID)
 }
 
+// Path returns the file Save writes for the device with id deviceID.
+func (s *PassphraseFileStore) Path(deviceID string) string {
+	return filepath.Join(s.Dir, fileName(deviceID))
+}
+
 func (s *PassphraseFileStore) Load(ref string) (*KeyPair, error) {
 	name, ok := strings.CutPrefix(ref, fileRefPrefix)
 	if !ok || name != filepath.Base(name) || name == "." || name == ".." {

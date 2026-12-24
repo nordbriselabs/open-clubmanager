@@ -3,6 +3,8 @@ package collab
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -60,7 +62,8 @@ func TestKeyAccount(t *testing.T) {
 	}
 	locked("")
 	unlocked(max, "new-pw")
-	if err := os.Remove(path); err != nil {
+	// What could not be replaced is gone, so no former account stays recorded.
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 

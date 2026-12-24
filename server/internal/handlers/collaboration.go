@@ -619,6 +619,38 @@ func (a *API) CancelCollaborationJoin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// TakeOverCollaborationKeys protects the open device keys with the password of
+// the logged-in administrator, so that the account that opened them so far can
+// be deleted.
+func (a *API) TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request) {
+	var req openapi.TakeOverKeysRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+	if !a.requirePassword(w, r, req.Password) {
+		return
+	}
+	err := a.collab.TakeOverKeys(a.withAccount(r.Context(), currentUserID(r)), req.Password)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, club.ErrNoClub), errors.Is(err, collab.ErrLocked), errors.Is(err, collab.ErrNoDatabase):
+		collabError(w, err)
+	case errors.Is(err, collab.ErrKeysPassphraseUnknown):
+		log.Printf("%v", err)
+		code := "KEYS_PASSWORD_MISMATCH"
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+			Error: "the device keys may now be protected with the password of this account, or be unreadable; take them over again before the app is closed"})
+	default:
+		log.Printf("%v", err)
+		code := "KEYS_TAKE_OVER_FAILED"
+		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
+			Error: "the device keys were not taken over; the former password still opens them"})
+	}
+}
+
 func (a *API) GetCollaborationSafetyCode(w http.ResponseWriter, r *http.Request) {
 	st, err := a.collab.JoinState(r.Context())
 	if err != nil {
