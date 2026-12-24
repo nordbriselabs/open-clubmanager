@@ -1,8 +1,12 @@
 package collab
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +68,41 @@ func TestKeyAccount(t *testing.T) {
 	locked("")
 	unlocked(context.Background(), "new-pw")
 	locked("")
+}
+
+// The path may contain the user's name, so it never gets into the log. The
+// status is requested all the time and logs a failure once.
+func TestKeyAccountLog(t *testing.T) {
+	n := newNode(t)
+	if _, err := n.newClub(context.Background(), t.TempDir(), "TSV", "Kim", "PC", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	path := n.svc.accountFile(n.svc.dev.ID)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	n.restart(t, "wrong")
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	n.status(t)
+	n.status(t)
+	if got := strings.Count(out.String(), "read which account"); got != 1 {
+		t.Errorf("logged %d times: %s", got, out.String())
+	}
+	if err := n.svc.Unlock(WithAccount(context.Background(), "kim"), "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "record which account") {
+		t.Errorf("the failed write is not logged: %s", out.String())
+	}
+	n.svc.logAccount("forget", os.Remove(filepath.Join(path, "missing")))
+	if !strings.Contains(out.String(), "forget which account") {
+		t.Errorf("the failed removal is not logged: %s", out.String())
+	}
+	if strings.Contains(out.String(), filepath.Dir(path)) || strings.Contains(out.String(), filepath.Base(path)) {
+		t.Errorf("the log contains the path: %s", out.String())
+	}
 }
 
 // An id that is not a plain file name never leads out of the key folder.

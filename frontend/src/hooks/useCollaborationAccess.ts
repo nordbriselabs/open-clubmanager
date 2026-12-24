@@ -17,11 +17,15 @@ export function useManagesClub(): boolean {
     return !!status?.isAdmin && adminAccount;
 }
 
-/** Why the collaboration is locked; names the account that unlocks it if the server does (to administrators only). */
+/**
+ * Why the collaboration is locked; names the account that unlocks it if the server does (to administrators only). It
+ * can be the one logged in: a session that goes on after a restart of the app has no password to unlock the keys with.
+ */
 export function useLockedText(): string {
     const { t } = useTranslation();
+    const { email } = useAuth();
     const { status } = useCollaboration();
-    return status?.lockedAccount
-        ? t('collaboration.status.lockedBy', { account: status.lockedAccount })
-        : t('collaboration.status.locked');
+    if (!status?.lockedAccount) return t('collaboration.status.locked');
+    if (status.lockedAccount === email) return t('collaboration.status.lockedByYou');
+    return t('collaboration.status.lockedBy', { account: status.lockedAccount });
 }

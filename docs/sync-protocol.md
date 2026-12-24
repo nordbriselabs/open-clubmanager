@@ -205,6 +205,9 @@ concurrent change can leave the login and the key file on different passwords.
 A password reset without the old password
 cannot re-encrypt the file; the keys then stay locked. This is local storage
 only; nothing on the wire changes.
+The file `device-<device_id>.account` next to the key file holds only the id of
+the local account whose password opens the keys, so that the app can name it to
+administrators; it decides nothing and is never written to the shared folder.
 
 ### 5.2 Root key and recovery kit
 

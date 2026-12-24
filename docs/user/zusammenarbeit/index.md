@@ -39,9 +39,13 @@ Mit der Zusammenarbeit arbeiten mehrere Personen aus dem Vorstand mit denselben 
 4. Auf jedem Computer ein Konto mit der [Rolle](../erste-schritte/rollen.md) **Administrator**. Nur damit richtest du die Zusammenarbeit ein, trittst bei oder verwaltest Geräte. Alle anderen Konten sehen den Stand und können synchronisieren.
 
 !!! info "Ein anderes Konto hat die Zusammenarbeit eingerichtet oder damit angefangen?"
-    Der Abgleich läuft weiter. Ein abgebrochenes Einrichten, einen offenen Beitritt oder eine angefangene Wiederherstellung führt ein Administrator zu Ende oder bricht sie ab. Andere Konten sehen nur, dass ein Administrator weitermachen muss.
+    Der Abgleich läuft weiter. Ist etwas nicht fertig geworden, macht ein Administrator weiter. Andere Konten sehen nur einen Hinweis darauf.
 
-    Meldet die App, dass die Zusammenarbeit gesperrt ist, meldet sich zuerst das Konto an, mit dem sie eingerichtet wurde, und danach ein Administrator, ohne die App dazwischen zu beenden. Administratoren zeigt die App, welches Konto das ist. Fehlt der Name, hat sich dieses Konto seit dem Update noch nicht angemeldet, sein Passwort wurde zurückgesetzt oder es wurde gelöscht.
+    - **Abgebrochenes Einrichten:** Er nimmt es [zurück](einrichten.md#wenn-das-einrichten-abbricht) und richtet den Verein neu ein.
+    - **Offener Beitritt:** Er sieht den Sicherheitscode und wartet auf die Bestätigung, oder er [bricht den Beitritt ab](beitreten.md).
+    - **Angefangene Wiederherstellung:** Er [startet sie noch einmal](notfallschluessel.md#die-wiederherstellung-wurde-unterbrochen), mit demselben Notfallschlüssel und demselben Ordner. Abbrechen lässt sie sich nicht.
+
+    Meldet die App, dass die Zusammenarbeit gesperrt ist, meldet sich zuerst das Konto an, mit dem sie eingerichtet wurde, und danach ein Administrator, ohne die App dazwischen zu beenden. Administratoren zeigt die App, welches Konto das ist. Ist es dein eigenes, melde dich ab und wieder an. Fehlt der Name, hat sich dieses Konto seit dem Update noch nicht angemeldet, sein Passwort wurde zurückgesetzt oder es wurde gelöscht.
 
 ## Der Sync-Status
 

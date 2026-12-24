@@ -117,6 +117,8 @@ type Service struct {
 	// (JoinFailedForeignChallenge, JoinFailedRestored; ADR 0006) and the
 	// device left the club; cleared by the next join attempt.
 	joinFailed *club.JoinFailedError
+	// accountLogged is the last failure logged by logAccount.
+	accountLogged string
 }
 
 // New returns a service. Call Run to start background refreshes.

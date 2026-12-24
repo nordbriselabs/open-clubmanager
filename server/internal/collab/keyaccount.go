@@ -47,8 +47,32 @@ func (s *Service) accountFile(deviceID string) string {
 	return filepath.Join(s.keyStore("").Dir, name)
 }
 
+// withoutPath returns err without the paths a file operation adds: they may
+// contain the user's name.
+func withoutPath(err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
+	}
+	return err
+}
+
+// logAccount logs that the file could not be used, but not the same failure
+// again: the status is requested every few seconds. Callers hold s.mu.
+func (s *Service) logAccount(what string, err error) {
+	msg := what + " which account opens the device keys: " + withoutPath(err).Error()
+	if msg != s.accountLogged {
+		s.accountLogged = msg
+		log.Printf("collab: %s", msg)
+	}
+}
+
 // keyAccount returns the id of the account that opens the keys of the device,
-// or "" if it is unknown.
+// or "" if it is unknown. Callers hold s.mu.
 func (s *Service) keyAccount(deviceID string) string {
 	path := s.accountFile(deviceID)
 	if path == "" {
@@ -57,7 +81,7 @@ func (s *Service) keyAccount(deviceID string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("collab: read which account opens the device keys: %v", err)
+			s.logAccount("read", err)
 		}
 		return ""
 	}
@@ -66,6 +90,7 @@ func (s *Service) keyAccount(deviceID string) string {
 
 // rememberKeyAccount records that the password of the account of ctx opens the
 // keys of the device. A failure only means that the app cannot name it.
+// Callers hold s.mu.
 func (s *Service) rememberKeyAccount(ctx context.Context, deviceID string) {
 	account, _ := ctx.Value(accountKey{}).(string)
 	path := s.accountFile(deviceID)
@@ -73,18 +98,19 @@ func (s *Service) rememberKeyAccount(ctx context.Context, deviceID string) {
 		return
 	}
 	if err := atomicfile.WriteFile(path, []byte(account+"\n")); err != nil {
-		log.Printf("collab: record which account opens the device keys: %v", err)
+		s.logAccount("record", err)
 	}
 }
 
 // forgetKeyAccount drops the record if it names the account of ctx, whose
 // password does not open the keys (any more), e.g. after a password reset.
+// Callers hold s.mu.
 func (s *Service) forgetKeyAccount(ctx context.Context, deviceID string) {
 	account, _ := ctx.Value(accountKey{}).(string)
 	if account == "" || s.keyAccount(deviceID) != account {
 		return
 	}
 	if err := os.Remove(s.accountFile(deviceID)); err != nil {
-		log.Printf("collab: drop which account opens the device keys: %v", err)
+		s.logAccount("forget", err)
 	}
 }
