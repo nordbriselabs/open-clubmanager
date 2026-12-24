@@ -790,6 +790,14 @@ the current database is then refused, and an older copy raised to them can use a
   epochs are skipped; beyond that the change fails. Nothing is ever encrypted
   with the key of a skipped epoch (one that no version of the chain has as its
   current epoch), so a device that lacks it can still grant read on `S`.
+- **Missing keys at the start.** Before a device starts or rebuilds a scope of
+  its enrollment checkpoint, it needs the key of every epoch up to the current
+  one, except of skipped ones. The key of any other epoch that is missing or
+  does not match `key_checks` keeps the scope waiting with a security warning,
+  even if no file in the folder needs it. Only the accepted chain says whether
+  an epoch is skipped, never the folder. The device MUST check it anew on every
+  attempt, as the epoch may be in use on another branch. **Limit:** app versions
+  from before this rule also wait for the keys of skipped epochs.
 - **No key from before a raise.** Nobody can tell who knows the key of an
   unpublished attempt. So it MUST NOT become the key of a current epoch if a
   device gains rights on `S` in the new version, nor if one may have gained them

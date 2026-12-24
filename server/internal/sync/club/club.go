@@ -811,12 +811,12 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, lost []*acl.Vers
 			wrapped, err = c.fetchKey(ctx, s, e, c.dev.ID, check, func(w []byte) error { return c.verifyWrapped(w, s, e, check) })
 			switch {
 			case errors.Is(err, transport.ErrNotExist):
-				if !skippedEpoch(c.chain, s, e) {
+				if !SkippedEpoch(c.chain, s, e) {
 					res.MissingKeys = append(res.MissingKeys, KeyRef{s, e})
 				}
 				continue
 			case errors.Is(err, errWrongKey):
-				if !skippedEpoch(c.chain, s, e) {
+				if !SkippedEpoch(c.chain, s, e) {
 					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
 				}
 				continue
@@ -828,7 +828,7 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, lost []*acl.Vers
 				// Only this epoch waits: someone may have taken the name of the
 				// copy on purpose, and that must not stop everything else.
 				res.CopyErr = errors.Join(res.CopyErr, err)
-				if !skippedEpoch(c.chain, s, e) {
+				if !SkippedEpoch(c.chain, s, e) {
 					res.BadKeys = append(res.BadKeys, KeyRef{s, e})
 				}
 				continue

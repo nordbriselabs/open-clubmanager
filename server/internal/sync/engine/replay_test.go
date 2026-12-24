@@ -83,6 +83,12 @@ func (n *node) sealSnapshot(s db.Scope, hlc string, mutate func(*replica.Snapsho
 // sealSnapshotFor is sealSnapshot naming the ACL version aclVersion.
 func (n *node) sealSnapshotFor(s db.Scope, aclVersion uint64, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
 	n.t.Helper()
+	return n.sealSnapshotEpoch(s, n.club.Head().Epochs[s], aclVersion, hlc, mutate, streams)
+}
+
+// sealSnapshotEpoch is sealSnapshotFor naming the epoch epoch, with its key.
+func (n *node) sealSnapshotEpoch(s db.Scope, epoch, aclVersion uint64, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -99,8 +105,6 @@ func (n *node) sealSnapshotFor(s db.Scope, aclVersion uint64, hlc string, mutate
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	head := n.club.Head()
-	epoch := head.Epochs[s]
 	key, err := n.club.ScopeKey(ctx, s, epoch)
 	if err != nil {
 		n.t.Fatal(err)

@@ -381,10 +381,11 @@ func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
 	return nil
 }
 
-// skippedEpoch reports whether no version of the chain line has e as the
+// SkippedEpoch reports whether no version of the chain line has e as the
 // current epoch of s: nothing is encrypted with its key, and a device can do
-// without it.
-func skippedEpoch(line []*acl.Version, s db.Scope, e uint64) bool {
+// without it. line is a whole accepted chain; another branch may use the
+// epoch, so the answer holds only for that chain and must not be stored.
+func SkippedEpoch(line []*acl.Version, s db.Scope, e uint64) bool {
 	return !slices.ContainsFunc(line, func(v *acl.Version) bool { return v.Epochs[s] == e })
 }
 
