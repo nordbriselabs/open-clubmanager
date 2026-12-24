@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 	"strconv"
 )
@@ -25,29 +26,51 @@ type MemberVersion struct {
 	Bank bool
 }
 
+// versionHash makes a version token out of the values of a record.
+type versionHash struct{ hash.Hash }
+
+func newVersionHash() versionHash { return versionHash{sha256.New()} }
+
+func (h versionHash) add(text string) { fmt.Fprintf(h, "%d:%s,", len(text), text) }
+
+func (h versionHash) values(list ...sql.NullString) {
+	h.add(strconv.Itoa(len(list)))
+	for _, v := range list {
+		h.add(strconv.FormatBool(v.Valid))
+		h.add(v.String)
+	}
+}
+
+// ids adds a set of ids; their order does not count. It sorts the list.
+func (h versionHash) ids(list []string) {
+	slices.Sort(list)
+	h.add(strconv.Itoa(len(list)))
+	for _, id := range list {
+		h.add(id)
+	}
+}
+
+func (h versionHash) token() string { return hex.EncodeToString(h.Sum(nil)) }
+
 // VersionToken identifies the state of the member as a login sees it, with or
 // without the bank details. It changes when any field an update of the member
 // writes changes, and only then. Without withBank it does not depend on the
 // bank details in any way.
 //
+// With withBank the token has to be treated like bank details: who has it can
+// check a guessed IBAN against it. It goes only to logins that may see them,
+// never into a log or an export.
+//
 // It is made of the stored values, not of the ones read from them: an
 // unreadable date reads as none.
 func (m Member) VersionToken(withBank bool) string {
-	h := sha256.New()
-	add := func(text string) { fmt.Fprintf(h, "%d:%s,", len(text), text) }
-	values := func(list []sql.NullString) {
-		add(strconv.Itoa(len(list)))
-		for _, v := range list {
-			add(strconv.FormatBool(v.Valid))
-			add(v.String)
-		}
-	}
-	add(strconv.FormatBool(withBank))
-	add(m.ID)
-	add(strconv.Itoa(m.Number))
-	add(m.FirstName)
-	add(m.LastName)
-	values(m.stored)
+	h := newVersionHash()
+	h.add(strconv.FormatBool(withBank))
+	h.add(m.ID)
+	h.add(strconv.Itoa(m.Number))
+	h.add(m.FirstName)
+	h.add(m.LastName)
+	h.values(m.stored...)
 	for _, links := range [][]NamedEntity{m.Roles, m.Groups, m.Sections} {
 		// Names are not unique, so their order is not stable. A new name of a
 		// role is no change of its members.
@@ -55,16 +78,12 @@ func (m Member) VersionToken(withBank bool) string {
 		for i, l := range links {
 			ids[i] = l.ID
 		}
-		slices.Sort(ids)
-		add(strconv.Itoa(len(ids)))
-		for _, id := range ids {
-			add(id)
-		}
+		h.ids(ids)
 	}
 	if withBank {
-		values(m.storedBank)
+		h.values(m.storedBank...)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return h.token()
 }
 
 // checkMemberVersion returns ErrMemberChanged when member id is not in the

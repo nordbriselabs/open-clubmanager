@@ -89,7 +89,7 @@ func TestHouseholds(t *testing.T) {
 
 	// Removing a member from the household frees it for another one.
 	if _, err := s.UpdateHousehold(ctx, h.ID, HouseholdInput{Name: "Familie Kite", PayerID: &child.ID,
-		MemberIDs: []string{child.ID}}); err != nil {
+		MemberIDs: []string{child.ID}, Expected: h.VersionToken()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateHousehold(ctx, HouseholdInput{Name: "Andere", MemberIDs: []string{other.ID, baby.ID}}); err != nil {

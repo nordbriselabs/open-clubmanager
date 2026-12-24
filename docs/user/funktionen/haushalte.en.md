@@ -20,6 +20,9 @@ Group members who live together or pay together into a household, typically for 
 
 Deleting a household keeps its members.
 
+!!! info "“This household was changed in the meantime”"
+    Open ClubManager does not save when the household has changed since you opened the dialog, for example because the synchronization brought new data or a member was deleted. This way you don't undo newer changes, and no bank details are overwritten by accident. Your entries stay in the dialog. Note down what you want to keep, click **Load current state** (this discards your entries), enter the change again and save.
+
 ## Shared bank details
 
 Only an account with the [role](../erste-schritte/rollen.md) **Administrator** or **Treasurer** can switch them on. With [collaboration](../zusammenarbeit/index.md), the device must also be allowed to change members and bank details (device role "Board").

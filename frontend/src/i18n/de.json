@@ -344,7 +344,9 @@
         "reloadFailed": "Gespeichert. Die Mitgliederliste konnte aber nicht neu geladen werden und zeigt vielleicht alte Angaben.",
         "changed": {
             "nothingSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Es wurde nichts gespeichert, deine Eingaben stehen noch hier.",
-            "partly": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Gespeichert wurden nur Mandatsreferenz und Beitragsmodell. Deine übrigen Eingaben stehen noch hier.",
+            "mandateRefSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Gespeichert wurde nur die Mandatsreferenz. Deine übrigen Eingaben stehen noch hier.",
+            "feeModelSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Gespeichert wurde nur das Beitragsmodell. Deine übrigen Eingaben stehen noch hier.",
+            "bothSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Gespeichert wurden nur Mandatsreferenz und Beitragsmodell. Deine übrigen Eingaben stehen noch hier.",
             "reloadHint": "Lädst du den aktuellen Stand, gehen deine Eingaben verloren. Notiere dir vorher, was du übernehmen willst.",
             "reload": "Aktuellen Stand laden"
         },
@@ -1614,8 +1616,16 @@
         "shareBank": "Gemeinsame Bankverbindung",
         "shareAddressHelp": "Gemeinsame Adresse: Die Adresse des Hauptzahlers wird für alle Mitglieder übernommen. Ändert sich die Adresse eines Mitglieds, gilt das für den ganzen Haushalt.",
         "shareHelp": "Gemeinsame Bankverbindung: Einschalten kann sie nur ein Administrator oder Kassenwart. Beim Einschalten und wenn du den Hauptzahler wechselst, ersetzen seine Bankdaten die der anderen Mitglieder. Fügst du ein Mitglied hinzu, bekommt es die Bankdaten des Hauptzahlers. Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle Bankdaten, wie sie sind. Änderst oder löschst du später die Bankdaten eines Mitglieds, gilt das für den ganzen Haushalt.",
-        "shareBankNeedsRight": "Die gemeinsame Bankverbindung einschalten kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“, auf einem Gerät, das Bankdaten ändern darf.",
-        "shareBankLocked": "Solange die Bankverbindung gemeinsam ist, kannst du hier keine Mitglieder hinzufügen und den Hauptzahler nicht ändern, denn das würde Bankdaten ändern. Bitte den Kassenwart darum, oder schalte die gemeinsame Bankverbindung aus. Beim Ausschalten bleiben alle Bankdaten erhalten. Danach wieder einschalten kann sie nur ein Administrator oder Kassenwart.",
+        "shareBankNeedsRight": "Die gemeinsame Bankverbindung einschalten kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“.",
+        "shareBankNeedsRightInClub": "Die gemeinsame Bankverbindung einschalten kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“, und nur auf einem Gerät mit der Rolle „{{role}}“.",
+        "shareBankLocked": "Solange die Bankverbindung gemeinsam ist, kannst du hier keine Mitglieder hinzufügen und den Hauptzahler nicht ändern, denn das würde Bankdaten ändern. Das kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“. Oder du schaltest die gemeinsame Bankverbindung aus. Dabei bleiben alle Bankdaten erhalten, aber wieder einschalten kann sie nur ein solches Konto.",
+        "shareBankLockedInClub": "Solange die Bankverbindung gemeinsam ist, kannst du hier keine Mitglieder hinzufügen und den Hauptzahler nicht ändern, denn das würde Bankdaten ändern. Das kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“, und nur auf einem Gerät mit der Rolle „{{role}}“. Oder du schaltest die gemeinsame Bankverbindung aus. Dabei bleiben alle Bankdaten erhalten, aber wieder einschalten kann sie nur ein solches Konto auf einem solchen Gerät.",
+        "gone": "Diesen Haushalt gibt es nicht mehr. Er wurde inzwischen gelöscht.",
+        "changed": {
+            "nothingSaved": "Dieser Haushalt wurde inzwischen geändert, zum Beispiel über den Abgleich. Es wurde nichts gespeichert, deine Eingaben stehen noch hier.",
+            "reloadHint": "Lädst du den aktuellen Stand, gehen deine Eingaben verloren. Notiere dir vorher, was du übernehmen willst.",
+            "reload": "Aktuellen Stand laden"
+        },
         "bankForbidden": "Es wurde nichts gespeichert. Die gemeinsame Bankverbindung einschalten und bei gemeinsamer Bankverbindung Mitglieder hinzufügen oder den Hauptzahler ändern kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“.",
         "bankReadOnlyDevice": "Es wurde nichts gespeichert. Die Änderung betrifft Bankdaten, und dieses Gerät darf sie nicht ändern.",
         "payerHelp": "Zahlt die Beiträge für den ganzen Haushalt (Lastschrift, Zahlungsabgleich).",

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -15,6 +16,10 @@ import (
 // ErrMemberInOtherHousehold is returned when a member that already belongs to
 // another household is added to a household.
 var ErrMemberInOtherHousehold = errors.New("member belongs to another household")
+
+// ErrHouseholdChanged is returned when a household no longer has the state an
+// update was made for. Nothing is written then.
+var ErrHouseholdChanged = errors.New("household was changed in the meantime")
 
 // Household is a family whose members share a main payer and, optionally,
 // the address and bank details.
@@ -25,6 +30,32 @@ type Household struct {
 	ShareAddress bool
 	ShareBank    bool
 	Members      []HouseholdMember
+	// The payer as stored, for VersionToken: Payer is nil when the stored one is
+	// not a live member of the household.
+	storedPayer sql.NullString
+}
+
+// VersionToken identifies the state of the household. It changes when anything
+// an update of the household writes changes, and only then: not with the names
+// or data of its members. It does not depend on bank details.
+func (h Household) VersionToken() string {
+	v := newVersionHash()
+	v.add("household")
+	v.add(h.ID)
+	v.add(h.Name)
+	v.values(h.storedPayer)
+	v.add(strconv.FormatBool(h.ShareAddress))
+	v.add(strconv.FormatBool(h.ShareBank))
+	v.ids(h.memberIDs())
+	return v.token()
+}
+
+func (h Household) memberIDs() []string {
+	ids := make([]string, len(h.Members))
+	for i, m := range h.Members {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 // HouseholdMember is a member of a household.
@@ -41,6 +72,9 @@ type HouseholdInput struct {
 	ShareAddress bool
 	ShareBank    bool
 	MemberIDs    []string
+	// Expected is the VersionToken of the state an update was made for. Creating
+	// a household ignores it.
+	Expected string
 }
 
 // Active reports whether the member has not left the club as of now.
@@ -67,12 +101,17 @@ func (h Household) PayerMissing(now time.Time) bool {
 
 // ListHouseholds returns all live households ordered by name.
 func (s *Store) ListHouseholds(ctx context.Context) ([]Household, error) {
-	return s.queryHouseholds(ctx, "")
+	return queryHouseholds(ctx, s.db, "")
 }
 
 // GetHousehold returns a live household.
 func (s *Store) GetHousehold(ctx context.Context, id string) (Household, error) {
-	list, err := s.queryHouseholds(ctx, id)
+	return loadHousehold(ctx, s.db, id)
+}
+
+// loadHousehold returns ErrNotFound when the household is not live.
+func loadHousehold(ctx context.Context, q queryer, id string) (Household, error) {
+	list, err := queryHouseholds(ctx, q, id)
 	if err != nil {
 		return Household{}, err
 	}
@@ -82,32 +121,28 @@ func (s *Store) GetHousehold(ctx context.Context, id string) (Household, error) 
 	return list[0], nil
 }
 
-func (s *Store) queryHouseholds(ctx context.Context, id string) ([]Household, error) {
+// queryHouseholds returns the live household id, or all of them without id.
+func queryHouseholds(ctx context.Context, q queryer, id string) ([]Household, error) {
 	query := `SELECT h.id, h.name, h.payer_member_id, h.share_address, h.share_bank FROM households h WHERE h.deleted_at IS NULL`
 	var args []any
 	if id != "" {
 		query += ` AND h.id = ?`
 		args = append(args, id)
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY h.name, h.id`, args...)
+	rows, err := q.QueryContext(ctx, query+` ORDER BY h.name, h.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	result := []Household{}
-	payers := map[string]string{}
 	index := map[string]int{}
 	for rows.Next() {
 		var h Household
-		var payer sql.NullString
 		var addr, bank int
-		if err := rows.Scan(&h.ID, &h.Name, &payer, &addr, &bank); err != nil {
+		if err := rows.Scan(&h.ID, &h.Name, &h.storedPayer, &addr, &bank); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		h.ShareAddress, h.ShareBank, h.Members = addr != 0, bank != 0, []HouseholdMember{}
-		if payer.Valid {
-			payers[h.ID] = payer.String
-		}
 		index[h.ID] = len(result)
 		result = append(result, h)
 	}
@@ -124,7 +159,7 @@ func (s *Store) queryHouseholds(ctx context.Context, id string) ([]Household, er
 	if id != "" {
 		query += ` AND hm.household_id = ?`
 	}
-	rows, err = s.db.QueryContext(ctx, query+` ORDER BY m.last_name, m.first_name, m.number`, args...)
+	rows, err = q.QueryContext(ctx, query+` ORDER BY m.last_name, m.first_name, m.number`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -137,9 +172,13 @@ func (s *Store) queryHouseholds(ctx context.Context, id string) ([]Household, er
 			return nil, err
 		}
 		m.Birthday, m.ExitDate = nullTime(birthday), nullTime(exit)
-		h := &result[index[hid]]
+		i, ok := index[hid]
+		if !ok {
+			continue // created since the first query
+		}
+		h := &result[i]
 		h.Members = append(h.Members, m)
-		if payers[hid] == m.ID {
+		if h.storedPayer.Valid && h.storedPayer.String == m.ID {
 			ref := m.MemberRef
 			h.Payer = &ref
 		}
@@ -152,7 +191,7 @@ func (s *Store) queryHouseholds(ctx context.Context, id string) ([]Household, er
 // members.bank, that fails with ErrReadOnlyScope and nothing is written.
 func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	id := db.NewID()
-	takers := bankTakers(householdState{}, in)
+	takers := bankTakers(Household{}, in)
 	if takers != nil && slices.Contains(readOnly, db.ScopeMembersBank) {
 		return Household{}, ErrReadOnlyScope
 	}
@@ -168,16 +207,22 @@ func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput, readOnly
 	return s.GetHousehold(ctx, id)
 }
 
-// UpdateHousehold replaces the fields and members of a live household. It
-// copies bank details only as far as bankTakers says so, and like
+// UpdateHousehold replaces the fields and members of a live household. It fails
+// with ErrHouseholdChanged when the household is no longer in the state
+// in.Expected: what somebody else changed since would be taken back, and
+// bankTakers would take the difference for a change made on purpose.
+//
+// It copies bank details only as far as bankTakers says so, and like
 // CreateHousehold refuses that with ErrReadOnlyScope when readOnly lists
-// members.bank. The comparison is with the stored household, so an input based
-// on an older state cannot get around it.
+// members.bank.
 func (s *Store) UpdateHousehold(ctx context.Context, id string, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		stored, err := loadHouseholdState(w, id)
+		stored, err := loadHousehold(ctx, w.Tx, id)
 		if err != nil {
 			return err
+		}
+		if in.Expected != stored.VersionToken() {
+			return ErrHouseholdChanged
 		}
 		takers := bankTakers(stored, in)
 		if takers != nil && slices.Contains(readOnly, db.ScopeMembersBank) {
@@ -206,69 +251,28 @@ func householdColumns(in HouseholdInput, values row) row {
 	return values
 }
 
-// householdState is what a stored household says about sharing bank details.
-// Like GetHousehold it leaves out deleted members, also as the payer.
-type householdState struct {
-	shareBank bool
-	payer     string // "" without one
-	members   []string
-}
-
-// loadHouseholdState returns ErrNotFound when the household is not live.
-func loadHouseholdState(w *writer, id string) (householdState, error) {
-	var st householdState
-	rows, err := w.QueryContext(w.ctx, `SELECT h.share_bank, m.id, COALESCE(m.id = h.payer_member_id, 0) FROM households h
-		LEFT JOIN household_members hm ON hm.household_id = h.id AND hm.deleted_at IS NULL
-		LEFT JOIN members m ON m.id = hm.member_id AND m.deleted_at IS NULL
-		WHERE h.id = ? AND h.deleted_at IS NULL`, id)
-	if err != nil {
-		return st, err
-	}
-	defer rows.Close()
-	found := false
-	for rows.Next() {
-		found = true
-		var share, isPayer int
-		var member sql.NullString
-		if err := rows.Scan(&share, &member, &isPayer); err != nil {
-			return st, err
-		}
-		st.shareBank = share != 0
-		if !member.Valid {
-			continue
-		}
-		st.members = append(st.members, member.String)
-		if isPayer != 0 {
-			st.payer = member.String
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return st, err
-	}
-	if !found {
-		return st, ErrNotFound
-	}
-	return st, nil
-}
-
 // bankTakers returns the members that take over the bank details of the payer
 // when a household changes from stored to in: all others when the household
 // starts to share them or gets another payer, only the new ones when members
 // are added. Nil means that the change is not about bank details, so it needs
 // no right to them. An empty list means that it is, but that there is nobody
 // to copy from (no payer) or to.
-func bankTakers(stored householdState, in HouseholdInput) []string {
+func bankTakers(stored Household, in HouseholdInput) []string {
 	if !in.ShareBank {
 		return nil
 	}
-	payer := ""
+	payer, storedPayer := "", ""
 	if in.PayerID != nil {
 		payer = *in.PayerID
 	}
-	all := !stored.shareBank || stored.payer != payer
+	if stored.Payer != nil {
+		storedPayer = stored.Payer.ID
+	}
+	all := !stored.ShareBank || storedPayer != payer
+	members := stored.memberIDs()
 	takers := []string{}
 	for _, m := range in.MemberIDs {
-		if m != payer && (all || !slices.Contains(stored.members, m)) {
+		if m != payer && (all || !slices.Contains(members, m)) {
 			takers = append(takers, m)
 		}
 	}

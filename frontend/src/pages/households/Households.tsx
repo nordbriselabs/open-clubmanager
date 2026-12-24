@@ -24,7 +24,8 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
-import { usePermission } from '../../context/CollaborationContext';
+import { useRoleName } from '../../components/collaboration/common';
+import { useCollaboration, usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import { useBankPermission } from '../../hooks/useBankPermission';
 import { fetchMembers } from '../../api/members';
@@ -46,6 +47,16 @@ const saveErrors: Record<string, string> = {
     READ_ONLY_AREA: 'households.bankReadOnlyDevice',
 };
 
+function saveErrorKey(e: unknown): string {
+    if (!isAxiosError(e)) return 'households.saveFailed';
+    if (e.response?.status === 404) return 'households.gone';
+    return saveErrors[e.response?.data?.code] ?? 'households.saveFailed';
+}
+
+function isHouseholdChanged(e: unknown): boolean {
+    return isAxiosError(e) && e.response?.data?.code === 'HOUSEHOLD_CHANGED';
+}
+
 export default function Households() {
     const { t } = useTranslation();
     const { appRole } = useAuth();
@@ -55,7 +66,37 @@ export default function Households() {
     const canEdit = canEditData(appRole) && area === 'write';
 
     const [households, setHouseholds] = useState<Household[]>([]);
-    const [editing, setEditing] = useState<Partial<Household> | null>(null);
+    // The dialog; household is null for a new one. A new key opens the dialog
+    // afresh, also for the same household.
+    const [editing, setEditing] = useState<{ key: number; household: Household | null } | null>(null);
+    const [opening, setOpening] = useState(false);
+
+    const openDialog = (household: Household | null) =>
+        setEditing((prev) => ({ key: (prev?.key ?? 0) + 1, household }));
+
+    /**
+     * Opens the dialog with the current state of a household, not the one of the
+     * list. Returns false when it no longer exists; rejects when it cannot be
+     * loaded.
+     */
+    const openCurrent = async (id: string): Promise<boolean> => {
+        const list = await fetchHouseholds();
+        setHouseholds(list);
+        const household = list.find((h) => h.id === id);
+        if (household) openDialog(household);
+        return !!household;
+    };
+
+    const edit = async (id: string) => {
+        setOpening(true);
+        try {
+            if (!await openCurrent(id)) addNotification(t('households.gone'));
+        } catch {
+            addNotification(t('households.loadFailed'));
+        } finally {
+            setOpening(false);
+        }
+    };
 
     const reload = useCallback(async () => {
         try {
@@ -67,12 +108,11 @@ export default function Households() {
 
     useEffect(() => { void reload(); }, [reload]);
 
-    const run = async (fn: () => Promise<unknown>) => {
+    const remove = async (id: string) => {
         try {
-            await fn();
+            await deleteHousehold(id);
         } catch (e) {
-            const code = isAxiosError(e) ? e.response?.data?.code : undefined;
-            addNotification(t(saveErrors[code] ?? 'households.saveFailed'));
+            addNotification(t(saveErrorKey(e)));
         }
         await reload();
     };
@@ -119,9 +159,10 @@ export default function Households() {
             field: 'actions', headerName: '', width: 110, sortable: false, filterable: false,
             renderCell: ({ row }) => (
                 <>
-                    <IconButton aria-label={t('households.edit')} onClick={() => setEditing(row)}><Edit /></IconButton>
+                    <IconButton aria-label={t('households.edit')} disabled={opening}
+                                onClick={() => void edit(row.id)}><Edit /></IconButton>
                     <IconButton aria-label={t('households.delete')} onClick={() => {
-                        if (window.confirm(t('households.confirmDelete'))) void run(() => deleteHousehold(row.id));
+                        if (window.confirm(t('households.confirmDelete'))) void remove(row.id);
                     }}><Delete /></IconButton>
                 </>
             ),
@@ -137,8 +178,7 @@ export default function Households() {
                 subtitle={t('households.subtitle')}
                 icon={<FamilyRestroomOutlined fontSize="small" />}
                 actions={canEdit && (
-                    <Button variant="contained" startIcon={<Add />}
-                            onClick={() => setEditing({ shareAddress: true, shareBank: false, members: [] })}>
+                    <Button variant="contained" startIcon={<Add />} disabled={opening} onClick={() => openDialog(null)}>
                         {t('households.add')}
                     </Button>
                 )}
@@ -152,22 +192,41 @@ export default function Households() {
                       sx={{ '& .MuiDataGrid-cell': { py: 1, display: 'flex', alignItems: 'center' } }}
                       localeText={{ noRowsLabel: t('households.empty') }} />
             {editing && (
-                <HouseholdDialog household={editing} onClose={() => setEditing(null)} onSave={async (input) => {
-                    const id = editing.id;
-                    setEditing(null);
-                    await run(() => (id ? updateHousehold(id, input) : createHousehold(input)));
-                }} />
+                <HouseholdDialog
+                    key={editing.key}
+                    household={editing.household ?? { shareAddress: true, shareBank: false, members: [] }}
+                    onClose={() => setEditing(null)}
+                    onSave={async (input) => {
+                        await (editing.household ? updateHousehold(editing.household, input) : createHousehold(input));
+                        setEditing(null);
+                        await reload();
+                    }}
+                    onReload={async () => !editing.household || openCurrent(editing.household.id)}
+                />
             )}
         </Box>
     );
 }
 
-function HouseholdDialog({ household, onClose, onSave }: {
+function HouseholdDialog({ household, onClose, onSave, onReload }: {
     household: Partial<Household>;
     onClose: () => void;
+    /** Rejects when saving failed; the dialog then stays open and shows the error. */
     onSave: (h: HouseholdInput) => Promise<void>;
+    /**
+     * Opens the dialog afresh with the current state. Returns false when the
+     * household no longer exists; rejects when it cannot be loaded.
+     */
+    onReload: () => Promise<boolean>;
 }) {
     const { t } = useTranslation();
+    const { status } = useCollaboration();
+    const roleName = useRoleName();
+    // Saving or loading; the dialog stays open meanwhile to show an error.
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    // The household was changed since it was opened, so saving was refused.
+    const [changed, setChanged] = useState(false);
     const [members, setMembers] = useState<Member[]>([]);
     const [name, setName] = useState(household.name ?? '');
     const [memberIds, setMemberIds] = useState<string[]>(household.members?.map((m) => m.id) ?? []);
@@ -184,6 +243,39 @@ function HouseholdDialog({ household, onClose, onSave }: {
     const asStored = household.shareBank === true && payerId === (household.payer?.id ?? '')
         && memberIds.every((id) => storedIds.includes(id));
     const maySwitchBank = mayChangeBank || shareBank || asStored;
+    // In a collaboration the right account is not enough: only a device with the
+    // role "board" may change both members and bank data.
+    const inClub = !!status && status.mode !== 'local';
+    const boardRole = { role: roleName('board') };
+
+    const save = async () => {
+        setBusy(true);
+        setError(null);
+        setChanged(false);
+        try {
+            await onSave({ name: name.trim(), payerId: payerId || undefined, shareAddress, shareBank, memberIds });
+        } catch (e) {
+            if (isHouseholdChanged(e)) setChanged(true);
+            else setError(t(saveErrorKey(e)));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const loadCurrent = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            if (!await onReload()) {
+                setChanged(false);
+                setError(t('households.gone'));
+            }
+        } catch {
+            setError(t('households.loadFailed'));
+        } finally {
+            setBusy(false);
+        }
+    };
 
     useEffect(() => {
         fetchMembers().then(setMembers).catch(() => undefined);
@@ -193,8 +285,17 @@ function HouseholdDialog({ household, onClose, onSave }: {
     const selected = memberIds.map((id) => members.find((m) => m.id === id)).filter((m): m is Member => !!m);
 
     return (
-        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+        <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="sm">
             <DialogTitle>{household.id ? t('households.edit') : t('households.add')}</DialogTitle>
+            {/* Above the scrolling content, so that they are always seen. */}
+            {changed && (
+                <Alert severity="warning" sx={{ mx: 3, mb: 1, flexShrink: 0 }} action={
+                    <Button color="inherit" size="small" disabled={busy} onClick={loadCurrent}>{t('households.changed.reload')}</Button>
+                }>
+                    {t('households.changed.nothingSaved')}{' '}{t('households.changed.reloadHint')}
+                </Alert>
+            )}
+            {error && <Alert severity="error" sx={{ mx: 3, mb: 1, flexShrink: 0 }}>{error}</Alert>}
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField autoFocus required label={t('households.columns.name')} value={name}
@@ -227,18 +328,23 @@ function HouseholdDialog({ household, onClose, onSave }: {
                                                            onChange={(e) => setShareBank(e.target.checked)} />}
                                           label={t('households.shareBank')} />
                         {!mayChangeBank && !shareBank && (
-                            <FormHelperText>{t('households.shareBankNeedsRight')}</FormHelperText>
+                            <FormHelperText>
+                                {inClub ? t('households.shareBankNeedsRightInClub', boardRole) : t('households.shareBankNeedsRight')}
+                            </FormHelperText>
                         )}
                     </Box>
-                    {locked && <Alert severity="warning">{t('households.shareBankLocked')}</Alert>}
+                    {locked && (
+                        <Alert severity="warning">
+                            {inClub ? t('households.shareBankLockedInClub', boardRole) : t('households.shareBankLocked')}
+                        </Alert>
+                    )}
                     {shareAddress && <Alert severity="info">{t('households.shareAddressHelp')}</Alert>}
                     {shareBank && <Alert severity="info">{t('households.shareHelp')}</Alert>}
                 </Box>
             </DialogContent>
             <DialogActions>
-                <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!name.trim() || memberIds.length === 0}
-                        onClick={() => onSave({ name: name.trim(), payerId: payerId || undefined, shareAddress, shareBank, memberIds })}>
+                <Button disabled={busy} onClick={onClose}>{t('buttons.abort')}</Button>
+                <Button variant="contained" disabled={busy || !name.trim() || memberIds.length === 0} onClick={save}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

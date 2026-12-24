@@ -48,13 +48,13 @@ func (b *memberBankAPI) version(role openapi.AppRole, id string) string {
 	return token
 }
 
-// everything returns all rows a member save can write, the record for the
-// sync and the history included.
+// everything returns all rows a save of a member or household can write, the
+// record for the sync and the history included.
 func (b *memberBankAPI) everything() []string {
 	b.t.Helper()
 	var out []string
 	for _, table := range []string{"members", "member_contacts", "member_bank_details", "member_roles", "member_groups",
-		"member_sections", "sync_outbox", "sync_field_clock", "sync_device", "audit_log"} {
+		"member_sections", "households", "household_members", "sync_outbox", "sync_field_clock", "sync_device", "audit_log"} {
 		rows, err := b.conn.Query(`SELECT * FROM ` + table + ` ORDER BY 1, 2, 3`)
 		if err != nil {
 			b.t.Fatal(err)

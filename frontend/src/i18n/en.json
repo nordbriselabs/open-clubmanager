@@ -344,7 +344,9 @@
         "reloadFailed": "Saved. But the member list could not be loaded again and may show old data.",
         "changed": {
             "nothingSaved": "This member was changed in the meantime, for example through the household or the synchronization. Nothing was saved, your entries are still here.",
-            "partly": "This member was changed in the meantime, for example through the household or the synchronization. Only the mandate reference and the fee model were saved. Your other entries are still here.",
+            "mandateRefSaved": "This member was changed in the meantime, for example through the household or the synchronization. Only the mandate reference was saved. Your other entries are still here.",
+            "feeModelSaved": "This member was changed in the meantime, for example through the household or the synchronization. Only the fee model was saved. Your other entries are still here.",
+            "bothSaved": "This member was changed in the meantime, for example through the household or the synchronization. Only the mandate reference and the fee model were saved. Your other entries are still here.",
             "reloadHint": "If you load the current state, your entries are lost. Note down first what you want to keep.",
             "reload": "Load current state"
         },
@@ -1614,8 +1616,16 @@
         "shareBank": "Shared bank details",
         "shareAddressHelp": "Shared address: The main payer's address is taken over for all members. When the address of one member changes, the change applies to the whole household.",
         "shareHelp": "Shared bank details: Only an administrator or treasurer can switch them on. When you switch them on or change the main payer, the main payer's bank details replace those of the other members. A member you add gets the main payer's bank details. If there is no main payer or they have no IBAN, all bank details stay as they are. If you later change or delete the bank details of one member, that applies to the whole household.",
-        "shareBankNeedsRight": "Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, on a device that may change bank details.",
-        "shareBankLocked": "As long as the bank details are shared, you cannot add members or change the main payer here, because that would change bank details. Ask the treasurer to do it, or switch off the shared bank details. Switching them off keeps all bank details. After that, only an administrator or treasurer can switch them on again.",
+        "shareBankNeedsRight": "Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details.",
+        "shareBankNeedsRightInClub": "Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, and only on a device with the role “{{role}}”.",
+        "shareBankLocked": "As long as the bank details are shared, you cannot add members or change the main payer here, because that would change bank details. Only an account with the role “Administrator” or “Treasurer” can do that. Or you switch off the shared bank details. That keeps all bank details, but only such an account can switch them on again.",
+        "shareBankLockedInClub": "As long as the bank details are shared, you cannot add members or change the main payer here, because that would change bank details. Only an account with the role “Administrator” or “Treasurer” can do that, and only on a device with the role “{{role}}”. Or you switch off the shared bank details. That keeps all bank details, but only such an account on such a device can switch them on again.",
+        "gone": "This household no longer exists. It was deleted in the meantime.",
+        "changed": {
+            "nothingSaved": "This household was changed in the meantime, for example through the synchronization. Nothing was saved, your entries are still here.",
+            "reloadHint": "If you load the current state, your entries are lost. Note down first what you want to keep.",
+            "reload": "Load current state"
+        },
         "bankForbidden": "Nothing was saved. Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, or add members or change the main payer while they are shared.",
         "bankReadOnlyDevice": "Nothing was saved. The change affects bank details, and this device may not change them.",
         "payerHelp": "Pays the fees for the whole household (direct debit, payment matching).",
