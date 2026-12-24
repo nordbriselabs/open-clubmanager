@@ -1,0 +1,292 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
+)
+
+// After a restore, or a switch to an older copy of the database, the
+// positions of this device's own streams are those of the replaced database
+// (club.CarryOverSyncState), but the data is older: the changes of the
+// segments in between are missing (§8.4). This file reads them back.
+//
+// Which segments are missing is not stored but follows from the database:
+// writing a segment adds its changes to sync_history in the same transaction,
+// and nothing removes own entries. So a missing segment is a seq up to the own
+// position without an entry. That holds after a crash, after another restore
+// and for databases restored by an older app version.
+
+// ErrOwnChangesMissing: this device lacks changes it sent itself, since its
+// database was restored and they could not be read back yet. What it published
+// about the scope would claim them. It is an ErrScopeNotStarted: the next sync
+// that finds all files resolves it.
+var ErrOwnChangesMissing = fmt.Errorf("%w: changes this device sent before its database was restored are missing", ErrScopeNotStarted)
+
+// heldOwn is the number of own segments of a stream whose changes the history
+// holds; s is the stream's row in sync_streams.
+const heldOwn = `(SELECT COUNT(DISTINCT h.seq) FROM sync_history h WHERE h.device_id = s.device_id AND h.scope = s.scope AND h.seq BETWEEN 1 AND s.seq)`
+
+// MissingOwnScopes returns the scopes, as stored in conn, in which this device
+// lacks changes of its own segments. They are incomplete.
+func MissingOwnScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
+	rows, err := conn.QueryContext(ctx,
+		`SELECT s.scope FROM sync_streams s WHERE s.device_id = (SELECT device_id FROM sync_device WHERE id = 1) AND s.seq > `+heldOwn+` ORDER BY s.scope`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []db.Scope
+	for rows.Next() {
+		var s db.Scope
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// readBack applies the changes of this device's own segments that its database
+// lacks (§8.4), and lists the scopes in which some remain missing as
+// incomplete. It runs before flush, so that a change the restored outbox still
+// holds although it was sent is not sent again. Positions are only read.
+//
+// A scope without a starting state or with a pending rebuild waits for these.
+// So does every scope once the device has left a branch of the ACL: its own
+// segments may then be void, and settling them (ADR 0010, section 2) is not
+// implemented.
+func (e *Engine) readBack(ctx context.Context, chain []*acl.Version, rep *Report) error {
+	missing, err := MissingOwnScopes(ctx, e.DB)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return err
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	may := readable(chain[len(chain)-1], e.self())
+	for _, s := range sortedScopes(missing) {
+		if !slices.Contains(may, s) {
+			continue // nothing of it is shown or published
+		}
+		base, err := e.hasBase(ctx, s)
+		if err != nil {
+			return err
+		}
+		done := false
+		if _, rebuild := pending[s]; base && !rebuild && !lost.left {
+			if done, err = e.readBackScope(ctx, chain, s, rep); err != nil {
+				return err
+			}
+		}
+		if !done {
+			rep.Incomplete = addScope(rep.Incomplete, s)
+		}
+	}
+	return nil
+}
+
+// readBackScope reads the missing own segments of scope s back and reports
+// whether none is missing any more. First it follows the hash chain from the
+// own position down to the lowest missing segment: only what is on it was
+// written by this device before the position it carried over. Then it applies
+// the missing ones in seq order, each in its own transaction. If a file, a key
+// or a hash does not fit, it stops and the next sync tries again.
+func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.Scope, rep *Report) (bool, error) {
+	self := e.self()
+	pos, err := e.position(ctx, self, s)
+	if err != nil {
+		return false, err
+	}
+	held, err := e.heldSeqs(ctx, s)
+	if err != nil {
+		return false, err
+	}
+	low := uint64(1)
+	for low <= pos.seq && held[low] {
+		low++
+	}
+	// By seq: the hash of each missing segment and of the one before it.
+	type link struct{ hash, prev string }
+	links := map[uint64]link{}
+	hash := pos.hash
+	for seq := pos.seq; seq >= low; seq-- {
+		ref := segmentRef{self, s, seq, hash}
+		prev, ok := e.ownPrev[ref]
+		if !ok {
+			raw, err := e.ownSegment(ctx, ref)
+			if err != nil || raw == nil {
+				return false, err
+			}
+			if prev, ok = prevOf(raw); !ok || (prev == "") != (seq == 1) {
+				return false, nil
+			}
+			if e.ownPrev == nil {
+				e.ownPrev = map[segmentRef]string{}
+			}
+			e.ownPrev[ref] = prev
+		}
+		if !held[seq] {
+			links[seq] = link{hash, prev}
+		}
+		hash = prev
+	}
+	for seq := low; seq <= pos.seq; seq++ {
+		l, ok := links[seq]
+		if !ok {
+			continue
+		}
+		raw, err := e.ownSegment(ctx, segmentRef{self, s, seq, l.hash})
+		if err != nil || raw == nil {
+			return false, err
+		}
+		// The rules every other reader applies: what does not count for them
+		// must not come back here as sent.
+		c, err := e.verify(ctx, chain, self, s, seq, l.prev, raw)
+		if err != nil || c.verdict != accept {
+			return false, err
+		}
+		if err := e.inTx(ctx, func(tx *sql.Tx) error {
+			if err := dropSent(ctx, tx, s, c); err != nil {
+				return err
+			}
+			return applyOps(ctx, tx, s, c)
+		}); err != nil {
+			return false, err
+		}
+		rep.ReadBack++
+	}
+	clear(e.ownPrev)
+	return true, nil
+}
+
+// heldSeqs returns the seqs of this device's own stream of scope s whose
+// changes the history holds.
+func (e *Engine) heldSeqs(ctx context.Context, s db.Scope) (map[uint64]bool, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT DISTINCT seq FROM sync_history WHERE device_id = ? AND scope = ?`, e.self(), s)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uint64]bool{}
+	for rows.Next() {
+		var seq uint64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		out[seq] = true
+	}
+	return out, rows.Err()
+}
+
+// ownSegment returns the bytes of this device's own segment r, from the files
+// waiting for upload or from the folder, or nil if it is not there now, cannot
+// be read or is another file.
+func (e *Engine) ownSegment(ctx context.Context, r segmentRef) ([]byte, error) {
+	path := layout.SegmentPath(r.device, r.scope, r.seq)
+	var raw []byte
+	err := e.DB.QueryRowContext(ctx, `SELECT data FROM sync_uploads WHERE path = ?`, path).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		if raw, err = e.Tr.GetLimited(ctx, path, segment.MaxFile); err != nil {
+			// One unreadable file must not stop the sync of everything else.
+			return nil, ctx.Err()
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if wire.Hash(raw) != r.hash {
+		return nil, nil
+	}
+	return raw, nil
+}
+
+// prevOf returns the hash the segment raw names for the one before it, or ""
+// for the first one of a stream.
+func prevOf(raw []byte) (string, bool) {
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	h, err := f.SegmentHeader()
+	if err != nil {
+		return "", false
+	}
+	if h.Prev == nil {
+		return "", true
+	}
+	return *h.Prev, true
+}
+
+// dropSent removes from the outbox in tx the changes of the own segment c: a
+// backup made before they were sent still holds them. Only the very same
+// change is removed, apart from values erased since.
+func dropSent(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	rows, err := tx.QueryContext(ctx, `SELECT seq, hlc, op FROM sync_outbox WHERE scope = ? AND hlc BETWEEN ? AND ?`, s, c.hdr.HLCMin, c.hdr.HLCMax)
+	if err != nil {
+		return err
+	}
+	type entry struct {
+		id  int64
+		raw string
+	}
+	waiting := map[string]entry{}
+	for rows.Next() {
+		var clock string
+		var en entry
+		if err := rows.Scan(&en.id, &clock, &en.raw); err != nil {
+			rows.Close()
+			return err
+		}
+		waiting[clock] = en
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, o := range c.ops {
+		en, ok := waiting[o.HLC]
+		if !ok {
+			continue
+		}
+		have, err := decodeOp(en.raw)
+		if err != nil {
+			return fmt.Errorf("outbox entry %d: %w", en.id, err)
+		}
+		o.Set = maps.Clone(o.Set)
+		if err := replica.ScrubOp(ctx, tx, &o); err != nil {
+			return err
+		}
+		a, err := json.Marshal(have)
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(o)
+		if err != nil {
+			return err
+		}
+		if string(a) != string(b) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

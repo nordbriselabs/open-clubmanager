@@ -575,15 +575,15 @@ func (e syncErrors) Error() string {
 func (e syncErrors) Unwrap() []error { return e }
 
 // mayHaveAppliedPurges reports whether a sync may have applied changes of
-// other devices, and with them purges: it applied segments, loaded a
-// starting snapshot or rebuilt a scope, or it failed after it may have
-// committed some of that. A sync the club blocked, or one stopped by an ACL
-// fork, applied nothing.
+// other devices or read its own back, and with them purges: it applied
+// segments, loaded a starting snapshot or rebuilt a scope, or it failed after
+// it may have committed some of that. A sync the club blocked, or one stopped
+// by an ACL fork, applied nothing.
 func mayHaveAppliedPurges(rep *engine.Report, err error) bool {
 	if err != nil {
 		return !errors.Is(err, club.ErrSyncBlocked) && !errors.Is(err, club.ErrACLFork)
 	}
-	return rep != nil && (rep.Applied > 0 || len(rep.Loaded) > 0 || len(rep.Rebuilt) > 0)
+	return rep != nil && (rep.Applied > 0 || rep.ReadBack > 0 || len(rep.Loaded) > 0 || len(rep.Rebuilt) > 0)
 }
 
 // joinSyncErrors is errors.Join with a de-duplicated message: nil for no
@@ -871,8 +871,14 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	// And one that lacks changes this device sent before its database was
+	// restored (§8.4).
+	missing, err := engine.MissingOwnScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	incomplete := slices.Clone(s.incomplete)
-	for _, sc := range append(pending, floors...) {
+	for _, sc := range slices.Concat(pending, floors, missing) {
 		p := st.Permissions[sc]
 		if (p == PermRead || p == PermWrite) && !slices.Contains(incomplete, sc) {
 			incomplete = append(incomplete, sc)

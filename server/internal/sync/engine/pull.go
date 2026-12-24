@@ -682,6 +682,25 @@ func (e *Engine) apply(ctx context.Context, s db.Scope, c *checked) error {
 
 // applyIn applies an accepted segment as apply does, in tx.
 func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	if err := applyOps(ctx, tx, s, c); err != nil {
+		return err
+	}
+	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
+		return err
+	}
+	// It can only have been recorded as void under another branch of the ACL.
+	if err := dropRunsAt(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hdr.Seq); err != nil {
+		return err
+	}
+	if err := floorApplied(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.hash); err != nil {
+		return err
+	}
+	return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
+}
+
+// applyOps applies the changes of an accepted segment in tx and records them
+// in the history. It leaves the stream's position alone.
+func applyOps(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
 	a := replica.NewApplier(ctx, tx)
 	for _, o := range c.ops {
 		ch := replica.FromOp(o, c.clockEpoch, c.hdr.DeviceID)
@@ -705,20 +724,7 @@ func (e *Engine) applyIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked
 			return err
 		}
 	}
-	if err := a.Finish(); err != nil {
-		return err
-	}
-	if err := setPosition(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hash, StatusOK, ""); err != nil {
-		return err
-	}
-	// It can only have been recorded as void under another branch of the ACL.
-	if err := dropRunsAt(ctx, tx, c.hdr.DeviceID, s, c.hdr.Seq, c.hdr.Seq); err != nil {
-		return err
-	}
-	if err := floorApplied(ctx, tx, s, c.hdr.DeviceID, c.hdr.Seq, c.hash); err != nil {
-		return err
-	}
-	return e.observe(ctx, tx, c.hdr.DeviceID, c.hdr.HLCMax)
+	return a.Finish()
 }
 
 // observe applies the receive rule of §12: the local clock follows a

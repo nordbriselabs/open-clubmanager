@@ -743,6 +743,40 @@ or fixed challenge
 ([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
 behaviour only; files and formats do not change.
 
+**Reading own segments back** (issue #523). After a restore the positions of the
+device's own streams are those of the replaced database, but the restored data
+lacks the changes of the segments since the backup. Other devices have them. At
+the start of every sync run, before it writes segments, the device therefore
+reads them back:
+
+- An own segment is *missing* if its `seq` is not above the own position and
+  `sync_history` holds no change of it. Nothing more is stored, so this also
+  holds after a crash, after another restore and for databases restored by an
+  older app version.
+- The device takes each file from its uploads, otherwise from the folder, and
+  follows the hash chain from its own position down to the lowest missing
+  segment. It then checks each missing segment by [§13.2](#132-verification),
+  like any other reader, and applies it in ascending order, one transaction per
+  segment: with the original HLC and the clock epoch of the segment's ACL
+  version, by the usual conflict and purge rules, and with its history entries.
+  A change the restored outbox still holds is removed from it there, so that it
+  is not sent twice.
+- Positions are never changed by this.
+- If a file or key is missing, a hash does not fit or a segment does not count,
+  nothing local is dropped. The scope stays incomplete, also in the sync status,
+  and the next run tries again. Meanwhile the device MUST NOT write a snapshot
+  of the scope or admit a device that may read it, because its position would
+  claim changes it lacks. New changes are still sent.
+- A scope without a starting state or with a pending rebuild waits for these.
+- After the device left a branch of the ACL, its own segments may be void. Until
+  section 2 of [ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md) is
+  implemented they are not read back; the scope stays incomplete with the
+  restrictions above.
+
+Not implemented yet: replacing an incomplete snapshot an older app version wrote
+after a restore, and starting such a scope from a snapshot if the own segments
+were compacted ([§15.2](#152-compaction)).
+
 **Switching to another database file** (issues #582 and #589). The person
 can also choose another file as the database in the settings, for example an
 older copy.
@@ -1650,7 +1684,8 @@ prevents duplicates whenever it can see them.
   Implemented at the end of every sync run, after the pull: an active
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no
-  rebuild pending), no stream of the scope is `waiting` or `quarantined`,
+  rebuild pending, no own segment missing after a restore,
+  [§8.4](#84-rollback-protection)), no stream of the scope is `waiting` or `quarantined`,
   no file of this device waits for upload (so the segments its own frontier
   names are in the folder) and the outbox holds no change of the scope (the
   local state would otherwise contain changes that are in no segment). The

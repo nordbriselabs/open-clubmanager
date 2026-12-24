@@ -32,7 +32,7 @@ More on this: [Automatic backup on updates](../funktionen/einstellungen.md#autom
 
 ## Going back to a backup
 
-Going back always means **restoring a backup in the app** (see [Restoring in the app](#restoring-in-the-app)). Everything you changed after the state of the backup is lost. The current database is kept as a copy before the restore.
+Going back always means **restoring a backup in the app** (see [Restoring in the app](#restoring-in-the-app)). Everything you changed after the state of the backup is lost – except with [collaboration](#going-back-collaboration), where changes already shared come back. The current database is kept as a copy before the restore.
 
 ### From your own backup (`.zip`)
 
@@ -50,8 +50,14 @@ This takes you back to the state right before the update, for example because yo
 
 If you stay on the new version, the restored database is brought up to date again already when restoring; this creates another copy before the update. It replaces the previous copy of the same version, which is deleted once the restore has worked; that is why you copy the file to another place in step 2. Delete the `.zip` file and the copy on your desktop once everything is right.
 
+<a id="going-back-collaboration"></a>
+
 !!! note "With collaboration"
     A restore only resets the club data to the state of the backup, not the exchange with the other devices. What exactly happens and when syncing stays blocked is described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup).
+
+    **Changes already shared appear again.** With the next sync, your computer fetches all changes shared since the backup from the shared folder: those of the others and your own. Only changes your computer had not shared yet are lost. So restoring a backup does not undo shared changes; correct them in the app instead.
+
+    If a file with your changes is missing in the shared folder, your computer tries again with every sync. As long as your own changes in an area are missing, you cannot admit a device from this computer that may see this area. Wait until the folder is completely synchronized, or bring the file back from the bin or version history of your cloud service.
 
     **After restoring, synchronize completely before you remove a device.** Until then your computer only knows the changes of the others that are in the backup. If you remove a device before that, its newer changes are lost for everyone. The app [warns about this](../zusammenarbeit/personen-geraete.md#this-computer-does-not-know-all-changes). This also applies if you restored the backup because of wrong changes from that very device.
 

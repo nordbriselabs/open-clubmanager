@@ -141,6 +141,13 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	if len(lost.due) > 0 || pending[s].branch {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeUnchecked}
 	}
+	missing, err := MissingOwnScopes(ctx, e.DB)
+	if err != nil {
+		return none, err
+	}
+	if slices.Contains(missing, s) {
+		return none, &ScopeNotReadyError{Scope: s, Err: ErrOwnChangesMissing}
+	}
 	sc, ok, err := e.pinNewest(ctx, chain, s)
 	if err != nil || ok {
 		return sc, err
