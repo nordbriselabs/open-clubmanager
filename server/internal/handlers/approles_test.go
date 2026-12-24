@@ -46,7 +46,7 @@ func TestAppRoleWrites(t *testing.T) {
 	}
 
 	const missing = "00000000-0000-0000-0000-000000000000"
-	member := `{"number":1,"firstName":"Pia","lastName":"Kite","email":"pia@example.org"}`
+	member := `{"number":1,"firstName":"Pia","lastName":"Kite","email":"pia@example.org","expectedVersionToken":"x"}`
 	data := []struct{ method, path, body string }{
 		{http.MethodPost, "/api/v2/members", member},
 		{http.MethodPut, "/api/v2/members/" + missing, member},

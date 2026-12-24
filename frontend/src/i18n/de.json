@@ -340,7 +340,16 @@
                 "city": "Ort"
             }
         },
+        "loadFailed": "Das Mitglied konnte nicht geladen werden.",
+        "reloadFailed": "Gespeichert. Die Mitgliederliste konnte aber nicht neu geladen werden und zeigt vielleicht alte Angaben.",
+        "changed": {
+            "nothingSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Es wurde nichts gespeichert, deine Eingaben stehen noch hier.",
+            "partly": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Gespeichert wurden nur Mandatsreferenz und Beitragsmodell. Deine übrigen Eingaben stehen noch hier.",
+            "reloadHint": "Lädst du den aktuellen Stand, gehen deine Eingaben verloren. Notiere dir vorher, was du übernehmen willst.",
+            "reload": "Aktuellen Stand laden"
+        },
         "saveErrors": {
+            "changedImport": "Das Mitglied wurde inzwischen geändert. Die Zeile wurde nicht übernommen, importiere sie noch einmal.",
             "duplicate": "Mitgliedsnummer oder E-Mail-Adresse ist bereits vergeben.",
             "bankData": "Bankdaten eintragen kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“. Es wurde nichts gespeichert.",
             "generic": "Mitglied konnte nicht gespeichert werden: {{message}}"
@@ -1304,6 +1313,7 @@
             "stepUsage": "Nutzung"
         },
         "errors": {
+            "MEMBER_CHANGED": "Das Mitglied wurde inzwischen geändert. Es wurde nichts gespeichert. Prüfe die Angaben und versuche es noch einmal.",
             "WRONG_PASSWORD": "Das Passwort stimmt nicht.",
             "LOCAL_DATA": "Auf diesem Gerät gibt es schon Vereinsdaten.",
             "CLUB_EXISTS": "In diesem Ordner gibt es schon einen Verein. Wähle „Ich habe eine Einladung“, um ihm beizutreten.",

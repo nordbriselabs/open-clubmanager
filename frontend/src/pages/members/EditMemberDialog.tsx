@@ -20,6 +20,7 @@ import {Member, Role, Group, ClubSection, Gender, genders, isGender, canEditData
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
 import {fetchSections} from "../../api/sections";
+import {fetchMember, isMemberChanged} from "../../api/members";
 import dayjs from "dayjs";
 import "dayjs/locale/de";
 import "dayjs/locale/fr";
@@ -66,9 +67,14 @@ type Props = {
     isNew?: boolean;
     /** Opens another member, for the links to family members. */
     onOpenMember?: (id: string) => void;
+    /**
+     * Opens the member again with its current state, for when it was changed in
+     * the meantime. Rejects when it cannot be loaded.
+     */
+    onReload?: () => Promise<void>;
 };
 
-export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}: Props) {
+export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, onReload}: Props) {
     const {t, i18n} = useTranslation();
     const language = pickerLanguage(i18n.language);
     // A gender synced from another device may be a value this version does not
@@ -79,6 +85,9 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     const [formData, setFormData] = useState<Member>({...member});
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    // The member was changed since it was opened, so saving was refused.
+    // "partly": the mandate reference or fee model had been saved before that.
+    const [changed, setChanged] = useState<false | 'nothingSaved' | 'partly'>(false);
     const [expandedPanel, setExpandedPanel] = useState<string | false>('personal');
     // Problems the server reported for the last save (400 VALIDATION_FAILED);
     // a field's entry is dropped as soon as it is edited.
@@ -161,8 +170,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
             .catch(() => undefined);
     }, [isNew, finance, member.id]);
 
+    const feeModelEdited = !feeRO && feeModel.loaded !== undefined && feeModel.value !== feeModel.loaded;
+    const mandateRefEdited = !bankRO && mandateRef.loaded !== undefined && mandateRef.value.trim() !== mandateRef.loaded;
+
     const saveFeeModel = async (): Promise<boolean> => {
-        if (feeRO || feeModel.loaded === undefined || feeModel.value === feeModel.loaded) return true;
+        if (!feeModelEdited) return true;
         try {
             await saveFeeAssignment(member.id, toAssignment(feeModel.value));
             return true;
@@ -174,7 +186,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     };
 
     const saveMandateRef = async (): Promise<boolean> => {
-        if (bankRO || mandateRef.loaded === undefined || mandateRef.value.trim() === mandateRef.loaded) return true;
+        if (!mandateRefEdited) return true;
         try {
             await saveSepaMandate(member.id, mandateRef.value.trim());
             return true;
@@ -197,7 +209,66 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
         return t("members.saveErrors.generic", {message: e instanceof Error ? e.message : String(e)});
     };
 
-    const handleAccordionChange = (panel: string) => (_: React.SyntheticEvent, isExpanded: boolean) => {
+    const save = async () => {
+        setSaveError(null);
+        setChanged(false);
+        setSubmitted(true);
+        if (Object.keys(clientProblems).length > 0) {
+            showProblems(clientProblems);
+            return;
+        }
+        // The mandate reference and the fee model are saved on their own, before
+        // the member. Checked here first, so that they do not stay saved when the
+        // member is refused.
+        const savesMore = mandateRefEdited || feeModelEdited;
+        setSaving(true);
+        try {
+            if (savesMore && (await fetchMember(member.id)).versionToken !== member.versionToken) {
+                setChanged('nothingSaved');
+                return;
+            }
+            if (!await saveMandateRef()) return;
+            if (!await saveFeeModel()) return;
+            const payload = {
+                ...formData,
+                // An unknown gender the user left as it is becomes
+                // "not stated" only where master data is writable.
+                gender: unknownGender && !coreRO && formData.gender === member.gender
+                    ? null : formData.gender,
+                roleIds: formData.roles?.map(r => r.id),
+                groupIds: formData.groups?.map(g => g.id),
+                sectionIds: formData.sections?.map(s => s.id),
+                entryDate: formData.entryDate || undefined,
+                exitDate: formData.exitDate || undefined,
+                birthday: formData.birthday || undefined,
+                sepaMandateDate: formData.sepaMandateDate || undefined,
+            };
+            await onSave((bank === 'none' ? withoutBankData(payload) : payload) as Member);
+        } catch (e) {
+            const problems = serverFieldProblems(e);
+            if (problems) {
+                setServerProblems(problems);
+                showProblems(problems);
+            } else if (isMemberChanged(e)) {
+                setChanged(savesMore ? 'partly' : 'nothingSaved');
+            } else {
+                setSaveError(saveErrorMessage(e));
+            }
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const reload = async () => {
+        setSaveError(null);
+        try {
+            await onReload?.();
+        } catch {
+            setSaveError(t("members.loadFailed"));
+        }
+    };
+
+    const handleAccordionChange =(panel: string) => (_: React.SyntheticEvent, isExpanded: boolean) => {
         setExpandedPanel(isExpanded ? panel : false);
     };
 
@@ -226,8 +297,18 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                     {isNew ? t("members.dialogs.create.title") : t("members.dialogs.edit.title")}
                 </DialogTitle>
 
+                {/* Above the scrolling content, so that it is seen from everywhere in the form. */}
+                {changed && (
+                    <Alert severity="warning" sx={{mx: 3, mb: 1, flexShrink: 0}} action={
+                        <Button color="inherit" size="small" onClick={reload}>{t("members.changed.reload")}</Button>
+                    }>
+                        {t(changed === 'partly' ? "members.changed.partly" : "members.changed.nothingSaved")}{' '}
+                        {t("members.changed.reloadHint")}
+                    </Alert>
+                )}
+
                 <DialogContent>
-                    {saveError && <Alert severity="error" sx={{mb: 2}} onClose={() => setSaveError(null)}>{saveError}</Alert>}
+                    {saveError &&<Alert severity="error" sx={{mb: 2}} onClose={() => setSaveError(null)}>{saveError}</Alert>}
                     <Accordion defaultExpanded expanded={expandedPanel === 'personal'} onChange={handleAccordionChange('personal')}>
                         <AccordionSummary expandIcon={<ExpandMoreIcon/>}>
                             <Typography>{t("members.dialogs.sections.personal")}</Typography>
@@ -492,44 +573,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                     <Button
                         variant="contained"
                         disabled={!canSave || saving}
-                        onClick={async () => {
-                            setSaveError(null);
-                            setSubmitted(true);
-                            if (Object.keys(clientProblems).length > 0) {
-                                showProblems(clientProblems);
-                                return;
-                            }
-                            if (!await saveMandateRef()) return;
-                            if (!await saveFeeModel()) return;
-                            const payload = {
-                                ...formData,
-                                // An unknown gender the user left as it is becomes
-                                // "not stated" only where master data is writable.
-                                gender: unknownGender && !coreRO && formData.gender === member.gender
-                                    ? null : formData.gender,
-                                roleIds: formData.roles?.map(r => r.id),
-                                groupIds: formData.groups?.map(g => g.id),
-                                sectionIds: formData.sections?.map(s => s.id),
-                                entryDate: formData.entryDate || undefined,
-                                exitDate: formData.exitDate || undefined,
-                                birthday: formData.birthday || undefined,
-                                sepaMandateDate: formData.sepaMandateDate || undefined,
-                            };
-                            setSaving(true);
-                            try {
-                                await onSave((bank === 'none' ? withoutBankData(payload) : payload) as Member);
-                            } catch (e) {
-                                const problems = serverFieldProblems(e);
-                                if (problems) {
-                                    setServerProblems(problems);
-                                    showProblems(problems);
-                                } else {
-                                    setSaveError(saveErrorMessage(e));
-                                }
-                            } finally {
-                                setSaving(false);
-                            }
-                        }}
+                        onClick={save}
                     >
                         {t("buttons.save")}
                     </Button>

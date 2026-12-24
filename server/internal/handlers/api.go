@@ -145,6 +145,9 @@ func writeStoreError(w http.ResponseWriter, err error, notFound, failure string)
 		writeValidationError(w, invalid.Fields)
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, openapi.ErrorResponse{Error: notFound})
+	case errors.Is(err, store.ErrMemberChanged):
+		code := "MEMBER_CHANGED"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "the member was changed in the meantime; nothing was saved"})
 	case errors.Is(err, store.ErrConflict):
 		code := "DUPLICATE_VALUE"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "a record with the same unique value already exists"})

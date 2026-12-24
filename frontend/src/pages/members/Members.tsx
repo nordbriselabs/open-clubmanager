@@ -6,10 +6,10 @@ import {Member, canEditData} from "../../api/types";
 import {useAuth} from "../../context/AuthContext";
 import {usePermission} from "../../context/CollaborationContext";
 import {Add, Clear, MailOutline, ManageAccounts} from "@mui/icons-material";
-import {useCallback, useEffect, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
-import {createMember, deleteMembers, fetchMembers} from "../../api/members";
+import {createMember, deleteMembers, fetchMembers, isMemberData} from "../../api/members";
 import {withoutBankData} from "../../api/memberBank";
 import {useBankPermission} from "../../hooks/useBankPermission";
 import {useNotification} from "../../context/NotificationContext";
@@ -82,7 +82,7 @@ export default function Members() {
     const shown = canBank ? members : members.map(withoutBankData);
     const filtered = shown.filter((member) =>
         Object.entries(member ?? {}).some(([key, value]) => {
-            if (key === "bankDataHidden") return false;
+            if (!isMemberData(key)) return false;
             if (Array.isArray(value)) {
                 return value.some((v) =>
                     typeof v.name === "string" &&
@@ -108,23 +108,33 @@ export default function Members() {
         }
     }
 
+    // Loads the list. When it is loaded again before the answer is there, only
+    // the last answer counts.
+    const lastLoad = useRef(0);
+    const load = useCallback(async (onError: (e: unknown) => void) => {
+        const id = ++lastLoad.current;
+        try {
+            const list = await fetchMembers();
+            if (id !== lastLoad.current) return;
+            setMembers(list);
+        } catch (e) {
+            if (id !== lastLoad.current) return;
+            onError(e);
+        }
+        setLoading(false);
+    }, []);
+
     // Loads again when the login gets or loses the right to bank data: the
     // server answers with or without it.
     useEffect(() => {
-        let outdated = false;
-        fetchMembers().then((members) => {
-            if (outdated) return;
-            setLoading(false);
-            setMembers(members);
-        }).catch((e: unknown) => {
-            if (outdated) return;
-            setLoading(false);
-            setError(e instanceof Error ? e.message : String(e));
-        });
-        return () => {
-            outdated = true;
-        };
-    }, [canBank]);
+        load((e) => setError(e instanceof Error ? e.message : String(e)));
+    }, [canBank, load]);
+
+    // A save can change other members too: a household shares address and bank
+    // details.
+    const reloadAfterSave = () => {
+        load(() => addNotification(t("members.reloadFailed")));
+    };
 
     // Automatic member deletion, by logins that may delete members
     useEffect(() => {
@@ -159,6 +169,7 @@ export default function Members() {
         const created = await createMember(member);
         handleMemberUpdated(created);
         setNewMemberDialogOpen(false);
+        reloadAfterSave();
     };
 
     const nextMemberNumber = members.reduce((max, m) => Math.max(max, m.number ?? 0), 0) + 1;
@@ -209,6 +220,7 @@ export default function Members() {
                 />
             </Box>
             <MemberTable members={filtered} onMemberUpdated={handleMemberUpdated} onMembersDeleted={handleMemberDeleted}
+                         onSaved={reloadAfterSave}
                          openMemberId={openMemberId} onOpened={clearOpenMember}/>
             {newMemberDialogOpen && (
                 <EditMemberDialog

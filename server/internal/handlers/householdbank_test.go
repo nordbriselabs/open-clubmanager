@@ -393,7 +393,7 @@ func TestTreasurerSaveDoesNotCatchUpSharing(t *testing.T) {
 // member loads a member as role, applies change and saves it.
 func (f *bankFamily) saveMember(role openapi.AppRole, id string, change func(member jsonObject)) {
 	f.t.Helper()
-	member := f.must(role, http.MethodGet, "/api/v2/members/"+id, nil)
+	member := expectLoaded(f.must(role, http.MethodGet, "/api/v2/members/"+id, nil))
 	change(member)
 	f.must(role, http.MethodPut, "/api/v2/members/"+id, member)
 }

@@ -173,9 +173,14 @@ func TestUniquenessConflictsReturn409(t *testing.T) {
 	}
 	conflict(http.MethodPost, "/api/v2/members", member(1, "c@example.org"))
 	conflict(http.MethodPost, "/api/v2/members", member(3, "a@example.org"))
-	conflict(http.MethodPut, "/api/v2/members/"+b.Id, member(1, "b@example.org"))
-	conflict(http.MethodPut, "/api/v2/members/"+b.Id, member(2, "a@example.org"))
-	if code := doJSON(t, h, http.MethodPut, "/api/v2/members/"+b.Id, member(2, "b@example.org"), nil); code != http.StatusOK {
+	update := func(number int, email string) map[string]any {
+		body := member(number, email)
+		body["expectedVersionToken"] = *b.VersionToken
+		return body
+	}
+	conflict(http.MethodPut, "/api/v2/members/"+b.Id, update(1, "b@example.org"))
+	conflict(http.MethodPut, "/api/v2/members/"+b.Id, update(2, "a@example.org"))
+	if code := doJSON(t, h, http.MethodPut, "/api/v2/members/"+b.Id, update(2, "b@example.org"), nil); code != http.StatusOK {
 		t.Errorf("update keeping own values: %d", code)
 	}
 

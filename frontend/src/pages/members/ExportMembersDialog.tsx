@@ -1,6 +1,7 @@
 import {Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,} from "@mui/material";
 import {useTranslation} from "react-i18next";
 import {Member} from "../../api/types";
+import {isMemberData} from "../../api/members";
 import * as XLSX from 'xlsx';
 
 type Props = {
@@ -40,8 +41,7 @@ export function ExportMembersDialog({ members, onClose }: Props) {
     const exportToExcel = (data: Member[], fileName: string) => {
         const flattened = data.map(member => {
             const row = flattenObject(member);
-            delete row.bankDataHidden; // a mark for the app, no data of the member
-            return row;
+            return Object.fromEntries(Object.entries(row).filter(([key]) => isMemberData(key)));
         });
         const worksheet = XLSX.utils.json_to_sheet(flattened);
         const workbook = XLSX.utils.book_new();

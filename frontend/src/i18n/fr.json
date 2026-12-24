@@ -340,7 +340,16 @@
                 "city": "Ville"
             }
         },
+        "loadFailed": "Le membre n’a pas pu être chargé.",
+        "reloadFailed": "Enregistré. Mais la liste des membres n’a pas pu être rechargée et affiche peut-être d’anciennes données.",
+        "changed": {
+            "nothingSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Rien n’a été enregistré, vos saisies sont encore affichées ici.",
+            "partly": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Seuls la référence du mandat et le barème de cotisation ont été enregistrés. Vos autres saisies sont encore affichées ici.",
+            "reloadHint": "Si vous chargez l’état actuel, vos saisies seront perdues. Notez d’abord ce que vous voulez reprendre.",
+            "reload": "Charger l’état actuel"
+        },
         "saveErrors": {
+            "changedImport": "Le membre a été modifié entre-temps. La ligne n’a pas été importée, importez-la à nouveau.",
             "duplicate": "Le numéro de membre ou l’adresse e-mail est déjà utilisé.",
             "bankData": "Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut saisir des coordonnées bancaires. Rien n’a été enregistré.",
             "generic": "Le membre n’a pas pu être enregistré : {{message}}"
@@ -1961,6 +1970,7 @@
         },
         "errors": {
             "ADMIN_ACCOUNT_REQUIRED": "Seul un compte ayant le rôle « Administrateur » peut configurer et gérer la collaboration. Rien n'a été modifié.",
+            "MEMBER_CHANGED": "Le membre a été modifié entre-temps. Rien n'a été enregistré. Vérifiez les données et réessayez.",
             "CREATION_PENDING": "La création d'un club n'a pas été terminée sur cet appareil. Annulez-la d'abord sous « Collaboration ». Vos données sont conservées.",
             "UNFINISHED_CLUB_IN_USE": "Le dossier inachevé contient des fichiers qui ne proviennent pas de cet appareil. Rien n'a donc été annulé ni modifié. Vérifiez qui a accès au dossier.",
             "UNFINISHED_FOLDER_UNCHECKED": "Le dossier inachevé ne peut pas être vérifié pour le moment. Rien n'a été modifié.",
