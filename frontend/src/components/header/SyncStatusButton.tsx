@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CollaborationStatus, purgeWarnings } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
+import { useIsAdminAccount, useLockedText, useManagesClub } from '../../hooks/useCollaborationAccess';
 import AclForkAlert, { AclBranchLeftAlert } from '../collaboration/AclForkAlert';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
@@ -39,6 +40,9 @@ export default function SyncStatusButton() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { status, sync, settingUp } = useCollaboration();
+    const adminAccount = useIsAdminAccount();
+    const managesClub = useManagesClub();
+    const lockedText = useLockedText();
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
     if (!status || status.mode === 'local' || (status.mode === 'creating' && settingUp)) return null;
@@ -58,6 +62,10 @@ export default function SyncStatusButton() {
         setAnchor(null);
         navigate(path);
     };
+    // For what only an administrator can go on with; the text tells the others.
+    const adminButton = (path: string) => adminAccount
+        ? <Button size="small" color="inherit" onClick={() => go(path)}>{t('collaboration.popover.view')}</Button>
+        : undefined;
 
     return (
         <>
@@ -86,21 +94,21 @@ export default function SyncStatusButton() {
                 <Stack spacing={1.25} sx={{ p: 2, width: 340, maxWidth: '100vw' }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{t('collaboration.title')}</Typography>
                     {status.aclFork && <AclForkAlert fork={status.aclFork} onResolve={() => go('/collaboration/recover')} />}
-                    {status.locked && <Alert severity="warning">{t('collaboration.status.locked')}</Alert>}
+                    {status.locked && <Alert severity="warning">{lockedText}</Alert>}
                     {status.mode === 'revoked' && <Alert severity="error">{t('collaboration.status.revoked')}</Alert>}
                     {status.mode === 'recovering' && !status.locked && (
-                        <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => go('/collaboration/recover')}>{t('collaboration.popover.view')}</Button>}>
-                            {t('collaboration.status.recovering')}
+                        <Alert severity="warning" action={adminButton('/collaboration/recover')}>
+                            {t(adminAccount ? 'collaboration.status.recovering' : 'collaboration.adminNeeded.recovering')}
                         </Alert>
                     )}
                     {status.mode === 'creating' && (
-                        <Alert severity="warning" action={<Button size="small" color="inherit" onClick={() => go('/collaboration')}>{t('collaboration.popover.view')}</Button>}>
-                            {t('collaboration.status.creating')}
+                        <Alert severity="warning" action={adminButton('/collaboration')}>
+                            {t(adminAccount ? 'collaboration.status.creating' : 'collaboration.adminNeeded.creating')}
                         </Alert>
                     )}
-                    {status.mode === 'joining' && (
-                        <Alert severity="info" action={<Button size="small" onClick={() => go('/collaboration/join')}>{t('collaboration.popover.view')}</Button>}>
-                            {t('collaboration.status.joining')}
+                    {status.mode === 'joining' && !status.locked && (
+                        <Alert severity="info" action={adminButton('/collaboration/join')}>
+                            {t(adminAccount ? 'collaboration.status.joining' : 'collaboration.adminNeeded.joining')}
                         </Alert>
                     )}
                     {!status.locked && status.mode !== 'recovering' && status.mode !== 'creating' && (
@@ -125,7 +133,8 @@ export default function SyncStatusButton() {
                             {status.storageError ? t('collaboration.errors.STORAGE_MISSING') : t('collaboration.popover.error', { error: status.lastError })}
                         </Alert>
                     )}
-                    {status.pendingRequests > 0 && (
+                    {status.pendingRequests > 0 && !managesClub && <Alert severity="info">{t('collaboration.adminNeeded.requests')}</Alert>}
+                    {status.pendingRequests > 0 && managesClub && (
                         <Alert severity="info" action={<Button size="small" onClick={() => go('/collaboration?tab=people')}>{t('collaboration.popover.view')}</Button>}>
                             {t('collaboration.popover.requests', { count: status.pendingRequests })}
                         </Alert>

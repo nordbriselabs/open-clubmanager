@@ -11,6 +11,7 @@ import {useTranslation} from "react-i18next";
 import {useNotification} from "../../context/NotificationContext";
 import {useNavigate} from "react-router-dom";
 import {useCollaboration} from "../../context/CollaborationContext";
+import {useIsAdminAccount, useLockedText, useManagesClub} from "../../hooks/useCollaborationAccess";
 
 export default function NotificationBell() {
     const { t } = useTranslation();
@@ -20,27 +21,38 @@ export default function NotificationBell() {
     const { notifications, clearNotifications } = useNotification();
     const navigate = useNavigate();
     const { status, settingUp } = useCollaboration();
+    const adminAccount = useIsAdminAccount();
+    const managesClub = useManagesClub();
+    const lockedText = useLockedText();
 
-    // Collaboration items link to where they are resolved (UX §3).
-    const collabItems: { id: string; message: string; link: string }[] = [];
+    // Collaboration items link to where they are resolved (UX §3). An item only
+    // an administrator can resolve says so to other accounts and has no link.
+    const collabItems: { id: string; message: string; link?: string }[] = [];
     if (status && status.mode !== 'local') {
         if (status.aclFork) {
-            collabItems.push({ id: 'fork', message: t('collaboration.fork.title'), link: '/collaboration/recover' });
+            // The page explains the fork to every account.
+            collabItems.push({ id: 'fork', message: t('collaboration.fork.title'), link: adminAccount ? '/collaboration/recover' : '/collaboration' });
         }
         if (status.pendingRequests > 0) {
-            collabItems.push({ id: 'requests', message: t('collaboration.popover.requests', { count: status.pendingRequests }), link: '/collaboration?tab=people' });
+            collabItems.push(managesClub
+                ? { id: 'requests', message: t('collaboration.popover.requests', { count: status.pendingRequests }), link: '/collaboration?tab=people' }
+                : { id: 'requests', message: t('collaboration.adminNeeded.requests') });
         }
         if (status.conflicts > 0) {
             collabItems.push({ id: 'conflicts', message: t('collaboration.popover.conflicts', { count: status.conflicts }), link: '/collaboration/conflicts' });
         }
         if (status.locked) {
-            collabItems.push({ id: 'locked', message: t('collaboration.status.locked'), link: '/collaboration' });
+            collabItems.push({ id: 'locked', message: lockedText, link: '/collaboration' });
         }
         if (status.mode === 'recovering' && !status.locked) {
-            collabItems.push({ id: 'recovering', message: t('collaboration.status.recovering'), link: '/collaboration/recover' });
+            collabItems.push(adminAccount
+                ? { id: 'recovering', message: t('collaboration.status.recovering'), link: '/collaboration/recover' }
+                : { id: 'recovering', message: t('collaboration.adminNeeded.recovering') });
         }
         if (status.mode === 'creating' && !settingUp) {
-            collabItems.push({ id: 'creating', message: t('collaboration.status.creating'), link: '/collaboration' });
+            collabItems.push(adminAccount
+                ? { id: 'creating', message: t('collaboration.status.creating'), link: '/collaboration' }
+                : { id: 'creating', message: t('collaboration.adminNeeded.creating') });
         }
         if (status.mode === 'revoked') {
             collabItems.push({ id: 'revoked', message: t('collaboration.status.revoked'), link: '/collaboration' });
@@ -83,7 +95,7 @@ export default function NotificationBell() {
                 transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             >
                 {collabItems.map((item) => (
-                    <MenuItem key={item.id} onClick={() => { handleClose(); navigate(item.link); }} sx={{ whiteSpace: 'normal', maxWidth: 360 }}>
+                    <MenuItem key={item.id} onClick={() => { handleClose(); if (item.link) navigate(item.link); }} sx={{ whiteSpace: 'normal', maxWidth: 360 }}>
                         <ListItemText primary={item.message} />
                     </MenuItem>
                 ))}

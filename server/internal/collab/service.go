@@ -117,6 +117,8 @@ type Service struct {
 	// (JoinFailedForeignChallenge, JoinFailedRestored; ADR 0006) and the
 	// device left the club; cleared by the next join attempt.
 	joinFailed *club.JoinFailedError
+	// accountLogged is the last failure logged by logAccount.
+	accountLogged string
 }
 
 // New returns a service. Call Run to start background refreshes.
@@ -274,7 +276,11 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 		return nil
 	}
 	dev, err := identity.Load(ctx, conn, s.keyStore(password))
-	if errors.Is(err, identity.ErrNoIdentity) || errors.Is(err, identity.ErrWrongPassphrase) {
+	if errors.Is(err, identity.ErrWrongPassphrase) {
+		s.forgetKeyAccount(ctx, deviceID(ctx, conn))
+		return nil
+	}
+	if errors.Is(err, identity.ErrNoIdentity) {
 		return nil
 	}
 	if errors.Is(err, identity.ErrNoKeys) && club.RequireNoClub(ctx, conn) == nil {
@@ -286,6 +292,7 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 		return err
 	}
 	s.dev = dev
+	s.rememberKeyAccount(ctx, dev.ID)
 	if err := s.openClubLocked(ctx); err != nil && !shownByMode(err) {
 		s.lastErr = err.Error()
 		return nil
@@ -357,6 +364,7 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 		}
 		return false, fmt.Errorf("collab: verify re-encrypted keys: %w", err)
 	}
+	s.rememberKeyAccount(ctx, dev.ID)
 	return true, nil
 }
 
@@ -676,8 +684,11 @@ type Status struct {
 	Fork *ForkInfo
 	// BranchLeftAt is when this device last left accepted versions of the
 	// access list because the recovery kit chose another branch, or nil.
-	BranchLeftAt    *time.Time
-	Locked          bool
+	BranchLeftAt *time.Time
+	Locked       bool
+	// KeyAccount is the id of the local account whose login opens the locked
+	// device keys (WithAccount), or "" if it is unknown.
+	KeyAccount      string
 	ClubName        string
 	ClubID          string
 	StoragePath     string
@@ -784,6 +795,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	if s.dev == nil {
 		st.Locked = true
+		st.KeyAccount = s.keyAccount(deviceID(ctx, conn))
 		for _, sc := range db.Scopes {
 			st.Permissions[sc] = PermNone
 		}

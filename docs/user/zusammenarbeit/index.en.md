@@ -38,8 +38,14 @@ With collaboration, several board members work with the same club data, each on 
 3. One board member who [sets up](einrichten.md) the club and [invites](personen-geraete.md#inviting-a-person) the others.
 4. On every computer, an account with the [role](../erste-schritte/rollen.md) **Administrator**. Only this account can set up or join collaboration and manage devices. All other accounts see its state and can synchronise.
 
-!!! info "Did another account set up collaboration?"
-    Synchronisation goes on. If the app says that collaboration is locked, first log in with the account that set it up and then as an administrator, without closing the app in between.
+!!! info "Did another account set up collaboration, or start to?"
+    Synchronisation goes on. If something was not finished, an administrator goes on with it. Other accounts only see a note about it.
+
+    - **Interrupted setup:** The administrator [undoes it](einrichten.md#if-setting-up-stops-halfway) and sets up the club again.
+    - **Pending request to join:** The administrator sees the safety code and waits for the approval, or [cancels the join](beitreten.md).
+    - **Recovery that was started:** The administrator [starts it again](notfallschluessel.md#the-recovery-was-interrupted), with the same emergency key and the same folder. It cannot be cancelled.
+
+    If the app says that collaboration is locked, first log in with the account that set it up and then as an administrator, without closing the app in between. The app shows administrators which account that is. If it is your own, log out and in again. If the name is missing, that account has not logged in since the update, its password was reset, or it was deleted.
 
 ## Sync status
 

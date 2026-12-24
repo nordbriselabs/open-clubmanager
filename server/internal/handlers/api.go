@@ -433,7 +433,7 @@ func (a *API) checkLoginAndUnlock(r *http.Request, email, password string) (open
 	if a.unlockKeys != nil {
 		unlock = a.unlockKeys
 	}
-	if err := unlock(r.Context(), password); err != nil {
+	if err := unlock(a.withAccount(r.Context(), email), password); err != nil {
 		log.Printf("collaboration: unlock device keys: %v", err)
 	}
 	return role, ok
