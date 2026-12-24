@@ -33,7 +33,7 @@ func TestCreationPending(t *testing.T) {
 		{"branch", `INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) VALUES ('x', 1, x'', x'', 'x')`, false},
 		{"own changes sent", `INSERT INTO sync_streams (device_id, scope, seq) VALUES (` + device + `, 'finance', 1)`, false},
 		{"without an identity", `UPDATE sync_device SET device_id = NULL`, false},
-		{"invite",`INSERT INTO sync_invites (invite_id, secret, role, created_at, expires_at) VALUES ('x', x'', 'board', 'x', 'x')`, false},
+		{"invite", `INSERT INTO sync_invites (invite_id, secret, role, created_at, expires_at) VALUES ('x', x'', 'board', 'x', 'x')`, false},
 		{"snapshot of another device", `UPDATE sync_scopes SET snapshot = 'snapshots/finance/1/0-other.snap' WHERE scope = 'finance'`, false},
 		{"snapshot of a later epoch", `UPDATE sync_scopes SET snapshot = 'snapshots/finance/2/0-' || ` + device + ` || '.snap' WHERE scope = 'finance'`, false},
 	} {

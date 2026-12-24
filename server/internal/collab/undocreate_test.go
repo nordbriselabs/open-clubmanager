@@ -73,7 +73,7 @@ func (n *node) change(t *testing.T) {
 	ctx, st := context.Background(), store.New(n.conn)
 	id := n.column(t, `SELECT id FROM members WHERE number = 1`)[0]
 	number := 100 + n.count(t, `SELECT COUNT(*) FROM members`)
-	mail, iban := fmt.Sprintf("kim%d@example.org", number),"DE02120300000000202051"
+	mail, iban := fmt.Sprintf("kim%d@example.org", number), "DE02120300000000202051"
 	if _, err := st.UpdateMember(ctx, id, store.MemberInput{Number: 1, FirstName: "Erika", LastName: fmt.Sprintf("Muster-%d", number)}); err != nil {
 		t.Fatal(err)
 	}
