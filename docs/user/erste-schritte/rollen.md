@@ -21,7 +21,7 @@ Es gilt immer die strengere der beiden Regeln.
 
 „Keine Finanzen“ heißt: kein Kassenbuch, keine Beiträge und Beitragsmodelle, keine Lastschriften, kein Zahlungsabgleich, keine Zuwendungsbestätigungen, kein [Kassenbericht](../funktionen/berichte.md) – und im [Verlauf](../funktionen/verlauf.md) keine Einträge dazu.
 
-**Bankdaten der Mitglieder** (Kontoinhaber, IBAN, BIC, Bank, Mandatsdatum und Mandatsreferenz) sehen und ändern nur **Administrator** und **Kassenwart**, und nur wenn auch das Gerät es darf. Das gilt für die [Mitgliederverwaltung](../funktionen/mitglieder.md), den Excel-Export und -Import und die [Berichte](../funktionen/berichte.md). Speichert ein anderes Konto ein Mitglied, bleiben dessen Bankdaten unverändert.
+**Bankdaten der Mitglieder** (Kontoinhaber, IBAN, BIC, Bank, Mandatsdatum und Mandatsreferenz) sehen und ändern nur **Administrator** und **Kassenwart**, und nur wenn auch das Gerät es darf. Das gilt für die [Mitgliederverwaltung](../funktionen/mitglieder.md), den Excel-Export und -Import und die [Berichte](../funktionen/berichte.md). Speichert ein anderes Konto ein Mitglied oder einen Haushalt, bleiben die Bankdaten unverändert. Auch die [gemeinsame Bankverbindung](../funktionen/haushalte.md#gemeinsame-bankverbindung) eines Haushalts schalten nur **Administrator** und **Kassenwart** ein; ausschalten kann sie auch der Schriftführer.
 
 Die [Datenauskunft](../funktionen/mitglieder.md#datenauskunft-dsgvo) enthält alle Daten eines Mitglieds, auch Bankdaten und Beiträge. Deshalb erstellt sie nur ein **Administrator**.
 

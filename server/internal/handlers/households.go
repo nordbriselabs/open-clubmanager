@@ -102,13 +102,16 @@ func (a *API) scopeAccess(w http.ResponseWriter, r *http.Request, write bool, wh
 	return allowed
 }
 
-func writeHouseholdError(w http.ResponseWriter, err error, failure string) {
-	if errors.Is(err, store.ErrMemberInOtherHousehold) {
+func writeHouseholdError(w http.ResponseWriter, r *http.Request, err error, failure string) {
+	switch {
+	case errors.Is(err, store.ErrMemberInOtherHousehold):
 		code := "MEMBER_IN_OTHER_HOUSEHOLD"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "a member already belongs to another household"})
-		return
+	case errors.Is(err, store.ErrReadOnlyScope):
+		refuseBank(w, r, "share bank details in a household or change its payer or add members while they are shared")
+	default:
+		writeStoreError(w, err, "household not found", failure)
 	}
-	writeStoreError(w, err, "household not found", failure)
 }
 
 // ListHouseholds: GET /api/v2/households.
@@ -130,8 +133,21 @@ func (a *API) ListHouseholds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// decodeHousehold reads the request and checks access: sharing the address or
-// bank details writes those scopes of every member of the household.
+// householdReadOnly returns members.bank when the login behind r may not
+// change bank data, because of its app role or the device. The store then
+// refuses the changes of a household that need it: only the stored household
+// tells which ones these are.
+func (a *API) householdReadOnly(r *http.Request) []db.Scope {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if ok && roleMayUseBank(claims.AppRole) && a.collab.CanWrite(r.Context(), db.ScopeMembersBank) {
+		return nil
+	}
+	return []db.Scope{db.ScopeMembersBank}
+}
+
+// decodeHousehold reads the request and checks access: sharing the address
+// writes the contact data of every member of the household. For the bank
+// details see householdReadOnly.
 func (a *API) decodeHousehold(w http.ResponseWriter, r *http.Request) (store.HouseholdInput, bool) {
 	var req householdRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
@@ -141,9 +157,6 @@ func (a *API) decodeHousehold(w http.ResponseWriter, r *http.Request) (store.Hou
 	scopes := []db.Scope{db.ScopeMembersCore}
 	if req.ShareAddress {
 		scopes = append(scopes, db.ScopeMembersContact)
-	}
-	if req.ShareBank {
-		scopes = append(scopes, db.ScopeMembersBank)
 	}
 	if !a.scopeAccess(w, r, true, "households", scopes...) {
 		return store.HouseholdInput{}, false
@@ -186,9 +199,9 @@ func (a *API) CreateHousehold(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h, err := st.CreateHousehold(r.Context(), in)
+	h, err := st.CreateHousehold(r.Context(), in, a.householdReadOnly(r)...)
 	if err != nil {
-		writeHouseholdError(w, err, "failed to create household")
+		writeHouseholdError(w, r, err, "failed to create household")
 		return
 	}
 	st.Audit(r.Context(), "CREATE", "Household", h.ID, currentUserID(r))
@@ -206,9 +219,9 @@ func (a *API) UpdateHousehold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	h, err := st.UpdateHousehold(r.Context(), id, in)
+	h, err := st.UpdateHousehold(r.Context(), id, in, a.householdReadOnly(r)...)
 	if err != nil {
-		writeHouseholdError(w, err, "failed to update household")
+		writeHouseholdError(w, r, err, "failed to update household")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Household", id, currentUserID(r))
