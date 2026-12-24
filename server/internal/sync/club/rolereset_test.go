@@ -84,7 +84,7 @@ func (s *forkSetup) allKeys(nodes ...*node) {
 		for _, sc := range db.Scopes {
 			for e := uint64(1); e <= head.Epochs[sc]; e++ {
 				if head.Perm(n.dev.ID, sc).CanRead() {
-					if !skippedEpoch(n.club.Chain(), sc, e) {
+					if !SkippedEpoch(n.club.Chain(), sc, e) {
 						n.key(sc, e)
 					}
 				} else if _, err := s.mem.Get(ctx, layout.KeyPath(sc, e, n.dev.ID)); e == head.Epochs[sc] && !errors.Is(err, transport.ErrNotExist) {

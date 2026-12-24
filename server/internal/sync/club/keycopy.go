@@ -115,7 +115,7 @@ func (c *Club) shareKeys(ctx context.Context, head *acl.Version, others []*acl.V
 		list := sync.OnceValues(func() (map[uint64][]string, error) { return c.epochFiles(ctx, s) })
 		for e := uint64(1); e <= head.Epochs[s]; e++ {
 			check := head.KeyChecks[s][e-1]
-			if skippedEpoch(c.chain, s, e) || !slices.ContainsFunc(others, func(v *acl.Version) bool {
+			if SkippedEpoch(c.chain, s, e) || !slices.ContainsFunc(others, func(v *acl.Version) bool {
 				return e <= v.Epochs[s] && v.KeyChecks[s][e-1] != check
 			}) {
 				continue

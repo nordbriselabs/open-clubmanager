@@ -130,7 +130,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
 				k, err := c.scopeKey(ctx, head, s, e, rootAge)
-				if errors.Is(err, ErrMissingKey) && skippedEpoch(line, s, e) {
+				if errors.Is(err, ErrMissingKey) && SkippedEpoch(line, s, e) {
 					// Only the device that skipped the epoch may have its key.
 					continue
 				}

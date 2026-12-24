@@ -11,6 +11,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -23,7 +24,7 @@ const (
 	// StartScopeKey: a scope key cannot be unwrapped after pinning (the
 	// wrapped key is missing, does not decrypt with this device's key, or
 	// was replaced). Security warning; the person should inform the admin
-	// device.
+	// device. The key of a skipped epoch is not needed (§9).
 	StartScopeKey = "scope_key"
 	// StartChainLeft: the accepted ACL chain no longer holds the pinned ACL
 	// version with its hash (only a root-signed fork resolution can do
@@ -202,14 +203,17 @@ func pinnedScope(cp *checkpoint.Checkpoint, s db.Scope) (checkpoint.Scope, bool)
 func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, need map[string]target) (*base, *ScopeStart, error) {
 	st := &ScopeStart{Scope: s}
 	// Scope keys first: without them no snapshot can be checked, and a
-	// missing key must not look like a forged snapshot.
+	// missing key must not look like a forged snapshot. Only the key of an
+	// epoch the accepted chain skipped may be missing (§9): every segment and
+	// snapshot naming it is refused before its key is looked up. This is asked
+	// anew on every attempt, since another branch may use the epoch.
 	head := chain[len(chain)-1]
 	for ep := uint64(1); ep <= head.Epochs[s]; ep++ {
 		k, err := e.key(ctx, s, ep)
 		if err != nil {
 			return nil, nil, err
 		}
-		if k == nil {
+		if k == nil && !club.SkippedEpoch(chain, s, ep) {
 			st.Reason, st.SecurityWarning = StartScopeKey, true
 			return nil, st, nil
 		}
