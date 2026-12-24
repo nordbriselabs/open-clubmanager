@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
@@ -200,6 +201,12 @@ func TestJoinChecksBeforeClearing(t *testing.T) {
 		n.restart(t, "another password")
 		n.mustRefuseJoin(t, dir, inv.Code, "wrong", identity.ErrWrongPassphrase)
 	})
+	t.Run("password of a new device", func(t *testing.T) {
+		_, dir, inv := invitation(t)
+		n := newDevice(t)
+		n.mustRefuseJoin(t, dir, inv.Code, "", nil) // keys cannot be stored without one
+		noKeys(t, n)
+	})
 	t.Run("unknown invite", func(t *testing.T) {
 		_, dir, _ := invitation(t)
 		n := newDevice(t)
@@ -281,6 +288,141 @@ func TestJoinRefusedAfterBackup(t *testing.T) {
 				t.Errorf("requests: %v", err)
 			}
 		})
+	}
+}
+
+// open starts the app on the database at path, for example a backup, and logs
+// in.
+func open(t *testing.T, path, password string) *node {
+	t.Helper()
+	conn, err := db.Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{conn: conn, path: path}
+	n.restart(t, password)
+	return n
+}
+
+// A backup made by the first join holds no device identity: the device that
+// joined has one the club knows, and the backup lacks its streams. Whoever
+// opens the backup gets a new device, which can join or recover the club.
+func TestBackupOfFirstJoinIsANewDevice(t *testing.T) {
+	ctx := context.Background()
+	admin, b := newNode(t), newNode(t)
+	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, kit := made.Path, made.RecoveryKit
+	inv, err := admin.svc.CreateInvite(ctx, acl.RoleBoard, "Erika")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.member(t, 1, "Erika")
+	if _, err := b.svc.Join(ctx, dir, inv.Code, "Erika", "PC", "pw-b", true); err != nil {
+		t.Fatal(err)
+	}
+	joined := b.svc.dev.ID
+	safety := exchange(t, admin, b)
+	b.confirm(t, admin.approve(t, joined, safety))
+	b.member(t, 50, "Kim") // the device has streams the backup lacks
+	b.sync(t)
+	admin.sync(t)
+	if admin.count(t, `SELECT COUNT(*) FROM members WHERE number = 50`) != 1 {
+		t.Fatal("the change of the device that joined did not arrive")
+	}
+	backups := b.backups(t)
+	if len(backups) != 1 {
+		t.Fatalf("backups %v", backups)
+	}
+	// The original stays as it is: each case opens its own copy, next to the
+	// same device keys.
+	data, err := os.ReadFile(backups[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen := func(t *testing.T, name string) *node {
+		t.Helper()
+		path := filepath.Join(filepath.Dir(b.path), name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n := open(t, path, "pw-b")
+		if n.count(t, `SELECT COUNT(*) FROM members`) != 1 {
+			t.Error("the backup lacks the member")
+		}
+		return n
+	}
+
+	t.Run("no identity", func(t *testing.T) {
+		n := reopen(t, "identity.db")
+		if n.count(t, `SELECT COUNT(*) FROM sync_device WHERE device_id IS NULL AND sign_key_ref IS NULL`) != 1 ||
+			n.count(t, `SELECT COUNT(*) FROM sync_field_clock WHERE device_id IS NOT NULL`) != 0 {
+			t.Error("the backup holds the identity of the device that joined")
+		}
+	})
+	t.Run("join again", func(t *testing.T) {
+		next, err := admin.svc.CreateInvite(ctx, acl.RoleCoach, "Erika")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := reopen(t, "join.db")
+		if _, err := n.svc.Join(ctx, dir, next.Code, "Erika", "PC", "pw-b", true); err != nil {
+			t.Fatal(err)
+		}
+		admin.sync(t)
+		if reqs := admin.svc.Requests(); len(reqs) != 1 || reqs[0].Err != nil {
+			t.Fatalf("requests %+v", reqs)
+		}
+		n.sync(t)
+		admin.sync(t)
+		st, err := n.svc.JoinState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := n.confirm(t, admin.approve(t, n.svc.dev.ID, st.Code)); got.Mode != club.StatusMember || got.DeviceID == joined {
+			t.Errorf("status %+v", got)
+		}
+	})
+	t.Run("recover", func(t *testing.T) {
+		n := reopen(t, "recover.db")
+		if err := n.svc.Recover(ctx, dir, kit, "Erika", "PC", "pw-b", true, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if n.svc.dev.ID == joined {
+			t.Error("the recovery took over the device that joined")
+		}
+		n.sync(t)
+		n.member(t, 77, "Max")
+		n.sync(t)
+		admin.sync(t)
+		if got := admin.count(t, `SELECT COUNT(*) FROM members WHERE number = 77`); got != 1 {
+			t.Errorf("the change did not arrive: %+v", admin.status(t))
+		}
+	})
+}
+
+// Creating the device identity is no local change: the mark of a backup made
+// before it stays valid.
+func TestDeviceIdentityKeepsLocalChangeMark(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	n.member(t, 1, "Erika")
+	n.status(t) // opens the database for the service
+	before, err := club.LocalChangeMark(ctx, n.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox := n.tables(t)["sync_outbox"]
+	if _, err := n.svc.device(ctx, "pw-b"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := club.LocalChangeMark(ctx, n.conn); err != nil || after != before || before == 0 {
+		t.Errorf("mark %d, before %d, %v", after, before, err)
+	}
+	if n.tables(t)["sync_outbox"] != outbox {
+		t.Error("the outbox changed")
 	}
 }
 

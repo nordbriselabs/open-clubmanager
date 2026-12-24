@@ -1893,7 +1893,9 @@ device holds local data, the app MUST offer to export or back it up, and
 then clears the synced tables and `sync_outbox` before applying the club's
 snapshots. It clears them only directly before it writes the join request, once
 the device keys are unlocked and `club.json` and the invite marker were checked.
-These checks write nothing to the folder. A device that belongs to a club or is
+These checks write nothing to the folder. If the join creates the device keys,
+a backup is made before that, so that it does not hold the identity of a device
+the club knows. A device that belongs to a club or is
 joining one is never cleared.
 
 ### 17.2 Inviting a device

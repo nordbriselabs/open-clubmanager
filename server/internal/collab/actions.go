@@ -187,27 +187,31 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 	return c.JoinState(ctx)
 }
 
-// joinNew is club.Join. Local data is backed up once the invite and the
-// password are known to be right, and cleared only directly before the request
-// is written.
+// joinNew is club.Join. Local data is backed up once the folder and the invite
+// are known to be right, and cleared only directly before the request is
+// written, with the device keys unlocked.
 func (s *Service) joinNew(ctx context.Context, tr transport.Transport, code, person, deviceName, password string, replaceLocalData bool) (*club.Club, error) {
 	if err := club.CheckJoin(ctx, s.conn, tr, code); err != nil {
 		return nil, err
+	}
+	var room func(context.Context) error
+	if replaceLocalData {
+		// Before device creates the identity of this device: the club will know
+		// it, but the backup would lack its streams. Whoever opens the backup
+		// must get a new one.
+		var done func()
+		var err error
+		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
+			return nil, err
+		}
+		defer done()
 	}
 	dev, err := s.device(ctx, password)
 	if err != nil {
 		return nil, err
 	}
-	if replaceLocalData {
-		// Before the join: the backup must not hold the new club.
-		room, done, err := s.backupToMakeRoom(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer done()
-		if room != nil {
-			return club.JoinMakingRoom(ctx, s.conn, dev, tr, code, person, deviceName, room)
-		}
+	if room != nil {
+		return club.JoinMakingRoom(ctx, s.conn, dev, tr, code, person, deviceName, room)
 	}
 	return club.Join(ctx, s.conn, dev, tr, code, person, deviceName)
 }
@@ -453,8 +457,9 @@ func clubDir(folder string) (string, error) {
 // backupToMakeRoom writes a copy of the database next to it (spec §17.1
 // "Joining with existing local data"). room then clears the synced tables,
 // unless they changed since the copy; it is nil if there was nothing to back
-// up. The caller calls done at the end: it removes the copy again if the data
-// was not cleared.
+// up. The caller calls done at the end: it removes the copy again if room was
+// not called or refused with club.ErrLocalData. After any other error of room
+// the copy stays, even if nothing was cleared.
 func (s *Service) backupToMakeRoom(ctx context.Context) (room func(context.Context) error, done func(), err error) {
 	backup, mark, err := s.backupLocalData(ctx)
 	if err != nil {
