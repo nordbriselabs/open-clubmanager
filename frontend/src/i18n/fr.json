@@ -595,7 +595,28 @@
             },
             "delete": {
                 "title": "Supprimer l'utilisateur",
-                "confirm": "Êtes-vous sûr de vouloir supprimer l'utilisateur \"{{email}}\" ? Cette action est irréversible."
+                "confirm": "Êtes-vous sûr de vouloir supprimer l'utilisateur \"{{email}}\" ? Cette action est irréversible.",
+                "keys": {
+                    "known": "Le mot de passe de {{email}} protège les clés d'appareil dont cet ordinateur a besoin pour la collaboration.",
+                    "unknown": "Un mot de passe protège les clés d'appareil dont cet ordinateur a besoin pour la collaboration. On ne sait pas à quel compte il appartient. Il peut s'agir de celui de {{email}}.",
+                    "open": "Sans ce compte, les clés ne pourraient plus être ouvertes après le prochain démarrage de l'application.",
+                    "locked": "Les clés sont actuellement verrouillées et ne peuvent donc pas être reprises.",
+                    "takeOver": "Reprenez d'abord les clés avec votre propre mot de passe. L'utilisateur n'est supprimé que si cela réussit.",
+                    "takeOverAfter": "Ensuite, {{admin}} devra se connecter en premier après chaque démarrage de l'application. Avant cela, les autres comptes de cet ordinateur ne pourront pas non plus modifier ou synchroniser les données du club.",
+                    "password": "Votre mot de passe ({{admin}})",
+                    "takeOverButton": "Reprendre et supprimer",
+                    "own": "Vous êtes connecté avec ce compte. Seul un autre administrateur peut reprendre les clés. Déconnectez-vous et reconnectez-vous une fois avec ce compte. Connectez-vous ensuite avec un autre compte administrateur et supprimez le compte de là. Ne fermez pas l'application entre-temps.",
+                    "loginFirst": "Il vaut mieux annuler ici. Connectez-vous d'abord avec {{email}}, puis de nouveau avec votre compte. Ne fermez pas l'application entre-temps. Si les clés sont alors ouvertes, vous pourrez les reprendre lors de la suppression.",
+                    "lossMember": "Si vous supprimez quand même l'utilisateur, il ne sera peut-être plus jamais possible de modifier les membres, les finances, l'inventaire et les événements sur cet ordinateur. Les données bancaires et les rapports manqueront, et plus rien ne sera synchronisé. La clé d'urgence n'aide pas non plus sur cet ordinateur.",
+                    "lossJoining": "Si vous supprimez quand même l'utilisateur, il ne sera peut-être plus possible de poursuivre ni d'annuler la demande d'adhésion en cours.",
+                    "lossRecovering": "Si vous supprimez quand même l'utilisateur, il ne sera peut-être plus possible de poursuivre ni d'abandonner la récupération commencée.",
+                    "lossCreating": "Si vous supprimez quand même l'utilisateur, il ne sera peut-être plus possible que d'abandonner le nouveau club sur cet ordinateur, et non de l'utiliser.",
+                    "unsent_one": "{{count}} modification faite sur cet ordinateur n'a pas encore été envoyée et n'arriverait jamais chez les autres.",
+                    "unsent_other": "{{count}} modifications faites sur cet ordinateur n'ont pas encore été envoyées et n'arriveraient jamais chez les autres.",
+                    "nothingUnsent": "Toutes les modifications faites jusqu'ici sur cet ordinateur ont été envoyées.",
+                    "accept": "J'accepte que les clés restent verrouillées et que les modifications non envoyées n'arrivent jamais chez les autres.",
+                    "deleteAnyway": "Supprimer quand même"
+                }
             }
         },
         "snack": {
@@ -608,6 +629,11 @@
             "createFailed": "Impossible de créer l'utilisateur.",
             "updateFailed": "Impossible de mettre à jour l'utilisateur.",
             "deleteFailed": "Impossible de supprimer l'utilisateur.",
+            "wrongPassword": "Le mot de passe est incorrect. L'utilisateur n'a pas été supprimé.",
+            "keysLocked": "Les clés ont été verrouillées entre-temps. L'utilisateur n'a pas été supprimé. Fermez cette fenêtre et réessayez.",
+            "keysPasswordMismatch": "L'utilisateur n'a pas été supprimé. Le fichier contenant les clés n'est peut-être plus lisible. Ne fermez pas l'application. Vérifiez si le disque est plein ou protégé en écriture, puis réessayez ici.",
+            "takeOverFailed": "Les clés n'ont pas pu être reprises. L'utilisateur n'a pas été supprimé et son mot de passe ouvre toujours les clés.",
+            "deleteAfterTakeOver": "Les clés ont été reprises, mais l'utilisateur n'a pas pu être supprimé. Réessayez.",
             "passwordTooShort": "Le mot de passe doit comporter au moins 8 caractères.",
             "emailInUse": "Cette adresse e-mail est déjà utilisée par l'administrateur ou un autre utilisateur."
         }

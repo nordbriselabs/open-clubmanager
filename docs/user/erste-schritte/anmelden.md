@@ -41,5 +41,8 @@ Der Link gilt eine Stunde und nur einmal; forderst du einen neuen an, wird der a
 
 Ohne E-Mail-Versand gilt:
 
-- **Du bist nicht der einzige Administrator:** Bitte einen anderen Administrator, dein Benutzerkonto in der [Benutzerverwaltung](../funktionen/benutzer.md) zu löschen und neu anzulegen.
+- **Du bist nicht der einzige Administrator:** Bitte einen anderen Administrator, dein Benutzerkonto in der [Benutzerverwaltung](../funktionen/benutzer.md) zu löschen und neu anzulegen. Nutzt ihr die Zusammenarbeit, lest zuerst den Hinweis darunter.
 - **Du bist der einzige Administrator:** Spiele eine [Datensicherung](../funktionen/einstellungen.md#datensicherung) ein, deren Passwort du noch kennst, oder wende dich an die [Community](https://github.com/nordbriselabs/open-clubmanager/issues).
+
+!!! warning "Zusammenarbeit: Beendet die App nicht, bevor ihr das Konto löscht"
+    Schützt das vergessene Passwort den Geräteschlüssel, ist er nach dem nächsten Start der App gesperrt. Dann lassen sich die Vereinsdaten auf diesem Computer nicht mehr ändern, und noch nicht gesendete Änderungen kommen bei den anderen nie an. Hast du dich seit dem letzten Start der App schon einmal angemeldet, ist der Schlüssel noch offen: Lasst die App laufen. Der andere Administrator übernimmt den Schlüssel, wenn er dein Konto löscht. Wie das geht und was hilft, wenn der Schlüssel schon gesperrt ist, steht unter [Benutzer löschen, wenn ihr zusammenarbeitet](../funktionen/benutzer.md#benutzer-loschen-zusammenarbeit).

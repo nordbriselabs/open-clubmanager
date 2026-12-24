@@ -41,5 +41,8 @@ The link is valid for one hour and works only once; requesting a new one invalid
 
 Without email sending:
 
-- **You are not the only administrator:** ask another administrator to delete your user account in [user management](../funktionen/benutzer.md) and create it again.
+- **You are not the only administrator:** ask another administrator to delete your user account in [user management](../funktionen/benutzer.md) and create it again. If you use collaboration, read the note below first.
 - **You are the only administrator:** restore a [backup](../funktionen/einstellungen.md#backup) whose password you still know, or ask the [community](https://github.com/nordbriselabs/open-clubmanager/issues) for help.
+
+!!! warning "Collaboration: do not close the app before you delete the account"
+    If the forgotten password protects the device key, the key is locked after the next start of the app. Then the club data can no longer be changed on this computer, and changes not sent yet never reach the others. If you have logged in since the app was last started, the key is still open: keep the app running. The other administrator takes over the key when deleting your account. How this works, and what helps if the key is already locked, is described in [Deleting a user when you collaborate](../funktionen/benutzer.md#benutzer-loschen-zusammenarbeit).

@@ -205,9 +205,25 @@ concurrent change can leave the login and the key file on different passwords.
 A password reset without the old password
 cannot re-encrypt the file; the keys then stay locked. This is local storage
 only; nothing on the wire changes.
+
+While the keys are open, an administrator can **take them over**: the app writes
+the key file again, atomically, encrypted with the login password of this
+administrator, who repeats it, and reads it back. The former password is not
+needed and no longer opens the file; the keys and the device id stay the same. If
+the new file cannot be read back, the bytes of the former one are restored. If
+that fails too, the answer is `KEYS_PASSWORD_MISMATCH`, and as the keys are still
+open, taking them over can be repeated. Locked keys cannot be taken over. Key files
+of earlier identities stay as they are. Taking over runs under the lock of the
+password changes.
+
 The file `device-<device_id>.account` next to the key file holds only the id of
 the local account whose password opens the keys, so that the app can name it to
-administrators; it decides nothing and is never written to the shared folder.
+administrators. On a device with a club, also a pending one, an account is deleted
+only after the keys were taken over, or if the person accepts that they stay
+locked, unless this file names another account that exists. If it is missing or
+names no existing account, any account may be the one. The file gives no rights
+and is never written to the shared folder. It is removed before the keys are taken
+over and written afterwards, so it never names an account that lost them.
 
 ### 5.2 Root key and recovery kit
 
