@@ -8,7 +8,7 @@ import {Delete, FileDownload, FileUpload} from "@mui/icons-material";
 import DataExportButton from "./DataExportButton";
 import {EditMemberDialog} from "./EditMemberDialog";
 import EditIcon from '@mui/icons-material/Edit';
-import {createMember, deleteMembers, fetchMember,isMemberChanged, isMemberData, updateMember} from "../../api/members";
+import {createMember, deleteMembers, fetchMember, isMemberChanged, isMemberData, updateMember} from "../../api/members";
 import {fetchRoles, createRole} from "../../api/roles";
 import {fetchGroups, createGroup} from "../../api/groups";
 import {fetchSections, createSection} from "../../api/sections";

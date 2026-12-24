@@ -16,6 +16,10 @@ info:
       request it in the response body with `refreshTokenInBody` and send it
       in the `X-Refresh-Token` header. Every refresh rotates the token; a
       replaced token presented again revokes the login.
+    - If the configured database was migrated by a newer app version, the
+      server leaves it closed and unchanged. Every request that needs the
+      database then answers 503 with the code `DATABASE_TOO_NEW`
+      (`ErrorResponse`), so the client can ask the user to update the app.
 servers:
   - url: http://localhost:3001/api/v2
     description: Local development server
@@ -36,8 +40,12 @@ tags:
   - name: finance
   - name: inventory
   - name: events
+  - name: tasks
   - name: history
   - name: collaboration
+  - name: reports
+  - name: qualifications
+  - name: assemblies
 
 components:
   securitySchemes:
@@ -60,7 +68,42 @@ components:
       properties:
         code:
           type: string
-          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT]
+          description: >-
+            Stable identifier the client uses to pick a message.
+            `DATABASE_TOO_NEW`: the database was migrated by a newer app
+            version; this version neither migrates nor writes it, and the app
+            has to be updated (503 on data requests while no other database is
+            open, 409 when switching to such a database).
+            `DATABASE_SWITCH_SYNC_BUSY`: a database switch (503) gave up
+            because a sync run did not end in time; nothing was changed.
+            `DATABASE_SWITCH_SYNC_UNSAFE`: a database switch (409) was refused
+            because the sync state of the chosen database cannot be safely
+            matched with the one in use; neither was changed, and the chosen
+            one was not blocked. If sync of the database in use is blocked
+            (`syncBlocked`), that block has to be lifted first.
+            `RESTORE_DATABASE_SWITCHED`: a restore (`POST /system/restore`,
+            not part of this spec) answers 409 when the database was switched
+            while the backup was being checked; neither database file was
+            changed, and the backup has to be restored again.
+            `KEY_ENTRY_BLOCKED`: a change of the device list (409) needs key
+            files, and the entry `folderEntry` of the storage location stands in
+            their way. The device list was not changed; a device that was to be
+            removed is still a member. First the access of unauthorised persons
+            to the folder has to be withdrawn, then the entry deleted, then the
+            change repeated. Only sent if the entry holds no keys of the club.
+            `KEY_ENTRY_DENIED`: as before, but this computer lacks the
+            permission to read or write `folderEntry`, which may hold keys the
+            club needs. The permissions have to be restored; the entry must not
+            be deleted.
+            `ADMIN_ACCOUNT_REQUIRED`: a request under `/collaboration` (403)
+            that only an account with the app role ADMIN may make: all except
+            `status`, `sync`, the lists of devices, roles and conflicts. It is
+            refused before anything in it is checked, and nothing was changed.
+            `NOT_ADMIN` in contrast is about the role of the device.
+          examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
+            DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
+            RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED,
+            ADMIN_ACCOUNT_REQUIRED]
         error:
           type: string
         fields:
@@ -68,6 +111,58 @@ components:
           description: The problems per field of a `VALIDATION_FAILED` response.
           items:
             $ref: '#/components/schemas/FieldError'
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        folderEntry:
+          type: string
+          description: |
+            With `KEY_ENTRY_BLOCKED` and `KEY_ENTRY_DENIED`: the entry in the way,
+            relative to the club folder in the storage location, e.g.
+            `keys/members.core/3`. For display only: characters other than ASCII
+            letters, digits, `.`, `_`, `-` and `/` are replaced by U+FFFD, and a
+            long path is cut and ends with `…`.
+        lostScopes:
+          type: array
+          description: |
+            With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
+            §4.1) in which removing the device would discard all its earlier
+            changes.
+          items: { type: string }
+        unknownScopes:
+          type: array
+          description: |
+            With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
+            device could discard changes, since this computer has not read all
+            changes of the device there.
+          items: { type: string }
+        unreadableScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer may not read. Syncing here
+            does not help.
+          items: { type: string }
+        stoppedScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer does not read completely any
+            more, since files of the device or of another one could not be
+            verified several times or contradict each other. Syncing here does
+            not help either.
+          items: { type: string }
+        devicesWithoutRole:
+          type: array
+          description: |
+            With `ROLES_NEEDED`: the devices whose role is not a default role
+            of the app. `resetRoles` has to name one for each of them.
+          items: { $ref: '#/components/schemas/ClubDevice' }
+        writeLosses:
+          type: array
+          description: |
+            Only in `POST /collaboration/recover` with `resetRoles`: the roles
+            were reset, and only something after that failed. Otherwise as in
+            the status. Without it the roles may have been reset too, if the
+            error occurred while the access list was written; the next reset
+            then names the devices.
+          items: { $ref: '#/components/schemas/DeviceWriteLoss' }
       required: [error]
       additionalProperties: false
 
@@ -295,11 +390,19 @@ components:
       properties:
         currentPassword:
           type: string
+          description: >-
+            The user's current password. Required for everyone, administrators
+            included; an empty value is rejected with 400.
         newPassword:
           type: string
           minLength: 8
-      required: [newPassword]
+      required: [currentPassword, newPassword]
       additionalProperties: false
+
+    Gender:
+      type: string
+      enum: [female, male, diverse]
+      description: Gender of a member. Missing, `null` or empty means no statement.
 
     NamedEntity:
       type: object
@@ -343,11 +446,15 @@ components:
 
     Member:
       type: object
+      description: >-
+        A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value.
       properties:
         id:
           type: string
         versionToken:
           type: string
+          description: >-
+            Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. Without the right to bank data it does not depend on them.
         number:
           type: integer
         firstName:
@@ -362,6 +469,10 @@ components:
             - string
             - 'null'
           format: date-time
+        gender:
+          oneOf:
+            - $ref: '#/components/schemas/Gender'
+            - type: 'null'
         phone:
           type:
             - string
@@ -421,6 +532,8 @@ components:
             - string
             - 'null'
           format: date-time
+        bankDataHidden:
+          type: boolean
         roles:
           type: array
           items:
@@ -446,7 +559,7 @@ components:
     MemberCreateRequest:
       type: object
       description: >-
-        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date or the birthday lies in the future.
+        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
       properties:
         number:
           type: integer
@@ -463,6 +576,10 @@ components:
             - string
             - 'null'
           format: date-time
+        gender:
+          oneOf:
+            - $ref: '#/components/schemas/Gender'
+            - type: 'null'
         phone:
           type:
             - string
@@ -556,6 +673,8 @@ components:
           properties:
             expectedVersionToken:
               type: string
+              description: >-
+                The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
           required: [expectedVersionToken]
           additionalProperties: false
 
@@ -635,7 +754,7 @@ components:
       type: object
       properties:
         value:
-          description: Any JSON-serializable value.
+          description: The new value. Its type and limits depend on the key (see updateAppPreferenceByKey).
       required: [value]
       additionalProperties: false
 
@@ -816,9 +935,18 @@ components:
         skippedCount:
           type: integer
           minimum: 0
+          description: Entries that could not be stored.
+        duplicateCount:
+          type: integer
+          minimum: 0
+          description: >-
+            Entries already imported on this device (same bank reference, or
+            without one the same date, amount, counter account and remittance
+            text) and therefore not booked again.
         totalCount:
           type: integer
           minimum: 0
+          description: All entries of the statement (imported, skipped and duplicates).
         matchedMemberCount:
           type: integer
           minimum: 0
@@ -828,7 +956,7 @@ components:
         memberFeesCreated:
           type: integer
           minimum: 0
-      required: [importedCount, skippedCount, totalCount, matchedMemberCount, memberFeesMarkedPaid, memberFeesCreated]
+      required: [importedCount, skippedCount, duplicateCount, totalCount, matchedMemberCount, memberFeesMarkedPaid, memberFeesCreated]
       additionalProperties: false
 
     FinanceResetRequest:
@@ -1163,15 +1291,47 @@ components:
       properties:
         mode:
           type: string
-          enum: [local, joining, member, revoked]
+          enum: [local, joining, member, revoked, recovering, creating]
+          description: |
+            recovering: a recovery with the recovery kit on this new device was
+            interrupted. Every other action answers 409 `RECOVERY_PENDING`.
+            `POST /collaboration/recover` with the same kit and the folder of the
+            same club goes on, called as in mode local; for another club it
+            answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
+
+            creating: a club was created on this device, but not confirmed. Either
+            its recovery kit is being shown, or creating it was interrupted; the
+            server cannot tell which. `POST /collaboration/club/confirm` takes the
+            club into use. `POST /collaboration/club/undo` gives it up; the data
+            stays, and a club can be created again. Until then no data can be
+            read or changed. Creating, joining and recovering a club answer 409
+            `CREATION_PENDING`. So do the actions of a club, or 403 `LOCKED` while
+            the device keys are locked; canceling a join answers 409 `NOT_JOINING`
+            or 403 `LOCKED`. `storagePath` is the folder that keeps the files of
+            the club, if known.
         locked:
           type: boolean
           description: Device keys exist but are locked until the user who set up collaboration logs in.
+        lockedAccount:
+          type: string
+          description: |
+            With `locked`, and only for an account with the app role ADMIN: the
+            e-mail address of the account whose login unlocks the device keys.
+            Missing if it is not known: that account has not logged in since the
+            app records it, its password was reset, or it was deleted.
         joinRejected:
           type: boolean
           description: |
             Only in mode local: an admin rejected this device's join request, and
             the device left the club. Reset by the next join attempt.
+        joinFailed:
+          type: string
+          enum: [foreign_challenge, restored]
+          description: |
+            Only in mode local: the pending join ended without admission because a
+            foreign challenge was in the folder (foreign_challenge), or because the
+            database was restored from a backup (restored). The person starts again
+            with a new invitation. Reset by the next join attempt.
         clubName: { type: string }
         clubId: { type: string }
         storagePath: { type: string }
@@ -1187,6 +1347,14 @@ components:
             database used before (docs/sync-protocol.md §8.4). Nothing is
             exchanged with the storage location until a database the block can
             be checked against is restored or chosen.
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        aclBranchLeftAt:
+          type: string
+          format: date-time
+          description: |
+            When this device last left versions of the access list it had
+            accepted, because the recovery kit chose another branch
+            (docs/sync-protocol.md §8.3). Access of devices may have changed.
         deviceId: { type: string }
         person: { type: string }
         deviceName: { type: string }
@@ -1218,13 +1386,288 @@ components:
         clockWarnings:
           type: integer
           description: Devices whose changes carried a clock far ahead of this device's clock.
-      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings]
+        purges:
+          type: array
+          description: |
+            Every purge (final erasure) this device applied, newest first
+            (ADR 0004 section 2.1). Entries with `warning` are security
+            warnings; they occur on admin devices only.
+          items: { $ref: '#/components/schemas/PurgeListEntry' }
+        voidRuns:
+          type: array
+          description: |
+            Change files without authority that this device passed over
+            (docs/sync-protocol.md §13.2), one entry per run of them. Entries
+            with `warning` are security warnings; they occur on admin
+            devices only.
+          items: { $ref: '#/components/schemas/VoidRun' }
+        writeLosses:
+          type: array
+          description: |
+            Only in the answer to `POST /collaboration/recover` with
+            `resetRoles`: the active devices that could change data areas in an
+            earlier version of the access list, but not now, whether this reset
+            took that away or an earlier change. A manipulated device can still
+            write there with the older version, until it is removed
+            (docs/sync-protocol.md §17.3), and is named by every reset until
+            then. An empty list does not mean that all devices can be trusted:
+            one that keeps its write access is not listed.
+          items: { $ref: '#/components/schemas/DeviceWriteLoss' }
+      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns]
+    AccessListFork:
+      type: object
+      description: |
+        Security warning: competing versions of the access list are known, and
+        only the recovery kit can decide between them (docs/sync-protocol.md
+        §8.3). Until then nothing is exchanged with the storage location, no
+        device is approved and no access changed; local work goes on and is
+        kept. `POST /collaboration/recover` with `aclBranch` decides.
+      properties:
+        version: { type: integer, format: int64, description: Number of the competing versions. }
+        rootConflict:
+          type: boolean
+          description: The recovery kit was already used for several of the branches; it has to be used again for the right one.
+        branches:
+          type: array
+          description: The branch this device follows first, if it follows one; at least one per author, others up to 20.
+          items: { $ref: '#/components/schemas/AccessListBranch' }
+        truncated: { type: boolean, description: There are more branches than listed. }
+        commonState:
+          type: boolean
+          description: |
+            There is a version directly before the competing ones, the last
+            common state, that the branches are compared with. If false,
+            version 1 itself is contested: what a branch changed is unknown,
+            `roleChanges` is missing, and every device counts as new. The
+            common state may have been manipulated before the fork as well.
+      required: [version, rootConflict, branches, truncated, commonState]
+    AccessListBranch:
+      type: object
+      description: |
+        One of the competing access lists. What it says about changes is a
+        hint for the person who chooses and blocks nothing.
+      properties:
+        id: { type: string, description: Names the branch in `aclBranch`. }
+        version: { type: integer, format: int64, description: Number of the newest version of the branch. }
+        own: { type: boolean, description: This device follows the branch. }
+        authorDeviceId: { type: string, description: "Device that signed the competing version, or `root` for the recovery kit." }
+        author: { type: string, description: "Person of that device, named as in `authors`." }
+        authors:
+          type: array
+          description: Every device that signed a version of the branch, once, in the order they first did; at most 20.
+          items: { $ref: '#/components/schemas/AccessListAuthor' }
+        authorsTruncated: { type: boolean, description: There are more authors than listed. }
+        createdAt: { type: string, format: date-time, description: "Time of the author's clock, not verified. Missing if it is not a usable date." }
+        devices:
+          type: array
+          description: Who has access under the newest version of the branch.
+          items: { $ref: '#/components/schemas/AccessListDevice' }
+        roleChanges:
+          type: array
+          description: |
+            Roles whose permissions differ from the last common state, new and
+            missing roles included. Missing if there is no common state.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
+        nonDefaultRoles:
+          type: array
+          description: |
+            Roles whose permissions differ from the default roles of the app,
+            also if they were changed before the fork.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
+        lostRevocations:
+          type: array
+          description: |
+            Only in the recovery preview: devices that are active in the
+            branch although a revocation that lost named them.
+          items: { $ref: '#/components/schemas/AccessListLostRevocation' }
+      required: [id, version, own, authorDeviceId, authors, authorsTruncated, devices, nonDefaultRoles]
+    AccessListLostRevocation:
+      type: object
+      description: |
+        A device that is active in the access list shown although a valid
+        version revoked it. That version lies on a branch the recovery kit
+        decided against, which may have been intended: this is a hint and
+        blocks nothing. The names are those of the last version before the
+        branches parted, never those of the version that lost.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        revokedBy:
+          type: array
+          description: "Who signed such a version, each once; at most 20. Devices that were in the access list before the branches parted come first."
+          items: { $ref: '#/components/schemas/AccessListRevoker' }
+        revokedByTruncated: { type: boolean, description: There are more than listed. }
+      required: [deviceId, person, revokedBy, revokedByTruncated]
+    AccessListRevoker:
+      type: object
+      properties:
+        deviceId: { type: string, description: "Whole device id, or `root` for the recovery kit." }
+        person: { type: string, description: "Missing for the recovery kit, and for a device that only the lost branch knows." }
+        deviceName: { type: string }
+        new: { type: boolean, description: The device was not in the access list before the branches parted. }
+        revokedAt: { type: string, format: date-time, description: "Time of the author's clock, not verified. Missing if it is not a usable date." }
+      required: [deviceId, new]
+    AccessListGaps:
+      type: object
+      description: |
+        Whether the access list in the storage location is recognizably
+        incomplete, so that a revocation may be missing, for example because
+        it is not fully synced yet. Everybody with access to the location can
+        cause each of these: they are hints and block nothing. Nothing from
+        the files is returned, as they could not be verified. A file that is
+        gone and that nothing refers to is not noticed.
+      properties:
+        missingSignature: { type: boolean, description: A version is there without its signature. }
+        missingList: { type: boolean, description: A signature is there without its version. }
+        missingPrevious: { type: boolean, description: The version that another one follows is not there or not valid. }
+        invalidFile: { type: boolean, description: "A version or its signature is damaged, forged or signed without authority." }
+      required: [missingSignature, missingList, missingPrevious, invalidFile]
+    AccessListAuthor:
+      type: object
+      properties:
+        deviceId: { type: string, description: "Whole device id, or `root` for the recovery kit." }
+        person: { type: string, description: "Named as in `devices`; missing for the recovery kit." }
+        deviceName: { type: string }
+        new: { type: boolean, description: The device is not part of the last common state. }
+      required: [deviceId, new]
+    AccessListDevice:
+      type: object
+      description: |
+        A device in the newest version of a branch. A branch can give any
+        device another name: `person` and `deviceName` are those of the last
+        common state if the device is part of it. The keys are not returned.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        role: { type: string }
+        active: { type: boolean }
+        me: { type: boolean }
+        renamed: { $ref: '#/components/schemas/AccessListNames' }
+        new: { type: boolean, description: "The device is not part of the last common state; its names are the ones the branch gives it." }
+        addedBy: { type: string, description: "Only for a new device: id of the device that added it, or `root` for the recovery kit." }
+        keysDiffer:
+          type: boolean
+          description: |
+            The device has other keys in another branch, also in one that is
+            left out because of `truncated`.
+      required: [deviceId, person, role, active, me, new, keysDiffer]
+    AccessListNames:
+      type: object
+      description: The names a branch gives a device, if they differ from the last common state.
+      properties:
+        person: { type: string }
+        deviceName: { type: string }
+      required: [person]
+    AccessListRoleChange:
+      type: object
+      description: |
+        A role with other permissions. Without `before` the role is new,
+        without `after` it is missing.
+      properties:
+        id: { type: string }
+        before: { $ref: '#/components/schemas/AreaPermissions' }
+        after: { $ref: '#/components/schemas/AreaPermissions' }
+      required: [id]
+    PurgeListEntry:
+      type: object
+      description: |
+        A purge this device applied. It holds ids and clocks only, never an
+        erased value.
+      properties:
+        source:
+          type: string
+          enum: [op, snapshot]
+          description: "`op`: a purge op of another device's change file; `snapshot`: a purge mark taken over from a snapshot."
+        table: { type: string, description: Table of the purged row. }
+        scope:
+          type: string
+          enum: [members.core, members.contact, members.bank, finance, inventory, admin]
+          description: Data area of the table (docs/sync-protocol.md §4).
+        authorDeviceId: { type: string, description: Device that wrote the purge op or the snapshot. }
+        hlc: { type: string, description: Clock of the purge (for a snapshot mark the clock the mark asserts). }
+        purgeDeviceId: { type: string, description: Device id in the clock of the purge (the writer of a purge op; for a snapshot entry only claimed by the snapshot author as the writer of the purge and not verified by this device). }
+        purgedAt: { type: string, format: date-time, description: "Time of the purge's clock. Missing if it is not a usable date." }
+        rowKnown: { type: boolean, description: This device held the row when it applied the purge (for a snapshot mark the row is in its table after the takeover). }
+        members:
+          type: array
+          description: Members the row belonged to (two for a guardian who is a member), for a purge op as the row was just before the purge, for a snapshot mark resolved after the snapshot was taken over.
+          items: { $ref: '#/components/schemas/PurgeListMember' }
+        warning:
+          type: boolean
+          description: |
+            Security warning (admin devices only): the row was unknown, or
+            none of its members had an exit date on or before the purge's
+            date or was deleted just before the purge (for a snapshot mark
+            after the snapshot was taken over). For a snapshot taken over by
+            a rebuild instead of the exit date: the purge was not received
+            (`notReceived`), this device had no last verified state of the
+            scope, the row or a member was unknown, or it came from the
+            snapshot's pending part. It never changes what was applied.
+        notReceived:
+          type: boolean
+          description: |
+            A rebuild took over this snapshot purge, and it was not among the
+            purge marks this device held before the rebuild (or that record
+            was missing or unreadable): this device did not receive this
+            purge. False for every other entry.
+        clockVsLastVerified:
+          type: string
+          description: |
+            Only for a snapshot purge taken over by a rebuild: with
+            `notReceived`, whether the purge's clock is `newer` or `older`
+            than this device's last verified state of the scope (the newest
+            change of other devices' segments it verified and applied, not
+            beyond the cutoff of a revoked device), or `unknown` when that
+            state is not known; without `notReceived`, `unknown` when that
+            state is not known, absent otherwise. It judges neither way: an
+            older clock does not prove a forgery, a newer one does not prove
+            honesty.
+      required: [source, table, scope, authorDeviceId, hlc, purgeDeviceId, rowKnown, members, warning, notReceived]
+    PurgeListMember:
+      type: object
+      properties:
+        id: { type: string }
+        known: { type: boolean, description: The member was in this device's member list when the entry was made. }
+      required: [id, known]
+    VoidRun:
+      type: object
+      description: |
+        Consecutive change files of one device and area that are validly
+        signed, but do not count. Nothing of them was applied. The entry holds
+        no contents.
+      properties:
+        deviceId: { type: string, description: Device that signed the files. }
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        firstSeq: { type: integer, format: int64, description: Number of the first file. }
+        lastSeq: { type: integer, format: int64, description: Number of the last file. }
+        reasons:
+          type: array
+          description: |
+            `no_write`: no right to write the area; `wrong_epoch` or
+            `wrong_key`: not the key of the access list; `purge_not_admin`: a
+            final erasure without the right to administer; `more`: further
+            ones.
+          items: { type: string }
+        warning:
+          type: boolean
+          description: |
+            Security warning (admin devices only): no earlier version of the
+            access list that the recovery kit decided against explains the
+            files, and the device still has access.
+      required: [deviceId, scope, firstSeq, lastSeq, reasons, warning]
     FolderClub:
       type: object
       properties:
         path: { type: string }
         name: { type: string }
-      required: [path, name]
+        leftBehind:
+          type: boolean
+          description: |
+            This device began to create the club and never took it into use. A new
+            club can be created next to it.
+      required: [path, name, leftBehind]
     FolderInfo:
       type: object
       properties:
@@ -1257,8 +1700,23 @@ components:
       type: object
       properties:
         path: { type: string }
+        clubId: { type: string, description: Names the club for `POST /collaboration/club/confirm`. }
         recoveryKit: { type: string, description: Shown once, never stored by the app. }
-      required: [path, recoveryKit]
+      required: [path, clubId, recoveryKit]
+    ConfirmClubRequest:
+      type: object
+      properties:
+        clubId: { type: string, description: From the answer to creating the club. }
+      required: [clubId]
+    UndoClubRequest:
+      type: object
+      properties:
+        acceptUncheckedFolder:
+          type: boolean
+          description: |
+            The person agreed to give the club up although the storage location
+            cannot be checked for files of another device.
+      required: [acceptUncheckedFolder]
     JoinClubRequest:
       type: object
       properties:
@@ -1273,9 +1731,27 @@ components:
       required: [folder, code, person, deviceName, password]
     SafetyCodeResponse:
       type: object
+      description: |
+        State of this device's pending join (ADR 0006). The safety code appears only
+        after the admin device's challenge has arrived and was fixed.
       properties:
-        safetyCode: { type: string }
-      required: [safetyCode]
+        safetyCode:
+          type: string
+          description: Six digits to read out to the admin; empty unless state is ready.
+        state:
+          type: string
+          enum: [waiting, ready, outdated]
+          description: |
+            waiting: no challenge from the admin device yet. ready: safetyCode is set.
+            outdated: the request is from an older app version or was discarded by a
+            restore; cancel and join again with a new invitation.
+        challengeFixed:
+          type: boolean
+          description: The admin device issued its one challenge for the invite; a new attempt needs a new invitation.
+        warning:
+          type: boolean
+          description: A challenge or reveal with other bytes than the fixed ones was found in the folder.
+      required: [safetyCode, state, challengeFixed, warning]
     RecoverRequest:
       type: object
       properties:
@@ -1285,7 +1761,109 @@ components:
         deviceName: { type: string }
         password: { type: string }
         replaceLocalData: { type: boolean }
+        aclBranch:
+          type: string
+          description: |
+            During a fork of the access list, the `id` of the branch the club
+            continues with. Without it this device's own access list; a
+            device that follows no branch, or whose branch has newer
+            versions than its own access list, gets 409 `ACL_FORK` with the
+            branches in `aclFork`. 409 `ACL_BRANCH_UNKNOWN`: the branch is not, or no
+            longer, one of the fork; nothing was written.
+        confirmedState:
+          type: string
+          description: |
+            The `stateId` of the preview (`POST /collaboration/recover/preview`)
+            the person agreed to. The server reads the storage location again
+            directly before signing. If the access list has changed since the
+            preview, a competing version was added, or there is a hint the
+            preview did not show (another kind of `gaps`, or another device in
+            `lostRevocations`), it answers 409
+            `RECOVERY_STATE_CHANGED`: nothing was signed and local data was not
+            cleared. The storage location holds at most new copies of this
+            device's own keys (docs/sync-protocol.md §17.5). Show the preview
+            again. Optional for now;
+            without it the current state is signed unseen.
+        resetRoles: { $ref: '#/components/schemas/RoleReset' }
       required: [recoveryKit, person, deviceName, password]
+    RoleReset:
+      type: object
+      description: |
+        Also resets all roles to the default roles of the app, in the same
+        signed version of the access list; without it the roles stay as they
+        are. This device gets the role `board`. Only together with
+        `confirmedState`, else 400 `RESET_UNCONFIRMED`. During a fork the
+        devices of the chosen branch count. The answer names in `writeLosses`
+        the devices that lost write access.
+      properties:
+        deviceRoles:
+          type: object
+          description: |
+            The new role by `deviceId`, for exactly the other active devices
+            whose role is not a default role. If one is missing: 409
+            `ROLES_NEEDED` with the devices in `devicesWithoutRole`. 400
+            `ROLE_NOT_NEEDED`: a device keeps its own role, is removed, or is
+            this one. 400 `UNKNOWN_ROLE`: not a default role. 404
+            `UNKNOWN_DEVICE`: not in the access list. Nothing is
+            written in any of these cases, nor with 409 `MISSING_KEY`: a device
+            would get read access back, but a key of the data area named in
+            `error` is not in the storage location.
+          additionalProperties: { type: string }
+    DeviceWriteLoss:
+      type: object
+      description: A device that lost write access, by a reset of the roles or before it.
+      properties:
+        deviceId: { type: string }
+        person: { type: string }
+        deviceName: { type: string }
+        role: { type: string, description: The role after the reset. }
+        scopes:
+          type: array
+          description: The data areas (docs/sync-protocol.md §4.1) it could change before, but not now.
+          items: { type: string }
+      required: [deviceId, person, role, scopes]
+    RecoveryPreviewRequest:
+      type: object
+      properties:
+        folder:
+          type: string
+          description: The chosen folder, on a device that is not part of a club; ignored otherwise.
+        recoveryKit: { type: string }
+      required: [recoveryKit]
+    RecoveryPreview:
+      type: object
+      description: |
+        The access list the recovery kit would confirm now, as read from the
+        storage location for this request. A revocation this device does not
+        know cannot be reported: only the person can notice that a device that
+        should be removed is still active (docs/sync-protocol.md §17.5).
+      properties:
+        stateId: { type: string, description: Names exactly this state and its hints in `confirmedState`. }
+        clubName: { type: string }
+        version: { type: integer, format: int64, description: "Number of the access list in `devices`, 0 if there is none yet." }
+        devices:
+          type: array
+          description: |
+            Devices of the access list this device follows. During a fork the
+            devices of the chosen branch in `aclFork` count instead.
+          items: { $ref: '#/components/schemas/ClubDevice' }
+        nonDefaultRoles:
+          type: array
+          description: |
+            Roles of the same access list whose permissions differ from the
+            default roles of the app. Missing if `version` is 0. It blocks
+            nothing.
+          items: { $ref: '#/components/schemas/AccessListRoleChange' }
+        aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        lostRevocations:
+          type: array
+          description: |
+            Devices that are active in `devices` although a revocation that
+            lost named them. During a fork those of the chosen branch in
+            `aclFork` count instead.
+          items: { $ref: '#/components/schemas/AccessListLostRevocation' }
+        gaps: { $ref: '#/components/schemas/AccessListGaps' }
+      required: [stateId, clubName, version, devices, lostRevocations, gaps]
     LocalDataResponse:
       type: object
       properties:
@@ -1301,7 +1879,10 @@ components:
         expiresAt: { type: string, format: date-time }
         usedAt: { type: string, format: date-time }
         code: { type: string, description: Only returned when the invite is created. }
-      required: [id, person, role, createdAt, expiresAt]
+        outdated:
+          type: boolean
+          description: Unused invite of an older app version, or withdrawn by a restore; it can no longer be used.
+      required: [id, person, role, createdAt, expiresAt, outdated]
     CreateInviteRequest:
       type: object
       properties:
@@ -1317,8 +1898,15 @@ components:
         role: { type: string }
         error:
           type: string
-          description: Set if the request cannot be approved (unknown, expired or used invite, contested, forged).
-      required: [deviceId, person]
+          description: |
+            Set if the request cannot be approved: INVITE_UNKNOWN, INVITE_EXPIRED,
+            INVITE_USED, INVITE_CONTESTED, BAD_PROOF, BAD_REQUEST, ALREADY_LISTED,
+            OUTDATED_REQUEST (older app version) or FOREIGN_FILE (a challenge or reveal
+            in the folder that the safety code exchange did not produce).
+        waiting:
+          type: boolean
+          description: The new device has not revealed its nonce yet; no safety code can be typed.
+      required: [deviceId, person, waiting]
     ApproveRequest:
       type: object
       properties:
@@ -1333,7 +1921,53 @@ components:
         role: { type: string }
         active: { type: boolean }
         me: { type: boolean }
+        formerWriteScopes:
+          type: array
+          description: |
+            Only in `GET /collaboration/devices`: the data areas
+            (docs/sync-protocol.md §4.1) an active device could change earlier,
+            but not now. Removing it discards all its earlier changes there
+            (§17.4). Always empty for a removed device.
+          items: { type: string }
+        unknownScopes:
+          type: array
+          description: |
+            Only in `GET /collaboration/devices`: the data areas an active
+            device can change now, but whose changes by the device this computer
+            has not read completely. Removing it could discard some of them
+            (§17.4). Always empty for this computer and for a removed device.
+          items: { type: string }
+        unreadableScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer may not read. Syncing here
+            does not help.
+          items: { type: string }
+        stoppedScopes:
+          type: array
+          description: |
+            Those of `unknownScopes` this computer does not read completely any
+            more, since files of the device or of another one could not be
+            verified several times or contradict each other. Syncing here does
+            not help either.
+          items: { type: string }
       required: [deviceId, person, role, active, me]
+    RevokeDeviceRequest:
+      type: object
+      properties:
+        acceptedLostScopes:
+          type: array
+          description: |
+            The data areas the person was shown and accepted to lose the
+            earlier changes of the device in.
+          items: { type: string }
+        acceptedUnknownScopes:
+          type: array
+          description: |
+            The data areas of `unknownScopes` in which the person was shown and
+            accepted that changes of the device can be lost. Counts only for
+            these, never for `lostScopes`.
+          items: { type: string }
     ChangeDeviceRoleRequest:
       type: object
       properties:
@@ -1357,7 +1991,16 @@ components:
       required: [table, rowId, column, value, keptRowId, detectedAt]
     EventCategory:
       type: string
-      enum: [training, festival, meeting, competition, other]
+      description: >-
+        `assembly` is a general meeting (Mitgliederversammlung) with details
+        and an agenda under `/assemblies/{eventId}`. It never recurs (400 for
+        another `recurrence`). Only the app roles ADMIN and SECRETARY may
+        create an assembly, change an event that is or becomes one, delete it
+        or change its exceptions; others get 403. Changing the category of an
+        assembly keeps its details and agenda; they show again when the
+        category is set back. Deleting the event deletes them. Clients should
+        show categories they do not know (from newer versions) as `other`.
+      enum: [training, festival, meeting, competition, assembly, other]
     EventRecurrence:
       type: string
       description: Repetition of the event; `biweekly` means every 14 days.
@@ -1530,6 +2173,513 @@ components:
           format: date
       required: [date]
       additionalProperties: false
+    MemberErasureRequest:
+      type: object
+      properties:
+        confirmLastName:
+          type: string
+          description: The member's last name, typed by the user to confirm the erasure; the member's id if the last name is empty.
+      required: [confirmLastName]
+      additionalProperties: false
+    MemberErasureResult:
+      type: object
+      properties:
+        rows:
+          type: integer
+          description: Number of rows purged.
+        scopes:
+          type: array
+          description: Data scopes that received purge ops.
+          items: { type: string }
+      required: [rows, scopes]
+    QualificationType:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        validityMonths: { type: integer, description: Default validity; missing means the qualification does not expire. }
+        inspectionOnly: { type: boolean, description: Only the inspection date is stored (police clearance certificate). }
+      required: [id, name, inspectionOnly]
+    QualificationRule:
+      type: object
+      description: >-
+        A group needs at least one member with a valid qualification of a
+        type. Only current members (not deleted, no exit date before today)
+        who are in the group count, each with their qualification of the type
+        that is valid longest.
+      properties:
+        id: { type: string }
+        group: { $ref: '#/components/schemas/NamedEntity' }
+        type: { $ref: '#/components/schemas/QualificationType' }
+        status:
+          type: string
+          enum: [met, expired, missing]
+          description: >-
+            `met`: at least one member of the group holds a qualification
+            that has not expired (one expiring today still counts);
+            `expired`: members of the group hold the qualification, but only
+            expired ones; `missing`: no member of the group holds it.
+        holders:
+          type: integer
+          description: Members of the group whose qualification of the type has not expired.
+      required: [id, group, type, status, holders]
+    QualificationRuleInput:
+      type: object
+      properties:
+        groupId: { type: string, minLength: 1 }
+        typeId: { type: string, minLength: 1 }
+      required: [groupId, typeId]
+      additionalProperties: false
+    AgendaItem:
+      type: object
+      description: An item of an assembly's agenda.
+      properties:
+        id: { type: string }
+        position:
+          type: integer
+          description: >-
+            Orders the agenda (then `id`). Positions need not be consecutive;
+            clients number the items by their order.
+        title: { type: string }
+        description: { type: string, nullable: true }
+      required: [id, position, title, description]
+    AgendaItemInput:
+      type: object
+      description: The server trims both texts; an empty description is stored as none.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, nullable: true, maxLength: 5000 }
+      required: [title]
+      additionalProperties: false
+    Assembly:
+      type: object
+      description: >-
+        A general meeting: an event of category `assembly` with its period of
+        notice and agenda.
+      properties:
+        eventId: { type: string }
+        title: { type: string }
+        location: { type: string, nullable: true }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        allDay: { type: boolean }
+        timeZone: { type: string }
+        noticeDays:
+          type: integer
+          description: Period of notice in days the invitation is sent before the meeting (default 14).
+        votingMinAge:
+          type: integer
+          description: >-
+            Age in full years on the day of the meeting a member needs to vote
+            (default 16).
+        quorumKind: { $ref: '#/components/schemas/QuorumKind' }
+        quorumValue:
+          type: integer
+          description: >-
+            With `percent` the percentage (1 to 100), with `count` the number
+            of members (1 to 100000), with `none` 0. Default: `none` and 0.
+        invitationDeadline:
+          type: string
+          format: date
+          description: >-
+            The last day on which the invitation keeps the period of notice:
+            the meeting day minus `noticeDays`, in the time zone of the event.
+        noticeShort:
+          type: boolean
+          description: >-
+            True when, as of today, fewer than `noticeDays` calendar days are
+            left until the meeting day (both in the time zone of the event,
+            so summer time changes nothing). A past meeting is never short.
+        agenda:
+          type: array
+          description: Ordered by position, then id.
+          items: { $ref: '#/components/schemas/AgendaItem' }
+      required: [eventId, title, location, start, end, allDay, timeZone, noticeDays, votingMinAge, quorumKind, quorumValue, invitationDeadline, noticeShort, agenda]
+    QuorumKind:
+      type: string
+      enum: [none, percent, count]
+      description: >-
+        How the quorum of a general meeting is set: `none` (the meeting has a
+        quorum whoever is present), `percent` (at least `quorumValue` percent
+        of the members entitled to vote, rounded up to a whole member) or
+        `count` (at least `quorumValue` members entitled to vote). The app
+        only computes with these values; it does not check them against the
+        statutes.
+    AssemblyInput:
+      type: object
+      description: >-
+        The details to change; at least one. A detail left out stays as it
+        is. `quorumKind` and `quorumValue` are set together: `quorumValue`
+        needs `quorumKind` and may be left out only with `none`.
+      properties:
+        noticeDays: { type: integer, minimum: 0, maximum: 365 }
+        votingMinAge: { type: integer, minimum: 0, maximum: 100 }
+        quorumKind: { $ref: '#/components/schemas/QuorumKind' }
+        quorumValue:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          description: '`none`: 0; `percent`: 1 to 100; `count`: 1 to 100000.'
+      minProperties: 1
+      additionalProperties: false
+    AssemblyQuorum:
+      type: object
+      description: >-
+        Whether a general meeting has a quorum. Counts only, no names. Present
+        means recorded with status `present` in the attendance of the
+        occurrence on the day of the meeting (`PUT /attendance/sheet`).
+      properties:
+        eventId: { type: string }
+        date:
+          type: string
+          format: date
+          description: The day of the meeting, the local date of its start in the event's time zone.
+        quorumKind: { $ref: '#/components/schemas/QuorumKind' }
+        quorumValue: { type: integer }
+        eligible:
+          type: integer
+          description: Members entitled to vote (`eligible` of the voting roll).
+        presentEligible:
+          type: integer
+          description: Members entitled to vote who are present; only they count towards the quorum.
+        presentWithoutBirthday:
+          type: integer
+          description: >-
+            Present members without a valid birthday (`withoutBirthday` of the
+            voting roll). Not counted; their right to vote has to be checked
+            by hand.
+        presentWithoutVote:
+          type: integer
+          description: >-
+            Other present members, not counted: below the minimum age, no
+            members on the day of the meeting, or guests.
+        required:
+          type: integer
+          description: >-
+            Present members entitled to vote the quorum needs: `percent`
+            rounds `eligible × quorumValue / 100` up, `count` is
+            `quorumValue` (also when above `eligible`), `none` is 0.
+        quorate:
+          type: boolean
+          description: True when `presentEligible` is at least `required`.
+      required: [eventId, date, quorumKind, quorumValue, eligible, presentEligible, presentWithoutBirthday, presentWithoutVote, required, quorate]
+    VotingRollEntry:
+      type: object
+      description: A member on the voting roll. It carries no birthday, contact or bank data.
+      properties:
+        memberId: { type: string }
+        number: { type: integer }
+        firstName: { type: string }
+        lastName: { type: string }
+      required: [memberId, number, firstName, lastName]
+    VotingRoll:
+      type: object
+      description: Who may vote at a general meeting.
+      properties:
+        eventId: { type: string }
+        date:
+          type: string
+          format: date
+          description: The day of the meeting, the local date of its start in the event's time zone.
+        minAge: { type: integer, description: The minimum voting age of the assembly. }
+        eligible:
+          type: array
+          description: >-
+            Members on the day of the meeting with at least the minimum age
+            that day, sorted by last name, first name and number.
+          items: { $ref: '#/components/schemas/VotingRollEntry' }
+        withoutBirthday:
+          type: array
+          description: >-
+            Members on the day of the meeting without a birthday, or with one
+            after that day; their right to vote has to be checked by hand.
+            Same order.
+          items: { $ref: '#/components/schemas/VotingRollEntry' }
+        underage:
+          type: integer
+          description: Number of members on the day of the meeting below the minimum age.
+      required: [eventId, date, minAge, eligible, withoutBirthday, underage]
+    AgendaOrderInput:
+      type: object
+      properties:
+        itemIds:
+          type: array
+          description: Every live agenda item of the assembly exactly once, in the new order.
+          items: { type: string }
+      required: [itemIds]
+      additionalProperties: false
+    ResolutionOutcome:
+      type: string
+      enum: [adopted, rejected]
+    Resolution:
+      type: object
+      description: >-
+        A resolution on an agenda item with its counted votes. Only counted
+        results are recorded, never single votes.
+      properties:
+        id: { type: string }
+        agendaItemId: { type: string }
+        text: { type: string }
+        votesYes: { type: integer, minimum: 0 }
+        votesNo: { type: integer, minimum: 0 }
+        votesAbstain: { type: integer, minimum: 0 }
+        outcome:
+          allOf: [{ $ref: '#/components/schemas/ResolutionOutcome' }]
+          description: The outcome the user confirmed; it may differ from `suggestedOutcome`.
+        suggestedOutcome:
+          allOf: [{ $ref: '#/components/schemas/ResolutionOutcome' }]
+          description: >-
+            The outcome by simple majority: `adopted` when there are more yes
+            than no votes. Abstentions do not count; a tie is `rejected`.
+        exceedsPresent:
+          type: boolean
+          description: >-
+            True when more votes (yes, no and abstentions) are recorded than
+            members entitled to vote are recorded present at the meeting
+            (`presentCount`). Never true while no one is recorded present. A
+            warning only; the votes are saved.
+        election:
+          allOf: [{ $ref: '#/components/schemas/ResolutionElection' }]
+          nullable: true
+          description: Set when the resolution elects a member to a club office; null otherwise.
+      required: [id, agendaItemId, text, votesYes, votesNo, votesAbstain, outcome, suggestedOutcome, exceedsPresent, election]
+    ResolutionElection:
+      type: object
+      description: >-
+        The election of a resolution: a club office (role of the club
+        structure, never an app role) and the elected member. Names are empty
+        and `roleRemoved` or `memberRemoved` is true when the role or member
+        is deleted or not on this device.
+      properties:
+        roleId: { type: string }
+        roleName: { type: string }
+        roleRemoved: { type: boolean }
+        memberId: { type: string }
+        memberFirstName: { type: string }
+        memberLastName: { type: string }
+        memberRemoved: { type: boolean }
+        held:
+          type: boolean
+          description: True when the member currently holds the role.
+      required: [roleId, roleName, roleRemoved, memberId, memberFirstName, memberLastName, memberRemoved, held]
+    ElectionInput:
+      type: object
+      properties:
+        roleId: { type: string, minLength: 1 }
+        memberId: { type: string, minLength: 1 }
+      required: [roleId, memberId]
+      additionalProperties: false
+    ApplyElectionRequest:
+      type: object
+      properties:
+        confirm:
+          type: boolean
+          description: Must be true; the user explicitly confirmed taking the election over.
+        removePreviousHolders:
+          type: boolean
+          default: false
+          description: Remove every other member from the role. Otherwise previous holders keep it.
+      required: [confirm]
+      additionalProperties: false
+    ElectionResult:
+      type: object
+      properties:
+        roleId: { type: string }
+        memberId: { type: string }
+        alreadyHeld:
+          type: boolean
+          description: The member held the role before.
+        removedMemberIds:
+          type: array
+          items: { type: string }
+          description: Previous holders removed from the role.
+      required: [roleId, memberId, alreadyHeld, removedMemberIds]
+    ResolutionList:
+      type: object
+      properties:
+        eventId: { type: string }
+        presentCount:
+          type: integer
+          nullable: true
+          description: >-
+            Members entitled to vote (voting roll) recorded `present` for the
+            assembly on its day, counted as `presentEligible` of the quorum:
+            present members without a vote or without birthday do not count.
+            Null when no one at all is recorded present.
+        resolutions:
+          type: array
+          description: Ordered like the agenda, then in the order they were recorded.
+          items: { $ref: '#/components/schemas/Resolution' }
+      required: [eventId, presentCount, resolutions]
+    ResolutionInput:
+      type: object
+      description: The server trims the text. All fields but `election` are required.
+      properties:
+        text: { type: string, minLength: 1, maxLength: 5000 }
+        votesYes: { type: integer, minimum: 0, maximum: 1000000 }
+        votesNo: { type: integer, minimum: 0, maximum: 1000000 }
+        votesAbstain: { type: integer, minimum: 0, maximum: 1000000 }
+        outcome: { $ref: '#/components/schemas/ResolutionOutcome' }
+        election:
+          allOf: [{ $ref: '#/components/schemas/ElectionInput' }]
+          nullable: true
+          description: >-
+            Marks the resolution as an election of a live member to a live
+            role (400 otherwise). Left out: a change keeps the stored
+            election, a new resolution has none. Null: no election. Marking
+            an election does not change who holds the role.
+      required: [text, votesYes, votesNo, votesAbstain, outcome]
+      additionalProperties: false
+    TaskStatus:
+      type: string
+      enum: [open, in_progress, done]
+    TaskRecurrence:
+      type: string
+      enum: [none, weekly, monthly, yearly]
+      description: Finishing a recurring task that has a due date creates the next one.
+    TaskMemberRef:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        firstName: { type: string }
+        lastName: { type: string }
+      required: [id, number, firstName, lastName]
+    TaskEventLink:
+      type: object
+      description: >-
+        The event (series) a task is linked to. `removed` is true when the
+        event was deleted or is not on this device (for example because sync
+        has not delivered it yet); `title` and `startsAt` are then missing, so
+        deleted content does not reappear. The task keeps the link until it
+        is released.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        startsAt:
+          type: string
+          format: date-time
+          description: Start of the event (of the first occurrence of a series).
+        allDay: { type: boolean }
+        removed: { type: boolean }
+      required: [id, allDay, removed]
+    TaskInventoryLink:
+      type: object
+      description: >-
+        The inventory item a task is linked to. `removed` is true when the
+        item was deleted or is not on this device (sync has not delivered it
+        yet, or the device's role lacks the scope `inventory`); `name` is then
+        missing, so deleted content does not reappear. The task keeps the link
+        until it is released.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        removed: { type: boolean }
+      required: [id, removed]
+    Task:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        description: { type: string }
+        dueDate: { type: string, format: date }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        recurrence: { $ref: '#/components/schemas/TaskRecurrence' }
+        assigneeMember: { $ref: '#/components/schemas/TaskMemberRef' }
+        assigneeRole: { $ref: '#/components/schemas/NamedEntity' }
+        linkedMember: { $ref: '#/components/schemas/TaskMemberRef' }
+        linkedEvent: { $ref: '#/components/schemas/TaskEventLink' }
+        linkedInventoryItem: { $ref: '#/components/schemas/TaskInventoryLink' }
+        overdue:
+          type: boolean
+          description: Not done and due before today.
+      required: [id, title, status, recurrence, overdue]
+    TaskInput:
+      type: object
+      description: >-
+        Writable fields of a task. Empty ids mean "none". The server answers
+        400 when the title is empty or longer than 200 characters, the
+        description is longer than 4000 characters, both a member and a role
+        are assigned, a recurring task has no due date, or a referenced
+        member, role, event or inventory item does not exist or is deleted.
+        A link to an event or item that was deleted after it was set may be
+        kept unchanged, so the task stays editable; it cannot be set anew.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: ['string', 'null'], maxLength: 4000 }
+        dueDate: { type: ['string', 'null'], format: date }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        recurrence: { $ref: '#/components/schemas/TaskRecurrence' }
+        assigneeMemberId: { type: ['string', 'null'] }
+        assigneeRoleId: { type: ['string', 'null'] }
+        linkedMemberId: { type: ['string', 'null'] }
+        linkedEventId:
+          type: ['string', 'null']
+          description: Event (series) whose preparation the task belongs to.
+        linkedInventoryItemId:
+          type: ['string', 'null']
+          description: >-
+            Inventory item the task is about. Unlike the other fields, leaving
+            it out of an update keeps the stored link, so a client that does
+            not know the field never releases a link set on another device;
+            `null` or `""` releases it. On create, leaving it out means no
+            link.
+      required: [title]
+    PrintTemplate:
+      type: object
+      description: >-
+        The print template of the open database (ADR 0007), stored in the
+        local table `print_template` and never synchronised. Every value is
+        checked again when it is read; a stored value that fails its check is
+        returned as its default and named in `invalidFields`.
+      properties:
+        clubName:
+          type: string
+          description: >-
+            Club name, at most 120 characters, may be empty. While `saved` is
+            false it is the app preference `printClubName`.
+        accentColor:
+          type: ['string', 'null']
+          pattern: '^#[0-9a-f]{6}$'
+          description: Accent colour `#rrggbb` in lower case, or null for none.
+        font: { type: string, enum: [helvetica, times] }
+        footer: { type: string, description: 'Footer line, at most 200 characters, may be empty.' }
+        pageNumbers: { type: boolean }
+        logoStatus:
+          type: string
+          enum: [none, ok, invalid]
+          description: >-
+            `invalid` when a stored logo fails its checks (wrong type, larger
+            than 3 MiB, not a PNG of at most 800 × 800 pixels matching the
+            stored size); it is then neither served nor printed.
+        logoWidth: { type: ['integer', 'null'], description: 'Pixel width of a valid logo.' }
+        logoHeight: { type: ['integer', 'null'], description: 'Pixel height of a valid logo.' }
+        saved:
+          type: boolean
+          description: False while this database has no template; the values are then the defaults.
+        invalidFields:
+          type: array
+          items: { type: string, enum: [clubName, footer, accentColor, font, pageNumbers] }
+        updatedAt: { type: ['string', 'null'], format: date-time }
+      required: [clubName, accentColor, font, footer, pageNumbers, logoStatus, logoWidth, logoHeight, saved, invalidFields, updatedAt]
+    PrintTemplateInput:
+      type: object
+      description: >-
+        Fields of the print template without the logo. Texts are single
+        lines (no control characters) and stored trimmed. Invalid values get
+        400 `VALIDATION_FAILED` with the field and the code `required`,
+        `too_long` (with `limit`) or `invalid`.
+      properties:
+        clubName: { type: string, maxLength: 120 }
+        accentColor:
+          type: ['string', 'null']
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: '`#RRGGBB` (any case, stored lower case); null or empty for no accent colour.'
+        font: { type: string, enum: [helvetica, times] }
+        footer: { type: string, maxLength: 200 }
+        pageNumbers: { type: boolean }
+      required: [clubName, font, footer, pageNumbers]
+      additionalProperties: false
   responses:
     NoContent:
       description: Request completed successfully. No response body is returned.
@@ -1565,6 +2715,29 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     InternalError:
       description: Unexpected server-side error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    DatabaseSwitchRefused:
+      description: >-
+        The chosen database cannot be used, and the previous database stays
+        active and its path saved. Either it was migrated by a newer app
+        version (code `DATABASE_TOO_NEW`): it was neither migrated nor changed,
+        and the app has to be updated first. Or its sync state cannot be safely
+        matched with the previous database (code `DATABASE_SWITCH_SYNC_UNSAFE`):
+        it was not blocked, and its sync state was not changed. A block of the
+        previous database has to be lifted first.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    DatabaseSwitchSyncBusy:
+      description: >-
+        A sync run of the collaboration service did not end within 30 seconds
+        (code `DATABASE_SWITCH_SYNC_BUSY`), for example because the shared
+        folder is not reachable. Nothing was changed: the previous database
+        stays active and its path stays saved. Try again later.
       content:
         application/json:
           schema:
@@ -1632,8 +2805,12 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /setup/initialize:
     post:
@@ -1783,6 +2960,11 @@ paths:
     post:
       tags: [auth]
       summary: Change the current user's password
+      description: >-
+        Everyone, administrators included, must send the current password.
+        Wrong current passwords count towards the same lockout as failed
+        logins (per account and per source address). If collaboration mode is
+        set up, the device keys are re-encrypted with the new password.
       operationId: changePassword
       security:
         - bearerAuth: []
@@ -1800,13 +2982,47 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Invalid payload, `newPassword` or `currentPassword` missing or
+            empty, or the new password is too short (code
+            `PASSWORD_TOO_SHORT`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            The current password is wrong (code `WRONG_PASSWORD`). The attempt
+            counts towards the login lockout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: >-
+            Too many failed attempts for this account or source address. The
+            request was not checked; try again after the time in `Retry-After`.
+          headers:
+            Retry-After:
+              description: Seconds until the next attempt is allowed.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
-          $ref: '#/components/responses/InternalError'
+          description: >-
+            Unexpected server-side error; the password was not changed. Code
+            `KEYS_PASSWORD_MISMATCH`: the password was not changed, but the
+            collaboration device keys are (or may be) protected with the new
+            password now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /auth/profile:
     get:
@@ -1926,6 +3142,8 @@ paths:
     put:
       tags: [members]
       summary: Update a member
+      description: >-
+        Replaces the writable fields of a member. In a household that shares them, the others get the address, and the bank details if this save changes them. Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address.
       operationId: updateMember
       security:
         - bearerAuth: []
@@ -1976,6 +3194,125 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /members/{id}/sepa-mandate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [members]
+      summary: Get the SEPA mandate reference of a member
+      description: >-
+        Only for the app roles `ADMIN` and `TREASURER`, on a device that may
+        read bank data and finances. Everyone else gets 403 `FORBIDDEN`.
+      operationId: getSepaMandate
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The mandate reference, null if there is none.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandateReference: { type: [string, 'null'] }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [members]
+      summary: Set or remove the SEPA mandate reference of a member
+      description: >-
+        Only for the app roles `ADMIN` and `TREASURER`, on a device that may
+        change bank data. Everyone else gets 403 `FORBIDDEN` before the
+        reference is checked, so the answer does not tell whether another
+        member has it. An empty or missing reference removes the stored one.
+        400 `INVALID_MANDATE_REFERENCE` for a malformed reference, 409
+        `MANDATE_REFERENCE_TAKEN` if another member has it.
+      operationId: setSepaMandate
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mandateReference: { type: [string, 'null'], maxLength: 35 }
+      responses:
+        '200':
+          description: The stored mandate reference.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandateReference: { type: [string, 'null'] }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /members/{id}/erasure:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [members]
+      summary: Erase the personal data of a member who has left
+      description: >-
+        Erases the personal data of a member for good (GDPR Art. 17, ADR 0004).
+        The member must have an exit date on or before today or be deleted
+        already; `confirmLastName` must repeat the member's last name (the
+        member's id if the last name is empty). The
+        member and its dependants are deleted (if not done yet), and every row
+        of the member in the tables of ADR 0004 section 3 is purged with
+        `["*"]`: ids, foreign keys and timestamps stay, every other column is
+        cleared, also in the local change history and in the audit log.
+        Finance and SEPA records, app users, app roles and the collaboration
+        ACL are not changed. There is no undo. Only the app role ADMIN on a
+        device that may write `admin` may erase (403 `FORBIDDEN`). If the
+        device may not write a scope the erasure would write, nothing is
+        written and the answer is 403 `READ_ONLY_AREA` naming the scopes in
+        `error`. 409 `MEMBER_NOT_LEFT`: no exit date on or before today and
+        not deleted; 409 `MEMBER_ALREADY_ERASED`; 400
+        `ERASURE_NOT_CONFIRMED`: the confirmation is missing or does not
+        match. 409 `ERASURE_NOT_AVAILABLE`: the device is in a club and this
+        app version does not apply purges yet, so other devices could not
+        receive the purge ops.
+      operationId: eraseMember
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberErasureRequest' }
+      responses:
+        '200':
+          description: The member was erased.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberErasureResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
 
   /roles:
     get:
@@ -2411,6 +3748,7 @@ paths:
       - name: key
         in: path
         required: true
+        description: The preference key. PUT accepts only `printClubName`; GET reads any stored key.
         schema:
           type: string
     get:
@@ -2432,6 +3770,24 @@ paths:
     put:
       tags: [preferences]
       summary: Update one app preference by key
+      description: |
+        App preferences live in the local config file of this device and are
+        never synchronised. They apply to everyone who uses this device, so
+        only the role ADMIN may change them; any other role gets 403
+        `FORBIDDEN`. Reading stays open to all logged-in roles.
+
+        Only these keys are accepted; any other key gets 400
+        `UNKNOWN_PREFERENCE` and is not stored:
+
+        - `printClubName`: the club name that report PDFs print at the top
+          of each page (empty: no header). It must be a single line of text
+          with at most 120 characters; surrounding spaces are removed.
+
+        A value that does not fit its key, or a body that is not valid JSON,
+        gets 400 `INVALID_PREFERENCE_VALUE`. Keys that are already in the
+        config file but not listed here stay readable and are kept when
+        another key is saved. If the config file cannot be written, the old
+        value stays in effect and the answer is 500.
       operationId: updateAppPreferenceByKey
       security:
         - bearerAuth: []
@@ -2443,17 +3799,20 @@ paths:
               $ref: '#/components/schemas/UpdateAppPreferenceRequest'
       responses:
         '200':
-          description: Updated app preference response.
+          description: >-
+            The saved preference as `{key: value}`, with the value as stored
+            (e.g. trimmed).
           content:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
                 additionalProperties: true
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /preferences/{identifier}:
     parameters:
@@ -2478,8 +3837,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserPreferenceValueResponse'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '204':
+          description: No preference is stored under this key; the client uses its default.
     put:
       tags: [preferences]
       summary: Update a user preference by id
@@ -2576,8 +3935,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SetDbPathResponse'
+        '409':
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /settings/db-path:
     get:
@@ -2633,8 +3996,12 @@ paths:
                 $ref: '#/components/schemas/ConfigureDatabaseResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/DatabaseSwitchRefused'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseSwitchSyncBusy'
 
   /statistics:
     get:
@@ -2763,7 +4130,7 @@ paths:
             schema:
               $ref: '#/components/schemas/Camt053ImportRequest'
       responses:
-        '201':
+        '200':
           description: Import summary.
           content:
             application/json:
@@ -2775,6 +4142,15 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '503':
+          description: >-
+            The permissions of this device in its club could not be determined
+            (code COLLAB_STATUS_UNAVAILABLE). Nothing was imported, so that no
+            entry is stored without its bank data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /finance/memberfees:
     get:
@@ -3136,6 +4512,45 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /reports/inventory:
+    get:
+      tags: [inventory]
+      summary: Download the inventory list (PDF, CSV or XLSX)
+      description: |
+        All inventory items with name, category, location, condition,
+        quantity, purchase date and purchase price, and the loans not yet
+        returned (to whom and since when), as of today; it takes no period.
+        The last row is the total value: the sum of the purchase prices as
+        entered (not multiplied by the quantity); items without a price add
+        nothing. The report is built locally in the language of
+        `Accept-Language` (de, en, fr; others fall back to English). Only a
+        device that may read the `inventory` scope (and `members.core`, which
+        every role with inventory rights may read) gets it; others get 403.
+        The CSV has a localized header, prices with a decimal point and
+        several open loans of one item separated by `; `. The XLSX holds the
+        same rows and columns as the CSV in one sheet, with the quantity as an
+        integer, the purchase date (and the loan date of an item with one
+        open loan) as a date and prices as amounts; several open loans of one
+        item are text. All formats carry `Cache-Control: no-store`.
+      operationId: downloadInventoryReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `inventory-<today>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /history:
     get:
       tags: [history]
@@ -3310,6 +4725,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/FolderInfo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /collaboration/folders/check:
     post:
       tags: [collaboration]
@@ -3330,11 +4746,20 @@ paths:
               schema: { $ref: '#/components/schemas/FolderInfo' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /collaboration/club:
     post:
       tags: [collaboration]
       summary: Create a club for collaboration
+      description: >-
+        Creates a club in a subfolder of the chosen folder. 409
+        `CLUB_EXISTS`: the folder already holds a club. 409
+        `CLUB_CREATE_NOT_AVAILABLE`: members were erased on this device and
+        this app version does not apply purges yet, so devices could not join
+        a club made from this database; nothing is written. The club is not
+        in use until `POST /collaboration/club/confirm`; the mode is
+        `creating` until then.
       operationId: createCollaborationClub
       security:
         - bearerAuth: []
@@ -3353,6 +4778,62 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/club/confirm:
+    post:
+      tags: [collaboration]
+      summary: Take a new club into use
+      description: |
+        Takes a club into use after the person confirmed that they keep its
+        recovery kit. Only in mode `creating`; the kit itself is not sent. The
+        call can be repeated: for a club this device already uses it changes
+        nothing and succeeds. It does not need the storage location. 409
+        `OTHER_CREATION`: this device has another club than `clubId`. 409
+        `CREATION_PENDING`: creating the club stopped before its recovery kit
+        was returned, so it can only be given up. 409 `NO_CLUB`: it was given
+        up. In these cases nothing is changed.
+      operationId: confirmCollaborationClub
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmClubRequest' }
+      responses:
+        '204':
+          description: The club is in use.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/club/undo:
+    post:
+      tags: [collaboration]
+      summary: Give up a club that was not confirmed
+      description: |
+        Only in mode `creating`. Writes a backup next to the database and then
+        removes the local state of the club. No club data and no file in the
+        storage location is deleted; a new club gets another subfolder. 409
+        `UNFINISHED_CLUB_IN_USE`: the storage location holds files of another
+        device for this club; nothing is changed. 409
+        `UNFINISHED_FOLDER_UNCHECKED`: the storage location is not known,
+        cannot be read or does not hold the club any more, so this cannot be
+        told; nothing is changed unless `acceptUncheckedFolder` is set.
+      operationId: undoCollaborationClub
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UndoClubRequest' }
+      responses:
+        '204':
+          description: The device is no longer part of a club and keeps its data.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/join:
     post:
       tags: [collaboration]
@@ -3367,7 +4848,10 @@ paths:
             schema: { $ref: '#/components/schemas/JoinClubRequest' }
       responses:
         '201':
-          description: Join request written; read the safety code to the admin.
+          description: |
+            Join request written. The safety code to read to the admin appears once the
+            admin device's challenge has arrived (state ready). An invite code of an older
+            admin app fails with 400 OUTDATED_INVITE_CODE before anything is written.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SafetyCodeResponse' }
@@ -3405,11 +4889,12 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Safety code.
+          description: Join state with the safety code once it can be shown.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SafetyCodeResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/recover:
     post:
@@ -3432,6 +4917,36 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/recover/preview:
+    post:
+      tags: [collaboration]
+      summary: Show which devices have access before the recovery kit is used
+      description: |
+        Checks the recovery kit against the club, reads the storage location
+        anew and returns the current access list. It changes neither the
+        storage location nor anything on this device. 409 `STORAGE_MISSING` or
+        404 `FOLDER_MISSING`: the location could not be read; no older state is
+        returned.
+      operationId: previewCollaborationRecovery
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryPreviewRequest' }
+      responses:
+        '200':
+          description: The state to confirm.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/local-data:
     get:
@@ -3447,6 +4962,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LocalDataResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /collaboration/invites:
     get:
       tags: [collaboration]
@@ -3517,6 +5033,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/ClubJoinRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /collaboration/requests/{deviceId}/approve:
     post:
       tags: [collaboration]
@@ -3582,6 +5099,11 @@ paths:
     put:
       tags: [collaboration]
       summary: Change the role of a device
+      description: |
+        Answers 409 with code ROLE_LOSES_WRITE, and changes nothing, if the new
+        role would take away write access to a data area the device may change
+        now; the message names the scopes. Revoke the device and invite it again
+        instead (docs/sync-protocol.md §17.3).
       operationId: changeCollaborationDeviceRole
       security:
         - bearerAuth: []
@@ -3606,6 +5128,22 @@ paths:
     post:
       tags: [collaboration]
       summary: Remove a device from the club
+      description: |
+        Answers 409 with code REVOKE_LOSES_CHANGES and changes nothing unless
+        the body names all data areas affected (docs/sync-protocol.md §17.4).
+        One answer lists both kinds:
+        - `lostScopes`: the device could change them earlier, but not now.
+          Removing it discards all its earlier changes there, for everyone and
+          for good. `acceptedLostScopes` has to name all of them.
+        - `unknownScopes`: this computer has not read all changes of the device
+          there. Removing it discards those that are not known, for everyone and
+          for good. `acceptedUnknownScopes` has to name all of them.
+
+        If neither applies, the body can be left out.
+
+        409 with code KEY_ENTRY_BLOCKED or KEY_ENTRY_DENIED: an entry in the
+        storage location keeps the new keys from being written. The device is
+        not removed.
       operationId: revokeCollaborationDevice
       security:
         - bearerAuth: []
@@ -3614,8 +5152,14 @@ paths:
           in: path
           required: true
           schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevokeDeviceRequest' }
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -3811,6 +5355,99 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /tasks:
+    get:
+      tags: [tasks]
+      summary: List tasks
+      description: >-
+        Open tasks first, ordered by due date (undated last). Needs read access
+        to the scope `members.core`. With `eventId` the list holds all tasks
+        linked to that event (series), finished ones included; with
+        `inventoryItemId` all tasks linked to that inventory item, finished
+        ones included. `eventId` and `inventoryItemId` cannot be combined with
+        each other or with a `filter` other than `all`.
+      operationId: listTasks
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: filter
+          in: query
+          required: false
+          description: >-
+            `mine`: open tasks assigned to the member with the user's e-mail
+            or to one of that member's roles; `overdue`: open tasks due before
+            today; `done`: finished tasks.
+          schema: { type: string, enum: [all, mine, overdue, done], default: all }
+        - { name: eventId, in: query, required: false, description: Only tasks linked to this event., schema: { type: string } }
+        - { name: inventoryItemId, in: query, required: false, description: Only tasks linked to this inventory item., schema: { type: string } }
+      responses:
+        '200':
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [tasks]
+      summary: Create a task
+      description: Only data editors on a device that may write `members.core`.
+      operationId: createTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskInput' }
+      responses:
+        '201':
+          description: Task created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /tasks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [tasks]
+      summary: Replace a task
+      description: Only data editors on a device that may write `members.core`. Omitting `linkedEventId` releases the link; omitting `linkedInventoryItemId` keeps it.
+      operationId: updateTask
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskInput' }
+      responses:
+        '200':
+          description: Task updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [tasks]
+      summary: Delete a task
+      operationId: deleteTask
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /calendar.ics:
     get:
       tags: [events]
@@ -3834,3 +5471,798 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/outstanding-fees:
+    get:
+      tags: [reports]
+      summary: Download the outstanding fees report (PDF, CSV or XLSX)
+      description: |
+        Members who still owe fees due in the period (`from` to `to`, both
+        inclusive, compared as calendar days), with the amount of their open
+        fees, what has been paid on them (partial payments) and what is still
+        open, per member and in a total row. Fees paid in full are left out.
+        The report is built locally in the language of `Accept-Language`
+        (de, en, fr; others fall back to English) and holds no bank data.
+        Only the app roles ADMIN and TREASURER on a device that may read the
+        `finance` scope get it; others get 403. The CSV has a localized header
+        and amounts with a decimal point. The XLSX holds the same rows and
+        columns as the CSV in one sheet, with member numbers as integers and
+        amounts as numbers. The period may be at most 3660 days long.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadOutstandingFeesReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `outstanding-fees-<from>-<to>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /reports/census:
+    get:
+      tags: [reports]
+      summary: Download the membership census (PDF, CSV or XLSX)
+      description: |
+        The yearly membership census for the sports federations: the members
+        on the reference date 1 January of `year`, counted by DOSB age group
+        (up to 6, 7–14, 15–18, 19–26, 27–40, 41–60, 61 and over; age in full
+        years on the reference date) and gender (female, male, diverse, not
+        stated), for the whole club and per section. A member counts when the
+        entry date is on or before the reference date (or not set) and the
+        exit date is on or after it (or not set). Members without birthday, or
+        with a birthday after the reference date, are counted in a row of
+        their own; members without (or with an unknown) gender in the column
+        "not stated". A member in several sections counts once in the total
+        and in each section; members without section get their own block when
+        any member has a section. The report names no member. It is built
+        locally in the language of `Accept-Language` (de, en, fr; others fall
+        back to English) and needs the same rights as the member list: the
+        device must be able to read the `membersCore` scope, otherwise 403.
+        The XLSX holds the same rows and columns as the CSV in one sheet
+        (whole club first, then the sections below it), with the counts as
+        integers. Responses carry `Cache-Control: no-store`.
+      operationId: downloadCensusReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: year, in: query, required: true, schema: { type: integer, minimum: 1900, maximum: 2999 } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
+      responses:
+        '200':
+          description: The report as a download (`Content-Disposition` attachment `census-<year>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /print-template:
+    get:
+      tags: [reports]
+      summary: Get the print template for report PDFs
+      description: >-
+        Every logged-in role. Without a saved template the defaults are
+        returned (`saved` false) with the club name of the app preference
+        `printClubName`, which stays readable until the template has its
+        own name. The JSON never carries logo bytes. The stored logo is
+        checked again under the logo slot; when another logo holds it for
+        more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+      operationId: getPrintTemplate
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [reports]
+      summary: Save the print template (without logo)
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN` otherwise), as for
+        `printClubName`, because the template applies to everyone who prints
+        with this database. The first save creates the template; the logo
+        stays as it is. The config value `printClubName` is not changed.
+      operationId: savePrintTemplate
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrintTemplateInput' }
+      responses:
+        '200':
+          description: The saved template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /print-template/logo:
+    get:
+      tags: [reports]
+      summary: Get the logo of the print template
+      description: >-
+        Every logged-in role. Serves the stored, re-encoded logo only after
+        it passed the checks again (PNG, at most 3 MiB, at most 800 × 800
+        pixels, matching the stored size), always as `image/png` with
+        `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A
+        missing or invalid logo answers 404 `LOGO_NOT_FOUND`; the template's
+        `logoStatus` tells the two apart. When another logo holds the logo
+        slot for more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+      operationId: getPrintTemplateLogo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The logo.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [reports]
+      summary: Upload the logo of the print template
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN`). The body is the raw file.
+        Only PNG and JPEG are accepted, recognised by their content, not by
+        `Content-Type` or file name; anything else gets 415
+        `LOGO_UNSUPPORTED_FORMAT`. A file over 1 MiB gets 413
+        `LOGO_TOO_LARGE`. Width and height are read from the header before
+        any pixel is decoded and must each be 1 to 2000 pixels (400
+        `LOGO_TOO_MANY_PIXELS`); a damaged file, and a JPEG with more than 64
+        scans, gets 400 `LOGO_INVALID`. The
+        image is decoded, converted to 8-bit RGB(A), scaled down to at most
+        800 pixels on its longer side and stored as a new PNG; the original
+        file and its metadata (EXIF, GPS, colour profiles, text chunks) are
+        never stored. Logos are processed one at a time; when the request
+        ends while it waits, or after 10 seconds of waiting, the answer is
+        503 `LOGO_BUSY`. A refused upload
+        leaves the stored template unchanged. Without a saved template the
+        upload creates it with the defaults and the club name of
+        `printClubName`.
+      operationId: uploadPrintTemplateLogo
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+          image/jpeg:
+            schema: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The template with the new logo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: The file is larger than 1 MiB (`LOGO_TOO_LARGE`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: The file is neither PNG nor JPEG (`LOGO_UNSUPPORTED_FORMAT`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: The request ended, or 10 seconds passed, while another logo was processed (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [reports]
+      summary: Remove the logo of the print template
+      description: >-
+        Only the app role ADMIN (403 `FORBIDDEN`). The other fields stay;
+        without a saved template nothing is created.
+      operationId: deletePrintTemplateLogo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The template without logo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintTemplate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /print-template/sample.pdf:
+    get:
+      tags: [reports]
+      summary: Download a sample page with the saved print template (PDF)
+      description: >-
+        Every logged-in role, as for reading the template. A one-page PDF
+        built with the same style and document start as every report: logo,
+        club name, accent colour, font, footer and page numbers of the
+        saved template. Without a saved template it looks like a report
+        without one (club name of `printClubName` only). It holds only
+        placeholder text, never member or bank data, in the language of
+        `Accept-Language` (de, en, fr; others fall back to English). Stored
+        values that fail their checks are left out, as in every report. The
+        stored logo is checked again under the logo slot; when another logo
+        holds it for more than 10 seconds, the answer is 503 `LOGO_BUSY`.
+        The answer carries `Cache-Control: no-store`.
+      operationId: downloadPrintTemplateSample
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The sample page as a download (`Content-Disposition` attachment `print-template-sample.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503':
+          description: Another logo was processed for too long (`LOGO_BUSY`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /qualification-rules:
+    get:
+      tags: [qualifications]
+      summary: List the minimum qualification rules of groups
+      description: >-
+        Rules of live groups and qualification types with their status as of
+        today; unmet rules first, then by group and type name. Only the app
+        roles ADMIN and SECRETARY on a device that may read `members.core`;
+        others get 403.
+      operationId: listQualificationRules
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/QualificationRule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [qualifications]
+      summary: Require a qualification in a group
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The server answers 400 when the group or type does
+        not exist or is deleted, and 409 when the group already has a rule
+        for the type.
+      operationId: createQualificationRule
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QualificationRuleInput' }
+      responses:
+        '201':
+          description: Rule created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QualificationRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /qualification-rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [qualifications]
+      summary: Delete a rule
+      description: Only the app roles ADMIN and SECRETARY on a device that may write `members.core`.
+      operationId: deleteQualificationRule
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies:
+    get:
+      tags: [assemblies]
+      summary: List general meetings
+      description: >-
+        Every live event of category `assembly` with its details and agenda,
+        ordered by start. Every app role on a device that may read
+        `members.core`; others get 403.
+      operationId: listAssemblies
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The assemblies.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Assembly' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /assemblies/{eventId}:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Get a general meeting with its agenda
+      description: >-
+        Every app role on a device that may read `members.core`. 404 when the
+        event does not exist, is deleted or is not of category `assembly`.
+      operationId: getAssembly
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The assembly.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assembly' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [assemblies]
+      summary: Set the period of notice, the minimum voting age or the quorum of a general meeting
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. Changes only the details the request names; 400 when
+        it names none, a value is out of range or `quorumKind` and
+        `quorumValue` do not fit together.
+      operationId: updateAssembly
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssemblyInput' }
+      responses:
+        '200':
+          description: The changed assembly.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assembly' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/invitation:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the invitation to a general meeting (PDF)
+      description: |
+        The invitation as PDF on A4: title, date, time (not for all-day
+        meetings) and place in the time zone of the event, and the agenda
+        numbered by its order. The club name for printouts (app preference
+        `printClubName`) heads every page; without it the server answers 409
+        with code `CLUB_NAME_MISSING`. It is built locally in the language of
+        `Accept-Language` (de, en, fr; others fall back to English) and is
+        never sent by the app. Same rights as reading the assembly: every app
+        role on a device that may read `members.core`, otherwise 403. 404 when
+        the event does not exist, is deleted or is not of category `assembly`.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadAssemblyInvitation
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The PDF as a download (`Content-Disposition` attachment `invitation-<meeting day>.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /assemblies/{eventId}/minutes:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the minutes of a general meeting (PDF)
+      description: |
+        The minutes (Protokoll) as PDF on A4: title, date, time (not for
+        all-day meetings) and place in the time zone of the event; the number
+        of members entitled to vote, of members present and of present
+        members entitled to vote, and whether the meeting has a quorum, all
+        counted as for `GET /assemblies/{eventId}/quorum`; then per agenda
+        item, numbered by its order, the text, votes and outcome of each of
+        its resolutions (`GET /assemblies/{eventId}/resolutions`); and lines
+        to sign for the chair and the keeper of the minutes. It holds no
+        names of members. The club name for printouts (app preference
+        `printClubName`, or the print template) heads every page; without it
+        the server answers 409 with code `CLUB_NAME_MISSING`. It is built
+        locally on every request in the language of `Accept-Language` (de,
+        en, fr; others fall back to English), never stored and never sent by
+        the app. Same rights as reading the assembly: every app role on a
+        device that may read `members.core`, otherwise 403. 404 when the
+        event does not exist, is deleted or is not of category `assembly`.
+        Responses carry `Cache-Control: no-store`.
+      operationId: downloadAssemblyMinutes
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The PDF as a download (`Content-Disposition` attachment `minutes-<meeting day>.pdf`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /assemblies/{eventId}/agenda-items:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [assemblies]
+      summary: Add an agenda item at the end
+      description: Only the app roles ADMIN and SECRETARY on a device that may write `members.core`.
+      operationId: createAgendaItem
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgendaItemInput' }
+      responses:
+        '201':
+          description: Item created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgendaItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/agenda-items/{itemId}:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [assemblies]
+      summary: Change title and description of an agenda item
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. A missing description removes it.
+      operationId: updateAgendaItem
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgendaItemInput' }
+      responses:
+        '200':
+          description: The changed item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgendaItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [assemblies]
+      summary: Delete an agenda item
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The item is tombstoned; the others keep their
+        positions.
+      operationId: deleteAgendaItem
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/agenda-order:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [assemblies]
+      summary: Reorder the agenda
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The positions become 1 to n in the given order. 409
+        with code `AGENDA_CHANGED` when `itemIds` does not list every live
+        item exactly once (for example because an item was added or deleted
+        in the meantime, also on another device); nothing is changed then.
+      operationId: reorderAgenda
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgendaOrderInput' }
+      responses:
+        '200':
+          description: The assembly with the reordered agenda.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assembly' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /assemblies/{eventId}/resolutions:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: List the resolutions of a general meeting
+      description: >-
+        The resolutions of the live agenda items with their votes, the
+        suggested outcome and the warning `exceedsPresent`. Every app role on
+        a device that may read `members.core`, as for the assembly itself. 404
+        when the event does not exist, is deleted or is not of category
+        `assembly`.
+      operationId: listResolutions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The resolutions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResolutionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/agenda-items/{itemId}/resolutions:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: itemId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [assemblies]
+      summary: Record a resolution on an agenda item
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. 400 when a vote count is negative, not a whole number
+        or above 1000000, or the outcome is unknown. More votes than members
+        entitled to vote present are saved and flagged with `exceedsPresent`. 404 when the
+        item is not a live agenda item of the assembly.
+      operationId: createResolution
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolutionInput' }
+      responses:
+        '201':
+          description: Resolution recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Resolution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/resolutions/{resolutionId}:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: resolutionId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [assemblies]
+      summary: Change a resolution
+      description: >-
+        Text, votes and outcome; same rules as recording one. Only the app
+        roles ADMIN and SECRETARY on a device that may write `members.core`.
+      operationId: updateResolution
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolutionInput' }
+      responses:
+        '200':
+          description: The changed resolution.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Resolution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [assemblies]
+      summary: Delete a resolution
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. The resolution is tombstoned. Deleting the agenda
+        item or the assembly deletes its resolutions too.
+      operationId: deleteResolution
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { $ref: '#/components/responses/NoContent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/resolutions/{resolutionId}/apply-election:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+      - { name: resolutionId, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [assemblies]
+      summary: Take an election over as club office
+      description: >-
+        Assigns the role of an adopted election to the elected member
+        (`member_roles`). Previous holders keep the role unless
+        `removePreviousHolders` is true. Changes no user accounts, app roles
+        or collaboration permissions. Only the app roles ADMIN and SECRETARY
+        on a device that may write `members.core`. 400 with code
+        `CONFIRMATION_REQUIRED` without `confirm: true`; 409 with code
+        `NOT_AN_ELECTION`, `ELECTION_NOT_ADOPTED` or `ELECTION_TARGET_GONE`
+        (role or member deleted). Nothing is written then. Repeating it
+        changes nothing.
+      operationId: applyElection
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyElectionRequest' }
+      responses:
+        '200':
+          description: The election was taken over.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ElectionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /assemblies/{eventId}/voting-roll:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Who may vote at a general meeting
+      description: >-
+        A member may vote when they are a member on the day of the meeting
+        (entry date on or before it or not set, exit date on or after it or
+        not set; the exit date is the last day of membership) and have at
+        least the assembly's `votingMinAge` in full years that day (born on 29
+        February: a year older on 1 March in common years). Members without a
+        valid birthday are listed apart. Every app role on a device that may
+        read `members.core`, as for the assembly itself. 404 when the event
+        does not exist, is deleted or is not of category `assembly`.
+      operationId: getVotingRoll
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The voting roll.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VotingRoll' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/quorum:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Whether a general meeting has a quorum
+      description: >-
+        Counts the members of the voting roll recorded present at the
+        occurrence on the day of the meeting and compares the present members
+        entitled to vote with the assembly's quorum. Present members without
+        the right to vote, or without birthday, are counted apart and never
+        towards the quorum. Attendance is recorded with `PUT
+        /attendance/sheet` (no table of its own). Computed on every request,
+        never stored. Same rights as the voting roll. 404 when the event does
+        not exist, is deleted or is not of category `assembly`.
+      operationId: getAssemblyQuorum
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The quorum.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssemblyQuorum' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /assemblies/{eventId}/voting-roll/download:
+    parameters:
+      - { name: eventId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [assemblies]
+      summary: Download the voting roll to sign (PDF, CSV or XLSX)
+      description: |
+        The voting roll of `GET /assemblies/{eventId}/voting-roll` with an
+        empty signature column: number, last name and first name of the
+        members entitled to vote, then the members without birthday, marked
+        for a check (PDF: a section of its own; CSV: column "right to vote").
+        It holds no birthday, contact or bank data. CSV cells that a
+        spreadsheet would run as a formula get a leading apostrophe. The XLSX
+        holds the same rows and columns as the CSV in one sheet, with the
+        member number as an integer; text stays unchanged (no apostrophe) and
+        is always a string cell, never a formula. Built
+        locally in the language of `Accept-Language` (de, en, fr; others fall
+        back to English); same rights as the voting roll. Responses carry
+        `Cache-Control: no-store`.
+      operationId: downloadVotingRoll
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [pdf, csv, xlsx] } }
+      responses:
+        '200':
+          description: The voting roll as a download (`Content-Disposition` attachment `voting-roll-<date>.<format>`).
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }

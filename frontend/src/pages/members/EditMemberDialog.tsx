@@ -268,7 +268,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         }
     };
 
-    const handleAccordionChange =(panel: string) => (_: React.SyntheticEvent, isExpanded: boolean) => {
+    const handleAccordionChange = (panel: string) => (_: React.SyntheticEvent, isExpanded: boolean) => {
         setExpandedPanel(isExpanded ? panel : false);
     };
 
@@ -308,7 +308,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                 )}
 
                 <DialogContent>
-                    {saveError &&<Alert severity="error" sx={{mb: 2}} onClose={() => setSaveError(null)}>{saveError}</Alert>}
+                    {saveError && <Alert severity="error" sx={{mb: 2}} onClose={() => setSaveError(null)}>{saveError}</Alert>}
                     <Accordion defaultExpanded expanded={expandedPanel === 'personal'} onChange={handleAccordionChange('personal')}>
                         <AccordionSummary expandIcon={<ExpandMoreIcon/>}>
                             <Typography>{t("members.dialogs.sections.personal")}</Typography>
