@@ -330,6 +330,8 @@ func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
 // with ErrReadOnlyScope before anything is written. Bank columns the input
 // says nothing about (MemberInput.KeepBank) count as matching.
 //
+// An empty date keeps a stored one that cannot be read (keepUnreadableDates).
+//
 // In a household that shares them, the others get the address, and the bank
 // details if this save changes them. MemberInput.Expected keeps a save made
 // for an older state from bringing that state back.
@@ -368,7 +370,11 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 			if err != nil {
 				return err
 			}
-			if err := affected(w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, memberCore(in))); err != nil {
+			core, err := coreRow(w, id, in)
+			if err != nil {
+				return err
+			}
+			if err := affected(w.update("members", `id = ? AND deleted_at IS NULL`, []any{id}, core)); err != nil {
 				return err
 			}
 			if !unchanged {
@@ -393,7 +399,11 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 // and ErrReadOnlyScope when in would change data of a scope that is not
 // writable. It writes nothing.
 func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable func(db.Scope) bool) error {
-	n, changed, err := w.wouldChange("members", `id = ? AND deleted_at IS NULL`, []any{id}, memberCore(in))
+	core, err := coreRow(w, id, in)
+	if err != nil {
+		return err
+	}
+	n, changed, err := w.wouldChange("members", `id = ? AND deleted_at IS NULL`, []any{id}, core)
 	if err != nil {
 		return err
 	}
@@ -486,6 +496,40 @@ func linksDiffer(w *writer, kind NamedKind, id string, ids []string) (bool, erro
 	return false, nil
 }
 
+// readableDate reports whether a stored value is a date the app can show
+// (readTime).
+func readableDate(v any) bool {
+	text, ok := v.(string)
+	if ok {
+		_, ok = readTime(text)
+	}
+	return ok
+}
+
+// keepUnreadableDates puts the stored values of the date columns cols into set
+// where they cannot be read and set has no date to replace them. The app shows
+// such a date as empty, so an empty one in a save does not mean that somebody
+// cleared it.
+func keepUnreadableDates(set, stored row, cols ...string) {
+	for _, c := range cols {
+		if stored[c] != nil && !readableDate(stored[c]) && !readableDate(set[c]) {
+			set[c] = stored[c]
+		}
+	}
+}
+
+// coreRow returns the members columns of member id after saving in.
+func coreRow(w *writer, id string, in MemberInput) (row, error) {
+	dates := []string{"birthday", "entry_date", "exit_date"}
+	stored, err := liveColumns(w, "members", id, dates...)
+	if err != nil {
+		return nil, err
+	}
+	set := memberCore(in)
+	keepUnreadableDates(set, stored, dates...)
+	return set, nil
+}
+
 // memberCore returns the members.core columns of in.
 func memberCore(in MemberInput) row {
 	return row{
@@ -505,12 +549,10 @@ func contactRow(c MemberContact) row {
 }
 
 // bankRow returns the member_bank_details columns of member id after saving in:
-// the values of in.Bank, and for the columns of in.KeepBank the stored ones.
+// the values of in.Bank, and the stored ones for the columns of in.KeepBank and
+// for an unreadable mandate date (keepUnreadableDates).
 func bankRow(w *writer, id string, in MemberInput) (row, error) {
 	set := bankColumns(in.Bank)
-	if len(in.KeepBank) == 0 {
-		return set, nil
-	}
 	stored, err := liveColumns(w, "member_bank_details", id, BankColumns...)
 	if err != nil {
 		return nil, err
@@ -518,6 +560,7 @@ func bankRow(w *writer, id string, in MemberInput) (row, error) {
 	for _, c := range in.KeepBank {
 		set[c] = stored[c]
 	}
+	keepUnreadableDates(set, stored, "sepa_mandate_date")
 	return set, nil
 }
 

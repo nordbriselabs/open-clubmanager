@@ -407,7 +407,9 @@ func (s *Store) HouseholdPayer(ctx context.Context, memberID string) (*MemberRef
 
 // shareHouseholdData copies the address and/or bank details of source to the
 // other members of its household, as far as the household shares them and
-// their scope is writable.
+// their scope is writable. A mandate date that cannot be read counts as none:
+// that of source is not passed on, and an empty one keeps that of the others
+// (keepUnreadableDates).
 func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool) error {
 	var hid string
 	var addr, bank int
@@ -466,8 +468,17 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 		if err != nil {
 			return err
 		}
+		if !readableDate(details["sepa_mandate_date"]) {
+			details["sepa_mandate_date"] = nil
+		}
 		for _, t := range targets {
-			if err := copyBank(w, t, details, now); err != nil {
+			own, err := liveColumns(w, "member_bank_details", t, "sepa_mandate_date")
+			if err != nil {
+				return err
+			}
+			set := maps.Clone(details)
+			keepUnreadableDates(set, own, "sepa_mandate_date")
+			if err := copyBank(w, t, set, now); err != nil {
 				return err
 			}
 		}
@@ -475,8 +486,8 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 	return nil
 }
 
-// liveColumns reads the given columns of the live row of a member_id keyed
-// table; all values are nil when there is no live row.
+// liveColumns reads the given columns of the live row of a member in members or
+// in a member_id keyed table; all values are nil when there is no live row.
 func liveColumns(w *writer, table, memberID string, cols ...string) (row, error) {
 	dest := make([]sql.NullString, len(cols))
 	ptrs := make([]any, len(cols))
@@ -490,7 +501,11 @@ func liveColumns(w *writer, table, memberID string, cols ...string) (row, error)
 		}
 		query += c
 	}
-	err := w.QueryRowContext(w.ctx, query+` FROM `+table+` WHERE member_id = ? AND deleted_at IS NULL`, memberID).Scan(ptrs...)
+	key := `member_id`
+	if table == "members" {
+		key = `id`
+	}
+	err := w.QueryRowContext(w.ctx, query+` FROM `+table+` WHERE `+key+` = ? AND deleted_at IS NULL`, memberID).Scan(ptrs...)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
