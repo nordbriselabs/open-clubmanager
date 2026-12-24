@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,16 +45,6 @@ func refuseCreateWithPurges(ctx context.Context, conn *sql.DB) error {
 		return ErrClubCreateNotAvailable
 	}
 	return nil
-}
-
-// refuseWhileRecovering returns club.ErrRecoveryPending while a recovery on
-// this device is interrupted.
-func refuseWhileRecovering(ctx context.Context, conn *sql.DB) error {
-	pending, err := club.RecoveryPending(ctx, conn)
-	if err == nil && pending {
-		err = club.ErrRecoveryPending
-	}
-	return err
 }
 
 // ClubFolderName is the subfolder Create makes inside the chosen folder.
@@ -107,7 +98,8 @@ type CreateResult struct {
 }
 
 // Create sets up a new club in a subfolder of folder (UX F2). The recovery
-// kit is returned once and not kept.
+// kit is returned once and not kept. If Create fails after the club was stored,
+// or the app ends, the device is in ModeCreating until UndoCreate.
 func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceName, password string) (*CreateResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -131,9 +123,9 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	if info.Club != nil {
 		return nil, ErrClubExists
 	}
-	dir := filepath.Join(info.Path, ClubFolderName(clubName))
-	if sub, err := CheckFolder(dir); err == nil && sub.Club != nil {
-		return nil, ErrClubExists
+	dir, err := freeClubDir(ctx, conn, info.Path, clubName)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -147,7 +139,11 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 		_ = tr.Close()
 		return nil, err
 	}
-	c, kit, err := club.Create(ctx, s.conn, dev, tr, strings.TrimSpace(clubName), strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	var to transport.Transport = tr
+	if s.createFolder != nil {
+		to = s.createFolder(tr)
+	}
+	c, kit, err := club.CreateIn(ctx, s.conn, dev, to, dir, strings.TrimSpace(clubName), strings.TrimSpace(person), strings.TrimSpace(deviceName))
 	if err != nil {
 		_ = tr.Close()
 		return nil, err
@@ -155,10 +151,98 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	text := kit.Text()
 	kit.Wipe()
 	if err := s.adopt(ctx, c, tr, dir); err != nil {
+		_ = tr.Close()
 		return nil, err
 	}
 	s.lastSync = s.Now()
 	return &CreateResult{Path: dir, RecoveryKit: text}, nil
+}
+
+// maxClubDirs is how many folder names freeClubDir tries.
+const maxClubDirs = 100
+
+// freeClubDir returns the subfolder of parent for a new club. A folder this
+// device left behind when it did not finish creating a club is passed over: its
+// files stay as they are, and the club gets the next name, "… (2)". Any other
+// club there is ErrClubExists.
+func freeClubDir(ctx context.Context, conn *sql.DB, parent, clubName string) (string, error) {
+	name := ClubFolderName(clubName)
+	for i := 1; i <= maxClubDirs; i++ {
+		dir := filepath.Join(parent, name)
+		if i > 1 {
+			dir = filepath.Join(parent, fmt.Sprintf("%s (%d)", name, i))
+		}
+		if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 || errors.Is(err, fs.ErrNotExist) {
+			return dir, nil
+		}
+		// Without a readable club.json only the noted path tells whose it is.
+		found, clubID := readClub(dir), ""
+		if found != nil {
+			clubID = found.id
+		}
+		left, err := club.LeftUnfinished(ctx, conn, clubID, dir)
+		switch {
+		case err != nil:
+			return "", err
+		case left:
+			continue
+		case found != nil:
+			return "", ErrClubExists
+		}
+		return dir, nil
+	}
+	return "", ErrClubExists
+}
+
+// UndoCreate gives up a club whose creation was interrupted on this device
+// (ModeCreating), so that its data can be used again and a new club created
+// (spec §17.1). It removes the local state of the club only, after a backup next
+// to the database; club data and the files in the folder stay. If another device
+// has already used the club, nothing is changed (club.ErrUnfinishedClubInUse).
+//
+// The device keys are not needed: the club was never in use, so afterwards the
+// device is as before Create.
+func (s *Service) UndoCreate(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitUnpausedLocked()
+	conn, err := s.current()
+	if err != nil {
+		return err
+	}
+	if err := club.RequireNoClub(ctx, conn); err == nil {
+		return club.ErrNoClub
+	} else if !errors.Is(err, club.ErrCreationPending) {
+		return err
+	}
+	folder, err := club.UnfinishedFolder(ctx, conn)
+	if err != nil {
+		return err
+	}
+	// A folder that is gone does not keep the club: without a storage location
+	// this device never invited anyone, and nobody has the recovery kit.
+	if folder != "" {
+		if tr, err := transport.OpenLocalFolder(folder); err == nil {
+			err = club.CheckUnfinished(ctx, conn, tr)
+			_ = tr.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	backup, err := s.copyDatabase(ctx, "vor-neuanlegen")
+	if err != nil {
+		return err
+	}
+	if err = club.ForgetUnfinishedInCopy(ctx, conn, backup); err == nil {
+		err = club.UndoCreate(ctx, conn)
+	}
+	if err != nil {
+		_ = os.Remove(backup)
+		return err
+	}
+	s.dropClubLocked()
+	return nil
 }
 
 // Join sends a join request to the club in folder (UX F4) and returns the
@@ -535,16 +619,8 @@ func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64,
 	if mark, err = club.LocalChangeMark(ctx, s.conn); err != nil {
 		return "", 0, err
 	}
-	// Next to the database itself, not next to a link that leads to it: the
-	// copy is not encrypted, and the link may be outside an encrypted drive.
-	loc, err := db.Locate(s.DBPath())
-	if err != nil {
-		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
-	}
-	path = loc.Path
-	path = strings.TrimSuffix(path, filepath.Ext(path)) + "-vor-beitritt-" + s.Now().Format("20060102-150405") + ".db"
-	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
+	if path, err = s.copyDatabase(ctx, "vor-beitritt"); err != nil {
+		return "", 0, err
 	}
 	pending, err := club.RecoveryPending(ctx, s.conn)
 	if err == nil && pending {
@@ -555,6 +631,22 @@ func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64,
 		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
 	}
 	return path, mark, nil
+}
+
+// copyDatabase writes a copy of the database next to it, with label and the time
+// in its name, and returns its path.
+func (s *Service) copyDatabase(ctx context.Context, label string) (string, error) {
+	// Next to the database itself, not next to a link that leads to it: the
+	// copy is not encrypted, and the link may be outside an encrypted drive.
+	loc, err := db.Locate(s.DBPath())
+	if err != nil {
+		return "", fmt.Errorf("collab: backup: %w", err)
+	}
+	path := strings.TrimSuffix(loc.Path, filepath.Ext(loc.Path)) + "-" + label + "-" + s.Now().Format("20060102-150405") + ".db"
+	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return "", fmt.Errorf("collab: backup: %w", err)
+	}
+	return path, nil
 }
 
 func (s *Service) syncedTablesEmpty(ctx context.Context) (bool, error) {

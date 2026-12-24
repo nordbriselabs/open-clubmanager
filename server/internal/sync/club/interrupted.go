@@ -111,7 +111,12 @@ func (c *Club) forgetNew(ctx context.Context) error {
 // ForgetInterruptedInCopy removes an interrupted recovery from the copy of
 // this database at path, so that restoring it gives the data back on a device
 // without a club. The database behind conn stays as it is.
-func ForgetInterruptedInCopy(ctx context.Context, conn *sql.DB, path string) (err error) {
+func ForgetInterruptedInCopy(ctx context.Context, conn *sql.DB, path string) error {
+	return forgetInCopy(ctx, conn, path, newClubTables)
+}
+
+// forgetInCopy empties tables in the copy of this database at path.
+func forgetInCopy(ctx context.Context, conn *sql.DB, path string, tables []string) (err error) {
 	one, err := conn.Conn(ctx)
 	if err != nil {
 		return err
@@ -129,7 +134,7 @@ func ForgetInterruptedInCopy(ctx context.Context, conn *sql.DB, path string) (er
 		return err
 	}
 	defer tx.Rollback()
-	for _, t := range newClubTables {
+	for _, t := range tables {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM interrupted_copy.`+t); err != nil {
 			return err
 		}

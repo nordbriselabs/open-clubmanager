@@ -15,6 +15,7 @@ import {
 import PageHeader from '../../components/common/PageHeader';
 import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration/AclForkAlert';
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
+import CreationPending from '../../components/collaboration/CreationPending';
 import InviteWizard from '../../components/collaboration/InviteWizard';
 import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
 import RevokeUnknownWarning from '../../components/collaboration/RevokeUnknownWarning';
@@ -616,6 +617,8 @@ export default function CollaborationSettings() {
         body = <CircularProgress size={24} />;
     } else if (status.mode === 'local') {
         body = <LocalMode />;
+    } else if (status.mode === 'creating') {
+        body = <CreationPending onUndone={() => navigate('/collaboration/create')} />;
     } else if (status.locked) {
         body = <Alert severity="warning">{t('collaboration.errors.LOCKED')}</Alert>;
     } else if (status.mode === 'joining') {

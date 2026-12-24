@@ -34,6 +34,7 @@ const (
 type ClubRef struct {
 	Path string
 	Name string
+	id   string // club_id
 }
 
 // FolderInfo describes a folder the user chose or the app found.
@@ -167,7 +168,7 @@ func readClub(dir string) *ClubRef {
 	if err != nil {
 		return nil
 	}
-	return &ClubRef{Path: dir, Name: g.Name}
+	return &ClubRef{Path: dir, Name: g.Name, id: g.ClubID}
 }
 
 // DetectFolders returns folders of sync clients found in the home directory,

@@ -1274,13 +1274,19 @@ components:
       properties:
         mode:
           type: string
-          enum: [local, joining, member, revoked, recovering]
+          enum: [local, joining, member, revoked, recovering, creating]
           description: |
             recovering: a recovery with the recovery kit on this new device was
             interrupted. Every other action answers 409 `RECOVERY_PENDING`.
             `POST /collaboration/recover` with the same kit and the folder of the
             same club goes on, called as in mode local; for another club it
             answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
+
+            creating: creating a club on this device was interrupted before its
+            recovery kit was shown. Every other action answers 409
+            `CREATION_PENDING`. `POST /collaboration/club/undo` gives the club up;
+            the data stays, and a club can be created again. `storagePath` is
+            the folder that keeps the files of the club, if known.
         locked:
           type: boolean
           description: Device keys exist but are locked until the user who set up collaboration logs in.
@@ -4644,6 +4650,24 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/club/undo:
+    post:
+      tags: [collaboration]
+      summary: Give up a club whose creation was interrupted
+      description: |
+        Only in mode `creating`. Writes a backup next to the database and then
+        removes the local state of the club. No club data and no file in the
+        storage location is deleted; a new club gets another subfolder. 409
+        `UNFINISHED_CLUB_IN_USE`: the storage location holds files of another
+        device for this club; nothing is changed.
+      operationId: undoCollaborationClub
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The device is no longer part of a club and keeps its data.
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/join:
     post:

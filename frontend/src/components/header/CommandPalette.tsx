@@ -59,7 +59,7 @@ export default function CommandPalette({ open, onClose }: Props) {
         }));
         const actions: Entry[] = [
             { id: 'action:new-member', group: t('search.groups.actions'), label: t('search.actions.newMember'), icon: <PersonAddAltOutlined />, run: go('/members?new=1') },
-            ...(status && status.mode !== 'local' && status.mode !== 'recovering' && !status.locked
+            ...(status && status.mode !== 'local' && status.mode !== 'recovering' && status.mode !== 'creating' && !status.locked
                 ? [{ id: 'action:sync', group: t('search.groups.actions'), label: t('search.actions.sync'), icon: <SyncOutlined />, run: () => { void sync(); } }]
                 : []),
         ];

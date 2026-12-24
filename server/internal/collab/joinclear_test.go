@@ -166,10 +166,9 @@ func TestJoinOnMemberChangesNothing(t *testing.T) {
 		if _, err := n.conn.Exec(`DROP TRIGGER stop_here`); err != nil {
 			t.Fatal(err)
 		}
-		mode := n.status(t).Mode
-		n.mustRefuseJoin(t, other, inv.Code, "pw-b", club.ErrAlreadyInClub)
-		if st := n.status(t); st.Mode != mode || st.Mode == ModeRecovering {
-			t.Errorf("mode %s, before %s", st.Mode, mode)
+		n.mustRefuseJoin(t, other, inv.Code, "pw-b", club.ErrCreationPending)
+		if st := n.status(t); st.Mode != ModeCreating {
+			t.Errorf("mode %s", st.Mode)
 		}
 	})
 }

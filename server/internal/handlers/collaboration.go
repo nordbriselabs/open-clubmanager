@@ -58,6 +58,9 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 		{collab.ErrNoDatabase, http.StatusServiceUnavailable, "NO_DATABASE"},
 		{collab.ErrLocked, http.StatusForbidden, "LOCKED"},
 		{club.ErrNoClub, http.StatusConflict, "NO_CLUB"},
+		// Before ErrAlreadyInClub, which it is as well.
+		{club.ErrCreationPending, http.StatusConflict, "CREATION_PENDING"},
+		{club.ErrUnfinishedClubInUse, http.StatusConflict, "UNFINISHED_CLUB_IN_USE"},
 		{club.ErrAlreadyInClub, http.StatusConflict, "ALREADY_IN_CLUB"},
 		{club.ErrRecoveryPending, http.StatusConflict, "RECOVERY_PENDING"},
 		{club.ErrOtherClub, http.StatusConflict, "RECOVERY_OTHER_CLUB"},
@@ -503,6 +506,15 @@ func (a *API) CreateCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, openapi.CreateClubResponse{Path: res.Path, RecoveryKit: res.RecoveryKit})
+}
+
+// UndoCollaborationClub gives up a club whose creation was interrupted.
+func (a *API) UndoCollaborationClub(w http.ResponseWriter, r *http.Request) {
+	if err := a.collab.UndoCreate(r.Context()); err != nil {
+		collabError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) JoinCollaborationClub(w http.ResponseWriter, r *http.Request) {
