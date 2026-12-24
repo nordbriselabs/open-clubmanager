@@ -160,6 +160,29 @@ Afterwards:
 
 You can't remove your own device. There must always be at least one device with the board role.
 
+### Something in the folder prevents the removal
+
+When you remove a device, the app puts new keys into the shared folder that the removed device does not get. If that does not work, it stops and says that the device list was **not changed**.
+
+!!! danger "The device is not removed then"
+    It can go on reading new data until the removal works. Anyone who may write to the folder can cause this on purpose, also the person whose device you want to remove.
+
+Keep to this order:
+
+1. **First take away unauthorised people's access to the folder**, at your cloud provider or in the network. For a lost or stolen device this means: change the password of the cloud account and sign the device out there. Otherwise the obstacle can come back at once.
+2. **Let syncing finish and ask.** Wait until the sync program has finished, and ask the other board members whether they have just changed something in the device list. The folder can then already hold keys your computer knows nothing about yet. Try again after that, and go on only if the message returns.
+3. **Then clear the obstacle.** The message names the entry, for example `keys/members.core/3`. The path starts in the folder of your club ("Open ClubManager – …") in the storage location. What to do depends on the message:
+    - **The entry is "in the way":** delete exactly this entry, nothing else. The club needs the other files under `keys` to read its data. If the entry is a link, delete only the link and not what it leads to.
+    - **There is "no permission" for the entry:** do **not** delete it, because it can hold keys you need. Give your computer read and write permission there again, also for everything in it. If the entry does not belong to the club, the app then skips it by itself.
+    - **The name of the entry contains "�" or ends with "…":** the name has unusual characters or is too long, so it is not shown exactly. Do not delete anything that only has a similar name.
+4. **Wait until the sync program has finished**, and remove the device again. If the message names another entry, repeat step 3.
+
+**On a network drive with permissions for individual people**, someone can create a folder that the others may not open. Then the person who manages the network drive has to release it.
+
+**If the app reports a key file that this device did not write instead**, and trying again does not help, delete nothing under `keys`: there are files that can be keys of the club. Follow steps 1 and 2. If it still does not work, another board member should try it: their computer may already know a newer device list.
+
+The same message can appear when you change a role, admit a device or use the emergency key. The same order helps there too.
+
 ### This computer does not know all changes
 
 When you remove a device, only what **your** computer knows of it by then counts for everyone in the club. Everything else disappears, also for those who already have it. If your computer does not know all changes of the device in an area, the dialog **Remove device** warns you and names the areas. This happens mainly:

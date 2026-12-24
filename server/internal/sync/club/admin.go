@@ -95,7 +95,15 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if c.fork != nil {
 		line = c.fork.Tip(head.Hash()).Line
 	}
-	others := competing(res.Rejected, c.fork, line)
+	// The own accepted chain is one of them where it leaves line: if the fork
+	// is open inside another branch, no branch of the fork holds it.
+	rivals := competing(res.Rejected, c.fork, line)
+	others, known := slices.Clone(rivals), slices.Concat(rivals, line)
+	for _, v := range c.chain {
+		if !slices.ContainsFunc(known, func(o *acl.Version) bool { return o.Sum == v.Sum }) {
+			others = append(others, v)
+		}
+	}
 	if head == nil {
 		return nil, ErrNotMember
 	}
@@ -123,7 +131,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		if gained := gainsRights(head, next, s); lost || gained {
 			rotated, err := c.rotate(ctx, head, next, s, after, gained, others)
 			if err != nil {
-				return nil, err
+				return nil, keyEntryError(err)
 			}
 			jobs = append(jobs, rotated...)
 		}
@@ -139,7 +147,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 					continue
 				}
 				if err != nil {
-					return nil, err
+					return nil, keyEntryError(err)
 				}
 				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k, skipped: skipped})
 			}
@@ -161,10 +169,10 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		return nil, err
 	}
 	if err := c.writeKeys(ctx, jobs); err != nil {
-		return nil, err
+		return nil, keyEntryError(err)
 	}
 	if err := c.checkKeys(ctx, jobs); err != nil {
-		return nil, err
+		return nil, keyEntryError(err)
 	}
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
@@ -186,7 +194,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	if root != nil {
 		for _, r := range after.Rejected {
 			if r.Lost != nil && r.Lost.Author == acl.AuthorRoot &&
-				!slices.ContainsFunc(others, func(o *acl.Version) bool { return o.Sum == r.Lost.Sum }) {
+				!slices.ContainsFunc(rivals, func(o *acl.Version) bool { return o.Sum == r.Lost.Sum }) {
 				c.outvoted = append(c.outvoted, r.Lost)
 			}
 		}

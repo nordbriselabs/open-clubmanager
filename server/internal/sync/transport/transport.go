@@ -33,7 +33,34 @@ var (
 	// directory, also a link that leads nowhere or out of the folder, stands
 	// where a directory of the path belongs. The message names it.
 	ErrBlocked = errors.New("transport: not a directory")
+	// ErrDenied is returned when the permissions of the folder do not allow the
+	// operation. The message names the entry.
+	ErrDenied = errors.New("transport: permission denied")
 )
+
+// EntryError names the entry of the folder an operation failed at.
+type EntryError struct {
+	// Kind is ErrBlocked or ErrDenied.
+	Kind error
+	// Path is relative to the sync root, separated by '/'.
+	Path string
+	// Err is the error of the system, if any.
+	Err error
+}
+
+func (e *EntryError) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("%v: %s", e.Kind, e.Path)
+	}
+	return fmt.Sprintf("%v: %s: %v", e.Kind, e.Path, e.Err)
+}
+
+func (e *EntryError) Unwrap() []error {
+	if e.Err == nil {
+		return []error{e.Kind}
+	}
+	return []error{e.Kind, e.Err}
+}
 
 // FileInfo describes one file.
 type FileInfo struct {
@@ -52,7 +79,8 @@ type Transport interface {
 	// NonDirs returns the names of the direct entries of the directory dir
 	// that are anything but a directory. Unlike List it also reports links
 	// and other special files. A directory that does not exist has none; if
-	// dir itself is no directory, it fails with ErrBlocked.
+	// dir itself or something above it is no directory, it fails with
+	// ErrBlocked.
 	NonDirs(ctx context.Context, dir string) ([]string, error)
 	// Get reads a file. It fails with ErrNotExist also if something other than
 	// a regular file has the name, or something other than a directory stands
@@ -108,7 +136,7 @@ func (m *Memory) NonDirs(_ context.Context, dir string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.files[dir]; ok {
-		return nil, fmt.Errorf("%w: %s", ErrBlocked, dir)
+		return nil, &EntryError{Kind: ErrBlocked, Path: dir}
 	}
 	var out []string
 	for p := range m.files {

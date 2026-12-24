@@ -342,29 +342,30 @@ func TestEpochBlockedMeanwhile(t *testing.T) {
 func TestRevokeFailsClosed(t *testing.T) {
 	errDenied := errors.New("permission denied")
 	for _, kind := range entryKinds {
-		t.Run("in place of the scope/"+kind, func(t *testing.T) {
-			s := newBlockSetup(t)
-			before := s.a.club.Head()
-			dir := s.path("keys/" + string(core))
-			if err := os.Rename(dir, dir+".away"); err != nil {
-				t.Fatal(err)
-			}
-			s.plant(kind, "keys/"+string(core))
-			for range 3 {
-				if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); !errors.Is(err, transport.ErrBlocked) || !strings.Contains(err.Error(), "keys/"+string(core)) {
-					t.Fatalf("got %v", err)
+		for _, at := range []string{"keys", "keys/" + string(core)} {
+			t.Run("in place of "+at+"/"+kind, func(t *testing.T) {
+				s := newBlockSetup(t)
+				before := s.a.club.Head()
+				dir := s.path(at)
+				if err := os.Rename(dir, dir+".away"); err != nil {
+					t.Fatal(err)
 				}
-				s.unchanged(before)
-			}
-			if err := errors.Join(os.Remove(dir), os.Rename(dir+".away", dir)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
-				t.Fatal(err)
-			}
-			s.removed(s.b, 2)
-			s.synced(s.a, s.c)
-		})
+				s.plant(kind, at)
+				for range 3 {
+					_, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil)
+					wantEntry(t, err, ErrKeyEntryBlocked, at)
+					s.unchanged(before)
+				}
+				if err := errors.Join(os.Remove(dir), os.Rename(dir+".away", dir)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+				s.removed(s.b, 2)
+				s.synced(s.a, s.c)
+			})
+		}
 	}
 	t.Run("more epochs than can be skipped", func(t *testing.T) {
 		s := newBlockSetup(t)
@@ -372,22 +373,23 @@ func TestRevokeFailsClosed(t *testing.T) {
 		for e := range uint64(maxSkippedEpochs + 1) {
 			s.plant(entryKinds[e%2], epochDir(core, e+2))
 		}
-		if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); !errors.Is(err, ErrKeyConflict) {
-			t.Fatalf("got %v", err)
-		}
+		// Here each epoch has one entry, so removing the named one is enough.
+		_, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil)
+		wantEntry(t, err, ErrKeyEntryBlocked, epochDir(core, 2))
 		s.unchanged(before)
-		if err := os.Remove(s.path(epochDir(core, 5))); err != nil {
+		if err := os.Remove(s.path(epochDir(core, 2))); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
 			t.Fatal(err)
 		}
-		s.removed(s.b, 5)
+		s.removed(s.b, 2)
 		s.synced(s.a, s.c)
 	})
 	// Repeated more often than epochs can be skipped: none is used up.
 	for name, fault := range map[string]func(s *blockSetup) transport.Transport{
 		"folder not listed":   func(s *blockSetup) transport.Transport { return unlistable{s.a.tr, errDenied} },
+		"epochs not listed":   func(s *blockSetup) transport.Transport { return deniedList{s.a.tr, errDenied} },
 		"folder not writable": func(s *blockSetup) transport.Transport { return failOn(s.a.tr, layout.KeysDir, errDenied) },
 		"no file for a reader": func(s *blockSetup) transport.Transport {
 			return failOn(s.a.tr, layout.KeyPath(core, 2, s.c.dev.ID), errDenied)
@@ -423,6 +425,119 @@ type unlistable struct {
 }
 
 func (u unlistable) NonDirs(context.Context, string) ([]string, error) { return nil, u.err }
+
+// deniedList is a folder in which one of the directories of epochs cannot be
+// read.
+type deniedList struct {
+	transport.Transport
+	err error
+}
+
+func (d deniedList) List(c context.Context, prefix string) ([]transport.FileInfo, error) {
+	if strings.HasPrefix(prefix, layout.KeysDir) {
+		return nil, d.err
+	}
+	return d.Transport.List(c, prefix)
+}
+
+// deniedGet is a folder in which files under part cannot be read.
+type deniedGet struct {
+	transport.Transport
+	part string
+	err  error
+}
+
+func (d deniedGet) GetLimited(c context.Context, p string, limit int64) ([]byte, error) {
+	if strings.Contains(p, d.part) {
+		return nil, d.err
+	}
+	return d.Transport.GetLimited(c, p, limit)
+}
+
+// wantEntry checks that err names entry as the one in the way.
+func wantEntry(t *testing.T, err, kind error, entry string) {
+	t.Helper()
+	var e *KeyEntryError
+	if !errors.As(err, &e) || !errors.Is(err, kind) || e.Entry != entry {
+		t.Fatalf("got %v, want %v: %s", err, kind, entry)
+	}
+}
+
+// On a network drive with permissions per person, whoever creates a directory
+// can keep others out of it. The error names it. What this device cannot look
+// into may hold keys, also of a version that has not arrived yet, so nobody is
+// told to delete it.
+func TestRevokeWithoutPermission(t *testing.T) {
+	denied := func(p string) error {
+		return &transport.EntryError{Kind: transport.ErrDenied, Path: p, Err: os.ErrPermission}
+	}
+	next, scope := epochDir(core, 2), "keys/"+string(core)
+	for name, tc := range map[string]struct {
+		tr    func(tr transport.Transport) transport.Transport
+		entry string
+	}{
+		"next epoch not listed": {func(tr transport.Transport) transport.Transport {
+			return deniedList{tr, denied(next)}
+		}, next},
+		"something in the next epoch not listed": {func(tr transport.Transport) transport.Transport {
+			return deniedList{tr, denied(next + "/x")}
+		}, next + "/x"},
+		"foreign directory not listed": {func(tr transport.Transport) transport.Transport {
+			return deniedList{tr, denied(scope + "/01")}
+		}, scope + "/01"},
+		"used epoch not listed": {func(tr transport.Transport) transport.Transport {
+			return deniedList{tr, denied(epochDir(core, 1))}
+		}, epochDir(core, 1)},
+		"scope not listed": {func(tr transport.Transport) transport.Transport {
+			return unlistable{tr, denied(scope)}
+		}, scope},
+		"next epoch not writable": {func(tr transport.Transport) transport.Transport {
+			return failOn(tr, next, denied(next))
+		}, next},
+		"scope not writable": {func(tr transport.Transport) transport.Transport {
+			return failOn(tr, next, denied(scope))
+		}, scope},
+		"new file not readable": {func(tr transport.Transport) transport.Transport {
+			return deniedGet{tr, next, denied(layout.KeyPath(core, 2, layout.RootRecipient))}
+		}, layout.KeyPath(core, 2, layout.RootRecipient)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newBlockSetup(t)
+			before := s.a.club.Head()
+			s.a.club.tr = tc.tr(s.a.tr)
+			for range 2 {
+				_, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil)
+				wantEntry(t, err, ErrKeyEntryDenied, tc.entry)
+				s.unchanged(before)
+			}
+		})
+	}
+}
+
+// An epoch that another branch uses may hold keys somebody needs, also if its
+// key files are not here yet: nobody is told to delete it.
+func TestEntryOfAnotherBranchIsKept(t *testing.T) {
+	others := []*acl.Version{{ACL: &acl.ACL{Epochs: map[db.Scope]uint64{core: 3}}}}
+	dir := "keys/" + string(core) + "/"
+	for name, tc := range map[string]struct {
+		files []string
+		want  string
+	}{
+		"used epoch":               {[]string{dir + "3/x"}, ""},
+		"later epoch":              {[]string{dir + "4/x"}, dir + "4"},
+		"file in place of one":     {[]string{dir + "3"}, dir + "3"},
+		"two entries of one epoch": {[]string{dir + "4/x", dir + "4/root.age", dir + "04/x"}, dir + "04"},
+	} {
+		var free removable
+		free.add(others, core, tc.files)
+		err := free.tooManyEpochs(core)
+		if tc.want != "" {
+			wantEntry(t, err, ErrKeyEntryBlocked, tc.want)
+		} else if !errors.Is(err, ErrKeyConflict) || errors.Is(err, ErrKeyEntryBlocked) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
 
 // A write error is no reason to use the key of an attempt that a device
 // gaining rights may have read (ADR 0011, section 2).

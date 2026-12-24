@@ -92,6 +92,9 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 		{club.ErrACLFork, http.StatusConflict, "ACL_FORK"},
 		{club.ErrUnknownBranch, http.StatusConflict, "ACL_BRANCH_UNKNOWN"},
 		{acl.ErrLostConcurrent, http.StatusConflict, "ACL_CHANGE_LOST"},
+		// Before ErrKeyConflict, which these can be as well.
+		{club.ErrKeyEntryBlocked, http.StatusConflict, "KEY_ENTRY_BLOCKED"},
+		{club.ErrKeyEntryDenied, http.StatusConflict, "KEY_ENTRY_DENIED"},
 		{club.ErrKeyConflict, http.StatusConflict, "KEY_CONFLICT"},
 		{club.ErrAlreadyListed, http.StatusConflict, "ALREADY_LISTED"},
 		{club.ErrCheckpointReplaced, http.StatusConflict, "CHECKPOINT_REPLACED"},
@@ -130,6 +133,12 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 			if errors.As(err, &fork) {
 				// A new device has no status to read the branches from.
 				out.AclFork = toFork(collab.NewForkInfo(fork.Fork, ""))
+			}
+			var entry *club.KeyEntryError
+			if errors.As(err, &entry) {
+				// Without what was wrapped around it, such as local paths.
+				out.Error = entry.Error()
+				out.FolderEntry = strPtr(entry.Entry)
 			}
 			var loss *club.ChangeLossError
 			if errors.As(err, &loss) {

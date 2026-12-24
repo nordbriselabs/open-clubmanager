@@ -1328,6 +1328,8 @@
             "FOREIGN_FILE": "Security warning: a foreign file is in the folder. This request cannot be approved.",
             "ACL_FORK": "This is not possible right now because there are several device lists. First someone has to decide with the emergency key which one applies.",
             "ACL_BRANCH_UNKNOWN": "The chosen device list no longer exists. Nothing was changed. Please choose again.",
+            "KEY_ENTRY_BLOCKED": "The device list was not changed. If you wanted to remove a device, it is NOT removed and can still read new data. “{{entry}}” in the club folder in the storage location is in the way. First take away unauthorised people's access to the folder. Wait until the sync program has finished, and ask the other board members. Only then delete exactly this entry, nothing else, and try again.",
+            "KEY_ENTRY_DENIED": "The device list was not changed. If you wanted to remove a device, it is NOT removed and can still read new data. This computer has no permission for “{{entry}}” in the club folder in the storage location. First take away unauthorised people's access to the folder. Then give this computer read and write permission there and try again. Do not delete the entry, because it can hold keys the club needs.",
             "KEY_CONFLICT": "There is a key file in the storage location that this device did not write. The device list was therefore not changed. Please try again. If the message returns, check who has access to the folder."
         }
     },
