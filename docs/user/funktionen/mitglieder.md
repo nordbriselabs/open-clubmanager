@@ -60,7 +60,7 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 
 ## Mitglieder löschen und austreten lassen
 
-- **Austritt:** Trage ein Austrittsdatum ein. Das Mitglied bleibt erhalten und zählt in den Statistiken als Austritt.
+- **Austritt:** Trage ein Austrittsdatum ein. Das Mitglied bleibt erhalten und zählt in den Statistiken als Austritt. Open ClubManager löscht ausgetretene Mitglieder nie von selbst: Sind die Aufbewahrungsfristen deines Vereins abgelaufen, musst du sie selbst löschen.
 - **Löschen:** Entfernt das Mitglied vollständig. Nutze das, wenn die Daten nicht mehr aufbewahrt werden müssen (Datenschutz: Daten nicht länger als nötig speichern). Sicherungen und automatisch angelegte Kopien der Datenbank enthalten das Mitglied weiter: deine eigenen Sicherungen, bis du sie löschst, die automatischen Kopien, bis Open ClubManager sie löscht (Kopien vor Updates nach einigen weiteren Updates, siehe [Automatische Sicherung bei Updates](einstellungen.md#automatische-sicherung-bei-updates); die übrigen in der Regel nach 30 Tagen, siehe [Automatisch angelegte Kopien](einstellungen.md#automatisch-angelegte-kopien)).
 
 ## Excel-Import
