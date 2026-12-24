@@ -67,6 +67,12 @@ components:
           items:
             $ref: '#/components/schemas/FieldError'
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        folderEntry:
+          type: string
+          description: |
+            With `KEY_ENTRY_BLOCKED` and `KEY_ENTRY_DENIED`: the entry in the way,
+            relative to the club folder in the storage location, e.g.
+            `keys/members.core/3`.
         lostScopes:
           type: array
           description: |
@@ -4392,6 +4398,10 @@ paths:
           for good. `acceptedUnknownScopes` has to name all of them.
 
         If neither applies, the body can be left out.
+
+        409 with code KEY_ENTRY_BLOCKED or KEY_ENTRY_DENIED: an entry in the
+        storage location keeps the new keys from being written. The device is
+        not removed.
       operationId: revokeCollaborationDevice
       security:
         - bearerAuth: []
