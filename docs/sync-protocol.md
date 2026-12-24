@@ -790,6 +790,25 @@ the current database is then refused, and an older copy raised to them can use a
   epochs are skipped; beyond that the change fails. Nothing is ever encrypted
   with the key of a skipped epoch (one that no version of the chain has as its
   current epoch), so a device that lacks it can still grant read on `S`.
+- **Blocked epochs.** Anything but a directory in place of `keys/<S>/<e>`, for
+  example a file or a link, makes epoch `e` occupied like a file in it. It is
+  skipped, and nothing there is deleted or replaced. Key files of a **skipped**
+  epoch that cannot be written are left out, also for new readers. Every file of
+  the **new current** epoch, and of every epoch that was in use, is still
+  required: without it nothing is published. An entry that gets in the way after
+  the epoch was chosen fails the change, and the next attempt takes another
+  epoch. Any other error, such as a full disk, a missing permission or a folder
+  that cannot be reached, stops the change without using up an epoch, except
+  where the next point asks for a new key. A reader treats a blocked path as a
+  missing key file: it does not stop the sync, and only a scope whose used epoch
+  is affected waits.
+  **Limits:** whoever may write to the folder can still hold up a new epoch, and
+  so a removal, e.g. with entries under more than 64 epochs or in place of
+  `keys/<S>` itself. The change then fails, the device is **not** removed, and it
+  goes on reading. The way out is to withdraw that person's access to the folder
+  first and then to remove the entries. App versions from before this rule cannot
+  start an epoch past a blocked one, and as readers stop the whole sync at a
+  file in its place.
 - **Missing keys at the start.** Before a device starts or rebuilds a scope of
   its enrollment checkpoint, it needs the key of every epoch up to the current
   one, except of skipped ones. The key of any other epoch that is missing or
@@ -2641,12 +2660,19 @@ written since then. The device cannot detect this
 type Transport interface {
     // List returns the files under prefix, in any order.
     List(ctx context.Context, prefix string) ([]FileInfo, error)
+    // NonDirs names the direct entries of dir that are no directories, also
+    // links, which List leaves out. It fails with ErrBlocked if dir itself is
+    // no directory (§9, blocked epochs).
+    NonDirs(ctx context.Context, dir string) ([]string, error)
+    // Get fails with ErrNotExist also if the path is blocked by something
+    // that is no directory, or is no regular file.
     Get(ctx context.Context, path string) ([]byte, error)
     // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
     // larger file; it stops after limit+1 bytes, also when the file grew after
     // List (used for files with a size limit, e.g. checkpoints, ADR 0005).
     GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
-    // Create writes a new file. It MUST fail with ErrExists if the path exists.
+    // Create writes a new file. It MUST fail with ErrExists if the path exists,
+    // and with ErrBlocked if something else stands in place of a directory.
     Create(ctx context.Context, path string, data []byte) error
     // Delete is used only for compaction and join requests.
     Delete(ctx context.Context, path string) error

@@ -29,6 +29,10 @@ var (
 	// ErrTooLarge is returned by GetLimited when the file has more bytes
 	// than the limit.
 	ErrTooLarge = errors.New("transport: file larger than the limit")
+	// ErrBlocked is returned by Create and NonDirs when something that is no
+	// directory, also a link that leads nowhere or out of the folder, stands
+	// where a directory of the path belongs. The message names it.
+	ErrBlocked = errors.New("transport: not a directory")
 )
 
 // FileInfo describes one file.
@@ -45,12 +49,22 @@ type Transport interface {
 	// against the full relative path, so "acl/" lists the ACL directory and
 	// "" lists everything.
 	List(ctx context.Context, prefix string) ([]FileInfo, error)
+	// NonDirs returns the names of the direct entries of the directory dir
+	// that are anything but a directory. Unlike List it also reports links
+	// and other special files. A directory that does not exist has none; if
+	// dir itself is no directory, it fails with ErrBlocked.
+	NonDirs(ctx context.Context, dir string) ([]string, error)
+	// Get reads a file. It fails with ErrNotExist also if something other than
+	// a regular file has the name, or something other than a directory stands
+	// where a directory of the path belongs.
 	Get(ctx context.Context, path string) ([]byte, error)
 	// GetLimited reads a file of at most limit bytes. It stops reading after
 	// limit+1 bytes and fails with ErrTooLarge for a larger file, so a file
 	// that grows between List and the read cannot exhaust memory.
 	GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
-	// Create writes a new file. It MUST fail with ErrExists if the path exists.
+	// Create writes a new file. It MUST fail with ErrExists if the path exists,
+	// and with ErrBlocked if no directory can be made for it because something
+	// else has its name.
 	Create(ctx context.Context, path string, data []byte) error
 	// Delete is used only for the deletions of §6 (compaction, join
 	// requests, invite markers, enrollment checkpoints and completion
@@ -82,6 +96,24 @@ func (m *Memory) List(_ context.Context, prefix string) ([]FileInfo, error) {
 	for _, p := range slices.Sorted(maps.Keys(m.files)) {
 		if strings.HasPrefix(p, prefix) {
 			out = append(out, FileInfo{Path: p, Size: int64(len(m.files[p]))})
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) NonDirs(_ context.Context, dir string) ([]string, error) {
+	if err := CheckPath(dir); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.files[dir]; ok {
+		return nil, fmt.Errorf("%w: %s", ErrBlocked, dir)
+	}
+	var out []string
+	for p := range m.files {
+		if name, ok := strings.CutPrefix(p, dir+"/"); ok && !strings.Contains(name, "/") {
+			out = append(out, name)
 		}
 	}
 	return out, nil

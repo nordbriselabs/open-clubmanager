@@ -45,15 +45,16 @@ func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
 
 // rotate gives scope s of next, which follows head, a new current epoch with
 // a key only readers get: the first epoch after head's without any file in
-// the folder. Files under an earlier one belong to a branch the root key
-// decided against, to an aborted attempt or to somebody else; they stay as
-// they are, and key_checks gets an entry for each such epoch, which no ACL
-// version ever has as its current one. The only occupied epoch used again is
-// one holding nothing but this device's own files of an aborted attempt for
-// readers that all remain. Nobody can tell who knows its key by now, so it is
-// not used if a device gains rights on s in next (gained, see gainsRights), nor
-// if one may have since: only while the epoch the attempt was made under, its
-// base, is the current one of head (ADR 0011 section 2).
+// the folder, or anything else in place of its directory. What lies under an
+// earlier one belongs to a branch the root key decided against, to an aborted
+// attempt or to somebody else; it stays as it is, and key_checks gets an entry
+// for each such epoch, which no ACL version ever has as its current one. The
+// only occupied epoch used again is one holding nothing but this device's own
+// files of an aborted attempt for readers that all remain. Nobody can tell who
+// knows its key by now, so it is not used if a device gains rights on s in next
+// (gained, see gainsRights), nor if one may have since: only while the epoch
+// the attempt was made under, its base, is the current one of head (ADR 0011
+// section 2).
 //
 // lost are the known versions outside the chain. The keys and the exact
 // texts of the current epoch's files are stored before rotate returns the
@@ -117,7 +118,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		}
 		checks = append(checks, keys.Check(s, e, k))
 		for _, id := range ids {
-			jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: recipients[id], key: slices.Clone(k)})
+			jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: recipients[id], key: slices.Clone(k), skipped: true})
 		}
 		clear(k)
 	}
@@ -162,14 +163,23 @@ func wipeJobs(jobs []keyJob) {
 }
 
 // epochFiles lists the files under keys/<s>/ by epoch, whatever their names:
-// also a conflict copy shows that somebody used the epoch.
+// also a conflict copy shows that somebody used the epoch. An epoch whose own
+// name is taken by something other than a directory (blockedEpochs) has that
+// name in its list, which is never the path of a key file.
 func (c *Club) epochFiles(ctx context.Context, s db.Scope) (map[uint64][]string, error) {
-	prefix := "keys/" + string(s) + "/"
+	blocked, err := c.blockedEpochs(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	prefix := scopeDir(s) + "/"
 	files, err := c.tr.List(ctx, prefix)
 	if err != nil {
 		return nil, err
 	}
 	out := map[uint64][]string{}
+	for e, name := range blocked {
+		out[e] = append(out[e], prefix+name)
+	}
 	for _, f := range files {
 		dir, _, _ := strings.Cut(strings.TrimPrefix(f.Path, prefix), "/")
 		if e, err := strconv.ParseUint(dir, 10, 64); err == nil {
@@ -177,6 +187,31 @@ func (c *Club) epochFiles(ctx context.Context, s db.Scope) (map[uint64][]string,
 		}
 	}
 	return out, nil
+}
+
+func scopeDir(s db.Scope) string { return strings.TrimSuffix(layout.KeysDir, "/") + "/" + string(s) }
+
+// blockedEpochs returns the epochs of s for which no key file can be written
+// or relied on, because the folder has something other than a directory, e.g. a
+// file or a link, in place of keys/<s>/<epoch>, with the name of that entry.
+func (c *Club) blockedEpochs(ctx context.Context, s db.Scope) (map[uint64]string, error) {
+	names, err := c.tr.NonDirs(ctx, scopeDir(s))
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint64]string{}
+	for _, name := range names {
+		if e, err := strconv.ParseUint(name, 10, 64); err == nil {
+			out[e] = name
+		}
+	}
+	return out, nil
+}
+
+// blockedError is the error for a new current epoch that something got in the
+// way of after it was chosen. The next attempt finds it occupied.
+func blockedError(s db.Scope, name string) error {
+	return fmt.Errorf("%w: %w: %s/%s", ErrKeyConflict, transport.ErrBlocked, scopeDir(s), name)
 }
 
 // localKey holds this device's copies of one scope key, unwrapped.
@@ -343,13 +378,45 @@ func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (texts map[s
 // written by an earlier attempt, belongs to a device that had the key
 // before, or lies under a skipped epoch, and is left alone. Its reader
 // checks it against key_checks.
+//
+// Nobody needs the key of a skipped epoch, so its files are left out if they
+// cannot be written, whatever the reason: nothing in the folder may stop a
+// change there. Every other file has to be written.
 func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
+	blocked := map[db.Scope]map[uint64]string{}
 	for _, j := range jobs {
-		var err error
-		if j.wrapped != nil {
-			err = c.tr.Create(ctx, layout.KeyPath(j.scope, j.epoch, j.recipient), j.wrapped)
-		} else {
-			err = writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if j.wrapped == nil && !j.skipped {
+			if err := writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key); err != nil && !errors.Is(err, transport.ErrExists) {
+				return err
+			}
+			continue
+		}
+		// Create would follow a link to another directory of the folder.
+		if blocked[j.scope] == nil {
+			var err error
+			if blocked[j.scope], err = c.blockedEpochs(ctx, j.scope); err != nil {
+				if j.skipped {
+					continue
+				}
+				return err
+			}
+		}
+		name, isBlocked := blocked[j.scope][j.epoch]
+		if j.skipped {
+			if !isBlocked {
+				_ = writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key)
+			}
+			continue
+		}
+		if isBlocked {
+			return blockedError(j.scope, name)
+		}
+		err := c.tr.Create(ctx, layout.KeyPath(j.scope, j.epoch, j.recipient), j.wrapped)
+		if errors.Is(err, transport.ErrBlocked) {
+			return fmt.Errorf("%w: %w", ErrKeyConflict, err)
 		}
 		if err != nil && !errors.Is(err, transport.ErrExists) {
 			return err
@@ -362,11 +429,24 @@ func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
 // ErrKeyConflict unless each is byte for byte the one this device wrote. It
 // runs directly before the ACL version that commits to their keys is
 // published. The stored texts of an epoch that fails are forgotten, so the
-// next attempt skips it (rotate).
+// next attempt skips it (rotate). An epoch whose directory was replaced by a
+// link fails as well, even if the files can be read through it: whoever placed
+// it can lead it elsewhere at any time.
 func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
+	checked := map[db.Scope]bool{}
 	for _, j := range jobs {
 		if j.wrapped == nil {
 			continue
+		}
+		if !checked[j.scope] {
+			blocked, err := c.blockedEpochs(ctx, j.scope)
+			if err != nil {
+				return err
+			}
+			if name, ok := blocked[j.epoch]; ok {
+				return blockedError(j.scope, name)
+			}
+			checked[j.scope] = true
 		}
 		path := layout.KeyPath(j.scope, j.epoch, j.recipient)
 		same, err := c.sameFile(ctx, path, j.wrapped)

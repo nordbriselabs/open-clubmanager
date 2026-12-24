@@ -54,11 +54,10 @@ status.
 - Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
   branch if the device has it and a known version of that branch commits to it,
   else for one it has from an aborted attempt or creates. Free paths under the epoch are
-  written, occupied ones left alone; one that cannot be written is left out as soon as
-  #626 is implemented
-  ([ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md), section 3). No ACL version has a skipped epoch as its
-  current one, so nothing is ever encrypted with its key, and a device without
-  that key can still admit readers.
+  written, occupied ones left alone; one that cannot be written is left out (addendum
+  below). No ACL version has a skipped epoch as its current one, so nothing is
+  ever encrypted with its key, and a device without that key can still admit
+  readers.
 - The exact text of every file of the current epoch is stored locally before it
   is written, and read back directly before the ACL version is published. If
   one differs or is missing, nothing is published, and the device remembers
@@ -75,6 +74,26 @@ status.
 
 §8.2 rule 4 already allows epochs to grow by more than one, so older app
 versions accept these ACL versions.
+
+**Addendum (#626): something else in place of the epoch's directory.** A file or
+a link named `keys/<S>/<e>` stopped every removal, because either the files of
+the skipped epoch or those of the new one could not be written.
+
+- Such an epoch counts as occupied, also with a link that leads to a directory:
+  whoever placed it can change where it leads. Nothing is removed or replaced.
+- Files of a **skipped** epoch that cannot be written are left out, whatever the
+  error, in the version that skips it and for every later reader
+  ([ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md), section 3).
+  Nobody needs that key. Reading a blocked path is like a missing file, so
+  leaving a file out stops no other device.
+- The **new current** epoch stays strict: all its files are written and read
+  back, and its name is checked once more before publishing. A removal never
+  goes on without the new epoch.
+- Errors of the folder other than such an entry use up no epoch, or repeating
+  would reach the limit of 64. Section 2 of
+  [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md) comes first: if
+  a device gains rights, an attempt that left files is not used again.
+- The file format and the rules for accepting an ACL version stay the same.
 
 ### 3. Data applied on a branch that lost (addendum, #513)
 
@@ -191,9 +210,9 @@ wrong branch for good. They wait closed, and only joining again helped.
 - An app version from before this decision needs the keys of all epochs to
   admit a reader. If it lacks the key of a skipped one, it has to be updated.
 - Someone with write access to the folder can force skipped epochs, and with
-  files under more than 64 epochs stop revocations until these files are
-  removed. Such a person can also delete the club's files; nothing is
-  disclosed.
+  entries under more than 64 epochs, or one in place of `keys/<S>`, stop
+  revocations until these are removed. Such a person can also delete the club's
+  files. The device that should be removed goes on reading until then.
 - A file that a cloud client replaces only **after** the ACL version was
   published is not detected by its author. Its recipient reports a wrong key.
 - The check covers what the folder shows on this device. Files of another
