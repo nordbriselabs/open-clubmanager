@@ -446,9 +446,7 @@ func TestRestampThroughLink(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
 	linkDir := t.TempDir()
 	link := filepath.Join(linkDir, "club.db")
-	if err := os.Symlink(dbPath, link); err != nil {
-		t.Skipf("no symbolic links: %v", err)
-	}
+	symlink(t, dbPath, link)
 	writeCopies(t, dir, map[string]string{restoreFailedName(in2090): "database"})
 	writeCopies(t, linkDir, map[string]string{restoreFailedName(in2090) + "-wal": "wal"})
 
@@ -464,9 +462,7 @@ func TestRestampNeverRenamesTheDatabase(t *testing.T) {
 	dbPath := filepath.Join(dir, restoreOldName(in2090))
 	createFiles(t, dir, filepath.Base(dbPath), filepath.Base(dbPath)+"-wal")
 	link := filepath.Join(dir, "club.db")
-	if err := os.Symlink(dbPath, link); err != nil {
-		t.Skipf("no symbolic links: %v", err)
-	}
+	symlink(t, dbPath, link)
 	_, _, conn := expiryEnv(t)
 	note := filepath.Base(dbPath) + restampInfix + expiryNow.Format(copyStampLayout)
 	createFiles(t, dir, note)
