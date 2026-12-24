@@ -11,7 +11,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 ### Was ändert sich?
 
-Bisher zeigte die Mitgliederverwaltung die Bankdaten der Mitglieder jedem Konto, wenn das Gerät sie sehen durfte. Ohne Zusammenarbeit war das immer so. Ab dieser Version sehen und ändern sie nur noch **Administrator** und **Kassenwart**. Speichert ein anderes Konto ein Mitglied, bleiben die Bankdaten unverändert. Die [Datenauskunft](../funktionen/mitglieder.md#datenauskunft-dsgvo) enthält auch Bankdaten. Sie erstellt nur noch ein **Administrator**, nicht mehr der Schriftführer.
+Bisher zeigte die Mitgliederverwaltung die Bankdaten der Mitglieder jedem Konto, wenn das Gerät sie sehen durfte. Ohne Zusammenarbeit war das immer so. Ab dieser Version sehen und ändern sie nur noch **Administrator** und **Kassenwart**. Speichert ein anderes Konto ein Mitglied, bleiben die Bankdaten unverändert. Auch die [gemeinsame Bankverbindung](../funktionen/haushalte.md#gemeinsame-bankverbindung) eines Haushalts schalten nur noch diese beiden Rollen ein. Die [Datenauskunft](../funktionen/mitglieder.md#datenauskunft-dsgvo) enthält auch Bankdaten. Sie erstellt nur noch ein **Administrator**, nicht mehr der Schriftführer.
 
 ### Vor dem Update
 

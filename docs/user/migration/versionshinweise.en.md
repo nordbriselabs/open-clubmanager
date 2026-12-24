@@ -11,7 +11,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 ### What changes?
 
-Until now, the member management showed the members' bank details to every account if the device was allowed to see them. Without collaboration, that was always the case. From this version on, only **Administrator** and **Treasurer** see and change them. When another account saves a member, the bank details stay unchanged. The [data export](../funktionen/mitglieder.md#data-export-gdpr) contains bank details too. Only an **Administrator** can create it now, no longer the secretary.
+Until now, the member management showed the members' bank details to every account if the device was allowed to see them. Without collaboration, that was always the case. From this version on, only **Administrator** and **Treasurer** see and change them. When another account saves a member, the bank details stay unchanged. Only these two roles can now switch on the [shared bank details](../funktionen/haushalte.md#shared-bank-details) of a household, too. The [data export](../funktionen/mitglieder.md#data-export-gdpr) contains bank details too. Only an **Administrator** can create it now, no longer the secretary.
 
 ### Before the update
 

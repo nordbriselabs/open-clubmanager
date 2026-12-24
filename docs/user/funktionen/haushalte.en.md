@@ -15,9 +15,31 @@ Group members who live together or pay together into a household, typically for 
 2. Enter a name, e.g. "Miller family".
 3. Select the members. A member can only belong to **one** household.
 4. Choose the **main payer**. They pay the fees for the whole household (e.g. by direct debit).
-5. Optional: **Shared address** and/or **Shared bank details**. The main payer's details are then used for all members of the household. If one member's address changes, it changes for all.
+5. Optional: **Shared address**. The main payer's address is then used for all members of the household. If one member's address changes, it changes for all.
+6. Optional: **Shared bank details**, see below.
 
 Deleting a household keeps its members.
+
+## Shared bank details
+
+Only an account with the [role](../erste-schritte/rollen.md) **Administrator** or **Treasurer** can switch them on. With [collaboration](../zusammenarbeit/index.md), the device must also be allowed to change members and bank details (device role "Board").
+
+Open ClubManager takes over the main payer's bank details (account holder, IBAN, BIC, bank, mandate date) only in these cases:
+
+| Change | Who gets the main payer's bank details? |
+|---|---|
+| Switching on shared bank details | all other members of the household |
+| Choosing or changing the main payer | all other members of the household |
+| Adding a member | only the new member |
+
+!!! warning "Previous bank details are replaced"
+    If a member who gets the bank details already has their own, these are overwritten. Each member keeps their mandate reference.
+
+If there is no main payer or they have no IBAN, all bank details stay as they are. Saving a household never deletes bank details. They also stay unchanged when you rename the household or switch off the sharing.
+
+If an administrator or treasurer changes or deletes the bank details of **one member** while they are shared, that applies to the whole household. Other changes to the member, e.g. to the comment, do not transfer any bank details.
+
+**Without the right to change bank details** (e.g. as secretary), you can rename a household with shared bank details, share the address and remove members other than the main payer. You can add members and change the main payer only once you have switched off the shared bank details. All bank details are kept when you do. After that, only an administrator or treasurer can switch them on again.
 
 ## When the main payer leaves
 
