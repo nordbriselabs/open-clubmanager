@@ -197,6 +197,7 @@ interface ErrorBody {
     code?: string;
     error?: string;
     aclFork?: AccessListFork;
+    folderEntry?: string;
     lostScopes?: string[];
     unknownScopes?: string[];
     unreadableScopes?: string[];
@@ -219,8 +220,14 @@ export interface SyncConflict {
 
 /** Error with the stable code the backend sends (e.g. LOCAL_DATA, WRONG_SAFETY_CODE). */
 export class CollaborationError extends Error {
-    /** `aclFork`: with ACL_FORK, the branches to choose from. `loss`: with REVOKE_LOSES_CHANGES, the areas. */
-    constructor(public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss) {
+    /**
+     * `aclFork`: with ACL_FORK, the branches to choose from. `loss`: with REVOKE_LOSES_CHANGES, the areas.
+     * `folderEntry`: with KEY_ENTRY_BLOCKED and KEY_ENTRY_DENIED, the entry in the club folder.
+     */
+    constructor(
+        public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss,
+        public folderEntry?: string,
+    ) {
         super(message);
     }
 }
@@ -231,7 +238,7 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     } catch (e) {
         if (axios.isAxiosError(e)) {
             const data = e.response?.data as ErrorBody | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data);
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry);
         }
         throw e;
     }

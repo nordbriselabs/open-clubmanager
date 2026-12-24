@@ -85,9 +85,18 @@ components:
             not part of this spec) answers 409 when the database was switched
             while the backup was being checked; neither database file was
             changed, and the backup has to be restored again.
+            `KEY_ENTRY_BLOCKED`: a change of the device list (409) needs key
+            files, and the entry `folderEntry` of the storage location stands in
+            their way. The device list was not changed; a device that was to be
+            removed is still a member. First the access of unauthorised persons
+            to the folder has to be withdrawn, then the entry deleted, then the
+            change repeated.
+            `KEY_ENTRY_DENIED`: as before, but this computer lacks the
+            permission to read or write `folderEntry`, which the club needs. The
+            permissions have to be restored; the entry must not be deleted.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
             DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
-            RESTORE_DATABASE_SWITCHED]
+            RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED]
         error:
           type: string
         fields:
@@ -96,6 +105,12 @@ components:
           items:
             $ref: '#/components/schemas/FieldError'
         aclFork: { $ref: '#/components/schemas/AccessListFork' }
+        folderEntry:
+          type: string
+          description: |
+            With `KEY_ENTRY_BLOCKED` and `KEY_ENTRY_DENIED`: the entry in the way,
+            relative to the club folder in the storage location, e.g.
+            `keys/members.core/3`.
         lostScopes:
           type: array
           description: |
@@ -4933,6 +4948,10 @@ paths:
           for good. `acceptedUnknownScopes` has to name all of them.
 
         If neither applies, the body can be left out.
+
+        409 with code KEY_ENTRY_BLOCKED or KEY_ENTRY_DENIED: an entry in the
+        storage location keeps the new keys from being written. The device is
+        not removed.
       operationId: revokeCollaborationDevice
       security:
         - bearerAuth: []

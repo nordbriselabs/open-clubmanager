@@ -21,7 +21,7 @@ export function useErrorText(): (e: unknown) => string {
     return (e: unknown) => {
         if (e instanceof CollaborationError) {
             const key = `collaboration.errors.${e.code}`;
-            if (i18n.exists(key)) return t(key);
+            if (i18n.exists(key)) return t(key, { entry: e.folderEntry });
             return t('collaboration.errors.default', { message: e.message });
         }
         // Plain API calls (members, groups, ...) fail with an Axios error; use the

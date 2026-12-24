@@ -141,4 +141,5 @@ Diesen Hinweis zeigt ein Gerät, das bis zur Entscheidung einer anderen Liste ge
 | „Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen“ | [noch einmal starten](#die-wiederherstellung-wurde-unterbrochen), mit demselben Schlüssel und Ordner |
 | „Dieser Ordner gehört zu einem anderen Verein als die begonnene Wiederherstellung“ | den Ordner vom ersten Mal wählen |
 | „Dieses Gerät ist in der Geräteliste entfernt“ | den Notfallschlüssel auf einem Gerät verwenden, das noch Zugriff hat |
+| „Im Vereinsordner am Speicherort ist … im Weg“ oder „fehlt … die Berechtigung“ | nichts wurde geändert; [in dieser Reihenfolge vorgehen](personen-geraete.md#etwas-im-ordner-verhindert-das-entfernen) |
 | „Im Speicherort liegt eine Schlüsseldatei, die nicht von diesem Gerät stammt“ | noch einmal versuchen; kommt die Meldung wieder, prüfen, wer auf den Ordner zugreifen kann |

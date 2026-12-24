@@ -54,7 +54,7 @@ func (l *LocalFolder) List(ctx context.Context, prefix string) ([]FileInfo, erro
 			if errors.Is(err, fs.ErrNotExist) && p == dir {
 				return fs.SkipAll
 			}
-			return err
+			return denied(p, err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -67,7 +67,7 @@ func (l *LocalFolder) List(ctx context.Context, prefix string) ([]FileInfo, erro
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // removed while listing
 			}
-			return err
+			return denied(p, err)
 		}
 		out = append(out, FileInfo{Path: p, Size: info.Size(), ModTime: info.ModTime()})
 		return nil
@@ -83,26 +83,28 @@ func (l *LocalFolder) NonDirs(_ context.Context, dir string) ([]string, error) {
 		return nil, err
 	}
 	info, err := l.root.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
+		// Also of a dir that does not exist: a directory made for it would
+		// appear wherever a dead link above it leads.
 		if at := l.obstacle(path.Dir(dir)); at != "" {
-			return nil, fmt.Errorf("%w: %s", ErrBlocked, at)
+			return nil, &EntryError{Kind: ErrBlocked, Path: at}
 		}
-		return nil, err
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, denied(dir, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: %s", ErrBlocked, dir)
+		return nil, &EntryError{Kind: ErrBlocked, Path: dir}
 	}
 	d, err := l.root.OpenFile(dir, os.O_RDONLY|openNonblock, 0)
 	if err != nil {
-		return nil, err
+		return nil, denied(dir, err)
 	}
 	defer d.Close()
 	entries, err := d.ReadDir(-1)
 	if err != nil {
-		return nil, err
+		return nil, denied(dir, err)
 	}
 	var out []string
 	for _, e := range entries {
@@ -111,6 +113,25 @@ func (l *LocalFolder) NonDirs(_ context.Context, dir string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// denied names the entry p in err if err is about missing permissions, and
+// returns any other error as it is.
+func denied(p string, err error) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return &EntryError{Kind: ErrDenied, Path: p, Err: err}
+}
+
+// existing returns the longest part of dir that can be seen, or "." if none.
+func (l *LocalFolder) existing(dir string) string {
+	for ; dir != "."; dir = path.Dir(dir) {
+		if _, err := l.root.Lstat(dir); err == nil {
+			break
+		}
+	}
+	return dir
 }
 
 // obstacle returns the first part of dir that exists and is no directory, or
@@ -203,7 +224,7 @@ func (l *LocalFolder) openRegular(p string) (*os.File, error) {
 		if l.obstacle(path.Dir(p)) != "" || l.notFile(p) {
 			return nil, fmt.Errorf("%w: %s: %w", ErrNotExist, p, err)
 		}
-		return nil, err
+		return nil, denied(p, err)
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -229,8 +250,9 @@ func (l *LocalFolder) Create(_ context.Context, p string, data []byte) error {
 	err := l.create(p, data)
 	if err != nil && !errors.Is(err, ErrExists) {
 		if at := l.obstacle(path.Dir(p)); at != "" {
-			return fmt.Errorf("%w: %s: %w", ErrBlocked, at, err)
+			return &EntryError{Kind: ErrBlocked, Path: at, Err: err}
 		}
+		return denied(l.existing(path.Dir(p)), err)
 	}
 	return err
 }

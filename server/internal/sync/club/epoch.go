@@ -85,6 +85,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	defer tx.Rollback()
 	readable := head.Perm(c.dev.ID, s).CanRead()
 	e, own := head.Epochs[s]+1, false
+	removable := "" // an entry whose removal frees one of the skipped epochs
 	for ; ; e++ {
 		local, err := localKeys(ctx, tx, s, e)
 		if err != nil {
@@ -110,7 +111,10 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 			}
 		}
 		if e-head.Epochs[s] > maxSkippedEpochs {
-			return jobs, fmt.Errorf("%w: more than %d epochs of %s are occupied", ErrKeyConflict, maxSkippedEpochs, s)
+			return jobs, tooManyEpochs(s, removable)
+		}
+		if removable == "" && (local.draft == nil || len(texts) > 0) {
+			removable = removableEntry(lost, s, occupied[e])
 		}
 		k, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
 		if err != nil {
@@ -211,7 +215,7 @@ func (c *Club) blockedEpochs(ctx context.Context, s db.Scope) (map[uint64]string
 // blockedError is the error for a new current epoch that something got in the
 // way of after it was chosen. The next attempt finds it occupied.
 func blockedError(s db.Scope, name string) error {
-	return fmt.Errorf("%w: %w: %s/%s", ErrKeyConflict, transport.ErrBlocked, scopeDir(s), name)
+	return fmt.Errorf("%w: %w", ErrKeyConflict, &transport.EntryError{Kind: transport.ErrBlocked, Path: scopeDir(s) + "/" + name})
 }
 
 // localKey holds this device's copies of one scope key, unwrapped.

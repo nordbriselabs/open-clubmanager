@@ -31,6 +31,33 @@ func TestCollabErrorRoleLosesWrite(t *testing.T) {
 	}
 }
 
+// An entry in the shared folder that stops a removal reaches the UI with its
+// path in the club folder and nothing about this computer (issue #626).
+func TestCollabErrorKeyEntry(t *testing.T) {
+	system := errors.New("open /home/anna/club/keys: permission denied")
+	for _, tc := range []struct {
+		err   error
+		code  string
+		entry string
+	}{
+		// Of an entry that got in the way meanwhile, or of too many epochs.
+		{&club.KeyEntryError{Kind: club.ErrKeyEntryBlocked, Entry: "keys/finance/3", Err: errors.Join(club.ErrKeyConflict, system)}, "KEY_ENTRY_BLOCKED", "keys/finance/3"},
+		{&club.KeyEntryError{Kind: club.ErrKeyEntryDenied, Entry: "keys/finance", Err: system}, "KEY_ENTRY_DENIED", "keys/finance"},
+		{&club.KeyEntryError{Kind: club.ErrKeyEntryBlocked, Entry: "keys/finance/a\nb\u202ec", Err: system}, "KEY_ENTRY_BLOCKED", "keys/finance/a\ufffdb\ufffdc"},
+	} {
+		rec := httptest.NewRecorder()
+		collabError(rec, fmt.Errorf("revoke: %w", tc.err))
+		var e openapi.ErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusConflict || e.Code == nil || *e.Code != tc.code || e.FolderEntry == nil || *e.FolderEntry != tc.entry ||
+			!strings.Contains(e.Error, tc.entry) || strings.Contains(rec.Body.String(), "anna") {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body)
+		}
+	}
+}
+
 // Every reason an approval fails for reaches the UI as a stable code; the
 // message of a reason in one scope names that scope.
 func TestCollabErrorApproval(t *testing.T) {

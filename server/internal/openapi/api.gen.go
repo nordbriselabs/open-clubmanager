@@ -971,6 +971,11 @@ type ErrorResponse struct {
 	// Fields The problems per field of a `VALIDATION_FAILED` response.
 	Fields *[]FieldError `json:"fields,omitempty"`
 
+	// FolderEntry With `KEY_ENTRY_BLOCKED` and `KEY_ENTRY_DENIED`: the entry in the way,
+	// relative to the club folder in the storage location, e.g.
+	// `keys/members.core/3`.
+	FolderEntry *string `json:"folderEntry,omitempty"`
+
 	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
 	// §4.1) in which removing the device would discard all its earlier
 	// changes.

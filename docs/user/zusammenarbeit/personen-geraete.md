@@ -160,6 +160,25 @@ Danach gilt:
 
 Dein eigenes Gerät kannst du nicht entfernen. Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.
 
+### Etwas im Ordner verhindert das Entfernen
+
+Beim Entfernen legt die App neue Schlüssel in den gemeinsamen Ordner, die das entfernte Gerät nicht bekommt. Geht das nicht, bricht sie ab und meldet, dass die Geräteliste **nicht geändert** wurde.
+
+!!! danger "Das Gerät ist dann nicht entfernt"
+    Es kann neue Daten weiter lesen, bis das Entfernen klappt. Wer in den Ordner schreiben darf, kann das absichtlich verursachen, auch die Person, deren Gerät ihr entfernen wollt.
+
+Haltet diese Reihenfolge ein:
+
+1. **Zuerst unbefugten Personen den Zugriff auf den Ordner entziehen**, beim Cloud-Anbieter oder im Netzwerk. Bei einem verlorenen oder gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden. Sonst kann das Hindernis gleich wiederkommen.
+2. **Dann das Hindernis beseitigen.** Die Meldung nennt den Eintrag, zum Beispiel `keys/members.core/3`. Der Pfad beginnt im Ordner eures Vereins („Open ClubManager – …“) am Speicherort. Was zu tun ist, hängt von der Meldung ab:
+    - **Der Eintrag ist „im Weg“:** Löscht genau diesen Eintrag, nichts anderes. Die übrigen Dateien unter `keys` braucht der Verein, um seine Daten zu lesen. Ist der Eintrag eine Verknüpfung, löscht nur sie und nicht ihr Ziel.
+    - **Die „Berechtigung“ für den Eintrag fehlt:** Löscht ihn **nicht**, denn darin können Schlüssel liegen, die ihr braucht. Gebt eurem Computer dort wieder Lese- und Schreibrechte.
+3. **Warten, bis das Sync-Programm fertig ist**, und das Gerät noch einmal entfernen. Nennt die Meldung einen anderen Eintrag, wiederholt Schritt 2.
+
+**Auf einem Netzlaufwerk mit Rechten für einzelne Personen** kann jemand einen Ordner anlegen, den die anderen nicht öffnen oder löschen dürfen. Dann muss ihn die Person löschen oder freigeben, die das Netzlaufwerk verwaltet.
+
+Dieselbe Meldung kann erscheinen, wenn du eine Rolle änderst, ein Gerät aufnimmst oder den Notfallschlüssel verwendest. Auch dann hilft diese Reihenfolge.
+
 ### Dieser Computer kennt nicht alle Änderungen
 
 Entfernst du ein Gerät, gilt für alle im Verein nur noch, was **dein** Computer bis dahin von ihm kennt. Alles andere verschwindet, auch bei denen, die es schon haben. Kennt dein Computer in einem Bereich nicht alle Änderungen des Geräts, warnt der Dialog **Gerät entfernen** und nennt die Bereiche. Das kommt vor allem vor:

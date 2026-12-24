@@ -123,7 +123,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		if gained := gainsRights(head, next, s); lost || gained {
 			rotated, err := c.rotate(ctx, head, next, s, after, gained, others)
 			if err != nil {
-				return nil, err
+				return nil, keyEntryError(head, others, err)
 			}
 			jobs = append(jobs, rotated...)
 		}
@@ -139,7 +139,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 					continue
 				}
 				if err != nil {
-					return nil, err
+					return nil, keyEntryError(head, others, err)
 				}
 				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k, skipped: skipped})
 			}
@@ -161,10 +161,10 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		return nil, err
 	}
 	if err := c.writeKeys(ctx, jobs); err != nil {
-		return nil, err
+		return nil, keyEntryError(head, others, err)
 	}
 	if err := c.checkKeys(ctx, jobs); err != nil {
-		return nil, err
+		return nil, keyEntryError(head, others, err)
 	}
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err

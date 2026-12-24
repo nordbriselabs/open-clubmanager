@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -89,6 +90,9 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 		{club.ErrACLFork, http.StatusConflict, "ACL_FORK"},
 		{club.ErrUnknownBranch, http.StatusConflict, "ACL_BRANCH_UNKNOWN"},
 		{acl.ErrLostConcurrent, http.StatusConflict, "ACL_CHANGE_LOST"},
+		// Before ErrKeyConflict, which these can be as well.
+		{club.ErrKeyEntryBlocked, http.StatusConflict, "KEY_ENTRY_BLOCKED"},
+		{club.ErrKeyEntryDenied, http.StatusConflict, "KEY_ENTRY_DENIED"},
 		{club.ErrKeyConflict, http.StatusConflict, "KEY_CONFLICT"},
 		{club.ErrAlreadyListed, http.StatusConflict, "ALREADY_LISTED"},
 		{club.ErrCheckpointReplaced, http.StatusConflict, "CHECKPOINT_REPLACED"},
@@ -128,6 +132,11 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 				// A new device has no status to read the branches from.
 				out.AclFork = toFork(collab.NewForkInfo(fork.Fork, ""))
 			}
+			var entry *club.KeyEntryError
+			if errors.As(err, &entry) {
+				out.Error = printable(entry.Error())
+				out.FolderEntry = strPtr(printable(entry.Entry))
+			}
 			var loss *club.ChangeLossError
 			if errors.As(err, &loss) {
 				out.LostScopes = scopeNames(loss.Scopes)
@@ -151,6 +160,18 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 	log.Printf("collaboration: %v", err)
 	code := "INTERNAL_ERROR"
 	return http.StatusInternalServerError, openapi.ErrorResponse{Code: &code, Error: "collaboration request failed"}
+}
+
+// printable replaces characters of a name from the shared folder that could
+// disguise the message it is shown in, such as line breaks or a change of the
+// writing direction.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, s)
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {

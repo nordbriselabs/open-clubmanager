@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -303,7 +304,58 @@ func TestLocalFolderBlockedPath(t *testing.T) {
 			if _, err := lf.NonDirs(ctx, "keys/b"); !errors.Is(err, ErrBlocked) {
 				t.Errorf("NonDirs of the entry = %v", err)
 			}
+			if _, err := lf.NonDirs(ctx, "keys/b/c"); !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), "keys/b") {
+				t.Errorf("NonDirs below the entry = %v", err)
+			}
 		})
+	}
+}
+
+// TestLocalFolderNamesDeniedEntry checks that an error about permissions names
+// the entry (issue #626). Where permissions do not bind the user of the test, as
+// for root and on Windows, only the naming itself is checked.
+func TestLocalFolderNamesDeniedEntry(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	lf, err := OpenLocalFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	if err := lf.Create(ctx, "keys/a/2/x", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{"keys/a/2": "keys/a/2", "keys/a/3/b": "keys/a", "other/b": "."} {
+		if got := lf.existing(p); got != want {
+			t.Errorf("existing(%s) = %s, want %s", p, got, want)
+		}
+	}
+	var at *EntryError
+	if err := denied("keys/a", fs.ErrPermission); !errors.As(err, &at) || at.Path != "keys/a" || !errors.Is(err, ErrDenied) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("denied = %v", err)
+	}
+	if err := denied("keys/a", io.ErrUnexpectedEOF); err != io.ErrUnexpectedEOF {
+		t.Errorf("another error = %v", err)
+	}
+
+	locked := filepath.Join(dir, "keys", "a", "2")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o700)
+	if _, err := os.ReadDir(locked); err == nil {
+		t.Log("permissions do not bind this user")
+		return
+	}
+	_, listErr := lf.List(ctx, "keys/a/")
+	_, dirErr := lf.NonDirs(ctx, "keys/a/2")
+	for name, err := range map[string]error{"List": listErr, "NonDirs": dirErr, "Create": lf.Create(ctx, "keys/a/2/y", nil)} {
+		if !errors.As(err, &at) || !errors.Is(err, ErrDenied) || at.Path != "keys/a/2" {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	if _, err := lf.Get(ctx, "keys/a/2/x"); !errors.As(err, &at) || at.Path != "keys/a/2/x" {
+		t.Errorf("Get = %v", err)
 	}
 }
 

@@ -824,9 +824,14 @@ the current database is then refused, and an older copy raised to them can use a
   is affected waits.
   **Limits:** whoever may write to the folder can still hold up a new epoch, and
   so a removal, e.g. with entries under more than 64 epochs or in place of
-  `keys/<S>` itself. The change then fails, the device is **not** removed, and it
+  `keys/<S>` or `keys` itself. On a network drive with permissions per person, a
+  directory `keys/<S>/<e>` that others may not read or write does the same, also
+  if it is empty. The change then fails, the device is **not** removed, and it
   goes on reading. The way out is to withdraw that person's access to the folder
-  first and then to remove the entries. App versions from before this rule cannot
+  first and then to remove the entries. The app names the entry (codes
+  `KEY_ENTRY_BLOCKED`, `KEY_ENTRY_DENIED`) and MUST NOT ask to delete one that may
+  hold keys: the directory of an epoch up to the current one, or of one that a
+  known version on another branch uses, needs its permissions back instead. App versions from before this rule cannot
   start an epoch past a blocked one, and as readers stop the whole sync at a
   file in its place.
 - **Missing keys at the start.** Before a device starts or rebuilds a scope of

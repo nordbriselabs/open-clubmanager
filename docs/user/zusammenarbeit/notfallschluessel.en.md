@@ -141,4 +141,5 @@ This note appears on a device that had followed another list until the decision.
 | "The recovery with the emergency key is not finished yet" | [start it again](#the-recovery-was-interrupted), with the same key and folder |
 | "This folder belongs to a different club than the recovery you started" | choose the folder from the first time |
 | "This device is removed in the device list" | use the emergency key on a device that still has access |
+| "… in the club folder in the storage location is in the way" or "This computer has no permission for …" | nothing was changed; [keep to this order](personen-geraete.md#something-in-the-folder-prevents-the-removal) |
 | "There is a key file in the storage location that this device did not write" | try again; if the message returns, check who has access to the folder |
