@@ -36,6 +36,10 @@ Mit der Zusammenarbeit arbeiten mehrere Personen aus dem Vorstand mit denselben 
 1. Einen **gemeinsamen Ordner**, auf den alle Beteiligten Schreibzugriff haben und der auf ihren Computern synchronisiert wird – über das Sync-Programm von Nextcloud, OneDrive, Dropbox oder Google Drive. Ein Netzlaufwerk geht auch, wenn alle es erreichen (z. B. per VPN).
 2. Open ClubManager auf jedem Gerät.
 3. Eine Person aus dem Vorstand, die den Verein [einrichtet](einrichten.md) und die anderen [einlädt](personen-geraete.md#person-einladen).
+4. Auf jedem Computer ein Konto mit der [Rolle](../erste-schritte/rollen.md) **Administrator**. Nur damit richtest du die Zusammenarbeit ein, trittst bei oder verwaltest Geräte. Alle anderen Konten sehen den Stand und können synchronisieren.
+
+!!! info "Ein anderes Konto hat die Zusammenarbeit eingerichtet?"
+    Der Abgleich läuft weiter. Meldet die App, dass die Zusammenarbeit gesperrt ist, meldet sich zuerst das Konto an, mit dem sie eingerichtet wurde, und danach ein Administrator, ohne die App dazwischen zu beenden.
 
 ## Der Sync-Status
 

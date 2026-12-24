@@ -35,6 +35,34 @@ var roleWrites = []struct {
 	{"/api/v2/events", dataEditors},
 }
 
+// codeCollabAdminOnly tells the client that only an account with the app role
+// ADMIN may do this. NOT_ADMIN is about the role of the device in the club.
+const codeCollabAdminOnly = "ADMIN_ACCOUNT_REQUIRED"
+
+const collabPrefix = "/api/v2/collaboration"
+
+// collabOpen lists what every account may do under /collaboration. All other
+// requests there, reading ones included, need the app role ADMIN: the device
+// keys stay open after a logout, so a request acts with the rights of the
+// device, whoever is logged in.
+var collabOpen = map[string]bool{
+	"GET " + collabPrefix + "/status":    true,
+	"POST " + collabPrefix + "/sync":     true,
+	"GET " + collabPrefix + "/devices":   true,
+	"GET " + collabPrefix + "/roles":     true,
+	"GET " + collabPrefix + "/conflicts": true,
+}
+
+// roleMayCollaborate reports whether the login behind r may send r, as far as
+// it is about the collaboration.
+func roleMayCollaborate(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, collabPrefix) || collabOpen[r.Method+" "+r.URL.Path] {
+		return true
+	}
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	return ok && claims.AppRole == openapi.ADMIN
+}
+
 // canEditData reports whether an app role may change club data in general.
 func canEditData(role openapi.AppRole) bool { return slices.Contains(dataEditors, role) }
 

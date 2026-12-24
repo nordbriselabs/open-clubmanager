@@ -941,12 +941,18 @@ var writeScopes = []struct {
 	{"/api/v2/attendance", []dbpkg.Scope{dbpkg.ScopeMembersCore}},
 }
 
-// ScopeGuard rejects writes the app role of the login may not make
-// (roleWrites) and writes to data this device may not change in its club
+// ScopeGuard rejects what only an admin may do with the collaboration
+// (collabOpen), writes the app role of the login may not make (roleWrites) and writes to data this device may not change in its club
 // (spec §4.2). Other devices would ignore such changes anyway. In local mode
 // every device scope is allowed. It runs after the JWT middleware.
 func (a *API) ScopeGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !roleMayCollaborate(r) {
+			code := codeCollabAdminOnly
+			writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code,
+				Error: "only an account with the administrator role may set up or manage the collaboration"})
+			return
+		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			next.ServeHTTP(w, r)

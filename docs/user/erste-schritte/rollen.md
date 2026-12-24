@@ -26,6 +26,8 @@ Bankdaten (IBAN) gibt es in der [Mitgliederliste](../funktionen/berichte.md) nur
 !!! info "Wie findet Open ClubManager die Gruppen eines Trainers?"
     Ein Konto mit der Rolle **Trainer** wird über die **E-Mail-Adresse** mit einem Mitglied verknüpft. Die Gruppen und Abteilungen dieses Mitglieds bestimmen, für welche Termine der Trainer Anwesenheit erfassen darf.
 
+Die [Zusammenarbeit](../zusammenarbeit/index.md) einrichten, einem Verein beitreten und Geräte verwalten kann nur ein **Administrator**. Alle anderen Konten sehen den Stand und können synchronisieren.
+
 Benutzer legst du in der [Benutzerverwaltung](../funktionen/benutzer.md) an.
 
 ## Geräterollen bei der Zusammenarbeit

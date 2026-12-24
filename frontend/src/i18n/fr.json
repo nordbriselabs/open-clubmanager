@@ -1953,6 +1953,7 @@
             "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée ou la base de données choisie n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Après une restauration, levez le blocage en restaurant la copie créée juste avant. Si vous avez changé de base de données, choisissez de nouveau le fichier précédent dans les paramètres. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
         "errors": {
+            "ADMIN_ACCOUNT_REQUIRED": "Seul un compte ayant le rôle « Administrateur » peut configurer et gérer la collaboration. Rien n'a été modifié.",
             "CREATION_PENDING": "La création d'un club n'a pas été terminée sur cet appareil. Annulez-la d'abord sous « Collaboration ». Vos données sont conservées.",
             "UNFINISHED_CLUB_IN_USE": "Le dossier inachevé contient des fichiers qui ne proviennent pas de cet appareil. Rien n'a donc été annulé ni modifié. Vérifiez qui a accès au dossier.",
             "UNFINISHED_FOLDER_UNCHECKED": "Le dossier inachevé ne peut pas être vérifié pour le moment. Rien n'a été modifié.",
