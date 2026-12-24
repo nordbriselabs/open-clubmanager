@@ -26,6 +26,8 @@ Bank details (IBAN) in the [member list](../funktionen/berichte.md) are only off
 !!! info "How does Open ClubManager know a trainer's groups?"
     An account with the role **Trainer** is linked to a member by **email address**. The groups and sections of that member decide for which events the trainer may record attendance.
 
+Only an **Administrator** can set up or join [collaboration](../zusammenarbeit/index.md) and manage devices. All other accounts see its state and can synchronise.
+
 Create users in [user management](../funktionen/benutzer.md).
 
 ## Device roles in collaboration

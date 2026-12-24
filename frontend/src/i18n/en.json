@@ -1324,6 +1324,7 @@
             "ROLE_LOSES_WRITE": "With this role the device could change less than now. The role was not changed. This is only possible by removing the device and inviting it again. First read the section “A role with fewer permissions” under “People & devices” in the user guide, otherwise changes can be lost.",
             "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",
+            "ADMIN_ACCOUNT_REQUIRED": "Only an account with the role “Administrator” can set up and manage collaboration. Nothing was changed.",
             "SYNC_BLOCKED": "After restoring a backup or switching the database, sync is blocked. Nothing was changed. To lift the block, restore the copy from before the restore or choose the previous database file again.",
             "OWN_DEVICE": "You cannot change your own device here.",
             "READ_ONLY_AREA": "Your role may only see this data.",

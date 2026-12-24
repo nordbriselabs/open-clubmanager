@@ -36,6 +36,10 @@ With collaboration, several board members work with the same club data, each on 
 1. A **shared folder** that everyone involved can write to and that is synchronised to their computers by the sync app of Nextcloud, OneDrive, Dropbox or Google Drive. A network drive works too if everyone can reach it (e.g. via VPN).
 2. Open ClubManager on every device.
 3. One board member who [sets up](einrichten.md) the club and [invites](personen-geraete.md#inviting-a-person) the others.
+4. On every computer, an account with the [role](../erste-schritte/rollen.md) **Administrator**. Only this account can set up or join collaboration and manage devices. All other accounts see its state and can synchronise.
+
+!!! info "Did another account set up collaboration?"
+    Synchronisation goes on. If the app says that collaboration is locked, first log in with the account that set it up and then as an administrator, without closing the app in between.
 
 ## Sync status
 

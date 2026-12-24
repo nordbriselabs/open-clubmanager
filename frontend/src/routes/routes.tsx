@@ -26,6 +26,7 @@ import Reports from "../pages/reports/Reports";
 import Households from "../pages/households/Households";
 import Honors from "../pages/honors/Honors";
 import Qualifications from "../pages/qualifications/Qualifications";
+import AdminAccountOnly from "../pages/collaboration/AdminAccountOnly";
 import CollaborationSettings from "../pages/collaboration/CollaborationSettings";
 import CreateClubWizard from "../pages/collaboration/CreateClubWizard";
 import JoinClubWizard from "../pages/collaboration/JoinClubWizard";
@@ -226,7 +227,7 @@ export const router = createBrowserRouter([
         path: "collaboration/create",
         element: (
           <RequireAuth>
-            <CreateClubWizard />
+            <AdminAccountOnly><CreateClubWizard /></AdminAccountOnly>
           </RequireAuth>
         ),
             },
@@ -234,7 +235,7 @@ export const router = createBrowserRouter([
         path: "collaboration/join",
         element: (
           <RequireAuth>
-            <JoinClubWizard />
+            <AdminAccountOnly><JoinClubWizard /></AdminAccountOnly>
           </RequireAuth>
         ),
             },
@@ -242,7 +243,7 @@ export const router = createBrowserRouter([
         path: "collaboration/recover",
         element: (
           <RequireAuth>
-            <RecoverWizard />
+            <AdminAccountOnly><RecoverWizard /></AdminAccountOnly>
           </RequireAuth>
         ),
             },

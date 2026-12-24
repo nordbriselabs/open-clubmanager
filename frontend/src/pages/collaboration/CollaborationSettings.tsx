@@ -20,6 +20,7 @@ import InviteWizard from '../../components/collaboration/InviteWizard';
 import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
 import RevokeUnknownWarning from '../../components/collaboration/RevokeUnknownWarning';
 import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
+import { useAuth } from '../../context/AuthContext';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { apppreference } from '../../lib/preferences';
 
@@ -40,6 +41,13 @@ const storedRestored = (): RestoredDevice[] => {
 };
 
 type TabId = 'overview' | 'people' | 'invites' | 'roles' | 'emergency';
+
+/** Managing the club takes both: a device with admin rights in it and an administrator account. */
+function useManagesClub(): boolean {
+    const { appRole } = useAuth();
+    const { status } = useCollaboration();
+    return !!status?.isAdmin && appRole === 'ADMIN';
+}
 
 function LocalMode() {
     const { t } = useTranslation();
@@ -142,6 +150,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
     const errorText = useErrorText();
     const scopeNames = useScopeNames();
     const { status, refresh } = useCollaboration();
+    const isAdmin = useManagesClub();
     const [devices, setDevices] = useState<ClubDevice[] | null>(null);
     const [requests, setRequests] = useState<ClubJoinRequest[]>([]);
     const [menu, setMenu] = useState<{ anchor: HTMLElement; device: ClubDevice } | null>(null);
@@ -169,12 +178,11 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
 
     const load = useCallback(() => {
         listDevices().then(setDevices, (e) => setError(errorText(e)));
-        if (status?.isAdmin) listRequests().then(setRequests, () => {});
-    }, [status?.isAdmin]);
+        if (isAdmin) listRequests().then(setRequests, () => {});
+    }, [isAdmin]);
 
     useEffect(load, [load, status?.pendingRequests]);
 
-    const isAdmin = !!status?.isAdmin;
     const deviceLabel = (d: ClubDevice) => d.deviceName || t('collaboration.people.unnamedDevice');
     const persons = (devices ?? []).reduce<Record<string, ClubDevice[]>>((acc, d) => {
         (acc[d.person] ??= []).push(d);
@@ -603,6 +611,7 @@ export default function CollaborationSettings() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { status } = useCollaboration();
+    const managesClub = useManagesClub();
     const [params, setParams] = useSearchParams();
     const [roles, setRoles] = useState<ClubRole[]>([]);
 
@@ -634,7 +643,7 @@ export default function CollaborationSettings() {
     } else if (status.mode === 'revoked') {
         body = <Alert severity="error">{t('collaboration.status.revoked')}</Alert>;
     } else {
-        const tabs: TabId[] = status.isAdmin ? ['overview', 'people', 'invites', 'roles', 'emergency'] : ['overview', 'people', 'roles', 'emergency'];
+        const tabs: TabId[] = managesClub ? ['overview', 'people', 'invites', 'roles', 'emergency'] : ['overview', 'people', 'roles', 'emergency'];
         const current = tabs.includes(tab) ? tab : 'overview';
         body = (
             <Stack spacing={2}>

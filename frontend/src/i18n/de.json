@@ -1324,6 +1324,7 @@
             "ROLE_LOSES_WRITE": "Mit dieser Rolle dürfte das Gerät weniger bearbeiten als jetzt. Die Rolle wurde nicht geändert. Das geht nur, wenn du das Gerät entfernst und neu einlädst. Lies vorher im Handbuch unter „Personen & Geräte“ den Abschnitt „Rolle mit weniger Rechten“, sonst können Änderungen verloren gehen.",
             "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",
+            "ADMIN_ACCOUNT_REQUIRED": "Die Zusammenarbeit einrichten und verwalten kann nur ein Konto mit der Rolle „Administrator“. Es wurde nichts geändert.",
             "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung oder einem Wechsel der Datenbank ist die Synchronisierung gesperrt. Es wurde nichts geändert. Um die Sperre aufzuheben, stelle die Kopie von vor der Wiederherstellung wieder her oder wähle wieder die bisherige Datenbankdatei.",
             "OWN_DEVICE": "Dein eigenes Gerät kannst du hier nicht ändern.",
             "READ_ONLY_AREA": "Deine Rolle darf diese Daten nur ansehen.",
