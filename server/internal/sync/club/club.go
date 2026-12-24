@@ -161,7 +161,7 @@ func (c *Club) SyncBlocked() string { return c.blocked }
 // caller shows kit.Text(), lets the user confirm they printed or saved it and
 // then calls kit.Wipe().
 func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, name, person, deviceName string) (*Club, *identity.RecoveryKit, error) {
-	if err := requireNoClub(ctx, conn); err != nil {
+	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
 	root, err := identity.Generate()
@@ -284,7 +284,10 @@ func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transpor
 	return c, kit, nil
 }
 
-func requireNoClub(ctx context.Context, conn *sql.DB) error {
+// RequireNoClub returns ErrAlreadyInClub on a device that belongs to a club or
+// joins one, also if creating it stopped halfway, and ErrRecoveryPending while
+// a recovery is interrupted.
+func RequireNoClub(ctx context.Context, conn *sql.DB) error {
 	if pending, err := RecoveryPending(ctx, conn); err != nil {
 		return err
 	} else if pending {

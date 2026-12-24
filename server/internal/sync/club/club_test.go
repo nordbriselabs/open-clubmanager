@@ -98,7 +98,7 @@ func (n *node) join(code string) {
 // modified client could.
 func (n *node) joinUnchecked(code string) {
 	n.t.Helper()
-	c, err := join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop", false)
+	c, err := join(ctx, n.conn, n.dev, n.tr, code, "Person "+n.name, "Laptop", false, nil)
 	if err != nil {
 		n.t.Fatalf("%s join: %v", n.name, err)
 	}

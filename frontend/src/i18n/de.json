@@ -925,7 +925,9 @@
             "cancelled": "Die Beitrittsanfrage wurde zurückgezogen. Du kannst es noch einmal versuchen; mit demselben Code kann es klappen. Meldet der Vorstand „Mehrere Anfragen“, braucht ihr eine neue Einladung.",
             "notAdmitted": "Dieses Gerät wurde nicht in den Verein aufgenommen. Bitte wende dich an den Vorstand.",
             "retry": "Erneut versuchen",
+            "toSettings": "Zur Zusammenarbeit",
             "errors": {
+                "ALREADY_IN_CLUB": "Dieses Gerät gehört schon zu einem Verein. Ein zweiter Verein auf demselben Gerät ist nicht möglich.",
                 "INVITE_UNKNOWN": "Diesen Einladungscode kennen wir nicht. Prüfe ihn oder frag nach einer neuen Einladung. Wurde die Einladung gerade erst erstellt, warte, bis dein Sync-Programm den Ordner abgeglichen hat, und versuch es noch einmal.",
                 "INVITE_EXPIRED": "Die Einladung ist abgelaufen. Frag nach einer neuen Einladung.",
                 "INVITE_USED": "Die Einladung wurde schon verwendet. Frag nach einer neuen Einladung.",

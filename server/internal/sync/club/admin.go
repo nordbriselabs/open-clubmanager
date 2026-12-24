@@ -564,7 +564,7 @@ func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr tran
 		return nil, nil, err
 	}
 	if !pending {
-		if err := requireNoClub(ctx, conn); err != nil {
+		if err := RequireNoClub(ctx, conn); err != nil {
 			return nil, nil, err
 		}
 	}

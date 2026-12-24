@@ -149,9 +149,10 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 // join state: the safety code to read out appears once the admin device's
 // challenge has arrived (ADR 0006). If replaceLocalData is set, synced
 // tables that still hold data are backed up next to the database and cleared
-// first (spec §17.1); otherwise such data makes Join fail with
-// club.ErrLocalData. An invite code of an older admin app fails with
-// club.ErrOutdatedInviteCode before anything is changed.
+// (spec §17.1), but only once the password, the folder and the invite are
+// known to be right; otherwise such data makes Join fail with
+// club.ErrLocalData. On a device that belongs to a club or joins one, Join
+// fails with club.ErrAlreadyInClub before anything is changed.
 func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, password string, replaceLocalData bool) (*club.JoinState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,8 +160,8 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 	if err != nil {
 		return nil, err
 	}
-	// Before local data is cleared for the join.
-	if err := refuseWhileRecovering(ctx, conn); err != nil {
+	// First of all: nothing else matters on a device that has a club.
+	if err := club.RequireNoClub(ctx, conn); err != nil {
 		return nil, err
 	}
 	if _, _, err := club.ParseInviteCode(code); err != nil {
@@ -170,20 +171,11 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 	if err != nil {
 		return nil, err
 	}
-	if replaceLocalData {
-		if err := s.backupAndClear(ctx); err != nil {
-			return nil, err
-		}
-	}
-	dev, err := s.device(ctx, password)
-	if err != nil {
-		return nil, err
-	}
 	tr, err := transport.OpenLocalFolder(dir)
 	if err != nil {
 		return nil, err
 	}
-	c, err := club.Join(ctx, s.conn, dev, tr, code, strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	c, err := s.joinNew(ctx, tr, code, strings.TrimSpace(person), strings.TrimSpace(deviceName), password, replaceLocalData)
 	if err != nil {
 		_ = tr.Close()
 		return nil, err
@@ -193,6 +185,35 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 		return nil, err
 	}
 	return c.JoinState(ctx)
+}
+
+// joinNew is club.Join. Local data is backed up once the folder and the invite
+// are known to be right, and cleared only directly before the request is
+// written, with the device keys unlocked.
+func (s *Service) joinNew(ctx context.Context, tr transport.Transport, code, person, deviceName, password string, replaceLocalData bool) (*club.Club, error) {
+	if err := club.CheckJoin(ctx, s.conn, tr, code); err != nil {
+		return nil, err
+	}
+	var room func(context.Context) error
+	if replaceLocalData {
+		// Before device creates the identity of this device: the club will know
+		// it, but the backup would lack its streams. Whoever opens the backup
+		// must get a new one.
+		var done func()
+		var err error
+		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
+			return nil, err
+		}
+		defer done()
+	}
+	dev, err := s.device(ctx, password)
+	if err != nil {
+		return nil, err
+	}
+	if room != nil {
+		return club.JoinMakingRoom(ctx, s.conn, dev, tr, code, person, deviceName, room)
+	}
+	return club.Join(ctx, s.conn, dev, tr, code, person, deviceName)
 }
 
 // CancelJoin withdraws the pending join request of this device (UX F4):
@@ -296,8 +317,7 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 
 // recoverNew is club.RecoverNew. Local data is backed up once the kit and the
 // choice of the branch are known to be right, and cleared only directly
-// before the new version is signed. A backup of data that was not cleared is
-// removed again.
+// before the new version is signed.
 func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string, opts []club.RecoverOption) (*club.Club, error) {
 	pending, err := club.RecoveryPending(ctx, s.conn)
 	if err != nil {
@@ -317,22 +337,13 @@ func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitTex
 	}
 	if replaceLocalData {
 		// Before RecoverNew: the backup must not hold the new club.
-		backup, mark, err := s.backupLocalData(ctx)
+		room, done, err := s.backupToMakeRoom(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if backup != "" {
-			untouched := true
-			opts = append(opts, club.MakeRoom(func(ctx context.Context) error {
-				err := club.ClearSyncedData(ctx, s.conn, mark)
-				untouched = errors.Is(err, club.ErrLocalData)
-				return err
-			}))
-			defer func() {
-				if untouched {
-					_ = os.Remove(backup)
-				}
-			}()
+		defer done()
+		if room != nil {
+			opts = append(opts, club.MakeRoom(room))
 		}
 	}
 	if s.recoverFolder != nil {
@@ -443,14 +454,32 @@ func clubDir(folder string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrNoClubInFolder, folder)
 }
 
-// backupAndClear writes a copy of the database next to it and clears the
-// synced tables (spec §17.1 "Joining with existing local data").
-func (s *Service) backupAndClear(ctx context.Context) error {
+// backupToMakeRoom writes a copy of the database next to it (spec §17.1
+// "Joining with existing local data"). room then clears the synced tables,
+// unless they changed since the copy; it is nil if there was nothing to back
+// up. The caller calls done at the end: it removes the copy again if room was
+// not called or refused with club.ErrLocalData. After any other error of room
+// the copy stays, even if nothing was cleared.
+func (s *Service) backupToMakeRoom(ctx context.Context) (room func(context.Context) error, done func(), err error) {
 	backup, mark, err := s.backupLocalData(ctx)
-	if err != nil || backup == "" {
+	if err != nil {
+		return nil, nil, err
+	}
+	if backup == "" {
+		return nil, func() {}, nil
+	}
+	untouched := true
+	room = func(ctx context.Context) error {
+		err := club.ClearSyncedData(ctx, s.conn, mark)
+		untouched = errors.Is(err, club.ErrLocalData)
 		return err
 	}
-	return club.ClearSyncedData(ctx, s.conn, mark)
+	done = func() {
+		if untouched {
+			_ = os.Remove(backup)
+		}
+	}
+	return room, done, nil
 }
 
 // backupLocalData writes a copy of the database next to it, for

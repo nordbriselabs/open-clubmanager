@@ -925,7 +925,9 @@
             "cancelled": "Your join request was withdrawn. You can try again; the same code may still work. If the board sees “Several requests”, you need a new invitation.",
             "notAdmitted": "This device was not admitted to the club. Please contact the board.",
             "retry": "Try again",
+            "toSettings": "Go to collaboration",
             "errors": {
+                "ALREADY_IN_CLUB": "This device already belongs to a club. A second club on the same device is not possible.",
                 "INVITE_UNKNOWN": "We do not know this invite code. Check it or ask for a new invite. If the invite was created just now, wait until your sync client has updated the folder and try again.",
                 "INVITE_EXPIRED": "The invite has expired. Ask for a new invite.",
                 "INVITE_USED": "The invite has already been used. Ask for a new invite.",

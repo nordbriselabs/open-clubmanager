@@ -25,7 +25,7 @@ If the code has only 24 characters, the invite comes from an older app version. 
 Choose the shared folder. Open ClubManager shows which club is in it.
 
 !!! warning "Existing data on this device"
-    If there is already club data on your device, it is **replaced** by the club's data. A backup is saved next to the database beforehand automatically. You have to agree to this explicitly.
+    If there is already club data on your device, it is **replaced** by the club's data. A backup is saved next to the database beforehand automatically. You have to agree to this explicitly. It is replaced only once your password, the folder and the invite code have been checked. If one of them is wrong, your data stays as it is.
 
 ## 3. Your name
 
@@ -51,6 +51,7 @@ Wrong folder? **Cancel joining** withdraws your request – on this screen or un
 | "We don't know this invite code" | Check the code or ask for a new invite. If the invite was created just now, wait until your sync app has updated the folder and try again |
 | "There is no club in this folder" | Check that you accepted the share and your sync app is running |
 | "The invite has expired / was already used" | Ask for a new invite |
+| "This device already belongs to a club" | A device can belong to only one club. You find your club under *Collaboration* |
 | "This device was not admitted to the club" | The board rejected the request. Contact them; "Try again" lets you join anew |
 | "This invitation comes from an older app version" | The person who invited you updates Open ClubManager and gives you a new invite |
 | "This invitation needs a newer app version" | Update Open ClubManager on this device. If the message stays, check the code for typos |

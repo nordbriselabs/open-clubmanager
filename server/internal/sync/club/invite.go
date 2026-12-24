@@ -384,22 +384,51 @@ func Commitment(nN []byte) []byte {
 // with ErrInviteUnknown (ErrInviteUsed, ErrInviteExpired for markers saying
 // so) and leaves the device without a club.
 func Join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, code, person, deviceName string) (*Club, error) {
-	return join(ctx, conn, dev, tr, code, person, deviceName, true)
+	return join(ctx, conn, dev, tr, code, person, deviceName, true, nil)
 }
 
-// join is Join; checkMarker false skips the invite marker check, so tests
-// can send requests the admin has to refuse.
-func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, code, person, deviceName string, checkMarker bool) (*Club, error) {
+// JoinMakingRoom is Join on a device that still holds synced data. room
+// removes it, once the invite was checked and nothing but writing the request
+// is left to do. If JoinMakingRoom fails before that, room was not called and
+// nothing was written. If it fails later, the data is gone, and the caller's
+// backup holds it.
+func JoinMakingRoom(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, code, person, deviceName string, room func(ctx context.Context) error) (*Club, error) {
+	return join(ctx, conn, dev, tr, code, person, deviceName, true, room)
+}
+
+// CheckJoin fails with the error of Join if the club in tr cannot be joined
+// with code, or not by this device. It does not look at synced data the device
+// still holds, and writes nothing, neither to the folder nor to the database.
+func CheckJoin(ctx context.Context, conn *sql.DB, tr transport.Transport, code string) error {
+	inviteID, secret, err := ParseInviteCode(code)
+	if err != nil {
+		return err
+	}
+	if err := RequireNoClub(ctx, conn); err != nil {
+		return err
+	}
+	g, _, _, err := fetchGenesis(ctx, tr)
+	if err != nil {
+		return err
+	}
+	return checkInviteMarker(ctx, tr, g, inviteID, secret, time.Now())
+}
+
+// join is Join, or JoinMakingRoom if room is not nil. checkMarker false skips
+// the invite marker check, so tests can send requests the admin has to refuse.
+func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, code, person, deviceName string, checkMarker bool, room func(ctx context.Context) error) (*Club, error) {
 	inviteID, secret, err := ParseInviteCode(code)
 	if err != nil {
 		return nil, err
 	}
 	// One club per device (v1), and a joining device starts empty (§15.4).
-	if err := requireNoClub(ctx, conn); err != nil {
+	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, err
 	}
-	if err := requireEmptySyncedData(ctx, conn); err != nil {
-		return nil, err
+	if room == nil {
+		if err := requireEmptySyncedData(ctx, conn); err != nil {
+			return nil, err
+		}
 	}
 	g, gRaw, gSig, err := fetchGenesis(ctx, tr)
 	if err != nil {
@@ -426,6 +455,14 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		return nil, err
 	}
 	hash := sha256.Sum256(raw)
+	if room != nil {
+		if err := room(ctx); err != nil {
+			return nil, err
+		}
+		if err := requireEmptySyncedData(ctx, conn); err != nil {
+			return nil, err
+		}
+	}
 	// Files of an earlier, cancelled or rejected request of this device
 	// would block the new request or reject it at once.
 	if err := deleteOwnJoinFiles(ctx, tr, dev.ID); err != nil {
