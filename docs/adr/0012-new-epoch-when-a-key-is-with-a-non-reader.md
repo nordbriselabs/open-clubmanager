@@ -103,6 +103,8 @@ version, whatever the reason for an epoch:
 - A key file that cannot be written is left out if its epoch is **skipped**: no version
   of the followed chain, nor the new one, has it as the current one. That also holds
   for new readers, who get the keys of all earlier epochs. Nobody needs such a key.
+- When reading keys, a blocked path counts as a missing file and does not stop the
+  sync.
 - A write error that may pass uses up no epoch. The next try takes the same one.
 
 **The fallback.** If the epoch of a scope is needed **only** by this ADR and listing,
@@ -133,9 +135,9 @@ Everything else still stops the change and publishes nothing:
   before publishing.
 
 **Signing again.** The files are written after signing, so a second try and the
-fallback need a new signature. The version signed first is discarded and never leaves the device. `fn` and
-`ready` (`MakeRoom`) run only once per change, so nothing is planned or cleared
-twice; what `fn` made of the draft is kept, and so are the epochs of other scopes.
+fallback need a new signature. The version signed first is discarded and never leaves
+the device. `fn` and `ready` (`MakeRoom`) run only once per change, so nothing is
+planned or cleared twice; what `fn` made of the draft is kept, and so are the epochs of other scopes.
 Before each signature the state the person confirmed is checked again, and directly
 before publishing all files of new epochs are read back again.
 
@@ -201,8 +203,8 @@ same time would cause an ACL fork and stop the club.
 
 - **ADR 0009, section 2:** one rule changes. "Free paths under the epoch are written"
   now has the exception of section 3: what cannot be written there is left out. #626
-  adds it there together with the occupied names. Its rejected alternative "another epoch when the kit
-  decides" is not taken up as a way to distribute keys. But the version of the kit
+  adds it there together with the occupied names. Its rejected alternative "another
+  epoch when the kit decides" is not taken up as a way to distribute keys. But the version of the kit
   is a version like any other, and may now start an epoch.
 - **ADR 0011:** "a new device starts none" still holds for its rights. The version
   that admits it may start an epoch for another device (finding 6). Kit versions
@@ -237,8 +239,9 @@ implemented (ADR 0010, section 2; ADR 0011, "ACL fork and recovery kit").
   them.
 - **Order: #625, #626, then this ADR.** A missing key of a skipped epoch must not keep
   a scope from starting (finding 7), and an unreadable path there must not stop the
-  sync (finding 10). This ADR causes more skipped epochs. With the prototype and that fix, one of the engine tests still failed, for the
-  reason named above under "After a fork".
+  sync (finding 10). This ADR causes more skipped epochs. With the prototype and a fix
+  for finding 7, one of the engine tests still failed, for the reason named above under
+  "After a fork".
 - **Older apps as readers** accept the versions, but still have findings 7 and 10: a
   scope may not start there, or the sync stops.
 - **Older apps as admin devices** follow no part of this and record nothing. Updated
