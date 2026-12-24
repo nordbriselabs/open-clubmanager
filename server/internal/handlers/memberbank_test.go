@@ -391,6 +391,53 @@ func TestBankRolesChangeAndClearBankData(t *testing.T) {
 	}
 }
 
+// The mandate reference is bank data as well: other roles can neither change
+// nor remove it, and a refused request does not tell whether another member
+// has the reference (#643).
+func TestMandateReferenceNeedsBankRole(t *testing.T) {
+	for _, role := range allAppRoles {
+		t.Run(string(role), func(t *testing.T) {
+			b := newMemberBankAPI(t, true)
+			b.router.(chi.Router).With(auth.Middleware(testJWTSecret)).Put("/api/v2/members/{id}/sepa-mandate",
+				func(w http.ResponseWriter, r *http.Request) { b.api.SetSEPAMandate(w, r) })
+			_, path := b.member(1, "Grace")
+			b.member(2, "Ole")
+			path += "/sepa-mandate"
+			before, audits := b.bankRows(), countRows(t, b.conn, "audit_log")
+			b.clearOutbox()
+
+			for _, c := range []struct {
+				what string
+				ref  any
+				want int // for the roles that may use bank data
+			}{
+				{"taken", "NW-Ole", http.StatusConflict},
+				{"malformed", "NW 1", http.StatusBadRequest},
+				{"new", "NW-New", http.StatusOK},
+				{"removed", nil, http.StatusOK},
+			} {
+				rec := b.send(role, http.MethodPut, path, jsonObject{"mandateReference": c.ref})
+				if mayUseBank(role) {
+					if rec.Code != c.want {
+						t.Errorf("%s: %d %s, want %d", c.what, rec.Code, rec.Body, c.want)
+					}
+				} else if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.String()) != "FORBIDDEN" {
+					t.Errorf("%s: %d %s, want 403 FORBIDDEN", c.what, rec.Code, rec.Body)
+				}
+			}
+			if mayUseBank(role) {
+				return
+			}
+			if after := b.bankRows(); !reflect.DeepEqual(after, before) {
+				t.Errorf("bank rows changed:\n%v\nwant\n%v", after, before)
+			}
+			if n, a := b.ops(""), countRows(t, b.conn, "audit_log"); n != 0 || a != audits {
+				t.Errorf("%d changes recorded and %d audit entries, want 0 and %d", n, a, audits)
+			}
+		})
+	}
+}
+
 // Filled bank fields from an account without the right to them are refused
 // with 403, whether or not they match the stored values, and nothing is saved.
 func TestFilledBankFieldsNeedBankRole(t *testing.T) {

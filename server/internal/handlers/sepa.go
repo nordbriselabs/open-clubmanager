@@ -209,10 +209,20 @@ func (a *API) GetSEPAMandate(w http.ResponseWriter, r *http.Request) {
 }
 
 // SetSEPAMandate: PUT /api/v2/members/{id}/sepa-mandate. An empty reference
-// removes it.
+// removes it. Like the other bank data it needs a bank role (mayReadBank);
+// scopeAccess alone lets every data editor through. The check comes first, as
+// a conflict would confirm the reference of another member.
 func (a *API) SetSEPAMandate(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
-	if !ok || !a.scopeAccess(w, r, true, "bank details", db.ScopeMembersBank) {
+	if !ok {
+		return
+	}
+	if !a.mayReadBank(r) {
+		code := "FORBIDDEN"
+		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not access bank details"})
+		return
+	}
+	if !a.scopeAccess(w, r, true, "bank details", db.ScopeMembersBank) {
 		return
 	}
 	var req mandateJSON
