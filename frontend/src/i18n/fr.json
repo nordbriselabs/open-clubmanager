@@ -1960,7 +1960,9 @@
                 "foreign_challenge": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouvait dans le dossier partagé. L'adhésion a été interrompue. Veuillez demander une nouvelle invitation.",
                 "restored": "L'adhésion a été interrompue après la restauration d'une sauvegarde ou un changement de base de données. Veuillez demander une nouvelle invitation."
             },
+            "toSettings": "Vers la collaboration",
             "errors": {
+                "ALREADY_IN_CLUB": "Cet appareil appartient déjà à un club. Un deuxième club sur le même appareil n'est pas possible.",
                 "OUTDATED_INVITE_CODE": "L'invitation provient d'une ancienne version de l'application. L'application de l'administrateur doit être mise à jour, puis une nouvelle invitation doit être créée.",
                 "NEWER_INVITE_CODE": "Cette invitation nécessite une version plus récente de l'application. Veuillez mettre Open ClubManager à jour."
             }

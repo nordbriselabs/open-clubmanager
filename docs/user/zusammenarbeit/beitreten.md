@@ -25,7 +25,7 @@ Hat der Code nur 24 Zeichen, stammt die Einladung von einer älteren App-Version
 Wähle den freigegebenen Ordner. Open ClubManager zeigt an, welcher Verein darin liegt.
 
 !!! warning "Vorhandene Daten auf diesem Gerät"
-    Gibt es auf deinem Gerät schon Vereinsdaten, werden sie durch die Daten des Vereins **ersetzt**. Vorher wird neben der Datenbank automatisch eine Sicherung gespeichert. Du musst dem ausdrücklich zustimmen.
+    Gibt es auf deinem Gerät schon Vereinsdaten, werden sie durch die Daten des Vereins **ersetzt**. Vorher wird neben der Datenbank automatisch eine Sicherung gespeichert. Du musst dem ausdrücklich zustimmen. Ersetzt wird erst, wenn Passwort, Ordner und Einladungscode geprüft sind. Stimmt etwas davon nicht, bleiben deine Daten, wie sie sind.
 
 ## 3. Dein Name
 
@@ -51,6 +51,7 @@ Falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – 
 | „Diesen Einladungscode kennen wir nicht“ | Code prüfen oder neue Einladung anfordern. Wurde die Einladung gerade erst erstellt, warten, bis das Sync-Programm den Ordner abgeglichen hat, und erneut versuchen |
 | „In diesem Ordner ist kein Verein“ | Prüfen, ob du die Freigabe angenommen hast und dein Sync-Programm läuft |
 | „Die Einladung ist abgelaufen / wurde schon verwendet“ | Neue Einladung anfordern |
+| „Dieses Gerät gehört schon zu einem Verein“ | Ein Gerät kann nur zu einem Verein gehören. Deinen Verein findest du unter *Zusammenarbeit* |
 | „Dieses Gerät wurde nicht in den Verein aufgenommen“ | Der Vorstand hat die Anfrage abgelehnt. An ihn wenden; mit „Erneut versuchen“ kannst du neu beitreten |
 | „Die Einladung stammt von einer älteren App-Version“ | Die einladende Person aktualisiert Open ClubManager und gibt dir eine neue Einladung |
 | „Für diese Einladung ist eine neuere App-Version nötig“ | Open ClubManager auf diesem Gerät aktualisieren. Tritt die Meldung trotzdem auf, den Code auf Tippfehler prüfen |

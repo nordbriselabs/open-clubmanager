@@ -158,6 +158,20 @@ export default function JoinClubWizard() {
 
     const steps = ['code', 'storage', 'name', 'safety'].map((s) => t(`collaboration.join.steps.${s}`));
 
+    // This device has a club, so it cannot join one. Step 3 shows the end of
+    // its own join, which also makes it a member.
+    if (step < 3 && (status?.mode === 'member' || status?.mode === 'revoked')) {
+        return (
+            <WizardFrame title={t('collaboration.join.title')}>
+                <Alert severity="info" action={
+                    <Button color="inherit" onClick={() => navigate('/collaboration')}>{t('collaboration.join.toSettings')}</Button>
+                }>
+                    {t('collaboration.join.errors.ALREADY_IN_CLUB')}
+                </Alert>
+            </WizardFrame>
+        );
+    }
+
     return (
         <WizardFrame title={t('collaboration.join.title')} steps={steps} active={step}>
             {step === 0 && !result && (

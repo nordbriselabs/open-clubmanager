@@ -343,7 +343,9 @@ From [F1](#f1-first-start) → „Ich habe eine Einladung“.
    Beim Beitritt werden sie durch die Daten des Vereins ersetzt.
    [Sicherung speichern und fortfahren]   [Abbrechen]
    ```
-   No „continue without backup“ option.
+   No „continue without backup“ option. The data is replaced only once the
+   password, the folder and the invite were checked. A device that already
+   belongs to a club sees a note instead of these steps.
 5. **Warten auf das Admin-Gerät:** the request is sent, but the code needs
    the admin device's challenge first
    ([ADR 0006](../adr/0006-safety-code-commitment.md), section 4). Until it
