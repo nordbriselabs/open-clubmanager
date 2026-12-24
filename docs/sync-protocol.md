@@ -1813,7 +1813,7 @@ rationale and the list of tables and columns erased for a member:
    unless the member of the row (`members.id`, `member_id`, or for
    `member_guardians` also `guardian_member_id`) had an exit date on or
    before the purge's date or a tombstone just before it; an unknown row or
-   member warns too. The warning reads arrival-dependent state, so admin
+   member warns too, and an exit date the app cannot read counts as none. The warning reads arrival-dependent state, so admin
    devices may warn differently; it never changes what is applied. The
    entry is written in the transaction that applies the segment, before the
    op is applied, and holds only ids and clocks (`sync_purge_list`,
@@ -1917,7 +1917,7 @@ open; "erasure incomplete" for rows of scopes the device cannot read is not
 built; copies outside the protocol (below) are out of reach.
 
 Erasing a member requires that the member has left (exit date on or before
-today) or is already deleted, the app role ADMIN on a device with `rw` on
+today; one the app cannot read counts as none) or is already deleted, the app role ADMIN on a device with `rw` on
 `admin`, and an explicit confirmation; the app never erases by itself. A
 device writes purge ops only in scopes it can write; the rows of other scopes
 are listed as "erasure incomplete" on devices that can write them and `admin`,

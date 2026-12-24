@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
@@ -316,10 +317,11 @@ func purgeDate(ts hlc.Timestamp) time.Time {
 
 // purgeMembers resolves the member ids of a purged row against the local
 // members table and reports whether one of them had left the club: an exit
-// date on or before the purge's date (at), or a tombstone.
+// date on or before the purge's date (at), or a tombstone. An exit date the
+// app cannot read counts as none (store.HasLeftBy).
 func purgeMembers(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) ([]PurgeMember, bool, error) {
 	// The purge's date on this device's calendar, as exit dates are entered.
-	date := at.In(time.Local).Format(time.DateOnly)
+	day := at.In(time.Local)
 	members := []PurgeMember{}
 	left := false
 	for _, id := range ids {
@@ -330,7 +332,7 @@ func purgeMembers(ctx context.Context, tx *sql.Tx, ids []string, at time.Time) (
 			return nil, false, err
 		}
 		members = append(members, PurgeMember{ID: id, Known: known})
-		if known && (deleted.String != "" || (len(exit.String) >= len(time.DateOnly) && exit.String[:len(time.DateOnly)] <= date)) {
+		if known && (deleted.String != "" || store.HasLeftBy(exit.String, day)) {
 			left = true
 		}
 	}

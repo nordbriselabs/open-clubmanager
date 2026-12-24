@@ -107,6 +107,15 @@ type erasureRow struct {
 	deletedAt string
 }
 
+// HasLeftBy reports whether a stored exit date lies on or before the calendar
+// day of day, so that the member may be erased (ADR 0004 section 1). A date
+// the app cannot read (readTime) is shown as empty and counts as none: another
+// device can send any text, and as text "01.01.2099" sorts before today.
+func HasLeftBy(exitDate string, day time.Time) bool {
+	// Every format readTime accepts starts with the day as YYYY-MM-DD.
+	return readableDate(exitDate) && exitDate[:len(time.DateOnly)] <= day.Format(time.DateOnly)
+}
+
 // EraseMember erases the personal data of a member who has left the club
 // (ADR 0004 sections 1 to 3), in one transaction: it tombstones the member
 // and its dependants as DeleteMember does (if not done yet), then purges
@@ -137,10 +146,7 @@ func (s *Store) EraseMember(ctx context.Context, id string, in EraseInput, writa
 		if marks["*"] {
 			return ErrAlreadyErased
 		}
-		today := in.Today.Format(time.DateOnly)
-		left := deleted.Valid && deleted.String != "" ||
-			len(exit.String) >= len(time.DateOnly) && exit.String[:len(time.DateOnly)] <= today
-		if !left {
+		if deleted.String == "" && !HasLeftBy(exit.String, in.Today) {
 			return ErrMemberNotLeft
 		}
 		// A member without a last name (a legacy import may leave it empty)

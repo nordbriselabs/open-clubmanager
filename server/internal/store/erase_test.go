@@ -131,7 +131,7 @@ func (f eraseFixture) state(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
 	for _, q := range []string{
-		`SELECT id, number, first_name, last_name, COALESCE(deleted_at, ''), updated_at FROM members ORDER BY id`,
+		`SELECT id, number, first_name, last_name, COALESCE(exit_date, ''), COALESCE(deleted_at, ''), updated_at FROM members ORDER BY id`,
 		`SELECT member_id, COALESCE(email, ''), COALESCE(deleted_at, '') FROM member_contacts ORDER BY member_id`,
 		`SELECT member_id, COALESCE(iban, ''), COALESCE(deleted_at, '') FROM member_bank_details ORDER BY member_id`,
 		`SELECT id, COALESCE(name, ''), COALESCE(deleted_at, '') FROM member_guardians ORDER BY id`,
@@ -450,6 +450,55 @@ func TestEraseMemberPreconditions(t *testing.T) {
 	if _, err := f.s.EraseMember(context.Background(), db.NewID(), store.EraseInput{ConfirmLastName: erasedLast, Today: today},
 		allWritable, replica.PurgeOwn); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown member: %v, want ErrNotFound", err)
+	}
+}
+
+// Another device can store any text as an exit date. One the app cannot read
+// counts as none, also when it sorts before today; a readable one counts by
+// its day, whatever its format, including the exit day itself.
+func TestEraseMemberStoredExitDate(t *testing.T) {
+	for _, tc := range []struct {
+		exit    string
+		deleted bool
+		want    error
+	}{
+		{"01.01.2099", false, store.ErrMemberNotLeft},
+		{"01.01.2020", false, store.ErrMemberNotLeft},
+		{"0000-kein-Datum", false, store.ErrMemberNotLeft},
+		{"2026-02-30", false, store.ErrMemberNotLeft},
+		{"2025-12-31 abc", false, store.ErrMemberNotLeft},
+		{"", false, store.ErrMemberNotLeft},
+		{"01.01.2099", true, nil},
+		{"0000-kein-Datum", true, nil},
+		{"2026-05-31", false, nil},
+		{"2026-06-01", false, nil},
+		{"2026-06-01T23:00:00-05:00", false, nil},
+		{"2026-06-01 12:00:00", false, nil},
+		{"2026-06-02", false, store.ErrMemberNotLeft},
+		{"2026-06-02T01:00:00+05:00", false, store.ErrMemberNotLeft},
+	} {
+		t.Run(fmt.Sprintf("%q deleted %v", tc.exit, tc.deleted), func(t *testing.T) {
+			f := newEraseFixture(t, nil)
+			if tc.deleted {
+				if err := f.s.DeleteMember(context.Background(), f.member.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.conn.Exec(`UPDATE members SET exit_date = ? WHERE id = ?`, tc.exit, f.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			before := f.state(t)
+			res, err := f.erase(erasedLast, allWritable, replica.PurgeOwn)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("erase: %v, want %v", err, tc.want)
+			}
+			if tc.want != nil && f.state(t) != before {
+				t.Error("a refused erasure changed the database")
+			}
+			if tc.want == nil && res.Rows == 0 {
+				t.Error("nothing was erased")
+			}
+		})
 	}
 }
 

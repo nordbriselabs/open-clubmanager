@@ -144,3 +144,45 @@ func TestPurgeOpAfterExitNotSuspicious(t *testing.T) {
 		t.Errorf("purge op after the exit: row known %v, suspicious %v", e.RowKnown, e.Suspicious)
 	}
 }
+
+// An exit date the app cannot read counts as none, also when it sorts before
+// the purge's date: the entry warns. A readable one counts by its day,
+// including the exit day itself.
+func TestPurgeOpStoredExitDate(t *testing.T) {
+	at := time.Date(2024, 6, 15, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		exit       string
+		suspicious bool
+	}{
+		{"01.01.2099", true},
+		{"0000-kein-Datum", true},
+		{"2024-02-30", true},
+		{"2024-06-14", false},
+		{"2024-06-15", false},
+		{"2024-06-15T00:00:00.000Z", false},
+		{"2024-06-16", true},
+	} {
+		t.Run(tc.exit, func(t *testing.T) {
+			e := recordPurgeOp(t, tc.exit, at)
+			if !e.RowKnown || e.Suspicious != tc.suspicious {
+				t.Errorf("row known %v, suspicious %v, want true, %v", e.RowKnown, e.Suspicious, tc.suspicious)
+			}
+		})
+	}
+}
+
+// A tombstone counts as left whatever the exit date says.
+func TestPurgeMembersDeletedWithUnreadableExitDate(t *testing.T) {
+	conn := open(t)
+	apply(t, conn, member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1),
+		"first_name": "A", "last_name": "B", "exit_date": "01.01.2099", "deleted_at": tombstone}))
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	members, left, err := purgeMembers(ctx, tx, []string{"m"}, time.Now())
+	if err != nil || !left || len(members) != 1 || !members[0].Known {
+		t.Errorf("deleted member: %+v, left %v, %v", members, left, err)
+	}
+}
