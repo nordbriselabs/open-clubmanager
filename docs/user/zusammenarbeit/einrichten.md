@@ -51,7 +51,9 @@ Bricht das Einrichten ab, bevor du den Notfallschlüssel bestätigt hast, meldet
 1. Öffne **Zusammenarbeit** und klicke auf **Zurücknehmen und neu einrichten**. Die App legt zuerst eine Sicherung neben der Datenbank an (`…-vor-neuanlegen-…db`). Danach siehst du deine Daten wieder.
 2. Richte den Verein noch einmal ein. Name und Speicherort dürfen dieselben sein. Der neue Verein bekommt dann einen eigenen Unterordner mit einer Nummer, zum Beispiel „Open ClubManager – *Vereinsname* (2)“.
 3. Der angefangene Unterordner bleibt liegen, denn die App löscht dort nichts. Lösche ihn von Hand, sobald der neue Verein fertig ist. So wählt später niemand den falschen Ordner. Den Pfad zeigt die App vor dem Zurücknehmen an.
-4. Der neue Verein bekommt einen **neuen Notfallschlüssel**. Hast du den alten schon ausgedruckt oder gespeichert, wirf ihn weg. Er passt nicht zum neuen Verein.
+4. Der neue Verein bekommt einen **neuen Notfallschlüssel**. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.
+
+Lösche den Ordner und vernichte den alten Schlüssel **nicht**, wenn die App den Ordner nicht prüfen konnte oder darin Dateien eines anderen Geräts gefunden hat. Kläre zuerst, ob ein anderes Gerät oder ein anderer Verein ihn benutzt.
 
 Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt.
 

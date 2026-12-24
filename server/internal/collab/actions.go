@@ -177,7 +177,7 @@ func (s *Service) ConfirmCreate(ctx context.Context, clubID string) error {
 	}
 	location := ""
 	if folder != "" {
-		location = folderLocation(folder)
+		location = club.FolderLocation(folder)
 	}
 	if err := club.ConfirmCreate(ctx, conn, clubID, location); err != nil {
 		return err
@@ -256,7 +256,7 @@ func (s *Service) UndoCreate(ctx context.Context, acceptUnchecked bool) error {
 	if err != nil {
 		return err
 	}
-	if err := checkUnfinished(ctx, conn, folder); err != nil && !(acceptUnchecked && errors.Is(err, club.ErrUnfinishedUnchecked)) {
+	if err := s.checkUnfinished(ctx, conn, folder); err != nil && !(acceptUnchecked && errors.Is(err, club.ErrUnfinishedUnchecked)) {
 		return err
 	}
 	backup, err := s.copyDatabase(ctx, "vor-neuanlegen")
@@ -275,7 +275,7 @@ func (s *Service) UndoCreate(ctx context.Context, acceptUnchecked bool) error {
 }
 
 // checkUnfinished is club.CheckUnfinished for folder, "" if it is not known.
-func checkUnfinished(ctx context.Context, conn *sql.DB, folder string) error {
+func (s *Service) checkUnfinished(ctx context.Context, conn *sql.DB, folder string) error {
 	if folder == "" {
 		return fmt.Errorf("%w: it is not known", club.ErrUnfinishedUnchecked)
 	}
@@ -284,7 +284,11 @@ func checkUnfinished(ctx context.Context, conn *sql.DB, folder string) error {
 		return fmt.Errorf("%w: %w", club.ErrUnfinishedUnchecked, err)
 	}
 	defer tr.Close()
-	return club.CheckUnfinished(ctx, conn, tr)
+	var from transport.Transport = tr
+	if s.createFolder != nil {
+		from = s.createFolder(tr)
+	}
+	return club.CheckUnfinished(ctx, conn, from)
 }
 
 // Join sends a join request to the club in folder (UX F4) and returns the

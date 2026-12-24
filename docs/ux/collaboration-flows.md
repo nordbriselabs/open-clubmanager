@@ -225,8 +225,10 @@ Zur Kontrolle: Gib die letzten 4 Zeichen des Schlüssels ein: [____]
   offers to undo it.
 - If the person leaves the page or the app ends before „Weiter“, the app shows no
   club data and leads to „Zurücknehmen und neu einrichten“. The text fits both
-  cases, key never seen or already saved, and says that a saved key does not fit
-  the new club. If the unfinished folder cannot be checked, the app asks once more.
+  cases, key never seen or already saved, and says to destroy a saved key and to
+  delete the old folder: the key does not fit the new club, but still opens the old
+  folder. If the unfinished folder cannot be checked, the app asks once more. Then,
+  and if another device uses the club, it says to keep both until that is clear.
   Afterwards the wizard starts at step 1. It does not offer to join the club that
   was given up, and says that the new subfolder may get a number.
 - After this step the key is deleted from the device

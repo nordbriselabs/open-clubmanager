@@ -1960,8 +1960,12 @@ neither the folder nor the device keys. A club whose creation stopped before the
 was handed out cannot be confirmed. Until the confirmation the device exchanges
 nothing and can invite nobody. Restoring a backup from before the confirmation over
 the database of the confirmed club keeps the club in use
-([§8.4](#84-rollback-protection)). **Limit:** if another database was in use in
-between, such a backup counts as not confirmed.
+([§8.4](#84-rollback-protection)). If a database without a club was restored in
+between, the remembered marks decide: once they show that the club was in use, for
+example by a change this device wrote, it stays in use, with the folder noted in the
+backup. **Limit:** a confirmed club in which nothing happened since counts as not
+confirmed then, and so does such a backup if it is opened after a database of another
+club that remembers no marks of this one.
 
 **Undoing an unconfirmed creation** (issues #620, #636). Creating a club can stop
 after the club was stored in the local database and before step 5: the folder cannot
@@ -1984,8 +1988,9 @@ the kit. The app cannot show the kit again, so the club is not finished but give
   kit and used it on another device already. So the app first looks for files that
   creating a club does not write: requests, invite markers, further access lists,
   segments, or keys and snapshots of another device. If there is one, nothing is
-  changed (`UNFINISHED_CLUB_IN_USE`). If the folder is not known, cannot be read or
-  does not hold the club any more, for example because a drive is not connected, this
+  changed (`UNFINISHED_CLUB_IN_USE`). What can be seen counts, also if a
+  part of the folder cannot be read. If there is none, and the folder is not known,
+  cannot be read completely or does not hold the club any more, for example because a drive is not connected, this
   cannot be told. Then the app goes on only if the person agrees to that
   (`UNFINISHED_FOLDER_UNCHECKED`). A confirmed club is never undone.
   **Limit:** files of another device that the sync client has not delivered yet are

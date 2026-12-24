@@ -807,11 +807,13 @@
         "readOnly": "Read only – your role: {{role}}",
         "creating": {
             "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
-            "oldKey": "The new club gets a new emergency key. If you already printed or saved the old one, throw it away afterwards: it does not fit the new club.",
+            "oldKey": "The new club gets a new emergency key. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.",
+            "keepOldKey": "The new club gets a new emergency key. If you already printed or saved the old one, keep it safe for now and do not delete any folder: another device or another club may be using the folder. Only once you know for sure that nobody works with it, destroy the old key and delete the folder. The data in it can still be read with the key.",
             "unchecked": "The app cannot check the unfinished folder right now. Nothing was changed. Maybe the drive is not connected, or your sync client is not running. Restore the connection and check again. Undo without the check only if the folder is gone and you did not use the emergency key on any other device.",
             "checkAgain": "Check again and undo",
             "undoAnyway": "Undo without the check",
-            "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. After that you can delete the old folder by hand.",
+            "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. Delete the old folder by hand once the new club is ready.",
+            "folderKept": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own.",
             "folderUnknown": "In the storage location you chose back then, an unfinished folder \"Open ClubManager – {{name}}\" may stay behind. The new club gets a folder of its own.",
             "undo": "Undo and set up again"
         },

@@ -1,8 +1,10 @@
 package club
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -109,6 +111,15 @@ func ConfirmCreate(ctx context.Context, conn *sql.DB, clubID, location string) e
 	})
 }
 
+// FolderLocation is sync_club.transport for the folder path.
+func FolderLocation(path string) string {
+	raw, _ := json.Marshal(struct {
+		Kind string `json:"kind"`
+		Path string `json:"path"`
+	}{"folder", path})
+	return string(raw)
+}
+
 // takeIntoUse records the storage location of the club this device has.
 func takeIntoUse(ctx context.Context, tx *sql.Tx, location string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, location); err != nil {
@@ -126,7 +137,7 @@ func noteUnfinished(ctx context.Context, conn *sql.DB, clubID, folder string) er
 
 // UnfinishedFolder returns the folder of the club this device has, if it is not
 // confirmed yet, or "" if the folder is not known.
-func UnfinishedFolder(ctx context.Context, conn *sql.DB) (folder string, err error) {
+func UnfinishedFolder(ctx context.Context, conn db.RowQuerier) (folder string, err error) {
 	err = conn.QueryRowContext(ctx,
 		`SELECT u.folder FROM sync_unfinished_clubs u JOIN sync_club c ON c.club_id = u.club_id WHERE c.id = 1`).Scan(&folder)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -152,34 +163,44 @@ func LeftUnfinished(ctx context.Context, conn *sql.DB, clubID, folder string) (l
 // person may have kept the recovery kit and used it elsewhere. Names that are none
 // of the protocol are ignored. It returns ErrUnfinishedUnchecked if the folder
 // cannot be read or does not hold the club: an empty folder can be a drive that is
-// not connected. It changes nothing.
+// not connected. What can be seen counts first, also if a part cannot be read. It
+// changes nothing.
 func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) error {
 	var clubID, deviceID string
 	if err := conn.QueryRowContext(ctx, `SELECT c.club_id, d.device_id FROM sync_club c, sync_device d WHERE c.id = 1 AND d.id = 1`).
 		Scan(&clubID, &deviceID); err != nil {
 		return err
 	}
-	unchecked := func(err error) error { return fmt.Errorf("%w: %w", ErrUnfinishedUnchecked, err) }
-	held := false // the folder holds the club
+	held := false       // the folder holds the club
+	var unreadErr error // the first reason why something could not be read
 	raw, err := tr.Get(ctx, layout.Genesis)
-	if err != nil && !errors.Is(err, transport.ErrNotExist) {
-		return unchecked(err)
-	}
 	if err == nil {
-		sig, err := tr.Get(ctx, layout.GenesisSig)
-		if err != nil && !errors.Is(err, transport.ErrNotExist) {
-			return unchecked(err)
-		}
-		if g, err := acl.ParseGenesis(raw, sig); err == nil {
-			if g.ClubID != clubID {
-				return fmt.Errorf("%w: it holds another club", ErrUnfinishedUnchecked)
+		var sig []byte
+		if sig, err = tr.Get(ctx, layout.GenesisSig); err == nil {
+			if g, err := acl.ParseGenesis(raw, sig); err == nil {
+				if g.ClubID != clubID {
+					return fmt.Errorf("%w: it holds another club", ErrUnfinishedUnchecked)
+				}
+				held = true
 			}
-			held = true
 		}
+	}
+	if err != nil && !errors.Is(err, transport.ErrNotExist) {
+		unreadErr = err
 	}
 	files, err := tr.List(ctx, "")
 	if err != nil {
-		return unchecked(err)
+		unreadErr = cmp.Or(unreadErr, err)
+		// List returns nothing if one folder cannot be read. Look into the others.
+		dirs := []string{layout.ACLDir, layout.RequestsDir, layout.InvitesDir, layout.CheckpointsDir, "segments/"}
+		for _, s := range db.Scopes {
+			dirs = append(dirs, layout.KeysDir+string(s)+"/", "snapshots/"+string(s)+"/")
+		}
+		for _, dir := range dirs {
+			if part, err := tr.List(ctx, dir); err == nil {
+				files = append(files, part...)
+			}
+		}
 	}
 	first := "" // the hash of the only access list
 	for _, f := range files {
@@ -205,6 +226,9 @@ func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) 
 			}
 		}
 		return fmt.Errorf("%w: %s", ErrUnfinishedClubInUse, f.Path)
+	}
+	if unreadErr != nil {
+		return fmt.Errorf("%w: %w", ErrUnfinishedUnchecked, unreadErr)
 	}
 	if !held {
 		return fmt.Errorf("%w: it does not hold the club", ErrUnfinishedUnchecked)

@@ -16,6 +16,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 // A new club is in use only once the person has confirmed that they keep the
@@ -206,7 +207,7 @@ func TestConfirmCreateFails(t *testing.T) {
 func TestClubOfEarlierVersionStaysInUse(t *testing.T) {
 	shared := t.TempDir()
 	n, made := unconfirmed(t, shared)
-	if _, err := n.conn.Exec(`UPDATE sync_club SET transport = ?`, folderLocation(made.Path)); err != nil {
+	if _, err := n.conn.Exec(`UPDATE sync_club SET transport = ?`, club.FolderLocation(made.Path)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.conn.Exec(`DELETE FROM sync_unfinished_clubs`); err != nil {
@@ -302,6 +303,38 @@ func TestUndoCreateAfterKitWasUsed(t *testing.T) {
 	n.mustNotUndo(t, made.Path, club.ErrUnfinishedClubInUse)
 }
 
+// unreadGenesis is a folder whose club.json exists but cannot be read.
+type unreadGenesis struct{ transport.Transport }
+
+func (f unreadGenesis) Get(ctx context.Context, path string) ([]byte, error) {
+	if path == layout.Genesis {
+		return nil, errGone
+	}
+	return f.Transport.Get(ctx, path)
+}
+
+// Without club.json being readable, visible files of another device still count,
+// also if the person agreed.
+func TestUndoCreateWithUnreadableGenesis(t *testing.T) {
+	n, made := unconfirmed(t, t.TempDir())
+	n.svc.createFolder = func(tr transport.Transport) transport.Transport { return unreadGenesis{tr} }
+	request := filepath.Join(made.Path, filepath.FromSlash(layout.RequestPath(strings.Repeat("a", 26))))
+	if err := os.MkdirAll(filepath.Dir(request), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(request, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.mustNotUndo(t, made.Path, club.ErrUnfinishedClubInUse) // with and without agreement
+	if err := os.Remove(request); err != nil {
+		t.Fatal(err)
+	}
+	n.mustNotUndo(t, made.Path, club.ErrUnfinishedUnchecked)
+	if err := n.svc.UndoCreate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // If the folder does not show whether another device used the club, it is only
 // given up with the person's agreement.
 func TestUndoCreateUnchecked(t *testing.T) {
@@ -332,7 +365,7 @@ func TestUndoCreateUnchecked(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"unreadable": func(t *testing.T, dir string) {
+		"directory as club.json": func(t *testing.T, dir string) {
 			file := filepath.Join(dir, layout.Genesis)
 			if err := os.Remove(file); err != nil {
 				t.Fatal(err)

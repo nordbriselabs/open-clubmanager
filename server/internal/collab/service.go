@@ -84,7 +84,7 @@ type Service struct {
 	// recoverFolder replaces the storage location while recoverNew uses the
 	// kit; tests use it to interrupt that.
 	recoverFolder func(transport.Transport) transport.Transport
-	// createFolder is the same for Create.
+	// createFolder is the same for Create and for the check of UndoCreate.
 	createFolder func(transport.Transport) transport.Transport
 
 	mu       sync.Mutex
@@ -360,16 +360,10 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	return true, nil
 }
 
-// storage is the JSON in sync_club.transport.
+// storage is the JSON in sync_club.transport (club.FolderLocation).
 type storage struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
-}
-
-// folderLocation is sync_club.transport for the folder path.
-func folderLocation(path string) string {
-	raw, _ := json.Marshal(storage{Kind: "folder", Path: path})
-	return string(raw)
 }
 
 func (s *Service) openClubLocked(ctx context.Context) error {
@@ -410,7 +404,7 @@ func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFo
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, folderLocation(path)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, club.FolderLocation(path)); err != nil {
 		return err
 	}
 	// From now on the club is in use. It can be one this device gave up before.

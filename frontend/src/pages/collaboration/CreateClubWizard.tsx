@@ -97,6 +97,9 @@ export default function CreateClubWizard() {
                                autoComplete="current-password" required />
                     <Alert severity="info">{t('collaboration.create.roleInfo')} {t('collaboration.create.localData')}</Alert>
                     {folder && <Typography variant="body2" color="text.secondary">{t('collaboration.folder.subfolder', { name: clubName || '…' })}</Typography>}
+                    {folder?.clubsInside.some((c) => c.leftBehind) && (
+                        <Typography variant="body2" color="text.secondary">{t('collaboration.folder.numbered')}</Typography>
+                    )}
                     {busy && <><Typography>{t('collaboration.create.creating')}</Typography><LinearProgress /></>}
                     {error && <Alert severity="error">{error}</Alert>}
                     <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>

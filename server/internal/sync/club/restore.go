@@ -550,10 +550,8 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 	if err := apply(ctx, tx, trusted, res); err != nil {
 		return "", err
 	}
-	if unconfirmed && prev.location != "" && sameDevice(prev.own, res) {
-		// The backup is from before ConfirmCreate. A confirmed club stays in use
-		// (§17.1).
-		if err := takeIntoUse(ctx, tx, prev.location); err != nil {
+	if unconfirmed {
+		if err := keepConfirmed(ctx, tx, prev, res); err != nil {
 			return "", err
 		}
 	}
@@ -567,6 +565,27 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		return "", err
 	}
 	return "", nil
+}
+
+// keepConfirmed takes the restored club res into use if the backup is from before
+// ConfirmCreate and the club was confirmed since: a confirmed club stays in use
+// (§17.1). That is known if the replaced database has its storage location, or, if
+// only its marks are remembered, once these raised the backup to a state that only
+// a club in use has. ConfirmCreate takes the location from the noted folder, so the
+// note of the backup names it then.
+func keepConfirmed(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState, res *RestoreMarks) error {
+	if prev.location != "" && sameDevice(prev.own, res) {
+		return takeIntoUse(ctx, tx, prev.location)
+	}
+	var unconfirmed bool
+	if err := tx.QueryRowContext(ctx, creationPending).Scan(&unconfirmed); err != nil || unconfirmed {
+		return err
+	}
+	folder, err := UnfinishedFolder(ctx, tx)
+	if err != nil || folder == "" {
+		return err
+	}
+	return takeIntoUse(ctx, tx, FolderLocation(folder))
 }
 
 // incompatible returns why the restored marks res cannot be brought up to

@@ -807,11 +807,13 @@
         "readOnly": "Nur lesen – deine Rolle: {{role}}",
         "creating": {
             "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
-            "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, wirf ihn danach weg: Er passt nicht zum neuen Verein.",
+            "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.",
+            "keepOldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, bewahre ihn vorerst sicher auf und lösche keinen Ordner: Vielleicht benutzt ein anderes Gerät oder ein anderer Verein den Ordner. Erst wenn du sicher weißt, dass niemand damit arbeitet, vernichte den alten Schlüssel und lösche den Ordner. Mit dem Schlüssel lassen sich die Daten darin weiter lesen.",
             "unchecked": "Die App kann den angefangenen Ordner gerade nicht prüfen. Es wurde nichts geändert. Vielleicht ist das Laufwerk nicht verbunden, oder dein Sync-Programm läuft nicht. Stelle die Verbindung her und prüfe noch einmal. Nimm nur dann ohne Prüfung zurück, wenn der Ordner nicht mehr da ist und du den Notfallschlüssel auf keinem anderen Gerät verwendet hast.",
             "checkAgain": "Noch einmal prüfen und zurücknehmen",
             "undoAnyway": "Ohne Prüfung zurücknehmen",
-            "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Danach kannst du den alten Ordner von Hand löschen.",
+            "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Lösche den alten Ordner von Hand, sobald der neue Verein fertig ist.",
+            "folderKept": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner.",
             "folderUnknown": "An dem Speicherort, den du damals gewählt hast, kann ein angefangener Ordner „Open ClubManager – {{name}}“ liegen bleiben. Der neue Verein bekommt einen eigenen Ordner.",
             "undo": "Zurücknehmen und neu einrichten"
         },

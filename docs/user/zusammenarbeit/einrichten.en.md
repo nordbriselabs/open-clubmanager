@@ -51,7 +51,9 @@ If setting up stops before you confirmed the emergency key, the app says: "Setti
 1. Open **Collaboration** and click **Undo and set up again**. The app first writes a backup next to the database (`…-vor-neuanlegen-…db`). Then you see your data again.
 2. Set up the club once more. The name and the storage location may be the same. The new club then gets a subfolder of its own with a number, for example "Open ClubManager – *club name* (2)".
 3. The unfinished subfolder stays, because the app deletes nothing there. Delete it by hand once the new club is ready, so that nobody chooses the wrong folder later. The app shows its path before you undo.
-4. The new club gets a **new emergency key**. If you already printed or saved the old one, throw it away. It does not fit the new club.
+4. The new club gets a **new emergency key**. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.
+
+Do **not** delete the folder or destroy the old key if the app could not check the folder or found files of another device in it. First find out whether another device or another club uses it.
 
 The backup is not encrypted. Delete it once everything is right.
 
