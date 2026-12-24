@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -237,6 +238,238 @@ func TestCollaborationSetUpByAnotherAccount(t *testing.T) {
 
 	d.login()
 	d.must(http.StatusCreated, http.MethodPost, "collaboration/invites", invite)
+}
+
+// status returns the collaboration status as the current login gets it.
+func (d *boardDevice) status() openapi.CollaborationStatus {
+	d.t.Helper()
+	var st openapi.CollaborationStatus
+	if err := json.Unmarshal(d.must(http.StatusOK, http.MethodGet, "collaboration/status", nil), &st); err != nil {
+		d.t.Fatal(err)
+	}
+	return st
+}
+
+// newClub creates and confirms a club as the current login.
+func (d *boardDevice) newClub(password string) openapi.CreateClubResponse {
+	d.t.Helper()
+	var created openapi.CreateClubResponse
+	if err := json.Unmarshal(d.must(http.StatusCreated, http.MethodPost, "collaboration/club", map[string]any{"folder": d.t.TempDir(),
+		"clubName": "TSV", "person": "Petra", "deviceName": "Laptop", "password": password}), &created); err != nil {
+		d.t.Fatal(err)
+	}
+	d.must(http.StatusNoContent, http.MethodPost, "collaboration/club/confirm", map[string]any{"clubId": created.ClubId})
+	return created
+}
+
+// refused checks that the request is answered with 403 and code.
+func (d *boardDevice) refused(code, method, path string, body any) {
+	d.t.Helper()
+	if status, out := d.call(method, path, body); status != http.StatusForbidden || errorCode(d.t, string(out)) != code {
+		d.t.Errorf("%s %s: %d %s, want 403 %s", method, path, status, out, code)
+	}
+}
+
+// lockedBy checks that the device keys are locked and which account is named;
+// "" for none.
+func (d *boardDevice) lockedBy(want string) {
+	d.t.Helper()
+	st := d.status()
+	got := ""
+	if st.LockedAccount != nil {
+		got = *st.LockedAccount
+	}
+	if !st.Locked || got != want {
+		d.t.Errorf("locked %v by %q, want by %q", st.Locked, got, want)
+	}
+}
+
+// While the device keys are locked, an admin learns which account opens them.
+// Other accounts do not: only admins may see the list of accounts.
+func TestLockedKeysNameTheAccount(t *testing.T) {
+	ctx := context.Background()
+	d := newBoardDevice(t)
+	const kasse = "kasse@example.org"
+	createAccount(t, d.h, d.token, kasse, openapi.TREASURER)
+	d.must(http.StatusCreated, http.MethodPost, "users", map[string]any{"email": "schrift@example.org", "password": "secretary-password", "appRole": "SECRETARY"})
+	made, err := d.api.Collab().Create(ctx, t.TempDir(), "TSV", "Kim", "PC", "user-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.api.Collab().ConfirmCreate(ctx, made.ClubID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set up by an earlier version, which did not record the account.
+	d = d.restarted()
+	d.login()
+	d.lockedBy("")
+	d.token = loginToken(t, d.h, kasse, "user-password")
+	if st := d.status(); st.Locked || st.LockedAccount != nil {
+		t.Fatalf("unlocked: %+v", st)
+	}
+
+	d = d.restarted()
+	d.login()
+	d.lockedBy(kasse)
+	d.refused("LOCKED", http.MethodPost, "collaboration/invites", map[string]any{"person": "Max", "role": "board"})
+	admin := d.token
+	d.token = loginToken(t, d.h, "schrift@example.org", "secretary-password")
+	d.lockedBy("")
+	if body := d.must(http.StatusOK, http.MethodPost, "collaboration/sync", nil); strings.Contains(string(body), kasse) {
+		t.Errorf("the sync names the account: %s", body)
+	}
+	d.token = admin
+	d.lockedBy(kasse)
+
+	// The account is kept by its id, so a new address is named at once.
+	var id string
+	if err := activeConn(d.api).QueryRow(`SELECT id FROM users WHERE email = ?`, kasse).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	d.must(http.StatusOK, http.MethodPut, "users/"+id, map[string]any{"email": "kim@example.org"})
+	d.lockedBy("kim@example.org")
+
+	// A changed password goes on opening the keys, a reset one does not: then
+	// it would be wrong to send the person to this account.
+	d.token = loginToken(t, d.h, "kim@example.org", "user-password")
+	d.must(http.StatusOK, http.MethodPost, "auth/change-password", map[string]any{"currentPassword": "user-password", "newPassword": "other-password"})
+	d = d.restarted()
+	d.login()
+	d.lockedBy("kim@example.org")
+	token := d.token
+	if err := d.api.store().CreatePasswordResetToken(ctx, id, "reset-token", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	d.must(http.StatusOK, http.MethodPost, "auth/reset-password", resetBody("reset-token", "third-password"))
+	d.token = loginToken(t, d.h, "kim@example.org", "third-password")
+	d.token = token
+	d.lockedBy("")
+}
+
+// The account is not named any more once it is deleted.
+func TestLockedKeysOfDeletedAccount(t *testing.T) {
+	d := newBoardDevice(t)
+	createAccount(t, d.h, d.token, "vorstand@example.org", openapi.ADMIN)
+	d.token = loginToken(t, d.h, "vorstand@example.org", "user-password")
+	d.newClub("user-password")
+	d = d.restarted()
+	d.login()
+	d.lockedBy("vorstand@example.org")
+	var id string
+	if err := activeConn(d.api).QueryRow(`SELECT id FROM users WHERE email = 'vorstand@example.org'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	d.must(http.StatusNoContent, http.MethodDelete, "users/"+id, nil)
+	d.lockedBy("")
+}
+
+// An admin takes over a join another account began: cancels it, or reads out
+// the safety code so that the board approves it. After a restart the keys are
+// locked until that account logs in.
+func TestCollaborationTakeOverJoin(t *testing.T) {
+	ctx := context.Background()
+	board := newBoardDevice(t)
+	created := board.newClub("admin-password")
+	code := func() string {
+		t.Helper()
+		var inv openapi.ClubInvite
+		if err := json.Unmarshal(board.must(http.StatusCreated, http.MethodPost, "collaboration/invites", map[string]any{"person": "Kim", "role": "treasurer"}), &inv); err != nil || inv.Code == nil {
+			t.Fatalf("invite %+v, %v", inv, err)
+		}
+		return *inv.Code
+	}
+
+	d := newBoardDevice(t)
+	createAccount(t, d.h, d.token, "kasse@example.org", openapi.TREASURER)
+	if _, err := d.api.Collab().Join(ctx, created.Path, code(), "Kim", "PC", "user-password", false); err != nil {
+		t.Fatal(err)
+	}
+	d.token = loginToken(t, d.h, "kasse@example.org", "user-password")
+	d.refused(codeCollabAdminOnly, http.MethodPost, "collaboration/join/cancel", nil)
+	d.refused(codeCollabAdminOnly, http.MethodGet, "collaboration/join/safety-code", nil)
+
+	d = d.restarted()
+	d.token = loginToken(t, d.h, "kasse@example.org", "user-password")
+	d = d.restarted()
+	d.login()
+	d.lockedBy("kasse@example.org")
+	d.refused("LOCKED", http.MethodPost, "collaboration/join/cancel", nil)
+	d.refused("LOCKED", http.MethodGet, "collaboration/join/safety-code", nil)
+	if st := d.status(); st.Mode != openapi.CollaborationStatusModeJoining {
+		t.Fatalf("status %+v", st)
+	}
+
+	d.token = loginToken(t, d.h, "kasse@example.org", "user-password")
+	d.login()
+	d.must(http.StatusOK, http.MethodGet, "collaboration/join/safety-code", nil)
+	d.must(http.StatusNoContent, http.MethodPost, "collaboration/join/cancel", nil)
+	if st := d.status(); st.Mode != openapi.CollaborationStatusModeLocal {
+		t.Fatalf("after cancelling: %+v", st)
+	}
+
+	// Again, and now the admin finishes it.
+	if _, err := d.api.Collab().Join(ctx, created.Path, code(), "Kim", "PC", "user-password", false); err != nil {
+		t.Fatal(err)
+	}
+	board.sync()
+	d.sync()
+	var join openapi.SafetyCodeResponse
+	if err := json.Unmarshal(d.must(http.StatusOK, http.MethodGet, "collaboration/join/safety-code", nil), &join); err != nil || join.State != openapi.Ready {
+		t.Fatalf("join %+v, %v", join, err)
+	}
+	board.sync()
+	board.must(http.StatusNoContent, http.MethodPost, "collaboration/requests/"+d.deviceID()+"/approve", map[string]any{"safetyCode": join.SafetyCode})
+	board.sync()
+	d.sync()
+	// The enrollment checkpoint that ends the join has no endpoint yet.
+	if st := d.status(); st.Role == nil || *st.Role != "treasurer" || st.LastError != nil {
+		t.Errorf("after the approval: %+v", st)
+	}
+}
+
+// An admin finishes a recovery another account began. After a restart the
+// keys are locked until that account logs in; the kit alone does not help.
+func TestCollaborationTakeOverRecovery(t *testing.T) {
+	ctx := context.Background()
+	created := newBoardDevice(t).newClub("admin-password")
+
+	d := newBoardDevice(t)
+	createAccount(t, d.h, d.token, "kasse@example.org", openapi.TREASURER)
+	if _, err := activeConn(d.api).Exec(`CREATE TRIGGER stop_here BEFORE UPDATE OF transport ON sync_club BEGIN SELECT RAISE(ABORT, 'stopped'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.api.Collab().Recover(ctx, created.Path, created.RecoveryKit, "Kim", "PC", "user-password", false, "", nil); err == nil {
+		t.Fatal("the recovery was not interrupted")
+	}
+	if _, err := activeConn(d.api).Exec(`DROP TRIGGER stop_here`); err != nil {
+		t.Fatal(err)
+	}
+	again := map[string]any{"folder": created.Path, "recoveryKit": created.RecoveryKit, "person": "Petra", "deviceName": "PC", "password": "admin-password"}
+
+	d = d.restarted()
+	d.token = loginToken(t, d.h, "kasse@example.org", "user-password")
+	d.refused(codeCollabAdminOnly, http.MethodPost, "collaboration/recover", again)
+	d = d.restarted()
+	d.login()
+	d.lockedBy("kasse@example.org")
+	before := folderFiles(t, created.Path)
+	d.refused("LOCKED", http.MethodPost, "collaboration/recover", again)
+	if st := d.status(); st.Mode != openapi.CollaborationStatusModeRecovering || !maps.Equal(before, folderFiles(t, created.Path)) {
+		t.Errorf("the refused recovery changed something: %+v", st)
+	}
+
+	d.token = loginToken(t, d.h, "kasse@example.org", "user-password")
+	d.login()
+	d.must(http.StatusOK, http.MethodPost, "collaboration/recover", again)
+	if st := d.status(); st.Mode != openapi.CollaborationStatusModeMember || !st.IsAdmin {
+		t.Errorf("after the recovery: %+v", st)
+	}
+
+	// The keys are still those of the account that began.
+	d = d.restarted()
+	d.login()
+	d.lockedBy("kasse@example.org")
 }
 
 // An admin gives up a club another account began to create, also after a

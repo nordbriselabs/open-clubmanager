@@ -20,8 +20,8 @@ import InviteWizard from '../../components/collaboration/InviteWizard';
 import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
 import RevokeUnknownWarning from '../../components/collaboration/RevokeUnknownWarning';
 import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
-import { useAuth } from '../../context/AuthContext';
 import { useCollaboration } from '../../context/CollaborationContext';
+import { useIsAdminAccount, useLockedText, useManagesClub } from '../../hooks/useCollaborationAccess';
 import { apppreference } from '../../lib/preferences';
 
 /**
@@ -42,34 +42,31 @@ const storedRestored = (): RestoredDevice[] => {
 
 type TabId = 'overview' | 'people' | 'invites' | 'roles' | 'emergency';
 
-/** Managing the club takes both: a device with admin rights in it and an administrator account. */
-function useManagesClub(): boolean {
-    const { appRole } = useAuth();
-    const { status } = useCollaboration();
-    return !!status?.isAdmin && appRole === 'ADMIN';
-}
-
 function LocalMode() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { status } = useCollaboration();
+    const adminAccount = useIsAdminAccount();
     return (
         <Paper sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
             {status?.joinRejected && <Alert severity="error">{t('collaboration.join.notAdmitted')}</Alert>}
             <Typography variant="h6">{t('collaboration.settings.localTitle')}</Typography>
-            <Typography>{t('collaboration.settings.localText')}</Typography>
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                <Button variant="contained" onClick={() => navigate('/collaboration/create')}>{t('collaboration.settings.enable')}</Button>
-                <Button variant="outlined" onClick={() => navigate('/collaboration/join')}>{t('collaboration.settings.join')}</Button>
-                <Button onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button>
-            </Box>
+            <Typography>{t(adminAccount ? 'collaboration.settings.localText' : 'collaboration.adminNeeded.local')}</Typography>
+            {adminAccount && (
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                    <Button variant="contained" onClick={() => navigate('/collaboration/create')}>{t('collaboration.settings.enable')}</Button>
+                    <Button variant="outlined" onClick={() => navigate('/collaboration/join')}>{t('collaboration.settings.join')}</Button>
+                    <Button onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button>
+                </Box>
+            )}
         </Paper>
     );
 }
 
-/** A join request is pending: view it or withdraw it (issue #194). */
+/** A join request is pending: view it or withdraw it (issue #194), as an administrator. */
 function JoiningMode() {
     const { t } = useTranslation();
+    const adminAccount = useIsAdminAccount();
     const navigate = useNavigate();
     const errorText = useErrorText();
     const { refresh } = useCollaboration();
@@ -87,6 +84,7 @@ function JoiningMode() {
             setBusy(false);
         }
     };
+    if (!adminAccount) return <Alert severity="info">{t('collaboration.adminNeeded.joining')}</Alert>;
     return (
         <Stack spacing={2}>
             <Alert severity="info" action={
@@ -348,6 +346,7 @@ function People({ roles, onChanged, onInvite }: { roles: ClubRole[]; onChanged: 
                     {t('collaboration.people.replaceInvite', { name: inviteAgain.name, role: roleName(inviteAgain.role) })}
                 </Alert>
             )}
+            {!isAdmin && !!status?.pendingRequests && <Alert severity="info">{t('collaboration.adminNeeded.requests')}</Alert>}
             {isAdmin && requests.length > 0 && (
                 <Paper sx={{ p: 2 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>{t('collaboration.people.pending')}</Typography>
@@ -611,7 +610,9 @@ export default function CollaborationSettings() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { status } = useCollaboration();
+    const adminAccount = useIsAdminAccount();
     const managesClub = useManagesClub();
+    const lockedText = useLockedText();
     const [params, setParams] = useSearchParams();
     const [roles, setRoles] = useState<ClubRole[]>([]);
 
@@ -629,17 +630,17 @@ export default function CollaborationSettings() {
     } else if (status.mode === 'creating') {
         body = <CreationPending onUndone={() => navigate('/collaboration/create')} />;
     } else if (status.locked) {
-        body = <Alert severity="warning">{t('collaboration.errors.LOCKED')}</Alert>;
+        body = <Alert severity="warning">{lockedText}</Alert>;
     } else if (status.mode === 'joining') {
         body = <JoiningMode />;
     } else if (status.mode === 'recovering') {
-        body = (
+        body = adminAccount ? (
             <Alert severity="warning" action={
                 <Button color="inherit" onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button>
             }>
                 {t('collaboration.status.recovering')}
             </Alert>
-        );
+        ) : <Alert severity="warning">{t('collaboration.adminNeeded.recovering')}</Alert>;
     } else if (status.mode === 'revoked') {
         body = <Alert severity="error">{t('collaboration.status.revoked')}</Alert>;
     } else {
@@ -650,7 +651,7 @@ export default function CollaborationSettings() {
                 <Tabs value={current} onChange={(_, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
                     {tabs.map((id) => (
                         <Tab key={id} value={id} label={
-                            id === 'people' && status.pendingRequests > 0
+                            id === 'people' && managesClub && status.pendingRequests > 0
                                 ? <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>{t(`collaboration.settings.tabs.${id}`)}<Chip size="small" color="warning" label={status.pendingRequests} /></Box>
                                 : t(`collaboration.settings.tabs.${id}`)
                         } />
@@ -675,7 +676,9 @@ export default function CollaborationSettings() {
                     <Paper sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <Typography variant="h6">{t('collaboration.settings.emergencyTitle')}</Typography>
                         <Typography>{t('collaboration.settings.emergencyText')}</Typography>
-                        <Box><Button variant="outlined" onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button></Box>
+                        {adminAccount
+                            ? <Box><Button variant="outlined" onClick={() => navigate('/collaboration/recover')}>{t('collaboration.setup.recover')}</Button></Box>
+                            : <Typography>{t('collaboration.adminNeeded.kit')}</Typography>}
                     </Paper>
                 )}
             </Stack>

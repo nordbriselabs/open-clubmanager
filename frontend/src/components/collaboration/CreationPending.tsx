@@ -3,6 +3,7 @@ import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { CollaborationError, undoCreateClub } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
+import { useIsAdminAccount } from '../../hooks/useCollaborationAccess';
 import { useErrorText } from './common';
 
 /**
@@ -11,12 +12,14 @@ import { useErrorText } from './common';
  * start again. The data of the club stays on the device. If the folder cannot be
  * checked, the person is asked once more. Then, and if another device uses the
  * club, the old key and the folder may still be needed, so the advice to destroy
- * them is replaced.
+ * them is replaced. Other accounts than administrators only read that one has to
+ * go on.
  */
 export default function CreationPending({ onUndone }: { onUndone?: () => void }) {
     const { t } = useTranslation();
     const errorText = useErrorText();
     const { status, refresh } = useCollaboration();
+    const adminAccount = useIsAdminAccount();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
@@ -44,6 +47,8 @@ export default function CreationPending({ onUndone }: { onUndone?: () => void })
             setBusy(false);
         }
     };
+
+    if (!adminAccount) return <Alert severity="warning">{t('collaboration.adminNeeded.creating')}</Alert>;
 
     return (
         <Stack spacing={2}>

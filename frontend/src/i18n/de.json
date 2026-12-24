@@ -807,6 +807,14 @@
             "write": "bearbeiten"
         },
         "readOnly": "Nur lesen – deine Rolle: {{role}}",
+        "adminNeeded": {
+            "local": "Die Vereinsdaten liegen nur auf diesem Gerät. Die Zusammenarbeit einschalten, einem Verein beitreten oder ihn mit dem Notfallschlüssel wiederherstellen kann nur ein Konto mit der Rolle „Administrator“.",
+            "joining": "Dieses Gerät wartet darauf, dass der Vorstand den Beitritt bestätigt. Den Sicherheitscode ansehen oder den Beitritt abbrechen kann nur ein Konto mit der Rolle „Administrator“.",
+            "creating": "Das Einrichten des Vereins ist nicht fertig geworden. Ein Konto mit der Rolle „Administrator“ muss es zurücknehmen. Die Daten sind noch da, werden aber erst danach wieder angezeigt.",
+            "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Ein Konto mit der Rolle „Administrator“ muss sie noch einmal starten. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
+            "requests": "Jemand möchte dem Verein beitreten. Ein Konto mit der Rolle „Administrator“ muss die Anfrage bearbeiten.",
+            "kit": "Den Notfallschlüssel verwenden kann auf diesem Gerät nur ein Konto mit der Rolle „Administrator“."
+        },
         "creating": {
             "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
             "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.",
@@ -827,6 +835,7 @@
             "offline": "Speicherort nicht erreichbar – {{count}} Änderungen warten. Du kannst normal weiterarbeiten.",
             "attention": "Bitte ansehen",
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
+            "lockedBy": "Gesperrt – entsperren kann die Zusammenarbeit nur das Konto {{account}}. Melde dich zuerst damit an und danach wieder mit deinem Konto. Beende die App dazwischen nicht.",
             "joining": "Warte auf Bestätigung deines Beitritts",
             "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie noch einmal, mit demselben Notfallschlüssel und demselben Ordner. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
             "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",

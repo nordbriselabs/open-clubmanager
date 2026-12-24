@@ -38,8 +38,10 @@ Mit der Zusammenarbeit arbeiten mehrere Personen aus dem Vorstand mit denselben 
 3. Eine Person aus dem Vorstand, die den Verein [einrichtet](einrichten.md) und die anderen [einlädt](personen-geraete.md#person-einladen).
 4. Auf jedem Computer ein Konto mit der [Rolle](../erste-schritte/rollen.md) **Administrator**. Nur damit richtest du die Zusammenarbeit ein, trittst bei oder verwaltest Geräte. Alle anderen Konten sehen den Stand und können synchronisieren.
 
-!!! info "Ein anderes Konto hat die Zusammenarbeit eingerichtet?"
-    Der Abgleich läuft weiter. Meldet die App, dass die Zusammenarbeit gesperrt ist, meldet sich zuerst das Konto an, mit dem sie eingerichtet wurde, und danach ein Administrator, ohne die App dazwischen zu beenden.
+!!! info "Ein anderes Konto hat die Zusammenarbeit eingerichtet oder damit angefangen?"
+    Der Abgleich läuft weiter. Ein abgebrochenes Einrichten, einen offenen Beitritt oder eine angefangene Wiederherstellung führt ein Administrator zu Ende oder bricht sie ab. Andere Konten sehen nur, dass ein Administrator weitermachen muss.
+
+    Meldet die App, dass die Zusammenarbeit gesperrt ist, meldet sich zuerst das Konto an, mit dem sie eingerichtet wurde, und danach ein Administrator, ohne die App dazwischen zu beenden. Administratoren zeigt die App, welches Konto das ist. Fehlt der Name, hat sich dieses Konto seit dem Update noch nicht angemeldet, sein Passwort wurde zurückgesetzt oder es wurde gelöscht.
 
 ## Der Sync-Status
 

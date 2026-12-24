@@ -14,12 +14,15 @@ import { isAxiosError } from 'axios';
 import RadioButtonCheckedIcon from '@mui/icons-material/RadioButtonChecked';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { AREAS, AreaPermission, AreaPermissions, ClubRole, CollaborationError } from '../../api/collaboration';
+import { useLockedText } from '../../hooks/useCollaborationAccess';
 
 /** Turns an error of the collaboration API into a sentence for the user. */
 export function useErrorText(): (e: unknown) => string {
     const { t, i18n } = useTranslation();
+    const lockedText = useLockedText();
     return (e: unknown) => {
         if (e instanceof CollaborationError) {
+            if (e.code === 'LOCKED') return lockedText;
             const key = `collaboration.errors.${e.code}`;
             if (i18n.exists(key)) return t(key, { entry: e.folderEntry });
             return t('collaboration.errors.default', { message: e.message });
