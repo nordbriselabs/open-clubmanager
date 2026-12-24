@@ -36,6 +36,17 @@ func conformance(t *testing.T, tr Transport) {
 			t.Fatal(err)
 		}
 	}
+	if got, err := tr.NonDirs(ctx, "acl"); err != nil || !slices.Equal(got, []string{"00000001-0123456789abcdef.json"}) {
+		t.Errorf("NonDirs(acl) = %v, %v", got, err)
+	}
+	for _, dir := range []string{"keys", "keys/finance", "keys/missing", "missing/too"} {
+		if got, err := tr.NonDirs(ctx, dir); err != nil || len(got) != 0 {
+			t.Errorf("NonDirs(%s) = %v, %v", dir, got, err)
+		}
+	}
+	if _, err := tr.NonDirs(ctx, "club.json"); !errors.Is(err, ErrBlocked) {
+		t.Errorf("NonDirs of a file: %v", err)
+	}
 	paths := func(prefix string) []string {
 		files, err := tr.List(ctx, prefix)
 		if err != nil {
@@ -239,6 +250,90 @@ func TestLocalFolderRejectsDirectory(t *testing.T) {
 	}
 	if _, err := lf.GetLimited(ctx, "dir.ckp", 100); !errors.Is(err, ErrNotExist) {
 		t.Errorf("GetLimited on a directory = %v, want ErrNotExist", err)
+	}
+}
+
+// TestLocalFolderBlockedPath checks what stands in place of a directory or a
+// file: reading reports a missing file, and writing names the entry (issue
+// #626).
+func TestLocalFolderBlockedPath(t *testing.T) {
+	ctx := context.Background()
+	outside := t.TempDir()
+	for name, place := range map[string]func(p string) error{
+		"file":        func(p string) error { return os.WriteFile(p, []byte("x"), 0o600) },
+		"dead link":   func(p string) error { return os.Symlink("nowhere", p) },
+		"link out":    func(p string) error { return os.Symlink(outside, p) },
+		"link itself": func(p string) error { return os.Symlink(filepath.Base(p), p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			lf, err := OpenLocalFolder(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lf.Close()
+			if err := lf.Create(ctx, "keys/a/1/x", []byte("x")); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(place(filepath.Join(dir, "keys", "a", "2")), place(filepath.Join(dir, "keys", "b"))); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{"keys/a/2/x", "keys/a/2/3/x"} {
+				if _, err := lf.Get(ctx, p); !errors.Is(err, ErrNotExist) {
+					t.Errorf("Get(%s) = %v", p, err)
+				}
+				if _, err := lf.GetLimited(ctx, p, 1); !errors.Is(err, ErrNotExist) {
+					t.Errorf("GetLimited(%s) = %v", p, err)
+				}
+			}
+			if err := lf.Create(ctx, "keys/a/2/x", nil); !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), "keys/a/2") {
+				t.Errorf("Create = %v", err)
+			}
+			if name != "file" {
+				if _, err := lf.Get(ctx, "keys/a/2"); !errors.Is(err, ErrNotExist) {
+					t.Errorf("Get of the entry = %v", err)
+				}
+			}
+			if err := lf.Create(ctx, "keys/a/2", nil); !errors.Is(err, ErrExists) {
+				t.Errorf("Create over the entry = %v", err)
+			}
+			if got, err := lf.NonDirs(ctx, "keys/a"); err != nil || !slices.Equal(got, []string{"2"}) {
+				t.Errorf("NonDirs = %v, %v", got, err)
+			}
+			if _, err := lf.NonDirs(ctx, "keys/b"); !errors.Is(err, ErrBlocked) {
+				t.Errorf("NonDirs of the entry = %v", err)
+			}
+		})
+	}
+}
+
+// TestLocalFolderFollowsInnerLink checks that a link to another directory of
+// the folder can still be used, but is reported.
+func TestLocalFolderFollowsInnerLink(t *testing.T) {
+	dir := t.TempDir()
+	lf, err := OpenLocalFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	ctx := context.Background()
+	if err := lf.Create(ctx, "a/x", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a", filepath.Join(dir, "b")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := lf.Get(ctx, "b/x"); err != nil || string(got) != "x" {
+		t.Errorf("Get = %q, %v", got, err)
+	}
+	if err := lf.Create(ctx, "b/x", nil); !errors.Is(err, ErrExists) {
+		t.Errorf("Create = %v", err)
+	}
+	if _, err := lf.Get(ctx, "b/y"); !errors.Is(err, ErrNotExist) {
+		t.Errorf("Get missing = %v", err)
+	}
+	if got, err := lf.NonDirs(ctx, "."); err == nil {
+		t.Errorf("NonDirs of the folder itself = %v", got)
 	}
 }
 

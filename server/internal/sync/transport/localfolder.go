@@ -78,6 +78,85 @@ func (l *LocalFolder) List(ctx context.Context, prefix string) ([]FileInfo, erro
 	return out, nil
 }
 
+func (l *LocalFolder) NonDirs(_ context.Context, dir string) ([]string, error) {
+	if err := CheckPath(dir); err != nil {
+		return nil, err
+	}
+	info, err := l.root.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		if at := l.obstacle(path.Dir(dir)); at != "" {
+			return nil, fmt.Errorf("%w: %s", ErrBlocked, at)
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%w: %s", ErrBlocked, dir)
+	}
+	d, err := l.root.OpenFile(dir, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
+// obstacle returns the first part of dir that exists and is no directory, or
+// "". A link counts as what it leads to, and as an obstacle if it leads
+// nowhere or out of the folder. An entry that cannot be looked at is none: its
+// own error is the one to report.
+func (l *LocalFolder) obstacle(dir string) string {
+	if dir == "." {
+		return ""
+	}
+	for i := 0; i <= len(dir); i++ {
+		if i < len(dir) && dir[i] != '/' {
+			continue
+		}
+		part := dir[:i]
+		info, err := l.root.Lstat(part)
+		if err != nil {
+			return ""
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			info, err = l.root.Stat(part)
+			if errors.Is(err, fs.ErrPermission) {
+				return ""
+			}
+		}
+		if err != nil || !info.IsDir() {
+			return part
+		}
+	}
+	return ""
+}
+
+// notFile reports whether p exists but is a link that leads nowhere or out of
+// the folder, or a special file.
+func (l *LocalFolder) notFile(p string) bool {
+	info, err := l.root.Lstat(p)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		_, err := l.root.Stat(p)
+		return err != nil && !errors.Is(err, fs.ErrPermission)
+	}
+	return info.Mode()&(fs.ModeDir|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice) != 0
+}
+
 func (l *LocalFolder) Get(_ context.Context, p string) ([]byte, error) {
 	if err := CheckPath(p); err != nil {
 		return nil, err
@@ -119,6 +198,11 @@ func (l *LocalFolder) openRegular(p string) (*os.File, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNotExist, p)
 	}
 	if err != nil {
+		// The error of a blocked path depends on the system and on what is in
+		// the way, so look at the path itself.
+		if l.obstacle(path.Dir(p)) != "" || l.notFile(p) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrNotExist, p, err)
+		}
 		return nil, err
 	}
 	info, err := f.Stat()
@@ -142,6 +226,16 @@ func (l *LocalFolder) Create(_ context.Context, p string, data []byte) error {
 	if err := CheckPath(p); err != nil {
 		return err
 	}
+	err := l.create(p, data)
+	if err != nil && !errors.Is(err, ErrExists) {
+		if at := l.obstacle(path.Dir(p)); at != "" {
+			return fmt.Errorf("%w: %s: %w", ErrBlocked, at, err)
+		}
+	}
+	return err
+}
+
+func (l *LocalFolder) create(p string, data []byte) error {
 	dir := path.Dir(p)
 	if err := l.root.MkdirAll(dir, 0o700); err != nil {
 		return err

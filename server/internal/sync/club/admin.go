@@ -56,6 +56,9 @@ type keyJob struct {
 	wrapped []byte
 	ageRcpt string
 	key     []byte
+	// skipped is set if no version has the epoch as its current one: the
+	// change goes on without the file if it cannot be written (writeKeys).
+	skipped bool
 }
 
 // mutate creates, signs and publishes the next ACL version. fn edits the
@@ -129,15 +132,16 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 				continue
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
+				skipped := SkippedEpoch(line, s, e)
 				k, err := c.scopeKey(ctx, head, s, e, rootAge)
-				if errors.Is(err, ErrMissingKey) && SkippedEpoch(line, s, e) {
+				if skipped && errors.Is(err, ErrMissingKey) {
 					// Only the device that skipped the epoch may have its key.
 					continue
 				}
 				if err != nil {
 					return nil, err
 				}
-				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k})
+				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k, skipped: skipped})
 			}
 		}
 	}

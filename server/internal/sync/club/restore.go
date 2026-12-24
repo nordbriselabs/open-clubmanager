@@ -1192,6 +1192,9 @@ type blockedTransport struct{}
 func (blockedTransport) List(context.Context, string) ([]transport.FileInfo, error) {
 	return nil, ErrSyncBlocked
 }
+func (blockedTransport) NonDirs(context.Context, string) ([]string, error) {
+	return nil, ErrSyncBlocked
+}
 func (blockedTransport) Get(context.Context, string) ([]byte, error) { return nil, ErrSyncBlocked }
 func (blockedTransport) GetLimited(context.Context, string, int64) ([]byte, error) {
 	return nil, ErrSyncBlocked
