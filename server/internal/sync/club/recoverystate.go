@@ -275,8 +275,13 @@ func (r *recovery) beforeSigning(ctx context.Context, c *Club) error {
 			return err
 		}
 	}
-	if r.ready != nil {
-		return r.ready(ctx)
+	if r.ready == nil {
+		return nil
 	}
+	if err := r.ready(ctx); err != nil {
+		return err
+	}
+	// The same change may be signed a second time (mutate).
+	r.ready = nil
 	return nil
 }

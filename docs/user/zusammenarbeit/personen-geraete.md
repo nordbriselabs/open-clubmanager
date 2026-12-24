@@ -51,6 +51,9 @@ Die vollständige Tabelle steht unter [Benutzer & Rollen](../erste-schritte/roll
 
 Unter **Personen & Geräte → Rolle ändern**. Das geht, wenn das Gerät mit der neuen Rolle alles weiter bearbeiten darf, was es bisher bearbeiten durfte, zum Beispiel vom Übungsleiter zum Kassierer.
 
+!!! warning "Die Änderung ist mittendrin abgebrochen?"
+    Das Gerät kann dann schon Schlüssel für Bereiche haben, die seine Rolle nicht sehen darf. Auf dem Vorstandsgerät steht das beim Synchronisierungsstatus unter „Letzter Fehler“, zurzeit auf Englisch: „a device may still have a key its role does not allow“, mit Bereich und Gerät. Wiederhole die Änderung oder mache eine andere an Rollen oder Geräten, und zwar **auf demselben Computer**. Damit beginnt ein neuer Schlüssel, und der Hinweis verschwindet. Bleibt er stehen, lässt der gemeinsame Ordner das nicht zu: Geh vor wie unter [Etwas im Ordner verhindert das Entfernen](#etwas-im-ordner-verhindert-das-entfernen). Was vor dem neuen Schlüssel geschrieben wurde, bleibt für das Gerät lesbar.
+
 ### Rolle mit weniger Rechten
 
 Dürfte das Gerät mit der neuen Rolle in einem Bereich nichts mehr bearbeiten, ändert Open ClubManager die Rolle nicht. Beispiel: Ein Kassierer wird Übungsleiter. Der Grund: Mit einer veränderten App könnte das Gerät seine alten Rechte sonst weiter nutzen. Erst wenn es entfernt ist, gelten seine späteren Änderungen nicht mehr. Der Dialog führt dich durch die Schritte unten.

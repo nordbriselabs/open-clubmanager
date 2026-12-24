@@ -458,13 +458,15 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 			t.Errorf("%d rows for finance", n)
 		}
 	}
+	// c could read finance under the same key before, so the version that admits
+	// e starts epoch 3 (ADR 0012).
 	e := s.joins(s.a, "e")
 	s.c.refresh()
 	for i, target := range []*node{d, e} {
 		if _, err := s.c.club.Revoke(ctx, target.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 			t.Fatal(err)
 		}
-		if got := s.c.club.Head().Epochs[db.ScopeFinance]; got != uint64(3+i) {
+		if got := s.c.club.Head().Epochs[db.ScopeFinance]; got != uint64(4+i) {
 			t.Fatalf("finance epoch %d", got)
 		}
 		noKeys()
@@ -479,7 +481,7 @@ func TestRotationKeepsNoKeyWithoutReadRight(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 	s.c.club.tr = s.mem
-	s.mem.Put(layout.KeyPath(db.ScopeFinance, 5, "x"), []byte("x"))
+	s.mem.Put(layout.KeyPath(db.ScopeFinance, 6, "x"), []byte("x"))
 	if _, err := s.c.club.Revoke(ctx, f.dev.ID, nil, AcceptUnknown(db.ScopeFinance)); err != nil {
 		t.Fatal(err)
 	}

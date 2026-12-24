@@ -106,6 +106,33 @@ If there are [several device lists](../zusammenarbeit/notfallschluessel.md#sever
 Install the older version and restore the backup from before the update.
 Changes since the update are lost.
 
+## Next version – new keys after an interrupted change, update all devices
+
+**Affects:** collaboration only
+**Effort:** about 5 minutes per device
+
+### What changes?
+
+If changing a role or adding a device stops halfway, the keys for the device can already be in the shared folder. If it then got a smaller role, until now it could go on reading new data it isn't allowed to see. From this version on, the next change of roles or devices starts a new key for these areas. What was written until then stays readable for the device.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. **Update all board devices first, then all other devices.** On devices with an older version, syncing can stop after a new key. It goes on after the update, and nothing is lost.
+2. Has such a change ever been interrupted in your club? Then change a role or add a device on the **same** board device. If the keys are still in the folder, that starts a new one. The app has no record of interruptions before this update. If you still have a suspicion, remove a device that may see the area and add it again: that always starts new keys.
+
+### Collaboration
+
+The devices don't have to update at the same time. A board device with an older version doesn't protect against this case when it gives roles.
+
+### Back to the old version
+
+Install the older version and restore the backup from before the update.
+Changes since the update are lost.
+
 ## Next version – several device lists stop data exchange
 
 **Affects:** collaboration only, and only clubs in which two board devices once changed devices or roles independently of each other, or that took access or permissions away from a device

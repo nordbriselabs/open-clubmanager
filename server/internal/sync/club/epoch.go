@@ -114,7 +114,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 			free.add(lost, s, occupied[e])
 		}
 		if e-head.Epochs[s] > maxSkippedEpochs {
-			return jobs, free.tooManyEpochs(s)
+			return jobs, inFolder(free.tooManyEpochs(s))
 		}
 		k, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
 		if err != nil {
@@ -178,7 +178,7 @@ func (c *Club) epochFiles(ctx context.Context, s db.Scope) (map[uint64][]string,
 	prefix := scopeDir(s) + "/"
 	files, err := c.tr.List(ctx, prefix)
 	if err != nil {
-		return nil, err
+		return nil, inFolder(err)
 	}
 	out := map[uint64][]string{}
 	for e, name := range blocked {
@@ -201,7 +201,7 @@ func scopeDir(s db.Scope) string { return strings.TrimSuffix(layout.KeysDir, "/"
 func (c *Club) blockedEpochs(ctx context.Context, s db.Scope) (map[uint64]string, error) {
 	names, err := c.tr.NonDirs(ctx, scopeDir(s))
 	if err != nil {
-		return nil, err
+		return nil, inFolder(err)
 	}
 	out := map[uint64]string{}
 	for _, name := range names {
@@ -215,7 +215,7 @@ func (c *Club) blockedEpochs(ctx context.Context, s db.Scope) (map[uint64]string
 // blockedError is the error for a new current epoch that something got in the
 // way of after it was chosen. The next attempt finds it occupied.
 func blockedError(s db.Scope, name string) error {
-	return fmt.Errorf("%w: %w", ErrKeyConflict, &transport.EntryError{Kind: transport.ErrBlocked, Path: scopeDir(s) + "/" + name})
+	return inFolder(fmt.Errorf("%w: %w", ErrKeyConflict, &transport.EntryError{Kind: transport.ErrBlocked, Path: scopeDir(s) + "/" + name}))
 }
 
 // localKey holds this device's copies of one scope key, unwrapped.
@@ -282,7 +282,7 @@ func (c *Club) sameFile(ctx context.Context, path string, data []byte) (bool, er
 	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, transport.ErrTooLarge) {
 		return false, nil
 	}
-	return err == nil && bytes.Equal(have, data), err
+	return err == nil && bytes.Equal(have, data), inFolder(err)
 }
 
 // skippedKey returns the key that key_checks names for the skipped epoch e:
@@ -420,10 +420,10 @@ func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
 		}
 		err := c.tr.Create(ctx, layout.KeyPath(j.scope, j.epoch, j.recipient), j.wrapped)
 		if errors.Is(err, transport.ErrBlocked) {
-			return fmt.Errorf("%w: %w", ErrKeyConflict, err)
+			return inFolder(fmt.Errorf("%w: %w", ErrKeyConflict, err))
 		}
 		if err != nil && !errors.Is(err, transport.ErrExists) {
-			return err
+			return inFolder(err)
 		}
 	}
 	return nil
@@ -458,8 +458,11 @@ func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
 			return err
 		}
 		if !same {
-			_, err := c.db.ExecContext(ctx, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`, j.scope, j.epoch)
-			return errors.Join(fmt.Errorf("%w: %s", ErrKeyConflict, path), err)
+			conflict := fmt.Errorf("%w: %s", ErrKeyConflict, path)
+			if _, err := c.db.ExecContext(ctx, `DELETE FROM sync_key_files WHERE scope = ? AND epoch = ?`, j.scope, j.epoch); err != nil {
+				return errors.Join(conflict, err)
+			}
+			return inFolder(conflict)
 		}
 	}
 	return nil

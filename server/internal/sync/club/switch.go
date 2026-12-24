@@ -168,6 +168,14 @@ func goesOnFrom(cur, old *RestoreMarks) bool {
 			return false
 		}
 	}
+	// Nor is a stored recipient of a key.
+	for _, o := range old.KeyRecipients {
+		if !slices.ContainsFunc(cur.KeyRecipients, func(c markRecipient) bool {
+			return c.Scope == o.Scope && c.Check == o.Check && c.Recipient == o.Recipient
+		}) {
+			return false
+		}
+	}
 	for _, o := range old.Invites {
 		if o.UsedAt != nil && slices.ContainsFunc(cur.Invites, func(c markInvite) bool { return c.InviteID == o.InviteID && c.UsedAt == nil }) {
 			return false

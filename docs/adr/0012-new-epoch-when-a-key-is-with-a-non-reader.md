@@ -1,6 +1,7 @@
 # ADR 0012: A new epoch when a non-reader may have the current key
 
-- **Status:** Accepted; not implemented yet (#615)
+- **Status:** Accepted; implemented with #615, except for translated texts of the
+  warnings in the app
 - **Date:** 2026-12-23
 - **Issue:** #615
 - **Refines:** §9 and §17.3 of the
