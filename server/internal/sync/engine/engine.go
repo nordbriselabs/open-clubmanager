@@ -74,6 +74,9 @@ type Engine struct {
 	// proofsHead.
 	proofs     map[string]proof
 	proofsHead [32]byte
+	// ownPrev caches the hash each of this device's own segments names for the
+	// one before it, while some cannot be read back (readBackScope).
+	ownPrev map[segmentRef]string
 	// readFailed is set when checkSegment could not read a file that is there.
 	readFailed bool
 	// proven is set while revalidate rebuilds after a branch of the ACL was
@@ -100,6 +103,9 @@ type Report struct {
 	Uploaded int
 	// Applied is the number of segments of other devices applied.
 	Applied int
+	// ReadBack is the number of this device's own segments whose changes its
+	// restored database lacked and which were applied again (§8.4).
+	ReadBack int
 	// Loaded lists scopes whose starting snapshot was loaded.
 	Loaded []db.Scope
 	// Rebuilt lists scopes rebuilt after a revocation (§17.4) or after the
@@ -112,7 +118,8 @@ type Report struct {
 	// (no valid snapshot yet, or a rebuild could not be done). They must not
 	// be reported as converged. A scope whose rebuild after a revocation is
 	// pending (sync_rebuild_pending) is listed on every sync until the
-	// rebuild succeeds.
+	// rebuild succeeds, and so is one that lacks changes of this device's own
+	// segments (readBack) until they are read back.
 	Incomplete []db.Scope
 	// Starts explains, for every scope of the pinned enrollment checkpoint
 	// that this run tried to start and could not start from the pinned base
@@ -167,6 +174,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	head := chain[len(chain)-1]
 	if err := e.setClockEpochs(ctx, head); err != nil {
 		return nil, err
+	}
+	if err := e.readBack(ctx, chain, rep); err != nil {
+		return nil, fmt.Errorf("engine: own changes: %w", err)
 	}
 	if err := e.flush(ctx, chain, rep); err != nil {
 		return nil, fmt.Errorf("engine: flush: %w", err)

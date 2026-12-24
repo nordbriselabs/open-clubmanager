@@ -136,11 +136,13 @@ func (e *Engine) snapshotKey(ctx context.Context, head *acl.Version, s db.Scope,
 	}
 	// The local state holds the ops of this device's own segments, also of
 	// those that are void: it must not become a snapshot (ADR 0010, section 2).
+	// Nor must one that lacks some of them after a restore (readBack).
 	var queued, base, blocked int
 	if err := e.DB.QueryRowContext(ctx,
 		`SELECT (SELECT COUNT(*) FROM sync_uploads), (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?1),
 		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1) + (SELECT COUNT(*) FROM sync_streams WHERE scope = ?1 AND status != ?2)
-		   + (SELECT COUNT(*) FROM sync_void_runs WHERE scope = ?1 AND device_id = ?3)`,
+		   + (SELECT COUNT(*) FROM sync_void_runs WHERE scope = ?1 AND device_id = ?3)
+		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?3 AND s.seq > `+heldOwn+`)`,
 		s, StatusOK, self).Scan(&queued, &base, &blocked); err != nil {
 		return nil, err
 	}

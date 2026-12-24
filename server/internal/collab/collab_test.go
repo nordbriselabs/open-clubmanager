@@ -339,6 +339,28 @@ func TestIncompleteAreasFromUnreachedFloors(t *testing.T) {
 	}
 }
 
+// A scope that lacks changes this device sent before its database was
+// restored counts as incomplete from the stored state, also after a restart
+// (§8.4).
+func TestIncompleteAreasFromMissingOwnChanges(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.newClub(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_streams (device_id, scope, seq, hash) SELECT device_id, 'finance', 1, 'sha256:x' FROM sync_device`); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := restarted.Status(ctx); err != nil || st.IncompleteAreas != 1 {
+		t.Fatalf("status %+v, %v, want 1 incomplete area", st, err)
+	}
+}
+
 func TestUnlockAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()

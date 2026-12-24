@@ -32,7 +32,7 @@ Mehr dazu: [Automatische Sicherung bei Updates](../funktionen/einstellungen.md#a
 
 ## Zu einer Sicherung zurückgehen
 
-Zurückgehen heißt immer: eine Sicherung **in der App einspielen** (siehe [Wiederherstellung über die App](#wiederherstellung-uber-die-app)). Alles, was du nach dem Stand der Sicherung geändert hast, geht dabei verloren. Die aktuelle Datenbank bleibt als Kopie vor dem Einspielen erhalten.
+Zurückgehen heißt immer: eine Sicherung **in der App einspielen** (siehe [Wiederherstellung über die App](#wiederherstellung-uber-die-app)). Alles, was du nach dem Stand der Sicherung geändert hast, geht dabei verloren – außer bei der [Zusammenarbeit](#zuruckgehen-zusammenarbeit): Dort kommen bereits geteilte Änderungen zurück. Die aktuelle Datenbank bleibt als Kopie vor dem Einspielen erhalten.
 
 ### Aus einer eigenen Sicherung (`.zip`)
 
@@ -50,8 +50,14 @@ So kommst du auf den Stand von direkt vor dem Update, zum Beispiel weil du zur a
 
 Bleibst du bei der neuen Version, wird die eingespielte Datenbank schon beim Einspielen wieder auf den neuen Stand gebracht; dabei entsteht erneut eine Kopie vor dem Update. Sie ersetzt die bisherige Kopie desselben Stands, die gelöscht wird, sobald das Einspielen gelungen ist; deshalb kopierst du die Datei in Schritt 2 an einen anderen Ort. Lösche die `.zip`-Datei und die Kopie vom Schreibtisch, sobald alles stimmt.
 
+<a id="zuruckgehen-zusammenarbeit"></a>
+
 !!! note "Bei der Zusammenarbeit"
     Das Einspielen setzt nur die Vereinsdaten auf den Stand der Sicherung zurück, nicht den Abgleich mit den anderen Geräten. Was dabei genau passiert und wann die Synchronisierung gesperrt bleibt, steht unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen).
+
+    **Bereits geteilte Änderungen erscheinen wieder.** Beim nächsten Abgleich holt sich dein Computer alle Änderungen aus dem gemeinsamen Ordner zurück, die seit der Sicherung geteilt wurden: die der anderen und deine eigenen. Verloren gehen nur Änderungen, die dein Computer noch nicht geteilt hatte. Eine Sicherung einzuspielen macht geteilte Änderungen also nicht rückgängig; korrigiere sie stattdessen in der App.
+
+    Fehlt im gemeinsamen Ordner eine Datei mit deinen Änderungen, versucht es dein Computer bei jedem Abgleich erneut. Solange deine eigenen Änderungen in einem Bereich fehlen, kannst du von diesem Computer aus kein Gerät aufnehmen, das diesen Bereich sehen darf. Warte, bis der Ordner vollständig abgeglichen ist, oder hole die Datei aus dem Papierkorb oder Versionsverlauf eures Cloud-Dienstes zurück.
 
     **Gleicht nach dem Einspielen erst vollständig ab, bevor ihr ein Gerät entfernt.** Dein Computer kennt bis dahin nur die Änderungen der anderen aus der Sicherung. Entfernst du vorher ein Gerät, gehen seine neueren Änderungen bei allen verloren. Die App [warnt davor](../zusammenarbeit/personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen). Das gilt auch, wenn du die Sicherung wegen falscher Änderungen genau dieses Geräts eingespielt hast.
 
