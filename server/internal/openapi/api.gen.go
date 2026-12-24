@@ -982,7 +982,9 @@ type ErrorResponse struct {
 
 	// FolderEntry With `KEY_ENTRY_BLOCKED` and `KEY_ENTRY_DENIED`: the entry in the way,
 	// relative to the club folder in the storage location, e.g.
-	// `keys/members.core/3`.
+	// `keys/members.core/3`. For display only: characters other than ASCII
+	// letters, digits, `.`, `_`, `-` and `/` are replaced by U+FFFD, and a
+	// long path is cut and ends with `…`.
 	FolderEntry *string `json:"folderEntry,omitempty"`
 
 	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md

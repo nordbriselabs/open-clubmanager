@@ -359,6 +359,41 @@ func TestLocalFolderNamesDeniedEntry(t *testing.T) {
 	}
 }
 
+// TestLocalFolderDeadLinkAboveNewDirectories checks that Create does not make
+// the target of a dead link when more directories are missing below it
+// (issue #626). A link to a directory of the folder still works.
+func TestLocalFolderDeadLinkAboveNewDirectories(t *testing.T) {
+	ctx := context.Background()
+	for link, p := range map[string]string{"keys": "keys/a/1/x", "keys/a": "keys/a/1/x", "segments": "segments/d/s/x"} {
+		t.Run(link, func(t *testing.T) {
+			dir := t.TempDir()
+			lf, err := OpenLocalFolder(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lf.Close()
+			full := filepath.Join(dir, filepath.FromSlash(link))
+			target := filepath.Join(filepath.Dir(full), "elsewhere")
+			if err := errors.Join(os.MkdirAll(filepath.Dir(full), 0o700), os.Symlink("elsewhere", full)); err != nil {
+				t.Fatal(err)
+			}
+			var at *EntryError
+			if err := lf.Create(ctx, p, []byte("x")); !errors.As(err, &at) || !errors.Is(err, ErrBlocked) || at.Path != link {
+				t.Errorf("Create = %v", err)
+			}
+			if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the target exists: %v", err)
+			}
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := lf.Create(ctx, p, []byte("x")); err != nil {
+				t.Errorf("Create through a link = %v", err)
+			}
+		})
+	}
+}
+
 // TestLocalFolderFollowsInnerLink checks that a link to another directory of
 // the folder can still be used, but is reported.
 func TestLocalFolderFollowsInnerLink(t *testing.T) {

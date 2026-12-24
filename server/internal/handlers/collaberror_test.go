@@ -43,7 +43,6 @@ func TestCollabErrorKeyEntry(t *testing.T) {
 		// Of an entry that got in the way meanwhile, or of too many epochs.
 		{&club.KeyEntryError{Kind: club.ErrKeyEntryBlocked, Entry: "keys/finance/3", Err: errors.Join(club.ErrKeyConflict, system)}, "KEY_ENTRY_BLOCKED", "keys/finance/3"},
 		{&club.KeyEntryError{Kind: club.ErrKeyEntryDenied, Entry: "keys/finance", Err: system}, "KEY_ENTRY_DENIED", "keys/finance"},
-		{&club.KeyEntryError{Kind: club.ErrKeyEntryBlocked, Entry: "keys/finance/a\nb\u202ec", Err: system}, "KEY_ENTRY_BLOCKED", "keys/finance/a\ufffdb\ufffdc"},
 	} {
 		rec := httptest.NewRecorder()
 		collabError(rec, fmt.Errorf("revoke: %w", tc.err))

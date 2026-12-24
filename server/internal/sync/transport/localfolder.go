@@ -247,6 +247,10 @@ func (l *LocalFolder) Create(_ context.Context, p string, data []byte) error {
 	if err := CheckPath(p); err != nil {
 		return err
 	}
+	// MkdirAll would make the target of a dead link and go on there.
+	if at := l.obstacle(path.Dir(p)); at != "" {
+		return &EntryError{Kind: ErrBlocked, Path: at}
+	}
 	err := l.create(p, data)
 	if err != nil && !errors.Is(err, ErrExists) {
 		if at := l.obstacle(path.Dir(p)); at != "" {

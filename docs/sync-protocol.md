@@ -828,12 +828,19 @@ the current database is then refused, and an older copy raised to them can use a
   directory `keys/<S>/<e>` that others may not read or write does the same, also
   if it is empty. The change then fails, the device is **not** removed, and it
   goes on reading. The way out is to withdraw that person's access to the folder
-  first and then to remove the entries. The app names the entry (codes
-  `KEY_ENTRY_BLOCKED`, `KEY_ENTRY_DENIED`) and MUST NOT ask to delete one that may
-  hold keys: the directory of an epoch up to the current one, or of one that a
-  known version on another branch uses, needs its permissions back instead. App versions from before this rule cannot
-  start an epoch past a blocked one, and as readers stop the whole sync at a
-  file in its place.
+  first and then to clear the entries. An app MUST ask to delete an entry only if
+  it has verified that the entry holds no keys (`KEY_ENTRY_BLOCKED`): it is no
+  directory, or the directory could be listed, no known version uses its epoch,
+  and no file in it can be a key file, a copy of one or one being written. It
+  shows the name only if the name is plain ASCII and short. What it may not read
+  or write needs its permissions back instead (`KEY_ENTRY_DENIED`), also if no
+  known version uses the epoch; once it can be read, it is an occupied epoch like
+  any other, or free if it is empty. If nothing is left that can be deleted
+  safely, the change fails without such advice (`KEY_CONFLICT`). An unknown epoch
+  with key files, or one that cannot be read, may belong to a version that has
+  not arrived yet, since key files are written before it.
+  App versions from before this rule cannot start an epoch past a blocked one,
+  and as readers stop the whole sync at a file in its place.
 - **Missing keys at the start.** Before a device starts or rebuilds a scope of
   its enrollment checkpoint, it needs the key of every epoch up to the current
   one, except of skipped ones. The key of any other epoch that is missing or

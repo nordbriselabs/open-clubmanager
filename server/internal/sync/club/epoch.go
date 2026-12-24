@@ -85,7 +85,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	defer tx.Rollback()
 	readable := head.Perm(c.dev.ID, s).CanRead()
 	e, own := head.Epochs[s]+1, false
-	removable := "" // an entry whose removal frees one of the skipped epochs
+	var free removable // entries whose removal can free an epoch
 	for ; ; e++ {
 		local, err := localKeys(ctx, tx, s, e)
 		if err != nil {
@@ -110,11 +110,11 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 				break
 			}
 		}
-		if e-head.Epochs[s] > maxSkippedEpochs {
-			return jobs, tooManyEpochs(s, removable)
+		if local.draft == nil || len(texts) > 0 {
+			free.add(lost, s, occupied[e])
 		}
-		if removable == "" && (local.draft == nil || len(texts) > 0) {
-			removable = removableEntry(lost, s, occupied[e])
+		if e-head.Epochs[s] > maxSkippedEpochs {
+			return jobs, free.tooManyEpochs(s)
 		}
 		k, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
 		if err != nil {

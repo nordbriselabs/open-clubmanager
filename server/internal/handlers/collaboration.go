@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -137,8 +136,9 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 			}
 			var entry *club.KeyEntryError
 			if errors.As(err, &entry) {
-				out.Error = printable(entry.Error())
-				out.FolderEntry = strPtr(printable(entry.Entry))
+				// Without what was wrapped around it, such as local paths.
+				out.Error = entry.Error()
+				out.FolderEntry = strPtr(entry.Entry)
 			}
 			var loss *club.ChangeLossError
 			if errors.As(err, &loss) {
@@ -163,18 +163,6 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 	log.Printf("collaboration: %v", err)
 	code := "INTERNAL_ERROR"
 	return http.StatusInternalServerError, openapi.ErrorResponse{Code: &code, Error: "collaboration request failed"}
-}
-
-// printable replaces characters of a name from the shared folder that could
-// disguise the message it is shown in, such as line breaks or a change of the
-// writing direction.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) {
-			return unicode.ReplacementChar
-		}
-		return r
-	}, s)
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {

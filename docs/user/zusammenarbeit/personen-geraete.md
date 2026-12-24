@@ -170,12 +170,16 @@ Beim Entfernen legt die App neue Schlüssel in den gemeinsamen Ordner, die das e
 Haltet diese Reihenfolge ein:
 
 1. **Zuerst unbefugten Personen den Zugriff auf den Ordner entziehen**, beim Cloud-Anbieter oder im Netzwerk. Bei einem verlorenen oder gestohlenen Gerät heißt das: das Passwort des Cloud-Kontos ändern und das Gerät dort abmelden. Sonst kann das Hindernis gleich wiederkommen.
-2. **Dann das Hindernis beseitigen.** Die Meldung nennt den Eintrag, zum Beispiel `keys/members.core/3`. Der Pfad beginnt im Ordner eures Vereins („Open ClubManager – …“) am Speicherort. Was zu tun ist, hängt von der Meldung ab:
+2. **Den Abgleich fertig laufen lassen und nachfragen.** Wartet, bis das Sync-Programm fertig ist, und fragt die anderen Vorstandsmitglieder, ob sie gerade etwas an der Geräteliste geändert haben. Dann können im Ordner schon Schlüssel liegen, von denen dein Computer noch nichts weiß. Versucht es danach noch einmal und macht nur weiter, wenn die Meldung wieder erscheint.
+3. **Dann das Hindernis beseitigen.** Die Meldung nennt den Eintrag, zum Beispiel `keys/members.core/3`. Der Pfad beginnt im Ordner eures Vereins („Open ClubManager – …“) am Speicherort. Was zu tun ist, hängt von der Meldung ab:
     - **Der Eintrag ist „im Weg“:** Löscht genau diesen Eintrag, nichts anderes. Die übrigen Dateien unter `keys` braucht der Verein, um seine Daten zu lesen. Ist der Eintrag eine Verknüpfung, löscht nur sie und nicht ihr Ziel.
-    - **Die „Berechtigung“ für den Eintrag fehlt:** Löscht ihn **nicht**, denn darin können Schlüssel liegen, die ihr braucht. Gebt eurem Computer dort wieder Lese- und Schreibrechte.
-3. **Warten, bis das Sync-Programm fertig ist**, und das Gerät noch einmal entfernen. Nennt die Meldung einen anderen Eintrag, wiederholt Schritt 2.
+    - **Die „Berechtigung“ für den Eintrag fehlt:** Löscht ihn **nicht**, denn darin können Schlüssel liegen, die ihr braucht. Gebt eurem Computer dort wieder Lese- und Schreibrechte, auch für alles, was darin liegt. Gehört der Eintrag nicht zum Verein, überspringt ihn die App danach von selbst.
+    - **Steht im Namen des Eintrags „�“ oder am Ende „…“:** Der Name enthält ungewöhnliche Zeichen oder ist zu lang und wird deshalb nicht genau angezeigt. Löscht nichts, was nur so ähnlich heißt.
+4. **Warten, bis das Sync-Programm fertig ist**, und das Gerät noch einmal entfernen. Nennt die Meldung einen anderen Eintrag, wiederholt Schritt 3.
 
-**Auf einem Netzlaufwerk mit Rechten für einzelne Personen** kann jemand einen Ordner anlegen, den die anderen nicht öffnen oder löschen dürfen. Dann muss ihn die Person löschen oder freigeben, die das Netzlaufwerk verwaltet.
+**Auf einem Netzlaufwerk mit Rechten für einzelne Personen** kann jemand einen Ordner anlegen, den die anderen nicht öffnen dürfen. Dann muss ihn die Person freigeben, die das Netzlaufwerk verwaltet.
+
+**Meldet die App stattdessen eine Schlüsseldatei, die nicht von diesem Gerät stammt**, und hilft ein neuer Versuch nicht, löscht nichts unter `keys`: Dort liegen Dateien, die Schlüssel des Vereins sein können. Geht nach Schritt 1 und 2 vor. Klappt es dann immer noch nicht, soll es ein anderes Vorstandsmitglied versuchen: Dessen Computer kennt vielleicht schon eine neuere Geräteliste.
 
 Dieselbe Meldung kann erscheinen, wenn du eine Rolle änderst, ein Gerät aufnimmst oder den Notfallschlüssel verwendest. Auch dann hilft diese Reihenfolge.
 
