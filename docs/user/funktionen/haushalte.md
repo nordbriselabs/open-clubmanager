@@ -20,6 +20,9 @@ Fasse Mitglieder, die zusammen wohnen oder gemeinsam bezahlen, zu einem Haushalt
 
 Wird ein Haushalt gelöscht, bleiben die Mitglieder erhalten.
 
+!!! info "„Dieser Haushalt wurde inzwischen geändert“"
+    Open ClubManager speichert nicht, wenn sich der Haushalt seit dem Öffnen des Dialogs geändert hat, zum Beispiel weil der Abgleich neue Daten gebracht hat oder ein Mitglied gelöscht wurde. So machst du keine neueren Änderungen rückgängig, und es werden keine Bankdaten versehentlich überschrieben. Deine Eingaben bleiben im Dialog stehen. Notiere dir, was du übernehmen willst, klicke auf **Aktuellen Stand laden** (deine Eingaben gehen dabei verloren), trage die Änderung noch einmal ein und speichere.
+
 ## Gemeinsame Bankverbindung
 
 Einschalten kann sie nur ein Konto mit der [Rolle](../erste-schritte/rollen.md) **Administrator** oder **Kassenwart**. Bei der [Zusammenarbeit](../zusammenarbeit/index.md) muss außerdem das Gerät Mitglieder und Bankdaten ändern dürfen (Geräterolle „Vorstand“).

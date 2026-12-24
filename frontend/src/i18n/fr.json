@@ -343,7 +343,9 @@
         "reloadFailed": "Enregistré. Mais la liste des membres n’a pas pu être rechargée et affiche peut-être d’anciennes données.",
         "changed": {
             "nothingSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Rien n’a été enregistré, vos saisies sont encore affichées ici.",
-            "partly": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Seuls la référence du mandat et le barème de cotisation ont été enregistrés. Vos autres saisies sont encore affichées ici.",
+            "mandateRefSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Seule la référence du mandat a été enregistrée. Vos autres saisies sont encore affichées ici.",
+            "feeModelSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Seul le barème de cotisation a été enregistré. Vos autres saisies sont encore affichées ici.",
+            "bothSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Seuls la référence du mandat et le barème de cotisation ont été enregistrés. Vos autres saisies sont encore affichées ici.",
             "reloadHint": "Si vous chargez l’état actuel, vos saisies seront perdues. Notez d’abord ce que vous voulez reprendre.",
             "reload": "Charger l’état actuel"
         },
@@ -1032,8 +1034,16 @@
         "shareBank": "Coordonnées bancaires communes",
         "shareAddressHelp": "Adresse commune : l'adresse du payeur principal est reprise pour tous les membres. Si l'adresse d'un membre change, la modification s'applique à tout le foyer.",
         "shareHelp": "Coordonnées bancaires communes : seul un administrateur ou un trésorier peut les activer. Lorsque vous les activez ou changez de payeur principal, ses coordonnées bancaires remplacent celles des autres membres. Un membre ajouté reçoit les coordonnées bancaires du payeur principal. S'il n'y a pas de payeur principal ou si son IBAN n'est pas renseigné, toutes les coordonnées bancaires restent inchangées. Si vous modifiez ou supprimez ensuite les coordonnées bancaires d'un membre, cela s'applique à tout le foyer.",
-        "shareBankNeedsRight": "Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes, sur un appareil autorisé à modifier les coordonnées bancaires.",
-        "shareBankLocked": "Tant que les coordonnées bancaires sont communes, vous ne pouvez ici ni ajouter de membres ni changer le payeur principal, car cela modifierait des coordonnées bancaires. Demandez au trésorier de le faire ou désactivez les coordonnées bancaires communes. Toutes les coordonnées bancaires sont alors conservées. Ensuite, seul un administrateur ou un trésorier peut les réactiver.",
+        "shareBankNeedsRight": "Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes.",
+        "shareBankNeedsRightInClub": "Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes, et uniquement sur un appareil ayant le rôle « {{role}} ».",
+        "shareBankLocked": "Tant que les coordonnées bancaires sont communes, vous ne pouvez ici ni ajouter de membres ni changer le payeur principal, car cela modifierait des coordonnées bancaires. Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut le faire. Vous pouvez aussi désactiver les coordonnées bancaires communes. Toutes les coordonnées bancaires sont alors conservées, mais seul un tel compte peut les réactiver.",
+        "shareBankLockedInClub": "Tant que les coordonnées bancaires sont communes, vous ne pouvez ici ni ajouter de membres ni changer le payeur principal, car cela modifierait des coordonnées bancaires. Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut le faire, et uniquement sur un appareil ayant le rôle « {{role}} ». Vous pouvez aussi désactiver les coordonnées bancaires communes. Toutes les coordonnées bancaires sont alors conservées, mais seul un tel compte sur un tel appareil peut les réactiver.",
+        "gone": "Ce foyer n’existe plus. Il a été supprimé entre-temps.",
+        "changed": {
+            "nothingSaved": "Ce foyer a été modifié entre-temps, par exemple via la synchronisation. Rien n’a été enregistré, vos saisies sont encore affichées ici.",
+            "reloadHint": "Si vous chargez l’état actuel, vos saisies seront perdues. Notez d’abord ce que vous voulez reprendre.",
+            "reload": "Charger l’état actuel"
+        },
         "bankForbidden": "Rien n'a été enregistré. Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes, ou ajouter des membres ou changer le payeur principal tant qu'elles sont communes.",
         "bankReadOnlyDevice": "Rien n'a été enregistré. La modification concerne des coordonnées bancaires, et cet appareil n'est pas autorisé à les modifier.",
         "payerHelp": "Paie les cotisations de tout le foyer (prélèvement, rapprochement des paiements).",

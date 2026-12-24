@@ -21,6 +21,7 @@ import (
 // mountHouseholds adds the household routes, as main mounts them.
 func mountHouseholds(router chi.Router, api *API) {
 	r := router.With(auth.Middleware(testJWTSecret))
+	r.Get("/api/v2/households", func(w http.ResponseWriter, r *http.Request) { api.ListHouseholds(w, r) })
 	r.Post("/api/v2/households", func(w http.ResponseWriter, r *http.Request) { api.CreateHousehold(w, r) })
 	r.Put("/api/v2/households/{id}", func(w http.ResponseWriter, r *http.Request) { api.UpdateHousehold(w, r) })
 	r.Delete("/api/v2/households/{id}", func(w http.ResponseWriter, r *http.Request) { api.DeleteHousehold(w, r) })
@@ -37,6 +38,14 @@ func newHouseholdAPI(t *testing.T) *memberBankAPI {
 // it may write members, but neither read nor write bank data.
 func newHouseholdAPIWithoutBank(t *testing.T) *memberBankAPI {
 	t.Helper()
+	_, _, b := newHouseholdClub(t)
+	return b
+}
+
+// newHouseholdClub is a club of a device with the role "board" and one with
+// the role "secretary"; b serves the routes of the second one.
+func newHouseholdClub(t *testing.T) (board, device *boardDevice, b *memberBankAPI) {
+	t.Helper()
 	ctx, shared := context.Background(), t.TempDir()
 	check := func(err error) {
 		t.Helper()
@@ -44,7 +53,7 @@ func newHouseholdAPIWithoutBank(t *testing.T) *memberBankAPI {
 			t.Fatal(err)
 		}
 	}
-	board, device := newBoardDevice(t), newBoardDevice(t)
+	board, device = newBoardDevice(t), newBoardDevice(t)
 	var created openapi.CreateClubResponse
 	check(json.Unmarshal(board.must(http.StatusCreated, http.MethodPost, "collaboration/club", map[string]any{"folder": shared,
 		"clubName": "TSV", "person": "Petra", "deviceName": "Laptop", "password": "admin-password"}), &created))
@@ -81,7 +90,7 @@ func newHouseholdAPIWithoutBank(t *testing.T) *memberBankAPI {
 		api.collab.CanWrite(ctx, dbpkg.ScopeMembersBank) {
 		t.Fatal("the device needs write access to members and contacts, but not to bank data")
 	}
-	return &memberBankAPI{t: t, conn: activeConn(api), api: api, router: router}
+	return board, device, &memberBankAPI{t: t, conn: activeConn(api), api: api, router: router}
 }
 
 // Valid IBANs, one per member of a bankFamily.
@@ -207,8 +216,10 @@ func household(name, payer string, shareBank bool, members ...string) jsonObject
 	return body
 }
 
+// update saves the household on its current state.
 func (f *bankFamily) update(role openapi.AppRole, body jsonObject) {
 	f.t.Helper()
+	body["expectedVersionToken"] = f.householdVersion(f.id)
 	f.must(role, http.MethodPut, "/api/v2/households/"+f.id, body)
 }
 
@@ -236,6 +247,7 @@ func TestSecretaryHouseholdKeepsBankData(t *testing.T) {
 			if c.payerEmpty {
 				f.dropBank(source)
 			}
+			body["expectedVersionToken"] = f.householdVersion(f.id)
 			banks, mandates := f.banks(), f.mandates()
 
 			rec := f.send(openapi.SECRETARY, c.method, path, body)
@@ -332,7 +344,9 @@ func TestHouseholdChangesByBankRight(t *testing.T) {
 				}
 				var body any
 				if c.body != nil {
-					body = c.body(f)
+					b := c.body(f)
+					b["expectedVersionToken"] = f.householdVersion(f.id)
+					body = b
 				}
 				banks, mandates, households := f.banks(), f.mandates(), f.households()
 				audits := countRows(t, f.conn, "audit_log")
