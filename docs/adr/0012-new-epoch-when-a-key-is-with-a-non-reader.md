@@ -1,7 +1,9 @@
 # ADR 0012: A new epoch when a non-reader may have the current key
 
-- **Status:** Accepted; implemented with #615, except for translated texts of the
-  warnings in the app
+- **Status:** Accepted; implemented with #615. Still open: translated texts of the
+  warnings in the app; the hint in the error of the aborted change itself
+  (section 4), which so far only the sync status gives; and the count of
+  invented ids beyond the 16 stored ones (section 3)
 - **Date:** 2026-12-23
 - **Issue:** #615
 - **Refines:** §9 and §17.3 of the

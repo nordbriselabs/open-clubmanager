@@ -826,9 +826,10 @@ the current database is then refused, and an older copy raised to them can use a
   lists), and an app MUST name the scopes and devices to its admin until a new
   epoch has begun, or say that the folder could not be checked. There is **no**
   fallback for an epoch with another reason, nor for a device this version
-  revokes: if it may have the current key of any scope, or nobody can check it,
-  the change fails. Errors of the local database, a missing file of a used epoch
-  for a new reader and a cancelled change also publish nothing. A version is
+  revokes: if it may have the current key of any scope, or nobody can check it, the
+  scope gets a new epoch or the change fails. Anything but a directory in place of
+  the current epoch counts as not checked. Errors of the local database, a missing
+  file of a used epoch for a new reader and a cancelled change also publish nothing. A version is
   signed anew after each try, after checking a confirmed state again.
 - **Limits.** What was written before the new epoch stays readable for the device.
   If no version follows the aborted attempt, so does what is written after it.

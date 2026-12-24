@@ -147,14 +147,13 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			if err != nil {
 				return nil, err
 			}
-			if folderErr != nil && len(revoked) > 0 {
-				// Nobody knows whether the device can read on.
-				return nil, keyEntryError(folderErr)
-			}
-			if slices.ContainsFunc(holders, func(id string) bool { return slices.Contains(revoked, id) }) {
+			if slices.ContainsFunc(holders, func(id string) bool { return slices.Contains(revoked, id) }) ||
+				folderErr != nil && len(revoked) > 0 {
+				// If the folder could not be looked into, nobody knows whether
+				// the device can read on: a new epoch, or no removal.
 				needed = true
 			} else if len(holders) > 0 {
-				x := &extraEpoch{scope: s, holders: holders}
+				x := &extraEpoch{scope: s, holders: holders, unchecked: folderErr != nil}
 				extras = append(extras, x)
 				if err := c.startExtra(ctx, head, next, x, versions, others); err != nil {
 					return nil, err
@@ -233,6 +232,11 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	}
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
+	}
+	for _, x := range extras {
+		if x.unchecked && x.jobs == nil {
+			unchecked = append(unchecked, x.scope)
+		}
 	}
 	c.unchecked = unchecked
 	use.resetPublished()

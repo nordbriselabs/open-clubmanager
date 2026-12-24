@@ -599,6 +599,76 @@ func TestHoldersNotChecked(t *testing.T) {
 	s.a.wantEpochs("nobody", nil)
 }
 
+// Something other than a directory in place of the current epoch: nobody can see
+// who has the key. A removal starts a new epoch of that scope too, or fails;
+// every other change goes on and says so.
+func TestCurrentEpochBlocked(t *testing.T) {
+	for _, kind := range []string{"file", "dead link"} {
+		for _, change := range []string{"admission", "kit", "removal", "removal not possible"} {
+			t.Run(kind+"/"+change, func(t *testing.T) {
+				s := newBlockSetup(t)
+				if err := os.RemoveAll(s.path(epochDir(finance, 1))); err != nil {
+					t.Fatal(err)
+				}
+				s.plant(kind, epochDir(finance, 1))
+				before := s.a.club.Head()
+				switch change {
+				case "admission":
+					s.a.admit(s.node("d"), acl.RoleCoach)
+				case "kit":
+					if _, err := s.a.club.Recover(ctx, s.kit, "", "", ""); err != nil {
+						t.Fatal(err)
+					}
+				case "removal":
+					if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+						t.Fatal(err)
+					}
+					if e := epochs(s.a)[finance]; e != 2 {
+						t.Errorf("finance epoch %d", e)
+					}
+					s.synced(s.a, s.c)
+					return
+				case "removal not possible":
+					s.a.club.tr = &wrapped{Transport: s.a.tr, create: failAt("keys/finance/")}
+					if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); !errors.Is(err, errFolder) {
+						t.Fatalf("got %v", err)
+					}
+					s.a.club.tr = s.a.tr
+					s.unchanged(before)
+					return
+				}
+				if _, unchecked, err := s.a.club.KeyHolders(ctx); err != nil || !slices.Equal(unchecked, []db.Scope{finance}) {
+					t.Errorf("unchecked %v, %v", unchecked, err)
+				}
+				s.a.wantEpochs("not checked", nil)
+			})
+		}
+	}
+}
+
+// A holder is known, but the folder cannot be looked into: the status says both,
+// unless the new epoch started.
+func TestHolderKnownButNotChecked(t *testing.T) {
+	for _, starts := range []bool{false, true} {
+		t.Run(fmt.Sprint(starts), func(t *testing.T) {
+			s := newBlockSetup(t)
+			s.hold()
+			w := &wrapped{Transport: s.a.tr, list: failAt(epochDir(finance, 1) + "/")}
+			want := []db.Scope(nil)
+			if !starts {
+				w.create = failAt(epochDir(finance, 2) + "/")
+				want = []db.Scope{finance}
+			}
+			s.a.club.tr = w
+			s.a.mustRole(s.c, acl.RoleBoard)
+			holders, unchecked, err := s.a.club.KeyHolders(ctx)
+			if err != nil || !slices.Equal(unchecked, want) || (len(holders) == 0) != starts {
+				t.Errorf("holders %v, unchecked %v, %v", holders, unchecked, err)
+			}
+		})
+	}
+}
+
 // The second try: a file that is missing once at the read-back costs one more
 // epoch, a write that fails once costs none. fn and MakeRoom run once.
 func TestExtraEpochSecondTry(t *testing.T) {

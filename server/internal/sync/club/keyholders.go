@@ -2,9 +2,11 @@ package club
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
@@ -68,7 +70,17 @@ func readersOf(versions []*acl.Version, head *acl.ACL, s db.Scope) []string {
 // nobody else can open the file.
 func (c *Club) namedInFolder(ctx context.Context, head *acl.ACL, s db.Scope) ([]string, error) {
 	e, check := head.Epochs[s], currentCheck(head, s)
-	files, err := c.tr.List(ctx, fmt.Sprintf("%s/%d/", scopeDir(s), e))
+	// A file or a link in place of the epoch's directory lists as no files at
+	// all, but the key files may only have been moved away.
+	nonDirs, err := c.tr.NonDirs(ctx, scopeDir(s))
+	if err != nil {
+		return nil, inFolder(err)
+	}
+	name := strconv.FormatUint(e, 10)
+	if slices.Contains(nonDirs, name) {
+		return nil, blockedError(s, name)
+	}
+	files, err := c.tr.List(ctx, scopeDir(s)+"/"+name+"/")
 	if err != nil {
 		return nil, inFolder(err)
 	}
@@ -109,8 +121,11 @@ func recordedRecipients(ctx context.Context, q queryer, s db.Scope, check string
 type extraEpoch struct {
 	scope   db.Scope
 	holders []string
-	jobs    []keyJob // nil if the change goes on without the epoch
-	tries   int
+	// unchecked is set if the folder could not be looked into, so that there
+	// may be more holders.
+	unchecked bool
+	jobs      []keyJob // nil if the change goes on without the epoch
+	tries     int
 }
 
 // keyHolders returns the devices that may have the key of s that is current in
@@ -211,37 +226,40 @@ func (c *Club) eachExtra(ctx context.Context, head *acl.Version, next *acl.ACL, 
 }
 
 // recordRecipients stores for whom the files of jobs are, before the first one
-// is written. next has the key_checks entries of their keys.
+// is written. next has the key_checks entries of their keys. The record is on
+// disk when it returns: a power loss must not undo it while a key file stays.
 func (c *Club) recordRecipients(ctx context.Context, next *acl.ACL, jobs []keyJob) error {
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	if len(jobs) == 0 {
+		return nil
 	}
-	defer tx.Rollback()
-	for _, j := range jobs {
-		if j.recipient == layout.RootRecipient {
-			continue
+	return db.DurableTx(ctx, c.db, func(tx *sql.Tx) error {
+		for _, j := range jobs {
+			if j.recipient == layout.RootRecipient {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO sync_key_recipients (scope, key_check, recipient) VALUES (?, ?, ?)
+				 ON CONFLICT (scope, key_check, recipient) DO UPDATE SET found = 0`,
+				j.scope, next.KeyChecks[j.scope][j.epoch-1], j.recipient); err != nil {
+				return fmt.Errorf("club: store the recipients of key files: %w", err)
+			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_key_recipients (scope, key_check, recipient) VALUES (?, ?, ?)
-			 ON CONFLICT (scope, key_check, recipient) DO UPDATE SET found = 0`,
-			j.scope, next.KeyChecks[j.scope][j.epoch-1], j.recipient); err != nil {
-			return fmt.Errorf("club: store the recipients of key files: %w", err)
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // recordHolders stores the devices x is needed for, as the change goes on
 // without it. Of ids that none of versions lists at most maxFoundIDs are
-// stored per key: one is enough for the next version to try again.
+// stored per key: one is enough for the next version to try again. The rows are
+// on disk when it returns, before the version is published.
 func (c *Club) recordHolders(ctx context.Context, head *acl.Version, x *extraEpoch, versions []*acl.Version) error {
-	check := currentCheck(head.ACL, x.scope)
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return db.DurableTx(ctx, c.db, func(tx *sql.Tx) error {
+		return recordFound(ctx, tx, currentCheck(head.ACL, x.scope), x, versions)
+	})
+}
+
+// recordFound is recordHolders in tx, for the key with the given check.
+func recordFound(ctx context.Context, tx *sql.Tx, check string, x *extraEpoch, versions []*acl.Version) error {
 	listed := func(id string) bool {
 		return slices.ContainsFunc(versions, func(v *acl.Version) bool { return v.Device(id) != nil })
 	}
@@ -273,7 +291,7 @@ func (c *Club) recordHolders(ctx context.Context, head *acl.Version, x *extraEpo
 			unlisted++
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // KeyHolder is a device that may have the current key of a scope that its role
