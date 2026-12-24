@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -129,7 +130,11 @@ func collabTestAPI(t *testing.T) (*API, http.Handler) {
 	api, h := newSessionTestAPI(t)
 	api.cfg.DatabasePath = filepath.Join(t.TempDir(), "club.db")
 	api.Collab().WorkFactor = 10
-	if _, err := api.Collab().Create(context.Background(), t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "admin-password"); err != nil {
+	made, err := api.Collab().Create(context.Background(), t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "admin-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Collab().ConfirmCreate(context.Background(), made.ClubID); err != nil {
 		t.Fatal(err)
 	}
 	return api, h
@@ -203,7 +208,11 @@ func collabUserTestAPI(t *testing.T) (*API, http.Handler) {
 	}
 	api.cfg.DatabasePath = filepath.Join(t.TempDir(), "club.db")
 	api.Collab().WorkFactor = 10
-	if _, err := api.Collab().Create(context.Background(), t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "user-password"); err != nil {
+	made, err := api.Collab().Create(context.Background(), t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "user-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Collab().ConfirmCreate(context.Background(), made.ClubID); err != nil {
 		t.Fatal(err)
 	}
 	return api, h
@@ -411,7 +420,8 @@ func TestCreateClubConcurrentWithPasswordChange(t *testing.T) {
 		token := loginToken(t, h, "second-admin@example.org", "admin-password")
 		folder := t.TempDir()
 
-		var change, create int
+		var change int
+		var create *httptest.ResponseRecorder
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
@@ -422,15 +432,23 @@ func TestCreateClubConcurrentWithPasswordChange(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			create = serve(h, http.MethodPost, "/api/v2/collaboration/club",
-				`{"folder":"`+folder+`","clubName":"TSV Beispielstadt e.V.","person":"Petra Schmidt","deviceName":"Laptop","password":"admin-password"}`, token).Code
+				`{"folder":"`+folder+`","clubName":"TSV Beispielstadt e.V.","person":"Petra Schmidt","deviceName":"Laptop","password":"admin-password"}`, token)
 		}()
 		wg.Wait()
 
 		if change != http.StatusOK {
 			t.Fatalf("run %d: change password: %d, want 200", i, change)
 		}
-		switch create {
+		switch create.Code {
 		case http.StatusCreated:
+			// Only a club in use tells whether its keys are locked.
+			var created openapi.CreateClubResponse
+			if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil {
+				t.Fatal(err)
+			}
+			if err := api.Collab().ConfirmCreate(context.Background(), created.ClubId); err != nil {
+				t.Fatalf("run %d: confirm: %v", i, err)
+			}
 			if lockedAfterRestart(t, api, "new-password") {
 				t.Fatalf("run %d: device keys not open with the login password", i)
 			}
@@ -438,7 +456,7 @@ func TestCreateClubConcurrentWithPasswordChange(t *testing.T) {
 			// The change came first: the old password no longer counts, or
 			// the session was revoked with it.
 		default:
-			t.Fatalf("run %d: create club: %d, want 201 or 403", i, create)
+			t.Fatalf("run %d: create club: %d, want 201 or 403", i, create.Code)
 		}
 	}
 }

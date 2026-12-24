@@ -79,7 +79,7 @@ func invitation(t *testing.T) (admin *node, dir string, inv *club.Invite) {
 	t.Helper()
 	ctx := context.Background()
 	admin = newNode(t)
-	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestJoinOnMemberChangesNothing(t *testing.T) {
 	t.Run("member", func(t *testing.T) {
 		n := newNode(t)
 		n.member(t, 1, "Erika")
-		if _, err := n.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err != nil {
 			t.Fatal(err)
 		}
 		n.member(t, 2, "Max")
@@ -160,7 +160,7 @@ func TestJoinOnMemberChangesNothing(t *testing.T) {
 		if _, err := n.conn.Exec(`CREATE TRIGGER stop_here BEFORE UPDATE OF transport ON sync_club BEGIN SELECT RAISE(ABORT, 'stopped'); END`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err == nil || !strings.Contains(err.Error(), "stopped") {
+		if _, err := n.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err == nil || !strings.Contains(err.Error(), "stopped") {
 			t.Fatalf("create: %v", err)
 		}
 		if _, err := n.conn.Exec(`DROP TRIGGER stop_here`); err != nil {
@@ -311,7 +311,7 @@ func open(t *testing.T, path, password string) *node {
 func TestBackupOfFirstJoinIsANewDevice(t *testing.T) {
 	ctx := context.Background()
 	admin, b := newNode(t), newNode(t)
-	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}

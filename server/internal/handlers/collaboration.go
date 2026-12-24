@@ -59,7 +59,9 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 		{club.ErrNoClub, http.StatusConflict, "NO_CLUB"},
 		// Before ErrAlreadyInClub, which it is as well.
 		{club.ErrCreationPending, http.StatusConflict, "CREATION_PENDING"},
+		{club.ErrOtherCreation, http.StatusConflict, "OTHER_CREATION"},
 		{club.ErrUnfinishedClubInUse, http.StatusConflict, "UNFINISHED_CLUB_IN_USE"},
+		{club.ErrUnfinishedUnchecked, http.StatusConflict, "UNFINISHED_FOLDER_UNCHECKED"},
 		{club.ErrAlreadyInClub, http.StatusConflict, "ALREADY_IN_CLUB"},
 		{club.ErrRecoveryPending, http.StatusConflict, "RECOVERY_PENDING"},
 		{club.ErrOtherClub, http.StatusConflict, "RECOVERY_OTHER_CLUB"},
@@ -445,17 +447,18 @@ func toFolder(f *collab.FolderInfo) openapi.FolderInfo {
 		Provider: strPtr(f.Provider), ClubsInside: []openapi.FolderClub{},
 	}
 	if f.Club != nil {
-		out.Club = &openapi.FolderClub{Path: f.Club.Path, Name: f.Club.Name}
+		out.Club = &openapi.FolderClub{Path: f.Club.Path, Name: f.Club.Name, LeftBehind: f.Club.LeftBehind}
 	}
 	for _, c := range f.ClubsInside {
-		out.ClubsInside = append(out.ClubsInside, openapi.FolderClub{Path: c.Path, Name: c.Name})
+		out.ClubsInside = append(out.ClubsInside, openapi.FolderClub{Path: c.Path, Name: c.Name, LeftBehind: c.LeftBehind})
 	}
 	return out
 }
 
-func (a *API) ListCollaborationFolders(w http.ResponseWriter, _ *http.Request) {
+func (a *API) ListCollaborationFolders(w http.ResponseWriter, r *http.Request) {
 	out := []openapi.FolderInfo{}
 	for _, f := range collab.DetectFolders() {
+		a.collab.MarkLeftBehind(r.Context(), &f)
 		out = append(out, toFolder(&f))
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -471,6 +474,7 @@ func (a *API) CheckCollaborationFolder(w http.ResponseWriter, r *http.Request) {
 		collabError(w, err)
 		return
 	}
+	a.collab.MarkLeftBehind(r.Context(), info)
 	writeJSON(w, http.StatusOK, toFolder(info))
 }
 
@@ -493,12 +497,30 @@ func (a *API) CreateCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		collabError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, openapi.CreateClubResponse{Path: res.Path, RecoveryKit: res.RecoveryKit})
+	writeJSON(w, http.StatusCreated, openapi.CreateClubResponse{Path: res.Path, ClubId: res.ClubID, RecoveryKit: res.RecoveryKit})
 }
 
-// UndoCollaborationClub gives up a club whose creation was interrupted.
+// ConfirmCollaborationClub takes a new club into use once its recovery kit is
+// kept. The kit is not part of the request.
+func (a *API) ConfirmCollaborationClub(w http.ResponseWriter, r *http.Request) {
+	var req openapi.ConfirmClubRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if err := a.collab.ConfirmCreate(r.Context(), req.ClubId); err != nil {
+		collabError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// UndoCollaborationClub gives up a club that was not confirmed.
 func (a *API) UndoCollaborationClub(w http.ResponseWriter, r *http.Request) {
-	if err := a.collab.UndoCreate(r.Context()); err != nil {
+	var req openapi.UndoClubRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if err := a.collab.UndoCreate(r.Context(), req.AcceptUncheckedFolder); err != nil {
 		collabError(w, err)
 		return
 	}

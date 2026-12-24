@@ -19,7 +19,7 @@ export default function NotificationBell() {
 
     const { notifications, clearNotifications } = useNotification();
     const navigate = useNavigate();
-    const { status } = useCollaboration();
+    const { status, settingUp } = useCollaboration();
 
     // Collaboration items link to where they are resolved (UX §3).
     const collabItems: { id: string; message: string; link: string }[] = [];
@@ -39,7 +39,7 @@ export default function NotificationBell() {
         if (status.mode === 'recovering' && !status.locked) {
             collabItems.push({ id: 'recovering', message: t('collaboration.status.recovering'), link: '/collaboration/recover' });
         }
-        if (status.mode === 'creating') {
+        if (status.mode === 'creating' && !settingUp) {
             collabItems.push({ id: 'creating', message: t('collaboration.status.creating'), link: '/collaboration' });
         }
         if (status.mode === 'revoked') {

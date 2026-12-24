@@ -87,6 +87,9 @@ func TestRecoverWithRoleReset(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &created); err != nil || code != http.StatusCreated {
 		t.Fatalf("create: %d %s", code, body)
 	}
+	if code, body := call("club/confirm", map[string]any{"clubId": created.ClubId}); code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", code, body)
+	}
 	keys, err := identity.Generate()
 	if err != nil {
 		t.Fatal(err)

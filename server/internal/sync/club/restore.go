@@ -238,6 +238,9 @@ type PreviousSyncState struct {
 	// blocked; nil without a club. They only say which club and device it is
 	// (CarryOverSwitched).
 	own *RestoreMarks
+	// location is the storage location (sync_club.transport) of own, or "" if
+	// none is recorded.
+	location string
 }
 
 // TxBeginner is a database or one connection to it.
@@ -266,6 +269,11 @@ func ReadPreviousSyncState(ctx context.Context, conn TxBeginner) (*PreviousSyncS
 		return nil, err
 	}
 	prev.own = own
+	if own != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT iif(transport = '{}', '', transport) FROM sync_club WHERE id = 1`).Scan(&prev.location); err != nil {
+			return nil, fmt.Errorf("club: read storage location: %w", err)
+		}
+	}
 	if own != nil && blocked == "" {
 		prev.Trusted = own
 		return prev, nil
@@ -534,8 +542,18 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		}
 		return reason, discardJoinState(ctx, tx)
 	}
+	// Before apply, which can add what only a club in use has.
+	var unconfirmed bool
+	if err := tx.QueryRowContext(ctx, creationPending).Scan(&unconfirmed); err != nil {
+		return "", err
+	}
 	if err := apply(ctx, tx, trusted, res); err != nil {
 		return "", err
+	}
+	if unconfirmed {
+		if err := keepConfirmed(ctx, tx, prev, res); err != nil {
+			return "", err
+		}
 	}
 	if err := discardJoinState(ctx, tx); err != nil {
 		return "", err
@@ -547,6 +565,27 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		return "", err
 	}
 	return "", nil
+}
+
+// keepConfirmed takes the restored club res into use if the backup is from before
+// ConfirmCreate and the club was confirmed since: a confirmed club stays in use
+// (§17.1). That is known if the replaced database has its storage location, or, if
+// only its marks are remembered, once these raised the backup to a state that only
+// a club in use has. ConfirmCreate takes the location from the noted folder, so the
+// note of the backup names it then.
+func keepConfirmed(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState, res *RestoreMarks) error {
+	if prev.location != "" && sameDevice(prev.own, res) {
+		return takeIntoUse(ctx, tx, prev.location)
+	}
+	var unconfirmed bool
+	if err := tx.QueryRowContext(ctx, creationPending).Scan(&unconfirmed); err != nil || unconfirmed {
+		return err
+	}
+	folder, err := UnfinishedFolder(ctx, tx)
+	if err != nil || folder == "" {
+		return err
+	}
+	return takeIntoUse(ctx, tx, FolderLocation(folder))
 }
 
 // incompatible returns why the restored marks res cannot be brought up to

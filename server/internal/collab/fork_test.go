@@ -21,11 +21,11 @@ func TestRecoverChecksBeforeClearingData(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b, other := newNode(t), newNode(t), newNode(t)
-	created, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
+	created, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := other.svc.Create(ctx, t.TempDir(), "FC", "Max", "PC", "pw-o")
+	foreign, err := other.newClub(ctx, t.TempDir(), "FC", "Max", "PC", "pw-o")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestForkInfoShowsEveryAuthor(t *testing.T) {
 func TestStatusShowsACLFork(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	created, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	created, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}

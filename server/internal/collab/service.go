@@ -84,7 +84,7 @@ type Service struct {
 	// recoverFolder replaces the storage location while recoverNew uses the
 	// kit; tests use it to interrupt that.
 	recoverFolder func(transport.Transport) transport.Transport
-	// createFolder is the same for Create.
+	// createFolder is the same for Create and for the check of UndoCreate.
 	createFolder func(transport.Transport) transport.Transport
 
 	mu       sync.Mutex
@@ -294,7 +294,8 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 }
 
 // shownByMode reports whether err, of opening the club, is what Status.Mode
-// already says: there is no club, or a recovery or a creation was interrupted.
+// already says: there is no club, a recovery was interrupted, or a new club is not
+// confirmed.
 func shownByMode(err error) bool {
 	return errors.Is(err, club.ErrNoClub) || errors.Is(err, club.ErrRecoveryPending) || errors.Is(err, club.ErrCreationPending)
 }
@@ -359,7 +360,7 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	return true, nil
 }
 
-// storage is the JSON in sync_club.transport.
+// storage is the JSON in sync_club.transport (club.FolderLocation).
 type storage struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
@@ -396,18 +397,17 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 	return nil
 }
 
-// adopt records a freshly created or joined club. Callers hold s.mu.
+// adopt records a freshly joined or recovered club. Callers hold s.mu.
 func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFolder, path string) error {
-	raw, _ := json.Marshal(storage{Kind: "folder", Path: path})
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, string(raw)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, club.FolderLocation(path)); err != nil {
 		return err
 	}
-	// From now on the club is in use.
+	// From now on the club is in use. It can be one this device gave up before.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_unfinished_clubs WHERE club_id = (SELECT club_id FROM sync_club WHERE id = 1)`); err != nil {
 		return err
 	}
@@ -641,10 +641,11 @@ const (
 // (club.RecoveryPending). Until then the device may not read or change data.
 const ModeRecovering = "recovering"
 
-// ModeCreating is Status.Mode while creating a club was interrupted on this
-// device and has to be undone (club.CreationPending, UndoCreate). Until then the
-// device may not read or change data. StoragePath is the folder its files are
-// in, if known.
+// ModeCreating is Status.Mode from Create until the person has confirmed that
+// they keep the recovery kit (ConfirmCreate), or gave the club up (UndoCreate).
+// The server cannot tell whether the kit is still shown. Until then the device may
+// not read or change data (club.CreationPending). StoragePath is the folder its
+// files are in, if known.
 const ModeCreating = "creating"
 
 // Status is what the UI shows about collaboration (UX F7).

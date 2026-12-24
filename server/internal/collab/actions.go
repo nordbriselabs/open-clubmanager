@@ -93,13 +93,16 @@ func (s *Service) newDevice(ctx context.Context, password string) (*identity.Dev
 
 // CreateResult is returned by Create.
 type CreateResult struct {
-	Path        string
+	Path string
+	// ClubID names the club for ConfirmCreate.
+	ClubID      string
 	RecoveryKit string
 }
 
 // Create sets up a new club in a subfolder of folder (UX F2). The recovery
-// kit is returned once and not kept. If Create fails after the club was stored,
-// or the app ends, the device is in ModeCreating until UndoCreate.
+// kit is returned once and not kept. The club is not in use yet: the device is in
+// ModeCreating until ConfirmCreate, or UndoCreate if the kit was not kept. The same
+// holds if Create fails after the club was stored.
 func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceName, password string) (*CreateResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -143,19 +146,49 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	if s.createFolder != nil {
 		to = s.createFolder(tr)
 	}
-	c, kit, err := club.CreateIn(ctx, s.conn, dev, to, dir, strings.TrimSpace(clubName), strings.TrimSpace(person), strings.TrimSpace(deviceName))
+	_, kit, err := club.CreateIn(ctx, s.conn, dev, to, dir, strings.TrimSpace(clubName), strings.TrimSpace(person), strings.TrimSpace(deviceName))
 	if err != nil {
 		_ = tr.Close()
 		return nil, err
 	}
-	text := kit.Text()
+	res := &CreateResult{Path: dir, ClubID: kit.ClubID, RecoveryKit: kit.Text()}
 	kit.Wipe()
-	if err := s.adopt(ctx, c, tr, dir); err != nil {
-		_ = tr.Close()
-		return nil, err
-	}
+	// Nothing uses the club before ConfirmCreate, which opens it.
+	_ = tr.Close()
 	s.lastSync = s.Now()
-	return &CreateResult{Path: dir, RecoveryKit: text}, nil
+	return res, nil
+}
+
+// ConfirmCreate takes the club clubID into use, which Create returned: the person
+// confirmed that they keep its recovery kit. It can be repeated, and neither needs
+// the folder nor the device keys: if one is missing, the club is opened later, like
+// after a start of the app. For the errors see club.ConfirmCreate.
+func (s *Service) ConfirmCreate(ctx context.Context, clubID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waitUnpausedLocked()
+	conn, err := s.current()
+	if err != nil {
+		return err
+	}
+	folder, err := club.UnfinishedFolder(ctx, conn)
+	if err != nil {
+		return err
+	}
+	location := ""
+	if folder != "" {
+		location = club.FolderLocation(folder)
+	}
+	if err := club.ConfirmCreate(ctx, conn, clubID, location); err != nil {
+		return err
+	}
+	if s.dev != nil && s.club == nil {
+		// Also if the caller has gone meanwhile.
+		if err := s.openClubLocked(context.WithoutCancel(ctx)); err != nil {
+			s.lastErr = err.Error()
+		}
+	}
+	return nil
 }
 
 // maxClubDirs is how many folder names freeClubDir tries.
@@ -194,15 +227,19 @@ func freeClubDir(ctx context.Context, conn *sql.DB, parent, clubName string) (st
 	return "", ErrClubExists
 }
 
-// UndoCreate gives up a club whose creation was interrupted on this device
+// UndoCreate gives up a club that was created on this device but not confirmed
 // (ModeCreating), so that its data can be used again and a new club created
 // (spec §17.1). It removes the local state of the club only, after a backup next
 // to the database; club data and the files in the folder stay. If another device
 // has already used the club, nothing is changed (club.ErrUnfinishedClubInUse).
 //
-// The device keys are not needed: the club was never in use, so afterwards the
+// Somebody may have kept the recovery kit and used it on another device. So if the
+// folder cannot be checked for that, nothing is changed either
+// (club.ErrUnfinishedUnchecked), unless the person agreed to it: acceptUnchecked.
+//
+// The device keys are not needed: the club was never in use here, so afterwards the
 // device is as before Create.
-func (s *Service) UndoCreate(ctx context.Context) error {
+func (s *Service) UndoCreate(ctx context.Context, acceptUnchecked bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.waitUnpausedLocked()
@@ -219,16 +256,8 @@ func (s *Service) UndoCreate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A folder that is gone does not keep the club: without a storage location
-	// this device never invited anyone, and nobody has the recovery kit.
-	if folder != "" {
-		if tr, err := transport.OpenLocalFolder(folder); err == nil {
-			err = club.CheckUnfinished(ctx, conn, tr)
-			_ = tr.Close()
-			if err != nil {
-				return err
-			}
-		}
+	if err := s.checkUnfinished(ctx, conn, folder); err != nil && !(acceptUnchecked && errors.Is(err, club.ErrUnfinishedUnchecked)) {
+		return err
 	}
 	backup, err := s.copyDatabase(ctx, "vor-neuanlegen")
 	if err != nil {
@@ -243,6 +272,23 @@ func (s *Service) UndoCreate(ctx context.Context) error {
 	}
 	s.dropClubLocked()
 	return nil
+}
+
+// checkUnfinished is club.CheckUnfinished for folder, "" if it is not known.
+func (s *Service) checkUnfinished(ctx context.Context, conn *sql.DB, folder string) error {
+	if folder == "" {
+		return fmt.Errorf("%w: it is not known", club.ErrUnfinishedUnchecked)
+	}
+	tr, err := transport.OpenLocalFolder(folder)
+	if err != nil {
+		return fmt.Errorf("%w: %w", club.ErrUnfinishedUnchecked, err)
+	}
+	defer tr.Close()
+	var from transport.Transport = tr
+	if s.createFolder != nil {
+		from = s.createFolder(tr)
+	}
+	return club.CheckUnfinished(ctx, conn, from)
 }
 
 // Join sends a join request to the club in folder (UX F4) and returns the

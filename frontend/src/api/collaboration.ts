@@ -143,6 +143,8 @@ export interface PurgeListEntry {
 export interface FolderClub {
     path: string;
     name: string;
+    /** This device began to create the club and never took it into use. */
+    leftBehind: boolean;
 }
 
 export interface FolderInfo {
@@ -254,10 +256,17 @@ export const checkFolder = (path: string) => call(() => api.post<FolderInfo>('/c
 export const getLocalData = () => call(() => api.get<{ hasLocalData: boolean }>('/collaboration/local-data'));
 
 export const createClub = (req: { folder: string; clubName: string; person: string; deviceName: string; password: string }) =>
-    call(() => api.post<{ path: string; recoveryKit: string }>('/collaboration/club', req));
+    call(() => api.post<{ path: string; clubId: string; recoveryKit: string }>('/collaboration/club', req));
 
-/** Gives up a club whose creation was interrupted (mode `creating`). The data stays on the device, the files in the folder too. */
-export const undoCreateClub = () => call(() => api.post<void>('/collaboration/club/undo'));
+/** Takes a new club into use once the person keeps its emergency key. The key is not sent. Can be repeated. */
+export const confirmClub = (clubId: string) => call(() => api.post<void>('/collaboration/club/confirm', { clubId }));
+
+/**
+ * Gives up a club that was not confirmed (mode `creating`). The data stays on the device, the files in the folder too.
+ * `acceptUncheckedFolder`: the person agreed although the folder cannot be checked (UNFINISHED_FOLDER_UNCHECKED).
+ */
+export const undoCreateClub = (acceptUncheckedFolder: boolean) =>
+    call(() => api.post<void>('/collaboration/club/undo', { acceptUncheckedFolder }));
 
 /**
  * State of this device's pending join (ADR 0006). The safety code appears

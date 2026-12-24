@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { undoCreateClub } from '../../api/collaboration';
+import { CollaborationError, undoCreateClub } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { useErrorText } from './common';
 
 /**
- * Creating a club was interrupted before its emergency key was shown: explains
- * it, names the folder that stays and undoes it, so that the person can start
- * again. The data of the club stays on the device.
+ * A new club was not confirmed, whether its emergency key was shown or not:
+ * explains it, names the folder that stays and undoes it, so that the person can
+ * start again. The data of the club stays on the device. If the folder cannot be
+ * checked, the person is asked once more. Then, and if another device uses the
+ * club, the old key and the folder may still be needed, so the advice to destroy
+ * them is replaced.
  */
 export default function CreationPending({ onUndone }: { onUndone?: () => void }) {
     const { t } = useTranslation();
@@ -17,15 +20,25 @@ export default function CreationPending({ onUndone }: { onUndone?: () => void })
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
-    const undo = async () => {
+    const [unchecked, setUnchecked] = useState(false);
+    const [inUse, setInUse] = useState(false);
+    const keep = unchecked || inUse || !status?.storagePath;
+
+    const undo = async (acceptUncheckedFolder: boolean) => {
         setBusy(true);
         setError('');
+        // Stays while a club is given up without a check.
+        if (!acceptUncheckedFolder) setUnchecked(false);
+        setInUse(false);
         try {
-            await undoCreateClub();
+            await undoCreateClub(acceptUncheckedFolder);
             await refresh();
             onUndone?.();
         } catch (e) {
-            setError(errorText(e));
+            const code = e instanceof CollaborationError ? e.code : '';
+            if (code === 'UNFINISHED_FOLDER_UNCHECKED') setUnchecked(true);
+            setInUse(code === 'UNFINISHED_CLUB_IN_USE');
+            if (code !== 'UNFINISHED_FOLDER_UNCHECKED') setError(errorText(e));
             await refresh();
         } finally {
             setBusy(false);
@@ -37,16 +50,25 @@ export default function CreationPending({ onUndone }: { onUndone?: () => void })
             <Alert severity="warning">
                 <Stack spacing={1}>
                     <Typography variant="body2">{t('collaboration.creating.text')}</Typography>
+                    <Typography variant="body2">{t(keep ? 'collaboration.creating.keepOldKey' : 'collaboration.creating.oldKey')}</Typography>
                     <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
                         {status?.storagePath
-                            ? t('collaboration.creating.folder', { path: status.storagePath })
+                            ? t(keep ? 'collaboration.creating.folderKept' : 'collaboration.creating.folder', { path: status.storagePath })
                             : t('collaboration.creating.folderUnknown', { name: status?.clubName })}
                     </Typography>
                 </Stack>
             </Alert>
             {error && <Alert severity="error">{error}</Alert>}
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Button id="collab-undo-create" variant="contained" onClick={undo} disabled={busy}>{t('collaboration.creating.undo')}</Button>
+            {unchecked && <Alert severity="warning">{t('collaboration.creating.unchecked')}</Alert>}
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
+                {unchecked && (
+                    <Button id="collab-undo-create-anyway" color="warning" onClick={() => undo(true)} disabled={busy}>
+                        {t('collaboration.creating.undoAnyway')}
+                    </Button>
+                )}
+                <Button id="collab-undo-create" variant="contained" onClick={() => undo(false)} disabled={busy}>
+                    {unchecked ? t('collaboration.creating.checkAgain') : t('collaboration.creating.undo')}
+                </Button>
             </Box>
         </Stack>
     );

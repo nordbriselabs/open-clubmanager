@@ -51,6 +51,9 @@ func TestRevokeLossOverHTTP(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &created); err != nil || code != http.StatusCreated {
 		t.Fatalf("create: %d %s", code, text)
 	}
+	if code, text := admin.call(http.MethodPost, "club/confirm", encode(map[string]any{"clubId": created.ClubId})); code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", code, text)
+	}
 	if code, text := other.call(http.MethodPost, "recover", encode(map[string]any{"folder": shared, "recoveryKit": created.RecoveryKit,
 		"person": "Max", "deviceName": "PC", "password": "admin-password"})); code != http.StatusOK {
 		t.Fatalf("recover: %d %s", code, text)
