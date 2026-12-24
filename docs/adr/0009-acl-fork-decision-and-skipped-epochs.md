@@ -6,6 +6,8 @@
 - **Refines:** §8.3 and §9 of the
   [sync protocol specification](../sync-protocol.md) (protocol version 1)
 - **Builds on:** [ADR 0005](0005-enrollment-checkpoint.md)
+- **Extended by:** [ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md)
+  (another reason for a new epoch)
 
 ## Context
 
@@ -52,7 +54,9 @@ status.
 - Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
   branch if the device has it and a known version of that branch commits to it,
   else for one it has from an aborted attempt or creates. Free paths under the epoch are
-  written, occupied ones left alone. No ACL version has a skipped epoch as its
+  written, occupied ones left alone; one that cannot be written is left out as soon as
+  #626 is implemented
+  ([ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md), section 3). No ACL version has a skipped epoch as its
   current one, so nothing is ever encrypted with its key, and a device without
   that key can still admit readers.
 - The exact text of every file of the current epoch is stored locally before it
