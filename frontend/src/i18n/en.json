@@ -805,7 +805,14 @@
             "write": "change"
         },
         "readOnly": "Read only – your role: {{role}}",
+        "creating": {
+            "text": "Setting up the club was interrupted before the emergency key was shown. Without an emergency key the club should not be used. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
+            "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. After that you can delete the old folder by hand.",
+            "folderUnknown": "In the storage location you chose back then, an unfinished folder \"Open ClubManager – {{name}}\" may stay behind. The new club gets a folder of its own.",
+            "undo": "Undo and set up again"
+        },
         "status": {
+            "creating": "Setting up the club was not finished. Your data is still there, but it is only shown again once you undo it.",
             "upToDate": "Everything is in sync – last at {{time}}",
             "neverSynced": "Not synchronized yet",
             "syncing": "Synchronizing …",
@@ -1296,6 +1303,8 @@
             "BAD_RECOVERY_KIT": "The emergency key is incomplete or contains a typo.",
             "KIT_MISMATCH": "This emergency key belongs to another club.",
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
+            "CREATION_PENDING": "Setting up a club was not finished on this device. Undo it first under \"Collaboration\". Your data is kept.",
+            "UNFINISHED_CLUB_IN_USE": "The unfinished folder holds files that do not come from this device. So nothing was undone and nothing was changed. Check who has access to the folder.",
             "RECOVERY_PENDING": "The recovery with the emergency key is not finished yet. Start it again under \"Collaboration\", with the same emergency key and the same folder.",
             "RECOVERY_OTHER_CLUB": "This folder belongs to a different club than the recovery you started. Nothing was changed. Please choose the folder you chose the first time.",
             "LAST_ADMIN": "There must always be at least one device with the Board role.",

@@ -112,7 +112,8 @@ var interruptions = []interruption{
 	{name: "before the storage location", cleared: true, written: true, adopt: true},
 }
 
-// interrupt runs recover until it stops at p, by an error or by a crash.
+// interrupt runs recoverClub, which may also create a club, until it stops at p,
+// by an error or by a crash.
 func (n *node) interrupt(t *testing.T, p interruption, crashes bool, recoverClub func() error) {
 	t.Helper()
 	var f *stopFolder
@@ -126,6 +127,7 @@ func (n *node) interrupt(t *testing.T, p interruption, crashes bool, recoverClub
 			p.set(f)
 			return f
 		}
+		n.svc.createFolder = n.svc.recoverFolder
 	}
 	err := func() (err error) {
 		defer func() {
@@ -151,7 +153,7 @@ func (n *node) interrupt(t *testing.T, p interruption, crashes bool, recoverClub
 	} else if f == nil || !f.hit {
 		t.Fatalf("the recovery failed elsewhere: %v", err)
 	}
-	n.svc.recoverFolder = nil
+	n.svc.recoverFolder, n.svc.createFolder = nil, nil
 }
 
 // restart ends the app and logs in again.

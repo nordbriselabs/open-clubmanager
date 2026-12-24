@@ -3,6 +3,7 @@ import { Alert, Box, Button, LinearProgress, Stack, TextField, Typography } from
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { createClub, FolderInfo } from '../../api/collaboration';
+import CreationPending from '../../components/collaboration/CreationPending';
 import FolderPicker, { folderUsable } from '../../components/collaboration/FolderPicker';
 import RecoveryKitStep from '../../components/collaboration/RecoveryKitStep';
 import { useErrorText } from '../../components/collaboration/common';
@@ -14,7 +15,7 @@ export default function CreateClubWizard() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const errorText = useErrorText();
-    const { refresh } = useCollaboration();
+    const { status, refresh } = useCollaboration();
 
     const [step, setStep] = useState(0);
     const [folder, setFolder] = useState<FolderInfo | null>(null);
@@ -40,10 +41,20 @@ export default function CreateClubWizard() {
             refresh();
         } catch (e) {
             setError(errorText(e));
+            // It may have stopped halfway: the status then says so.
+            await refresh();
         } finally {
             setBusy(false);
         }
     };
+
+    if (step < 2 && !busy && status?.mode === 'creating') {
+        return (
+            <WizardFrame title={t('collaboration.create.title')} steps={steps} active={step}>
+                <CreationPending onUndone={() => setError('')} />
+            </WizardFrame>
+        );
+    }
 
     return (
         <WizardFrame title={t('collaboration.create.title')} steps={steps} active={step}>

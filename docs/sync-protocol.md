@@ -1882,6 +1882,11 @@ later HLC is greater than `G`.
 A club created on an empty database still writes the (empty) initial
 snapshots, so joining devices always find one.
 
+If creating the club stopped halfway and was undone ([§17.1](#171-creating-a-club)),
+the next creation runs the same steps again. Columns that got a clock from the
+first attempt keep it, and changes made since are in the local tables, so the new
+snapshots hold the full state although step 2 emptied `sync_outbox` before.
+
 ## 16. Schema evolution
 
 - `schema` in segment headers is the app's sync schema version (integer).
@@ -1932,6 +1937,41 @@ Schema versions:
 3. Write the initial snapshots ([§15.4](#154-initial-snapshot)).
 4. Show the recovery kit. The user MUST confirm they printed or saved it.
    Then delete the root private key from the device.
+
+**Undoing an interrupted creation** (issue #620). Creating a club can stop after
+the club was stored in the local database and before step 4: the folder cannot be
+written or read, or the app ends. Nobody has the recovery kit of such a club, and
+the app stores it nowhere, so the club is not finished but given up.
+- **State.** The app stores the storage location last. A club without one is an
+  **interrupted creation** if this device wrote every snapshot its scopes start
+  from, for epoch 1, and nothing says that the club was in use: no invitation, no
+  pinned request, no stream position, no access list after version 1 and no
+  competing one. A member whose folder cannot be reached has a storage location; a
+  join has an invitation; an interrupted recovery ([§17.5](#175-recovery)) has no
+  snapshots. A club that is blocked after a restore
+  ([§8.4](#84-rollback-protection)) is never taken for one. Devices that got stuck
+  with an earlier version are recognized the same way.
+- Until it is undone the status is `creating`, the device may not read or change
+  data, and creating, joining and recovering a club fail with `CREATION_PENDING`.
+- **Undoing** is started by the person, never by the app. If the folder is known
+  and can be opened, the app first looks for files that creating a club does not
+  write: requests, invite markers, further access lists, segments, or keys and
+  snapshots of another device. If there is one, nothing is changed. If the folder
+  is gone or not known, the local state decides: without a storage location the
+  device never invited anyone.
+- The app writes a backup next to the database, which does not hold the club, and
+  then removes the local state of the club in one transaction. Rows of synced
+  tables, field clocks and `sync_outbox` stay. The next club starts with new device
+  keys ([§5.1](#51-device-keys)), takes over the clocks and writes its initial
+  snapshots from the tables ([§15.4](#154-initial-snapshot)).
+- **Folder.** Nothing in it is deleted or overwritten. Before the first file of a
+  club is written, the device notes the club and its folder
+  (`sync_unfinished_clubs`, [§20](#20-local-state)). A later creation passes over
+  a folder it left behind and uses the next name, `… (2)`. The club of someone else
+  under the same name is still refused.
+
+**Limit:** if the app ends once the storage location is stored and before the
+person has seen the kit, the club is in use and stays, without a known kit.
 
 **Joining with existing local data:** a device that joins a club
 ([§17.2](#172-inviting-a-device)) MUST start with empty synced tables.
@@ -2769,6 +2809,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore, or left for a copy of it, that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
+| `sync_unfinished_clubs` | Clubs this device began to create and did not finish: `club_id` and the folder, if known ([§17.1](#171-creating-a-club)). Noted before the first file is written, removed once the storage location is stored |
 | *(planned)* first-seen times of snapshots | Per snapshot file: when this device first listed it, for the age of a compaction base ([§15.2](#152-compaction)) |
 
 Local writes go through the store package. In the same transaction as the

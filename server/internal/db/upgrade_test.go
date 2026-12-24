@@ -364,6 +364,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	49: {
 		{table: "sync_key_files", set: map[string]any{"scope": "finance", "epoch": 3, "recipient": "root", "wrapped": []byte("key-file"), "base": "sha256:base"}},
 	},
+	50: {
+		{table: "sync_unfinished_clubs", set: map[string]any{"club_id": "club-unfinished", "folder": "/shared/Open ClubManager – TSV"}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

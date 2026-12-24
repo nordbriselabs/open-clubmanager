@@ -805,7 +805,14 @@
             "write": "bearbeiten"
         },
         "readOnly": "Nur lesen – deine Rolle: {{role}}",
+        "creating": {
+            "text": "Beim Einrichten des Vereins ist etwas dazwischengekommen, bevor der Notfallschlüssel angezeigt wurde. Ohne Notfallschlüssel soll der Verein nicht benutzt werden. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
+            "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Danach kannst du den alten Ordner von Hand löschen.",
+            "folderUnknown": "An dem Speicherort, den du damals gewählt hast, kann ein angefangener Ordner „Open ClubManager – {{name}}“ liegen bleiben. Der neue Verein bekommt einen eigenen Ordner.",
+            "undo": "Zurücknehmen und neu einrichten"
+        },
         "status": {
+            "creating": "Das Einrichten des Vereins ist nicht fertig geworden. Deine Daten sind noch da, werden aber erst wieder angezeigt, wenn du es zurücknimmst.",
             "upToDate": "Alles synchronisiert – zuletzt {{time}}",
             "neverSynced": "Noch nicht synchronisiert",
             "syncing": "Wird synchronisiert …",
@@ -1296,6 +1303,8 @@
             "BAD_RECOVERY_KIT": "Der Notfallschlüssel ist unvollständig oder enthält einen Tippfehler.",
             "KIT_MISMATCH": "Dieser Notfallschlüssel gehört zu einem anderen Verein.",
             "ALREADY_IN_CLUB": "Auf diesem Gerät ist schon ein Verein eingerichtet. Mehrere Vereine werden noch nicht unterstützt.",
+            "CREATION_PENDING": "Das Einrichten eines Vereins ist auf diesem Gerät nicht fertig geworden. Nimm es zuerst unter „Zusammenarbeit“ zurück. Deine Daten bleiben dabei erhalten.",
+            "UNFINISHED_CLUB_IN_USE": "In dem angefangenen Ordner liegen Dateien, die nicht von diesem Gerät stammen. Deshalb wurde nichts zurückgenommen und nichts geändert. Prüfe, wer Zugriff auf den Ordner hat.",
             "RECOVERY_PENDING": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie unter „Zusammenarbeit“ noch einmal, mit demselben Notfallschlüssel und demselben Ordner.",
             "RECOVERY_OTHER_CLUB": "Dieser Ordner gehört zu einem anderen Verein als die begonnene Wiederherstellung. Es wurde nichts geändert. Bitte wähle den Ordner, den du beim ersten Mal gewählt hast.",
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
