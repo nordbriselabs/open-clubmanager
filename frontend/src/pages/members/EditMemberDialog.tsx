@@ -26,6 +26,8 @@ import "dayjs/locale/fr";
 import {DatePicker, LocalizationProvider} from "@mui/x-date-pickers";
 import {AdapterDayjs} from "@mui/x-date-pickers/AdapterDayjs";
 import {deDE, enUS, frFR} from "@mui/x-date-pickers/locales";
+import {withoutBankData} from "../../api/memberBank";
+import {useBankPermission} from "../../hooks/useBankPermission";
 import {useCollaboration, usePermission} from "../../context/CollaborationContext";
 import {useRoleName} from "../../components/collaboration/common";
 import {FamilySection, PayerExitWarning, useMemberHousehold} from "./FamilySection";
@@ -92,7 +94,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     const editable = canEditData(appRole);
     const core = usePermission('membersCore');
     const contact = usePermission('membersContact');
-    const bank = usePermission('membersBank');
+    // Bank data also needs the right account. A member that came without it stays
+    // without the section even if the role changes while the dialog is open: its
+    // fields would look empty although there may be stored values.
+    const bankPermission = useBankPermission();
+    const bank = member.bankDataHidden ? 'none' : bankPermission;
     const coreRO = !editable || core !== 'write';
     const contactRO = !editable || contact !== 'write';
     const bankRO = !editable || bank !== 'write';
@@ -184,6 +190,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
     const saveErrorMessage = (e: unknown): string => {
         if (isAxiosError(e)) {
             if (e.response?.status === 409) return t("members.saveErrors.duplicate");
+            if (e.response?.data?.code === 'BANK_DATA_FORBIDDEN') return t("members.saveErrors.bankData");
             const message = e.response?.data?.error ?? e.message;
             return t("members.saveErrors.generic", {message});
         }
@@ -510,7 +517,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember}:
                             };
                             setSaving(true);
                             try {
-                                await onSave(payload as Member);
+                                await onSave((bank === 'none' ? withoutBankData(payload) : payload) as Member);
                             } catch (e) {
                                 const problems = serverFieldProblems(e);
                                 if (problems) {

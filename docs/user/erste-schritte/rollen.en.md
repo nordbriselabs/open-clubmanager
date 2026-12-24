@@ -21,7 +21,9 @@ The stricter of the two always wins.
 
 "No finances" means: no cash book, no fees or fee models, no direct debits, no payment reconciliation, no donation receipts, no [cash report](../funktionen/berichte.md) – and no entries about them in the [history](../funktionen/verlauf.md).
 
-Bank details (IBAN) in the [member list](../funktionen/berichte.md) are only offered to **Administrator** and **Treasurer**, even if the device may see bank details.
+Only **Administrator** and **Treasurer** see and change the **bank details of members** (account holder, IBAN, BIC, bank, mandate date and mandate reference), and only if the device may do so too. This applies to the [member management](../funktionen/mitglieder.md), the Excel export and import and the [reports](../funktionen/berichte.md). When another account saves a member, the member's bank details stay unchanged.
+
+The [data export](../funktionen/mitglieder.md#data-export-gdpr) contains all data of a member, including bank details and fees. That is why only an **Administrator** can create it.
 
 !!! info "How does Open ClubManager know a trainer's groups?"
     An account with the role **Trainer** is linked to a member by **email address**. The groups and sections of that member decide for which events the trainer may record attendance.

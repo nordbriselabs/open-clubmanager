@@ -16,7 +16,7 @@ Open ClubManager reads `.xlsx` files. The **first row** must contain the column 
 | Gender (`gender`) | Gender, f/m/d |
 | Street (`street`), postal code (`postalCode`), city (`city`), state (`state`) | Address |
 | Entry date (`entryDate`), exit date (`exitDate`) | Joined, Left |
-| Account holder (`accountHolder`), IBAN (`iban`), BIC (`bic`), bank (`bankName`) | Bank details |
+| Account holder (`accountHolder`), IBAN (`iban`), BIC (`bic`), bank (`bankName`) | Bank details (only with an Administrator or Treasurer account) |
 | SEPA mandate date (`sepaMandateDate`) | Mandate dated |
 | Comment (`comment`) | Notes |
 

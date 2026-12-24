@@ -1,6 +1,7 @@
 import api from './api';
 import { Member, Role, Group, ClubSection } from './types';
 import { DataClient } from './dataClient';
+import { memberRequest } from './memberBank';
 
 export const httpApiClient: DataClient = {
     members: {
@@ -14,7 +15,7 @@ export const httpApiClient: DataClient = {
             return res.data;
         },
         create: async (data: Omit<Member, 'id'>): Promise<Member> => {
-            const res = await api.post<Member>('/members', data);
+            const res = await api.post<Member>('/members', memberRequest(data));
             return res.data;
         },
         update: async (data: Member): Promise<Member> => {
@@ -25,7 +26,7 @@ export const httpApiClient: DataClient = {
             // save contact or bank data. Only the edit dialog replaces it, when
             // the user may change master data.
             const res = await api.put<Member>(`/members/${data.id}`, {
-                ...memberData,
+                ...memberRequest(memberData),
                 expectedVersionToken: versionToken,
             });
             return res.data;

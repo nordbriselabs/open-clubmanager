@@ -14,6 +14,8 @@ import {
     Typography,
 } from "@mui/material";
 import { useTranslation } from "react-i18next";
+import { bankFields } from "../../api/memberBank";
+import { useBankPermission } from "../../hooks/useBankPermission";
 
 export type ImportMatchField = "email" | "number";
 
@@ -58,6 +60,11 @@ export default function ImportMembersWizard({ onClose, onImport }: Props) {
     const [mapping, setMapping] = useState<Record<string, keyof Member | "">>({});
     const [matchField, setMatchField] = useState<ImportMatchField>("email");
     const { t } = useTranslation();
+    // Without the right to bank data its columns cannot be assigned: the server
+    // refuses rows that contain any.
+    const canWriteBank = useBankPermission() === "write";
+    const importFields = canWriteBank ? memberFields
+        : memberFields.filter((field) => !(bankFields as readonly string[]).includes(field));
 
     const handleFileUpload = (f: File) => {
         const reader = new FileReader();
@@ -131,7 +138,7 @@ export default function ImportMembersWizard({ onClose, onImport }: Props) {
 
     function guessMapping(header: string): keyof Member | "" {
         const normalizedHeader = normalize(header);
-        for (const field of memberFields) {
+        for (const field of importFields) {
             if (normalizedHeader.includes(normalize(field))) {
                 return field;
             }
@@ -169,6 +176,9 @@ export default function ImportMembersWizard({ onClose, onImport }: Props) {
                 {step === 1 && (
                     <Box>
                         <Typography>{t("members.dialogs.import.2.description")}</Typography>
+                        {!canWriteBank && (
+                            <Alert severity="info" sx={{ mt: 1 }}>{t("members.dialogs.import.2.noBankData")}</Alert>
+                        )}
                         <Box display="flex" gap={2} mt={2} alignItems="center">
                             <Typography sx={{ width: 150 }}>
                                 {t("members.dialogs.import.2.matchField")}
@@ -206,7 +216,7 @@ export default function ImportMembersWizard({ onClose, onImport }: Props) {
                                         }
                                     >
                                         <MenuItem value="">{t("members.dialogs.import.2.ignore")}</MenuItem>
-                                        {memberFields
+                                        {importFields
                                             .filter((k) => !selectedFields.includes(k)) // nur Felder die noch nicht gewählt sind
                                             .map((k) => (
                                                 <MenuItem key={k} value={k}>

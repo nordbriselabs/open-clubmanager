@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -58,11 +57,11 @@ func writeRendered(w http.ResponseWriter, name, format string, render func(io.Wr
 // data needs a finance role on top of the device scope, so trainers and
 // secretaries never get it.
 func (a *API) mayReadColumn(r *http.Request, c report.Column) bool {
-	claims, ok := auth.ClaimsFromContext(r.Context())
-	if !ok || !a.collab.CanRead(r.Context(), c.Scope()) {
-		return false
+	if c.Scope() == db.ScopeMembersBank {
+		return a.mayReadBank(r)
 	}
-	return c.Scope() != db.ScopeMembersBank || slices.Contains(financeEditors, claims.AppRole)
+	_, ok := auth.ClaimsFromContext(r.Context())
+	return ok && a.collab.CanRead(r.Context(), c.Scope())
 }
 
 func namedEntityName(r *http.Request, st *store.Store, kind store.NamedKind, id string) string {

@@ -55,6 +55,8 @@ export type Member = {
     bic?: string;
     bankName?: string;
     sepaMandateDate?: Date;
+    /** The server left out the bank fields: the login or the device may not see them. */
+    bankDataHidden?: boolean;
     roles?: Role[];
     groups?: Group[];
     sections?: ClubSection[];

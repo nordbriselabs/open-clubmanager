@@ -4,6 +4,33 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – Bankdaten nur für Administrator und Kassenwart
+
+**Betrifft:** Vereine, in denen Konten mit der Rolle „Schriftführer“, „Trainer“ oder „Nur lesen“ das Programm nutzen
+**Aufwand:** ca. 5 Minuten
+
+### Was ändert sich?
+
+Bisher zeigte die Mitgliederverwaltung die Bankdaten der Mitglieder jedem Konto, wenn das Gerät sie sehen durfte. Ohne Zusammenarbeit war das immer so. Ab dieser Version sehen und ändern sie nur noch **Administrator** und **Kassenwart**. Speichert ein anderes Konto ein Mitglied, bleiben die Bankdaten unverändert. Die [Datenauskunft](../funktionen/mitglieder.md#datenauskunft-dsgvo) enthält auch Bankdaten. Sie erstellt nur noch ein **Administrator**, nicht mehr der Schriftführer.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+
+### Nach dem Update
+
+1. Pflegt bei euch der Schriftführer die Bankdaten, übergib das an den Kassenwart. Oder ein Administrator gibt dem Konto in der [Benutzerverwaltung](../funktionen/benutzer.md) die passende [Rolle](../erste-schritte/rollen.md).
+2. Prüft, ob Personen ohne diese Rollen noch exportierte Mitgliederlisten mit Bankdaten haben, und löscht sie. Das Update ändert bereits exportierte Dateien nicht.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden. Auf einem Gerät mit der alten Version sehen alle Konten die Bankdaten aber weiterhin, sofern das Gerät es darf. Aktualisiert deshalb diese Geräte bald.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Danach sehen wieder alle Konten die Bankdaten.
+
 ## Nächste Version – Fragezeichen im Datenbankpfad
 
 **Betrifft:** nur Linux und macOS, und nur, wenn im eingestellten Datenbankpfad ein Ordner- oder Dateiname ein Fragezeichen enthält

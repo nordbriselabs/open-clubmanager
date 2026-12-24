@@ -17,15 +17,16 @@ import (
 // for one member as a PDF (default) or JSON download:
 // GET /api/v2/members/{id}/data-export?format=pdf|json.
 //
-// Only users who manage members (admin, secretary) and whose device may read
-// every scope the report covers get it. The export is written to the audit log.
+// Only administrators whose device may read every scope the report covers get
+// it: the report has to be complete, so it holds bank data and finances, which
+// other roles may not see (#643). The export is written to the audit log.
 func (a *API) ExportMemberData(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok {
 		return
 	}
 	claims, ok := auth.ClaimsFromContext(r.Context())
-	if !ok || (claims.AppRole != openapi.ADMIN && claims.AppRole != openapi.SECRETARY) {
+	if !ok || claims.AppRole != openapi.ADMIN {
 		code := "FORBIDDEN"
 		writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code, Error: "your role may not create a data export"})
 		return

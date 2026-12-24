@@ -20,7 +20,7 @@ Die Tabelle zeigt alle Mitglieder. Über das Suchfeld findest du Mitglieder nach
 |---|---|
 | :material-pencil: | Ausgewähltes Mitglied bearbeiten |
 | :material-delete: | Ausgewählte Mitglieder löschen |
-| :material-shield-outline: | [Datenauskunft](#datenauskunft-dsgvo) für das ausgewählte Mitglied erstellen |
+| :material-shield-outline: | [Datenauskunft](#datenauskunft-dsgvo) für das ausgewählte Mitglied erstellen (nur Administrator) |
 | :material-download: | Mitgliederliste als Excel-Datei exportieren |
 | :material-upload: | Mitglieder aus einer Excel-Datei importieren |
 
@@ -36,7 +36,7 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 |---|---|
 | **Persönliche Informationen** | Mitgliedsnummer, E-Mail (Pflichtfeld), Vor- und Nachname, Geburtstag, Geschlecht (weiblich, männlich, divers oder „Keine Angabe“), Telefon, Mobil, Kommentar |
 | **Adresse** | Straße, PLZ, Stadt, Bundesland |
-| **Bankinformationen** | Kontoinhaber, IBAN, BIC, Bank, Datum des SEPA-Mandats, Mandatsreferenz (für die [Lastschrift](finanzen.md#lastschrift-sepa), bis 35 Zeichen ohne Leerzeichen, eindeutig) |
+| **Bankinformationen** | Kontoinhaber, IBAN, BIC, Bank, Datum des SEPA-Mandats, Mandatsreferenz (für die [Lastschrift](finanzen.md#lastschrift-sepa), bis 35 Zeichen ohne Leerzeichen, eindeutig). Nur für **Administrator** und **Kassenwart** |
 | **Mitgliedschaft** | Eintritts- und Austrittsdatum; bei bestehenden Mitgliedern das [Beitragsmodell](finanzen.md#welches-mitglied-zahlt-welches-modell) (automatisch nach Alter, ein bestimmtes Modell oder beitragsfrei – ändern dürfen es nur Administratoren und Kassenwarte) |
 | **Vereinsverwaltung** | Zuordnung zu [Abteilungen, Gruppen und Rollen](vereinsstruktur.md) |
 | **Familie & Erziehungsberechtigte** | [Haushalt](haushalte.md) und Erziehungsberechtigte (bei Minderjährigen) |
@@ -46,6 +46,11 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 
 !!! info "Mitgliedsnummern"
     Mitgliedsnummern und E-Mail-Adressen müssen eindeutig sein. Bei der [Zusammenarbeit](../zusammenarbeit/index.md) kann es passieren, dass zwei Personen gleichzeitig dieselbe Nummer vergeben – das wird dann unter [Klärungsbedarf](../zusammenarbeit/konflikte.md) angezeigt.
+
+!!! info "Wer sieht und ändert Bankdaten?"
+    Bankdaten sehen und ändern nur Konten mit der [Rolle](../erste-schritte/rollen.md) **Administrator** oder **Kassenwart**. Allen anderen fehlen der Abschnitt „Bankinformationen“, die Bankspalten in der Tabelle und im Excel-Export und die Bankfelder beim Import. Speichern sie ein Mitglied, bleiben die gespeicherten Bankdaten unverändert.
+
+    Hat sich deine Rolle geändert, während ein Mitglied geöffnet war, schließe den Dialog und öffne ihn neu. Erst dann erscheinen die Bankdaten.
 
 !!! info "Rechte bei der Zusammenarbeit"
     Bei der [Zusammenarbeit](../zusammenarbeit/index.md) bestimmt die Rolle deines Geräts, was du an Mitgliedern ändern darfst. Neue Mitglieder anlegen kann nur, wer die Stammdaten (Name, Nummer, Daten der Mitgliedschaft) ändern darf. Darf deine Rolle Kontaktdaten (E-Mail, Telefon, Adresse) oder Bankdaten nicht ändern, lass diese Felder beim Anlegen leer; sonst lehnt Open ClubManager das Speichern ab und legt nichts an.
@@ -103,6 +108,8 @@ Wer die Kontaktdaten der Mitglieder nicht sehen darf (siehe [Personen und Gerät
 ## Datenauskunft (DSGVO)
 
 Jedes Mitglied hat das Recht zu erfahren, welche Daten der Verein über es speichert (Art. 15 DSGVO), und sie in einem maschinenlesbaren Format zu bekommen (Art. 20 DSGVO).
+
+Die Datenauskunft muss vollständig sein und enthält deshalb auch Bankdaten und Beiträge. Erstellen kann sie nur ein **Administrator**, und nur auf einem Gerät, das alle diese Daten sehen darf.
 
 Wähle das Mitglied aus und klicke auf das Schild-Symbol → **Datenauskunft erstellen**:
 

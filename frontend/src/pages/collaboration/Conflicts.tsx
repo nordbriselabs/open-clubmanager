@@ -4,6 +4,8 @@ import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined
 import { useTranslation } from 'react-i18next';
 import { listConflicts, SyncConflict } from '../../api/collaboration';
 import { fetchMembers, updateMember } from '../../api/members';
+import { withoutBankData } from '../../api/memberBank';
+import { useBankPermission } from '../../hooks/useBankPermission';
 import { fetchGroups, updateGroup } from '../../api/groups';
 import { fetchRoles, updateRole } from '../../api/roles';
 import { fetchSections, updateSection } from '../../api/sections';
@@ -27,6 +29,7 @@ export default function Conflicts() {
     const { refresh } = useCollaboration();
     const canCore = usePermission('membersCore') === 'write';
     const canContact = usePermission('membersContact') === 'write';
+    const canBank = useBankPermission() !== 'none';
 
     const [conflicts, setConflicts] = useState<SyncConflict[] | null>(null);
     const [members, setMembers] = useState<Member[]>([]);
@@ -62,8 +65,9 @@ export default function Conflicts() {
         setError('');
         try {
             if (c.table === 'members' || c.table === 'member_contacts') {
-                const m = members.find((x) => x.id === c.rowId);
-                if (!m) return;
+                const row = members.find((x) => x.id === c.rowId);
+                if (!row) return;
+                const m = canBank ? row : withoutBankData(row);
                 await updateMember(c.table === 'members' ? { ...m, number: Number(value) } : { ...m, email: value });
             } else {
                 const api = namedApis[c.table as keyof typeof namedApis];
