@@ -17,9 +17,18 @@ var (
 	// dataEditors may change club data in general: members, club structure,
 	// inventory, events, households and tasks.
 	dataEditors = []openapi.AppRole{openapi.ADMIN, openapi.TREASURER, openapi.SECRETARY}
-	// financeEditors may change transactions and member fees.
+	// financeEditors may change transactions and member fees. Only they see
+	// and change the bank data of members (API.mayReadBank).
 	financeEditors = []openapi.AppRole{openapi.ADMIN, openapi.TREASURER}
 )
+
+// codeBankDataForbidden tells the client that the app role of the login may
+// not enter bank data. READ_ONLY_AREA is about the role of the device.
+const codeBankDataForbidden = "BANK_DATA_FORBIDDEN"
+
+// roleMayUseBank reports whether an app role may see and change the bank data
+// of members; the device needs the right as well.
+func roleMayUseBank(role openapi.AppRole) bool { return slices.Contains(financeEditors, role) }
 
 // roleWrites maps the generated write endpoints to the roles that may use them.
 var roleWrites = []struct {

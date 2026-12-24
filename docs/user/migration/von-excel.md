@@ -16,7 +16,7 @@ Open ClubManager liest `.xlsx`-Dateien. Die **erste Zeile** muss die Spaltenübe
 | Geschlecht (`gender`) | Geschlecht, w/m/d |
 | Straße (`street`), PLZ (`postalCode`), Stadt (`city`), Bundesland (`state`) | Anschrift |
 | Eintrittsdatum (`entryDate`), Austrittsdatum (`exitDate`) | Eintritt, Austritt |
-| Kontoinhaber (`accountHolder`), IBAN (`iban`), BIC (`bic`), Bank (`bankName`) | Bankverbindung |
+| Kontoinhaber (`accountHolder`), IBAN (`iban`), BIC (`bic`), Bank (`bankName`) | Bankverbindung (nur mit einem Konto als Administrator oder Kassenwart) |
 | SEPA-Mandat Datum (`sepaMandateDate`) | Mandat vom |
 | Kommentar (`comment`) | Bemerkung |
 

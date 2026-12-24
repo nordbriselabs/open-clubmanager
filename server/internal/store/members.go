@@ -60,7 +60,11 @@ type MemberBank struct {
 	SEPAMandateDate *time.Time
 }
 
-func (b MemberBank) empty() bool {
+// BankColumns are the columns of member_bank_details that hold a MemberBank.
+var BankColumns = []string{"account_holder", "iban", "bic", "bank_name", "sepa_mandate_date"}
+
+// Empty reports whether b holds no bank data.
+func (b MemberBank) Empty() bool {
 	for _, v := range []*string{b.AccountHolder, b.IBAN, b.BIC, b.BankName} {
 		if v != nil && *v != "" {
 			return false
@@ -72,19 +76,29 @@ func (b MemberBank) empty() bool {
 // MemberInput holds the writable fields of a member. A nil id slice leaves the
 // corresponding links unchanged on update.
 type MemberInput struct {
-	Number     int
-	FirstName  string
-	LastName   string
-	Birthday   *time.Time
-	Gender     *string
-	EntryDate  *time.Time
-	ExitDate   *time.Time
-	Comment    *string
-	Contact    MemberContact
-	Bank       MemberBank
+	Number    int
+	FirstName string
+	LastName  string
+	Birthday  *time.Time
+	Gender    *string
+	EntryDate *time.Time
+	ExitDate  *time.Time
+	Comment   *string
+	Contact   MemberContact
+	Bank      MemberBank
+	// KeepBank lists the BankColumns the input says nothing about: an update
+	// keeps their stored values, whatever Bank holds. With all of them the
+	// bank details are not touched at all, not even to share them with the
+	// household. CreateMember ignores it.
+	KeepBank   []string
 	RoleIDs    *[]string
 	GroupIDs   *[]string
 	SectionIDs *[]string
+}
+
+// keepsAllBank reports whether an update with in leaves the bank details alone.
+func (in MemberInput) keepsAllBank() bool {
+	return !slices.ContainsFunc(BankColumns, func(c string) bool { return !slices.Contains(in.KeepBank, c) })
 }
 
 // MemberSummary is the short form of a member used in lists and references.
@@ -267,9 +281,10 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput, readOnly ...db
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	if !writable(db.ScopeMembersCore) ||
 		(!writable(db.ScopeMembersContact) && !in.Contact.empty()) ||
-		(!writable(db.ScopeMembersBank) && !in.Bank.empty()) {
+		(!writable(db.ScopeMembersBank) && !in.Bank.Empty()) {
 		return Member{}, ErrReadOnlyScope
 	}
+	in.KeepBank = nil
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := w.requireUnique("members", "number", in.Number, "id", id); err != nil {
@@ -303,7 +318,8 @@ func allScopes(db.Scope) bool { return true }
 // (docs/sync-protocol.md §4).
 // Their columns, rows and links are not written: input that matches the
 // stored data of such a scope is ignored, input that differs from it fails
-// with ErrReadOnlyScope before anything is written.
+// with ErrReadOnlyScope before anything is written. Bank columns the input
+// says nothing about (MemberInput.KeepBank) count as matching.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
@@ -313,6 +329,10 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		}
 		if err := checkReadOnlyMemberScopes(w, id, in, writable); err != nil {
 			return err
+		}
+		if in.keepsAllBank() {
+			mayWrite := writable
+			writable = func(sc db.Scope) bool { return sc != db.ScopeMembersBank && mayWrite(sc) }
 		}
 		if writable(db.ScopeMembersCore) {
 			unchanged, err := w.holds("members", "number", in.Number, "id", id)
@@ -368,16 +388,21 @@ func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable fu
 			}
 		}
 	}
+	bank, err := bankRow(w, id, in)
+	if err != nil {
+		return err
+	}
 	for _, p := range []struct {
 		scope db.Scope
 		table string
+		keep  bool
 		empty bool
 		set   row
 	}{
-		{db.ScopeMembersContact, "member_contacts", in.Contact.empty(), contactRow(in.Contact)},
-		{db.ScopeMembersBank, "member_bank_details", in.Bank.empty(), bankRow(in.Bank)},
+		{db.ScopeMembersContact, "member_contacts", false, in.Contact.empty(), contactRow(in.Contact)},
+		{db.ScopeMembersBank, "member_bank_details", in.keepsAllBank(), allNil(bank), bank},
 	} {
-		if writable(p.scope) {
+		if p.keep || writable(p.scope) {
 			continue
 		}
 		// An empty part would tombstone the live row, any other part would
@@ -450,12 +475,25 @@ func contactRow(c MemberContact) row {
 	}
 }
 
-// bankRow returns the member_bank_details columns of b.
-func bankRow(b MemberBank) row {
-	return row{
+// bankRow returns the member_bank_details columns of member id after saving in:
+// the values of in.Bank, and for the columns of in.KeepBank the stored ones.
+func bankRow(w *writer, id string, in MemberInput) (row, error) {
+	b := in.Bank
+	set := row{
 		"account_holder": strArg(b.AccountHolder), "iban": strArg(b.IBAN), "bic": strArg(b.BIC),
 		"bank_name": strArg(b.BankName), "sepa_mandate_date": timeArg(b.SEPAMandateDate),
 	}
+	if len(in.KeepBank) == 0 {
+		return set, nil
+	}
+	stored, err := liveColumns(w, "member_bank_details", id, BankColumns...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range in.KeepBank {
+		set[c] = stored[c]
+	}
+	return set, nil
 }
 
 // memberLink is one kind of link of a member input; nil ids leave the links
@@ -502,17 +540,12 @@ func writeMemberParts(w *writer, id string, in MemberInput, now string, writable
 		}
 	}
 
-	b := in.Bank
-	switch {
-	case !writable(db.ScopeMembersBank):
-	case b.empty():
-		if _, err := w.update("member_bank_details", `member_id = ? AND deleted_at IS NULL`, live, tombstone); err != nil {
+	if writable(db.ScopeMembersBank) {
+		set, err := bankRow(w, id, in)
+		if err != nil {
 			return err
 		}
-	default:
-		set := bankRow(b)
-		set["deleted_at"] = nil
-		if err := w.upsert("member_bank_details", row{"member_id": id}, set); err != nil {
+		if err := copyBank(w, id, set, now); err != nil {
 			return err
 		}
 	}

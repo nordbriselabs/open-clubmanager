@@ -1,14 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -41,9 +44,10 @@ func (a *API) ListMembers(w http.ResponseWriter, r *http.Request, params openapi
 		return
 	}
 
+	bankVisible := a.mayReadBank(r)
 	items := make([]openapi.Member, len(members))
 	for i, m := range members {
-		items[i] = toAPIMember(m)
+		items[i] = toAPIMember(m, bankVisible)
 	}
 	writeJSON(w, http.StatusOK, openapi.MembersListResponse{
 		Items:      items,
@@ -62,7 +66,7 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req openapi.MemberCreateRequest
-	if err := decodeMemberRequest(w, r, &req); err != nil {
+	if _, err := decodeMemberRequest(w, r, &req); err != nil {
 		writeMemberDecodeError(w, err)
 		return
 	}
@@ -78,13 +82,17 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	bankVisible := a.mayReadBank(r)
+	if !bankVisible && !a.leaveOutBank(w, r, &in) {
+		return
+	}
 	member, err := st.CreateMember(r.Context(), in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "", "failed to create member")
 		return
 	}
 	st.Audit(r.Context(), "CREATE", "Member", member.ID, currentUserID(r))
-	writeJSON(w, http.StatusCreated, toAPIMember(member))
+	writeJSON(w, http.StatusCreated, toAPIMember(member, bankVisible))
 }
 
 // ── GetMemberById ─────────────────────────────────────────────────────────────
@@ -99,7 +107,7 @@ func (a *API) GetMemberById(w http.ResponseWriter, r *http.Request, id string) {
 		writeStoreError(w, err, "member not found", "failed to fetch member")
 		return
 	}
-	writeJSON(w, http.StatusOK, toAPIMember(member))
+	writeJSON(w, http.StatusOK, toAPIMember(member, a.mayReadBank(r)))
 }
 
 // ── UpdateMember ─────────────────────────────────────────────────────────────
@@ -110,7 +118,8 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	var req openapi.MemberUpdateRequest
-	if err := decodeMemberRequest(w, r, &req); err != nil {
+	missingBank, err := decodeMemberRequest(w, r, &req)
+	if err != nil {
 		writeMemberDecodeError(w, err)
 		return
 	}
@@ -126,13 +135,49 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 	if !ok {
 		return
 	}
+	// A client that never got the bank fields leaves them out, which is not the
+	// same as clearing them: the role of the login may have changed since.
+	in.KeepBank = missingBank
+	bankVisible := a.mayReadBank(r)
+	if !bankVisible && !a.leaveOutBank(w, r, &in) {
+		return
+	}
 	member, err := st.UpdateMember(r.Context(), id, in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to update member")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Member", id, currentUserID(r))
-	writeJSON(w, http.StatusOK, toAPIMember(member))
+	writeJSON(w, http.StatusOK, toAPIMember(member, bankVisible))
+}
+
+// mayReadBank reports whether the login behind r may see the bank data of
+// members: its app role is one of financeEditors and the device may read the
+// scope. Nobody else may change it either.
+func (a *API) mayReadBank(r *http.Request) bool {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	return ok && roleMayUseBank(claims.AppRole) && a.collab.CanRead(r.Context(), db.ScopeMembersBank)
+}
+
+// leaveOutBank prepares the input of a login that may not see bank data
+// (mayReadBank): empty bank fields mean "unchanged", as the client was never
+// shown any. Filled ones are refused with 403, on purpose without comparing
+// them with the stored ones, which would confirm a guessed IBAN; then it
+// returns false.
+func (a *API) leaveOutBank(w http.ResponseWriter, r *http.Request, in *store.MemberInput) bool {
+	store.NormalizeMemberInput(in)
+	if in.Bank.Empty() {
+		in.KeepBank = store.BankColumns
+		return true
+	}
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok && roleMayUseBank(claims.AppRole) {
+		writeStoreError(w, store.ErrReadOnlyScope, "", "") // the device lacks the right, not the account
+		return false
+	}
+	code := codeBankDataForbidden
+	writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code,
+		Error: "only an account with the role administrator or treasurer may enter bank details; nothing was saved"})
+	return false
 }
 
 // readOnlyMemberScopes returns the member scopes this device may not write.
@@ -178,8 +223,39 @@ func (a *API) DeleteMember(w http.ResponseWriter, r *http.Request, id string) {
 // maxMemberRequestBytes is far above what the field length limits allow.
 const maxMemberRequestBytes = 1 << 16
 
-func decodeMemberRequest(w http.ResponseWriter, r *http.Request, req any) error {
-	return json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMemberRequestBytes)).Decode(req)
+// decodeMemberRequest decodes the body into req and returns the
+// store.BankColumns whose field is not in it. The generated types do not tell
+// a missing field from null, which clears the value.
+func decodeMemberRequest(w http.ResponseWriter, r *http.Request, req any) (missingBank []string, err error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMemberRequestBytes))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(req); err != nil {
+		return nil, err
+	}
+	// A json.RawMessage is only nil when the field is missing. Decoding both
+	// times with the same decoder keeps the rules for the names the same.
+	var sent struct {
+		AccountHolder   json.RawMessage `json:"accountHolder"`
+		Iban            json.RawMessage `json:"iban"`
+		Bic             json.RawMessage `json:"bic"`
+		BankName        json.RawMessage `json:"bankName"`
+		SepaMandateDate json.RawMessage `json:"sepaMandateDate"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&sent); err != nil {
+		return nil, err
+	}
+	for _, f := range []struct {
+		column string
+		value  json.RawMessage
+	}{{"account_holder", sent.AccountHolder}, {"iban", sent.Iban}, {"bic", sent.Bic},
+		{"bank_name", sent.BankName}, {"sepa_mandate_date", sent.SepaMandateDate}} {
+		if f.value == nil {
+			missingBank = append(missingBank, f.column)
+		}
+	}
+	return missingBank, nil
 }
 
 // writeMemberDecodeError answers a request body that could not be decoded.
@@ -230,17 +306,24 @@ func memberInput(number int, firstName, lastName string, email openapi_types.Ema
 	}
 }
 
-func toAPIMember(m store.Member) openapi.Member {
+// toAPIMember maps a member for a response. Without bankVisible (mayReadBank)
+// the bank data is left out and the response says so.
+func toAPIMember(m store.Member, bankVisible bool) openapi.Member {
 	out := openapi.Member{
 		Id: m.ID, Number: m.Number, FirstName: m.FirstName, LastName: m.LastName,
 		Birthday: m.Birthday, EntryDate: m.EntryDate, ExitDate: m.ExitDate, Comment: m.Comment,
 		Phone: m.Contact.Phone, PhoneMobile: m.Contact.PhoneMobile, Street: m.Contact.Street,
 		PostalCode: m.Contact.PostalCode, City: m.Contact.City, State: m.Contact.State,
-		AccountHolder: m.Bank.AccountHolder, Iban: m.Bank.IBAN, Bic: m.Bank.BIC, BankName: m.Bank.BankName,
-		SepaMandateDate: m.Bank.SEPAMandateDate,
-		Roles:           toAPINamedList(m.Roles),
-		Groups:          toAPINamedList(m.Groups),
-		Sections:        toAPINamedList(m.Sections),
+		Roles:    toAPINamedList(m.Roles),
+		Groups:   toAPINamedList(m.Groups),
+		Sections: toAPINamedList(m.Sections),
+	}
+	if bankVisible {
+		out.AccountHolder, out.Iban, out.Bic = m.Bank.AccountHolder, m.Bank.IBAN, m.Bank.BIC
+		out.BankName, out.SepaMandateDate = m.Bank.BankName, m.Bank.SEPAMandateDate
+	} else {
+		hidden := true
+		out.BankDataHidden = &hidden
 	}
 	if m.Contact.Email != nil && *m.Contact.Email != "" {
 		email := openapi_types.Email(*m.Contact.Email)

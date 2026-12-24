@@ -38,7 +38,11 @@ export function ExportMembersDialog({ members, onClose }: Props) {
         }, {} as Record<string, unknown>);
 
     const exportToExcel = (data: Member[], fileName: string) => {
-        const flattened = data.map(member => flattenObject(member));
+        const flattened = data.map(member => {
+            const row = flattenObject(member);
+            delete row.bankDataHidden; // a mark for the app, no data of the member
+            return row;
+        });
         const worksheet = XLSX.utils.json_to_sheet(flattened);
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, 'Daten');

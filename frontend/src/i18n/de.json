@@ -342,6 +342,7 @@
         },
         "saveErrors": {
             "duplicate": "Mitgliedsnummer oder E-Mail-Adresse ist bereits vergeben.",
+            "bankData": "Bankdaten eintragen kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“. Es wurde nichts gespeichert.",
             "generic": "Mitglied konnte nicht gespeichert werden: {{message}}"
         },
         "dialogs": {
@@ -357,6 +358,7 @@
                 "2": {
                     "title": "Spalten zuordnen",
                     "description": "Ordne die Excel Spalten zu dem Open ClubManager Modell zu.",
+                    "noBankData": "Mit diesem Konto oder auf diesem Gerät kannst du keine Bankdaten importieren. Gespeicherte Bankdaten bleiben unverändert.",
                     "ignore": "--- Ignorieren ---",
                     "matchField": "Bestehende Mitglieder aktualisieren über",
                     "keys": {

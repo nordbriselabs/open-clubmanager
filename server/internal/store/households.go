@@ -324,8 +324,7 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 		}
 	}
 	if bank != 0 {
-		details, err := liveColumns(w, "member_bank_details", source,
-			"account_holder", "iban", "bic", "bank_name", "sepa_mandate_date")
+		details, err := liveColumns(w, "member_bank_details", source, BankColumns...)
 		if err != nil {
 			return err
 		}

@@ -20,7 +20,7 @@ Above the table are the actions for the selected members:
 |---|---|
 | :material-pencil: | Edit the selected member |
 | :material-delete: | Delete the selected members |
-| :material-shield-outline: | Create a [data export](#data-export-gdpr) for the selected member |
+| :material-shield-outline: | Create a [data export](#data-export-gdpr) for the selected member (Administrator only) |
 | :material-download: | Export the member list as an Excel file |
 | :material-upload: | Import members from an Excel file |
 
@@ -36,7 +36,7 @@ The details are grouped into collapsible sections:
 |---|---|
 | **Personal Information** | membership number, email (required), first and last name, birthday, gender (female, male, diverse or "Not stated"), phone, mobile, comment |
 | **Address** | street, postal code, city, state |
-| **Bank Details** | account holder, IBAN, BIC, bank, date of the SEPA mandate, mandate reference (for [direct debit](finanzen.md#direct-debit-sepa), up to 35 characters without spaces, unique) |
+| **Bank Details** | account holder, IBAN, BIC, bank, date of the SEPA mandate, mandate reference (for [direct debit](finanzen.md#direct-debit-sepa), up to 35 characters without spaces, unique). Only for **Administrator** and **Treasurer** |
 | **Membership** | entry and exit date; for existing members the [fee model](finanzen.md#which-member-pays-which-model) (automatic by age, a specific model or exempt; only administrators and treasurers may change it) |
 | **Club Entities** | assignment to [sections, groups and roles](vereinsstruktur.md) |
 | **Family & guardians** | [household](haushalte.md) and guardians (for minors) |
@@ -46,6 +46,11 @@ The details are grouped into collapsible sections:
 
 !!! info "Membership numbers"
     Membership numbers and email addresses must be unique. With [collaboration](../zusammenarbeit/index.md), two people may assign the same number at the same time; this then shows up under [Needs attention](../zusammenarbeit/konflikte.md).
+
+!!! info "Who sees and changes bank details?"
+    Only accounts with the [role](../erste-schritte/rollen.md) **Administrator** or **Treasurer** see and change bank details. Everyone else does not get the "Bank Details" section, the bank columns in the table and the Excel export, or the bank fields in the import. When they save a member, the stored bank details stay unchanged.
+
+    If your role changed while a member was open, close the dialog and open it again. Only then do the bank details appear.
 
 !!! info "Permissions with collaboration"
     With [collaboration](../zusammenarbeit/index.md), the role of your device decides what you may change about members. Only someone who may change the core data (name, number, membership dates) can add new members. If your role may not change contact details (email, phone, address) or bank details, leave those fields empty when adding a member; otherwise Open ClubManager refuses to save and adds nothing.
@@ -103,6 +108,8 @@ Anyone who may not see the members' contact data (see [People & devices](../zusa
 ## Data export (GDPR)
 
 Every member has the right to know what data the club stores about them (Art. 15 GDPR) and to receive it in a machine-readable format (Art. 20 GDPR).
+
+The data export has to be complete, so it also contains bank details and fees. Only an **Administrator** can create it, and only on a device that may see all of this data.
 
 Select the member and click the shield icon → **Create data export**:
 

@@ -10,6 +10,8 @@ import {useCallback, useEffect, useState} from "react";
 import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
 import {createMember, deleteMembers, fetchMembers} from "../../api/members";
+import {withoutBankData} from "../../api/memberBank";
+import {useBankPermission} from "../../hooks/useBankPermission";
 import {useNotification} from "../../context/NotificationContext";
 import PageHeader from "../../components/common/PageHeader";
 
@@ -55,6 +57,7 @@ export default function Members() {
     const {appRole} = useAuth();
     const corePermission = usePermission('membersCore');
     const contactPermission = usePermission('membersContact');
+    const canBank = useBankPermission() !== 'none';
     const canEdit = canEditData(appRole) && corePermission === 'write';
     // Same check as the mail page: the list needs core and contact data.
     const canMail = corePermission !== 'none' && contactPermission !== 'none';
@@ -75,8 +78,11 @@ export default function Members() {
 
     const clearOpenMember = useCallback(() => setOpenMemberId(null), []);
 
-    const filtered = members.filter((member) =>
-        Object.values(member ?? {}).some((value) => {
+    // Members loaded before the login lost the right to bank data still have it.
+    const shown = canBank ? members : members.map(withoutBankData);
+    const filtered = shown.filter((member) =>
+        Object.entries(member ?? {}).some(([key, value]) => {
+            if (key === "bankDataHidden") return false;
             if (Array.isArray(value)) {
                 return value.some((v) =>
                     typeof v.name === "string" &&
@@ -102,15 +108,23 @@ export default function Members() {
         }
     }
 
+    // Loads again when the login gets or loses the right to bank data: the
+    // server answers with or without it.
     useEffect(() => {
+        let outdated = false;
         fetchMembers().then((members) => {
+            if (outdated) return;
             setLoading(false);
             setMembers(members);
         }).catch((e: unknown) => {
+            if (outdated) return;
             setLoading(false);
             setError(e instanceof Error ? e.message : String(e));
         });
-    }, []);
+        return () => {
+            outdated = true;
+        };
+    }, [canBank]);
 
     // Automatic member deletion, by logins that may delete members
     useEffect(() => {

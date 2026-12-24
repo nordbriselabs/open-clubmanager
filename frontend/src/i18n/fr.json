@@ -342,6 +342,7 @@
         },
         "saveErrors": {
             "duplicate": "Le numéro de membre ou l’adresse e-mail est déjà utilisé.",
+            "bankData": "Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut saisir des coordonnées bancaires. Rien n’a été enregistré.",
             "generic": "Le membre n’a pas pu être enregistré : {{message}}"
         },
         "dialogs": {
@@ -357,6 +358,7 @@
                 "2": {
                     "title": "Attribuer les colonnes",
                     "description": "Attribuez les colonnes au modèle d’Open Clubmanager.",
+                    "noBankData": "Avec ce compte ou sur cet appareil, vous ne pouvez pas importer de coordonnées bancaires. Les coordonnées bancaires enregistrées restent inchangées.",
                     "ignore": "--- Ignorer ---",
                     "matchField": "Mettre à jour les membres existants via",
                     "keys": {

@@ -40,6 +40,10 @@ type MemberTableProps = {
     onOpened?: () => void;
 };
 
+/** The fields shown as columns: those of the first member, without the mark for hidden bank data. */
+const columnKeys = (members: Member[]) =>
+    (Object.keys(members[0] ?? {}) as (keyof Member)[]).filter((key) => key !== "bankDataHidden");
+
 function getImportMatchValue(member: Partial<Member>, matchField: ImportMatchField): string | null {
     const value = member[matchField];
 
@@ -70,10 +74,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     const [importProgress, setImportProgress] = useState(0);
     const [columnVisibility, setColumnVisibility] = useState<GridColumnVisibilityModel>({});
 
-    const keys = useMemo(() => {
-        if (!members || members.length === 0) return [];
-        return Object.keys(members[0]) as (keyof Member)[];
-    }, [members]);
+    const keys = useMemo(() => columnKeys(members), [members]);
     const theme = useTheme();
 
     const openMember = (id: string) => {
@@ -89,10 +90,6 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     }, [openMemberId, members, onOpened]);
 
     const columnDefs: GridColDef[] = useMemo(() => {
-        if (!members || members.length === 0) return [];
-
-        const keys = Object.keys(members[0]) as (keyof Member)[];
-
         const getCellRenderer = (key: keyof Member) => {
             switch (key) {
                 case "entryDate":
@@ -121,7 +118,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                 return <Renderer value={params.value} row={params.row} />;
             }
         }));
-    }, [members, t]);
+    }, [keys, t]);
 
 
     useEffect(() => {
@@ -203,6 +200,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         }
         if (isAxiosError(e)) {
             if (e.response?.status === 409) return t("members.saveErrors.duplicate");
+            if (e.response?.data?.code === "BANK_DATA_FORBIDDEN") return t("members.saveErrors.bankData");
             return e.response?.data?.error ?? e.message;
         }
         return e instanceof Error ? e.message : String(e);

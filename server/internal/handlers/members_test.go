@@ -17,8 +17,8 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
-// newTestRouter serves the generated routes (without JWT middleware) on top of
-// a fresh database.
+// newTestRouter serves the generated routes to an administrator, on top of a
+// fresh database.
 func newTestRouter(t *testing.T) http.Handler {
 	t.Helper()
 	conn, err := dbpkg.Open(context.Background(), filepath.Join(t.TempDir(), "club.db"))
@@ -29,7 +29,8 @@ func newTestRouter(t *testing.T) http.Handler {
 	t.Setenv("SERVER_CONFIG_FILE", filepath.Join(t.TempDir(), "config.json"))
 
 	router := chi.NewRouter()
-	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router})
+	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router,
+		Middlewares: []openapi.MiddlewareFunc{asAdmin(t)}})
 	return router
 }
 

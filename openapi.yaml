@@ -446,6 +446,8 @@ components:
 
     Member:
       type: object
+      description: >-
+        A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value.
       properties:
         id:
           type: string
@@ -528,6 +530,8 @@ components:
             - string
             - 'null'
           format: date-time
+        bankDataHidden:
+          type: boolean
         roles:
           type: array
           items:
@@ -553,7 +557,7 @@ components:
     MemberCreateRequest:
       type: object
       description: >-
-        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version).
+        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
       properties:
         number:
           type: integer
@@ -3175,6 +3179,78 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /members/{id}/sepa-mandate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [members]
+      summary: Get the SEPA mandate reference of a member
+      description: >-
+        Only for the app roles `ADMIN` and `TREASURER`, on a device that may
+        read bank data and finances. Everyone else gets 403 `FORBIDDEN`.
+      operationId: getSepaMandate
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The mandate reference, null if there is none.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandateReference: { type: [string, 'null'] }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [members]
+      summary: Set or remove the SEPA mandate reference of a member
+      description: >-
+        Only for the app roles `ADMIN` and `TREASURER`, on a device that may
+        change bank data. Everyone else gets 403 `FORBIDDEN` before the
+        reference is checked, so the answer does not tell whether another
+        member has it. An empty or missing reference removes the stored one.
+        400 `INVALID_MANDATE_REFERENCE` for a malformed reference, 409
+        `MANDATE_REFERENCE_TAKEN` if another member has it.
+      operationId: setSepaMandate
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mandateReference: { type: [string, 'null'], maxLength: 35 }
+      responses:
+        '200':
+          description: The stored mandate reference.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandateReference: { type: [string, 'null'] }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 

@@ -4,6 +4,33 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – bank details only for Administrator and Treasurer
+
+**Affects:** clubs in which accounts with the role "Secretary", "Trainer" or "Read Only" use the program
+**Effort:** about 5 minutes
+
+### What changes?
+
+Until now, the member management showed the members' bank details to every account if the device was allowed to see them. Without collaboration, that was always the case. From this version on, only **Administrator** and **Treasurer** see and change them. When another account saves a member, the bank details stay unchanged. The [data export](../funktionen/mitglieder.md#data-export-gdpr) contains bank details too. Only an **Administrator** can create it now, no longer the secretary.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+
+### After the update
+
+1. If the secretary maintains the bank details in your club, hand this over to the treasurer. Or an administrator gives the account the right [role](../erste-schritte/rollen.md) in the [user management](../funktionen/benutzer.md).
+2. Check whether people without these roles still have exported member lists with bank details, and delete them. The update does not change files that were already exported.
+
+### Collaboration
+
+The devices do not have to be updated at the same time. On a device with the old version, however, all accounts still see the bank details if the device may. So update these devices soon.
+
+### Back to the old version
+
+Install the older version and restore the backup made before the update.
+Changes since the update are lost. After that, all accounts see the bank details again.
+
 ## Next version – question mark in the database path
 
 **Affects:** only Linux and macOS, and only if a folder or file name in the database path contains a question mark

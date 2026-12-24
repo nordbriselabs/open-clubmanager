@@ -21,7 +21,9 @@ Es gilt immer die strengere der beiden Regeln.
 
 „Keine Finanzen“ heißt: kein Kassenbuch, keine Beiträge und Beitragsmodelle, keine Lastschriften, kein Zahlungsabgleich, keine Zuwendungsbestätigungen, kein [Kassenbericht](../funktionen/berichte.md) – und im [Verlauf](../funktionen/verlauf.md) keine Einträge dazu.
 
-Bankdaten (IBAN) gibt es in der [Mitgliederliste](../funktionen/berichte.md) nur für **Administrator** und **Kassenwart**, auch wenn das Gerät Bankdaten sehen darf.
+**Bankdaten der Mitglieder** (Kontoinhaber, IBAN, BIC, Bank, Mandatsdatum und Mandatsreferenz) sehen und ändern nur **Administrator** und **Kassenwart**, und nur wenn auch das Gerät es darf. Das gilt für die [Mitgliederverwaltung](../funktionen/mitglieder.md), den Excel-Export und -Import und die [Berichte](../funktionen/berichte.md). Speichert ein anderes Konto ein Mitglied, bleiben dessen Bankdaten unverändert.
+
+Die [Datenauskunft](../funktionen/mitglieder.md#datenauskunft-dsgvo) enthält alle Daten eines Mitglieds, auch Bankdaten und Beiträge. Deshalb erstellt sie nur ein **Administrator**.
 
 !!! info "Wie findet Open ClubManager die Gruppen eines Trainers?"
     Ein Konto mit der Rolle **Trainer** wird über die **E-Mail-Adresse** mit einem Mitglied verknüpft. Die Gruppen und Abteilungen dieses Mitglieds bestimmen, für welche Termine der Trainer Anwesenheit erfassen darf.

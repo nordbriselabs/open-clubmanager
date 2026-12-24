@@ -28,7 +28,8 @@ func TestExportMemberData(t *testing.T) {
 	const secret = "test-secret"
 	api := New(&config.Config{JWTSecret: secret}, conn)
 	router := chi.NewRouter()
-	openapi.HandlerWithOptions(api, openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router})
+	openapi.HandlerWithOptions(api, openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router,
+		Middlewares: []openapi.MiddlewareFunc{asAdmin(t)}})
 	router.Get("/api/v2/members/{id}/data-export", func(w http.ResponseWriter, r *http.Request) {
 		auth.Middleware(secret)(http.HandlerFunc(api.ExportMemberData)).
 			ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), openapi.BearerAuthScopes, []string{})))
@@ -43,7 +44,7 @@ func TestExportMemberData(t *testing.T) {
 	}
 
 	get := func(role openapi.AppRole, path string) *httptest.ResponseRecorder {
-		token, err := auth.NewToken("sec@example.org", role, secret)
+		token, err := auth.NewToken("export@example.org", role, secret)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,14 +55,24 @@ func TestExportMemberData(t *testing.T) {
 		return rec
 	}
 
-	if rec := get(openapi.READONLY, "/api/v2/members/"+m.Id+"/data-export"); rec.Code != http.StatusForbidden {
-		t.Errorf("readonly: %d, want 403", rec.Code)
+	// The export is complete, bank data and finances included, so only
+	// administrators get it (#643).
+	for _, role := range allAppRoles {
+		if role == openapi.ADMIN {
+			continue
+		}
+		for _, format := range []string{"pdf", "json"} {
+			rec := get(role, "/api/v2/members/"+m.Id+"/data-export?format="+format)
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "DE02120300000000202051") {
+				t.Errorf("%s as %s: %d, want 403", format, role, rec.Code)
+			}
+		}
 	}
-	if rec := get(openapi.SECRETARY, "/api/v2/members/nope/data-export"); rec.Code != http.StatusNotFound {
+	if rec := get(openapi.ADMIN, "/api/v2/members/nope/data-export"); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown member: %d, want 404", rec.Code)
 	}
 
-	rec := get(openapi.SECRETARY, "/api/v2/members/"+m.Id+"/data-export?format=json")
+	rec := get(openapi.ADMIN, "/api/v2/members/"+m.Id+"/data-export?format=json")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("json: %d %s", rec.Code, rec.Body)
 	}
@@ -105,7 +116,7 @@ func TestExportMemberData(t *testing.T) {
 	}
 	n := 0
 	for _, e := range entries {
-		if e.Entity == "MemberDataExport" && e.EntityID == m.Id && e.UserID == "sec@example.org" {
+		if e.Entity == "MemberDataExport" && e.EntityID == m.Id && e.UserID == "export@example.org" {
 			n++
 		}
 	}

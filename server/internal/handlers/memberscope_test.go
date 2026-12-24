@@ -29,7 +29,8 @@ func memberScopeSetup(t *testing.T) (*sql.DB, http.Handler, map[string]any, stri
 	t.Cleanup(func() { conn.Close() })
 	t.Setenv("SERVER_CONFIG_FILE", filepath.Join(t.TempDir(), "config.json"))
 	router := chi.NewRouter()
-	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router})
+	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router,
+		Middlewares: []openapi.MiddlewareFunc{asAdmin(t)}})
 
 	body := map[string]any{
 		"number": 7, "firstName": "Grace", "lastName": "Hopper", "gender": "female",
@@ -74,6 +75,7 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 	conn, h, body, id := memberScopeSetup(t)
 	lockClub(t, conn)
 	path := "/api/v2/members/" + id
+	delete(body, "iban") // the locked device does not get bank data (#643)
 
 	var got openapi.Member
 	if code := doJSON(t, h, http.MethodPut, path, body, &got); code != http.StatusOK {
@@ -109,9 +111,12 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 	if code := doJSON(t, h, http.MethodGet, path, nil, &got); code != http.StatusOK {
 		t.Fatalf("get: %d", code)
 	}
-	if got.FirstName != "Grace" || got.Email == nil || string(*got.Email) != "grace@example.org" ||
-		got.Iban == nil || *got.Iban != "DE02120300000000202051" {
-		t.Errorf("member changed by refused saves: %+v", got)
+	var iban string
+	if err := conn.QueryRow(`SELECT iban FROM member_bank_details WHERE member_id = ? AND deleted_at IS NULL`, id).Scan(&iban); err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstName != "Grace" || got.Email == nil || string(*got.Email) != "grace@example.org" || iban != "DE02120300000000202051" {
+		t.Errorf("member changed by refused saves: %+v, IBAN %s", got, iban)
 	}
 }
 

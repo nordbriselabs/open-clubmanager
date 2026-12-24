@@ -342,6 +342,7 @@
         },
         "saveErrors": {
             "duplicate": "Member number or email address is already taken.",
+            "bankData": "Only an account with the role “Administrator” or “Treasurer” can enter bank details. Nothing was saved.",
             "generic": "Member could not be saved: {{message}}"
         },
         "dialogs": {
@@ -357,6 +358,7 @@
                 "2": {
                     "title": "Assign Columns",
                     "description": "Assign columns to the Open ClubManager model.",
+                    "noBankData": "You cannot import bank details with this account or on this device. Stored bank details stay unchanged.",
                     "ignore": "--- Ignore ---",
                     "matchField": "Update existing members by",
                     "keys": {

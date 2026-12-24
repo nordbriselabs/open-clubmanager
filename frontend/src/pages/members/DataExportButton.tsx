@@ -14,11 +14,12 @@ export default function DataExportButton({member}: {member: Member | null}) {
     const {appRole} = useAuth();
     const {addNotification} = useNotification();
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-    // The report covers every area, so a device needs access to all of them (the server checks too).
+    // The report covers every area, bank data and finances included: only administrators
+    // get it, and the device needs access to all areas (the server checks both too).
     const areas = [usePermission("membersCore"), usePermission("membersContact"), usePermission("membersBank"),
         usePermission("finance"), usePermission("inventory")];
 
-    if ((appRole !== "ADMIN" && appRole !== "SECRETARY") || areas.includes("none")) return null;
+    if (appRole !== "ADMIN" || areas.includes("none")) return null;
 
     const run = async (format: DataExportFormat) => {
         setAnchor(null);

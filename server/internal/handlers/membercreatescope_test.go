@@ -33,7 +33,8 @@ func memberCreateRouter(t *testing.T) (*sql.DB, http.Handler) {
 	t.Cleanup(func() { conn.Close() })
 	t.Setenv("SERVER_CONFIG_FILE", filepath.Join(t.TempDir(), "config.json"))
 	router := chi.NewRouter()
-	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router})
+	openapi.HandlerWithOptions(New(&config.Config{}, conn), openapi.ChiServerOptions{BaseURL: "/api/v2", BaseRouter: router,
+		Middlewares: []openapi.MiddlewareFunc{asAdmin(t)}})
 	return conn, router
 }
 
