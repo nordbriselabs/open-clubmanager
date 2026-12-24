@@ -84,6 +84,8 @@ type Service struct {
 	// recoverFolder replaces the storage location while recoverNew uses the
 	// kit; tests use it to interrupt that.
 	recoverFolder func(transport.Transport) transport.Transport
+	// createFolder is the same for Create.
+	createFolder func(transport.Transport) transport.Transport
 
 	mu       sync.Mutex
 	conn     *sql.DB // database the state below belongs to
@@ -284,11 +286,17 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 		return err
 	}
 	s.dev = dev
-	if err := s.openClubLocked(ctx); err != nil && !errors.Is(err, club.ErrNoClub) && !errors.Is(err, club.ErrRecoveryPending) {
+	if err := s.openClubLocked(ctx); err != nil && !shownByMode(err) {
 		s.lastErr = err.Error()
 		return nil
 	}
 	return nil
+}
+
+// shownByMode reports whether err, of opening the club, is what Status.Mode
+// already says: there is no club, or a recovery or a creation was interrupted.
+func shownByMode(err error) bool {
+	return errors.Is(err, club.ErrNoClub) || errors.Is(err, club.ErrRecoveryPending) || errors.Is(err, club.ErrCreationPending)
 }
 
 // ChangePassphrase re-encrypts the stored device keys from the old login
@@ -368,7 +376,7 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 	}
 	var st storage
 	if err := json.Unmarshal([]byte(raw), &st); err != nil || st.Path == "" {
-		if err := refuseWhileRecovering(ctx, s.conn); err != nil {
+		if err := club.RequireNothingPending(ctx, s.conn); err != nil {
 			return err
 		}
 		return fmt.Errorf("collab: no storage location recorded: %w", ErrStorageMissing)
@@ -391,7 +399,19 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 // adopt records a freshly created or joined club. Callers hold s.mu.
 func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFolder, path string) error {
 	raw, _ := json.Marshal(storage{Kind: "folder", Path: path})
-	if _, err := s.conn.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, string(raw)); err != nil {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, string(raw)); err != nil {
+		return err
+	}
+	// From now on the club is in use.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_unfinished_clubs WHERE club_id = (SELECT club_id FROM sync_club WHERE id = 1)`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if s.tr != nil && s.tr != tr {
@@ -417,8 +437,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 	}
 	if s.club == nil {
 		if err := s.openClubLocked(ctx); err != nil {
-			// The mode says that a recovery was interrupted.
-			if !errors.Is(err, club.ErrNoClub) && !errors.Is(err, club.ErrRecoveryPending) {
+			if !shownByMode(err) {
 				s.lastErr = err.Error()
 			}
 			s.mu.Unlock()
@@ -622,9 +641,16 @@ const (
 // (club.RecoveryPending). Until then the device may not read or change data.
 const ModeRecovering = "recovering"
 
+// ModeCreating is Status.Mode while creating a club was interrupted on this
+// device and has to be undone (club.CreationPending, UndoCreate). Until then the
+// device may not read or change data. StoragePath is the folder its files are
+// in, if known.
+const ModeCreating = "creating"
+
 // Status is what the UI shows about collaboration (UX F7).
 type Status struct {
-	// Mode is "local", "joining", "member", "revoked" or ModeRecovering.
+	// Mode is "local", "joining", "member", "revoked", ModeRecovering or
+	// ModeCreating.
 	Mode string
 	// JoinRejected is true in local mode after an admin rejected this
 	// device's join request.
@@ -711,6 +737,19 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	st.Mode, st.ClubName, st.ClubID, st.SyncBlocked = status, name, clubID, blocked.String
+	creating, err := club.CreationPending(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if creating {
+		// Also with locked device keys: undoing it does not need them.
+		st.Mode = ModeCreating
+		for _, sc := range db.Scopes {
+			st.Permissions[sc] = PermNone
+		}
+		st.StoragePath, err = club.UnfinishedFolder(ctx, conn)
+		return st, err
+	}
 	recovering, err := club.RecoveryPending(ctx, conn)
 	if err != nil {
 		return nil, err

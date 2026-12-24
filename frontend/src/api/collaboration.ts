@@ -18,8 +18,11 @@ export const SCOPE_AREAS: Partial<Record<string, Area>> = {
 };
 
 export interface CollaborationStatus {
-    /** `recovering`: a recovery with the emergency key was interrupted on this device and has to be started again. */
-    mode: 'local' | 'joining' | 'member' | 'revoked' | 'recovering';
+    /**
+     * `recovering`: a recovery with the emergency key was interrupted on this device and has to be started again.
+     * `creating`: creating a club was interrupted before its emergency key was shown and has to be undone.
+     */
+    mode: 'local' | 'joining' | 'member' | 'revoked' | 'recovering' | 'creating';
     locked: boolean;
     /** Only in local mode: an admin rejected this device's join request. */
     joinRejected?: boolean;
@@ -245,6 +248,9 @@ export const getLocalData = () => call(() => api.get<{ hasLocalData: boolean }>(
 
 export const createClub = (req: { folder: string; clubName: string; person: string; deviceName: string; password: string }) =>
     call(() => api.post<{ path: string; recoveryKit: string }>('/collaboration/club', req));
+
+/** Gives up a club whose creation was interrupted (mode `creating`). The data stays on the device, the files in the folder too. */
+export const undoCreateClub = () => call(() => api.post<void>('/collaboration/club/undo'));
 
 /**
  * State of this device's pending join (ADR 0006). The safety code appears

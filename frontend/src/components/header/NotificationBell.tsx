@@ -39,6 +39,9 @@ export default function NotificationBell() {
         if (status.mode === 'recovering' && !status.locked) {
             collabItems.push({ id: 'recovering', message: t('collaboration.status.recovering'), link: '/collaboration/recover' });
         }
+        if (status.mode === 'creating') {
+            collabItems.push({ id: 'creating', message: t('collaboration.status.creating'), link: '/collaboration' });
+        }
         if (status.mode === 'revoked') {
             collabItems.push({ id: 'revoked', message: t('collaboration.status.revoked'), link: '/collaboration' });
         }

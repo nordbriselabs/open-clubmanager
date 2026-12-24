@@ -39,6 +39,14 @@ export default function CollaborationBanner() {
             </Alert>
         );
     }
+    if (status.mode === 'creating') {
+        return (
+            <Alert severity="warning" sx={{ mb: 2 }}
+                   action={<Button color="inherit" size="small" onClick={() => navigate('/collaboration')}>{t('collaboration.popover.view')}</Button>}>
+                {t('collaboration.status.creating')}
+            </Alert>
+        );
+    }
     if (status.mode === 'joining') {
         return (
             <Alert severity="info" sx={{ mb: 2 }}

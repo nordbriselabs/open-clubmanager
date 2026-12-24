@@ -161,6 +161,12 @@ func (c *Club) SyncBlocked() string { return c.blocked }
 // caller shows kit.Text(), lets the user confirm they printed or saved it and
 // then calls kit.Wipe().
 func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, name, person, deviceName string) (*Club, *identity.RecoveryKit, error) {
+	return CreateIn(ctx, conn, dev, tr, "", name, person, deviceName)
+}
+
+// CreateIn is Create with the path of the folder tr is. It is only noted, in
+// case the creation stops halfway (UnfinishedFolder).
+func CreateIn(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, folder, name, person, deviceName string) (*Club, *identity.RecoveryKit, error) {
 	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
@@ -185,6 +191,10 @@ func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transpor
 	}
 	g, err := acl.ParseGenesis(gRaw, gSig)
 	if err != nil {
+		return fail(err)
+	}
+	// Before the first file: from now on the folder may hold a part of the club.
+	if err := noteUnfinished(ctx, conn, g.ClubID, folder); err != nil {
 		return fail(err)
 	}
 	if err := tr.Create(ctx, layout.GenesisSig, gSig); err != nil {
@@ -285,13 +295,11 @@ func Create(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transpor
 }
 
 // RequireNoClub returns ErrAlreadyInClub on a device that belongs to a club or
-// joins one, also if creating it stopped halfway, and ErrRecoveryPending while
-// a recovery is interrupted.
+// joins one, ErrCreationPending if creating it stopped halfway, and
+// ErrRecoveryPending while a recovery is interrupted.
 func RequireNoClub(ctx context.Context, conn *sql.DB) error {
-	if pending, err := RecoveryPending(ctx, conn); err != nil {
+	if err := RequireNothingPending(ctx, conn); err != nil {
 		return err
-	} else if pending {
-		return ErrRecoveryPending
 	}
 	var n int
 	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_club`).Scan(&n); err != nil {
