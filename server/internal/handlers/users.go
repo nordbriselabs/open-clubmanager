@@ -150,14 +150,42 @@ func (a *API) UpdateAppUser(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, toAPIUser(u))
 }
 
-// DeleteAppUser deletes an app user. Only admins may call this endpoint.
-func (a *API) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string) {
+// codeAccountOpensKeys refuses to delete an account whose password may be the
+// only one that opens the device keys of the collaboration (collab.KeyLoss).
+const codeAccountOpensKeys = "ACCOUNT_OPENS_DEVICE_KEYS"
+
+// DeleteAppUser deletes an app user. Only admins may call this endpoint. If
+// the device keys could stay locked for good, it asks first.
+func (a *API) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string, params openapi.DeleteAppUserParams) {
 	if !requireAdmin(w, r) {
 		return
 	}
 	st, ok := a.requireStore(w)
 	if !ok {
 		return
+	}
+	// Whose password protects the keys changes only under this lock: by a
+	// login, a password change, taking over the keys or entering a club.
+	a.passwordMu.Lock()
+	defer a.passwordMu.Unlock()
+	if _, err := st.GetUser(r.Context(), id); err != nil {
+		writeStoreError(w, err, "user not found", "failed to delete user")
+		return
+	}
+	if params.AcceptLockedKeys == nil || !*params.AcceptLockedKeys {
+		loss, err := a.collab.KeyLoss(r.Context(), id, func(other string) bool { return a.accountEmail(r.Context(), other) != "" })
+		if err != nil {
+			collabError(w, err)
+			return
+		}
+		if loss != nil {
+			code := codeAccountOpensKeys
+			writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+				Error: "the password of this account may be the only one that opens the device keys of the collaboration; nothing was deleted",
+				DeviceKeys: &openapi.AccountDeviceKeys{AccountKnown: loss.AccountKnown, Locked: loss.Locked, Mode: loss.Mode,
+					UnsentChanges: loss.Unsent}})
+			return
+		}
 	}
 	if err := st.DeleteUser(r.Context(), id); err != nil {
 		writeStoreError(w, err, "user not found", "failed to delete user")

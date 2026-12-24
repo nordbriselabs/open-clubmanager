@@ -584,6 +584,27 @@ type AccessTokenResponse struct {
 	RefreshToken *string `json:"refreshToken,omitempty"`
 }
 
+// AccountDeviceKeys What an administrator has to know before deleting an account whose
+// password may be the only one that opens the device keys of the
+// collaboration.
+type AccountDeviceKeys struct {
+	// AccountKnown The account is known to open the device keys. false: it is not known
+	// which account does, so it may be this one.
+	AccountKnown bool `json:"accountKnown"`
+
+	// Locked The device keys are locked and cannot be taken over. false:
+	// `POST /collaboration/keys/take-over` protects them with the password
+	// of the administrator, and the account can be deleted then.
+	Locked bool `json:"locked"`
+
+	// Mode As in the status: `joining`, `member`, `revoked`, `recovering` or
+	// `creating`.
+	Mode string `json:"mode"`
+
+	// UnsentChanges Changes made on this computer that are not in the storage location yet.
+	UnsentChanges int `json:"unsentChanges"`
+}
+
 // AppPreferences defines model for AppPreferences.
 type AppPreferences map[string]interface{}
 
@@ -990,6 +1011,11 @@ type ErrorResponse struct {
 	// kept. `POST /collaboration/recover` with `aclBranch` decides.
 	AclFork *AccessListFork `json:"aclFork,omitempty"`
 	Code    *string         `json:"code,omitempty"`
+
+	// DeviceKeys What an administrator has to know before deleting an account whose
+	// password may be the only one that opens the device keys of the
+	// collaboration.
+	DeviceKeys *AccountDeviceKeys `json:"deviceKeys,omitempty"`
 
 	// DevicesWithoutRole With `ROLES_NEEDED`: the devices whose role is not a default role
 	// of the app. `resetRoles` has to name one for each of them.
@@ -1779,6 +1805,12 @@ type SyncConflict struct {
 	Value      string    `json:"value"`
 }
 
+// TakeOverKeysRequest defines model for TakeOverKeysRequest.
+type TakeOverKeysRequest struct {
+	// Password Login password of the current account. It opens the device keys from now on.
+	Password string `json:"password"`
+}
+
 // UndoClubRequest defines model for UndoClubRequest.
 type UndoClubRequest struct {
 	// AcceptUncheckedFolder The person agreed to give the club up although the storage location
@@ -1943,6 +1975,13 @@ type ListMembersParams struct {
 	Search   *string `form:"search,omitempty" json:"search,omitempty"`
 }
 
+// DeleteAppUserParams defines parameters for DeleteAppUser.
+type DeleteAppUserParams struct {
+	// AcceptLockedKeys The person was told what is lost and agreed: the account is deleted even
+	// though the device keys may never be opened again.
+	AcceptLockedKeys *bool `form:"acceptLockedKeys,omitempty" json:"acceptLockedKeys,omitempty"`
+}
+
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordRequest
 
@@ -1978,6 +2017,9 @@ type CreateCollaborationInviteJSONRequestBody = CreateInviteRequest
 
 // JoinCollaborationClubJSONRequestBody defines body for JoinCollaborationClub for application/json ContentType.
 type JoinCollaborationClubJSONRequestBody = JoinClubRequest
+
+// TakeOverCollaborationKeysJSONRequestBody defines body for TakeOverCollaborationKeys for application/json ContentType.
+type TakeOverCollaborationKeysJSONRequestBody = TakeOverKeysRequest
 
 // RecoverCollaborationClubJSONRequestBody defines body for RecoverCollaborationClub for application/json ContentType.
 type RecoverCollaborationClubJSONRequestBody = RecoverRequest
@@ -2246,6 +2288,9 @@ type ServerInterface interface {
 	// Safety code of this device while its join request is pending
 	// (GET /collaboration/join/safety-code)
 	GetCollaborationSafetyCode(w http.ResponseWriter, r *http.Request)
+	// Protect the open device keys with the password of the current account
+	// (POST /collaboration/keys/take-over)
+	TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request)
 	// Whether this device holds data that joining would replace
 	// (GET /collaboration/local-data)
 	GetCollaborationLocalData(w http.ResponseWriter, r *http.Request)
@@ -2491,7 +2536,7 @@ type ServerInterface interface {
 	CreateAppUser(w http.ResponseWriter, r *http.Request)
 	// Delete an app user
 	// (DELETE /users/{id})
-	DeleteAppUser(w http.ResponseWriter, r *http.Request, id string)
+	DeleteAppUser(w http.ResponseWriter, r *http.Request, id string, params DeleteAppUserParams)
 	// Update an app user
 	// (PUT /users/{id})
 	UpdateAppUser(w http.ResponseWriter, r *http.Request, id string)
@@ -2642,6 +2687,12 @@ func (_ Unimplemented) CancelCollaborationJoin(w http.ResponseWriter, r *http.Re
 // Safety code of this device while its join request is pending
 // (GET /collaboration/join/safety-code)
 func (_ Unimplemented) GetCollaborationSafetyCode(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Protect the open device keys with the password of the current account
+// (POST /collaboration/keys/take-over)
+func (_ Unimplemented) TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3133,7 +3184,7 @@ func (_ Unimplemented) CreateAppUser(w http.ResponseWriter, r *http.Request) {
 
 // Delete an app user
 // (DELETE /users/{id})
-func (_ Unimplemented) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string) {
+func (_ Unimplemented) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string, params DeleteAppUserParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3708,6 +3759,26 @@ func (siw *ServerInterfaceWrapper) GetCollaborationSafetyCode(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCollaborationSafetyCode(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TakeOverCollaborationKeys operation middleware
+func (siw *ServerInterfaceWrapper) TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TakeOverCollaborationKeys(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5913,8 +5984,24 @@ func (siw *ServerInterfaceWrapper) DeleteAppUser(w http.ResponseWriter, r *http.
 
 	r = r.WithContext(ctx)
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAppUserParams
+
+	// ------------- Optional query parameter "acceptLockedKeys" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "acceptLockedKeys", r.URL.Query(), &params.AcceptLockedKeys, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "acceptLockedKeys"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "acceptLockedKeys", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteAppUser(w, r, id)
+		siw.Handler.DeleteAppUser(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6177,6 +6264,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/collaboration/join/safety-code", wrapper.GetCollaborationSafetyCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/collaboration/keys/take-over", wrapper.TakeOverCollaborationKeys)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/collaboration/local-data", wrapper.GetCollaborationLocalData)
@@ -7781,6 +7871,92 @@ func (response GetCollaborationSafetyCode409JSONResponse) VisitGetCollaborationS
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeOverCollaborationKeysRequestObject struct {
+	Body *TakeOverCollaborationKeysJSONRequestBody
+}
+
+type TakeOverCollaborationKeysResponseObject interface {
+	VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error
+}
+
+type TakeOverCollaborationKeys204Response struct {
+}
+
+func (response TakeOverCollaborationKeys204Response) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TakeOverCollaborationKeys400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TakeOverCollaborationKeys400JSONResponse) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeOverCollaborationKeys401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TakeOverCollaborationKeys401JSONResponse) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeOverCollaborationKeys403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TakeOverCollaborationKeys403JSONResponse) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeOverCollaborationKeys409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TakeOverCollaborationKeys409JSONResponse) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeOverCollaborationKeys500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response TakeOverCollaborationKeys500JSONResponse) VisitTakeOverCollaborationKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11901,7 +12077,8 @@ func (response CreateAppUser500JSONResponse) VisitCreateAppUserResponse(w http.R
 }
 
 type DeleteAppUserRequestObject struct {
-	Id string `json:"id"`
+	Id     string `json:"id"`
+	Params DeleteAppUserParams
 }
 
 type DeleteAppUserResponseObject interface {
@@ -11953,6 +12130,20 @@ func (response DeleteAppUser404JSONResponse) VisitDeleteAppUserResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAppUser409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteAppUser409JSONResponse) VisitDeleteAppUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12221,6 +12412,9 @@ type StrictServerInterface interface {
 	// Safety code of this device while its join request is pending
 	// (GET /collaboration/join/safety-code)
 	GetCollaborationSafetyCode(ctx context.Context, request GetCollaborationSafetyCodeRequestObject) (GetCollaborationSafetyCodeResponseObject, error)
+	// Protect the open device keys with the password of the current account
+	// (POST /collaboration/keys/take-over)
+	TakeOverCollaborationKeys(ctx context.Context, request TakeOverCollaborationKeysRequestObject) (TakeOverCollaborationKeysResponseObject, error)
 	// Whether this device holds data that joining would replace
 	// (GET /collaboration/local-data)
 	GetCollaborationLocalData(ctx context.Context, request GetCollaborationLocalDataRequestObject) (GetCollaborationLocalDataResponseObject, error)
@@ -13147,6 +13341,37 @@ func (sh *strictHandler) GetCollaborationSafetyCode(w http.ResponseWriter, r *ht
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCollaborationSafetyCodeResponseObject); ok {
 		if err := validResponse.VisitGetCollaborationSafetyCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TakeOverCollaborationKeys operation middleware
+func (sh *strictHandler) TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request) {
+	var request TakeOverCollaborationKeysRequestObject
+
+	var body TakeOverCollaborationKeysJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TakeOverCollaborationKeys(ctx, request.(TakeOverCollaborationKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TakeOverCollaborationKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TakeOverCollaborationKeysResponseObject); ok {
+		if err := validResponse.VisitTakeOverCollaborationKeysResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15431,10 +15656,11 @@ func (sh *strictHandler) CreateAppUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeleteAppUser operation middleware
-func (sh *strictHandler) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string) {
+func (sh *strictHandler) DeleteAppUser(w http.ResponseWriter, r *http.Request, id string, params DeleteAppUserParams) {
 	var request DeleteAppUserRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.DeleteAppUser(ctx, request.(DeleteAppUserRequestObject))

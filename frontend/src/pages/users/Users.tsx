@@ -31,7 +31,8 @@ import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import PageHeader from '../../components/common/PageHeader';
 import { AppRole, AppUser } from '../../api/types';
-import { createAppUser, deleteAppUser, listAppUsers, updateAppUser } from '../../api/users';
+import { createAppUser, listAppUsers, updateAppUser } from '../../api/users';
+import DeleteUserDialog from './DeleteUserDialog';
 
 const APP_ROLES: AppRole[] = ['ADMIN', 'TREASURER', 'SECRETARY', 'TRAINER', 'READONLY'];
 
@@ -122,16 +123,10 @@ export default function Users() {
         }
     };
 
-    const handleDelete = async () => {
-        if (!deleteUser) return;
-        try {
-            await deleteAppUser(deleteUser.id);
-            setDeleteUser(null);
-            await load();
-            setSnack({ open: true, message: t('users.snack.deleted'), severity: 'success' });
-        } catch {
-            setSnack({ open: true, message: t('users.errors.deleteFailed'), severity: 'error' });
-        }
+    const handleDeleted = async () => {
+        setDeleteUser(null);
+        await load();
+        setSnack({ open: true, message: t('users.snack.deleted'), severity: 'success' });
     };
 
     const roleColor = (role: AppRole): 'error' | 'warning' | 'info' | 'default' => {
@@ -280,20 +275,9 @@ export default function Users() {
             </Dialog>
 
             {/* Delete confirmation dialog */}
-            <Dialog open={!!deleteUser} onClose={() => setDeleteUser(null)} maxWidth="xs" fullWidth>
-                <DialogTitle>{t('users.dialogs.delete.title')}</DialogTitle>
-                <DialogContent>
-                    <Typography>
-                        {t('users.dialogs.delete.confirm', { email: deleteUser?.email })}
-                    </Typography>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setDeleteUser(null)}>{t('buttons.abort')}</Button>
-                    <Button variant="contained" color="error" onClick={handleDelete}>
-                        {t('buttons.delete')}
-                    </Button>
-                </DialogActions>
-            </Dialog>
+            {deleteUser && (
+                <DeleteUserDialog key={deleteUser.id} user={deleteUser} onClose={() => setDeleteUser(null)} onDeleted={handleDeleted} />
+            )}
 
             <Snackbar
                 open={snack.open}

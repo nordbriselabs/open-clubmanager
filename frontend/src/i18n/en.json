@@ -595,7 +595,28 @@
             },
             "delete": {
                 "title": "Delete User",
-                "confirm": "Are you sure you want to delete the user \"{{email}}\"? This action cannot be undone."
+                "confirm": "Are you sure you want to delete the user \"{{email}}\"? This action cannot be undone.",
+                "keys": {
+                    "known": "The password of {{email}} protects the device keys this computer needs for collaboration.",
+                    "unknown": "A password protects the device keys this computer needs for collaboration. It is not known which account it belongs to. It may be that of {{email}}.",
+                    "open": "Without this account, the keys could no longer be opened after the next start of the app.",
+                    "locked": "The keys are locked at the moment, so they cannot be taken over.",
+                    "takeOver": "First take over the keys with your own password. The user is only deleted if that works.",
+                    "takeOverAfter": "From then on, {{admin}} has to log in first after every start of the app. Before that, other accounts on this computer cannot change or sync the club data either.",
+                    "password": "Your password ({{admin}})",
+                    "takeOverButton": "Take over and delete",
+                    "own": "You are logged in with this account. Only another administrator can take over the keys. Log out and log in once more with this account. Then log in as another administrator and delete the account from there. Do not close the app in between.",
+                    "loginFirst": "It is best to cancel here. First log in with {{email}} and then with your own account again. Do not close the app in between. If the keys are open then, you can take them over when deleting.",
+                    "lossMember": "If you delete the user anyway, it may never be possible again to change members, finances, inventory and events on this computer. Bank details and reports will be missing, and nothing will be synced any more. The emergency key does not help on this computer either.",
+                    "lossJoining": "If you delete the user anyway, it may be impossible to continue or cancel the pending request to join the club.",
+                    "lossRecovering": "If you delete the user anyway, it may be impossible to continue or discard the recovery that was started.",
+                    "lossCreating": "If you delete the user anyway, it may only be possible to give up the new club on this computer, not to use it.",
+                    "unsent_one": "{{count}} change made on this computer has not been sent yet and would never reach the others.",
+                    "unsent_other": "{{count}} changes made on this computer have not been sent yet and would never reach the others.",
+                    "nothingUnsent": "All changes made on this computer so far have been sent.",
+                    "accept": "I accept that the keys stay locked and that unsent changes never reach the others.",
+                    "deleteAnyway": "Delete anyway"
+                }
             }
         },
         "snack": {
@@ -608,6 +629,11 @@
             "createFailed": "Failed to create user.",
             "updateFailed": "Failed to update user.",
             "deleteFailed": "Failed to delete user.",
+            "wrongPassword": "The password is not correct. The user was not deleted.",
+            "keysLocked": "The keys have been locked in the meantime. The user was not deleted. Close this window and try again.",
+            "keysPasswordMismatch": "The user was not deleted. The file with the keys may no longer be readable. Do not close the app. Check whether the disk is full or write-protected, and try again here.",
+            "takeOverFailed": "The keys could not be taken over. The user was not deleted, and their password still opens the keys.",
+            "deleteAfterTakeOver": "The keys have been taken over, but the user could not be deleted. Try again.",
             "passwordTooShort": "Password must be at least 8 characters long.",
             "emailInUse": "This email address is already used by the administrator or another user."
         }

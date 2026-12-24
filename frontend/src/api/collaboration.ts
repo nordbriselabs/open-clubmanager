@@ -292,7 +292,14 @@ export const joinClub = (req: {
 /** Withdraws the pending join request; the device is then no longer in a club. */
 export const cancelJoin = () => call(() => api.post<void>('/collaboration/join/cancel'));
 
-export const getJoinState = () => call(() => api.get<JoinState>('/collaboration/join/safety-code'));
+/**
+ * Protects the open device keys with the password of the administrator logged in, who has to log in first after every
+ * start of the app from then on. Needed before the account that opened them so far is deleted.
+ */
+export const takeOverKeys = (password: string) =>
+    call(() => api.post<void>('/collaboration/keys/take-over', { password }));
+
+export const getJoinState =() => call(() => api.get<JoinState>('/collaboration/join/safety-code'));
 
 export const recoverClub = (req: {
     folder?: string; recoveryKit: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;

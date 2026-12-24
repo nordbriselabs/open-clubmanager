@@ -120,7 +120,7 @@ func TestCollaborationRouteRoles(t *testing.T) {
 	adminOnly := map[string]bool{
 		"GET /folders": true, "POST /folders/check": true,
 		"POST /club": true, "POST /club/confirm": true, "POST /club/undo": true,
-		"POST /join": true, "POST /join/cancel": true, "GET /join/safety-code": true,
+		"POST /join": true, "POST /join/cancel": true, "GET /join/safety-code": true, "POST /keys/take-over": true,
 		"POST /recover": true, "POST /recover/preview": true, "GET /local-data": true,
 		"GET /invites": true, "POST /invites": true, "DELETE /invites/{inviteId}": true,
 		"GET /requests": true, "POST /requests/{deviceId}/approve": true, "POST /requests/{deviceId}/reject": true,
@@ -356,11 +356,7 @@ func TestLockedKeysOfDeletedAccount(t *testing.T) {
 	d = d.restarted()
 	d.login()
 	d.lockedBy("vorstand@example.org")
-	var id string
-	if err := activeConn(d.api).QueryRow(`SELECT id FROM users WHERE email = 'vorstand@example.org'`).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	d.must(http.StatusNoContent, http.MethodDelete, "users/"+id, nil)
+	d.deleteAccepted(d.accountID("vorstand@example.org"))
 	d.lockedBy("")
 }
 
