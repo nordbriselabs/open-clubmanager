@@ -295,7 +295,6 @@
         }
     },
     "members": {
-        "automatedDeletionNotice": "wurde automatisch gelöscht.",
         "mail": {
             "open": "Anschreiben",
             "title": "Mitglieder anschreiben",

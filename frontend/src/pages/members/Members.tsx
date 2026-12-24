@@ -9,7 +9,7 @@ import {Add, Clear, MailOutline, ManageAccounts} from "@mui/icons-material";
 import {useCallback, useEffect, useRef, useState} from "react";
 import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
-import {createMember, deleteMembers, fetchMembers, isMemberData} from "../../api/members";
+import {createMember, fetchMembers, isMemberData} from "../../api/members";
 import {withoutBankData} from "../../api/memberBank";
 import {useBankPermission} from "../../hooks/useBankPermission";
 import {useNotification} from "../../context/NotificationContext";
@@ -135,34 +135,6 @@ export default function Members() {
     const reloadAfterSave = () => {
         load(() => addNotification(t("members.reloadFailed")));
     };
-
-    // Automatic member deletion, by logins that may delete members
-    useEffect(() => {
-        if (!canEdit) return;
-        const now = new Date();
-
-        setMembers((prev) => {
-            const stillActive: Member[] = [];
-
-            for (const member of prev) {
-                const expired =
-                    member.exitDate && new Date(member.exitDate) < now;
-
-                if (expired) {
-                    deleteMembers([member]).then( ()=> {
-                        addNotification(
-                            `${member.firstName} ${member.lastName} ${t('members.automatedDeletionNotice')}`
-                        );
-                    });
-
-                } else {
-                    stillActive.push(member);
-                }
-            }
-
-            return stillActive;
-        });
-    }, [t, addNotification, members.length, canEdit]);
 
     // Errors propagate to the dialog, which shows them.
     const handleMemberCreated = async (member: Member) => {

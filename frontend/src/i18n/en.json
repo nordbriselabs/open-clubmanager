@@ -295,7 +295,6 @@
         }
     },
     "members": {
-        "automatedDeletionNotice": "was automatically deleted.",
         "mail": {
             "open": "Write to members",
             "title": "Write to members",
