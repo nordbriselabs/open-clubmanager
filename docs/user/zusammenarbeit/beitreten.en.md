@@ -41,6 +41,9 @@ You can close Open ClubManager in the meantime. As soon as you are approved, you
 
 Wrong folder? **Cancel joining** withdraws your request – on this screen or under *Collaboration*. As long as no safety code is shown yet, trying again with the same code may still work. If the board sees "Several requests used the same invite code", you need a **new invite** – this can happen when their device had already seen your first request. Once the safety code is shown, a new attempt always needs a **new invite**.
 
+!!! note "Your computer is in the device list twice?"
+    Each time you join, your computer signs up as a new device. If it was in the club before, for example because you opened an old backup or an approved join was cancelled, it is in the list twice afterwards. So give it **another name** than before when you join, for example "Laptop new", so that nobody mixes up the entries. The old entry stays until a board device [removes it](personen-geraete.md#removing-a-device). It should do so only once everything is **completely in sync** there and on your computer.
+
 !!! info "Why a safety code?"
     The code makes sure that it really is **you** who used the invite, and not someone who overheard the invite code and has access to the shared folder. It is made from random values of both devices that are revealed one after the other, so nobody can produce a matching code in advance. If the code does not match, the board rejects the request.
 

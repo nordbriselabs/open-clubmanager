@@ -34,6 +34,8 @@ Dieses Gerät ist danach ein **Vorstandsgerät**. Ist ein anderes Gerät verlore
 
 Kennt dein Gerät beim Entfernen noch nicht alle Änderungen des anderen, gehen diese bei allen verloren. Die App [warnt davor](personen-geraete.md#dieser-computer-kennt-nicht-alle-anderungen). Klappt der Abgleich nicht, könnt ihr das Gerät trotzdem entfernen. War ein Vorstandsgerät dabei, geht es mit dem nächsten Abschnitt weiter.
 
+**Steht dein Computer jetzt zweimal in der Geräteliste?** Ohne Verein meldet er sich bei der Wiederherstellung als neues Gerät an. War er vorher schon im Verein, bleibt der alte Eintrag stehen. Gleicht zuerst vollständig ab und [entfernt](personen-geraete.md#gerat-entfernen) dann den alten Eintrag. Verwechseln kannst du sie auf diesem Computer nicht: Der neue Eintrag hat kein Menü zum Entfernen, denn das eigene Gerät lässt sich nicht entfernen. War der alte Eintrag ein Vorstandsgerät, geht es mit dem nächsten Abschnitt weiter.
+
 Der Notfallschlüssel bleibt gültig – bewahre ihn wieder sicher auf.
 
 !!! warning "Vor Kurzem ein Gerät entfernt?"

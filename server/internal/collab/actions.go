@@ -71,16 +71,31 @@ func ClubFolderName(clubName string) string {
 	return "Open ClubManager – " + name
 }
 
-// device returns this installation's identity, creating it with the given
-// password on first use. Callers hold s.mu.
+// device returns the identity of this installation, for going on with an
+// interrupted recovery. Callers hold s.mu.
 func (s *Service) device(ctx context.Context, password string) (*identity.Device, error) {
 	if s.dev != nil {
 		return s.dev, nil
 	}
-	dev, err := identity.Ensure(ctx, s.conn, s.keyStore(password))
+	dev, err := identity.Load(ctx, s.conn, s.keyStore(password))
 	if err != nil {
 		return nil, err
 	}
+	s.dev = dev
+	return dev, nil
+}
+
+// newDevice gives this installation a new identity, protected with password,
+// and returns it. Every club is created, joined or recovered with one
+// (identity.Replace): the database may be a copy from before the present one
+// was used in a club. Callers hold s.mu, have checked everything that can be
+// checked before, and have written the backup.
+func (s *Service) newDevice(ctx context.Context, password string) (*identity.Device, error) {
+	dev, err := identity.Replace(ctx, s.conn, s.keyStore(password))
+	if err != nil {
+		return nil, err
+	}
+	// The former one is not wiped: a sync that is just ending may use it.
 	s.dev = dev
 	return dev, nil
 }
@@ -100,7 +115,7 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseWhileRecovering(ctx, conn); err != nil {
+	if err := club.RequireNoClub(ctx, conn); err != nil {
 		return nil, err
 	}
 	if err := refuseCreateWithPurges(ctx, conn); err != nil {
@@ -123,12 +138,13 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	dev, err := s.device(ctx, password)
+	tr, err := transport.OpenLocalFolder(dir)
 	if err != nil {
 		return nil, err
 	}
-	tr, err := transport.OpenLocalFolder(dir)
+	dev, err := s.newDevice(ctx, password)
 	if err != nil {
+		_ = tr.Close()
 		return nil, err
 	}
 	c, kit, err := club.Create(ctx, s.conn, dev, tr, strings.TrimSpace(clubName), strings.TrimSpace(person), strings.TrimSpace(deviceName))
@@ -196,9 +212,8 @@ func (s *Service) joinNew(ctx context.Context, tr transport.Transport, code, per
 	}
 	var room func(context.Context) error
 	if replaceLocalData {
-		// Before device creates the identity of this device: the club will know
-		// it, but the backup would lack its streams. Whoever opens the backup
-		// must get a new one.
+		// Before newDevice, so that the backup never holds the identity the
+		// club will know.
 		var done func()
 		var err error
 		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
@@ -206,7 +221,16 @@ func (s *Service) joinNew(ctx context.Context, tr transport.Transport, code, per
 		}
 		defer done()
 	}
-	dev, err := s.device(ctx, password)
+	if room == nil {
+		if err := club.RequireNoLocalData(ctx, s.conn); err != nil {
+			return nil, err
+		}
+	}
+	// While the former identity is still known.
+	if err := club.RemoveEarlierRequest(ctx, s.conn, tr); err != nil {
+		return nil, err
+	}
+	dev, err := s.newDevice(ctx, password)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +341,9 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 
 // recoverNew is club.RecoverNew. Local data is backed up once the kit and the
 // choice of the branch are known to be right, and cleared only directly
-// before the new version is signed.
+// before the new version is signed. An interrupted recovery goes on with the
+// identity it started with: the access list may name it already. Any other one
+// takes a new identity.
 func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string, opts []club.RecoverOption) (*club.Club, error) {
 	pending, err := club.RecoveryPending(ctx, s.conn)
 	if err != nil {
@@ -325,25 +351,40 @@ func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitTex
 	}
 	if pending {
 		err = club.CheckInterrupted(ctx, s.conn, tr, kitText, branch, opts...)
-	} else {
-		err = club.CheckRecovery(ctx, tr, kitText, branch, opts...)
+	} else if err = club.CheckRecovery(ctx, tr, kitText, branch, opts...); err == nil {
+		err = club.RequireNoClub(ctx, s.conn)
 	}
 	if err != nil {
 		return nil, err
 	}
-	dev, err := s.device(ctx, password)
-	if err != nil {
-		return nil, err
+	var dev *identity.Device
+	if pending {
+		if dev, err = s.device(ctx, password); err != nil {
+			return nil, err
+		}
 	}
+	var room func(context.Context) error
 	if replaceLocalData {
-		// Before RecoverNew: the backup must not hold the new club.
-		room, done, err := s.backupToMakeRoom(ctx)
-		if err != nil {
+		// Before newDevice and RecoverNew: the backup must hold neither the
+		// identity the club will know nor the new club.
+		var done func()
+		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
 			return nil, err
 		}
 		defer done()
-		if room != nil {
-			opts = append(opts, club.MakeRoom(room))
+	}
+	if room != nil {
+		opts = append(opts, club.MakeRoom(room))
+	} else if err := club.RequireNoLocalData(ctx, s.conn); err != nil {
+		return nil, err
+	}
+	if !pending {
+		// While the former identity is still known. A file that stays only
+		// leaves a request the club can reject, which must not keep anyone
+		// from recovering it.
+		_ = club.RemoveEarlierRequest(ctx, s.conn, tr)
+		if dev, err = s.newDevice(ctx, password); err != nil {
+			return nil, err
 		}
 	}
 	if s.recoverFolder != nil {

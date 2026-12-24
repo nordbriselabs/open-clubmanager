@@ -281,10 +281,14 @@ func testResume(t *testing.T, p interruption, crashes bool) {
 		return
 	}
 	b.mustBeRecovering(t, dir)
+	id := b.svc.dev.ID
 	b.restart(t, "pw-b")
 	b.mustBeRecovering(t, dir)
 	b.svc.Now = func() time.Time { return time.Now().Add(time.Minute) } // the name of the second backup
-	id, firstBackups := b.svc.dev.ID, b.backups(t)
+	if b.svc.dev.ID != id {
+		t.Fatal("another identity after the restart")
+	}
+	firstBackups := b.backups(t)
 	if p.cleared {
 		if len(firstBackups) != 1 {
 			t.Fatalf("backups %v", firstBackups)

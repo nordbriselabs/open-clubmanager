@@ -275,6 +275,11 @@ func (s *Service) Unlock(ctx context.Context, password string) error {
 	if errors.Is(err, identity.ErrNoIdentity) || errors.Is(err, identity.ErrWrongPassphrase) {
 		return nil
 	}
+	if errors.Is(err, identity.ErrNoKeys) && club.RequireNoClub(ctx, conn) == nil {
+		// A copy of the database on another computer. The keys are not needed:
+		// a club is started or entered with new ones.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

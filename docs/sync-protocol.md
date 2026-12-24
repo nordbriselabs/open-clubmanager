@@ -152,13 +152,33 @@ version that does, so a manipulated admin device can change them, also those of
 
 ### 5.1 Device keys
 
-Each device generates on first start:
+Each device generates, whenever it creates, joins or recovers a club:
 - an **Ed25519 signing key pair** (`sign_pub`, `sign_priv`)
 - an **age X25519 identity** (`age_recipient`, `age_identity`)
 
 `device_id` = first 16 bytes of `SHA-256(sign_pub)`, as lowercase base32
 without padding (26 characters). Path segments use `device_id`, so it MUST
 match `^[a-z2-7]{26}$`.
+
+**A device without a club never uses its identity again** (issue #628). It MUST
+create, join or recover a club with new keys, also if it has some from an earlier
+attempt. Its database may be a copy from before that identity was used in the
+club. It then lacks the state of the streams written since, and would use their
+sequence numbers again or skip its own earlier changes. The device cannot tell,
+as the folder may be out of date, so this does not depend on what the folder says.
+- The only exception is an interrupted recovery: it goes on with its identity
+  ([§17.5](#175-recovery)). A device that belongs to a club, or waits to be
+  admitted, keeps its identity.
+- The keys are generated only after everything that can be checked before (the
+  folder, the invite or the recovery kit) and after the backup of local data. If
+  one of these fails, the identity stays as it was.
+- The new keys are stored and read back first. Then the device id, the key
+  references and the device id of the device's own field clocks change in one
+  transaction. The local clock ([§12](#12-hybrid-logical-clock)) and the data stay.
+- Key files of earlier identities are neither deleted nor overwritten: another
+  database in the same place may need them. Without a club they need not exist,
+  as in a copy on another computer.
+- The entry of an earlier identity stays in the ACL until an admin revokes it.
 
 The private keys MUST be stored encrypted:
 - in the OS keychain if available, or
@@ -1900,10 +1920,10 @@ Merging two independent data sets is not supported in version 1. If the
 device holds local data, the app MUST offer to export or back it up, and
 then clears the synced tables and `sync_outbox` before applying the club's
 snapshots. It clears them only directly before it writes the join request, once
-the device keys are unlocked and `club.json` and the invite marker were checked.
-These checks write nothing to the folder. If the join creates the device keys,
-a backup is made before that, so that it does not hold the identity of a device
-the club knows. A device that belongs to a club or is
+the new device keys are stored and `club.json` and the invite marker were checked.
+These checks write nothing to the folder. The backup is made before the device
+keys are generated ([§5.1](#51-device-keys)), so that it does not hold the
+identity the club will know. A device that belongs to a club or is
 joining one is never cleared.
 
 ### 17.2 Inviting a device
@@ -2102,10 +2122,12 @@ also deletes it, and the ACL file may arrive later.
 **Cancelling.** While waiting, the new device may withdraw its request: it
 deletes its request, challenge and reveal (and any rejection notice) and its
 local club state.
-A new join of the same device first removes leftover files of an earlier
-request. Once the admin device has issued a challenge for the invite, a new
-join needs a new invite (the admin issues one challenge per invite and sees
-any other request as contesting it). The new device knows this only once it
+A new join of the same device has new device keys ([§5.1](#51-device-keys)). While
+it still knows its former device id, it removes leftover files of an earlier
+request under that id; a recovery with the kit tries to do the same. Once the
+admin device has issued a challenge for the invite, a new join needs a new
+invite (the admin issues one challenge per invite and sees any other request as
+contesting it). The new device knows this only once it
 has fixed a challenge, and then says so when the person cancels.
 
 ### 17.3 Changing a role
@@ -2437,6 +2459,9 @@ If no admin device is available:
    device. If needed, it wraps the keys for itself (the root has all keys).
 3. It deletes the root private key again.
 
+A device without a club generates new device keys for this
+([§5.1](#51-device-keys)), except to go on with an interrupted recovery (below).
+
 The same step resolves an ACL fork ([§8.3](#83-concurrent-acl-edits)).
 
 **Showing and confirming the access list** (issue #541). Before the kit is used,
@@ -2473,7 +2498,8 @@ or more if there are more authors, so that each author has at least one;
     for others, invite markers and the files of its own join wait for the
     refresh after publishing or for the next sync.
   - A new device has written nothing to the folder and is left without a club.
-    It may have created its own device keys already.
+    It may have created its new device keys already, and removed files of an
+    earlier join request of its own.
 - If further root-signed versions are needed to outweigh other branches
   ([§8.3](#83-concurrent-acl-edits)), each is signed only while no version is
   known that was not part of the confirmed state. Otherwise the fork stays

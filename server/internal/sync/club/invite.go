@@ -498,6 +498,24 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	return &Club{db: conn, dev: dev, tr: tr, genesis: g, status: StatusJoining, awaitsCheckpoint: true, Now: time.Now}, nil
 }
 
+// RemoveEarlierRequest removes the files of an earlier join request of this
+// device from the folder, for a device about to get a new identity: nobody but
+// an admin could remove them after that, and another request with the same
+// invite would be contested.
+func RemoveEarlierRequest(ctx context.Context, conn *sql.DB, tr transport.Transport) error {
+	var id sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT device_id FROM sync_device WHERE id = 1`).Scan(&id); err != nil {
+		return err
+	}
+	if !id.Valid {
+		return nil
+	}
+	if err := deleteOwnJoinFiles(ctx, tr, id.String); err != nil {
+		return fmt.Errorf("club: remove earlier join request: %w", err)
+	}
+	return nil
+}
+
 // deleteOwnJoinFiles removes the request, challenge, reveal and rejection
 // files of deviceID from the folder.
 func deleteOwnJoinFiles(ctx context.Context, tr transport.Transport, deviceID string) error {
