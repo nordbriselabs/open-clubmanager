@@ -1,4 +1,5 @@
 import {
+    Alert,
     Box,
     Button,
     Checkbox,
@@ -16,87 +17,87 @@ import {
     Typography,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Member, MemberSummary } from "../../api/types";
+import { MemberSummary } from "../../api/types";
 import { fetchMembers } from "../../api/members";
+import { useLoad } from "../../hooks/useLoad";
 
 type BulkMemberAssignDialogProps = {
-    open: boolean;
+    entityId: string;
     entityName: string;
-    fetchAssignedMembers: () => Promise<MemberSummary[]>;
-    onSave: (memberIds: string[]) => Promise<void>;
+    /** Must be stable: the dialog loads again when it changes. */
+    fetchMembersFn: (id: string) => Promise<MemberSummary[]>;
+    /** Replaces all assignments of the entry. */
+    assignMembersFn: (id: string, memberIds: string[]) => Promise<void>;
     onClose: () => void;
 };
 
+/**
+ * Assigns members to one entry. Saving replaces all its assignments, so it is
+ * only possible once the current ones are loaded. Render it only while it is
+ * open and with the entry's id as key: every opening then starts afresh.
+ */
 export function BulkMemberAssignDialog({
-    open,
+    entityId,
     entityName,
-    fetchAssignedMembers,
-    onSave,
+    fetchMembersFn,
+    assignMembersFn,
     onClose,
 }: BulkMemberAssignDialogProps) {
     const { t } = useTranslation();
-    const [allMembers, setAllMembers] = useState<Member[]>([]);
-    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [search, setSearch] = useState("");
-    const [loading, setLoading] = useState(false);
+    // The selection once the user changed it; until then the loaded one counts.
+    const [editedIds, setEditedIds] = useState<Set<string> | null>(null);
     const [saving, setSaving] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
 
-    useEffect(() => {
-        if (!open) return;
-
-        setLoading(true);
-        Promise.all([fetchMembers(), fetchAssignedMembers()])
-            .then(([members, assigned]) => {
-                setAllMembers(members);
-                setSelectedIds(new Set(assigned.map((m) => m.id)));
-            })
-            .finally(() => setLoading(false));
-    }, [open, fetchAssignedMembers]);
+    const load = useCallback(async () => {
+        const [members, assigned] = await Promise.all([fetchMembers(), fetchMembersFn(entityId)]);
+        return { members, assignedIds: new Set(assigned.map((m) => m.id)) };
+    }, [entityId, fetchMembersFn]);
+    const loaded = useLoad(load);
+    const data = loaded.status === "ready" ? loaded.data : null;
+    const selectedIds = data && (editedIds ?? data.assignedIds);
 
     const filteredMembers = useMemo(() => {
+        const members = data?.members ?? [];
         const q = search.trim().toLowerCase();
-        if (!q) return allMembers;
-        return allMembers.filter(
+        if (!q) return members;
+        return members.filter(
             (m) =>
                 m.firstName?.toLowerCase().includes(q) ||
                 m.lastName?.toLowerCase().includes(q) ||
                 String(m.number ?? "").includes(q)
         );
-    }, [allMembers, search]);
+    }, [data, search]);
 
     const toggleMember = (id: string) => {
-        setSelectedIds((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) {
-                next.delete(id);
-            } else {
-                next.add(id);
-            }
-            return next;
-        });
+        if (!selectedIds) return;
+        const next = new Set(selectedIds);
+        if (!next.delete(id)) next.add(id);
+        setEditedIds(next);
     };
 
     const handleSave = async () => {
+        if (!selectedIds) return;
         setSaving(true);
+        setSaveFailed(false);
         try {
-            await onSave(Array.from(selectedIds));
+            await assignMembersFn(entityId, Array.from(selectedIds));
             onClose();
+        } catch {
+            setSaveFailed(true);
         } finally {
             setSaving(false);
         }
     };
 
-    const handleClose = () => {
-        setSearch("");
-        onClose();
-    };
-
     return (
         <Dialog
-            open={open}
-            onClose={handleClose}
+            open
+            // Stays open while saving, to show an error.
+            onClose={() => { if (!saving) onClose(); }}
             maxWidth="sm"
             fullWidth
             slotProps={{
@@ -112,6 +113,12 @@ export function BulkMemberAssignDialog({
             <DialogTitle>
                 {t("entities.assignMembers.title", { entity: entityName })}
             </DialogTitle>
+            {/* Above the scrolling content, so that it is always seen. */}
+            {saveFailed && (
+                <Alert severity="error" sx={{ mx: 3, mb: 1, flexShrink: 0 }}>
+                    {t("entities.assignMembers.saveFailed")}
+                </Alert>
+            )}
             <DialogContent>
                 <TextField
                     fullWidth
@@ -130,10 +137,21 @@ export function BulkMemberAssignDialog({
                         },
                     }}
                 />
-                {loading ? (
+                {loaded.status === "loading" ? (
                     <Box display="flex" justifyContent="center" py={3}>
                         <CircularProgress size={32} />
                     </Box>
+                ) : loaded.status === "failed" ? (
+                    <Alert
+                        severity="error"
+                        action={
+                            <Button color="inherit" size="small" onClick={loaded.retry}>
+                                {t("entities.assignMembers.retry")}
+                            </Button>
+                        }
+                    >
+                        {t("entities.assignMembers.loadFailed")}
+                    </Alert>
                 ) : filteredMembers.length === 0 ? (
                     <Typography color="text.secondary" py={2} textAlign="center">
                         {t("entities.assignMembers.noMembers")}
@@ -144,11 +162,12 @@ export function BulkMemberAssignDialog({
                             <ListItem key={m.id} disablePadding>
                                 <ListItemButton
                                     onClick={() => toggleMember(m.id)}
+                                    disabled={saving}
                                     dense
                                 >
                                     <Checkbox
                                         edge="start"
-                                        checked={selectedIds.has(m.id)}
+                                        checked={selectedIds?.has(m.id) ?? false}
                                         tabIndex={-1}
                                         disableRipple
                                         size="small"
@@ -162,18 +181,20 @@ export function BulkMemberAssignDialog({
                         ))}
                     </List>
                 )}
-                <Typography variant="caption" color="text.secondary" mt={1} display="block">
-                    {t("entities.assignMembers.selected", { count: selectedIds.size })}
-                </Typography>
+                {selectedIds && (
+                    <Typography variant="caption" color="text.secondary" mt={1} display="block">
+                        {t("entities.assignMembers.selected", { count: selectedIds.size })}
+                    </Typography>
+                )}
             </DialogContent>
             <DialogActions>
-                <Button onClick={handleClose} disabled={saving}>
+                <Button onClick={onClose} disabled={saving}>
                     {t("buttons.abort")}
                 </Button>
                 <Button
                     variant="contained"
                     onClick={handleSave}
-                    disabled={saving || loading}
+                    disabled={saving || !selectedIds}
                 >
                     {saving ? <CircularProgress size={18} /> : t("buttons.save")}
                 </Button>

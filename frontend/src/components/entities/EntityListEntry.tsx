@@ -129,12 +129,13 @@ export function EntityListEntry<T extends Entity>({
                 </DialogActions>
             </Dialog>
 
-            {showMembersButton && (
+            {assignOpen && showMembersButton && (
                 <BulkMemberAssignDialog
-                    open={assignOpen}
+                    key={item.id}
+                    entityId={item.id}
                     entityName={item.name}
-                    fetchAssignedMembers={() => fetchMembersFn!(item.id)}
-                    onSave={(memberIds) => assignMembersFn!(item.id, memberIds)}
+                    fetchMembersFn={fetchMembersFn}
+                    assignMembersFn={assignMembersFn}
                     onClose={() => setAssignOpen(false)}
                 />
             )}

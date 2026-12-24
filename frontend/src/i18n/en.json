@@ -264,7 +264,10 @@
             "tooltip": "Assign members",
             "search": "Search members…",
             "noMembers": "No members found.",
-            "selected": "{{count}} member(s) selected"
+            "selected": "{{count}} member(s) selected",
+            "loadFailed": "The members and their assignments could not be loaded.",
+            "retry": "Try again",
+            "saveFailed": "The assignments could not be saved. Your selection is still here."
         },
         "groups": {
             "title": "Group Management",

@@ -264,7 +264,10 @@
             "tooltip": "Mitglieder zuweisen",
             "search": "Mitglieder suchen…",
             "noMembers": "Keine Mitglieder gefunden.",
-            "selected": "{{count}} Mitglied(er) ausgewählt"
+            "selected": "{{count}} Mitglied(er) ausgewählt",
+            "loadFailed": "Die Mitglieder und ihre Zuordnungen konnten nicht geladen werden.",
+            "retry": "Erneut versuchen",
+            "saveFailed": "Die Zuordnungen konnten nicht gespeichert werden. Deine Auswahl ist noch da."
         },
         "groups": {
             "title": "Gruppenverwaltung",
