@@ -38,6 +38,7 @@ of this PR. **Read** means: only read in the code.
 | 7 | **An existing bug gets in the way.** `startPinned` in `engine/pinned.go` demands the keys of all epochs, also of skipped ones, which a device may lack (ADR 0009, section 2). A scope then never starts on a new device and is never rebuilt after a fork. Today's code does this already, also without a fork. | tested |
 | 8 | `checkEpochs` allows epochs to grow in any version. Older apps were not run. | read |
 | 9 | A normal file or a dead link named `keys/<S>/<next epoch>` in a local folder makes every new epoch of `S` fail, with an error that is not `ErrKeyConflict` (today's code, with a revocation). A version without a new epoch is not affected. | tested |
+| 10 | Leaving out the files of the skipped epoch only when an epoch starts is not enough. With a normal file there, the revocation then worked, but the next admission failed: `mutate` writes a new reader the keys of skipped epochs too. With those left out as well, the sync of the new device failed as a whole, because reading its key file ends in an error that is not `ErrNotExist`. | tested |
 
 ## Decision
 
@@ -93,25 +94,46 @@ one new epoch per scope and version**.
 Today a version that changes no rights needs no new epoch, so nothing in the way of
 one can stop it (finding 9). That has to stay so, above all for admissions and the
 kit at a fork. What counts is therefore the **purpose** of the epoch, not the error.
-If the epoch of a scope is needed **only** by this ADR and listing, creating, writing
-or reading back its files in the folder fails, whatever the error:
 
-1. The device tries **once more with the next free epoch** after the failed one: a
-   file may only have been missing for a moment. Files of skipped epochs that
-   cannot be written are left out, since nobody needs those keys (#625). With more
-   than 64 occupied epochs there is no second try.
-2. If that fails too, the change is published **without** the new epoch for this
-   scope. The caller MUST be told the scopes and devices, or that the folder could
-   not be checked.
-3. The devices the folder named are added to the own record. So the next version
-   tries again, even if their files are gone by then.
+**What #626 provides.** It is implemented before this ADR and applies to every
+version, whatever the reason for an epoch:
 
-Everything else still stops the change and publishes nothing: an epoch that has
-another reason as well (such as a revocation), an error of the local database, and a
-key file the change itself needs, such as those of the current epoch for a new reader.
+- An epoch whose name in the folder is anything but a directory counts as occupied,
+  also a dead link, which `List` does not show.
+- A key file that cannot be written is left out if its epoch is **skipped**: no version
+  of the followed chain, nor the new one, has it as the current one. That also holds
+  for new readers, who get the keys of all earlier epochs. Nobody needs such a key.
+- A write error that may pass uses up no epoch. The next try takes the same one.
 
-**Signing again.** The files are written after signing, so steps 1 and 2 need a new
-signature. The version signed first is discarded and never leaves the device. `fn` and
+**The fallback.** If the epoch of a scope is needed **only** by this ADR and listing,
+creating, writing or reading back its files in the folder still fails:
+
+1. The device tries **once more**, with the first epoch that is free then. That is the
+   next one if the read-back failed (a file may only have been missing for a moment)
+   or something stands in the way by now, else the same one. With more than 64
+   occupied epochs there is no second try.
+2. If that fails too, the change goes on **without** the new epoch for this scope.
+   **Before it is published**, the listed devices the folder named are added to the own
+   record, so that a crash afterwards loses neither the record nor the warning. Of ids
+   no version lists, at most 16 are stored per scope and key; the rest are only
+   counted, since anybody can invent them. One row is enough for the next version to
+   try again, even if the files are gone by then.
+3. The caller MUST be told the scopes and devices, or that the folder could not be
+   checked.
+
+Everything else still stops the change and publishes nothing:
+
+- an epoch that has another reason as well, above all a revocation. It never falls
+  back (#626),
+- an error of the local database,
+- a file the change itself needs: a new reader's key of an epoch that is or was
+  **used**, so not skipped,
+- a cancelled or expired context. It is no error of the folder. `LocalFolder.Create`
+  does not look at it (tested), so `mutate` checks it before each step above and
+  before publishing.
+
+**Signing again.** The files are written after signing, so a second try and the
+fallback need a new signature. The version signed first is discarded and never leaves the device. `fn` and
 `ready` (`MakeRoom`) run only once per change, so nothing is planned or cleared
 twice; what `fn` made of the draft is kept, and so are the epochs of other scopes.
 Before each signature the state the person confirmed is checked again, and directly
@@ -123,7 +145,8 @@ key. It ends when a new epoch has begun or the device may read the scope, not wh
 message is closed. That also shows an aborted attempt that no version followed. Only
 "could not be checked" is told once, as no device is known then.
 
-Of this section only the limit of 64 was run, in a prototype without the second try.
+Of this section only the limit of 64, without the second try, and leaving out files of
+skipped epochs (finding 10) were run.
 
 ### 4. Another admin device, or a restored one
 
@@ -176,7 +199,9 @@ same time would cause an ACL fork and stop the club.
 
 ## Relation to other rules
 
-- **ADR 0009:** its rules stay. Its rejected alternative "another epoch when the kit
+- **ADR 0009, section 2:** one rule changes. "Free paths under the epoch are written"
+  now has the exception of section 3: what cannot be written there is left out. #626
+  adds it there together with the occupied names. Its rejected alternative "another epoch when the kit
   decides" is not taken up as a way to distribute keys. But the version of the kit
   is a version like any other, and may now start an epoch.
 - **ADR 0011:** "a new device starts none" still holds for its rights. The version
@@ -210,14 +235,16 @@ implemented (ADR 0010, section 2; ADR 0011, "ACL fork and recovery kit").
   empty. It is emptied with the other tables of a club. `sync_key_files` cannot hold
   it: it has only files of new epochs, and a restore or an accepted version deletes
   them.
-- **Finding 7 has to be fixed first** (#625): a missing key of a skipped
-  epoch must not keep a scope from starting. This ADR causes more skipped epochs.
-  With the prototype and that fix, one of the engine tests still failed, for the
+- **Order: #625, #626, then this ADR.** A missing key of a skipped epoch must not keep
+  a scope from starting (finding 7), and an unreadable path there must not stop the
+  sync (finding 10). This ADR causes more skipped epochs. With the prototype and that fix, one of the engine tests still failed, for the
   reason named above under "After a fork".
-- **Older apps as readers** accept the versions. They still have finding 7.
+- **Older apps as readers** accept the versions, but still have findings 7 and 10: a
+  scope may not start there, or the sync stops.
 - **Older apps as admin devices** follow no part of this and record nothing. Updated
-  devices accept their versions. So the admin devices are updated first, as in
-  ADR 0011.
+  devices accept their versions.
+- So the version notes say: update the admin devices first, as in ADR 0011, and then
+  **all member devices too**.
 
 ## Limits
 
@@ -251,8 +278,13 @@ implemented (ADR 0010, section 2; ADR 0011, "ACL fork and recovery kit").
 - **Tests besides those in #615:**
   - What stands in the way: a normal file and a dead link in place of the epoch's
     directory, a key directory that cannot be written or listed, and more than 64
-    occupied epochs. **Each with an admission and with the kit at a fork**: both succeed
-    and report. The same with a revocation still publishes nothing.
+    occupied epochs. **Each with an admission and with the kit at a fork**: both succeed,
+    and report if no epoch could start. Revocations: see #626; they never fall back.
+  - A normal file blocks epoch 2 and epoch 3 starts. **After that** an admission and a
+    new read right succeed, and the new readers sync.
+  - A context that ends during the second try: nothing is published. A crash right
+    after publishing: record and status are there. Many invented ids: the number of
+    rows stays limited, and no listed device is missing.
   - A file missing once at the read-back: the second try succeeds. The state changing
     between two signatures: nothing is published. `fn` and `MakeRoom` run once.
   - The status stays after a restart and ends with the new epoch.
