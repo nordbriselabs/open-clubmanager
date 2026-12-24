@@ -31,6 +31,8 @@ type householdJSON struct {
 	Members      []householdMemberJSON `json:"members"`
 	// PayerMissing is set when active members remain without an active payer.
 	PayerMissing bool `json:"payerMissing"`
+	// VersionToken is for the next update, see householdRequest.
+	VersionToken string `json:"versionToken"`
 }
 
 type householdRequest struct {
@@ -39,6 +41,9 @@ type householdRequest struct {
 	ShareAddress bool     `json:"shareAddress"`
 	ShareBank    bool     `json:"shareBank"`
 	MemberIDs    []string `json:"memberIds"`
+	// ExpectedVersionToken is the versionToken of the household as it was
+	// loaded. An update needs it, creating a household ignores it.
+	ExpectedVersionToken string `json:"expectedVersionToken"`
 }
 
 type guardianJSON struct {
@@ -68,7 +73,8 @@ func formatDate(t *time.Time) *string {
 
 func toHouseholdJSON(h store.Household, now time.Time) householdJSON {
 	j := householdJSON{ID: h.ID, Name: h.Name, ShareAddress: h.ShareAddress, ShareBank: h.ShareBank,
-		Members: make([]householdMemberJSON, 0, len(h.Members)), PayerMissing: h.PayerMissing(now)}
+		Members: make([]householdMemberJSON, 0, len(h.Members)), PayerMissing: h.PayerMissing(now),
+		VersionToken: h.VersionToken()}
 	if h.Payer != nil {
 		p := memberRefJSON(*h.Payer)
 		j.Payer = &p
@@ -107,6 +113,9 @@ func writeHouseholdError(w http.ResponseWriter, r *http.Request, err error, fail
 	case errors.Is(err, store.ErrMemberInOtherHousehold):
 		code := "MEMBER_IN_OTHER_HOUSEHOLD"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "a member already belongs to another household"})
+	case errors.Is(err, store.ErrHouseholdChanged):
+		code := "HOUSEHOLD_CHANGED"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "the household was changed in the meantime; nothing was saved"})
 	case errors.Is(err, store.ErrReadOnlyScope):
 		refuseBank(w, r, "share bank details in a household or change its payer or add members while they are shared")
 	default:
@@ -186,7 +195,7 @@ func (a *API) decodeHousehold(w http.ResponseWriter, r *http.Request) (store.Hou
 		return store.HouseholdInput{}, false
 	}
 	return store.HouseholdInput{Name: name, PayerID: req.PayerID, ShareAddress: req.ShareAddress,
-		ShareBank: req.ShareBank, MemberIDs: ids}, true
+		ShareBank: req.ShareBank, MemberIDs: ids, Expected: req.ExpectedVersionToken}, true
 }
 
 // CreateHousehold: POST /api/v2/households.
@@ -216,6 +225,12 @@ func (a *API) UpdateHousehold(w http.ResponseWriter, r *http.Request) {
 	}
 	in, ok := a.decodeHousehold(w, r)
 	if !ok {
+		return
+	}
+	if in.Expected == "" {
+		code := "VERSION_TOKEN_REQUIRED"
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code,
+			Error: "expectedVersionToken is missing: send the versionToken of the household as it was loaded; nothing was saved"})
 		return
 	}
 	id := chi.URLParam(r, "id")

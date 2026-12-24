@@ -323,7 +323,7 @@ func TestMissingBankFieldsStayAfterRoleChange(t *testing.T) {
 	before := b.bankRows()
 	b.clearOutbox()
 
-	member :=expectLoaded(b.must(openapi.SECRETARY, http.MethodGet, path, nil))
+	member := expectLoaded(b.must(openapi.SECRETARY, http.MethodGet, path, nil))
 	for k := range memberBankFields {
 		delete(member, k)
 	}
@@ -337,7 +337,7 @@ func TestMissingBankFieldsStayAfterRoleChange(t *testing.T) {
 	}
 
 	member["iban"], member["expectedVersionToken"] = changedIBAN, b.version(openapi.TREASURER, id)
-	saved :=b.must(openapi.TREASURER, http.MethodPut, path, member)
+	saved := b.must(openapi.TREASURER, http.MethodPut, path, member)
 	for field, want := range memberBankFields {
 		if field == "iban" {
 			want = changedIBAN

@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useTranslation} from "react-i18next";
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {Member, Role, Group, ClubSection, Gender, genders, isGender, canEditData, canEditFinance} from "../../api/types";
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
@@ -86,8 +86,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
     const [saveError, setSaveError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     // The member was changed since it was opened, so saving was refused.
-    // "partly": the mandate reference or fee model had been saved before that.
-    const [changed, setChanged] = useState<false | 'nothingSaved' | 'partly'>(false);
+    // The text says what had been saved before that, see savedApart.
+    const [changed, setChanged] = useState<false | 'nothingSaved' | 'mandateRefSaved' | 'feeModelSaved' | 'bothSaved'>(false);
+    // What is saved on its own, before the member, and was saved since the
+    // dialog was opened, also by an earlier attempt.
+    const savedApart = useRef({mandateRef: false, feeModel: false});
     const [expandedPanel, setExpandedPanel] = useState<string | false>('personal');
     // Problems the server reported for the last save (400 VALIDATION_FAILED);
     // a field's entry is dropped as soon as it is edited.
@@ -177,6 +180,8 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         if (!feeModelEdited) return true;
         try {
             await saveFeeAssignment(member.id, toAssignment(feeModel.value));
+            savedApart.current.feeModel = true;
+            setFeeModel((prev) => ({...prev, loaded: feeModel.value}));
             return true;
         } catch {
             setFeeModel((prev) => ({...prev, error: t("members.feeModel.saveFailed")}));
@@ -189,6 +194,8 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         if (!mandateRefEdited) return true;
         try {
             await saveSepaMandate(member.id, mandateRef.value.trim());
+            savedApart.current.mandateRef = true;
+            setMandateRef((prev) => ({...prev, loaded: mandateRef.value.trim()}));
             return true;
         } catch (e) {
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
@@ -209,6 +216,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         return t("members.saveErrors.generic", {message: e instanceof Error ? e.message : String(e)});
     };
 
+    const showChanged = () => {
+        const {mandateRef: ref, feeModel: fee} = savedApart.current;
+        setChanged(ref && fee ? 'bothSaved' : ref ? 'mandateRefSaved' : fee ? 'feeModelSaved' : 'nothingSaved');
+    };
+
     const save = async () => {
         setSaveError(null);
         setChanged(false);
@@ -224,7 +236,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         setSaving(true);
         try {
             if (savesMore && (await fetchMember(member.id)).versionToken !== member.versionToken) {
-                setChanged('nothingSaved');
+                showChanged();
                 return;
             }
             if (!await saveMandateRef()) return;
@@ -250,7 +262,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                 setServerProblems(problems);
                 showProblems(problems);
             } else if (isMemberChanged(e)) {
-                setChanged(savesMore ? 'partly' : 'nothingSaved');
+                showChanged();
             } else {
                 setSaveError(saveErrorMessage(e));
             }
@@ -302,7 +314,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                     <Alert severity="warning" sx={{mx: 3, mb: 1, flexShrink: 0}} action={
                         <Button color="inherit" size="small" onClick={reload}>{t("members.changed.reload")}</Button>
                     }>
-                        {t(changed === 'partly' ? "members.changed.partly" : "members.changed.nothingSaved")}{' '}
+                        {t(`members.changed.${changed}`)}{' '}
                         {t("members.changed.reloadHint")}
                     </Alert>
                 )}

@@ -17,6 +17,8 @@ export interface Household {
     members: HouseholdMember[];
     /** Active members remain without an active main payer (e.g. the payer left). */
     payerMissing: boolean;
+    /** Marks this state of the household for updateHousehold. */
+    versionToken: string;
 }
 
 export interface HouseholdInput {
@@ -53,8 +55,13 @@ export async function createHousehold(data: HouseholdInput): Promise<Household> 
     return (await api.post<Household>('/households', data)).data;
 }
 
-export async function updateHousehold(id: string, data: HouseholdInput): Promise<Household> {
-    return (await api.put<Household>(`/households/${encodeURIComponent(id)}`, data)).data;
+/**
+ * Replaces the household loaded with data. Fails with 409 HOUSEHOLD_CHANGED and
+ * saves nothing when the household was changed since it was loaded.
+ */
+export async function updateHousehold(loaded: Household, data: HouseholdInput): Promise<Household> {
+    return (await api.put<Household>(`/households/${encodeURIComponent(loaded.id)}`,
+        { ...data, expectedVersionToken: loaded.versionToken })).data;
 }
 
 export async function deleteHousehold(id: string): Promise<void> {
