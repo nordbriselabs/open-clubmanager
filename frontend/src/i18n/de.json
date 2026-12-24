@@ -136,7 +136,14 @@
         "tokenExpired": "Der Link zum Zurücksetzen des Passworts ist abgelaufen. Bitte fordere einen neuen an.",
         "tokenInvalid": "Der Link zum Zurücksetzen des Passworts ist ungültig.",
         "genericError": "Beim Zurücksetzen des Passworts ist ein Fehler aufgetreten.",
-        "missingToken": "Kein gültiger Zurücksetz-Token gefunden. Bitte fordere einen neuen Link an."
+        "missingToken": "Kein gültiger Zurücksetz-Token gefunden. Bitte fordere einen neuen Link an.",
+        "requestNewLink": "Neuen Link anfordern",
+        "deviceKeys": {
+            "locked": "Die Geräteschlüssel, die dieser Computer für die Zusammenarbeit braucht, sind gesperrt. Dein neues Passwort öffnet sie nicht. Melde dich an und prüfe den Stand unter „Zusammenarbeit“. Bewahre das alte Passwort auf, falls es wieder auftaucht: Nur damit lassen sich die Schlüssel öffnen.",
+            "takeOverFailed": "Die Geräteschlüssel, die dieser Computer für die Zusammenarbeit braucht, ließen sich nicht auf dein neues Passwort umstellen. Noch sind sie offen, aber nach dem nächsten Start der App öffnet sie nur das alte Passwort. Beende die App nicht. Fordere einen neuen Link an und setze das Passwort noch einmal zurück. Prüfe danach den Stand unter „Zusammenarbeit“. Bewahre das alte Passwort auf, falls es wieder auftaucht.",
+            "unsaved": "Beende die App nicht. Die Geräteschlüssel, die dieser Computer für die Zusammenarbeit braucht, sind vielleicht nicht gespeichert und gehen dann beim Beenden verloren. Prüfe, ob der Datenträger voll oder schreibgeschützt ist. Fordere dann einen neuen Link an und setze das Passwort noch einmal zurück.",
+            "unknown": "Dieser Computer nutzt die Zusammenarbeit. Es ist nicht bekannt, ob dein altes Passwort seine Geräteschlüssel schützt. Melde dich an und prüfe den Stand unter „Zusammenarbeit“. Bewahre das alte Passwort auf, falls es wieder auftaucht."
+        }
     },
     "setup": {
         "title": "Willkommen bei Open ClubManager",

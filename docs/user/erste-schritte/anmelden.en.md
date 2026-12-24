@@ -29,7 +29,7 @@ The new password must be at least 8 characters long. After the change you stay l
 If you enter the current password wrongly several times, your account is locked for a short time, just like at login. Wait a moment and try again.
 
 !!! warning "Collaboration: your password protects the device key"
-    When [collaboration](../zusammenarbeit/index.md) is turned on, your password also protects this device's key. Remember it well. When you change your password on the profile page, the device key is protected with the new password automatically. A **reset** through "Forgot password?" cannot do this, because the old password is missing.
+    When [collaboration](../zusammenarbeit/index.md) is turned on, your password also protects this device's key. Remember it well. When you change your password on the profile page, the device key is protected with the new password automatically. A **reset** through "Forgot password?" can do this only while the key [is still open](#zurucksetzen-zusammenarbeit).
 
     Rarely, the new password cannot be stored after the device key has already been switched, and the key cannot be switched back. The profile page then reports that the password was not changed, but the device key is already protected with the new password. You still log in with the old password. Change the password again right away to **the same new password**; afterwards your login and the device key match again.
 
@@ -38,6 +38,17 @@ If you enter the current password wrongly several times, your account is locked 
 **Forgot password?** sends you a reset link by email. This only works if email sending (SMTP) is configured for Open ClubManager, which is usually **not** the case in a normal desktop installation.
 
 The link is valid for one hour and works only once; requesting a new one invalidates the old one. After the reset, all existing sessions of the account are signed out.
+
+### Resetting when you collaborate { #zurucksetzen-zusammenarbeit }
+
+If your old password protects the device key, it matters whether the key is open:
+
+- **Open:** you have logged in since the app was last started. After the reset, your new password protects the key. So do not close the app before you have reset the password.
+- **Locked:** the new password works for logging in, but does not open the key. The club data can then not be changed on this computer, and nothing is synchronised. Keep the old password in case it turns up again: only it can open the key.
+
+If something is wrong with the key, the page says so after the reset. Then log in and check the state under **Collaboration**. If the page tells you **not to close the app**, the key is still open but could not be saved with the new password. Check whether the disk is full or write-protected, request a new link and reset the password again.
+
+### Without email sending
 
 Without email sending:
 

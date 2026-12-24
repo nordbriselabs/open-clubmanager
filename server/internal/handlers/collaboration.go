@@ -642,7 +642,7 @@ func (a *API) TakeOverCollaborationKeys(w http.ResponseWriter, r *http.Request) 
 		log.Printf("%v", err)
 		code := "KEYS_PASSWORD_MISMATCH"
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
-			Error: "the device keys may now be protected with the password of this account, or be unreadable; take them over again before the app is closed"})
+			Error: "the device keys may now be protected with the password of this account, or be unreadable or missing on disk; take them over again before the app is closed"})
 	default:
 		log.Printf("%v", err)
 		code := "KEYS_TAKE_OVER_FAILED"

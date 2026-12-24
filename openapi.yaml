@@ -342,6 +342,25 @@ components:
       required: [token, newPassword]
       additionalProperties: false
 
+    ResetPasswordResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        deviceKeys:
+          type: string
+          description: >-
+            Only if the person has to know something about the device keys of
+            the collaboration. `locked`: they are locked, and only the old
+            password opens them. `take_over_failed`: they are still open, but
+            could not be protected with the new password; after the next start
+            of the app only the old password opens them. `unsaved`: they may be
+            lost once the app is closed, so the password should be reset again
+            before. `unknown`: it is not known whether the old password protects
+            them.
+      required: [message]
+      additionalProperties: false
+
     MessageResponse:
       type: object
       properties:
@@ -2973,7 +2992,11 @@ paths:
     post:
       tags: [auth]
       summary: Reset password using a valid reset token
-      description: The token works once. The reset ends all sessions of the account that started before it.
+      description: >-
+        The token works once. The reset ends all sessions of the account that
+        started before it. If the old password protected the device keys of the
+        collaboration and they are open, they are protected with the new
+        password afterwards.
       operationId: resetPassword
       requestBody:
         required: true
@@ -2987,7 +3010,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/ResetPasswordResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '500':
@@ -5016,7 +5039,7 @@ paths:
         `WRONG_PASSWORD`. 409 `NO_CLUB`: there is nothing to take over. 500
         `KEYS_TAKE_OVER_FAILED`: the former password still opens the keys. 500
         `KEYS_PASSWORD_MISMATCH`: the file of the keys may need the new
-        password already, or be unreadable; the keys are still open, so the
+        password already, or be unreadable or missing; the keys are still open, so the
         request should be repeated before the app is closed.
       operationId: takeOverCollaborationKeys
       security:

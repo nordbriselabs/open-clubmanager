@@ -122,7 +122,10 @@ export async function forgotPassword(email: string) {
     return res.json();
 }
 
-export async function resetPassword(token: string, newPassword: string) {
+/** What the person has to know about the device keys of the collaboration after a reset; see openapi.yaml. */
+export type ResetDeviceKeys = 'locked' | 'take_over_failed' | 'unsaved' | 'unknown';
+
+export async function resetPassword(token: string, newPassword: string): Promise<{ message: string; deviceKeys?: ResetDeviceKeys }> {
     const res = await fetch(`${BASE_URL}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -135,6 +135,74 @@ func TestTakeOverKeysFailure(t *testing.T) {
 	}
 }
 
+// Without the former file the keys are in memory only, so a failure must not
+// say that the former password still opens them. Once the folder can be written
+// again, taking them over saves them.
+func TestTakeOverKeysMissingFileFailure(t *testing.T) {
+	n, kim, _ := takeOverNode(t)
+	id := n.svc.dev.ID
+	path := n.svc.keyStore("").Path(id)
+	dir := filepath.Dir(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// A link to nowhere: there is no file, and none can be written.
+	if err := os.Rename(dir, dir+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.svc.TakeOverKeys(kim, "new"); !errors.Is(err, ErrKeysPassphraseUnknown) {
+		t.Fatalf("take over: %v, want ErrKeysPassphraseUnknown", err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+"-away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.svc.TakeOverKeys(kim, "new"); err != nil || !n.opensWith(t, "new") {
+		t.Errorf("second attempt: %v", err)
+	}
+}
+
+// If it is unknown what opens the keys, an account that took over its own keys
+// is still named, so that it can try again. Another account is not named.
+func TestTakeOverKeysUnknownKeepsOwnRecord(t *testing.T) {
+	for _, c := range []struct{ account, recorded string }{{"kim", "kim"}, {"max", ""}} {
+		n, kim, _ := takeOverNode(t)
+		id := n.svc.dev.ID
+		path := n.svc.keyStore("").Path(id)
+		n.svc.afterRewrap = func() {
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+			if err := os.MkdirAll(filepath.Join(path, "blocked"), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		ctx := WithAccount(context.Background(), c.account)
+		if err := n.svc.TakeOverKeys(ctx, "new"); !errors.Is(err, ErrKeysPassphraseUnknown) {
+			t.Fatalf("%s: %v", c.account, err)
+		}
+		if got := n.svc.keyAccount(id); got != c.recorded {
+			t.Errorf("%s: recorded account %q, want %q", c.account, got, c.recorded)
+		}
+		n.svc.afterRewrap = nil
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		loss, err := n.svc.KeyLoss(kim, c.account, func(string) bool { return true })
+		if err != nil || loss == nil || loss.Locked || loss.AccountKnown != (c.recorded != "") {
+			t.Errorf("%s: %+v, %v", c.account, loss, err)
+		}
+		if err := n.svc.TakeOverKeys(ctx, "newer"); err != nil || !n.opensWith(t, "newer") || n.svc.keyAccount(id) != c.account {
+			t.Errorf("%s: second attempt: %v", c.account, err)
+		}
+	}
+}
+
 // If the new account cannot be recorded, the former one is not named any more:
 // it does not open the keys, and the right one would be deleted unasked.
 func TestKeyAccountForgottenIfNotRecorded(t *testing.T) {

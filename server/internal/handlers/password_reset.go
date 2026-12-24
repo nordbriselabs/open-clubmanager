@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -15,9 +16,11 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 )
 
 const resetTokenTTL = time.Hour
@@ -78,7 +81,8 @@ func (a *API) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 
 // ResetPassword handles POST /auth/reset-password. A token works once and
 // within resetTokenTTL. The new password ends all sessions of the account
-// that started before the reset, as a password change does.
+// that started before the reset, as a password change does. Open device keys
+// that the old password protected follow the new one.
 func (a *API) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var req openapi.ResetPasswordRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -137,27 +141,91 @@ func (a *API) ResetPassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("password reset: password of user %s updated", userID)
-		writeJSON(w, http.StatusOK, openapi.MessageResponse{Message: "Password reset successful."})
+		a.finishPasswordReset(w, r, userID, req.NewPassword)
 		return
 	}
 
-	admin := a.admin()
-	if admin.Email == "" {
+	old := a.admin()
+	if old.Email == "" {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid or expired reset token"})
 		return
 	}
+	admin := old
 	admin.PasswordHash = string(hash)
 	admin.TokensValidAfter = time.Now().Unix()
 	a.setAdmin(admin)
 	if err := saveConfig(a); err != nil {
+		// Otherwise the new password would be valid until the next start.
+		a.setAdmin(old)
 		log.Printf("password reset: failed to save config: %v", err)
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
 		return
 	}
-	a.revokeAdminRefreshTokens(r.Context())
+	a.revokeAdminRefreshTokens(context.WithoutCancel(r.Context()))
 	log.Printf("password reset: admin password updated")
+	a.finishPasswordReset(w, r, userID, req.NewPassword)
+}
 
-	writeJSON(w, http.StatusOK, openapi.MessageResponse{Message: "Password reset successful."})
+// What the answer to a password reset says about the device keys of the
+// collaboration (deviceKeys in openapi.yaml).
+const (
+	// resetKeysLocked: they are locked, and only the old password opens them.
+	resetKeysLocked = "locked"
+	// resetKeysFailed: they are open but could not be taken over, so after
+	// the next start only the old password opens them.
+	resetKeysFailed = "take_over_failed"
+	// resetKeysUnsaved: they may be lost once the app is closed
+	// (collab.ErrKeysPassphraseUnknown).
+	resetKeysUnsaved = "unsaved"
+	// resetKeysUnknown: it is not known whether the old password protects them.
+	resetKeysUnknown = "unknown"
+)
+
+// finishPasswordReset lets the device keys follow the new password, which is
+// stored already, and answers the request. Callers hold passwordMu.
+func (a *API) finishPasswordReset(w http.ResponseWriter, r *http.Request, userID, password string) {
+	out := openapi.ResetPasswordResponse{Message: "Password reset successful."}
+	// The keys have to follow even if the page is closed meanwhile.
+	if keys := a.resetDeviceKeys(context.WithoutCancel(r.Context()), userID, password); keys != "" {
+		out.DeviceKeys = &keys
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// resetDeviceKeys protects the device keys with the new password of the
+// account userID if they are open and its old password protected them. Whoever
+// logs in could use the open keys anyway, and this account could open them
+// before, so it gains nothing. It returns what the person has to know, or "".
+func (a *API) resetDeviceKeys(ctx context.Context, userID, password string) string {
+	loss, err := a.collab.KeyLoss(ctx, userID, func(id string) bool { return a.accountEmail(ctx, id) != "" })
+	switch {
+	case err != nil:
+		log.Printf("password reset: check the device keys: %v", err)
+		return resetKeysUnknown
+	case loss == nil:
+		return ""
+	case !loss.AccountKnown:
+		return resetKeysUnknown
+	case loss.Locked:
+		return resetKeysLocked
+	}
+	takeOver := a.collab.TakeOverKeys
+	if a.takeOverKeys != nil {
+		takeOver = a.takeOverKeys
+	}
+	err = takeOver(collab.WithAccount(ctx, userID), password)
+	if err == nil || errors.Is(err, club.ErrNoClub) {
+		return ""
+	}
+	log.Printf("password reset: %v", err)
+	switch {
+	case errors.Is(err, collab.ErrKeysPassphraseUnknown):
+		return resetKeysUnsaved
+	case errors.Is(err, collab.ErrLocked):
+		return resetKeysLocked
+	default:
+		return resetKeysFailed
+	}
 }
 
 // generateToken creates a cryptographically secure random hex token.

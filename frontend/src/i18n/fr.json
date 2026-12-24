@@ -136,7 +136,14 @@
         "tokenExpired": "Le lien de réinitialisation a expiré. Veuillez en demander un nouveau.",
         "tokenInvalid": "Le lien de réinitialisation est invalide.",
         "genericError": "Une erreur s'est produite lors de la réinitialisation de votre mot de passe.",
-        "missingToken": "Aucun token de réinitialisation valide trouvé. Veuillez demander un nouveau lien."
+        "missingToken": "Aucun token de réinitialisation valide trouvé. Veuillez demander un nouveau lien.",
+        "requestNewLink": "Demander un nouveau lien",
+        "deviceKeys": {
+            "locked": "Les clés d'appareil dont cet ordinateur a besoin pour la collaboration sont verrouillées. Votre nouveau mot de passe ne les ouvre pas. Connectez-vous et vérifiez l'état sous « Collaboration ». Conservez l'ancien mot de passe si vous le retrouvez : lui seul permet d'ouvrir les clés.",
+            "takeOverFailed": "Les clés d'appareil dont cet ordinateur a besoin pour la collaboration n'ont pas pu être associées à votre nouveau mot de passe. Elles sont encore ouvertes, mais après le prochain démarrage de l'application, seul l'ancien mot de passe les ouvrira. Ne fermez pas l'application. Demandez un nouveau lien et réinitialisez à nouveau le mot de passe. Vérifiez ensuite l'état sous « Collaboration ». Conservez l'ancien mot de passe si vous le retrouvez.",
+            "unsaved": "Ne fermez pas l'application. Les clés d'appareil dont cet ordinateur a besoin pour la collaboration ne sont peut-être pas enregistrées et seraient alors perdues à la fermeture. Vérifiez si le disque est plein ou protégé en écriture. Demandez ensuite un nouveau lien et réinitialisez à nouveau le mot de passe.",
+            "unknown": "Cet ordinateur utilise la collaboration. On ne sait pas si votre ancien mot de passe protège ses clés d'appareil. Connectez-vous et vérifiez l'état sous « Collaboration ». Conservez l'ancien mot de passe si vous le retrouvez."
+        }
     },
     "setup": {
         "title": "Bienvenue dans Open ClubManager",

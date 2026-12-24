@@ -196,7 +196,9 @@ func (s *Service) KeyLoss(ctx context.Context, accountID string, exists func(id 
 //
 // It fails with club.ErrNoClub without a club and with ErrLocked if the keys
 // are not open; then nothing is changed. After any other error the former
-// password still opens them, except for ErrKeysPassphraseUnknown.
+// password still opens them, except for ErrKeysPassphraseUnknown: then the
+// keys may be in memory only, and it should be called again before the app
+// ends. It does not check whose password protected them; see KeyLoss.
 func (s *Service) TakeOverKeys(ctx context.Context, password string) error {
 	account, _ := ctx.Value(accountKey{}).(string)
 	if password == "" || account == "" {
@@ -233,10 +235,20 @@ func (s *Service) TakeOverKeys(ctx context.Context, password string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("collab: take over device keys: read the former file: %w", withoutPath(err))
 	}
+	failed := func(step string, err error) error {
+		if former == nil {
+			return fmt.Errorf("%w: %s: %v; there was no former file", ErrKeysPassphraseUnknown, step, withoutPath(err))
+		}
+		return fmt.Errorf("collab: take over device keys: %s: %w", step, withoutPath(err))
+	}
 	// If the app ends in between, the account is unknown, not the wrong one.
+	// The record of the same account stays right whatever happens, and it is
+	// needed to try again.
 	recorded := s.keyAccount(dev.ID)
-	if err := os.Remove(s.accountFile(dev.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("collab: take over device keys: forget the former account: %w", withoutPath(err))
+	if recorded != account {
+		if err := os.Remove(s.accountFile(dev.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return failed("forget the former account", err)
+		}
 	}
 	restoreRecord := func() {
 		if recorded != "" {
@@ -245,21 +257,19 @@ func (s *Service) TakeOverKeys(ctx context.Context, password string) error {
 	}
 	if _, err := ks.Save(dev); err != nil {
 		restoreRecord()
-		return fmt.Errorf("collab: take over device keys: %w", withoutPath(err))
+		return failed("write the new file", err)
 	}
 	if s.afterRewrap != nil {
 		s.afterRewrap()
 	}
 	if err := opensKeys(ks, ref, dev); err != nil {
-		err = withoutPath(err)
-		if former == nil {
-			return fmt.Errorf("%w: read the new file: %v; there was no former one", ErrKeysPassphraseUnknown, err)
+		if former != nil {
+			if werr := atomicfile.WriteFile(path, former); werr != nil {
+				return fmt.Errorf("%w: read the new file: %v; restore the former one: %v", ErrKeysPassphraseUnknown, withoutPath(err), withoutPath(werr))
+			}
+			restoreRecord()
 		}
-		if werr := atomicfile.WriteFile(path, former); werr != nil {
-			return fmt.Errorf("%w: read the new file: %v; restore the former one: %v", ErrKeysPassphraseUnknown, err, withoutPath(werr))
-		}
-		restoreRecord()
-		return fmt.Errorf("collab: take over device keys: read the new file: %w", err)
+		return failed("read the new file", err)
 	}
 	s.rememberKeyAccount(ctx, dev.ID)
 	return nil

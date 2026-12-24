@@ -1704,6 +1704,13 @@ type ResetPasswordRequest struct {
 	Token       string `json:"token"`
 }
 
+// ResetPasswordResponse defines model for ResetPasswordResponse.
+type ResetPasswordResponse struct {
+	// DeviceKeys Only if the person has to know something about the device keys of the collaboration. `locked`: they are locked, and only the old password opens them. `take_over_failed`: they are still open, but could not be protected with the new password; after the next start of the app only the old password opens them. `unsaved`: they may be lost once the app is closed, so the password should be reset again before. `unknown`: it is not known whether the old password protects them.
+	DeviceKeys *string `json:"deviceKeys,omitempty"`
+	Message    string  `json:"message"`
+}
+
 // RevokeDeviceRequest defines model for RevokeDeviceRequest.
 type RevokeDeviceRequest struct {
 	// AcceptedLostScopes The data areas the person was shown and accepted to lose the
@@ -6874,7 +6881,7 @@ type ResetPasswordResponseObject interface {
 	VisitResetPasswordResponse(w http.ResponseWriter) error
 }
 
-type ResetPassword200JSONResponse MessageResponse
+type ResetPassword200JSONResponse ResetPasswordResponse
 
 func (response ResetPassword200JSONResponse) VisitResetPasswordResponse(w http.ResponseWriter) error {
 

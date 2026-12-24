@@ -136,7 +136,14 @@
         "tokenExpired": "The password reset link has expired. Please request a new one.",
         "tokenInvalid": "The password reset link is invalid.",
         "genericError": "An error occurred while resetting your password.",
-        "missingToken": "No valid reset token found. Please request a new reset link."
+        "missingToken": "No valid reset token found. Please request a new reset link.",
+        "requestNewLink": "Request a new link",
+        "deviceKeys": {
+            "locked": "The device keys this computer needs for the collaboration are locked. Your new password does not open them. Log in and check the state under \"Collaboration\". Keep the old password in case it turns up again: only it can open the keys.",
+            "takeOverFailed": "The device keys this computer needs for the collaboration could not be switched to your new password. They are still open, but after the next start of the app only the old password opens them. Do not close the app. Request a new link and reset the password again. Then check the state under \"Collaboration\". Keep the old password in case it turns up again.",
+            "unsaved": "Do not close the app. The device keys this computer needs for the collaboration may not be saved and would then be lost when the app is closed. Check whether the disk is full or write-protected. Then request a new link and reset the password again.",
+            "unknown": "This computer uses the collaboration. It is not known whether your old password protects its device keys. Log in and check the state under \"Collaboration\". Keep the old password in case it turns up again."
+        }
     },
     "setup": {
         "title": "Welcome to Open ClubManager",

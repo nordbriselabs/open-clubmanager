@@ -57,6 +57,9 @@ type API struct {
 	rewrapKeys func(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error)
 	// unlockKeys replaces collab.Unlock in tests; nil in the app.
 	unlockKeys func(ctx context.Context, password string) error
+	// takeOverKeys replaces collab.TakeOverKeys after a password reset in
+	// tests; nil in the app.
+	takeOverKeys func(ctx context.Context, password string) error
 	// passwordMu serialises password changes, so the check of the current
 	// password, the re-encryption of the device keys and the save happen
 	// as one step. The login holds it from the password check until the

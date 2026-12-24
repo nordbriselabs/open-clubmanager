@@ -29,7 +29,7 @@ Das neue Passwort muss mindestens 8 Zeichen lang sein. Nach der Änderung bleibs
 Gibst du das aktuelle Passwort mehrmals falsch ein, wird dein Konto wie bei der Anmeldung für kurze Zeit gesperrt. Warte dann einen Moment und versuche es erneut.
 
 !!! warning "Zusammenarbeit: Passwort schützt den Geräteschlüssel"
-    Wenn die [Zusammenarbeit](../zusammenarbeit/index.md) eingeschaltet ist, schützt dein Passwort auch den Schlüssel dieses Geräts. Merke es dir gut. Änderst du dein Passwort auf der Profilseite, wird der Geräteschlüssel automatisch mit dem neuen Passwort geschützt. Beim **Zurücksetzen** über „Passwort vergessen?“ ist das nicht möglich, weil das alte Passwort fehlt.
+    Wenn die [Zusammenarbeit](../zusammenarbeit/index.md) eingeschaltet ist, schützt dein Passwort auch den Schlüssel dieses Geräts. Merke es dir gut. Änderst du dein Passwort auf der Profilseite, wird der Geräteschlüssel automatisch mit dem neuen Passwort geschützt. Beim **Zurücksetzen** über „Passwort vergessen?“ geht das nur, solange der Schlüssel [noch offen ist](#zurucksetzen-zusammenarbeit).
 
     Selten kann das neue Passwort nicht gespeichert werden, nachdem der Geräteschlüssel schon umgestellt ist, und der Schlüssel lässt sich nicht zurückstellen. Dann meldet die Profilseite, dass das Passwort nicht geändert wurde, der Geräteschlüssel aber schon mit dem neuen Passwort geschützt ist. Du meldest dich weiter mit dem alten Passwort an. Ändere das Passwort dann gleich noch einmal auf **dasselbe neue Passwort**; danach passen Anmeldung und Geräteschlüssel wieder zusammen.
 
@@ -38,6 +38,17 @@ Gibst du das aktuelle Passwort mehrmals falsch ein, wird dein Konto wie bei der 
 Über **Passwort vergessen?** kannst du dir einen Link zum Zurücksetzen per E-Mail schicken lassen. Das funktioniert nur, wenn für Open ClubManager ein E-Mail-Versand (SMTP) eingerichtet ist – bei einer normalen Desktop-Installation ist das in der Regel **nicht** der Fall.
 
 Der Link gilt eine Stunde und nur einmal; forderst du einen neuen an, wird der alte ungültig. Nach dem Zurücksetzen werden alle bestehenden Anmeldungen dieses Kontos beendet.
+
+### Zurücksetzen, wenn ihr zusammenarbeitet { #zurucksetzen-zusammenarbeit }
+
+Schützt dein altes Passwort den Geräteschlüssel, kommt es darauf an, ob er offen ist:
+
+- **Offen:** Du hast dich seit dem letzten Start der App schon einmal angemeldet. Dann schützt nach dem Zurücksetzen dein neues Passwort den Schlüssel. Beende die App deshalb nicht, bevor du das Passwort zurückgesetzt hast.
+- **Gesperrt:** Das neue Passwort gilt für die Anmeldung, öffnet den Schlüssel aber nicht. Auf diesem Computer lassen sich die Vereinsdaten dann nicht ändern, und nichts wird abgeglichen. Bewahre das alte Passwort auf, falls es wieder auftaucht: Nur damit lässt sich der Schlüssel öffnen.
+
+Stimmt etwas mit dem Schlüssel nicht, steht das nach dem Zurücksetzen auf der Seite. Prüfe dann nach dem Anmelden den Stand unter **Zusammenarbeit**. Rät die Seite, die App **nicht zu beenden**, ist der Schlüssel noch offen, konnte aber nicht mit dem neuen Passwort gespeichert werden. Prüfe, ob der Datenträger voll oder schreibgeschützt ist, fordere einen neuen Link an und setze das Passwort noch einmal zurück.
+
+### Ohne E-Mail-Versand
 
 Ohne E-Mail-Versand gilt:
 
