@@ -63,7 +63,8 @@ var (
 	// ErrKeysPassphraseUnknown is returned by ChangePassphrase when the keys
 	// were re-encrypted with the new passphrase, could not be read back, and
 	// the old protection could not be restored either: the key file may now
-	// need the new passphrase, or may be unreadable.
+	// need the new passphrase, or may be unreadable. TakeOverKeys returns it
+	// also if there was no key file and none could be written.
 	ErrKeysPassphraseUnknown = errors.New("collab: device keys may be protected with the new passphrase")
 )
 

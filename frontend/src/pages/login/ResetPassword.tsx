@@ -9,9 +9,18 @@ import {
 } from '@mui/material';
 import { Visibility, VisibilityOff } from '@mui/icons-material';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { resetPassword } from '../../api/authentication';
+import { ResetDeviceKeys, resetPassword } from '../../api/authentication';
 import { useTranslation } from 'react-i18next';
 import AuthLayout from '../../components/auth/AuthLayout';
+
+function deviceKeysText(keys: ResetDeviceKeys): string {
+    switch (keys) {
+        case 'locked': return 'resetPassword.deviceKeys.locked';
+        case 'take_over_failed': return 'resetPassword.deviceKeys.takeOverFailed';
+        case 'unsaved': return 'resetPassword.deviceKeys.unsaved';
+        default: return 'resetPassword.deviceKeys.unknown';
+    }
+}
 
 const ResetPassword: React.FC = () => {
     const { t } = useTranslation();
@@ -24,6 +33,7 @@ const ResetPassword: React.FC = () => {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
+    const [deviceKeys, setDeviceKeys] = useState<ResetDeviceKeys | undefined>();
     const [loading, setLoading] = useState(false);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -43,7 +53,8 @@ const ResetPassword: React.FC = () => {
 
         setLoading(true);
         try {
-            await resetPassword(token, newPassword);
+            const result = await resetPassword(token, newPassword);
+            setDeviceKeys(result.deviceKeys);
             setSuccess(true);
         } catch (e) {
             const message = e instanceof Error ? e.message : '';
@@ -58,6 +69,9 @@ const ResetPassword: React.FC = () => {
             setLoading(false);
         }
     };
+
+    // The keys are still open then, so another reset can save them.
+    const resetAgain = deviceKeys === 'unsaved' || deviceKeys === 'take_over_failed';
 
     if (!token) {
         return (
@@ -77,7 +91,15 @@ const ResetPassword: React.FC = () => {
             {success ? (
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
                     <Alert severity="success">{t('resetPassword.successMessage')}</Alert>
-                    <Button variant="contained" fullWidth size="large" onClick={() => navigate('/login')}>
+                    {deviceKeys && (
+                        <Alert severity={deviceKeys === 'unsaved' ? 'error' : 'warning'}>{t(deviceKeysText(deviceKeys))}</Alert>
+                    )}
+                    {resetAgain && (
+                        <Button variant="contained" fullWidth size="large" onClick={() => navigate('/forgot-password')}>
+                            {t('resetPassword.requestNewLink')}
+                        </Button>
+                    )}
+                    <Button variant={resetAgain ? 'text' : 'contained'} fullWidth size="large" onClick={() => navigate('/login')}>
                         {t('resetPassword.backToLogin')}
                     </Button>
                 </Box>
