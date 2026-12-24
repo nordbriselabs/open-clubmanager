@@ -340,7 +340,16 @@
                 "city": "City"
             }
         },
+        "loadFailed": "The member could not be loaded.",
+        "reloadFailed": "Saved. But the member list could not be loaded again and may show old data.",
+        "changed": {
+            "nothingSaved": "This member was changed in the meantime, for example through the household or the synchronization. Nothing was saved, your entries are still here.",
+            "partly": "This member was changed in the meantime, for example through the household or the synchronization. Only the mandate reference and the fee model were saved. Your other entries are still here.",
+            "reloadHint": "If you load the current state, your entries are lost. Note down first what you want to keep.",
+            "reload": "Load current state"
+        },
         "saveErrors": {
+            "changedImport": "The member was changed in the meantime. The row was not imported, import it again.",
             "duplicate": "Member number or email address is already taken.",
             "bankData": "Only an account with the role “Administrator” or “Treasurer” can enter bank details. Nothing was saved.",
             "generic": "Member could not be saved: {{message}}"
@@ -1314,6 +1323,7 @@
             "stepUsage": "Usage"
         },
         "errors": {
+            "MEMBER_CHANGED": "The member was changed in the meantime. Nothing was saved. Check the data and try again.",
             "WRONG_PASSWORD": "The password is not correct.",
             "LOCAL_DATA": "There is already club data on this device.",
             "CLUB_EXISTS": "There is already a club in this folder. Choose “I have an invite” to join it.",

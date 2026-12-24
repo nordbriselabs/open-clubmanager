@@ -1,6 +1,6 @@
 import {Backdrop, Box, CircularProgress, IconButton, Tooltip, Typography} from "@mui/material";
 import {useTranslation} from "react-i18next";
-import React, {useEffect, useMemo, useState} from "react";
+import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {ClubSection, Group, Member, Role, canEditData} from "../../api/types";
 import {useAuth} from "../../context/AuthContext";
 import {usePermission} from "../../context/CollaborationContext";
@@ -8,7 +8,7 @@ import {Delete, FileDownload, FileUpload} from "@mui/icons-material";
 import DataExportButton from "./DataExportButton";
 import {EditMemberDialog} from "./EditMemberDialog";
 import EditIcon from '@mui/icons-material/Edit';
-import {createMember, deleteMembers, updateMember} from "../../api/members";
+import {createMember, deleteMembers, fetchMember, isMemberChanged, isMemberData, updateMember} from "../../api/members";
 import {fetchRoles, createRole} from "../../api/roles";
 import {fetchGroups, createGroup} from "../../api/groups";
 import {fetchSections, createSection} from "../../api/sections";
@@ -35,14 +35,16 @@ type MemberTableProps = {
     members: Member[];
     onMemberUpdated: (newMember: Member) => void;
     onMembersDeleted: (deletedMember: Member[]) => void;
+    /** Called after members were saved, which can change other members too. */
+    onSaved: () => void;
     /** Opens the edit dialog of this member (deep link), then calls onOpened. */
     openMemberId?: string | null;
     onOpened?: () => void;
 };
 
-/** The fields shown as columns: those of the first member, without the mark for hidden bank data. */
+/** The fields shown as columns: those of the first member, without the marks for the app. */
 const columnKeys = (members: Member[]) =>
-    (Object.keys(members[0] ?? {}) as (keyof Member)[]).filter((key) => key !== "bankDataHidden");
+    (Object.keys(members[0] ?? {}) as (keyof Member)[]).filter(isMemberData);
 
 function getImportMatchValue(member: Partial<Member>, matchField: ImportMatchField): string | null {
     const value = member[matchField];
@@ -59,11 +61,14 @@ function getImportMatchValue(member: Partial<Member>, matchField: ImportMatchFie
     return null;
 }
 
-export default function MemberTable({members, onMemberUpdated, onMembersDeleted, openMemberId, onOpened}: MemberTableProps) {
+export default function MemberTable({members, onMemberUpdated, onMembersDeleted, onSaved, openMemberId, onOpened}: MemberTableProps) {
     const {t} = useTranslation();
     const {appRole} = useAuth();
     const canEdit = canEditData(appRole) && usePermission('membersCore') === 'write';
-    const [editingMember, setEditingMember] = useState<Member | null>(null);
+    // Every opening has its own number, so that opening the same member again
+    // starts a new dialog with its current state.
+    const [editing, setEditing] = useState<{ member: Member; opening: number } | null>(null);
+    const lastOpening = useRef(0);
     const [exportOpened, setExportOpened] = useState<boolean>(false);
     const [deletingMembers, setDeletingMembers] = useState<Member[] | null>(null);
     const [selectedMembers, setSelectedMembers] = useState<Member[] | null>(null);
@@ -77,17 +82,28 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     const keys = useMemo(() => columnKeys(members), [members]);
     const theme = useTheme();
 
-    const openMember = (id: string) => {
-        const m = members.find((x) => x.id === id);
-        if (m) setEditingMember(m);
+    // Opens a member with its current state: the list can be out of date, e.g.
+    // after a synchronization. Rejects when it cannot be loaded.
+    const loadAndOpen = useCallback(async (id: string) => {
+        const opening = ++lastOpening.current;
+        const member = await fetchMember(id);
+        if (opening === lastOpening.current) setEditing({member, opening});
+    }, []);
+
+    const openMember = useCallback((id: string) => {
+        loadAndOpen(id).catch(() => addNotification(t("members.loadFailed")));
+    }, [loadAndOpen, addNotification, t]);
+
+    const closeDialog = (opening: number) => {
+        lastOpening.current++; // drops a member that is still being loaded
+        setEditing((current) => current?.opening === opening ? null : current);
     };
 
     useEffect(() => {
-        if (!openMemberId || members.length === 0) return;
-        const m = members.find((x) => x.id === openMemberId);
-        if (m) setEditingMember(m);
+        if (!openMemberId) return;
+        openMember(openMemberId);
         onOpened?.();
-    }, [openMemberId, members, onOpened]);
+    }, [openMemberId, openMember, onOpened]);
 
     const columnDefs: GridColDef[] = useMemo(() => {
         const getCellRenderer = (key: keyof Member) => {
@@ -145,7 +161,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
 
     const handleEditMember = () => {
         if (selectedMembers?.length === 1) {
-            setEditingMember(selectedMembers[0])
+            openMember(selectedMembers[0].id);
         }
     }
 
@@ -157,10 +173,11 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         setExportOpened(true);
     }
 
-    const handleSaveEdit = async (updated: Member) => {
+    const handleSaveEdit = async (updated: Member, opening: number) => {
         const updatedMember = await updateMember(updated);
         onMemberUpdated(updatedMember);
-        setEditingMember(null);
+        closeDialog(opening);
+        onSaved();
     };
 
     async function resolveEntityIds<T extends { id: string; name: string }>(
@@ -198,6 +215,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         if (problems) {
             return Object.entries(problems).map(([field, problem]) => `${field}: ${problemText(t, field, problem!)}`).join("; ");
         }
+        if (isMemberChanged(e)) return t("members.saveErrors.changedImport");
         if (isAxiosError(e)) {
             if (e.response?.status === 409) return t("members.saveErrors.duplicate");
             if (e.response?.data?.code === "BANK_DATA_FORBIDDEN") return t("members.saveErrors.bankData");
@@ -264,7 +282,13 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                 );
 
                 if (matchValue && existingMap.has(matchValue)) {
-                    const existing = existingMap.get(matchValue)!;
+                    // Columns that are not mapped keep the value the member has
+                    // now, not the one of the list or of an earlier row: a
+                    // household shares address and bank details.
+                    const existing = await fetchMember(existingMap.get(matchValue)!.id);
+                    if (getImportMatchValue(existing, matchField) !== matchValue) {
+                        throw new Error(t("members.saveErrors.changedImport"));
+                    }
                     // When a field is not mapped (undefined), preserve the existing associations
                     const mergedRoleIds = member.roles !== undefined ? roleIds : (existing.roles?.map(r => r.id) || []);
                     const mergedGroupIds = member.groups !== undefined ? groupIds : (existing.groups?.map(g => g.id) || []);
@@ -294,6 +318,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         }
         setImportProgress(100);
         setImportInProgress(false);
+        onSaved();
         if (failures.length > 0) {
             addNotification(t("members.dialogs.import.errors", {count: failures.length, total: max, rows: failures.join(", ")}));
         }
@@ -373,13 +398,14 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
 
                 </div>
             </Box>
-            {editingMember && (
+            {editing && (
                 <EditMemberDialog
-                    key={editingMember.id}
-                    member={editingMember!}
+                    key={editing.opening}
+                    member={editing.member}
                     onOpenMember={openMember}
-                    onClose={() => setEditingMember(null)}
-                    onSave={handleSaveEdit}
+                    onReload={() => loadAndOpen(editing.member.id)}
+                    onClose={() => closeDialog(editing.opening)}
+                    onSave={(updated) => handleSaveEdit(updated, editing.opening)}
                 />
             )}
             {deletingMembers && (

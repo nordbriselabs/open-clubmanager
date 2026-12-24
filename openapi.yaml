@@ -453,6 +453,8 @@ components:
           type: string
         versionToken:
           type: string
+          description: >-
+            Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. Without the right to bank data it does not depend on them.
         number:
           type: integer
         firstName:
@@ -671,6 +673,8 @@ components:
           properties:
             expectedVersionToken:
               type: string
+              description: >-
+                The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
           required: [expectedVersionToken]
           additionalProperties: false
 
@@ -3138,6 +3142,8 @@ paths:
     put:
       tags: [members]
       summary: Update a member
+      description: >-
+        Replaces the writable fields of a member. In a household that shares them, the others get the address, and the bank details if this save changes them. Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address.
       operationId: updateMember
       security:
         - bearerAuth: []

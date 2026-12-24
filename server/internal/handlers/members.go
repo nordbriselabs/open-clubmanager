@@ -123,6 +123,12 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 		writeMemberDecodeError(w, err)
 		return
 	}
+	if req.ExpectedVersionToken == "" {
+		code := "VERSION_TOKEN_REQUIRED"
+		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Code: &code,
+			Error: "expectedVersionToken is missing: send the versionToken of the member as it was loaded; nothing was saved"})
+		return
+	}
 
 	in := memberInput(req.Number, req.FirstName, req.LastName, req.Email, req.Birthday, req.Gender, req.EntryDate, req.ExitDate,
 		req.Comment, req.Phone, req.PhoneMobile, req.Street, req.PostalCode, req.City, req.State,
@@ -142,6 +148,7 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 	if !bankVisible && !a.leaveOutBank(w, r, &in) {
 		return
 	}
+	in.Expected = &store.MemberVersion{Token: req.ExpectedVersionToken, Bank: bankVisible}
 	member, err := st.UpdateMember(r.Context(), id, in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to update member")
@@ -313,10 +320,12 @@ func memberInput(number int, firstName, lastName string, email openapi_types.Ema
 }
 
 // toAPIMember maps a member for a response. Without bankVisible (mayReadBank)
-// the bank data is left out and the response says so.
+// the bank data is left out, also of the version token, and the response says so.
 func toAPIMember(m store.Member, bankVisible bool) openapi.Member {
+	token := m.VersionToken(bankVisible)
 	out := openapi.Member{
-		Id: m.ID, Number: m.Number, FirstName: m.FirstName, LastName: m.LastName,
+		VersionToken: &token,
+		Id:           m.ID, Number: m.Number, FirstName: m.FirstName, LastName: m.LastName,
 		Birthday: m.Birthday, EntryDate: m.EntryDate, ExitDate: m.ExitDate, Comment: m.Comment,
 		Phone: m.Contact.Phone, PhoneMobile: m.Contact.PhoneMobile, Street: m.Contact.Street,
 		PostalCode: m.Contact.PostalCode, City: m.Contact.City, State: m.Contact.State,

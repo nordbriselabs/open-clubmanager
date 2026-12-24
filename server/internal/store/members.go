@@ -30,6 +30,9 @@ type Member struct {
 	Sections  []NamedEntity
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// The nullable columns as stored, for VersionToken; bank details apart.
+	stored, storedBank []sql.NullString
 }
 
 // MemberContact is the members.contact part of a member.
@@ -77,6 +80,11 @@ func (b MemberBank) Empty() bool {
 // MemberInput holds the writable fields of a member. A nil id slice leaves the
 // corresponding links unchanged on update.
 type MemberInput struct {
+	// Expected is the state an update was made for: if the member has another
+	// one now, the update fails with ErrMemberChanged. Nil updates any state;
+	// the API always sets it. CreateMember ignores it.
+	Expected *MemberVersion
+
 	Number    int
 	FirstName string
 	LastName  string
@@ -156,6 +164,9 @@ func scanMember(row scanner) (Member, error) {
 		AccountHolder: nullStr(holder), IBAN: nullStr(iban), BIC: nullStr(bic), BankName: nullStr(bankName),
 		SEPAMandateDate: nullTime(mandate),
 	}
+	m.stored = []sql.NullString{birthday, gender, entryDate, exitDate, comment,
+		email, phone, phoneMobile, street, postalCode, city, state}
+	m.storedBank = []sql.NullString{holder, iban, bic, bankName, mandate}
 	m.Roles, m.Groups, m.Sections = []NamedEntity{}, []NamedEntity{}, []NamedEntity{}
 	return m, nil
 }
@@ -199,7 +210,7 @@ func (s *Store) ListMembers(ctx context.Context, f MemberFilter) ([]Member, int,
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	if err := s.loadMemberLinks(ctx, members); err != nil {
+	if err := loadMemberLinks(ctx, s.db, members); err != nil {
 		return nil, 0, err
 	}
 	return members, total, nil
@@ -207,19 +218,11 @@ func (s *Store) ListMembers(ctx context.Context, f MemberFilter) ([]Member, int,
 
 // GetMember returns a live member with its links.
 func (s *Store) GetMember(ctx context.Context, id string) (Member, error) {
-	m, err := scanMember(s.db.QueryRowContext(ctx, memberSelect+` AND m.id = ?`, id))
-	if err != nil {
-		return m, err
-	}
-	list := []Member{m}
-	if err := s.loadMemberLinks(ctx, list); err != nil {
-		return m, err
-	}
-	return list[0], nil
+	return loadMember(ctx, s.db, id)
 }
 
 // loadMemberLinks fills Roles, Groups and Sections of the given members.
-func (s *Store) loadMemberLinks(ctx context.Context, members []Member) error {
+func loadMemberLinks(ctx context.Context, q queryer, members []Member) error {
 	if len(members) == 0 {
 		return nil
 	}
@@ -232,7 +235,7 @@ func (s *Store) loadMemberLinks(ctx context.Context, members []Member) error {
 	for _, k := range []NamedKind{Roles, Groups, Sections} {
 		// All links of a member are in one block, so they stay in order.
 		for part := range slices.Chunk(ids, listBlock) {
-			rows, err := s.db.QueryContext(ctx,
+			rows, err := q.QueryContext(ctx,
 				`SELECT l.member_id, e.id, e.name FROM `+k.linkTable+` l
 				 JOIN `+k.table+` e ON e.id = l.`+k.linkCol+` AND e.deleted_at IS NULL
 				 WHERE l.deleted_at IS NULL AND l.member_id IN (`+placeholders(len(part))+`)
@@ -328,11 +331,17 @@ func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
 // says nothing about (MemberInput.KeepBank) count as matching.
 //
 // In a household that shares them, the others get the address, and the bank
-// details if this save changes them.
+// details if this save changes them. MemberInput.Expected keeps a save made
+// for an older state from bringing that state back.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		if in.Expected != nil {
+			if err := checkMemberVersion(w, id, *in.Expected, !in.keepsAllBank()); err != nil {
+				return err
+			}
+		}
 		if err := validateMemberUpdate(w, id, in); err != nil {
 			return err
 		}

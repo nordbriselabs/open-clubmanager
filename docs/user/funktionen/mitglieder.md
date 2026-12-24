@@ -44,6 +44,9 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 !!! info "Eingaben prüfen"
     Beim Speichern prüft Open ClubManager die Angaben und markiert fehlerhafte Felder direkt im Dialog: Vor- und Nachname sind Pflicht, die Mitgliedsnummer muss mindestens 1 sein, die IBAN muss zur Länge ihres Landes passen und eine stimmige Prüfziffer haben (Leerzeichen und Kleinbuchstaben sind egal), eine BIC muss 8 oder 11 Zeichen haben, der Austritt darf nicht vor dem Eintritt und der Geburtstag nicht in der Zukunft liegen. Texte sind in der Länge begrenzt (Namen 100, Kommentar 2000 Zeichen).
 
+!!! info "„Dieses Mitglied wurde inzwischen geändert“"
+    Open ClubManager speichert nicht, wenn sich ein Mitglied seit dem Öffnen des Dialogs geändert hat, zum Beispiel weil sein Haushalt eine neue Adresse oder Bankverbindung bekommen hat oder der Abgleich neue Daten gebracht hat. So überschreibst du keine neueren Angaben mit alten. Deine Eingaben bleiben im Dialog stehen. Notiere dir, was du übernehmen willst, klicke auf **Aktuellen Stand laden** (deine Eingaben gehen dabei verloren), trage die Änderung noch einmal ein und speichere.
+
 !!! info "Mitgliedsnummern"
     Mitgliedsnummern und E-Mail-Adressen müssen eindeutig sein. Bei der [Zusammenarbeit](../zusammenarbeit/index.md) kann es passieren, dass zwei Personen gleichzeitig dieselbe Nummer vergeben – das wird dann unter [Klärungsbedarf](../zusammenarbeit/konflikte.md) angezeigt.
 

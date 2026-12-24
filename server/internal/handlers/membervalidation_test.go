@@ -99,7 +99,8 @@ func TestMemberValidation(t *testing.T) {
 	}
 
 	path := "/api/v2/members/" + created.Id
-	if code, resp := send(http.MethodPut, path, valid(map[string]any{"lastName": "", "iban": "DE89370400440532013001"})); code != http.StatusBadRequest ||
+	if code, resp := send(http.MethodPut, path, valid(map[string]any{"lastName": "", "iban": "DE89370400440532013001",
+		"expectedVersionToken": memberToken(t, h, path)})); code != http.StatusBadRequest ||
 		fieldCodes(resp) != "lastName:required,iban:checksum" {
 		t.Errorf("update: %d %s", code, fieldCodes(resp))
 	}
@@ -110,6 +111,7 @@ func TestMemberValidation(t *testing.T) {
 	// No gender in an update clears it; an empty one too.
 	for _, body := range []map[string]any{valid(map[string]any{"gender": "male"}), valid(map[string]any{"gender": ""}), valid(map[string]any{"gender": "diverse"}), valid(nil)} {
 		var updated openapi.Member
+		body["expectedVersionToken"] = memberToken(t, h, path)
 		if code := doJSON(t, h, http.MethodPut, path, body, &updated); code != http.StatusOK {
 			t.Fatalf("update with %v: %d", body, code)
 		}
@@ -119,7 +121,7 @@ func TestMemberValidation(t *testing.T) {
 		}
 	}
 	// A valid update of a missing member is still a 404.
-	if code := doJSON(t, h, http.MethodPut, "/api/v2/members/missing", valid(nil), nil); code != http.StatusNotFound {
+	if code := doJSON(t, h, http.MethodPut, "/api/v2/members/missing", valid(map[string]any{"expectedVersionToken": "x"}), nil); code != http.StatusNotFound {
 		t.Errorf("update missing member: %d", code)
 	}
 }

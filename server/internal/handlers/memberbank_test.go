@@ -201,7 +201,8 @@ func TestMemberBankDataByRole(t *testing.T) {
 			if !canEditData(role) {
 				return
 			}
-			body := jsonObject{"number": 1, "firstName": "Amazing", "lastName": "Hopper", "email": "grace@example.org"}
+			body := jsonObject{"number": 1, "firstName": "Amazing", "lastName": "Hopper", "email": "grace@example.org",
+				"expectedVersionToken": b.version(role, id)}
 			checkBank(t, "update", b.must(role, http.MethodPut, path, body), visible)
 
 			create := jsonObject{"number": 2, "firstName": "Ada", "lastName": "Lovelace", "email": "ada@example.org"}
@@ -233,12 +234,12 @@ func TestMemberBankDataOnDeviceWithoutAccess(t *testing.T) {
 		}
 		shown := b.must(role, http.MethodGet, path, nil)
 		checkBank(t, string(role)+" single member", shown, false)
-		checkBank(t, string(role)+" update", b.must(role, http.MethodPut, path, shown), false)
+		checkBank(t, string(role)+" update", b.must(role, http.MethodPut, path, expectLoaded(shown)), false)
 	}
 
 	// Sending the stored value back does not confirm it.
 	for _, iban := range []string{memberBankFields["iban"], changedIBAN} {
-		body := b.must(openapi.ADMIN, http.MethodGet, path, nil)
+		body := expectLoaded(b.must(openapi.ADMIN, http.MethodGet, path, nil))
 		body["iban"] = iban
 		rec := b.send(openapi.ADMIN, http.MethodPut, path, body)
 		if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.String()) != "READ_ONLY_AREA" {
@@ -289,7 +290,7 @@ func TestSecretarySaveKeepsBankData(t *testing.T) {
 			before := b.bankRows()
 			b.clearOutbox()
 
-			member := b.must(openapi.SECRETARY, http.MethodGet, path, nil)
+			member := expectLoaded(b.must(openapi.SECRETARY, http.MethodGet, path, nil))
 			for k := range memberBankFields {
 				delete(member, k)
 			}
@@ -318,11 +319,11 @@ func TestSecretarySaveKeepsBankData(t *testing.T) {
 // stay as stored; a single field sent along changes only itself.
 func TestMissingBankFieldsStayAfterRoleChange(t *testing.T) {
 	b := newMemberBankAPI(t, true)
-	_, path := b.member(1, "Grace")
+	id, path := b.member(1, "Grace")
 	before := b.bankRows()
 	b.clearOutbox()
 
-	member := b.must(openapi.SECRETARY, http.MethodGet, path, nil)
+	member :=expectLoaded(b.must(openapi.SECRETARY, http.MethodGet, path, nil))
 	for k := range memberBankFields {
 		delete(member, k)
 	}
@@ -335,8 +336,8 @@ func TestMissingBankFieldsStayAfterRoleChange(t *testing.T) {
 		t.Errorf("%d changes of bank data recorded, want 0", n)
 	}
 
-	member["iban"] = changedIBAN
-	saved := b.must(openapi.TREASURER, http.MethodPut, path, member)
+	member["iban"], member["expectedVersionToken"] = changedIBAN, b.version(openapi.TREASURER, id)
+	saved :=b.must(openapi.TREASURER, http.MethodPut, path, member)
 	for field, want := range memberBankFields {
 		if field == "iban" {
 			want = changedIBAN
@@ -355,7 +356,7 @@ func TestBankRolesChangeAndClearBankData(t *testing.T) {
 			b := newMemberBankAPI(t, true)
 			id, path := b.member(1, "Grace")
 
-			member := b.must(role, http.MethodGet, path, nil)
+			member := expectLoaded(b.must(role, http.MethodGet, path, nil))
 			member["iban"], member["bic"] = changedIBAN, ""
 			got := b.must(role, http.MethodPut, path, member)
 			if got["iban"] != changedIBAN || got["bic"] != nil || got["accountHolder"] != memberBankFields["accountHolder"] {
@@ -365,6 +366,7 @@ func TestBankRolesChangeAndClearBankData(t *testing.T) {
 			for k := range memberBankFields {
 				member[k] = nil
 			}
+			member["expectedVersionToken"] = got["versionToken"]
 			got = b.must(role, http.MethodPut, path, member)
 			for k := range memberBankFields {
 				if got[k] != nil {
@@ -382,7 +384,7 @@ func TestBankRolesChangeAndClearBankData(t *testing.T) {
 			// Values cleared before do not come back with a single field.
 			delete(member, "accountHolder")
 			delete(member, "bic")
-			member["iban"] = changedIBAN
+			member["iban"], member["expectedVersionToken"] = changedIBAN, got["versionToken"]
 			got = b.must(role, http.MethodPut, path, member)
 			if got["iban"] != changedIBAN || got["accountHolder"] != nil || got["bic"] != nil {
 				t.Errorf("after entering an IBAN again: %v", got)
@@ -442,7 +444,8 @@ func TestMandateReferenceNeedsBankRole(t *testing.T) {
 // with 403, whether or not they match the stored values, and nothing is saved.
 func TestFilledBankFieldsNeedBankRole(t *testing.T) {
 	b := newMemberBankAPI(t, true)
-	_, path := b.member(1, "Grace")
+	id, path := b.member(1, "Grace")
+	token := b.version(openapi.SECRETARY, id)
 	before := b.bankRows()
 	b.clearOutbox()
 	members, audits := countRows(t, b.conn, "members"), countRows(t, b.conn, "audit_log")
@@ -454,14 +457,16 @@ func TestFilledBankFieldsNeedBankRole(t *testing.T) {
 		}
 	}
 	for field, value := range memberBankFields {
-		body := jsonObject{"number": 1, "firstName": "Amazing Grace", "lastName": "Hopper", "email": "grace@example.org", field: value}
+		body := jsonObject{"number": 1, "firstName": "Amazing Grace", "lastName": "Hopper", "email": "grace@example.org",
+			"expectedVersionToken": token, field: value}
 		check("update with stored "+field, b.send(openapi.SECRETARY, http.MethodPut, path, body))
 		body["number"], body["email"] = 2, "new@example.org"
 		check("create with "+field, b.send(openapi.SECRETARY, http.MethodPost, "/api/v2/members", body))
 	}
 	for _, value := range []string{changedIBAN, "DE00"} {
 		// The JSON decoder ignores the case of the names, so does the check.
-		body := jsonObject{"number": 1, "firstName": "Amazing Grace", "lastName": "Hopper", "email": "grace@example.org", "IBAN": value}
+		body := jsonObject{"number": 1, "firstName": "Amazing Grace", "lastName": "Hopper", "email": "grace@example.org",
+			"expectedVersionToken": token, "IBAN": value}
 		check("update with IBAN "+value, b.send(openapi.SECRETARY, http.MethodPut, path, body))
 	}
 

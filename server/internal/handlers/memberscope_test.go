@@ -76,6 +76,7 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 	lockClub(t, conn)
 	path := "/api/v2/members/" + id
 	delete(body, "iban") // the locked device does not get bank data (#643)
+	body["expectedVersionToken"] = memberToken(t, h, path)
 
 	var got openapi.Member
 	if code := doJSON(t, h, http.MethodPut, path, body, &got); code != http.StatusOK {
@@ -123,6 +124,7 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 // If the permissions cannot be read, saving a member fails closed with 503.
 func TestUpdateMemberFailsClosedOnStatusError(t *testing.T) {
 	conn, h, body, id := memberScopeSetup(t)
+	body["expectedVersionToken"] = memberToken(t, h, "/api/v2/members/"+id)
 	if _, err := conn.Exec(`DROP TABLE sync_club`); err != nil {
 		t.Fatal(err)
 	}

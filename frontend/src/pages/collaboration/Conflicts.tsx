@@ -3,7 +3,7 @@ import { Alert, Box, Button, CircularProgress, Paper, Stack, TextField, Typograp
 import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
 import { useTranslation } from 'react-i18next';
 import { listConflicts, SyncConflict } from '../../api/collaboration';
-import { fetchMembers, updateMember } from '../../api/members';
+import { fetchMembers, isMemberChanged, updateMember } from '../../api/members';
 import { withoutBankData } from '../../api/memberBank';
 import { useBankPermission } from '../../hooks/useBankPermission';
 import { fetchGroups, updateGroup } from '../../api/groups';
@@ -85,6 +85,9 @@ export default function Conflicts() {
             await load();
             refresh();
         } catch (e) {
+            // The member was changed in the meantime: show the current state, so
+            // that saving again works.
+            if (isMemberChanged(e)) await load();
             setError(errorText(e));
         }
     };

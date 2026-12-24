@@ -19,7 +19,7 @@ func TestUpdateMemberKeepsUnknownStoredGender(t *testing.T) {
 	path := "/api/v2/members/" + id
 
 	delete(body, "iban") // the locked device does not get bank data (#643)
-	body["gender"] = "nonbinary"
+	body["gender"], body["expectedVersionToken"] = "nonbinary", memberToken(t, h, path)
 	if rec := doRaw(t, h, http.MethodPut, path, body); rec.Code != http.StatusOK {
 		t.Fatalf("save with unchanged unknown gender = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
