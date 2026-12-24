@@ -271,7 +271,10 @@
             "tooltip": "Attribuer des membres",
             "search": "Rechercher des membres…",
             "noMembers": "Aucun membre trouvé.",
-            "selected": "{{count}} membre(s) sélectionné(s)"
+            "selected": "{{count}} membre(s) sélectionné(s)",
+            "loadFailed": "Impossible de charger les membres et leurs attributions.",
+            "retry": "Réessayer",
+            "saveFailed": "Impossible d'enregistrer les attributions. Votre sélection est conservée."
         },
         "groups": {
             "title": "Gestion des groupes",

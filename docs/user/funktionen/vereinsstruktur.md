@@ -26,4 +26,6 @@ Wähle oben den Reiter (Gruppen, Rollen oder Abteilungen) und klicke auf **Neue 
 
 Klicke beim Eintrag auf das Personen-Symbol (**Mitglieder zuweisen**). Suche die Mitglieder und setze Häkchen – so ordnest du viele Mitglieder auf einmal zu. Einzelne Zuordnungen kannst du auch im [Mitglieder-Dialog](mitglieder.md) unter **Vereinsverwaltung** ändern.
 
+Können die Mitglieder oder ihre Zuordnungen nicht geladen werden, zeigt das Fenster eine Meldung, und **Speichern** ist gesperrt. Mit **Erneut versuchen** lädst du sie neu. Klappt das Speichern nicht, bleibt das Fenster mit deiner Auswahl offen.
+
 Gruppen, Abteilungen und Rollen werden auch als **Zielgruppe** von [Terminen](termine.md) und bei der Zuständigkeit von [Aufgaben](aufgaben.md) verwendet.

@@ -26,4 +26,6 @@ Choose the tab at the top (groups, roles or sections) and click **Create New …
 
 Click the people icon (**Assign members**) on an entry. Search for members and tick them, so you can assign many members at once. Single assignments can also be changed in the [member dialog](mitglieder.md) under **Club Entities**.
 
+If the members or their assignments can't be loaded, the window shows a message and **Save** is locked. Click **Try again** to load them again. If saving fails, the window stays open with your selection.
+
 Groups, sections and roles are also used as the **audience** of [events](termine.md) and for assigning [tasks](aufgaben.md).
