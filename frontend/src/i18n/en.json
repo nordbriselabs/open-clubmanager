@@ -807,6 +807,14 @@
             "write": "change"
         },
         "readOnly": "Read only – your role: {{role}}",
+        "adminNeeded": {
+            "local": "The club data is only on this device. Only an account with the role “Administrator” can turn on collaboration, join a club or restore it with the emergency key.",
+            "joining": "This device is waiting for the board to approve its request to join. Only an account with the role “Administrator” can see the safety code or cancel the join.",
+            "creating": "Setting up the club was not finished. An account with the role “Administrator” has to undo it. The data is still there, but it is only shown again after that.",
+            "recovering": "The recovery with the emergency key is not finished yet. An account with the role “Administrator” has to start it again. Until then the app shows no club data on this device.",
+            "requests": "Someone wants to join the club. An account with the role “Administrator” has to handle the request.",
+            "kit": "On this device, only an account with the role “Administrator” can use the emergency key."
+        },
         "creating": {
             "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
             "oldKey": "The new club gets a new emergency key. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.",
@@ -827,6 +835,8 @@
             "offline": "Storage location not reachable – {{count}} changes waiting. You can keep working.",
             "attention": "Please have a look",
             "locked": "Locked – log in with the account that set up collaboration.",
+            "lockedByYou": "Locked – log out and in again to unlock collaboration. Do not close the app in between.",
+            "lockedBy": "Locked – only the account {{account}} can unlock collaboration. Log in with it first and then with your own account again. Do not close the app in between.",
             "joining": "Waiting for your request to be approved",
             "recovering": "The recovery with the emergency key is not finished yet. Start it again, with the same emergency key and the same folder. Until then the app shows no club data on this device.",
             "revoked": "This device was removed from the club. It no longer receives new data.",
@@ -1324,7 +1334,6 @@
             "LAST_ADMIN": "There must always be at least one device with the Board role.",
             "REVOKE_LOSES_CHANGES": "The device was not removed because changes would or could be lost. Open “Remove device” again: it shows which areas are affected.",
             "ROLE_LOSES_WRITE": "With this role the device could change less than now. The role was not changed. This is only possible by removing the device and inviting it again. First read the section “A role with fewer permissions” under “People & devices” in the user guide, otherwise changes can be lost.",
-            "LOCKED": "Collaboration is locked. Log in with the account that set it up.",
             "NOT_ADMIN": "Only the board may do this.",
             "ADMIN_ACCOUNT_REQUIRED": "Only an account with the role “Administrator” can set up and manage collaboration. Nothing was changed.",
             "SYNC_BLOCKED": "After restoring a backup or switching the database, sync is blocked. Nothing was changed. To lift the block, restore the copy from before the restore or choose the previous database file again.",

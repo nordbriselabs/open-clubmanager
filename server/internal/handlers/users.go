@@ -231,7 +231,7 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if a.rewrapKeys != nil {
 		rewrap = a.rewrapKeys
 	}
-	rewrapped, err := rewrap(r.Context(), current, req.NewPassword)
+	rewrapped, err := rewrap(a.withAccount(r.Context(), email), current, req.NewPassword)
 	if errors.Is(err, collab.ErrKeysPassphraseUnknown) {
 		log.Printf("change password: re-encrypt collaboration keys: %v; the login keeps the old password, "+
 			"but the collaboration keys may now be protected with the new password", err)

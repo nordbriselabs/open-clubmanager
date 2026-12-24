@@ -798,6 +798,12 @@ type CollaborationStatus struct {
 	// Locked Device keys exist but are locked until the user who set up collaboration logs in.
 	Locked bool `json:"locked"`
 
+	// LockedAccount With `locked`, and only for an account with the app role ADMIN: the
+	// e-mail address of the account whose login unlocks the device keys.
+	// Missing if it is not known: that account has not logged in since the
+	// app records it, its password was reset, or it was deleted.
+	LockedAccount *string `json:"lockedAccount,omitempty"`
+
 	// LostChanges Own ACL changes that lost against a concurrent change and must be redone.
 	LostChanges int `json:"lostChanges"`
 

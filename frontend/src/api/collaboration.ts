@@ -24,6 +24,8 @@ export interface CollaborationStatus {
      */
     mode: 'local' | 'joining' | 'member' | 'revoked' | 'recovering' | 'creating';
     locked: boolean;
+    /** While locked, for administrators only: the account whose login unlocks the device keys, if it is known. */
+    lockedAccount?: string;
     /** Only in local mode: an admin rejected this device's join request. */
     joinRejected?: boolean;
     /** Only in local mode: the join ended because of a foreign challenge in the folder or a database restore. */

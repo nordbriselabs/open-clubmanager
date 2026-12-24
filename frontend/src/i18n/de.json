@@ -807,6 +807,14 @@
             "write": "bearbeiten"
         },
         "readOnly": "Nur lesen – deine Rolle: {{role}}",
+        "adminNeeded": {
+            "local": "Die Vereinsdaten liegen nur auf diesem Gerät. Die Zusammenarbeit einschalten, einem Verein beitreten oder ihn mit dem Notfallschlüssel wiederherstellen kann nur ein Konto mit der Rolle „Administrator“.",
+            "joining": "Dieses Gerät wartet darauf, dass der Vorstand den Beitritt bestätigt. Den Sicherheitscode ansehen oder den Beitritt abbrechen kann nur ein Konto mit der Rolle „Administrator“.",
+            "creating": "Das Einrichten des Vereins ist nicht fertig geworden. Ein Konto mit der Rolle „Administrator“ muss es zurücknehmen. Die Daten sind noch da, werden aber erst danach wieder angezeigt.",
+            "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Ein Konto mit der Rolle „Administrator“ muss sie noch einmal starten. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
+            "requests": "Jemand möchte dem Verein beitreten. Ein Konto mit der Rolle „Administrator“ muss die Anfrage bearbeiten.",
+            "kit": "Den Notfallschlüssel verwenden kann auf diesem Gerät nur ein Konto mit der Rolle „Administrator“."
+        },
         "creating": {
             "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
             "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.",
@@ -827,6 +835,8 @@
             "offline": "Speicherort nicht erreichbar – {{count}} Änderungen warten. Du kannst normal weiterarbeiten.",
             "attention": "Bitte ansehen",
             "locked": "Gesperrt – melde dich mit dem Konto an, mit dem die Zusammenarbeit eingerichtet wurde.",
+            "lockedByYou": "Gesperrt – melde dich ab und wieder an, um die Zusammenarbeit zu entsperren. Beende die App dazwischen nicht.",
+            "lockedBy": "Gesperrt – entsperren kann die Zusammenarbeit nur das Konto {{account}}. Melde dich zuerst damit an und danach wieder mit deinem Konto. Beende die App dazwischen nicht.",
             "joining": "Warte auf Bestätigung deines Beitritts",
             "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie noch einmal, mit demselben Notfallschlüssel und demselben Ordner. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
             "revoked": "Dieses Gerät wurde aus dem Verein entfernt. Es bekommt keine neuen Daten mehr.",
@@ -1324,7 +1334,6 @@
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",
             "REVOKE_LOSES_CHANGES": "Das Gerät wurde nicht entfernt, weil dabei Änderungen verloren gehen oder verloren gehen können. Öffne „Gerät entfernen“ noch einmal: Dort steht, welche Bereiche betroffen sind.",
             "ROLE_LOSES_WRITE": "Mit dieser Rolle dürfte das Gerät weniger bearbeiten als jetzt. Die Rolle wurde nicht geändert. Das geht nur, wenn du das Gerät entfernst und neu einlädst. Lies vorher im Handbuch unter „Personen & Geräte“ den Abschnitt „Rolle mit weniger Rechten“, sonst können Änderungen verloren gehen.",
-            "LOCKED": "Die Zusammenarbeit ist gesperrt. Melde dich mit dem Konto an, mit dem sie eingerichtet wurde.",
             "NOT_ADMIN": "Das darf nur der Vorstand.",
             "ADMIN_ACCOUNT_REQUIRED": "Die Zusammenarbeit einrichten und verwalten kann nur ein Konto mit der Rolle „Administrator“. Es wurde nichts geändert.",
             "SYNC_BLOCKED": "Nach der Wiederherstellung einer Sicherung oder einem Wechsel der Datenbank ist die Synchronisierung gesperrt. Es wurde nichts geändert. Um die Sperre aufzuheben, stelle die Kopie von vor der Wiederherstellung wieder her oder wähle wieder die bisherige Datenbankdatei.",

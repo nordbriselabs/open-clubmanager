@@ -63,16 +63,21 @@ func ClubFolderName(clubName string) string {
 }
 
 // device returns the identity of this installation, for going on with an
-// interrupted recovery. Callers hold s.mu.
+// interrupted recovery. It fails with ErrLocked if another account began it
+// and the keys are not open. Callers hold s.mu.
 func (s *Service) device(ctx context.Context, password string) (*identity.Device, error) {
 	if s.dev != nil {
 		return s.dev, nil
 	}
 	dev, err := identity.Load(ctx, s.conn, s.keyStore(password))
+	if errors.Is(err, identity.ErrWrongPassphrase) {
+		return nil, ErrLocked
+	}
 	if err != nil {
 		return nil, err
 	}
 	s.dev = dev
+	s.rememberKeyAccount(ctx, dev.ID)
 	return dev, nil
 }
 
@@ -88,6 +93,7 @@ func (s *Service) newDevice(ctx context.Context, password string) (*identity.Dev
 	}
 	// The former one is not wiped: a sync that is just ending may use it.
 	s.dev = dev
+	s.rememberKeyAccount(ctx, dev.ID)
 	return dev, nil
 }
 

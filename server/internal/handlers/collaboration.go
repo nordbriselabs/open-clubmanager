@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
@@ -423,13 +425,57 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 	return out
 }
 
+// statusFor is toStatus for the login behind r. Only an admin, who may see the
+// list of accounts anyway, learns which account opens the locked device keys.
+func (a *API) statusFor(r *http.Request, st *collab.Status) openapi.CollaborationStatus {
+	out := toStatus(st)
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok && claims.AppRole == openapi.ADMIN && st.KeyAccount != "" {
+		out.LockedAccount = strPtr(a.accountEmail(r.Context(), st.KeyAccount))
+	}
+	return out
+}
+
+// accountEmail returns the e-mail address of a local account, or "" if there
+// is no such account (any more).
+func (a *API) accountEmail(ctx context.Context, id string) string {
+	if id == dbpkg.AdminUserID {
+		return a.admin().Email
+	}
+	st := a.store()
+	if st == nil {
+		return ""
+	}
+	u, err := st.GetUser(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return u.Email
+}
+
+// withAccount tells the collaboration service which account the password it
+// gets with ctx belongs to (collab.WithAccount).
+func (a *API) withAccount(ctx context.Context, email string) context.Context {
+	if email == a.admin().Email {
+		return collab.WithAccount(ctx, dbpkg.AdminUserID)
+	}
+	st := a.store()
+	if st == nil {
+		return ctx
+	}
+	u, err := st.GetUserByEmail(ctx, email)
+	if err != nil {
+		return ctx
+	}
+	return collab.WithAccount(ctx, u.ID)
+}
+
 func (a *API) GetCollaborationStatus(w http.ResponseWriter, r *http.Request) {
 	st, err := a.collab.Status(r.Context())
 	if err != nil {
 		collabError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toStatus(st))
+	writeJSON(w, http.StatusOK, a.statusFor(r, st))
 }
 
 func (a *API) SyncCollaboration(w http.ResponseWriter, r *http.Request) {
@@ -438,7 +484,7 @@ func (a *API) SyncCollaboration(w http.ResponseWriter, r *http.Request) {
 		collabError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toStatus(st))
+	writeJSON(w, http.StatusOK, a.statusFor(r, st))
 }
 
 func toFolder(f *collab.FolderInfo) openapi.FolderInfo {
@@ -492,7 +538,7 @@ func (a *API) CreateCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	if !a.requirePassword(w, r, req.Password) {
 		return
 	}
-	res, err := a.collab.Create(r.Context(), req.Folder, req.ClubName, req.Person, req.DeviceName, req.Password)
+	res, err := a.collab.Create(a.withAccount(r.Context(), currentUserID(r)), req.Folder, req.ClubName, req.Person, req.DeviceName, req.Password)
 	if err != nil {
 		collabError(w, err)
 		return
@@ -542,7 +588,7 @@ func (a *API) JoinCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	st, err := a.collab.Join(r.Context(), req.Folder, req.Code, req.Person, req.DeviceName, req.Password, replace)
+	st, err := a.collab.Join(a.withAccount(r.Context(), currentUserID(r)), req.Folder, req.Code, req.Person, req.DeviceName, req.Password, replace)
 	if err != nil {
 		collabError(w, err)
 		return
@@ -697,7 +743,8 @@ func (a *API) recoverClub(w http.ResponseWriter, r *http.Request, req *openapi.R
 		branch = *req.AclBranch
 	}
 	replace := req.ReplaceLocalData != nil && *req.ReplaceLocalData
-	if err := a.collab.Recover(r.Context(), folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch, req.ConfirmedState, opts...); err != nil {
+	ctx := a.withAccount(r.Context(), currentUserID(r))
+	if err := a.collab.Recover(ctx, folder, req.RecoveryKit, req.Person, req.DeviceName, req.Password, replace, branch, req.ConfirmedState, opts...); err != nil {
 		recoverError(w, err, *losses)
 		return false
 	}
@@ -942,9 +989,10 @@ var writeScopes = []struct {
 }
 
 // ScopeGuard rejects what only an admin may do with the collaboration
-// (collabOpen), writes the app role of the login may not make (roleWrites) and writes to data this device may not change in its club
-// (spec §4.2). Other devices would ignore such changes anyway. In local mode
-// every device scope is allowed. It runs after the JWT middleware.
+// (collabOpen), writes the app role of the login may not make (roleWrites)
+// and writes to data this device may not change in its club (spec §4.2).
+// Other devices would ignore such changes anyway. In local mode every device
+// scope is allowed. It runs after the JWT middleware.
 func (a *API) ScopeGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !roleMayCollaborate(r) {

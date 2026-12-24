@@ -1934,6 +1934,14 @@
                 "inventory_loans": "Prêt"
             }
         },
+        "adminNeeded": {
+            "local": "Les données du club se trouvent uniquement sur cet appareil. Seul un compte ayant le rôle « Administrateur » peut activer la collaboration, rejoindre un club ou le restaurer avec la clé de secours.",
+            "joining": "Cet appareil attend que le comité confirme son adhésion. Seul un compte ayant le rôle « Administrateur » peut voir le code de sécurité ou annuler l'adhésion.",
+            "creating": "La création du club n'a pas été terminée. Un compte ayant le rôle « Administrateur » doit l'annuler. Les données sont toujours là, mais elles ne s'afficheront de nouveau qu'ensuite.",
+            "recovering": "La restauration avec la clé de secours n'est pas encore terminée. Un compte ayant le rôle « Administrateur » doit la recommencer. D'ici là, l'application n'affiche aucune donnée du club sur cet appareil.",
+            "requests": "Quelqu'un souhaite rejoindre le club. Un compte ayant le rôle « Administrateur » doit traiter la demande.",
+            "kit": "Sur cet appareil, seul un compte ayant le rôle « Administrateur » peut utiliser la clé de secours."
+        },
         "creating": {
             "text": "La création du club a été interrompue avant que vous ayez confirmé la clé de secours. Le club n'est donc pas encore utilisé. Avec « Annuler et recréer », vous recommencez. Toutes vos données sont encore sur cet appareil et sont conservées. L'application crée d'abord une sauvegarde à côté de la base de données.",
             "oldKey": "Le nouveau club reçoit une nouvelle clé de secours. Si vous avez déjà imprimé ou enregistré l'ancienne, détruisez-la dès que le nouveau club est prêt : passez l'impression au destructeur de documents et supprimez le fichier. Elle ne correspond pas au nouveau club, mais elle permet encore de lire les données du dossier inachevé.",
@@ -1956,6 +1964,9 @@
         },
         "status": {
             "creating": "La création du club n'a pas été terminée. Vos données sont toujours là, mais elles ne s'afficheront de nouveau qu'après l'annulation.",
+            "locked": "Verrouillé – connectez-vous avec le compte qui a configuré la collaboration.",
+            "lockedByYou": "Verrouillé – déconnectez-vous puis reconnectez-vous pour déverrouiller la collaboration. Ne fermez pas l'application entre-temps.",
+            "lockedBy": "Verrouillé – seul le compte {{account}} peut déverrouiller la collaboration. Connectez-vous d'abord avec ce compte, puis de nouveau avec le vôtre. Ne fermez pas l'application entre-temps.",
             "recovering": "La restauration avec la clé de secours n'est pas encore terminée. Recommencez-la avec la même clé de secours et le même dossier. D'ici là, l'application n'affiche aucune donnée du club sur cet appareil.",
             "syncBlocked": "Synchronisation bloquée : la sauvegarde restaurée ou la base de données choisie n'a pas pu être comparée de façon sûre avec l'état de synchronisation précédent de cet appareil. Vous pouvez continuer à travailler localement, mais les modifications ne sont pas partagées. Après une restauration, levez le blocage en restaurant la copie créée juste avant. Si vous avez changé de base de données, choisissez de nouveau le fichier précédent dans les paramètres. Si cet appareil attend encore la confirmation de son adhésion, vous pouvez aussi annuler l'adhésion et adhérer à nouveau avec une nouvelle invitation."
         },
