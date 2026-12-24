@@ -106,6 +106,33 @@ Gibt es [mehrere Gerätelisten](../zusammenarbeit/notfallschluessel.md#mehrere-g
 Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
 Änderungen seit dem Update gehen dabei verloren.
 
+## Nächste Version – neue Schlüssel nach einer abgebrochenen Änderung, alle Geräte aktualisieren
+
+**Betrifft:** nur Zusammenarbeit
+**Aufwand:** ca. 5 Minuten pro Gerät
+
+### Was ändert sich?
+
+Bricht das Ändern einer Rolle oder das Aufnehmen eines Geräts mittendrin ab, können die Schlüssel für das Gerät schon im gemeinsamen Ordner liegen. Bekam es danach eine kleinere Rolle, konnte es bisher auch neue Daten weiter lesen, die es nicht sehen darf. Ab dieser Version beginnt die nächste Änderung an Rollen oder Geräten für diese Bereiche einen neuen Schlüssel. Was bis dahin geschrieben wurde, bleibt für das Gerät lesbar.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+
+### Nach dem Update
+
+1. **Aktualisiert zuerst alle Vorstandsgeräte, danach alle übrigen Geräte.** Auf Geräten mit einer älteren Version kann der Abgleich nach einem neuen Schlüssel stehen bleiben. Er läuft nach dem Update weiter, es geht nichts verloren.
+2. Ist euch schon einmal eine solche Änderung abgebrochen? Ändert dann auf **demselben** Vorstandsgerät eine Rolle oder nehmt ein Gerät auf. Liegen die Schlüssel noch im Ordner, beginnt damit ein neuer. Abbrüche vor diesem Update merkt sich die App nicht. Bleibt ein Verdacht, entfernt ein Gerät, das den Bereich sehen darf, und nehmt es neu auf: Das beginnt immer neue Schlüssel.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden. Vergibt ein Vorstandsgerät mit einer älteren Version Rollen, schützt es nicht vor diesem Fall.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren.
+
 ## Nächste Version – mehrere Gerätelisten halten den Datenaustausch an
 
 **Betrifft:** nur Zusammenarbeit, und nur Vereine, in denen zwei Vorstandsgeräte früher einmal unabhängig voneinander Geräte oder Rollen geändert haben oder die einem Gerät den Zugriff oder Rechte entzogen haben

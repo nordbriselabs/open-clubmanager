@@ -90,7 +90,7 @@ func CheckInterrupted(ctx context.Context, conn *sql.DB, tr transport.Transport,
 }
 
 // newClubTables hold what RecoverNew stores until it ends.
-var newClubTables = []string{"sync_acl", "sync_acl_branches", "sync_keys", "sync_key_drafts", "sync_key_files", "sync_club"}
+var newClubTables = []string{"sync_acl", "sync_acl_branches", "sync_keys", "sync_key_drafts", "sync_key_files", "sync_key_recipients", "sync_club"}
 
 // forgetNew removes what RecoverNew stored before its first ACL version was
 // signed. Later it must not be used: a draft can be the only copy of a key.

@@ -61,6 +61,9 @@ type RestoreMarks struct {
 	Keys        []markKey         `json:"keys"`
 	KeyDrafts   []markKey         `json:"key_drafts"`
 	ClockEpochs map[string]uint64 `json:"clock_epochs"`
+	// KeyRecipients are the devices this one stored as maybe having a key
+	// (sync_key_recipients; ADR 0012, section 4). A restore never forgets one.
+	KeyRecipients []markRecipient `json:"key_recipients,omitempty"`
 	// Join is the state of the enrollment checkpoint (ADR 0005, section 8);
 	// nil in marks remembered before it existed.
 	Join *markJoin `json:"join,omitempty"`
@@ -222,6 +225,14 @@ type markKey struct {
 	Scope   string `json:"scope"`
 	Epoch   uint64 `json:"epoch"`
 	Wrapped []byte `json:"wrapped"`
+}
+
+// markRecipient is a row of sync_key_recipients.
+type markRecipient struct {
+	Scope     string `json:"scope"`
+	Check     string `json:"key_check"`
+	Recipient string `json:"recipient"`
+	Found     bool   `json:"found,omitempty"`
 }
 
 // PreviousSyncState is what a restore carries over from the database it
@@ -404,6 +415,14 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 			return nil, "", fmt.Errorf("club: read %s: %w", t.table, err)
 		}
+	}
+	if err := scanAll(ctx, q, `SELECT scope, key_check, recipient, found FROM sync_key_recipients ORDER BY scope, key_check, recipient`, func(r scanner) error {
+		var k markRecipient
+		err := r.Scan(&k.Scope, &k.Check, &k.Recipient, &k.Found)
+		m.KeyRecipients = append(m.KeyRecipients, k)
+		return err
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read recipients of keys: %w", err)
 	}
 	if err := scanAll(ctx, q, `SELECT scope, clock_epoch FROM sync_clock_epochs`, func(r scanner) error {
 		var s string
@@ -845,6 +864,14 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 				k.Scope, k.Epoch, k.Wrapped); err != nil {
 				return err
 			}
+		}
+	}
+	for _, k := range trusted.KeyRecipients {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_key_recipients (scope, key_check, recipient, found) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (scope, key_check, recipient) DO UPDATE SET found = MIN(found, excluded.found)`,
+			k.Scope, k.Check, k.Recipient, k.Found); err != nil {
+			return err
 		}
 	}
 	for s, e := range trusted.ClockEpochs {

@@ -80,6 +80,11 @@ type Club struct {
 	// it is set no ACL version is written without the root key and no data is
 	// exchanged.
 	fork *acl.Fork
+	// beside are the known versions outside the accepted chain, and unchecked
+	// the scopes for which the last change could not look in the folder who may
+	// have the current key (KeyHolders).
+	beside    []*acl.Version
+	unchecked []db.Scope
 	// outvoted collects, for one RevokeWithRoot, the root-signed versions
 	// that arrived while a version of this device was written and lost to it.
 	outvoted []*acl.Version
@@ -364,7 +369,7 @@ func Open(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 		if err != nil {
 			return nil, err
 		}
-		c.fork = res.Fork
+		c.fork, c.beside = res.Fork, competing(res.Rejected, res.Fork, c.chain)
 	}
 	return c, nil
 }
@@ -684,7 +689,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		return nil, err
 	}
 	c.chain, c.status, c.aclSeen, c.awaitsCheckpoint = chain, status, seen, awaitsCheckpoint
-	c.fork = resolved.Fork
+	c.fork, c.beside = resolved.Fork, competing(resolved.Rejected, resolved.Fork, chain)
 
 	if admitted && upkeep {
 		// Admitted (and maybe revoked since; the checkpoint may still be

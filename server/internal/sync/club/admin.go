@@ -67,6 +67,11 @@ type keyJob struct {
 //   - a scope where some device lost read access, or an admitted one gained
 //     rights (gainsRights, ADR 0011), gets a new epoch, wrapped for all
 //     readers of the new version and root (rotate; §9, §17.3, §17.4 step 4);
+//   - so does a scope whose current key a device may have that may not read it
+//     in the new version (keyHolders, ADR 0012). If nothing else needs that
+//     epoch, the change goes on without it where the folder does not allow it
+//     (startExtra); KeyHolders then names the devices. A device this version
+//     revokes always counts as something else;
 //   - devices that gained read access receive the keys of all existing
 //     epochs (§9, §17.2 step 5, §17.3).
 //
@@ -124,11 +129,40 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	}
 
 	var jobs []keyJob
-	defer func() { wipeJobs(jobs) }()
+	var extras []*extraEpoch
+	var unchecked []db.Scope
+	defer func() {
+		wipeJobs(jobs)
+		for _, x := range extras {
+			wipeJobs(x.jobs)
+		}
+	}()
+	versions, revoked := slices.Concat(line, others), revokedIn(head, next)
 	for _, s := range db.Scopes {
 		before, after := head.Readers(s), next.Readers(s)
-		lost := slices.ContainsFunc(before, func(id string) bool { return !slices.Contains(after, id) })
-		if gained := gainsRights(head, next, s); lost || gained {
+		gained := gainsRights(head, next, s)
+		needed := gained || slices.ContainsFunc(before, func(id string) bool { return !slices.Contains(after, id) })
+		if !needed {
+			holders, folderErr, err := c.keyHolders(ctx, head, next, s, versions)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(holders, func(id string) bool { return slices.Contains(revoked, id) }) ||
+				folderErr != nil && len(revoked) > 0 {
+				// If the folder could not be looked into, nobody knows whether
+				// the device can read on: a new epoch, or no removal.
+				needed = true
+			} else if len(holders) > 0 {
+				x := &extraEpoch{scope: s, holders: holders, unchecked: folderErr != nil}
+				extras = append(extras, x)
+				if err := c.startExtra(ctx, head, next, x, versions, others); err != nil {
+					return nil, err
+				}
+			} else if folderErr != nil {
+				unchecked = append(unchecked, s)
+			}
+		}
+		if needed {
 			rotated, err := c.rotate(ctx, head, next, s, after, gained, others)
 			if err != nil {
 				return nil, keyEntryError(err)
@@ -154,29 +188,57 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		}
 	}
 
-	if err := use.beforeSigning(ctx, c); err != nil {
+	var v *acl.Version
+	for again := true; again; {
+		// Signed anew if an extra epoch changed; the version from before never
+		// leaves this device.
+		if err := use.beforeSigning(ctx, c); err != nil {
+			return nil, err
+		}
+		raw, sig, err := acl.Sign(next, signer)
+		if err != nil {
+			return nil, err
+		}
+		if v, err = acl.Verify(c.genesis, head, raw, sig); err != nil {
+			return nil, fmt.Errorf("club: new ACL version would be invalid: %w", err)
+		}
+		if err := c.republishBranch(ctx, head); err != nil {
+			return nil, err
+		}
+		all := slices.Clone(jobs)
+		for _, x := range extras {
+			all = append(all, x.jobs...)
+		}
+		if err := c.recordRecipients(ctx, next, all); err != nil {
+			return nil, err
+		}
+		if err := c.writeKeys(ctx, jobs); err != nil {
+			return nil, keyEntryError(err)
+		}
+		if again, err = c.eachExtra(ctx, head, next, extras, versions, others, c.writeKeys); err != nil {
+			return nil, err
+		} else if again {
+			continue
+		}
+		if err := c.checkKeys(ctx, jobs); err != nil {
+			return nil, keyEntryError(err)
+		}
+		if again, err = c.eachExtra(ctx, head, next, extras, versions, others, c.checkKeys); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	raw, sig, err := acl.Sign(next, signer)
-	if err != nil {
-		return nil, err
-	}
-	v, err := acl.Verify(c.genesis, head, raw, sig)
-	if err != nil {
-		return nil, fmt.Errorf("club: new ACL version would be invalid: %w", err)
-	}
-	if err := c.republishBranch(ctx, head); err != nil {
-		return nil, err
-	}
-	if err := c.writeKeys(ctx, jobs); err != nil {
-		return nil, keyEntryError(err)
-	}
-	if err := c.checkKeys(ctx, jobs); err != nil {
-		return nil, keyEntryError(err)
 	}
 	if err := publish(ctx, c.tr, v); err != nil {
 		return nil, err
 	}
+	for _, x := range extras {
+		if x.unchecked && x.jobs == nil {
+			unchecked = append(unchecked, x.scope)
+		}
+	}
+	c.unchecked = unchecked
 	use.resetPublished()
 	after, err := c.refreshOwn(ctx, v, nil)
 	if err != nil {

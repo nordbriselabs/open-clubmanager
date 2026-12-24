@@ -302,7 +302,10 @@ func TestBranchLeftRowOfOtherScopeWaits(t *testing.T) {
 		T: "finance_transactions", PK: map[string]any{"id": "tx1"}, HLC: at(1),
 		Set: map[string]any{"id": "tx1", "type": "income", "amount_cents": int64(100), "description": "X", "category": "Y", "date": created, "created_at": created}}}}))
 	s.follow(s.d, s.b)
-	s.mem.Put(layout.SegmentPath(s.b.dev.ID, db.ScopeMembersBank, 1), s.b.craft(craft{scope: db.ScopeMembersBank, seq: 1, ops: []op.Op{{
+	// Under the version before the branches parted: the chosen branch starts new
+	// epochs, as x may have the current keys (ADR 0012), so what names a later
+	// version with the old key does not count any more.
+	s.mem.Put(layout.SegmentPath(s.b.dev.ID, db.ScopeMembersBank, 1), s.b.craft(craft{scope: db.ScopeMembersBank, seq: 1, aclVersion: before, ops: []op.Op{{
 		T: "finance_transaction_bank", PK: map[string]any{"transaction_id": "tx1"}, HLC: at(2),
 		Set: map[string]any{"transaction_id": "tx1", "created_at": created}}}}))
 	s.follow(s.d)

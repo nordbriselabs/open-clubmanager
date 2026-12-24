@@ -659,7 +659,8 @@ version and hash (a newer chain in the backup MUST extend it, unless the
 device had left that chain for a branch the root key selected), the competing
 versions of undecided forks and the versions left ([§8.3](#83-concurrent-acl-edits)), the position and
 hash of each own stream and the files still to upload, the used and withdrawn
-state of invites, the scope keys and key drafts, the clock epochs, the HLC
+state of invites, the scope keys and key drafts, the records of who may have a
+key ([§9](#9-scope-keys-and-epochs)), the clock epochs, the HLC
 and the enrollment checkpoint with its floors not yet reached, on admin
 devices the records of the checkpoints they wrote or planned, and the
 scopes whose rebuild is pending ([§17.4](#174-revoking-a-device));
@@ -797,7 +798,46 @@ the current database is then refused, and an older copy raised to them can use a
   segments, purges and snapshots it prepared before would count
   ([§13.2](#132-verification)). Rights are compared, not roles, so this also
   holds for changed permissions of a role and for the recovery kit. Several
-  reasons in one version start one epoch per scope. A new device starts none.
+  reasons in one version start one epoch per scope. A new device gains no rights
+  in this sense.
+- **The current key is with a non-reader**
+  ([ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)). Key files
+  are written before the ACL version. If that version is never published or
+  loses, a device keeps keys its role does not allow. So in **every** new
+  version, whatever it changes and whoever signs it, `S` gets a new epoch if a
+  device that may not read `S` in that version, also a revoked or unlisted one,
+  may have the key of the epoch current in the version it follows. A device
+  counts if one of these names it:
+  1. a key file of that epoch in the folder, or a key copy with the `<check>` of
+     that key. Only the name counts. Other names are ignored.
+  2. the author's own record: before it writes the first key file, a device stores
+     scope, `key_checks` entry and recipient of each file. If that fails, nothing is
+     written.
+  3. a known version, in the chain or beside it, with the same `key_checks` entry
+     for that epoch that lets the device read `S`.
+
+  Keys of earlier epochs are no reason. Several reasons start one epoch per scope
+  and version, so a file somebody else put there costs at most one.
+- **Fallback.** If an epoch is needed only by the previous point and the folder
+  does not allow it, the author tries once more with the first epoch that is
+  free then, and otherwise publishes the version **without** it. Anyone who can
+  write to the folder could otherwise stop admissions and the recovery kit. Before
+  that it adds the devices to its record (at most 16 ids per key that no version
+  lists), and an app MUST name the scopes and devices to its admin until a new
+  epoch has begun, or say that the folder could not be checked. There is **no**
+  fallback for an epoch with another reason, nor for a device this version
+  revokes: if it may have the current key of any scope, or nobody can check it, the
+  scope gets a new epoch or the change fails. Anything but a directory in place of
+  the current epoch counts as not checked. Errors of the local database, a missing
+  file of a used epoch for a new reader and a cancelled change also publish nothing. A version is
+  signed anew after each try, after checking a confirmed state again.
+- **Limits.** What was written before the new epoch stays readable for the device.
+  If no version follows the aborted attempt, so does what is written after it.
+  Another admin device does not know the attempt if the device's key file is gone
+  and the version never reached the folder: then the next change belongs on the
+  device that made the attempt, or a device that may read the scope is removed
+  and admitted anew, which always starts an epoch. App versions from before this
+  rule store nothing and start no such epoch.
 - The new epoch is the first one after the current epoch for which the folder
   holds **no file at all**, with a new key; it can be more than one higher
   ([§8.2](#82-validity) rule 4). Files under an earlier epoch come from a branch
@@ -2236,6 +2276,12 @@ has fixed a challenge, and then says so when the person cancels.
 - If `rw` on a scope is added, start a new epoch for it. If `rw` on `admin` is
   added, start one for every scope the device then has `rw` on
   ([§9](#9-scope-keys-and-epochs), "Prepared segments" below).
+- If a role change fails after its key files were written, the device may have
+  keys the ACL does not allow it. The next version of any kind starts new epochs
+  for these scopes, unless the device may read them by then
+  ([§9](#9-scope-keys-and-epochs), "The current key is with a non-reader").
+  **Limits:** data of earlier epochs stays readable for the device, and without
+  a next version also the current epoch.
 
 The second point is needed because a segment counts by the ACL version it
 names ([§13.2](#132-verification), rule 5), however old that is: without a
@@ -2827,6 +2873,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
+| `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |

@@ -832,6 +832,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		if st.Voids, err = engine.VoidRuns(ctx, conn, true); err != nil {
 			return nil, err
 		}
+		if err := st.addKeyHolderWarning(ctx, s.club); err != nil {
+			return nil, err
+		}
 	}
 	for _, sc := range db.Scopes {
 		p := head.Perm(s.dev.ID, sc)

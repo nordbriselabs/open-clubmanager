@@ -51,6 +51,9 @@ The full table is under [Users & roles](../erste-schritte/rollen.md#device-roles
 
 Under **People & devices → Change role**. This works if the new role still lets the device edit everything it could edit before, for example from coach to treasurer.
 
+!!! warning "Did the change stop halfway?"
+    The device may then already have keys for areas its role can't see. The board device says so in the sync status under "Last error": "a device may still have a key its role does not allow", with the area and the device. Repeat the change, or make another one to roles or devices, **on the same computer**. That starts a new key, and the message disappears. If it stays, the shared folder doesn't allow it: follow [Something in the folder prevents the removal](#something-in-the-folder-prevents-the-removal). What was written before the new key stays readable for the device.
+
 ### A role with fewer permissions
 
 If the new role would no longer let the device edit an area, Open ClubManager doesn't change the role. Example: a treasurer becomes a coach. The reason: with a modified app the device could otherwise go on using its old permissions. Only once it is removed do its later changes no longer count. The dialog guides you through the steps below.

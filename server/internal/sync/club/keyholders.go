@@ -1,0 +1,332 @@
+package club
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+)
+
+// This file starts a new epoch of a scope if a device that may not read it may
+// have its current key (§9, ADR 0012), e.g. because key files were written for
+// it and the version that would have let it read was never published.
+//
+// Anyone who can write to the folder can name a device there. So whatever is in
+// the way of an epoch that is needed only for this never stops a change: after a
+// second try the change goes on without it, and KeyHolders names the devices.
+
+const (
+	// maxFoundIDs bounds how many ids that no version lists are stored per key
+	// from the names in the folder: anybody can invent them.
+	maxFoundIDs = 16
+	// maxEpochTries is how often one change tries to start such an epoch.
+	maxEpochTries = 2
+)
+
+// folderError marks an error of the folder, or of what lies in it, as opposed
+// to one of the local database.
+type folderError struct{ err error }
+
+func (e *folderError) Error() string { return e.err.Error() }
+func (e *folderError) Unwrap() error { return e.err }
+
+func inFolder(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &folderError{err}
+}
+
+func isFolderError(err error) bool {
+	var f *folderError
+	return errors.As(err, &f)
+}
+
+// currentCheck returns the key_checks entry of the current key of s, which
+// names the key also where another branch uses the same epoch number.
+func currentCheck(v *acl.ACL, s db.Scope) string { return v.KeyChecks[s][v.Epochs[s]-1] }
+
+// readersOf returns the devices that got the current key of s in head with one
+// of versions, which let them read s and commit to the same key.
+func readersOf(versions []*acl.Version, head *acl.ACL, s db.Scope) []string {
+	e, check := head.Epochs[s], currentCheck(head, s)
+	var out []string
+	for _, v := range versions {
+		if e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check {
+			out = append(out, v.Readers(s)...)
+		}
+	}
+	return out
+}
+
+// namedInFolder returns the devices whose name a file of the current key of s
+// has: a key file, or a copy for exactly this key. Only the name counts, since
+// nobody else can open the file.
+func (c *Club) namedInFolder(ctx context.Context, head *acl.ACL, s db.Scope) ([]string, error) {
+	e, check := head.Epochs[s], currentCheck(head, s)
+	// A file or a link in place of the epoch's directory lists as no files at
+	// all, but the key files may only have been moved away.
+	nonDirs, err := c.tr.NonDirs(ctx, scopeDir(s))
+	if err != nil {
+		return nil, inFolder(err)
+	}
+	name := strconv.FormatUint(e, 10)
+	if slices.Contains(nonDirs, name) {
+		return nil, blockedError(s, name)
+	}
+	files, err := c.tr.List(ctx, scopeDir(s)+"/"+name+"/")
+	if err != nil {
+		return nil, inFolder(err)
+	}
+	var out []string
+	for _, f := range files {
+		p, ok := layout.Parse(f.Path)
+		if !ok || p.Recipient == layout.RootRecipient {
+			continue
+		}
+		if p.Kind == layout.KindKeyCopy {
+			own, err := copyPath(s, e, p.Recipient, check)
+			if err != nil {
+				return nil, err
+			}
+			ok = own == f.Path
+		}
+		if ok {
+			out = append(out, p.Recipient)
+		}
+	}
+	return out, nil
+}
+
+// recordedRecipients returns the devices this one stored for the key.
+func recordedRecipients(ctx context.Context, q queryer, s db.Scope, check string) ([]string, error) {
+	var out []string
+	err := scanAll(ctx, q, `SELECT recipient FROM sync_key_recipients WHERE scope = ? AND key_check = ?`, func(r scanner) error {
+		var id string
+		err := r.Scan(&id)
+		out = append(out, id)
+		return err
+	}, s, check)
+	return out, err
+}
+
+// extraEpoch is a new epoch of a scope that only the devices holders need: they
+// may have the current key and may not read the scope in the new version.
+type extraEpoch struct {
+	scope   db.Scope
+	holders []string
+	// unchecked is set if the folder could not be looked into, so that there
+	// may be more holders.
+	unchecked bool
+	jobs      []keyJob // nil if the change goes on without the epoch
+	tries     int
+}
+
+// keyHolders returns the devices that may have the key of s that is current in
+// head, but may not read s in next. If the folder cannot be listed, also not the
+// second time, folderErr is set and only those known without it are returned.
+func (c *Club) keyHolders(ctx context.Context, head *acl.Version, next *acl.ACL, s db.Scope, versions []*acl.Version) (ids []string, folderErr, err error) {
+	ids, err = recordedRecipients(ctx, c.db, s, currentCheck(head.ACL, s))
+	if err != nil {
+		return nil, nil, err
+	}
+	ids = append(ids, readersOf(versions, head.ACL, s)...)
+	var named []string
+	for range maxEpochTries {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if named, folderErr = c.namedInFolder(ctx, head.ACL, s); folderErr == nil {
+			break
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if folderErr != nil && !isFolderError(folderErr) {
+		return nil, nil, folderErr
+	}
+	ids = append(ids, named...)
+	slices.Sort(ids)
+	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return next.Perm(id, s).CanRead() })
+	return ids, folderErr, nil
+}
+
+// revokedIn returns the devices that are active in head and not in next.
+func revokedIn(head *acl.Version, next *acl.ACL) []string {
+	var out []string
+	for _, d := range head.Devices {
+		if n := next.Device(d.DeviceID); d.Active() && (n == nil || !n.Active()) {
+			out = append(out, d.DeviceID)
+		}
+	}
+	return out
+}
+
+// startExtra gives the scope of x a new epoch in next. If the folder does not
+// allow it, also not with the last try, next is as without x.
+func (c *Club) startExtra(ctx context.Context, head *acl.Version, next *acl.ACL, x *extraEpoch, versions, lost []*acl.Version) error {
+	for x.tries < maxEpochTries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		x.tries++
+		jobs, err := c.rotate(ctx, head, next, x.scope, next.Readers(x.scope), false, lost)
+		if err == nil {
+			wipeJobs(x.jobs)
+			x.jobs = jobs
+			return nil
+		}
+		if !isFolderError(err) {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	wipeJobs(x.jobs)
+	x.jobs = nil
+	next.Epochs[x.scope] = head.Epochs[x.scope]
+	next.KeyChecks[x.scope] = slices.Clone(head.KeyChecks[x.scope])
+	// Before the version is published, so that a crash loses neither the
+	// devices nor the warning.
+	return c.recordHolders(ctx, head, x, versions)
+}
+
+// eachExtra runs step for the files of every epoch in extras. Where the folder
+// does not allow it, startExtra tries once more or gives up; again is then set,
+// as next has to be signed anew.
+func (c *Club) eachExtra(ctx context.Context, head *acl.Version, next *acl.ACL, extras []*extraEpoch, versions, lost []*acl.Version, step func(context.Context, []keyJob) error) (again bool, err error) {
+	for _, x := range extras {
+		if x.jobs == nil {
+			continue
+		}
+		err := step(ctx, x.jobs)
+		if err == nil {
+			continue
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return false, cerr
+		}
+		if !isFolderError(err) {
+			return false, err
+		}
+		if err := c.startExtra(ctx, head, next, x, versions, lost); err != nil {
+			return false, err
+		}
+		again = true
+	}
+	return again, nil
+}
+
+// recordRecipients stores for whom the files of jobs are, before the first one
+// is written. next has the key_checks entries of their keys. The record is on
+// disk when it returns: a power loss must not undo it while a key file stays.
+func (c *Club) recordRecipients(ctx context.Context, next *acl.ACL, jobs []keyJob) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+	return db.DurableTx(ctx, c.db, func(tx *sql.Tx) error {
+		for _, j := range jobs {
+			if j.recipient == layout.RootRecipient {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO sync_key_recipients (scope, key_check, recipient) VALUES (?, ?, ?)
+				 ON CONFLICT (scope, key_check, recipient) DO UPDATE SET found = 0`,
+				j.scope, next.KeyChecks[j.scope][j.epoch-1], j.recipient); err != nil {
+				return fmt.Errorf("club: store the recipients of key files: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+// recordHolders stores the devices x is needed for, as the change goes on
+// without it. Of ids that none of versions lists at most maxFoundIDs are
+// stored per key: one is enough for the next version to try again. The rows are
+// on disk when it returns, before the version is published.
+func (c *Club) recordHolders(ctx context.Context, head *acl.Version, x *extraEpoch, versions []*acl.Version) error {
+	return db.DurableTx(ctx, c.db, func(tx *sql.Tx) error {
+		return recordFound(ctx, tx, currentCheck(head.ACL, x.scope), x, versions)
+	})
+}
+
+// recordFound is recordHolders in tx, for the key with the given check.
+func recordFound(ctx context.Context, tx *sql.Tx, check string, x *extraEpoch, versions []*acl.Version) error {
+	listed := func(id string) bool {
+		return slices.ContainsFunc(versions, func(v *acl.Version) bool { return v.Device(id) != nil })
+	}
+	unlisted := 0
+	if err := scanAll(ctx, tx, `SELECT recipient FROM sync_key_recipients WHERE scope = ? AND key_check = ? AND found = 1`, func(r scanner) error {
+		var id string
+		err := r.Scan(&id)
+		if !listed(id) {
+			unlisted++
+		}
+		return err
+	}, x.scope, check); err != nil {
+		return err
+	}
+	for _, id := range x.holders {
+		known := listed(id)
+		if !known && unlisted >= maxFoundIDs {
+			continue
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_key_recipients (scope, key_check, recipient, found) VALUES (?, ?, ?, 1) ON CONFLICT DO NOTHING`,
+			x.scope, check, id)
+		if err != nil {
+			return fmt.Errorf("club: store the devices that may have a key: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 && !known {
+			unlisted++
+		}
+	}
+	return nil
+}
+
+// KeyHolder is a device that may have the current key of a scope that its role
+// does not let it read (§9, ADR 0012). It can read what is written there until
+// the next version of the access list starts a new epoch.
+type KeyHolder struct {
+	Scope    db.Scope
+	DeviceID string
+	// Device is its entry in the accepted access list, or nil.
+	Device *acl.Device
+}
+
+// KeyHolders returns the devices this one knows, without the folder, to maybe
+// have a current key they may not have, and the scopes for which the last
+// change could not check the folder.
+func (c *Club) KeyHolders(ctx context.Context) (holders []KeyHolder, unchecked []db.Scope, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	head := c.head()
+	if head == nil {
+		return nil, nil, nil
+	}
+	versions := slices.Concat(c.chain, c.beside)
+	for _, s := range db.Scopes {
+		ids, err := recordedRecipients(ctx, c.db, s, currentCheck(head.ACL, s))
+		if err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, readersOf(versions, head.ACL, s)...)
+		slices.Sort(ids)
+		for _, id := range slices.Compact(ids) {
+			if !head.Perm(id, s).CanRead() {
+				holders = append(holders, KeyHolder{Scope: s, DeviceID: id, Device: head.Device(id)})
+			}
+		}
+	}
+	return holders, slices.Clone(c.unchecked), nil
+}

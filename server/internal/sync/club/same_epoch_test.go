@@ -353,6 +353,12 @@ func TestKeyCopyNotWritable(t *testing.T) {
 	s.a.club.tr = tr
 	s.a.refresh()
 	s.a.recover(s.kit, x.Hash())
+	// The key files of c's version still name b, which a's revokes. The new
+	// epochs this needs cannot start, but that does not stop the kit (ADR 0012).
+	s.a.wantHeld("kit in a folder that takes no key files", "inventory "+s.b.dev.ID, "members.core "+s.b.dev.ID)
+	if _, unchecked, err := s.a.club.KeyHolders(ctx); err != nil || len(unchecked) != 0 {
+		t.Errorf("unchecked %v, %v", unchecked, err)
+	}
 	if r := s.a.refresh(); !errors.Is(r.CopyErr, full) || len(r.BadKeys) != 0 {
 		t.Errorf("copy error %v, bad keys %v", r.CopyErr, r.BadKeys)
 	}
