@@ -1275,12 +1275,12 @@ func restoredBackupPath(dbPath string, now time.Time) (string, error) {
 	return freeCopyPath(dbPath, &restoreDiscardedKind, now)
 }
 
-// freeCopyPath returns a path for a copy of the given kind (with fullName set)
-// made now that neither a file nor a temporary copy uses yet. If a name is
-// taken, it tries the next millisecond.
+// freeCopyPath returns a path for a copy of the given kind made now that neither
+// a file nor a temporary copy uses yet. If a name is taken, it tries the next
+// time stamp.
 func freeCopyPath(dbPath string, kind *copyKind, now time.Time) (string, error) {
 	for i := range maxCopyNameTries {
-		path := dbPath + kind.infix + now.Add(time.Duration(i)*time.Millisecond).UTC().Format(kind.layout)
+		path := filepath.Join(filepath.Dir(dbPath), kind.fileName(dbPath, now.Add(time.Duration(i)*kind.step())))
 		if !anyDBFileExists(path) && !anyDBFileExists(path+dbpkg.TempBackupSuffix) {
 			return path, nil
 		}
@@ -1360,7 +1360,8 @@ func keepLeftovers(dbPath string, now time.Time) (dbCopy, error) {
 // time stamp whose main file is missing. It returns its path, or "" if there
 // is none. Journal files are never matched with another database: a file of
 // the copy must not still be aside, and the database aside must not have been
-// written to after the time stamp.
+// written to after the time stamp. Nor may they belong to a copy whose time
+// stamp was being changed (restampCopies).
 func cutOffCopy(dbPath string, present []string) (string, error) {
 	info, err := os.Stat(dbPath + asideSuffix)
 	if err != nil {
@@ -1370,10 +1371,14 @@ func cutOffCopy(dbPath string, present []string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("look for a copy cut off half-way: %w", unwrapPathError(err))
 	}
+	begun, err := listRestamps(dbPath, &restoreOldKind)
+	if err != nil {
+		return "", fmt.Errorf("look for a copy renamed half-way: %w", unwrapPathError(err))
+	}
 	// The newest one.
 	for i := len(copies) - 1; i >= 0; i-- {
 		c := copies[i]
-		same := !info.ModTime().After(c.created)
+		same := !info.ModTime().After(c.created) && !inRestamp(begun, c.name)
 		for _, suffix := range present {
 			same = same && !slices.Contains(c.files, c.name+suffix)
 		}
