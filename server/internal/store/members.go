@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
 	"time"
 
@@ -307,6 +308,11 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput, readOnly ...db
 // allScopes is the scope filter that lets every scope be written.
 func allScopes(db.Scope) bool { return true }
 
+// withoutBank is the scope filter writable without members.bank.
+func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
+	return func(sc db.Scope) bool { return sc != db.ScopeMembersBank && writable(sc) }
+}
+
 // UpdateMember replaces the writable fields of a live member. The number is
 // only checked for uniqueness when it changes, so a member that is part of an
 // open sync conflict can still be edited as long as its number stays. Like
@@ -320,6 +326,9 @@ func allScopes(db.Scope) bool { return true }
 // stored data of such a scope is ignored, input that differs from it fails
 // with ErrReadOnlyScope before anything is written. Bank columns the input
 // says nothing about (MemberInput.KeepBank) count as matching.
+//
+// In a household that shares them, the others get the address, and the bank
+// details if this save changes them.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
@@ -331,8 +340,19 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 			return err
 		}
 		if in.keepsAllBank() {
-			mayWrite := writable
-			writable = func(sc db.Scope) bool { return sc != db.ScopeMembersBank && mayWrite(sc) }
+			writable = withoutBank(writable)
+		}
+		// The household gets the bank details only when this save changes them.
+		// That has to be known before they are written.
+		shared := writable
+		if writable(db.ScopeMembersBank) {
+			changed, err := bankChanges(w, id, in)
+			if err != nil {
+				return err
+			}
+			if !changed {
+				shared = withoutBank(writable)
+			}
 		}
 		if writable(db.ScopeMembersCore) {
 			unchanged, err := w.holds("members", "number", in.Number, "id", id)
@@ -352,7 +372,7 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		if err := writeMemberParts(w, id, in, now, writable); err != nil {
 			return err
 		}
-		return shareHouseholdData(w, id, now, writable)
+		return shareHouseholdData(w, id, now, shared)
 	})
 	if err != nil {
 		return Member{}, err
@@ -478,11 +498,7 @@ func contactRow(c MemberContact) row {
 // bankRow returns the member_bank_details columns of member id after saving in:
 // the values of in.Bank, and for the columns of in.KeepBank the stored ones.
 func bankRow(w *writer, id string, in MemberInput) (row, error) {
-	b := in.Bank
-	set := row{
-		"account_holder": strArg(b.AccountHolder), "iban": strArg(b.IBAN), "bic": strArg(b.BIC),
-		"bank_name": strArg(b.BankName), "sepa_mandate_date": timeArg(b.SEPAMandateDate),
-	}
+	set := bankColumns(in.Bank)
 	if len(in.KeepBank) == 0 {
 		return set, nil
 	}
@@ -494,6 +510,44 @@ func bankRow(w *writer, id string, in MemberInput) (row, error) {
 		set[c] = stored[c]
 	}
 	return set, nil
+}
+
+// bankColumns returns the member_bank_details columns of b.
+func bankColumns(b MemberBank) row {
+	return row{
+		"account_holder": strArg(b.AccountHolder), "iban": strArg(b.IBAN), "bic": strArg(b.BIC),
+		"bank_name": strArg(b.BankName), "sepa_mandate_date": timeArg(b.SEPAMandateDate),
+	}
+}
+
+// canonicalBank returns stored bank details the way a save through the API
+// writes them, so that another notation (spaces in the IBAN, a date without a
+// time, "" instead of NULL) does not look like another value.
+func canonicalBank(details row) row {
+	text := func(col string) sql.NullString {
+		s, ok := details[col].(string)
+		return sql.NullString{String: s, Valid: ok}
+	}
+	in := MemberInput{Bank: MemberBank{
+		AccountHolder: nullStr(text("account_holder")), IBAN: nullStr(text("iban")), BIC: nullStr(text("bic")),
+		BankName: nullStr(text("bank_name")), SEPAMandateDate: nullTime(text("sepa_mandate_date")),
+	}}
+	NormalizeMemberInput(&in)
+	return bankColumns(in.Bank)
+}
+
+// bankChanges reports whether saving in changes the bank details of member id.
+// A missing row counts as empty details.
+func bankChanges(w *writer, id string, in MemberInput) (bool, error) {
+	set, err := bankRow(w, id, in)
+	if err != nil {
+		return false, err
+	}
+	stored, err := liveColumns(w, "member_bank_details", id, BankColumns...)
+	if err != nil {
+		return false, err
+	}
+	return !maps.Equal(canonicalBank(set), canonicalBank(stored)), nil
 }
 
 // memberLink is one kind of link of a member input; nil ids leave the links

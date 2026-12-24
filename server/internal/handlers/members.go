@@ -170,14 +170,20 @@ func (a *API) leaveOutBank(w http.ResponseWriter, r *http.Request, in *store.Mem
 		in.KeepBank = store.BankColumns
 		return true
 	}
+	refuseBank(w, r, "enter bank details")
+	return false
+}
+
+// refuseBank answers 403 to a change of bank data without the right to it, and
+// tells whether the account or the device lacks it.
+func refuseBank(w http.ResponseWriter, r *http.Request, action string) {
 	if claims, ok := auth.ClaimsFromContext(r.Context()); ok && roleMayUseBank(claims.AppRole) {
 		writeStoreError(w, store.ErrReadOnlyScope, "", "") // the device lacks the right, not the account
-		return false
+		return
 	}
 	code := codeBankDataForbidden
 	writeJSON(w, http.StatusForbidden, openapi.ErrorResponse{Code: &code,
-		Error: "only an account with the role administrator or treasurer may enter bank details; nothing was saved"})
-	return false
+		Error: "only an account with the role administrator or treasurer may " + action + "; nothing was saved"})
 }
 
 // readOnlyMemberScopes returns the member scopes this device may not write.

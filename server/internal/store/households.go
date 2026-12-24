@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -146,14 +147,20 @@ func (s *Store) queryHouseholds(ctx context.Context, id string) ([]Household, er
 	return result, rows.Err()
 }
 
-// CreateHousehold inserts a household with its members.
-func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput) (Household, error) {
+// CreateHousehold inserts a household with its members. With ShareBank the
+// members take over the bank details of the payer; if readOnly lists
+// members.bank, that fails with ErrReadOnlyScope and nothing is written.
+func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	id := db.NewID()
+	takers := bankTakers(householdState{}, in)
+	if takers != nil && slices.Contains(readOnly, db.ScopeMembersBank) {
+		return Household{}, ErrReadOnlyScope
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := w.insert("households", householdColumns(in, row{"id": id, "created_at": db.Now()})); err != nil {
 			return err
 		}
-		return writeHouseholdMembers(w, id, in)
+		return writeHouseholdMembers(w, id, in, takers)
 	})
 	if err != nil {
 		return Household{}, err
@@ -161,13 +168,25 @@ func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput) (Househo
 	return s.GetHousehold(ctx, id)
 }
 
-// UpdateHousehold replaces the fields and members of a live household.
-func (s *Store) UpdateHousehold(ctx context.Context, id string, in HouseholdInput) (Household, error) {
+// UpdateHousehold replaces the fields and members of a live household. It
+// copies bank details only as far as bankTakers says so, and like
+// CreateHousehold refuses that with ErrReadOnlyScope when readOnly lists
+// members.bank. The comparison is with the stored household, so an input based
+// on an older state cannot get around it.
+func (s *Store) UpdateHousehold(ctx context.Context, id string, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := loadHouseholdState(w, id)
+		if err != nil {
+			return err
+		}
+		takers := bankTakers(stored, in)
+		if takers != nil && slices.Contains(readOnly, db.ScopeMembersBank) {
+			return ErrReadOnlyScope
+		}
 		if err := affected(w.update("households", `id = ? AND deleted_at IS NULL`, []any{id}, householdColumns(in, row{}))); err != nil {
 			return err
 		}
-		return writeHouseholdMembers(w, id, in)
+		return writeHouseholdMembers(w, id, in, takers)
 	})
 	if err != nil {
 		return Household{}, err
@@ -187,10 +206,86 @@ func householdColumns(in HouseholdInput, values row) row {
 	return values
 }
 
+// householdState is what a stored household says about sharing bank details.
+// Like GetHousehold it leaves out deleted members, also as the payer.
+type householdState struct {
+	shareBank bool
+	payer     string // "" without one
+	members   []string
+}
+
+// loadHouseholdState returns ErrNotFound when the household is not live.
+func loadHouseholdState(w *writer, id string) (householdState, error) {
+	var st householdState
+	rows, err := w.QueryContext(w.ctx, `SELECT h.share_bank, m.id, COALESCE(m.id = h.payer_member_id, 0) FROM households h
+		LEFT JOIN household_members hm ON hm.household_id = h.id AND hm.deleted_at IS NULL
+		LEFT JOIN members m ON m.id = hm.member_id AND m.deleted_at IS NULL
+		WHERE h.id = ? AND h.deleted_at IS NULL`, id)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		found = true
+		var share, isPayer int
+		var member sql.NullString
+		if err := rows.Scan(&share, &member, &isPayer); err != nil {
+			return st, err
+		}
+		st.shareBank = share != 0
+		if !member.Valid {
+			continue
+		}
+		st.members = append(st.members, member.String)
+		if isPayer != 0 {
+			st.payer = member.String
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	if !found {
+		return st, ErrNotFound
+	}
+	return st, nil
+}
+
+// bankTakers returns the members that take over the bank details of the payer
+// when a household changes from stored to in: all others when the household
+// starts to share them or gets another payer, only the new ones when members
+// are added. Nil means that the change is not about bank details, so it needs
+// no right to them. An empty list means that it is, but that there is nobody
+// to copy from (no payer) or to.
+func bankTakers(stored householdState, in HouseholdInput) []string {
+	if !in.ShareBank {
+		return nil
+	}
+	payer := ""
+	if in.PayerID != nil {
+		payer = *in.PayerID
+	}
+	all := !stored.shareBank || stored.payer != payer
+	takers := []string{}
+	for _, m := range in.MemberIDs {
+		if m != payer && (all || !slices.Contains(stored.members, m)) {
+			takers = append(takers, m)
+		}
+	}
+	switch {
+	case !all && len(takers) == 0:
+		return nil
+	case payer == "":
+		return []string{}
+	}
+	return takers
+}
+
 // writeHouseholdMembers makes the members of the household exactly
-// in.MemberIDs and aligns the shared address and bank details with those of
-// the payer (or the first member when there is no payer).
-func writeHouseholdMembers(w *writer, id string, in HouseholdInput) error {
+// in.MemberIDs, aligns the shared address with that of the payer (or the first
+// member when there is no payer) and copies the payer's bank details to
+// bankTakers.
+func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers []string) error {
 	if in.PayerID != nil && !slices.Contains(in.MemberIDs, *in.PayerID) {
 		return ErrInvalidReference
 	}
@@ -232,7 +327,46 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput) error {
 	if in.PayerID != nil {
 		source = *in.PayerID
 	}
-	return shareHouseholdData(w, source, now, allScopes)
+	if err := shareHouseholdData(w, source, now, withoutBank(allScopes)); err != nil {
+		return err
+	}
+	if in.PayerID == nil {
+		return nil
+	}
+	return copyPayerBank(w, *in.PayerID, bankTakers, now)
+}
+
+// copyPayerBank gives the bank details of payer to takers. Saving a household
+// must not erase bank details: without an IBAN there is no account to take
+// over, and a taker who already has the account keeps what only they have
+// about it, e.g. the mandate date.
+func copyPayerBank(w *writer, payer string, takers []string, now string) error {
+	details, err := liveColumns(w, "member_bank_details", payer, BankColumns...)
+	if err != nil {
+		return err
+	}
+	iban := canonicalBank(details)["iban"]
+	if iban == nil {
+		return nil
+	}
+	for _, t := range takers {
+		own, err := liveColumns(w, "member_bank_details", t, BankColumns...)
+		if err != nil {
+			return err
+		}
+		set := maps.Clone(details)
+		if canonicalBank(own)["iban"] == iban {
+			for c, v := range own {
+				if set[c] == nil || set[c] == "" {
+					set[c] = v
+				}
+			}
+		}
+		if err := copyBank(w, t, set, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteHousehold tombstones a household and its memberships; the members

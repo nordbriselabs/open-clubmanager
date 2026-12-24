@@ -15,9 +15,31 @@ Fasse Mitglieder, die zusammen wohnen oder gemeinsam bezahlen, zu einem Haushalt
 2. Gib einen Namen ein, z. B. „Familie Müller“.
 3. Wähle die Mitglieder aus. Ein Mitglied kann nur zu **einem** Haushalt gehören.
 4. Bestimme den **Hauptzahler**. Er zahlt die Beiträge für den ganzen Haushalt (z. B. per Lastschrift).
-5. Optional: **Gemeinsame Adresse** und/oder **Gemeinsame Bankverbindung**. Dann werden die Daten des Hauptzahlers für alle Mitglieder des Haushalts übernommen. Ändert sich die Adresse eines Mitglieds, gilt das für alle.
+5. Optional: **Gemeinsame Adresse**. Dann wird die Adresse des Hauptzahlers für alle Mitglieder des Haushalts übernommen. Ändert sich die Adresse eines Mitglieds, gilt das für alle.
+6. Optional: **Gemeinsame Bankverbindung**, siehe unten.
 
 Wird ein Haushalt gelöscht, bleiben die Mitglieder erhalten.
+
+## Gemeinsame Bankverbindung
+
+Einschalten kann sie nur ein Konto mit der [Rolle](../erste-schritte/rollen.md) **Administrator** oder **Kassenwart**. Bei der [Zusammenarbeit](../zusammenarbeit/index.md) muss außerdem das Gerät Mitglieder und Bankdaten ändern dürfen (Geräterolle „Vorstand“).
+
+Open ClubManager übernimmt die Bankdaten des Hauptzahlers (Kontoinhaber, IBAN, BIC, Bank, Mandatsdatum) nur in diesen Fällen:
+
+| Änderung | Wer bekommt die Bankdaten des Hauptzahlers? |
+|---|---|
+| Gemeinsame Bankverbindung einschalten | alle anderen Mitglieder des Haushalts |
+| Hauptzahler bestimmen oder wechseln | alle anderen Mitglieder des Haushalts |
+| Mitglied hinzufügen | nur das neue Mitglied |
+
+!!! warning "Bisherige Bankdaten werden ersetzt"
+    Hat ein Mitglied, das die Bankdaten bekommt, schon eigene, werden sie überschrieben. Die Mandatsreferenz jedes Mitglieds bleibt.
+
+Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle Bankdaten, wie sie sind. Das Speichern eines Haushalts löscht nie Bankdaten. Auch beim Umbenennen und beim Ausschalten bleiben sie unverändert.
+
+Ändert oder löscht ein Administrator oder Kassenwart bei eingeschalteter gemeinsamer Bankverbindung die Bankdaten **eines Mitglieds**, gilt das für den ganzen Haushalt. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
+
+**Ohne das Recht, Bankdaten zu ändern** (z. B. als Schriftführer), kannst du einen Haushalt mit gemeinsamer Bankverbindung umbenennen, die Adresse teilen und andere Mitglieder als den Hauptzahler entfernen. Mitglieder hinzufügen und den Hauptzahler ändern kannst du erst, wenn du die gemeinsame Bankverbindung ausschaltest. Dabei bleiben alle Bankdaten erhalten. Danach wieder einschalten kann sie nur ein Administrator oder Kassenwart.
 
 ## Wenn der Hauptzahler austritt
 
