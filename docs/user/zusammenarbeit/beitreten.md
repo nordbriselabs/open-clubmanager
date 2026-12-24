@@ -41,6 +41,9 @@ Du kannst Open ClubManager solange schließen. Sobald du bestätigt bist, siehst
 
 Falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – auf diesem Bildschirm oder unter *Zusammenarbeit*. Solange noch kein Sicherheitscode angezeigt wird, kann es danach mit demselben Code noch einmal klappen. Meldet der Vorstand „Mehrere Anfragen haben denselben Einladungscode benutzt“, braucht ihr eine **neue Einladung** – das kann passieren, wenn sein Gerät deine erste Anfrage schon gesehen hatte. Wird der Sicherheitscode schon angezeigt, brauchst du für einen neuen Versuch immer eine **neue Einladung**.
 
+!!! note "Dein Computer steht zweimal in der Geräteliste?"
+    Bei jedem Beitritt meldet sich dein Computer als neues Gerät an. War er schon einmal im Verein, zum Beispiel weil du eine alte Sicherung geöffnet hast oder ein bestätigter Beitritt abgebrochen wurde, steht er danach zweimal in der Liste. Gib ihm beim Beitritt deshalb einen **anderen Namen** als früher, zum Beispiel „Laptop neu“, damit niemand die Einträge verwechselt. Der alte Eintrag bleibt, bis ihn ein Vorstandsgerät [entfernt](personen-geraete.md#gerat-entfernen). Das sollte es erst tun, wenn dort und bei dir alles **vollständig abgeglichen** ist.
+
 !!! info "Warum ein Sicherheitscode?"
     Der Code stellt sicher, dass wirklich **du** die Einladung benutzt hast und nicht jemand, der den Einladungscode mitbekommen hat und Zugriff auf den gemeinsamen Ordner hat. Er entsteht aus Zufallswerten beider Geräte, die erst nacheinander offengelegt werden. Deshalb kann niemand vorab einen passenden Code erzeugen. Stimmt der Code nicht, lehnt der Vorstand die Anfrage ab.
 

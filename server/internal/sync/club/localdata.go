@@ -38,6 +38,12 @@ func requireEmptySyncedData(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+// RequireNoLocalData returns ErrLocalData if Join and RecoverNew would, on a
+// device whose data is not to be cleared.
+func RequireNoLocalData(ctx context.Context, conn *sql.DB) error {
+	return requireEmptySyncedData(ctx, conn)
+}
+
 const localChangeMark = `SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_outbox'), 0)`
 
 // LocalChangeMark returns a number that grows with every local change of

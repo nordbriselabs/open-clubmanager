@@ -34,6 +34,8 @@ This device is then a **board device**. If another device was lost or stolen, no
 
 If your device does not know all changes of the other one yet when you remove it, they are lost for everyone. The app [warns about this](personen-geraete.md#this-computer-does-not-know-all-changes). If synchronizing does not work, you can still remove the device. If one of them was a board device, go on with the next section.
 
+**Is your computer in the device list twice now?** Without a club, it signs up as a new device when it restores one. If it was in the club before, the old entry stays. First synchronize completely, then [remove](personen-geraete.md#removing-a-device) the old entry. You can't mix them up on this computer: the new entry has no menu for removing it, because you can't remove your own device. If the old entry was a board device, go on with the next section.
+
 The emergency key stays valid; keep it safe again.
 
 !!! warning "Removed a device recently?"

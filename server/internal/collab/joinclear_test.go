@@ -14,7 +14,6 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
@@ -192,14 +191,17 @@ func TestJoinChecksBeforeClearing(t *testing.T) {
 		}
 	}
 
+	// Whether the password is the login password is checked by the caller. The
+	// keys of the former identity need not open with it (issue #628, see
+	// TestCopyWithoutUsableKeys), but the new ones have to be stored.
 	t.Run("password", func(t *testing.T) {
 		_, dir, inv := invitation(t)
 		n := newDevice(t)
-		if _, err := n.svc.device(ctx, "pw-b"); err != nil {
+		if _, err := n.svc.newDevice(ctx, "pw-b"); err != nil {
 			t.Fatal(err)
 		}
 		n.restart(t, "another password")
-		n.mustRefuseJoin(t, dir, inv.Code, "wrong", identity.ErrWrongPassphrase)
+		n.mustRefuseJoin(t, dir, inv.Code, "", nil)
 	})
 	t.Run("password of a new device", func(t *testing.T) {
 		_, dir, inv := invitation(t)
@@ -415,7 +417,7 @@ func TestDeviceIdentityKeepsLocalChangeMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	outbox := n.tables(t)["sync_outbox"]
-	if _, err := n.svc.device(ctx, "pw-b"); err != nil {
+	if _, err := n.svc.newDevice(ctx, "pw-b"); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := club.LocalChangeMark(ctx, n.conn); err != nil || after != before || before == 0 {
