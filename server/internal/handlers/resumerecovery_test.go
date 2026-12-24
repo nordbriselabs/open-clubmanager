@@ -35,6 +35,9 @@ func TestInterruptedRecovery(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &out); err != nil || code != http.StatusCreated {
 			t.Fatalf("create: %d %s", code, body)
 		}
+		if code, body := call(http.MethodPost, "club/confirm", map[string]any{"clubId": out.ClubId}); code != http.StatusNoContent {
+			t.Fatalf("confirm: %d %s", code, body)
+		}
 		return out
 	}
 	_, first := device()

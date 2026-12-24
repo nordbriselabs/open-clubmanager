@@ -806,8 +806,14 @@
         },
         "readOnly": "Read only – your role: {{role}}",
         "creating": {
-            "text": "Setting up the club was interrupted before the emergency key was shown. Without an emergency key the club should not be used. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
-            "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. After that you can delete the old folder by hand.",
+            "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
+            "oldKey": "The new club gets a new emergency key. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.",
+            "keepOldKey": "The new club gets a new emergency key. If you already printed or saved the old one, keep it safe for now and do not delete any folder: another device or another club may be using the folder. Only once you know for sure that nobody works with it, destroy the old key and delete the folder. The data in it can still be read with the key.",
+            "unchecked": "The app cannot check the unfinished folder right now. Nothing was changed. Maybe the drive is not connected, or your sync client is not running. Restore the connection and check again. Undo without the check only if the folder is gone and you did not use the emergency key on any other device.",
+            "checkAgain": "Check again and undo",
+            "undoAnyway": "Undo without the check",
+            "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. Delete the old folder by hand once the new club is ready.",
+            "folderKept": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own.",
             "folderUnknown": "In the storage location you chose back then, an unfinished folder \"Open ClubManager – {{name}}\" may stay behind. The new club gets a folder of its own.",
             "undo": "Undo and set up again"
         },
@@ -861,7 +867,9 @@
             "severalClubs": "This folder contains several clubs. Choose the subfolder of the right club.",
             "noClub": "There is no club in this folder. Check that you accepted the share and that your sync client is running.",
             "clubExists": "The club “{{name}}” already exists here. Do you want to join it?",
-            "subfolder": "The subfolder “Open ClubManager – {{name}}” will be created."
+            "subfolder": "The subfolder “Open ClubManager – {{name}}” will be created.",
+            "numbered": "A folder from an interrupted setup is still here. If the name is taken, the new subfolder gets a number, for example “(2)”.",
+            "leftBehind": "This is the folder of the club “{{name}}” whose setup you gave up. Choose the folder above it."
         },
         "create": {
             "title": "Set up the club for collaboration",
@@ -899,6 +907,8 @@
             "checkError": "That does not match. Look at the end of the “check:” line.",
             "confirm": "I printed or safely stored the emergency key.",
             "deleted": "Open ClubManager does not store the key. After this step it only exists on your printout or in your file.",
+            "notYet": "The club is in use only once you click “Continue” here. If you leave this page before that, you have to set it up again and get a new emergency key.",
+            "confirmFailed": "The club may not be in use yet. The key stays visible here. Please try again.",
             "continue": "Continue"
         },
         "join": {
@@ -1305,6 +1315,8 @@
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
             "CREATION_PENDING": "Setting up a club was not finished on this device. Undo it first under \"Collaboration\". Your data is kept.",
             "UNFINISHED_CLUB_IN_USE": "The unfinished folder holds files that do not come from this device. So nothing was undone and nothing was changed. Check who has access to the folder.",
+            "UNFINISHED_FOLDER_UNCHECKED": "The unfinished folder cannot be checked right now. Nothing was changed.",
+            "OTHER_CREATION": "This emergency key does not belong to the club that is on this device now. Nothing was changed. Open \"Collaboration\" to see the current state.",
             "RECOVERY_PENDING": "The recovery with the emergency key is not finished yet. Start it again under \"Collaboration\", with the same emergency key and the same folder.",
             "RECOVERY_OTHER_CLUB": "This folder belongs to a different club than the recovery you started. Nothing was changed. Please choose the folder you chose the first time.",
             "LAST_ADMIN": "There must always be at least one device with the Board role.",

@@ -42,7 +42,7 @@ func keyFiles(t *testing.T, n *node) map[string][]byte {
 func TestChangePassphraseRewrapsDeviceKeys(t *testing.T) {
 	ctx := context.Background()
 	n := newNode(t)
-	if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+	if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
 		t.Fatal(err)
 	}
 	deviceID := n.status(t).DeviceID
@@ -83,7 +83,7 @@ func TestChangePassphraseRewrapsDeviceKeys(t *testing.T) {
 func TestChangePassphraseDirSyncFailure(t *testing.T) {
 	ctx := context.Background()
 	n := newNode(t)
-	if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+	if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
 		t.Fatal(err)
 	}
 	deviceID := n.status(t).DeviceID
@@ -121,7 +121,7 @@ func TestChangePassphraseVerifyFailure(t *testing.T) {
 
 	t.Run("restored", func(t *testing.T) {
 		n := newNode(t)
-		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
 			t.Fatal(err)
 		}
 		dir := filepath.Join(filepath.Dir(n.path), "keys")
@@ -147,7 +147,7 @@ func TestChangePassphraseVerifyFailure(t *testing.T) {
 
 	t.Run("restore fails", func(t *testing.T) {
 		n := newNode(t)
-		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "old-password"); err != nil {
 			t.Fatal(err)
 		}
 		// A regular file in place of the key folder makes both the
@@ -181,7 +181,7 @@ func TestChangePassphraseLeavesOtherKeysAlone(t *testing.T) {
 
 	t.Run("keys of another user", func(t *testing.T) {
 		n := newNode(t)
-		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
 			t.Fatal(err)
 		}
 		before := keyFiles(t, n)
@@ -206,7 +206,7 @@ func TestChangePassphraseLeavesOtherKeysAlone(t *testing.T) {
 
 	t.Run("key reference under another name", func(t *testing.T) {
 		n := newNode(t)
-		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
 			t.Fatal(err)
 		}
 		// Move the keys to a name Save would not write, and point the
@@ -240,7 +240,7 @@ func TestChangePassphraseLeavesOtherKeysAlone(t *testing.T) {
 
 	t.Run("empty new passphrase", func(t *testing.T) {
 		n := newNode(t)
-		if _, err := n.svc.Create(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "owner-password"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := n.svc.ChangePassphrase(ctx, "owner-password", ""); err == nil {

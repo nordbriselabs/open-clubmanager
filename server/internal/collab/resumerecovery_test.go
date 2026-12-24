@@ -209,7 +209,7 @@ func (n *node) mustBeRecovering(t *testing.T, folder string) {
 	if _, err := n.svc.Devices(ctx); !errors.Is(err, club.ErrRecoveryPending) {
 		t.Errorf("devices: %v", err)
 	}
-	if _, err := n.svc.Create(ctx, t.TempDir(), "TSV 2", "Erika", "PC", "pw-b"); !errors.Is(err, club.ErrRecoveryPending) {
+	if _, err := n.newClub(ctx, t.TempDir(), "TSV 2", "Erika", "PC", "pw-b"); !errors.Is(err, club.ErrRecoveryPending) {
 		t.Errorf("create: %v", err)
 	}
 	if _, err := n.svc.Join(ctx, folder, "", "Erika", "PC", "pw-b", true); !errors.Is(err, club.ErrRecoveryPending) {
@@ -265,7 +265,7 @@ func TestResumeRecovery(t *testing.T) {
 func testResume(t *testing.T, p interruption, crashes bool) {
 	ctx := context.Background()
 	a, b := newNode(t), newNode(t)
-	made, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestResumeRecoveryWithRoleReset(t *testing.T) {
 	for _, p := range interruptions[1:] {
 		t.Run(p.name, func(t *testing.T) {
 			a, b := newNode(t), newNode(t)
-			made, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+			made, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -458,11 +458,11 @@ func TestResumeRecoveryWithRoleReset(t *testing.T) {
 func TestResumeRecoveryRefused(t *testing.T) {
 	ctx := context.Background()
 	a, b, x := newNode(t), newNode(t), newNode(t)
-	made, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := x.svc.Create(ctx, t.TempDir(), "TSV", "Max", "PC", "pw-x")
+	other, err := x.newClub(ctx, t.TempDir(), "TSV", "Max", "PC", "pw-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestResumeRecoveryRefused(t *testing.T) {
 func TestUnreachableMemberIsNotResumed(t *testing.T) {
 	ctx := context.Background()
 	a, b := newNode(t), newNode(t)
-	made, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}

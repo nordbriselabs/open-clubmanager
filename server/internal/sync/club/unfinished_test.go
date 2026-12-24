@@ -1,11 +1,80 @@
 package club
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
+
+// unreadFolder cannot read some files and folders.
+type unreadFolder struct {
+	transport.Transport
+	get  string // a file
+	list string // a folder
+}
+
+var errRead = errors.New("input/output error")
+
+func (f unreadFolder) Get(ctx context.Context, path string) ([]byte, error) {
+	if path == f.get {
+		return nil, errRead
+	}
+	return f.Transport.Get(ctx, path)
+}
+
+func (f unreadFolder) List(ctx context.Context, prefix string) ([]transport.FileInfo, error) {
+	if f.list != "" && (strings.HasPrefix(f.list, prefix) || strings.HasPrefix(prefix, f.list)) {
+		return nil, errRead
+	}
+	return f.Transport.List(ctx, prefix)
+}
+
+// Files of another device count also if a part of the folder cannot be read. Only
+// without any, the person may decide.
+func TestCheckUnfinishedWithReadErrors(t *testing.T) {
+	const other = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	foreign := map[string]string{
+		"request":     layout.RequestPath(other),
+		"access list": layout.ACLPath(2, [32]byte{1}),
+		"key":         layout.KeyPath(db.ScopeFinance, 1, other),
+		"segment":     layout.SegmentPath(other, db.ScopeFinance, 1),
+		"snapshot":    layout.SnapshotPath(db.ScopeFinance, 1, "0123456789ab-0000", other),
+	}
+	for name, broken := range map[string]unreadFolder{
+		"club.json":     {get: layout.Genesis},
+		"signature":     {get: layout.GenesisSig},
+		"invites":       {list: layout.InvitesDir},
+		"one key scope": {list: layout.KeysDir + string(db.ScopeAdmin) + "/"},
+		"both":          {get: layout.Genesis, list: layout.InvitesDir},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := transport.NewMemory()
+			n := newNode(t, "a", tr)
+			kit := n.create("TSV")
+			defer kit.Wipe()
+			broken.Transport = tr
+			if err := CheckUnfinished(ctx, n.conn, broken); !errors.Is(err, ErrUnfinishedUnchecked) || !errors.Is(err, errRead) {
+				t.Errorf("nothing foreign: %v", err)
+			}
+			for what, path := range foreign {
+				if err := tr.Create(ctx, path, []byte("x")); err != nil {
+					t.Fatal(err)
+				}
+				if err := CheckUnfinished(ctx, n.conn, broken); !errors.Is(err, ErrUnfinishedClubInUse) {
+					t.Errorf("%s: %v", what, err)
+				}
+				if err := tr.Delete(ctx, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
 
 // Only a club this device created and never used counts as an interrupted
 // creation. One sign that it was used, or that this cannot be told, is enough
@@ -61,5 +130,78 @@ func TestCreationPending(t *testing.T) {
 				t.Error("the club was not noted")
 			}
 		})
+	}
+}
+
+// A backup from before the club was confirmed does not take the confirmation back.
+func TestRestoreKeepsConfirmation(t *testing.T) {
+	const location = `{"kind":"folder","path":"/club"}`
+	n := newNode(t, "a", transport.NewMemory())
+	kit := n.create("TSV")
+	defer kit.Wipe()
+	path := backupOf(t, n.conn)
+	pending := func(cur bool) bool {
+		t.Helper()
+		restored, reason := restoreOver(t, n.conn, path)
+		got, err := CreationPending(ctx, restored)
+		if err != nil || reason != "" {
+			t.Fatalf("%v, blocked %q", err, reason)
+		}
+		if cur && queryString(t, restored, `SELECT transport FROM sync_club`) != location {
+			t.Error("the storage location is not taken over")
+		}
+		return got
+	}
+	if !pending(false) {
+		t.Error("confirmed by a restore")
+	}
+	if err := ConfirmCreate(ctx, n.conn, kit.ClubID, location); err != nil {
+		t.Fatal(err)
+	}
+	if pending(true) {
+		t.Error("the confirmation is gone")
+	}
+	setOwnStream(t, n.conn, n.dev.ID, db.ScopeFinance, 1, "x")
+	if pending(true) {
+		t.Error("the confirmation is gone after a change")
+	}
+}
+
+// The same if a database without a club was in use in between, as far as the
+// remembered marks show that the club was in use.
+func TestRestoreKeepsConfirmationOverRemembered(t *testing.T) {
+	for _, used := range []bool{true, false} {
+		n := newNode(t, "a", transport.NewMemory())
+		local := backupOf(t, n.conn)
+		kit := n.create("TSV")
+		defer kit.Wipe()
+		// CreateIn notes the folder.
+		if _, err := n.conn.Exec(`UPDATE sync_unfinished_clubs SET folder = '/club "1"'`); err != nil {
+			t.Fatal(err)
+		}
+		location := FolderLocation(`/club "1"`)
+		unconfirmed := backupOf(t, n.conn)
+		if err := ConfirmCreate(ctx, n.conn, kit.ClubID, location); err != nil {
+			t.Fatal(err)
+		}
+		if used {
+			setOwnStream(t, n.conn, n.dev.ID, db.ScopeFinance, 1, "x")
+		}
+		plain, reason := restoreOver(t, n.conn, local)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		back, reason := restoreOver(t, plain, unconfirmed)
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		pending, err := CreationPending(ctx, back)
+		if err != nil || pending == used {
+			t.Errorf("used %v: pending %v, %v", used, pending, err)
+		}
+		got, notes := queryString(t, back, `SELECT transport FROM sync_club`), queryInt(t, back, `SELECT COUNT(*) FROM sync_unfinished_clubs`)
+		if used && (got != location || notes != 0) || !used && (got != "{}" || notes != 1) {
+			t.Errorf("used %v: location %s, %d notes", used, got, notes)
+		}
 	}
 }

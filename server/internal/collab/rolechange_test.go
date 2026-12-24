@@ -19,7 +19,7 @@ func TestSmallerRoleByRemoveAndInvite(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	join := func(role string) *Status {

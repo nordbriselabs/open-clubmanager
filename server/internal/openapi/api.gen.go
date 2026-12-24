@@ -868,11 +868,16 @@ type CollaborationStatusJoinFailed string
 // same club goes on, called as in mode local; for another club it
 // answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
 //
-// creating: creating a club on this device was interrupted before its
-// recovery kit was shown. Every other action answers 409
-// `CREATION_PENDING`. `POST /collaboration/club/undo` gives the club up;
-// the data stays, and a club can be created again. `storagePath` is
-// the folder that keeps the files of the club, if known.
+// creating: a club was created on this device, but not confirmed. Either
+// its recovery kit is being shown, or creating it was interrupted; the
+// server cannot tell which. `POST /collaboration/club/confirm` takes the
+// club into use. `POST /collaboration/club/undo` gives it up; the data
+// stays, and a club can be created again. Until then no data can be
+// read or changed. Creating, joining and recovering a club answer 409
+// `CREATION_PENDING`. So do the actions of a club, or 403 `LOCKED` while
+// the device keys are locked; canceling a join answers 409 `NOT_JOINING`
+// or 403 `LOCKED`. `storagePath` is the folder that keeps the files of
+// the club, if known.
 type CollaborationStatusMode string
 
 // CollaborationStatusSyncBlocked Set after restoring a database backup or switching to another
@@ -892,6 +897,12 @@ type ConfigureDatabaseRequest struct {
 type ConfigureDatabaseResponse struct {
 	DatabaseUrl string       `json:"databaseUrl"`
 	Mode        DatabaseMode `json:"mode"`
+}
+
+// ConfirmClubRequest defines model for ConfirmClubRequest.
+type ConfirmClubRequest struct {
+	// ClubId From the answer to creating the club.
+	ClubId string `json:"clubId"`
 }
 
 // CreateAppUserRequest defines model for CreateAppUserRequest.
@@ -917,7 +928,9 @@ type CreateClubRequest struct {
 
 // CreateClubResponse defines model for CreateClubResponse.
 type CreateClubResponse struct {
-	Path string `json:"path"`
+	// ClubId Names the club for `POST /collaboration/club/confirm`.
+	ClubId string `json:"clubId"`
+	Path   string `json:"path"`
 
 	// RecoveryKit Shown once
 	RecoveryKit string `json:"recoveryKit"`
@@ -1171,8 +1184,11 @@ type FinanceTransactionUpdateRequestType string
 
 // FolderClub defines model for FolderClub.
 type FolderClub struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	// LeftBehind This device began to create the club and never took it into use. A new
+	// club can be created next to it.
+	LeftBehind bool   `json:"leftBehind"`
+	Name       string `json:"name"`
+	Path       string `json:"path"`
 }
 
 // FolderInfo defines model for FolderInfo.
@@ -1752,6 +1768,13 @@ type SyncConflict struct {
 	Value      string    `json:"value"`
 }
 
+// UndoClubRequest defines model for UndoClubRequest.
+type UndoClubRequest struct {
+	// AcceptUncheckedFolder The person agreed to give the club up although the storage location
+	// cannot be checked for files of another device.
+	AcceptUncheckedFolder bool `json:"acceptUncheckedFolder"`
+}
+
 // UpdateAppPreferenceRequest defines model for UpdateAppPreferenceRequest.
 type UpdateAppPreferenceRequest struct {
 	// Value Any JSON-serializable value.
@@ -1923,6 +1946,12 @@ type ResetPasswordJSONRequestBody = ResetPasswordRequest
 
 // CreateCollaborationClubJSONRequestBody defines body for CreateCollaborationClub for application/json ContentType.
 type CreateCollaborationClubJSONRequestBody = CreateClubRequest
+
+// ConfirmCollaborationClubJSONRequestBody defines body for ConfirmCollaborationClub for application/json ContentType.
+type ConfirmCollaborationClubJSONRequestBody = ConfirmClubRequest
+
+// UndoCollaborationClubJSONRequestBody defines body for UndoCollaborationClub for application/json ContentType.
+type UndoCollaborationClubJSONRequestBody = UndoClubRequest
 
 // RevokeCollaborationDeviceJSONRequestBody defines body for RevokeCollaborationDevice for application/json ContentType.
 type RevokeCollaborationDeviceJSONRequestBody = RevokeDeviceRequest
@@ -2164,7 +2193,10 @@ type ServerInterface interface {
 	// Create a club for collaboration
 	// (POST /collaboration/club)
 	CreateCollaborationClub(w http.ResponseWriter, r *http.Request)
-	// Give up a club whose creation was interrupted
+	// Take a new club into use
+	// (POST /collaboration/club/confirm)
+	ConfirmCollaborationClub(w http.ResponseWriter, r *http.Request)
+	// Give up a club that was not confirmed
 	// (POST /collaboration/club/undo)
 	UndoCollaborationClub(w http.ResponseWriter, r *http.Request)
 	// Duplicate values found after synchronizing (docs/sync-protocol.md §14.2)
@@ -2518,7 +2550,13 @@ func (_ Unimplemented) CreateCollaborationClub(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Give up a club whose creation was interrupted
+// Take a new club into use
+// (POST /collaboration/club/confirm)
+func (_ Unimplemented) ConfirmCollaborationClub(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Give up a club that was not confirmed
 // (POST /collaboration/club/undo)
 func (_ Unimplemented) UndoCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -3343,6 +3381,26 @@ func (siw *ServerInterfaceWrapper) CreateCollaborationClub(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateCollaborationClub(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmCollaborationClub operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmCollaborationClub(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmCollaborationClub(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6068,6 +6126,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/collaboration/club", wrapper.CreateCollaborationClub)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/collaboration/club/confirm", wrapper.ConfirmCollaborationClub)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/collaboration/club/undo", wrapper.UndoCollaborationClub)
 	})
 	r.Group(func(r chi.Router) {
@@ -6902,7 +6963,66 @@ func (response CreateCollaborationClub409JSONResponse) VisitCreateCollaborationC
 	return err
 }
 
+type ConfirmCollaborationClubRequestObject struct {
+	Body *ConfirmCollaborationClubJSONRequestBody
+}
+
+type ConfirmCollaborationClubResponseObject interface {
+	VisitConfirmCollaborationClubResponse(w http.ResponseWriter) error
+}
+
+type ConfirmCollaborationClub204Response struct {
+}
+
+func (response ConfirmCollaborationClub204Response) VisitConfirmCollaborationClubResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ConfirmCollaborationClub400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ConfirmCollaborationClub400JSONResponse) VisitConfirmCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmCollaborationClub401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ConfirmCollaborationClub401JSONResponse) VisitConfirmCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmCollaborationClub409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ConfirmCollaborationClub409JSONResponse) VisitConfirmCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UndoCollaborationClubRequestObject struct {
+	Body *UndoCollaborationClubJSONRequestBody
 }
 
 type UndoCollaborationClubResponseObject interface {
@@ -6915,6 +7035,20 @@ type UndoCollaborationClub204Response struct {
 func (response UndoCollaborationClub204Response) VisitUndoCollaborationClubResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type UndoCollaborationClub400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UndoCollaborationClub400JSONResponse) VisitUndoCollaborationClubResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type UndoCollaborationClub401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -12034,7 +12168,10 @@ type StrictServerInterface interface {
 	// Create a club for collaboration
 	// (POST /collaboration/club)
 	CreateCollaborationClub(ctx context.Context, request CreateCollaborationClubRequestObject) (CreateCollaborationClubResponseObject, error)
-	// Give up a club whose creation was interrupted
+	// Take a new club into use
+	// (POST /collaboration/club/confirm)
+	ConfirmCollaborationClub(ctx context.Context, request ConfirmCollaborationClubRequestObject) (ConfirmCollaborationClubResponseObject, error)
+	// Give up a club that was not confirmed
 	// (POST /collaboration/club/undo)
 	UndoCollaborationClub(ctx context.Context, request UndoCollaborationClubRequestObject) (UndoCollaborationClubResponseObject, error)
 	// Duplicate values found after synchronizing (docs/sync-protocol.md §14.2)
@@ -12612,9 +12749,47 @@ func (sh *strictHandler) CreateCollaborationClub(w http.ResponseWriter, r *http.
 	}
 }
 
+// ConfirmCollaborationClub operation middleware
+func (sh *strictHandler) ConfirmCollaborationClub(w http.ResponseWriter, r *http.Request) {
+	var request ConfirmCollaborationClubRequestObject
+
+	var body ConfirmCollaborationClubJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConfirmCollaborationClub(ctx, request.(ConfirmCollaborationClubRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmCollaborationClub")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmCollaborationClubResponseObject); ok {
+		if err := validResponse.VisitConfirmCollaborationClubResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UndoCollaborationClub operation middleware
 func (sh *strictHandler) UndoCollaborationClub(w http.ResponseWriter, r *http.Request) {
 	var request UndoCollaborationClubRequestObject
+
+	var body UndoCollaborationClubJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.UndoCollaborationClub(ctx, request.(UndoCollaborationClubRequestObject))

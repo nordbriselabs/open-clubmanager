@@ -18,10 +18,11 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
-// These tests stop creating a club before its recovery kit was shown (§17.1) and
-// undo it (issue #620).
+// These tests stop creating a club before it was confirmed (§17.1) and undo it
+// (issue #620).
 
-// creations are the points at which creating a club stops once it is stored.
+// creations are the points at which creating a club stops once it is stored. At
+// the last one the recovery kit was returned already.
 var creations = []interruption{
 	{name: "upload", set: func(f *stopFolder) { f.before = nth(1, created("snapshots/", "")) }},
 	{name: "between the uploads", set: func(f *stopFolder) { f.after = nth(2, created("snapshots/", "")) }},
@@ -94,7 +95,7 @@ func (n *node) change(t *testing.T) {
 }
 
 func (n *node) create(shared string) (*CreateResult, error) {
-	return n.svc.Create(context.Background(), shared, "TSV", "Erika", "PC", "pw-b")
+	return n.newClub(context.Background(), shared, "TSV", "Erika", "PC", "pw-b")
 }
 
 // halfCreated is a device with data on which creating a club in shared stopped at
@@ -160,17 +161,22 @@ func TestUndoCreate(t *testing.T) {
 
 				n.member(t, 2, "Max")
 				n.change(t)
-				data, outbox, folder := n.synced(t), n.tables(t)["sync_outbox"], files(t, shared, "")
-				if outbox == "" {
-					t.Fatal("no change in the outbox")
+				data, folder := n.synced(t), files(t, shared, "")
+				local := map[string]string{}
+				for _, table := range []string{"sync_outbox", "sync_field_clock"} {
+					if local[table] = n.tables(t)[table]; local[table] == "" {
+						t.Fatalf("%s is empty", table)
+					}
 				}
-				if err := n.svc.UndoCreate(ctx); err != nil {
+				if err := n.svc.UndoCreate(ctx, false); err != nil {
 					t.Fatal(err)
 				}
 				mustEqual(t, "undone", n.synced(t), data)
 				mustEqual(t, "folder", files(t, shared, ""), folder)
-				if n.tables(t)["sync_outbox"] != outbox {
-					t.Error("the outbox changed")
+				for table, rows := range local {
+					if n.tables(t)[table] != rows {
+						t.Errorf("%s changed", table)
+					}
 				}
 				for _, table := range []string{"sync_club", "sync_acl", "sync_keys", "sync_scopes", "sync_uploads", "sync_own_snapshots"} {
 					if c := n.count(t, `SELECT COUNT(*) FROM `+table); c != 0 {
@@ -190,7 +196,7 @@ func TestUndoCreate(t *testing.T) {
 				if st := b.status(t); st.Mode != "local" {
 					t.Errorf("mode of the backup %s", st.Mode)
 				}
-				if err := n.svc.UndoCreate(ctx); !errors.Is(err, club.ErrNoClub) {
+				if err := n.svc.UndoCreate(ctx, false); !errors.Is(err, club.ErrNoClub) {
 					t.Errorf("again: %v", err)
 				}
 
@@ -234,7 +240,8 @@ func TestUndoCreateOfAnOlderApp(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 	data := n.synced(t)
-	if err := n.svc.UndoCreate(context.Background()); err != nil {
+	n.mustNotUndo(t, left, club.ErrUnfinishedUnchecked)
+	if err := n.svc.UndoCreate(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	mustEqual(t, "undone", n.synced(t), data)
@@ -251,7 +258,8 @@ func TestUndoCreateWithFolderGone(t *testing.T) {
 	}
 	n.restart(t, "pw-b")
 	n.mustBeCreating(t, left)
-	if err := n.svc.UndoCreate(context.Background()); err != nil {
+	n.mustNotUndo(t, shared, club.ErrUnfinishedUnchecked)
+	if err := n.svc.UndoCreate(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	// Nothing is left there, so the first name is free again.
@@ -261,12 +269,18 @@ func TestUndoCreateWithFolderGone(t *testing.T) {
 }
 
 // mustNotUndo checks that UndoCreate fails with want (nil: any error) and changes
-// neither the database nor the folder.
+// neither the database nor the folder. Only for club.ErrUnfinishedUnchecked the
+// person's agreement would make a difference.
 func (n *node) mustNotUndo(t *testing.T, folder string, want error) {
 	t.Helper()
 	tables, before, backups := n.tables(t), files(t, folder, ""), n.undoBackups(t)
-	if err := n.svc.UndoCreate(context.Background()); err == nil || want != nil && !errors.Is(err, want) {
-		t.Errorf("undo: %v, want %v", err, want)
+	for _, accept := range []bool{false, true} {
+		if accept && want == club.ErrUnfinishedUnchecked {
+			continue
+		}
+		if err := n.svc.UndoCreate(context.Background(), accept); err == nil || want != nil && !errors.Is(err, want) {
+			t.Errorf("undo, agreed %v: %v, want %v", accept, err, want)
+		}
 	}
 	mustEqual(t, "database", n.tables(t), tables)
 	if !maps.Equal(before, files(t, folder, "")) || !slices.Equal(backups, n.undoBackups(t)) {
@@ -305,7 +319,7 @@ func TestUndoCreateRefusedForUsedClub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(left, "desktop.ini"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.svc.UndoCreate(context.Background()); err != nil {
+	if err := n.svc.UndoCreate(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -369,7 +383,7 @@ func TestUndoCreateFails(t *testing.T) {
 	if _, err := n.conn.Exec(`DROP TRIGGER stop_here`); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.svc.UndoCreate(context.Background()); err != nil {
+	if err := n.svc.UndoCreate(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -36,7 +36,7 @@ func TestPreviewReportsLostRevocation(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	created, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
+	created, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}

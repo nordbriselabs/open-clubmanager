@@ -806,8 +806,14 @@
         },
         "readOnly": "Nur lesen – deine Rolle: {{role}}",
         "creating": {
-            "text": "Beim Einrichten des Vereins ist etwas dazwischengekommen, bevor der Notfallschlüssel angezeigt wurde. Ohne Notfallschlüssel soll der Verein nicht benutzt werden. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
-            "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Danach kannst du den alten Ordner von Hand löschen.",
+            "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
+            "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.",
+            "keepOldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, bewahre ihn vorerst sicher auf und lösche keinen Ordner: Vielleicht benutzt ein anderes Gerät oder ein anderer Verein den Ordner. Erst wenn du sicher weißt, dass niemand damit arbeitet, vernichte den alten Schlüssel und lösche den Ordner. Mit dem Schlüssel lassen sich die Daten darin weiter lesen.",
+            "unchecked": "Die App kann den angefangenen Ordner gerade nicht prüfen. Es wurde nichts geändert. Vielleicht ist das Laufwerk nicht verbunden, oder dein Sync-Programm läuft nicht. Stelle die Verbindung her und prüfe noch einmal. Nimm nur dann ohne Prüfung zurück, wenn der Ordner nicht mehr da ist und du den Notfallschlüssel auf keinem anderen Gerät verwendet hast.",
+            "checkAgain": "Noch einmal prüfen und zurücknehmen",
+            "undoAnyway": "Ohne Prüfung zurücknehmen",
+            "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Lösche den alten Ordner von Hand, sobald der neue Verein fertig ist.",
+            "folderKept": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner.",
             "folderUnknown": "An dem Speicherort, den du damals gewählt hast, kann ein angefangener Ordner „Open ClubManager – {{name}}“ liegen bleiben. Der neue Verein bekommt einen eigenen Ordner.",
             "undo": "Zurücknehmen und neu einrichten"
         },
@@ -861,7 +867,9 @@
             "severalClubs": "In diesem Ordner liegen mehrere Vereine. Wähle den Unterordner des richtigen Vereins.",
             "noClub": "In diesem Ordner ist kein Verein. Prüfe, ob du die Freigabe angenommen hast und dein Sync-Programm läuft.",
             "clubExists": "Hier gibt es schon den Verein „{{name}}“. Möchtest du ihm beitreten?",
-            "subfolder": "Es wird der Unterordner „Open ClubManager – {{name}}“ angelegt."
+            "subfolder": "Es wird der Unterordner „Open ClubManager – {{name}}“ angelegt.",
+            "numbered": "Hier liegt noch ein Ordner von einem abgebrochenen Einrichten. Ist der Name schon vergeben, bekommt der neue Unterordner eine Nummer, zum Beispiel „(2)“.",
+            "leftBehind": "Das ist der Ordner des Vereins „{{name}}“, dessen Einrichten du abgebrochen hast. Wähle den Ordner darüber."
         },
         "create": {
             "title": "Verein für Zusammenarbeit einrichten",
@@ -899,6 +907,8 @@
             "checkError": "Das passt nicht. Schau auf das Ende der Zeile „check:“.",
             "confirm": "Ich habe den Notfallschlüssel ausgedruckt oder sicher gespeichert.",
             "deleted": "Open ClubManager speichert den Schlüssel nicht. Nach diesem Schritt gibt es ihn nur noch auf deinem Ausdruck oder in deiner Datei.",
+            "notYet": "Der Verein ist erst in Benutzung, wenn du hier auf „Weiter“ klickst. Verlässt du diese Seite vorher, musst du ihn neu einrichten und bekommst einen neuen Notfallschlüssel.",
+            "confirmFailed": "Der Verein ist vielleicht noch nicht in Benutzung. Der Schlüssel bleibt hier sichtbar. Versuche es noch einmal.",
             "continue": "Weiter"
         },
         "join": {
@@ -1305,6 +1315,8 @@
             "ALREADY_IN_CLUB": "Auf diesem Gerät ist schon ein Verein eingerichtet. Mehrere Vereine werden noch nicht unterstützt.",
             "CREATION_PENDING": "Das Einrichten eines Vereins ist auf diesem Gerät nicht fertig geworden. Nimm es zuerst unter „Zusammenarbeit“ zurück. Deine Daten bleiben dabei erhalten.",
             "UNFINISHED_CLUB_IN_USE": "In dem angefangenen Ordner liegen Dateien, die nicht von diesem Gerät stammen. Deshalb wurde nichts zurückgenommen und nichts geändert. Prüfe, wer Zugriff auf den Ordner hat.",
+            "UNFINISHED_FOLDER_UNCHECKED": "Der angefangene Ordner lässt sich gerade nicht prüfen. Es wurde nichts geändert.",
+            "OTHER_CREATION": "Dieser Notfallschlüssel gehört nicht zu dem Verein, der jetzt auf diesem Gerät ist. Es wurde nichts geändert. Öffne „Zusammenarbeit“, um den aktuellen Stand zu sehen.",
             "RECOVERY_PENDING": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Starte sie unter „Zusammenarbeit“ noch einmal, mit demselben Notfallschlüssel und demselben Ordner.",
             "RECOVERY_OTHER_CLUB": "Dieser Ordner gehört zu einem anderen Verein als die begonnene Wiederherstellung. Es wurde nichts geändert. Bitte wähle den Ordner, den du beim ersten Mal gewählt hast.",
             "LAST_ADMIN": "Es muss immer mindestens ein Gerät mit der Rolle Vorstand geben.",

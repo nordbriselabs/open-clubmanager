@@ -39,24 +39,28 @@ Open ClubManager generates an **emergency key**. Without it, nobody can get to t
 
 - **Print it** or save it as a file in a safe place, **not** in the shared folder.
 - As a check, you type the last 4 characters of the "check:" line.
-- After that step Open ClubManager does **not** keep the key.
+- Click **Continue**. Only then is the club in use. If that fails, the key stays visible and you can try again.
+- Open ClubManager does **not** keep the key and cannot show it again. So do not leave the page before that.
 
 More under [Emergency key](notfallschluessel.md).
 
 ### If setting up stops halfway
 
-If setting up stops before the emergency key was shown, the app says: "Setting up the club was not finished." This can happen when the folder suddenly cannot be reached or the computer shuts down, for example. Until you undo it, the app shows no club data. All of it is still there.
+If setting up stops before you confirmed the emergency key, the app says: "Setting up the club was not finished." This can happen when the folder suddenly cannot be reached, the computer shuts down or you leave the page with the key, for example. Until you undo it, the app shows no club data. All of it is still there.
 
 1. Open **Collaboration** and click **Undo and set up again**. The app first writes a backup next to the database (`…-vor-neuanlegen-…db`). Then you see your data again.
 2. Set up the club once more. The name and the storage location may be the same. The new club then gets a subfolder of its own with a number, for example "Open ClubManager – *club name* (2)".
 3. The unfinished subfolder stays, because the app deletes nothing there. Delete it by hand once the new club is ready, so that nobody chooses the wrong folder later. The app shows its path before you undo.
+4. The new club gets a **new emergency key**. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.
+
+Do **not** delete the folder or destroy the old key if the app could not check the folder or found files of another device in it. First find out whether another device or another club uses it.
 
 The backup is not encrypted. Delete it once everything is right.
 
-If the app says that the unfinished folder holds files that do not come from this device, it undoes nothing. Then check who has access to the folder.
+If the app says that the unfinished folder holds files that do not come from this device, it undoes nothing. Then check who has access to the folder. Maybe somebody already used the old emergency key on another device.
 
-!!! warning "You did not see the emergency key, but the club works"
-    If the app closes at the very moment it shows the emergency key, the club may already be complete. You can use it then, but you have no emergency key. The app does not notice this yet and cannot show the key again. In this case do not invite anyone and do not rely on this club. Back up your data regularly.
+!!! warning "The app cannot check the unfinished folder"
+    If the drive is not connected or your sync client is not running, the app cannot see whether another device already works with the club. It then undoes nothing at first. Restore the connection and click **Check again and undo**. Choose **Undo without the check** only if the folder is gone and nobody used the emergency key on another device.
 
 ## 4. Done
 

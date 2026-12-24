@@ -19,7 +19,7 @@ const notYet = 100 * time.Millisecond
 func TestPauseWaitsForRunningWork(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,7 +86,7 @@ func TestPauseWaitsForRunningWork(t *testing.T) {
 func TestPauseGivesUpOnTimeout(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	_, done, err := a.svc.useClub()
@@ -122,7 +122,7 @@ func TestPauseGivesUpOnTimeout(t *testing.T) {
 func TestBlockedSyncIsNotLoggedByRefresh(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.conn.Exec(`UPDATE sync_club SET restore_blocked = ?`, club.BlockUnverified); err != nil {

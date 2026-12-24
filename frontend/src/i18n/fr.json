@@ -1928,10 +1928,24 @@
             }
         },
         "creating": {
-            "text": "La création du club a été interrompue avant l'affichage de la clé de secours. Sans clé de secours, ce club ne doit pas être utilisé. Avec « Annuler et recréer », vous recommencez. Toutes vos données sont encore sur cet appareil et sont conservées. L'application crée d'abord une sauvegarde à côté de la base de données.",
-            "folder": "Le dossier inachevé reste en place : {{path}}. Le nouveau club reçoit son propre dossier. Ensuite, vous pouvez supprimer l'ancien dossier à la main.",
+            "text": "La création du club a été interrompue avant que vous ayez confirmé la clé de secours. Le club n'est donc pas encore utilisé. Avec « Annuler et recréer », vous recommencez. Toutes vos données sont encore sur cet appareil et sont conservées. L'application crée d'abord une sauvegarde à côté de la base de données.",
+            "oldKey": "Le nouveau club reçoit une nouvelle clé de secours. Si vous avez déjà imprimé ou enregistré l'ancienne, détruisez-la dès que le nouveau club est prêt : passez l'impression au destructeur de documents et supprimez le fichier. Elle ne correspond pas au nouveau club, mais elle permet encore de lire les données du dossier inachevé.",
+            "keepOldKey": "Le nouveau club reçoit une nouvelle clé de secours. Si vous avez déjà imprimé ou enregistré l'ancienne, conservez-la pour l'instant en lieu sûr et ne supprimez aucun dossier : un autre appareil ou un autre club utilise peut-être le dossier. Détruisez l'ancienne clé et supprimez le dossier seulement quand vous êtes certain que personne ne l'utilise. La clé permet encore de lire les données qu'il contient.",
+            "unchecked": "L'application ne peut pas vérifier le dossier inachevé pour le moment. Rien n'a été modifié. Le lecteur n'est peut-être pas connecté, ou votre programme de synchronisation ne fonctionne pas. Rétablissez la connexion et vérifiez à nouveau. N'annulez sans vérification que si le dossier n'existe plus et si vous n'avez utilisé la clé de secours sur aucun autre appareil.",
+            "checkAgain": "Vérifier à nouveau et annuler",
+            "undoAnyway": "Annuler sans vérification",
+            "folder": "Le dossier inachevé reste en place : {{path}}. Le nouveau club reçoit son propre dossier. Supprimez l'ancien dossier à la main dès que le nouveau club est prêt.",
+            "folderKept": "Le dossier inachevé reste en place : {{path}}. Le nouveau club reçoit son propre dossier.",
             "folderUnknown": "À l'emplacement que vous aviez choisi, un dossier inachevé « Open ClubManager – {{name}} » peut rester en place. Le nouveau club reçoit son propre dossier.",
             "undo": "Annuler et recréer"
+        },
+        "folder": {
+            "numbered": "Un dossier d'une création interrompue se trouve encore ici. Si le nom est déjà pris, le nouveau sous-dossier reçoit un numéro, par exemple « (2) ».",
+            "leftBehind": "C'est le dossier du club « {{name}} », dont vous avez annulé la création. Choisissez le dossier parent."
+        },
+        "key": {
+            "notYet": "Le club n'est utilisé qu'une fois que vous avez confirmé ici. Si vous quittez cette page avant, vous devrez recommencer la création et recevrez une nouvelle clé de secours.",
+            "confirmFailed": "Le club n'est peut-être pas encore utilisé. La clé reste visible ici. Veuillez réessayer."
         },
         "status": {
             "creating": "La création du club n'a pas été terminée. Vos données sont toujours là, mais elles ne s'afficheront de nouveau qu'après l'annulation.",
@@ -1941,6 +1955,8 @@
         "errors": {
             "CREATION_PENDING": "La création d'un club n'a pas été terminée sur cet appareil. Annulez-la d'abord sous « Collaboration ». Vos données sont conservées.",
             "UNFINISHED_CLUB_IN_USE": "Le dossier inachevé contient des fichiers qui ne proviennent pas de cet appareil. Rien n'a donc été annulé ni modifié. Vérifiez qui a accès au dossier.",
+            "UNFINISHED_FOLDER_UNCHECKED": "Le dossier inachevé ne peut pas être vérifié pour le moment. Rien n'a été modifié.",
+            "OTHER_CREATION": "Cette clé de secours n'appartient pas au club qui se trouve maintenant sur cet appareil. Rien n'a été modifié. Ouvrez « Collaboration » pour voir l'état actuel.",
             "RECOVERY_PENDING": "La restauration avec la clé de secours n'est pas encore terminée. Recommencez-la sous « Collaboration », avec la même clé de secours et le même dossier.",
             "RECOVERY_OTHER_CLUB": "Ce dossier appartient à un autre club que la restauration commencée. Rien n'a été modifié. Veuillez choisir le dossier que vous aviez choisi la première fois.",
             "CLUB_CREATE_NOT_AVAILABLE": "Des membres ont été effacés définitivement sur cet appareil. Cette version de l'application ne peut pas encore en faire une association partagée, car les autres appareils ne pourraient pas la rejoindre. Rien n'a été modifié. Veuillez mettre l'application à jour dès qu'une nouvelle version est disponible.",

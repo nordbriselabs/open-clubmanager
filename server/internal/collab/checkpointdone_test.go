@@ -20,7 +20,7 @@ func TestSyncWritesTheCompletionNote(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "Max")
@@ -141,7 +141,7 @@ func TestSyncWritesTheCompletionNoteAfterAFailedExchange(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleBoard, "Max")
@@ -215,7 +215,7 @@ func TestSyncReadsJoinRequestsAfterAFailedExchange(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "Max")

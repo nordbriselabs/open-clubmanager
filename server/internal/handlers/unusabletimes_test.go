@@ -43,6 +43,9 @@ func TestForkWithUnusableTime(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &created); err != nil || code != http.StatusCreated {
 		t.Fatalf("create: %d %s", code, body)
 	}
+	if code, body := member(http.MethodPost, "club/confirm", map[string]any{"clubId": created.ClubId}); code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", code, body)
+	}
 
 	normal := hlc.Timestamp{MS: 1_800_000_000_000}.String()
 	ids := competingVersions(t, created.Path, created.RecoveryKit, normal, afterYear9999)
@@ -177,8 +180,13 @@ func TestStatusPurgeWithUnusableTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec := serve(h, http.MethodPost, "/api/v2/collaboration/club", string(raw), token); rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	made := serve(h, http.MethodPost, "/api/v2/collaboration/club", string(raw), token)
+	var created openapi.CreateClubResponse
+	if err := json.Unmarshal(made.Body.Bytes(), &created); err != nil || made.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", made.Code, made.Body)
+	}
+	if rec := serve(h, http.MethodPost, "/api/v2/collaboration/club/confirm", `{"clubId":"`+created.ClubId+`"}`, token); rec.Code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
 	}
 	for _, clock := range []string{afterYear9999, "01a28ed96b65-0001"} {
 		if _, err := api.conn.Exec(`INSERT INTO sync_purge_list (source, tbl, pk, scope, author, hlc, purge_device, row_known, members, suspicious)

@@ -11,17 +11,26 @@ interface CollaborationContextType {
     status: CollaborationStatus | null;
     refresh: () => Promise<void>;
     sync: () => Promise<void>;
+    /**
+     * The wizard is creating a club or showing its emergency key. The status is `creating` then too, but nothing was
+     * interrupted.
+     */
+    settingUp: boolean;
+    setSettingUp: (on: boolean) => void;
 }
 
 const CollaborationContext = createContext<CollaborationContextType>({
     status: null,
     refresh: async () => {},
     sync: async () => {},
+    settingUp: false,
+    setSettingUp: () => {},
 });
 
 export const CollaborationProvider = ({ children }: { children: React.ReactNode }) => {
     const { accessToken } = useAuth();
     const [status, setStatus] = useState<CollaborationStatus | null>(null);
+    const [settingUp, setSettingUp] = useState(false);
     const active = useRef(true);
 
     const refresh = useCallback(async () => {
@@ -58,7 +67,7 @@ export const CollaborationProvider = ({ children }: { children: React.ReactNode 
     }, [accessToken, refresh]);
 
     return (
-        <CollaborationContext.Provider value={{ status, refresh, sync }}>
+        <CollaborationContext.Provider value={{ status, refresh, sync, settingUp, setSettingUp }}>
             {children}
         </CollaborationContext.Provider>
     );

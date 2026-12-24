@@ -34,14 +34,14 @@ const icons: Record<State, React.ReactElement> = {
     attention: <ReportProblemOutlinedIcon fontSize="small" />,
 };
 
-/** Header icon with the sync state and a popover with details and "Sync now" (UX F7). Hidden in local mode. */
+/** Header icon with the sync state and a popover with details and "Sync now" (UX F7). Hidden in local mode and while a club is being set up. */
 export default function SyncStatusButton() {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const { status, sync } = useCollaboration();
+    const { status, sync, settingUp } = useCollaboration();
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
-    if (!status || status.mode === 'local') return null;
+    if (!status || status.mode === 'local' || (status.mode === 'creating' && settingUp)) return null;
 
     const state = syncState(status);
     const voidCount = voidWarningDevices(status);
