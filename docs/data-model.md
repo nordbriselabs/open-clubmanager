@@ -477,7 +477,29 @@ last, stopping at the first failure). Rules:
 - Failures are logged with the file name only and never stop the start; the
   next start tries again.
 
-See `server/internal/handlers/prerestore.go`.
+A time stamp comes from the clock of the computer. If that was ahead, the copy
+would stay until the time in its name. So under the same conditions, a copy whose
+stamp lies more than a day in the future is renamed to the current time
+(`restampCopies`), and its 30 days run from then on:
+
+- Nothing is renamed if the current time is before a fixed date in the code
+  (`earliestRightClock`): the clock is slow then, and copies with a right stamp
+  only look as if they were from the future. **Limit:** a clock that is wrong but
+  after that date is not noticed, so a copy can be kept shorter or longer than 30
+  days.
+- A name in use is never overwritten; the next stamp is taken instead. Copies of
+  one kind keep their order, so a new stamp can also lie just after that of the
+  newest other copy. If one cannot be renamed, later ones of its kind wait too.
+- The files of a copy stay together. If one cannot be renamed, the others go back.
+  Before a copy of several files is renamed, an empty file
+  `<copy>.restamp-<new stamp>` is put on disk. If the renaming is cut off, it tells
+  the next start which files belong together, and that start finishes it. Until
+  then no part of the copy is deleted, nor taken for a part of a database aside
+  (`cutOffCopy`). If both names of a file are in use, nothing is changed.
+- Journal files under `club.db.restore-old-<stamp>` keep their stamp while
+  `club.db.restore-old` is there: they can be a part of it (see below).
+
+See `server/internal/handlers/prerestore.go` and `restamp.go`.
 
 A start takes the port of the API before it touches any of these files
 (`run` in `server/cmd/server/main.go`), in this order: take the port; load

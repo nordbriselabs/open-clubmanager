@@ -75,7 +75,7 @@ func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
 		restoreFailedName(young) + "-wal",
 		discardedRestoreName(young),
 		preUUIDName(young),
-		preUUIDName(expiryNow.Add(365 * 24 * time.Hour)),
+		preUUIDName(expiryNow.Add(time.Hour)),
 	}
 	createFiles(t, dir, expiredFiles...)
 	createFiles(t, dir, youngFiles...)

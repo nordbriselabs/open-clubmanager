@@ -68,20 +68,50 @@ var (
 	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreDiscardedKind, &preUUIDKind}
 )
 
-// created reports whether name is exactly the name of a copy of this kind of
-// the database at dbPath, and when the copy was made.
-func (k *copyKind) created(dbPath, name string) (time.Time, bool) {
+// around returns what stands before and after the time stamp in the name of a
+// copy of this kind of the database at dbPath.
+func (k *copyKind) around(dbPath string) (before, after string) {
 	head, tail := filepath.Base(dbPath), ""
 	if !k.fullName {
 		tail = filepath.Ext(head)
 		head = strings.TrimSuffix(head, tail)
 	}
-	rest, ok := strings.CutPrefix(name, head+k.infix)
+	return head + k.infix, tail
+}
+
+// fileName returns the main file name of a copy of this kind of the database at
+// dbPath made at the given time.
+func (k *copyKind) fileName(dbPath string, created time.Time) string {
+	before, after := k.around(dbPath)
+	return before + created.UTC().Format(k.layout) + after
+}
+
+// step is the smallest difference between two time stamps of this kind.
+func (k *copyKind) step() time.Duration {
+	if strings.HasSuffix(k.layout, ".000") {
+		return time.Millisecond
+	}
+	return time.Second
+}
+
+// created reports whether name is exactly the name of a copy of this kind of
+// the database at dbPath, and when the copy was made.
+func (k *copyKind) created(dbPath, name string) (time.Time, bool) {
+	before, after := k.around(dbPath)
+	rest, ok := strings.CutPrefix(name, before)
 	if !ok {
 		return time.Time{}, false
 	}
-	stamp, ok := strings.CutSuffix(rest, tail)
-	if !ok || len(stamp) != len(k.layout) {
+	stamp, ok := strings.CutSuffix(rest, after)
+	if !ok {
+		return time.Time{}, false
+	}
+	return k.parseStamp(stamp)
+}
+
+// parseStamp reads a time stamp that is written exactly like those of this kind.
+func (k *copyKind) parseStamp(stamp string) (time.Time, bool) {
+	if len(stamp) != len(k.layout) {
 		return time.Time{}, false
 	}
 	created, err := time.ParseInLocation(k.layout, stamp, time.UTC)
@@ -258,8 +288,13 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 // way to lift it (docs/sync-protocol.md §8.4), and that need not be the
 // newest one, nor the one with the newest time stamp, since the clock may
 // have been ahead once. A .pre-uuid- copy is deleted only once the database
-// is known to be migrated. Failures are logged and never stop the start. If
-// dbPath is a link, the copies are those next to its target, and those earlier
+// is known to be migrated. Failures are logged and never stop the start.
+//
+// A copy whose time stamp lies more than maxStampAhead in the future is renamed
+// to the time now under the same conditions, so that it expires too
+// (restampCopies), unless now itself is before earliestRightClock.
+//
+// If dbPath is a link, the copies are those next to its target, and those earlier
 // versions left next to the link. Next to the other links of a chain, only
 // journal files are deleted that were taken over from there
 // (dbpkg.TakeOverLinkJournal).
@@ -285,19 +320,33 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 		log.Printf("cleanup: could not look for expired copies of the database: %v", unwrapPathError(err))
 		return
 	}
-	var due []dbCopy
+	begun, err := listRestamps(dbPath, kinds...)
+	if err != nil {
+		log.Printf("cleanup: could not look for copies of the database renamed half-way: %v", unwrapPathError(err))
+		return
+	}
+	var due, future []dbCopy
 	for _, c := range copies {
-		if expired(c, now) {
+		switch {
+		case inRestamp(begun, c.name): // maybe only a part of a copy
+		case expired(c, now):
 			due = append(due, c)
+		case stampedAhead(c.created, now) && !waitsForMainFile(dbPath, c):
+			future = append(future, c)
 		}
 	}
-	if len(due) == 0 {
+	if now.Before(earliestRightClock) && len(begun)+len(future) > 0 {
+		log.Printf("cleanup: the clock of the computer is slow, keeping the time stamps of the copies of the database")
+		begun, future = nil, nil
+	}
+	if len(due)+len(begun)+len(future) == 0 {
 		return
 	}
 	if previousSyncBlocked(ctx, conn) {
-		log.Printf("cleanup: keeping %d expired copies of the database while sync is blocked", len(due))
+		log.Printf("cleanup: keeping %d expired copies of the database and %d with a time stamp in the future while sync is blocked", len(due), len(begun)+len(future))
 		return
 	}
+	restampCopies(dbPath, begun, future, copies, now)
 	keepPreUUID := false
 	for _, c := range due {
 		if c.kind == &preUUIDKind {
