@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { copyText } from './common';
+import { copyText, useErrorText } from './common';
 
 type Props = {
     kit: string;
     clubName: string;
-    onDone: () => void;
+    /** Takes the club into use. If it fails, the key stays visible and the person can try again. */
+    onConfirm: () => Promise<void>;
 };
 
 function printText(title: string, text: string) {
@@ -40,8 +41,11 @@ function saveText(fileName: string, text: string) {
 }
 
 /** Shows the emergency key once and makes the user confirm they kept it (UX F2 step 3). */
-export default function RecoveryKitStep({ kit, clubName, onDone }: Props) {
+export default function RecoveryKitStep({ kit, clubName, onConfirm }: Props) {
     const { t } = useTranslation();
+    const errorText = useErrorText();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
     const [check, setCheck] = useState('');
     const [kept, setKept] = useState(false);
     const [copied, setCopied] = useState<boolean | null>(null);
@@ -53,6 +57,18 @@ export default function RecoveryKitStep({ kit, clubName, onDone }: Props) {
     }, [kit]);
     const checkOk = check.trim().toLowerCase() === expected;
     const fileName = `Notfallschluessel-${clubName.replace(/[^\p{L}\p{N}]+/gu, '-')}.txt`;
+
+    const confirm = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            await onConfirm();
+        } catch (e) {
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
 
     return (
         <Stack spacing={2}>
@@ -74,6 +90,7 @@ export default function RecoveryKitStep({ kit, clubName, onDone }: Props) {
             </Box>
             {copied === false && <Alert severity="warning">{t('collaboration.invite.copyFailed')}</Alert>}
             <Alert severity="warning">{t('collaboration.key.keepSafe')}</Alert>
+            <Alert severity="info">{t('collaboration.key.notYet')}</Alert>
             <TextField
                 id="collab-key-check"
                 label={t('collaboration.key.check')}
@@ -90,8 +107,9 @@ export default function RecoveryKitStep({ kit, clubName, onDone }: Props) {
                 label={t('collaboration.key.confirm')}
             />
             <Typography variant="body2" color="text.secondary">{t('collaboration.key.deleted')}</Typography>
+            {error && <Alert severity="error">{t('collaboration.key.confirmFailed')} {error}</Alert>}
             <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Button variant="contained" disabled={!checkOk || !kept} onClick={onDone}>{t('collaboration.key.continue')}</Button>
+                <Button id="collab-key-continue" variant="contained" disabled={!checkOk || !kept || busy} onClick={confirm}>{t('collaboration.key.continue')}</Button>
             </Box>
         </Stack>
     );

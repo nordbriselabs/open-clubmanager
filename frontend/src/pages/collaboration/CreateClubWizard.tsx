@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, LinearProgress, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { createClub, FolderInfo } from '../../api/collaboration';
+import { confirmClub, createClub, FolderInfo } from '../../api/collaboration';
 import CreationPending from '../../components/collaboration/CreationPending';
 import FolderPicker, { folderUsable } from '../../components/collaboration/FolderPicker';
 import RecoveryKitStep from '../../components/collaboration/RecoveryKitStep';
@@ -15,7 +15,7 @@ export default function CreateClubWizard() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const errorText = useErrorText();
-    const { status, refresh } = useCollaboration();
+    const { status, refresh, setSettingUp } = useCollaboration();
 
     const [step, setStep] = useState(0);
     const [folder, setFolder] = useState<FolderInfo | null>(null);
@@ -25,7 +25,9 @@ export default function CreateClubWizard() {
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [kit, setKit] = useState('');
+    // Only here: the server does not keep the key, and once this page is left the club has to be undone.
+    const [created, setCreated] = useState<{ clubId: string; kit: string } | null>(null);
+    useEffect(() => () => setSettingUp(false), [setSettingUp]);
 
     const steps = ['storage', 'club', 'key', 'done'].map((s) => t(`collaboration.create.steps.${s}`));
 
@@ -33,16 +35,18 @@ export default function CreateClubWizard() {
         if (!folder) return;
         setBusy(true);
         setError('');
+        setSettingUp(true);
         try {
             const res = await createClub({ folder: folder.path, clubName, person, deviceName, password });
             setPassword('');
-            setKit(res.recoveryKit);
+            setCreated({ clubId: res.clubId, kit: res.recoveryKit });
             setStep(2);
             refresh();
         } catch (e) {
             setError(errorText(e));
             // It may have stopped halfway: the status then says so.
             await refresh();
+            setSettingUp(false);
         } finally {
             setBusy(false);
         }
@@ -51,7 +55,15 @@ export default function CreateClubWizard() {
     if (step < 2 && !busy && status?.mode === 'creating') {
         return (
             <WizardFrame title={t('collaboration.create.title')} steps={steps} active={step}>
-                <CreationPending onUndone={() => setError('')} />
+                <Stack spacing={2}>
+                    {error && <Alert severity="error">{error}</Alert>}
+                    <CreationPending onUndone={() => {
+                        setError('');
+                        // The folder list knows the given up club only when it is read again.
+                        setFolder(null);
+                        setStep(0);
+                    }} />
+                </Stack>
             </WizardFrame>
         );
     }
@@ -96,13 +108,16 @@ export default function CreateClubWizard() {
                 </Stack>
             )}
 
-            {step === 2 && (
+            {step === 2 && created && (
                 <RecoveryKitStep
-                    kit={kit}
+                    kit={created.kit}
                     clubName={clubName}
-                    onDone={() => {
-                        setKit('');
+                    onConfirm={async () => {
+                        await confirmClub(created.clubId);
+                        await refresh();
+                        setCreated(null);
                         setStep(3);
+                        setSettingUp(false);
                     }}
                 />
             )}

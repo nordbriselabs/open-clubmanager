@@ -6,28 +6,38 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
-// This file gives up a club whose creation stopped halfway (§17.1): Create
-// stores the club before the first snapshots are in the folder, and whoever
-// called it records the storage location only once everything worked. The
-// recovery kit of such a club was never shown and is stored nowhere, so the club
-// is not finished but undone, and a new one is created from the same data.
+// This file takes a new club into use, or gives it up (§17.1). Create stores the
+// club, but not its storage location: ConfirmCreate does, once the person has
+// confirmed that they keep the recovery kit. Until then the club is not in use.
+// The kit is stored nowhere, so a club that is not confirmed, because Create
+// stopped halfway or the kit is no longer shown, is not finished but undone, and a
+// new one is created from the same data.
 
 var (
-	// ErrCreationPending is returned while creating a club was started on this
-	// device but did not end: UndoCreate has to undo it first. The device has a
-	// club all the same, so it is an ErrAlreadyInClub as well.
-	ErrCreationPending = fmt.Errorf("club: creating a club was interrupted on this device; undo it first (%w)", ErrAlreadyInClub)
+	// ErrCreationPending is returned while a club was created on this device but
+	// not confirmed: UndoCreate has to undo it first, if ConfirmCreate is not
+	// possible. The device has a club all the same, so it is an ErrAlreadyInClub
+	// as well.
+	ErrCreationPending = fmt.Errorf("club: creating a club did not end on this device; undo it first (%w)", ErrAlreadyInClub)
+	// ErrOtherCreation is returned by ConfirmCreate if this device has another
+	// club than the one to confirm. Nothing was changed.
+	ErrOtherCreation = errors.New("club: this device has another club than the one to confirm")
 	// ErrUnfinishedClubInUse is returned when the folder of an interrupted
 	// creation holds files Create does not write. Nothing was changed.
 	ErrUnfinishedClubInUse = errors.New("club: another device has already used the club whose creation was interrupted")
+	// ErrUnfinishedUnchecked is returned when it cannot be told whether another
+	// device has used the club: its folder is not known, cannot be read or does
+	// not hold the club any more. Nothing was changed.
+	ErrUnfinishedUnchecked = errors.New("club: the folder of the interrupted creation cannot be checked")
 )
 
-// creationPending selects a club whose creation did not end. No storage
+// creationPending selects a club that was created but not confirmed. No storage
 // location was ever recorded for it (see recoveryPending for why that means it
 // was never in use). It differs from an interrupted recovery by the snapshots
 // its scopes start from, which this device wrote for epoch 1. Anything a club in
@@ -42,8 +52,8 @@ const creationPending = `SELECT EXISTS (SELECT 1 FROM sync_club c, sync_device d
 	AND NOT EXISTS (SELECT 1 FROM sync_invites) AND NOT EXISTS (SELECT 1 FROM sync_join_pins)
 	AND NOT EXISTS (SELECT 1 FROM sync_issued_checkpoints)`
 
-// CreationPending reports whether Create was started on this device but
-// neither ended nor was undone.
+// CreationPending reports whether Create stored a club on this device that was
+// neither confirmed nor undone.
 func CreationPending(ctx context.Context, conn *sql.DB) (pending bool, err error) {
 	err = conn.QueryRowContext(ctx, creationPending).Scan(&pending)
 	return pending, err
@@ -65,14 +75,57 @@ func RequireNothingPending(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+// ConfirmCreate takes the club clubID into use, which Create has stored on this
+// device: the person keeps its recovery kit. location is the storage location to
+// record. A club that is in use already stays as it is, without an error, so that
+// the call can be repeated. Everything else is refused and changes nothing:
+// ErrNoClub, ErrOtherCreation for another club, ErrCreationPending if Create did
+// not end, as nobody can have the kit then, and ErrAlreadyInClub for a club this
+// device joined. The folder is not needed.
+func ConfirmCreate(ctx context.Context, conn *sql.DB, clubID, location string) error {
+	// On disk before the kit disappears from the screen.
+	return db.DurableTx(ctx, conn, func(tx *sql.Tx) error {
+		var id string
+		var pending, complete, used bool
+		err := tx.QueryRowContext(ctx, `SELECT club_id, (`+creationPending+`),
+			  status = 'member' AND acl_version = 1 AND NOT EXISTS (SELECT 1 FROM sync_uploads),
+			  transport <> '{}' AND join_invite_id IS NULL
+			FROM sync_club WHERE id = 1`).Scan(&id, &pending, &complete, &used)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrNoClub
+		case err != nil:
+			return err
+		case id != clubID:
+			return ErrOtherCreation
+		case used:
+			return nil
+		case !pending:
+			return ErrAlreadyInClub
+		case !complete || location == "":
+			return ErrCreationPending
+		}
+		return takeIntoUse(ctx, tx, location)
+	})
+}
+
+// takeIntoUse records the storage location of the club this device has.
+func takeIntoUse(ctx context.Context, tx *sql.Tx, location string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_club SET transport = ? WHERE id = 1`, location); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM sync_unfinished_clubs WHERE club_id = (SELECT club_id FROM sync_club WHERE id = 1)`)
+	return err
+}
+
 // noteUnfinished remembers that this device begins to create the club in folder.
 func noteUnfinished(ctx context.Context, conn *sql.DB, clubID, folder string) error {
 	_, err := conn.ExecContext(ctx, `INSERT INTO sync_unfinished_clubs (club_id, folder) VALUES (?, ?)`, clubID, folder)
 	return err
 }
 
-// UnfinishedFolder returns the folder of the club this device has, if creating
-// it did not end, or "" if the folder is not known.
+// UnfinishedFolder returns the folder of the club this device has, if it is not
+// confirmed yet, or "" if the folder is not known.
 func UnfinishedFolder(ctx context.Context, conn *sql.DB) (folder string, err error) {
 	err = conn.QueryRowContext(ctx,
 		`SELECT u.folder FROM sync_unfinished_clubs u JOIN sync_club c ON c.club_id = u.club_id WHERE c.id = 1`).Scan(&folder)
@@ -95,31 +148,38 @@ func LeftUnfinished(ctx context.Context, conn *sql.DB, clubID, folder string) (l
 
 // CheckUnfinished returns ErrUnfinishedClubInUse if the folder tr of an
 // interrupted creation holds a file of the club that Create does not write: a
-// request, an invite, a further access list, or anything of another device. Names
-// that are none of the protocol are ignored, and so is a folder that holds
-// another club. It changes nothing.
+// request, an invite, a further access list, or anything of another device. The
+// person may have kept the recovery kit and used it elsewhere. Names that are none
+// of the protocol are ignored. It returns ErrUnfinishedUnchecked if the folder
+// cannot be read or does not hold the club: an empty folder can be a drive that is
+// not connected. It changes nothing.
 func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) error {
 	var clubID, deviceID string
 	if err := conn.QueryRowContext(ctx, `SELECT c.club_id, d.device_id FROM sync_club c, sync_device d WHERE c.id = 1 AND d.id = 1`).
 		Scan(&clubID, &deviceID); err != nil {
 		return err
 	}
+	unchecked := func(err error) error { return fmt.Errorf("%w: %w", ErrUnfinishedUnchecked, err) }
+	held := false // the folder holds the club
 	raw, err := tr.Get(ctx, layout.Genesis)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
-		return unreadable(err)
+		return unchecked(err)
 	}
 	if err == nil {
 		sig, err := tr.Get(ctx, layout.GenesisSig)
 		if err != nil && !errors.Is(err, transport.ErrNotExist) {
-			return unreadable(err)
+			return unchecked(err)
 		}
-		if g, err := acl.ParseGenesis(raw, sig); err == nil && g.ClubID != clubID {
-			return nil
+		if g, err := acl.ParseGenesis(raw, sig); err == nil {
+			if g.ClubID != clubID {
+				return fmt.Errorf("%w: it holds another club", ErrUnfinishedUnchecked)
+			}
+			held = true
 		}
 	}
 	files, err := tr.List(ctx, "")
 	if err != nil {
-		return unreadable(err)
+		return unchecked(err)
 	}
 	first := "" // the hash of the only access list
 	for _, f := range files {
@@ -146,6 +206,9 @@ func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) 
 		}
 		return fmt.Errorf("%w: %s", ErrUnfinishedClubInUse, f.Path)
 	}
+	if !held {
+		return fmt.Errorf("%w: it does not hold the club", ErrUnfinishedUnchecked)
+	}
 	return nil
 }
 
@@ -155,7 +218,7 @@ func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) 
 // its snapshots from the tables.
 var unfinishedTables = append([]string{"sync_scopes", "sync_uploads", "sync_own_snapshots"}, newClubTables...)
 
-// UndoCreate removes the local state of a club whose creation did not end, in
+// UndoCreate removes the local state of a club that is not confirmed, in
 // one transaction. It deletes no club data and does not touch the folder. The
 // caller has checked the folder (CheckUnfinished) and written a backup. Any
 // other club stays, with ErrAlreadyInClub.

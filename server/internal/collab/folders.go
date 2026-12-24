@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
@@ -34,7 +36,9 @@ const (
 type ClubRef struct {
 	Path string
 	Name string
-	id   string // club_id
+	// LeftBehind is set by MarkLeftBehind.
+	LeftBehind bool
+	id         string // club_id
 }
 
 // FolderInfo describes a folder the user chose or the app found.
@@ -169,6 +173,26 @@ func readClub(dir string) *ClubRef {
 		return nil
 	}
 	return &ClubRef{Path: dir, Name: g.Name, id: g.ClubID}
+}
+
+// MarkLeftBehind sets LeftBehind for the clubs in info this device began to create
+// and never took into use. It is only a hint for the person: without a database, or
+// if it cannot be read, nothing is marked.
+func (s *Service) MarkLeftBehind(ctx context.Context, info *FolderInfo) {
+	conn := s.DB()
+	if conn == nil {
+		return
+	}
+	mark := func(c *ClubRef) {
+		left, err := club.LeftUnfinished(ctx, conn, c.id, c.Path)
+		c.LeftBehind = err == nil && left
+	}
+	if info.Club != nil {
+		mark(info.Club)
+	}
+	for i := range info.ClubsInside {
+		mark(&info.ClubsInside[i])
+	}
 }
 
 // DetectFolders returns folders of sync clients found in the home directory,

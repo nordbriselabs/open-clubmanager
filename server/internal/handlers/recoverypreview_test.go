@@ -76,6 +76,9 @@ func TestRecoveryPreviewAndConfirmation(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &created); err != nil || code != http.StatusCreated {
 		t.Fatalf("create: %d %s", code, body)
 	}
+	if code, body := member.call("club/confirm", map[string]any{"clubId": created.ClubId}); code != http.StatusNoContent {
+		t.Fatalf("confirm: %d %s", code, body)
+	}
 	kit := created.RecoveryKit
 	var secrets []string
 	for _, line := range strings.Split(kit, "\n") {

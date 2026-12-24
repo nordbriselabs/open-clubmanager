@@ -152,7 +152,7 @@ func TestOldCopyIsANewDevice(t *testing.T) {
 		for _, use := range uses {
 			t.Run(src.name+"/"+use.name, func(t *testing.T) {
 				admin, b := newNode(t), newNode(t)
-				made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+				made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -282,7 +282,7 @@ func TestEarlierRequestIsRemoved(t *testing.T) {
 	ctx := context.Background()
 	for _, recovers := range []bool{false, true} {
 		admin, b := newNode(t), newNode(t)
-		made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+		made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,7 +336,7 @@ func TestCreateWithNewIdentity(t *testing.T) {
 	clocks := n.count(t, `SELECT COUNT(*) FROM sync_field_clock`)
 	keys := keyFiles(t, n)
 
-	made, err := n.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b")
+	made, err := n.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestCreateWithNewIdentity(t *testing.T) {
 func TestClubKeepsIdentity(t *testing.T) {
 	ctx := context.Background()
 	admin := newNode(t)
-	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-b")
+	made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestClubKeepsIdentity(t *testing.T) {
 			if restarted {
 				n.restart(t, "pw-b")
 			}
-			if _, err := n.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); !errors.Is(err, club.ErrAlreadyInClub) {
+			if _, err := n.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); !errors.Is(err, club.ErrAlreadyInClub) {
 				t.Errorf("%s: create: %v", name, err)
 			}
 			if _, err := n.svc.Join(ctx, made.Path, code, "Erika", "PC", "pw-b", true); !errors.Is(err, club.ErrAlreadyInClub) {
@@ -409,11 +409,11 @@ func TestClubKeepsIdentity(t *testing.T) {
 func TestFailedStartKeepsIdentity(t *testing.T) {
 	ctx := context.Background()
 	admin, b, x := newNode(t), newNode(t), newNode(t)
-	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := x.svc.Create(ctx, t.TempDir(), "SV", "Max", "PC", "pw-x")
+	foreign, err := x.newClub(ctx, t.TempDir(), "SV", "Max", "PC", "pw-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestFailedStartKeepsIdentity(t *testing.T) {
 		return err
 	}
 	create := func(folder, password string) error {
-		_, err := b.svc.Create(ctx, folder, "SV", "Erika", "PC", password)
+		_, err := b.newClub(ctx, folder, "SV", "Erika", "PC", password)
 		return err
 	}
 	kit := func(folder, kit, password string) error {
@@ -463,7 +463,7 @@ func TestFailedStartKeepsIdentity(t *testing.T) {
 func TestFailedStartKeepsRestoreMarks(t *testing.T) {
 	ctx := context.Background()
 	former, n := newNode(t), newNode(t)
-	if _, err := former.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err != nil {
+	if _, err := former.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", "pw-b"); err != nil {
 		t.Fatal(err)
 	}
 	former.member(t, 1, "Erika")
@@ -517,7 +517,7 @@ func TestFailedStartKeepsRestoreMarks(t *testing.T) {
 func TestCopyWithoutUsableKeys(t *testing.T) {
 	ctx := context.Background()
 	admin, b := newNode(t), newNode(t)
-	made, err := admin.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
+	made, err := admin.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestCopyWithoutUsableKeys(t *testing.T) {
 			return n
 		}
 		n := elsewhere()
-		if _, err := n.svc.Create(ctx, t.TempDir(), "SV", "Erika", "PC", password); err != nil {
+		if _, err := n.newClub(ctx, t.TempDir(), "SV", "Erika", "PC", password); err != nil {
 			t.Errorf("create: %v", err)
 		}
 		n = elsewhere()

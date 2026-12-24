@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -61,5 +62,39 @@ func TestCreationPending(t *testing.T) {
 				t.Error("the club was not noted")
 			}
 		})
+	}
+}
+
+// A backup from before the club was confirmed does not take the confirmation back.
+func TestRestoreKeepsConfirmation(t *testing.T) {
+	const location = `{"kind":"folder","path":"/club"}`
+	n := newNode(t, "a", transport.NewMemory())
+	kit := n.create("TSV")
+	defer kit.Wipe()
+	path := backupOf(t, n.conn)
+	pending := func(cur bool) bool {
+		t.Helper()
+		restored, reason := restoreOver(t, n.conn, path)
+		got, err := CreationPending(ctx, restored)
+		if err != nil || reason != "" {
+			t.Fatalf("%v, blocked %q", err, reason)
+		}
+		if cur && queryString(t, restored, `SELECT transport FROM sync_club`) != location {
+			t.Error("the storage location is not taken over")
+		}
+		return got
+	}
+	if !pending(false) {
+		t.Error("confirmed by a restore")
+	}
+	if err := ConfirmCreate(ctx, n.conn, kit.ClubID, location); err != nil {
+		t.Fatal(err)
+	}
+	if pending(true) {
+		t.Error("the confirmation is gone")
+	}
+	setOwnStream(t, n.conn, n.dev.ID, db.ScopeFinance, 1, "x")
+	if pending(true) {
+		t.Error("the confirmation is gone after a change")
 	}
 }

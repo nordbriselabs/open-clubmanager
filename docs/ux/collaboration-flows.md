@@ -219,6 +219,16 @@ Zur Kontrolle: Gib die letzten 4 Zeichen des Schlüssels ein: [____]
 - „Weiter“ is enabled only after the 4 characters match and the box is
   checked.
 - The app warns if the PDF is saved inside the shared folder.
+- The club is in use only after „Weiter“. The screen says so. If that fails, the
+  key stays visible and the person can try again.
+- While the key is shown, nothing in the app calls the setup interrupted or
+  offers to undo it.
+- If the person leaves the page or the app ends before „Weiter“, the app shows no
+  club data and leads to „Zurücknehmen und neu einrichten“. The text fits both
+  cases, key never seen or already saved, and says that a saved key does not fit
+  the new club. If the unfinished folder cannot be checked, the app asks once more.
+  Afterwards the wizard starts at step 1. It does not offer to join the club that
+  was given up, and says that the new subfolder may get a number.
 - After this step the key is deleted from the device
   ([spec §5.2](../sync-protocol.md#52-root-key-and-recovery-kit)). The
   screen says so: „Der Schlüssel wird jetzt von diesem Gerät gelöscht.“

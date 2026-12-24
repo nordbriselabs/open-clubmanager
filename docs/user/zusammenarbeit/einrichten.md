@@ -39,24 +39,26 @@ Open ClubManager erzeugt einen **Notfallschlüssel**. Ohne ihn kommt niemand meh
 
 - **Drucke ihn aus** oder speichere ihn als Datei an einem sicheren Ort – **nicht** im gemeinsamen Ordner.
 - Zur Kontrolle tippst du die letzten 4 Zeichen der Zeile „check:“ ab.
-- Open ClubManager speichert den Schlüssel danach **nicht**.
+- Klicke auf **Weiter**. Erst damit ist der Verein in Benutzung. Klappt das nicht, bleibt der Schlüssel sichtbar, und du kannst es noch einmal versuchen.
+- Open ClubManager speichert den Schlüssel **nicht** und kann ihn nicht noch einmal anzeigen. Verlass die Seite deshalb nicht vorher.
 
 Mehr dazu unter [Notfallschlüssel](notfallschluessel.md).
 
 ### Wenn das Einrichten abbricht
 
-Bricht das Einrichten ab, bevor der Notfallschlüssel angezeigt wurde, meldet die App: „Das Einrichten des Vereins ist nicht fertig geworden.“ Das kann zum Beispiel passieren, wenn der Ordner plötzlich nicht mehr erreichbar ist oder der Computer ausgeht. Bis du es zurücknimmst, zeigt die App keine Vereinsdaten. Sie sind aber noch alle da.
+Bricht das Einrichten ab, bevor du den Notfallschlüssel bestätigt hast, meldet die App: „Das Einrichten des Vereins ist nicht fertig geworden.“ Das kann zum Beispiel passieren, wenn der Ordner plötzlich nicht mehr erreichbar ist, der Computer ausgeht oder du die Seite mit dem Schlüssel verlässt. Bis du es zurücknimmst, zeigt die App keine Vereinsdaten. Sie sind aber noch alle da.
 
 1. Öffne **Zusammenarbeit** und klicke auf **Zurücknehmen und neu einrichten**. Die App legt zuerst eine Sicherung neben der Datenbank an (`…-vor-neuanlegen-…db`). Danach siehst du deine Daten wieder.
 2. Richte den Verein noch einmal ein. Name und Speicherort dürfen dieselben sein. Der neue Verein bekommt dann einen eigenen Unterordner mit einer Nummer, zum Beispiel „Open ClubManager – *Vereinsname* (2)“.
 3. Der angefangene Unterordner bleibt liegen, denn die App löscht dort nichts. Lösche ihn von Hand, sobald der neue Verein fertig ist. So wählt später niemand den falschen Ordner. Den Pfad zeigt die App vor dem Zurücknehmen an.
+4. Der neue Verein bekommt einen **neuen Notfallschlüssel**. Hast du den alten schon ausgedruckt oder gespeichert, wirf ihn weg. Er passt nicht zum neuen Verein.
 
 Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt.
 
-Meldet die App, dass in dem angefangenen Ordner Dateien liegen, die nicht von diesem Gerät stammen, nimmt sie nichts zurück. Prüfe dann, wer Zugriff auf den Ordner hat.
+Meldet die App, dass in dem angefangenen Ordner Dateien liegen, die nicht von diesem Gerät stammen, nimmt sie nichts zurück. Prüfe dann, wer Zugriff auf den Ordner hat. Vielleicht hat jemand den alten Notfallschlüssel schon auf einem anderen Gerät verwendet.
 
-!!! warning "Notfallschlüssel nicht gesehen, aber der Verein läuft"
-    Geht die App genau in dem Moment zu, in dem sie den Notfallschlüssel anzeigt, kann der Verein schon fertig sein. Du kannst ihn dann benutzen, hast aber keinen Notfallschlüssel. Die App bemerkt das noch nicht und kann den Schlüssel nicht noch einmal anzeigen. Lade in diesem Fall niemanden ein und verlass dich nicht auf diesen Verein. Sichere deine Daten regelmäßig.
+!!! warning "Die App kann den angefangenen Ordner nicht prüfen"
+    Ist das Laufwerk nicht verbunden oder läuft dein Sync-Programm nicht, sieht die App nicht, ob schon ein anderes Gerät mit dem Verein arbeitet. Sie nimmt dann erst einmal nichts zurück. Stelle die Verbindung her und klicke auf **Noch einmal prüfen und zurücknehmen**. Wähle **Ohne Prüfung zurücknehmen** nur, wenn der Ordner nicht mehr da ist und niemand den Notfallschlüssel auf einem anderen Gerät verwendet hat.
 
 ## 4. Fertig
 

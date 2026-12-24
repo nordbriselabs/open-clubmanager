@@ -1282,11 +1282,16 @@ components:
             same club goes on, called as in mode local; for another club it
             answers 409 `RECOVERY_OTHER_CLUB` and changes nothing.
 
-            creating: creating a club on this device was interrupted before its
-            recovery kit was shown. Every other action answers 409
-            `CREATION_PENDING`. `POST /collaboration/club/undo` gives the club up;
-            the data stays, and a club can be created again. `storagePath` is
-            the folder that keeps the files of the club, if known.
+            creating: a club was created on this device, but not confirmed. Either
+            its recovery kit is being shown, or creating it was interrupted; the
+            server cannot tell which. `POST /collaboration/club/confirm` takes the
+            club into use. `POST /collaboration/club/undo` gives it up; the data
+            stays, and a club can be created again. Until then no data can be
+            read or changed. Creating, joining and recovering a club answer 409
+            `CREATION_PENDING`. So do the actions of a club, or 403 `LOCKED` while
+            the device keys are locked; canceling a join answers 409 `NOT_JOINING`
+            or 403 `LOCKED`. `storagePath` is the folder that keeps the files of
+            the club, if known.
         locked:
           type: boolean
           description: Device keys exist but are locked until the user who set up collaboration logs in.
@@ -1633,7 +1638,12 @@ components:
       properties:
         path: { type: string }
         name: { type: string }
-      required: [path, name]
+        leftBehind:
+          type: boolean
+          description: |
+            This device began to create the club and never took it into use. A new
+            club can be created next to it.
+      required: [path, name, leftBehind]
     FolderInfo:
       type: object
       properties:
@@ -1666,8 +1676,23 @@ components:
       type: object
       properties:
         path: { type: string }
+        clubId: { type: string, description: Names the club for `POST /collaboration/club/confirm`. }
         recoveryKit: { type: string, description: Shown once, never stored by the app. }
-      required: [path, recoveryKit]
+      required: [path, clubId, recoveryKit]
+    ConfirmClubRequest:
+      type: object
+      properties:
+        clubId: { type: string, description: From the answer to creating the club. }
+      required: [clubId]
+    UndoClubRequest:
+      type: object
+      properties:
+        acceptUncheckedFolder:
+          type: boolean
+          description: |
+            The person agreed to give the club up although the storage location
+            cannot be checked for files of another device.
+      required: [acceptUncheckedFolder]
     JoinClubRequest:
       type: object
       properties:
@@ -4060,7 +4085,9 @@ paths:
         `CLUB_EXISTS`: the folder already holds a club. 409
         `CLUB_CREATE_NOT_AVAILABLE`: members were erased on this device and
         this app version does not apply purges yet, so devices could not join
-        a club made from this database; nothing is written.
+        a club made from this database; nothing is written. The club is not
+        in use until `POST /collaboration/club/confirm`; the mode is
+        `creating` until then.
       operationId: createCollaborationClub
       security:
         - bearerAuth: []
@@ -4079,22 +4106,58 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /collaboration/club/confirm:
+    post:
+      tags: [collaboration]
+      summary: Take a new club into use
+      description: |
+        Takes a club into use after the person confirmed that they keep its
+        recovery kit. Only in mode `creating`; the kit itself is not sent. The
+        call can be repeated: for a club this device already uses it changes
+        nothing and succeeds. It does not need the storage location. 409
+        `OTHER_CREATION`: this device has another club than `clubId`. 409
+        `CREATION_PENDING`: creating the club stopped before its recovery kit
+        was returned, so it can only be given up. 409 `NO_CLUB`: it was given
+        up. In these cases nothing is changed.
+      operationId: confirmCollaborationClub
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmClubRequest' }
+      responses:
+        '204':
+          description: The club is in use.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/club/undo:
     post:
       tags: [collaboration]
-      summary: Give up a club whose creation was interrupted
+      summary: Give up a club that was not confirmed
       description: |
         Only in mode `creating`. Writes a backup next to the database and then
         removes the local state of the club. No club data and no file in the
         storage location is deleted; a new club gets another subfolder. 409
         `UNFINISHED_CLUB_IN_USE`: the storage location holds files of another
-        device for this club; nothing is changed.
+        device for this club; nothing is changed. 409
+        `UNFINISHED_FOLDER_UNCHECKED`: the storage location is not known,
+        cannot be read or does not hold the club any more, so this cannot be
+        told; nothing is changed unless `acceptUncheckedFolder` is set.
       operationId: undoCollaborationClub
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UndoClubRequest' }
       responses:
         '204':
           description: The device is no longer part of a club and keeps its data.
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
   /collaboration/join:

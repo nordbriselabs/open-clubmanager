@@ -238,6 +238,9 @@ type PreviousSyncState struct {
 	// blocked; nil without a club. They only say which club and device it is
 	// (CarryOverSwitched).
 	own *RestoreMarks
+	// location is the storage location (sync_club.transport) of own, or "" if
+	// none is recorded.
+	location string
 }
 
 // TxBeginner is a database or one connection to it.
@@ -266,6 +269,11 @@ func ReadPreviousSyncState(ctx context.Context, conn TxBeginner) (*PreviousSyncS
 		return nil, err
 	}
 	prev.own = own
+	if own != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT iif(transport = '{}', '', transport) FROM sync_club WHERE id = 1`).Scan(&prev.location); err != nil {
+			return nil, fmt.Errorf("club: read storage location: %w", err)
+		}
+	}
 	if own != nil && blocked == "" {
 		prev.Trusted = own
 		return prev, nil
@@ -534,8 +542,20 @@ func carryOver(ctx context.Context, tx *sql.Tx, prev *PreviousSyncState) (string
 		}
 		return reason, discardJoinState(ctx, tx)
 	}
+	// Before apply, which can add what only a club in use has.
+	var unconfirmed bool
+	if err := tx.QueryRowContext(ctx, creationPending).Scan(&unconfirmed); err != nil {
+		return "", err
+	}
 	if err := apply(ctx, tx, trusted, res); err != nil {
 		return "", err
+	}
+	if unconfirmed && prev.location != "" && sameDevice(prev.own, res) {
+		// The backup is from before ConfirmCreate. A confirmed club stays in use
+		// (§17.1).
+		if err := takeIntoUse(ctx, tx, prev.location); err != nil {
+			return "", err
+		}
 	}
 	if err := discardJoinState(ctx, tx); err != nil {
 		return "", err

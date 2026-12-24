@@ -26,7 +26,7 @@ func TestCreateRefusedWhilePurgeMarksCannotBeShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	shared := t.TempDir()
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); !errors.Is(err, ErrClubCreateNotAvailable) {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); !errors.Is(err, ErrClubCreateNotAvailable) {
 		t.Fatalf("create: %v, want ErrClubCreateNotAvailable", err)
 	}
 	entries, err := os.ReadDir(shared)
@@ -49,7 +49,7 @@ func TestCreateRefusedWhilePurgeMarksCannotBeShared(t *testing.T) {
 
 	// Without purge marks the club is created as before.
 	b := newNode(t)
-	if _, err := b.svc.Create(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-b"); err != nil {
+	if _, err := b.newClub(ctx, t.TempDir(), "TSV", "Petra", "Laptop", "pw-b"); err != nil {
 		t.Fatalf("create without purge marks: %v", err)
 	}
 }

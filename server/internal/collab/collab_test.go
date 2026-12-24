@@ -39,6 +39,16 @@ func newNode(t *testing.T) *node {
 	return n
 }
 
+// newClub creates a club and confirms that the recovery kit is kept, so that the
+// club is in use.
+func (n *node) newClub(ctx context.Context, folder, clubName, person, deviceName, password string) (*CreateResult, error) {
+	made, err := n.svc.Create(ctx, folder, clubName, person, deviceName, password)
+	if err != nil {
+		return nil, err
+	}
+	return made, n.svc.ConfirmCreate(ctx, made.ClubID)
+}
+
 func (n *node) status(t *testing.T) *Status {
 	t.Helper()
 	st, err := n.svc.Status(context.Background())
@@ -135,7 +145,7 @@ func TestCreateInviteJoinApprove(t *testing.T) {
 		t.Fatalf("local status = %+v", st)
 	}
 
-	res, err := a.svc.Create(ctx, shared, "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "pw-a")
+	res, err := a.newClub(ctx, shared, "TSV Beispielstadt e.V.", "Petra Schmidt", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +159,7 @@ func TestCreateInviteJoinApprove(t *testing.T) {
 	if st.Mode != "member" || !st.IsAdmin || st.Role != acl.RoleBoard || st.DeviceName != "Laptop" || st.ClubName != "TSV Beispielstadt e.V." {
 		t.Fatalf("creator status = %+v", st)
 	}
-	if _, err := a.svc.Create(ctx, shared, "TSV Beispielstadt e.V.", "x", "y", "pw-a"); err == nil {
+	if _, err := a.newClub(ctx, shared, "TSV Beispielstadt e.V.", "x", "y", "pw-a"); err == nil {
 		t.Fatal("second create on the same device succeeded")
 	}
 
@@ -223,7 +233,7 @@ func TestTooManyWrongCodesRejects(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
+	if _, err := a.newClub(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
@@ -261,7 +271,7 @@ func TestTooManyWrongCodesRejects(t *testing.T) {
 func TestIncompleteAreasFromPendingRebuilds(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+	if _, err := a.newClub(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	if st := a.status(t); st.IncompleteAreas != 0 {
@@ -300,7 +310,7 @@ func TestIncompleteAreasFromPendingRebuilds(t *testing.T) {
 func TestIncompleteAreasFromUnreachedFloors(t *testing.T) {
 	ctx := context.Background()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+	if _, err := a.newClub(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []struct {
@@ -333,7 +343,7 @@ func TestUnlockAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a := newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "Club", "A", "PC", "secret"); err != nil {
+	if _, err := a.newClub(ctx, shared, "Club", "A", "PC", "secret"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -369,7 +379,7 @@ func TestInviteWithdraw(t *testing.T) {
 	ctx := context.Background()
 	a, b := newNode(t), newNode(t)
 	shared := t.TempDir()
-	if _, err := a.svc.Create(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
+	if _, err := a.newClub(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
@@ -402,7 +412,7 @@ func TestJoinWithLocalData(t *testing.T) {
 	ctx := context.Background()
 	a, b := newNode(t), newNode(t)
 	shared := t.TempDir()
-	if _, err := a.svc.Create(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
+	if _, err := a.newClub(ctx, shared, "Club", "A", "PC", "pw"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
@@ -492,7 +502,7 @@ func TestSyncExchangesData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleBoard, "Max")
@@ -532,7 +542,7 @@ func TestJoinOutcomes(t *testing.T) {
 	ctx := context.Background()
 	a, b := newNode(t), newNode(t)
 	shared := t.TempDir()
-	if _, err := a.svc.Create(ctx, shared, "Club", "A", "PC", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "Club", "A", "PC", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	invite := func() string {
@@ -626,7 +636,7 @@ func TestApproveFinishedByNextSync(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")
@@ -677,7 +687,7 @@ func TestJoinFailsAtTheCheckpoint(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()
 	a, b := newNode(t), newNode(t)
-	if _, err := a.svc.Create(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
+	if _, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a"); err != nil {
 		t.Fatal(err)
 	}
 	inv, err := a.svc.CreateInvite(ctx, acl.RoleCoach, "B")

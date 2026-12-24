@@ -130,6 +130,7 @@ func newBoardPair(t *testing.T) *boardPair {
 		"clubName": "TSV", "person": "Petra", "deviceName": "Laptop", "password": "admin-password"}), &created); err != nil {
 		t.Fatal(err)
 	}
+	p.admin.must(http.StatusNoContent, http.MethodPost, "collaboration/club/confirm", map[string]any{"clubId": created.ClubId})
 	p.folder, p.kit = created.Path, created.RecoveryKit
 	p.other.must(http.StatusOK, http.MethodPost, "collaboration/recover", map[string]any{"folder": shared, "recoveryKit": p.kit,
 		"person": "Max", "deviceName": "PC", "password": "admin-password"})

@@ -31,15 +31,19 @@ function FolderNotes({ folder, purpose, clubName }: { folder: FolderInfo; purpos
         : folder.kind === 'network' ? <Alert severity="info">{t('collaboration.folder.kindNetwork')}</Alert>
         : <Alert severity="warning">{t('collaboration.folder.kindLocal')}</Alert>;
     if (purpose === 'create') {
-        const existing = folder.club ?? folder.clubsInside[0];
+        const existing = folder.clubsInside.find((c) => !c.leftBehind);
+        const leftBehind = folder.clubsInside.some((c) => c.leftBehind);
         return (
             <Stack spacing={1}>
                 {kind}
                 {folder.club
-                    ? <Alert severity="warning">{t('collaboration.folder.clubExists', { name: folder.club.name })}</Alert>
+                    ? <Alert severity="warning">
+                        {t(folder.club.leftBehind ? 'collaboration.folder.leftBehind' : 'collaboration.folder.clubExists', { name: folder.club.name })}
+                    </Alert>
                     : <>
                         {existing && <Alert severity="info">{t('collaboration.folder.clubExists', { name: existing.name })}</Alert>}
                         {clubName && <Typography variant="body2" color="text.secondary">{t('collaboration.folder.subfolder', { name: clubName })}</Typography>}
+                        {leftBehind && <Typography variant="body2" color="text.secondary">{t('collaboration.folder.numbered')}</Typography>}
                     </>}
             </Stack>
         );
