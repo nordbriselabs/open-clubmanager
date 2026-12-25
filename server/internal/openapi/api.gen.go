@@ -870,6 +870,12 @@ type CollaborationStatus struct {
 	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
 	Syncing     bool                            `json:"syncing"`
 
+	// UnsentAreas Areas this device may no longer change, but in which it holds
+	// changes made on it that were never sent or did not count. They stay
+	// on this device and are sent once it may change the area again
+	// (docs/sync-protocol.md §8.3).
+	UnsentAreas []UnsentArea `json:"unsentAreas"`
+
 	// VoidRuns Change files without authority that this device passed over
 	// (docs/sync-protocol.md §13.2), one entry per run of them. Entries
 	// with `warning` are security warnings; they occur on admin
@@ -1868,6 +1874,15 @@ type UndoClubRequest struct {
 	// AcceptUncheckedFolder The person agreed to give the club up although the storage location
 	// cannot be checked for files of another device.
 	AcceptUncheckedFolder bool `json:"acceptUncheckedFolder"`
+}
+
+// UnsentArea defines model for UnsentArea.
+type UnsentArea struct {
+	// Changes Number of changes that wait.
+	Changes int `json:"changes"`
+
+	// Scope Data area (docs/sync-protocol.md §4).
+	Scope string `json:"scope"`
 }
 
 // UpdateAppPreferenceRequest defines model for UpdateAppPreferenceRequest.

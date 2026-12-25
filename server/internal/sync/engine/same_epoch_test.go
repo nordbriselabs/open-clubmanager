@@ -86,9 +86,10 @@ func TestSyncAfterSameEpochOnBothBranches(t *testing.T) {
 			t.Errorf("%s: pending %+v", n.name, p)
 		}
 	}
-	// The segment of the lost branch is void for the others, and b keeps its
-	// change (ADR 0010).
-	if got := a.voids(b, core); got != "1-1 "+VoidKey || d.has(lost) || !b.has(lost) {
-		t.Errorf("voids of b on a %q, member on d %v, on b %v", got, d.has(lost), b.has(lost))
+	// The segment of the lost branch is void for the others, and b sends its
+	// change again (ADR 0010).
+	if got := a.voids(b, core); got != "1-1 "+VoidKey || !d.has(lost) || !b.has(lost) || !a.has(lost) {
+		t.Errorf("voids of b on a %q, member on a %v, on b %v, on d %v", got, a.has(lost), b.has(lost), d.has(lost))
 	}
+	converged(t, nil, a, b, d)
 }

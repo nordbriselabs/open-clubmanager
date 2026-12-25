@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -44,8 +45,9 @@ type batch struct {
 // The writer's conflict-ordering generation must be the one its field clocks
 // were stamped with, so ops are grouped by clock epoch and each group names
 // the newest ACL version with that clock epoch in which this device has rw
-// (normally the head).
-func (e *Engine) flush(ctx context.Context, chain []*acl.Version, rep *Report) error {
+// (normally the head). In the scopes held nothing is written (settleOwn).
+func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
+	rep.Unwritten = 0
 	head := chain[len(chain)-1]
 	self := e.self()
 	entries, err := e.readOutbox(ctx)
@@ -67,6 +69,10 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, rep *Report) e
 			rep.Unwritten++
 			continue
 		}
+		if slices.Contains(held, en.scope) {
+			rep.Unwritten++
+			continue
+		}
 		k := fmt.Sprintf("%s/%d", en.scope, en.clockEpoch)
 		b := byKey[k]
 		if b == nil {
@@ -80,6 +86,11 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, rep *Report) e
 			}
 			byKey[k] = b
 			batches = append(batches, b)
+		}
+		// Every other device would pass over the whole segment (§13.2, void).
+		if en.op.Purge != nil && b.version != nil && !b.version.IsAdmin(self) {
+			rep.Unwritten++
+			continue
 		}
 		b.entries = append(b.entries, en)
 	}

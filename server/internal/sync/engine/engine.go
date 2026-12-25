@@ -138,8 +138,10 @@ type Report struct {
 	// the snapshot author; it is reported on every sync from the stored state.
 	BaseForks []BaseFork
 	// Unwritten is the number of outbox ops that could not be written:
-	// the device lacks rw on their scope, the app is below min_schema, or
-	// an op holds a value the tables refuse (replica.CheckValues).
+	// the device lacks rw on their scope, the app is below min_schema, an op
+	// holds a value the tables refuse (replica.CheckValues) or is a final
+	// erasure this device may not send, or the scope has to be checked first
+	// after a change of branch (settleOwn).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.
@@ -175,16 +177,17 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.setClockEpochs(ctx, head); err != nil {
 		return nil, err
 	}
-	if err := e.readBack(ctx, chain, rep); err != nil {
-		return nil, fmt.Errorf("engine: own changes: %w", err)
-	}
-	if err := e.flush(ctx, chain, rep); err != nil {
-		return nil, fmt.Errorf("engine: flush: %w", err)
-	}
-	n, err := replica.Upload(ctx, e.DB, e.Tr)
-	rep.Uploaded = n
+	// After the device left a branch of the ACL nothing is written before its
+	// own streams are settled (settle.go), which comes after the check of what
+	// it applied there.
+	late, err := e.settlesFirst(ctx, chain)
 	if err != nil {
-		rep.UploadErr = err
+		return nil, fmt.Errorf("engine: own streams: %w", err)
+	}
+	if !late {
+		if err := e.send(ctx, chain, nil, rep); err != nil {
+			return nil, err
+		}
 	}
 	// The pinned enrollment checkpoint chooses the bases of its scopes, on
 	// joining and when rebuilding after a revocation (ADR 0005, section 6).
@@ -200,8 +203,14 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
-	if err := e.checkOwnStreams(ctx, chain); err != nil {
+	held, moved, err := e.settleOwn(ctx, chain)
+	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
+	}
+	if late || moved {
+		if err := e.send(ctx, chain, held, rep); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
@@ -220,6 +229,32 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		}
 	}
 	return rep, nil
+}
+
+// settlesFirst reports whether this device left a branch of the ACL and has an
+// own stream that is not settled since.
+func (e *Engine) settlesFirst(ctx context.Context, chain []*acl.Version) (bool, error) {
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil || !lost.left {
+		return false, err
+	}
+	open, err := e.unsettledOwn(ctx, chain[len(chain)-1])
+	return len(open) > 0, err
+}
+
+// send reads own changes back after a restore, writes the outbox into segments
+// and uploads what waits. In the scopes held it writes nothing.
+func (e *Engine) send(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
+	if err := e.readBack(ctx, chain, rep); err != nil {
+		return fmt.Errorf("engine: own changes: %w", err)
+	}
+	if err := e.flush(ctx, chain, held, rep); err != nil {
+		return fmt.Errorf("engine: flush: %w", err)
+	}
+	n, err := replica.Upload(ctx, e.DB, e.Tr)
+	rep.Uploaded += n
+	rep.UploadErr = err
+	return nil
 }
 
 // withKeys starts an empty cache of scope keys for one run and returns the

@@ -309,6 +309,15 @@ func voidRuns(list []engine.VoidRun) []openapi.VoidRun {
 	return out
 }
 
+// unsentAreas maps the areas with changes this device may not send; never nil.
+func unsentAreas(list []engine.UnsentArea) []openapi.UnsentArea {
+	out := make([]openapi.UnsentArea, 0, len(list))
+	for _, a := range list {
+		out = append(out, openapi.UnsentArea{Scope: string(a.Scope), Changes: a.Changes})
+	}
+	return out
+}
+
 // toFork maps a fork of the access list; nil for none.
 func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 	if f == nil {
@@ -426,6 +435,7 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		ClockWarnings:      st.ClockWarnings,
 		Purges:             purgeList(st.Purges),
 		VoidRuns:           voidRuns(st.Voids),
+		UnsentAreas:        unsentAreas(st.Unsent),
 		AclFork:            toFork(st.Fork),
 		AclBranchLeftAt:    st.BranchLeftAt,
 	}

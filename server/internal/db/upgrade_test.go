@@ -348,7 +348,7 @@ var upgradeSeeds = map[int64][]seedRow{
 	45: {
 		{table: "sync_acl_branches", where: map[string]any{"hash": "aclhash2"}, set: map[string]any{"recheck": "done"}},
 		{table: "sync_rebuild_pending", where: map[string]any{"scope": "members.core"}, set: map[string]any{"acl_branch": 1}},
-		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"own_checked": 1}},
+		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"own_checked": 0}}, // migration 53 resets a 1, see TestOwnSettledMigration
 	},
 	46: {
 		{table: "sync_void_runs", set: map[string]any{"device_id": uid(205), "scope": "members.core", "first_seq": 2, "last_seq": 4, "prev_hash": "sha256:one", "last_hash": "sha256:four", "causes": `[{"reason":"no_write","acl":2,"epoch":1}]`, "chain_broken": 0, "warning": 1}},
@@ -372,6 +372,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	},
 	52: {
 		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"snapshot_owed": 1}},
+	},
+	53: {
+		{table: "sync_streams", where: map[string]any{"scope": "members.core"}, set: map[string]any{"own_checked": 1, "settled_seq": 7}},
 	},
 }
 

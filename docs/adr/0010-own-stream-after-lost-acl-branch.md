@@ -3,7 +3,11 @@
 - **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
   and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describes). Everything else is open.
+  describes), and sending the changes of void own segments again (section 2)
+  where neither a clock epoch changes nor a purge is dropped. "Implementation
+  status" in [§8.3](../sync-protocol.md#83-concurrent-acl-edits) of the
+  specification lists what is open. Until then a stream that cannot be settled
+  for one of the open reasons does not stop the device from writing.
 - **Date:** 2026-12-22
 - **Issue:** #514
 - **Refines:** §8.3, §11.3, §13.2, §15.1 and §17.4 of the

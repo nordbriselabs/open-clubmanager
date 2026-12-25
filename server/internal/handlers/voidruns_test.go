@@ -30,3 +30,19 @@ func TestStatusVoidRuns(t *testing.T) {
 		t.Errorf("got %s, want %s", data, want)
 	}
 }
+
+// The sync status names the areas whose changes this device may not send.
+func TestStatusUnsentAreas(t *testing.T) {
+	for want, list := range map[string][]engine.UnsentArea{
+		`"unsentAreas":[]`: nil,
+		`"unsentAreas":[{"changes":3,"scope":"finance"}]`: {{Scope: db.ScopeFinance, Changes: 3}},
+	} {
+		data, err := json.Marshal(toStatus(&collab.Status{Mode: "member", Unsent: list}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("status %s, want %s", data, want)
+		}
+	}
+}

@@ -116,7 +116,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 	if c, ok := e.checked[r]; ok {
 		return c, true, nil
 	}
-	raw, err := e.Tr.GetLimited(ctx, layout.SegmentPath(r.device, r.scope, r.seq), segment.MaxFile)
+	raw, err := e.segmentFile(ctx, r)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return segmentCheck{}, false, ctx.Err()
@@ -147,6 +147,20 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 	}
 	e.checked[r] = res
 	return res, true, nil
+}
+
+// segmentFile returns the file at the place of segment r. One of this device's
+// own may still wait for its upload.
+func (e *Engine) segmentFile(ctx context.Context, r segmentRef) ([]byte, error) {
+	path := layout.SegmentPath(r.device, r.scope, r.seq)
+	if r.device == e.self() {
+		var raw []byte
+		err := e.DB.QueryRowContext(ctx, `SELECT data FROM sync_uploads WHERE path = ?`, path).Scan(&raw)
+		if err == nil || !errors.Is(err, sql.ErrNoRows) {
+			return raw, err
+		}
+	}
+	return e.Tr.GetLimited(ctx, path, segment.MaxFile)
 }
 
 // streamCheck is the result of checking a stream prefix.
@@ -425,7 +439,7 @@ func beyondClockEpoch(state *replica.Snapshot, newest uint64) bool {
 // same hash chain. Its positions prove nothing while they are due to be
 // checked themselves (e.proven). Its own stream may hold segments it wrote on
 // a branch it left, so that position counts only if it never left one or has
-// checked the whole stream since (checkOwnStreams).
+// settled the whole stream since (settleOwn).
 func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope, d string, fr segment.Frontier) (bool, error) {
 	if e.proven {
 		return false, nil
@@ -453,54 +467,6 @@ func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, los
 		hash = c.prev
 	}
 	return pos.seq >= fr.Seq && hash == frontierHash(fr), nil
-}
-
-// checkOwnStreams checks this device's own streams against the selected chain
-// after it left a branch. For each one without a segment that is refused it
-// records the void ones, which also gives the last segment that counts, and
-// that it was checked (sync_streams.own_checked): what the device writes from
-// then on names the selected chain. A stream with a refused segment, or one
-// that cannot be read, is checked again on the next sync.
-func (e *Engine) checkOwnStreams(ctx context.Context, chain []*acl.Version) error {
-	lost, err := e.lostBranches(ctx, chain)
-	if err != nil || !lost.left || len(lost.due) > 0 {
-		return err
-	}
-	self := e.self()
-	for _, s := range readable(chain[len(chain)-1], self) {
-		var r segmentRef
-		err := e.DB.QueryRowContext(ctx, `SELECT device_id, scope, seq, hash FROM sync_streams WHERE device_id = ? AND scope = ? AND seq > 0 AND own_checked = 0`, self, s).
-			Scan(&r.device, &r.scope, &r.seq, &r.hash)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		c, err := e.checkStream(ctx, chain, s, self, r.seq, r.hash, 0, nil)
-		if err != nil {
-			return err
-		}
-		if !c.known || c.invalid > 0 {
-			continue
-		}
-		if err := e.inTx(ctx, func(tx *sql.Tx) error {
-			// Not if a refresh made the device leave another branch meanwhile.
-			res, err := tx.ExecContext(ctx,
-				`UPDATE sync_streams SET own_checked = 1 WHERE device_id = ? AND scope = ? AND seq = ? AND hash = ?
-				   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due')`, self, s, r.seq, r.hash)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil || n == 0 {
-				return err
-			}
-			return e.saveOwnVoids(ctx, tx, s, c.voids)
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // recheckScope checks what scope s was built from under the selected chain:

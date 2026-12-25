@@ -722,6 +722,9 @@ type Status struct {
 	// Voids lists the change files without authority this device passed over
 	// (spec §13.2); entries carry a warning on admin devices only.
 	Voids []engine.VoidRun
+	// Unsent lists the scopes in which changes made on this device wait
+	// although it may not send them (spec §8.3).
+	Unsent []engine.UnsentArea
 	// KeyWarning is a security warning, on admin devices only and also during a
 	// Fork: devices may have a key their role does not allow. LastError never
 	// holds it, as the sync itself works.
@@ -861,6 +864,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		case p.CanRead():
 			st.Permissions[sc] = PermRead
 		}
+	}
+	if st.Unsent, err = engine.UnsentAreas(ctx, conn, head, s.dev.ID); err != nil {
+		return nil, err
 	}
 	// A readable scope whose rebuild is pending (§17.4) stays incomplete
 	// until a rebuild succeeds; the stored state counts also after a restart
