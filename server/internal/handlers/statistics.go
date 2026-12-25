@@ -8,7 +8,8 @@ import (
 )
 
 // GetStatistics returns aggregated statistics from the database.
-// The statistics IDs follow the convention expected by the frontend.
+// The statistics IDs follow the convention expected by the frontend. The
+// numbers of the fees are left out if the login may not read the finances.
 func (a *API) GetStatistics(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok {
@@ -26,18 +27,22 @@ func (a *API) GetStatistics(w http.ResponseWriter, r *http.Request) {
 		{Id: 3, Value: c.Groups},
 		{Id: 4, Value: c.Roles},
 		{Id: 5, Value: c.Sections},
-		{Id: 6, Value: c.Fees},
-		{Id: 7, Value: c.PaidFees},
+	}
+	if a.canReadFinance(r) {
+		stats = append(stats,
+			openapi.Statistic{Id: 6, Value: c.Fees},
+			openapi.Statistic{Id: 7, Value: c.PaidFees})
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
 
 // dashboardCharts is the response type for the chart statistics endpoint.
+// The fields about finances are missing if the login may not read them.
 type dashboardCharts struct {
-	MemberGrowth      []memberGrowthPoint      `json:"memberGrowth"`
-	FinanceTimeSeries []financeTimeSeriesPoint `json:"financeTimeSeries"`
-	FeeStatus         feeStatus                `json:"feeStatus"`
-	MembersBySection  []sectionCount           `json:"membersBySection"`
+	MemberGrowth      []memberGrowthPoint       `json:"memberGrowth"`
+	FinanceTimeSeries *[]financeTimeSeriesPoint `json:"financeTimeSeries,omitempty"`
+	FeeStatus         *feeStatus                `json:"feeStatus,omitempty"`
+	MembersBySection  []sectionCount            `json:"membersBySection"`
 }
 
 type memberGrowthPoint struct {
@@ -72,9 +77,8 @@ func (a *API) GetStatisticsCharts(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	charts := dashboardCharts{
-		MemberGrowth:      []memberGrowthPoint{},
-		FinanceTimeSeries: []financeTimeSeriesPoint{},
-		MembersBySection:  []sectionCount{},
+		MemberGrowth:     []memberGrowthPoint{},
+		MembersBySection: []sectionCount{},
 	}
 
 	if growth, err := st.MemberGrowth(ctx); err != nil {
@@ -85,18 +89,23 @@ func (a *API) GetStatisticsCharts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if series, err := st.FinanceSeries(ctx); err != nil {
-		log.Printf("statistics: finance series: %v", err)
-	} else {
-		for _, s := range series {
-			charts.FinanceTimeSeries = append(charts.FinanceTimeSeries, financeTimeSeriesPoint{Month: s.Month, Income: s.Income, Expenses: s.Expenses})
+	if a.canReadFinance(r) {
+		points := []financeTimeSeriesPoint{}
+		if series, err := st.FinanceSeries(ctx); err != nil {
+			log.Printf("statistics: finance series: %v", err)
+		} else {
+			for _, s := range series {
+				points = append(points, financeTimeSeriesPoint{Month: s.Month, Income: s.Income, Expenses: s.Expenses})
+			}
 		}
-	}
+		charts.FinanceTimeSeries = &points
 
-	if paid, open, err := st.FeeStatus(ctx); err != nil {
-		log.Printf("statistics: fee status: %v", err)
-	} else {
-		charts.FeeStatus = feeStatus{Paid: paid, Open: open}
+		charts.FeeStatus = &feeStatus{}
+		if paid, open, err := st.FeeStatus(ctx); err != nil {
+			log.Printf("statistics: fee status: %v", err)
+		} else {
+			*charts.FeeStatus = feeStatus{Paid: paid, Open: open}
+		}
 	}
 
 	if sections, err := st.MembersBySection(ctx); err != nil {

@@ -30,8 +30,9 @@ export interface SectionCount {
 
 export interface DashboardCharts {
     memberGrowth: MemberGrowthPoint[];
-    financeTimeSeries: FinanceTimeSeriesPoint[];
-    feeStatus: FeeStatus;
+    /** Missing, like feeStatus, if this login may not read the finances. */
+    financeTimeSeries?: FinanceTimeSeriesPoint[];
+    feeStatus?: FeeStatus;
     membersBySection: SectionCount[];
 }
 

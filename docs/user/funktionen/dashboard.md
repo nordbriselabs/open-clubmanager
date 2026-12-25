@@ -24,3 +24,5 @@ Die Übersicht ist deine Startseite nach dem Anmelden.
 - **Statistiken & Diagramme:** Mitgliederentwicklung der letzten 12 Monate, Einnahmen und Ausgaben, Beitragsstatus und Mitglieder nach Abteilung.
 
 Die Hinweiskarten erscheinen nur, wenn es wirklich etwas anzuzeigen gibt, und nur für Bereiche, die deine Rolle sehen darf.
+
+Die Zahl der bezahlten Beiträge, den Beitragsstatus sowie Einnahmen und Ausgaben sehen nur **Administrator** und **Kassenwart**, und nur auf einem Gerät, das die Finanzen sehen darf. Bei allen anderen fehlen sie in der Übersicht. Siehe [Benutzer & Rollen](../erste-schritte/rollen.md).

@@ -723,9 +723,11 @@ type Status struct {
 	Syncing         bool
 	PendingChanges  int
 	PendingRequests int
-	Conflicts       int
-	LostChanges     int
-	BadKeys         int
+	// Conflicts counts the values to resolve by the scope of their table: not
+	// every account may see those of every scope.
+	Conflicts   map[db.Scope]int
+	LostChanges int
+	BadKeys     int
 	// Sync core (spec §13): streams of other devices that wait or are
 	// quarantined, received changes waiting for a referenced row, readable
 	// areas without a starting snapshot, devices with a clock warning.
@@ -803,7 +805,10 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
-		st.Conflicts = len(conflicts)
+		st.Conflicts = map[db.Scope]int{}
+		for _, c := range conflicts {
+			st.Conflicts[c.Scope()]++
+		}
 	}
 	if sc, waiting, warn, err := engine.Counts(ctx, conn); err == nil {
 		st.WaitingStreams, st.QuarantinedStreams = sc.Waiting, sc.Quarantined
@@ -1002,5 +1007,10 @@ func (s *Service) CanRead(ctx context.Context, sc db.Scope) bool {
 	if err != nil {
 		return false
 	}
+	return st.CanRead(sc)
+}
+
+// CanRead is Service.CanRead for a status that was already read.
+func (st *Status) CanRead(sc db.Scope) bool {
 	return st.Permissions[sc] == PermRead || st.Permissions[sc] == PermWrite
 }

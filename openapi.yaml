@@ -888,6 +888,7 @@ components:
       properties:
         id:
           type: integer
+          description: 1 members, 2 active members, 3 groups, 4 roles, 5 sections, 6 fees, 7 paid fees.
         value:
           type: integer
         details:
@@ -1428,7 +1429,9 @@ components:
         syncing: { type: boolean }
         pendingChanges: { type: integer }
         pendingRequests: { type: integer }
-        conflicts: { type: integer }
+        conflicts:
+          type: integer
+          description: Number of entries `GET /collaboration/conflicts` lists for this login.
         lostChanges:
           type: integer
           description: Own ACL changes that lost against a concurrent change and must be redone.
@@ -4128,6 +4131,12 @@ paths:
     get:
       tags: [statistics]
       summary: Get dashboard statistics
+      description: |
+        Open to every account. The numbers of the fees (ids 6 and 7) are
+        missing unless the login has the app role ADMIN or TREASURER and the
+        device may read the finances. A missing number does not mean 0.
+        `GET /statistics/charts`, which is not part of this specification,
+        leaves out `financeTimeSeries` and `feeStatus` in the same way.
       operationId: getStatistics
       security:
         - bearerAuth: []
@@ -5354,6 +5363,11 @@ paths:
     get:
       tags: [collaboration]
       summary: Duplicate values found after synchronizing (docs/sync-protocol.md §14.2)
+      description: |
+        Entries of `fee_models` are missing unless the login has the app role
+        ADMIN or TREASURER and the device may read the finances. Entries of
+        `member_sepa_mandates` also need a device that may read bank data.
+        `conflicts` in the collaboration status counts the same entries.
       operationId: listCollaborationConflicts
       security:
         - bearerAuth: []

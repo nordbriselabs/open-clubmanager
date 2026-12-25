@@ -11,7 +11,10 @@ Because every device also works offline, two people can assign the same unique v
 
 - **Membership numbers**
 - **Email addresses** of members
-- **Names** of groups, roles and sections
+- **Names** of groups, roles, sections and qualifications
+- **Names of fee models** and **mandate references**
+
+Only **Administrator** and **Treasurer** see cases about fee models and mandate references, and only on a device that may see the finances. For mandate references the device must be allowed to see the bank details as well. For everyone else these cases are missing from the list and from the number shown by the sync status and the bell. See [Users & roles](../erste-schritte/rollen.md).
 
 ## How to resolve it
 
@@ -25,4 +28,6 @@ For each case, Open ClubManager shows which entry **keeps the value** and which 
 
 Click **Apply**. The change is distributed to everyone and the entry disappears from the list.
 
-Anyone with write permission for the affected area can resolve it. Those who may only read see the notice but can't change anything.
+Change duplicate names of fee models and qualifications and duplicate mandate references where you usually maintain them: in the [fee models](../funktionen/finanzen.md#fee-models), the [qualifications](../funktionen/qualifikationen.md) or the [member](../funktionen/mitglieder.md). The entry disappears then as well.
+
+Anyone with write permission for the affected area can resolve it. Those who may only read an area see the notice but can't change anything.

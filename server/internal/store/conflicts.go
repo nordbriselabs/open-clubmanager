@@ -24,6 +24,13 @@ type Conflict struct {
 	DetectedAt time.Time
 }
 
+// Scope returns the data scope of the row, which decides who may see the
+// conflict; "" for an unknown table.
+func (c Conflict) Scope() db.Scope {
+	t, _ := db.SyncedTable(c.Table)
+	return t.Scope
+}
+
 // ListConflicts returns all open uniqueness conflicts.
 func (s *Store) ListConflicts(ctx context.Context) ([]Conflict, error) {
 	rows, err := s.db.QueryContext(ctx,
