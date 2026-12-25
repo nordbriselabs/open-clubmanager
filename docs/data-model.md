@@ -656,17 +656,22 @@ folder `keys` with the device keys stays next to the configured path.
   if the mix is intact. What remains is the copy of the database from before.
   The unmodified database file is therefore first copied to
   `<target>.restore-failed-<stamp>` (mode 0600, flushed, compared). Only then is
-  an empty `-wal` of the database removed, if it is still empty, the `-wal` from
-  the link put in its place and flushed, and the file next to the
-  link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire after 30 days,
+  an empty `-wal` of the database removed, the database compared with its copy
+  again, the `-wal` from the link put in its place and flushed, and the file next
+  to the link renamed to `<link>.restore-failed-<stamp>-wal`. Both expire after 30 days,
   the `-wal` next to every link of a chain. In every other case, also for a
-  `-journal`, it is an `ErrLinkJournal` and nothing is changed; only the empty
-  `-wal` can be gone if a step after its removal fails. The next start tries
-  again.
+  `-journal`, it is an `ErrLinkJournal`, and the database and all files that may
+  hold changes stay as they were; only the empty `-wal`, with its `-shm`, can be
+  gone if a step after its removal fails. The next start tries again.
 - **Never while the database is open.** The `-wal` of an open database can be
-  empty too. If the user chooses the file in use again through a link with a
-  journal next to it, the switch is refused (`db.CheckLinkJournal`): SQLite would
-  go on with the index of the empty `-wal` and write over the journal.
+  empty too. If the journal took its place, SQLite would go on with the index of
+  the empty `-wal`, and the changes in the journal would be lost. So the app does
+  not delete the empty `-wal` itself: it opens the database, reads and closes it
+  (`removeUnusedWAL`). SQLite removes the `-wal` then, but only if no one else
+  has the database open, in this or another process. If it stays, it is an
+  `ErrLinkJournal`. If the user chooses the file in use again through a link with
+  a journal next to it, the switch is refused before that
+  (`db.CheckLinkJournal`).
 - **Files of earlier versions next to the link.** They worked next to the link
   and moved the link itself to `<link>.restore-old`. If they were cut off then,
   the link is moved back first and then followed. Copies next to the configured

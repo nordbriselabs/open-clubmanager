@@ -151,7 +151,12 @@ func assertRefused(t *testing.T, j journalAtLink, want map[string]string) {
 	if strings.Contains(err.Error(), filepath.Dir(j.link)) || strings.Contains(err.Error(), filepath.Dir(j.path)) {
 		t.Errorf("the error names the directory: %v", err)
 	}
-	if got := j.files(t); !maps.Equal(got, want) {
+	// Not the -shm: it holds the locks of whoever has the database open.
+	got, want := j.files(t), maps.Clone(want)
+	for _, files := range []map[string]string{got, want} {
+		delete(files, j.key(j.path+"-shm"))
+	}
+	if !maps.Equal(got, want) {
 		t.Errorf("files %v, want %v (or other content)", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 }
@@ -180,8 +185,8 @@ func TestTakeOverNextToEmptyWALFails(t *testing.T) {
 			replaceHook(t, &syncBackupDir, func(string) error { return diskFull })
 		}, false},
 		"empty -wal cannot be removed": {func(t *testing.T, _ journalAtLink) {
-			replaceHook(t, &removeEmptyFile, func(path string) error {
-				return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+			replaceHook(t, &dropEmptyWAL, func(_ context.Context, path string) error {
+				return &os.PathError{Op: "remove", Path: path + "-wal", Err: os.ErrPermission}
 			})
 		}, false},
 		"journal cannot be copied": {func(t *testing.T, _ journalAtLink) {
@@ -232,8 +237,9 @@ func TestWALFilledDuringTakeOverStays(t *testing.T) {
 			})
 		},
 		"after the empty one was removed": func(t *testing.T, wal string) {
-			replaceHook(t, &removeEmptyFile, func(path string) error {
-				if err := os.Remove(path); err != nil {
+			works := dropEmptyWAL
+			replaceHook(t, &dropEmptyWAL, func(ctx context.Context, path string) error {
+				if err := works(ctx, path); err != nil {
 					return err
 				}
 				return os.WriteFile(wal, []byte("changes"), 0o600)

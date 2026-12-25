@@ -28,7 +28,7 @@ var ErrLink = errors.New("the link at the database path cannot be followed")
 // ErrLinkJournal: journal files next to the link may hold the last changes of
 // the database and could not be safely taken over. The database must not be
 // opened without them.
-var ErrLinkJournal = errors.New("journal files next to the link of the database could not be taken over, nothing was changed")
+var ErrLinkJournal = errors.New("journal files next to the link of the database could not be taken over; the database and all files that may hold changes stay as they were")
 
 // maxLinks bounds how many links in a row Locate follows, like Linux does.
 const maxLinks = 40
@@ -171,9 +171,9 @@ const (
 // make it fail.
 var renameJournal = os.Rename
 
-// removeEmptyFile deletes the empty -wal of the database; a variable so tests
-// can make it fail.
-var removeEmptyFile = os.Remove
+// dropEmptyWAL removes the empty -wal of a database; a variable so tests can
+// make it fail.
+var dropEmptyWAL = removeUnusedWAL
 
 // TakeOverLinkJournal moves the changes of a journal file that lies next to a
 // link of loc to the database at the target. On Windows, SQLite puts the
@@ -188,15 +188,16 @@ var removeEmptyFile = os.Remove
 //
 // All this makes a -wal of another state of the database unlikely, but cannot
 // rule it out. So the database file is copied first, as it is, to a name with a
-// time stamp next to it. Then an empty -wal of the database is removed, if it is
-// still empty, the journal is copied next to the database, flushed, and only
-// then renamed to a name with the same time stamp next to its link. Both kept
-// files expire. In all other cases, also for a rollback journal, the error is an
-// ErrLinkJournal and nothing is changed; only the empty -wal can be gone if a
-// step after its removal fails.
+// time stamp next to it. Then an empty -wal of the database is removed, the
+// journal is copied next to the database, flushed, and only then renamed to a
+// name with the same time stamp next to its link. Both kept files expire. In all
+// other cases, also for a rollback journal, the error is an ErrLinkJournal, and
+// the database and all files that may hold changes stay as they were; only the
+// empty -wal, with its index, can be gone if a step after its removal fails.
 //
-// Where the database can be open, call CheckLinkJournal first: the -wal of an
-// open database can be empty, too, and must not be replaced.
+// The -wal of an open database can be empty, too, and must not be replaced. If
+// anyone has the database open, also another process, SQLite keeps the -wal, and
+// that is an ErrLinkJournal as well (removeUnusedWAL).
 func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	link, err := journalNextToLink(loc)
 	if err != nil || link == "" {
@@ -304,7 +305,7 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	}
 	added := []string{keptDatabase}
 	if !copied {
-		if err = copyWAL(source, dest, path); err == nil {
+		if err = copyWAL(ctx, source, dest, path, keptDatabase); err == nil {
 			added = []string{dest, keptDatabase}
 		}
 	}
@@ -352,22 +353,36 @@ func KeepDatabase(path, kept string) error {
 
 // copyWAL copies the WAL file at source to dest next to the database at path
 // like copyNoReplace, but in place of an empty file there. That one is removed
-// only once the copy is written, and only if it is still empty.
-func copyWAL(source, dest, path string) error {
+// only once the copy is written, and only if nobody uses it. After that the
+// database must still be as in its copy keptDatabase.
+func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) error {
 	tmp, err := copyToTemp(source, path)
 	if err != nil {
 		return err
 	}
-	if err := removeIfEmpty(dest); err != nil {
+	if err = dropEmptyWAL(ctx, path); err == nil {
+		var same bool
+		if same, err = sameContent(path, keptDatabase); err == nil && !same {
+			err = errors.New("the database was changed in the meantime")
+		}
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return placeCopy(tmp, dest)
 }
 
-// removeIfEmpty deletes the -wal of the database at wal, if there is one. One
-// that is not an empty regular file stays and is an error.
-func removeIfEmpty(wal string) error {
+// removeUnusedWAL removes the empty -wal of the database at path, if there is
+// one. It is an error if the -wal is not an empty regular file, or if someone
+// has the database open, also another process: the -wal is in use then.
+//
+// SQLite decides that under its locks: only the last connection to a database
+// removes the -wal (and the -shm) when it closes. So this opens the database,
+// reads from it and closes it. With an empty -wal that writes nothing to the
+// database file. If the -wal is still there after that, it is in use.
+func removeUnusedWAL(ctx context.Context, path string) error {
+	wal := path + "-wal"
 	info, err := os.Lstat(wal)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -378,7 +393,25 @@ func removeIfEmpty(wal string) error {
 	if !isEmptyFile(info) {
 		return errOwnJournal
 	}
-	return removeEmptyFile(wal)
+	conn, err := OpenExisting(path, url.Values{"_pragma": {"trusted_schema(0)"}})
+	if err != nil {
+		return err
+	}
+	conn.SetMaxOpenConns(1)
+	var n int
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master`).Scan(&n)
+	if cerr := conn.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := ensureMissing(wal); errors.Is(err, fs.ErrExist) {
+		return errors.New("another program has the database open")
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // isEmptyFile reports whether info, which must be from Lstat, is that of an
