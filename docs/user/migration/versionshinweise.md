@@ -126,7 +126,9 @@ Mit einer veränderten App kann ein Gerät Änderungen vorbereiten, die es noch 
 
 Die übrigen Geräte müssen nicht gleichzeitig aktualisiert werden. Geräte mit einer älteren Version kommen mit den neuen Schlüsseln zurecht und bekommen sie wie bisher nach dem Entfernen eines Geräts.
 
-Gibt es [mehrere Gerätelisten](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) und bekam in einer davon ein Gerät eine größere Rolle, gelten nach der Entscheidung mit dem Notfallschlüssel öfter als bisher Änderungen nicht mehr, die nach der nicht gewählten Liste verschickt wurden. **Es gibt sie dann nur noch auf dem Gerät, auf dem sie gemacht wurden.** Geht es verloren, sind sie weg. Die App kann sie noch nicht erneut senden. Sprecht euch deshalb ab, bevor zwei Vorstandsgeräte Rollen oder Geräte ändern, und sichert ein solches Gerät.
+Gibt es [mehrere Gerätelisten](../zusammenarbeit/notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht) und bekam in einer davon ein Gerät eine größere Rolle, gelten nach der Entscheidung mit dem Notfallschlüssel öfter als bisher Änderungen nicht mehr, die nach der nicht gewählten Liste verschickt wurden. Das Gerät, auf dem sie gemacht wurden, sendet sie nach der Entscheidung beim nächsten Abgleich selbst noch einmal, wenn es den Bereich in der gewählten Liste bearbeiten darf. Darf es das nicht mehr, **gibt es sie nur noch auf diesem Gerät**, bis es das Recht wieder bekommt. In seltenen Fällen kann die App sie noch nicht erneut senden, zum Beispiel wenn im Ordner eine Datei des Geräts fehlt. Geht das Gerät dann verloren, sind sie weg. Sprecht euch deshalb ab, bevor zwei Vorstandsgeräte Rollen oder Geräte ändern, und sichert ein solches Gerät.
+
+Aktualisiert nach einer solchen Entscheidung zuerst die Vorstandsgeräte, und installiert auf neuen Geräten gleich die neue Version. Ein Gerät mit einer älteren Version bleibt bei den nicht mehr gültigen Änderungen stehen und bekommt die erneut gesendeten erst nach seinem Update.
 
 ### Zurück zur alten Version
 

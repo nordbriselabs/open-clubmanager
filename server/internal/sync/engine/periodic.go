@@ -141,14 +141,15 @@ func (e *Engine) snapshotKey(ctx context.Context, head *acl.Version, s db.Scope,
 		return nil, nil
 	}
 	// The local state holds the ops of this device's own segments, also of
-	// those that are void: it must not become a snapshot (ADR 0010, section 2).
+	// those that are void: until these are sent again (settleOwn) it must not
+	// become a snapshot (ADR 0010, section 2).
 	// Nor must one that lacks some of them after a restore (readBack).
 	var queued, base, blocked int
 	if err := e.DB.QueryRowContext(ctx,
 		`SELECT (SELECT COUNT(*) FROM sync_uploads), (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?1),
 		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1) + (SELECT COUNT(*) FROM sync_streams WHERE scope = ?1 AND status != ?2)
-		   + (SELECT COUNT(*) FROM sync_void_runs WHERE scope = ?1 AND device_id = ?3)
-		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?3 AND s.seq > `+heldOwn+`)`,
+		   + (SELECT COUNT(*) FROM sync_void_runs v WHERE v.scope = ?1 AND v.device_id = ?3 AND NOT `+settledRun+`)
+		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?3 AND `+missingOwn+`)`,
 		s, StatusOK, self).Scan(&queued, &base, &blocked); err != nil {
 		return nil, err
 	}
@@ -445,6 +446,15 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		streams, ok, err := snapshotFrontiers(ctx, tx, head, s)
 		if err != nil || !ok {
 			return nil, nil, err
+		}
+		// The own stream's row is the last segment written, which may be void.
+		if fr, ok := streams[e.self()]; ok {
+			if fr, err = e.lastCounting(ctx, tx, s, fr); err != nil {
+				return nil, nil, err
+			}
+			if streams[e.self()] = fr; fr.Seq == 0 {
+				delete(streams, e.self())
+			}
 		}
 		state, err := replica.ReadState(ctx, tx, s)
 		if err != nil || (!applyPurges && state.HasPurges()) {

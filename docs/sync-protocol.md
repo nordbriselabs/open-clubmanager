@@ -562,8 +562,8 @@ In detail (issue #497):
     verified that stream itself up to the header's position (at or beyond it,
     on the same hash chain). Positions still due for the check do not count
     for this. The position of its own stream counts if the device never left a
-    branch, or once all its own segments were checked after it left one
-    (`sync_streams`, `own_checked`). A snapshot the device wrote itself needs
+    branch, or once its own stream was settled after it left one
+    (`sync_streams`, `own_checked`, see below). A snapshot the device wrote itself needs
     no such proof ([§15.1](#151-snapshots)). Without the proof the snapshot is
     *not checkable*, and an approval pins one of the approving device's own
     instead ([§8.4](#84-rollback-protection)). Only a joining
@@ -607,18 +607,54 @@ In detail (issue #497):
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others
   ([§13.2](#132-verification)). They pass over them, so that later segments of
-  the device count again. A device that left a branch checks its own streams
-  once and records which of its segments are void. From then on
-  `sync_streams` still holds the last segment it **wrote**, which the next one
-  follows; the last one that **counts**, which goes into the floors of a
-  checkpoint, is the one before the recorded run. While its own stream of a
-  scope holds a void segment, the device writes no snapshot of the scope,
-  because its state contains those changes.
-- **Implementation status.** Not implemented yet: sending the changes of void
-  own segments again and aligning their clock epochs (ADR 0010, section 2),
-  raising the chain with the kit when a segment names a version above the head
-  (section 3), and the way out for a missing own segment (section 5). Until
-  then such changes stay on the device that made them; nothing is deleted.
+  the device count again. A device **settles** each own stream of a scope it may
+  read once after it left a branch, after a restore and after the update to an
+  app with this rule, whether a change of branch was recorded or not
+  (`sync_streams`, `own_checked`):
+  - It checks all its segments, from the files waiting for upload or from the
+    folder, and records which ones are void. `sync_streams` still holds the last
+    segment it **wrote**, which the next one follows; the last one that
+    **counts**, which goes into frontiers and floors, is the one before the
+    recorded run.
+  - The changes of void segments go from the history back into the outbox, with
+    their original HLC and clock epoch, unless a change with the same HLC is in
+    an own segment that counts or in the outbox already. The next segments
+    carry them. Values a purge that counts erased stay erased; values erased
+    only by a purge of the lost branch come from the segment itself. No file is
+    changed and no `seq` skipped or used again.
+  - All of this is one transaction. If something of it is not possible, nothing
+    of the stream is taken back, its history stays, and the next sync tries
+    again.
+  - **Order.** After a change of branch the device writes no segment in a scope
+    while its data still has to be checked or rebuilt for that reason, also if it
+    has no own segment there: a new change may build on data that does not count.
+    Its changes wait in the outbox, and the scope is incomplete. This is decided
+    per scope; only `members.core` holds all others back, as they are rebuilt with
+    it. Once the check is done the device settles the stream and then writes. A
+    rebuild that waits because of a revocation holds nothing back, but the stream
+    is settled after it. Files that wait for upload are uploaded in any case.
+  - While an own stream is not settled and holds a void segment, the device
+    writes no snapshot of the scope, because its state contains changes that do
+    not count.
+  - **No `rw` in the head.** Nothing is sent and nothing dropped. The changes
+    stay in the local data and in the outbox until the device gets the right.
+    The sync status names the scope and their number (`unsentAreas`).
+  - A device MUST NOT write an op with `purge` unless it has `rw` on `admin` in
+    the version the segment names: the whole segment would be void. The op stays
+    in the outbox.
+- **Implementation status.** A stream is not settled yet if one of its changes
+  needs another clock epoch than it has, if a void segment holds a purge and the
+  device is no longer an admin, if the history lacks the changes of a void
+  segment (after a restore; reading it with a key of the lost branch is not
+  implemented), or if one of its files is missing or names a version above the
+  head. Also not implemented: another clock epoch for changes in the outbox
+  (ADR 0010, section 2), raising the chain with the kit (section 3), the way out
+  for a missing own segment (section 5), and the backup and the number of unsent
+  changes before a new admission (section 6). In these cases the changes stay on
+  the device that made them, and nothing is deleted. Unlike ADR 0010 says, new
+  changes are still sent then, as before, once the data of the scope was checked:
+  they do not depend on the void ones, and until the missing parts exist nothing
+  would end the wait.
 
 ### 8.4 Rollback protection
 
@@ -794,10 +830,13 @@ reads them back:
   of the scope or admit a device that may read it, because its position would
   claim changes it lacks. New changes are still sent.
 - A scope without a starting state or with a pending rebuild waits for these.
-- After the device left a branch of the ACL, its own segments may be void. Until
-  section 2 of [ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md) is
-  implemented they are not read back; the scope stays incomplete with the
-  restrictions above.
+- After the device left a branch of the ACL, its own segments may be void. They
+  are read back once the own stream is settled
+  ([§8.3](#83-concurrent-acl-edits)); until then the scope stays incomplete with
+  the restrictions above. A void segment whose changes were taken back into the
+  outbox is not missing. Up to which `seq` that happened belongs to the restored
+  data (`sync_streams.settled_seq`) and is not carried over from the replaced
+  database.
 
 Limits. The incomplete snapshot of an older app version stays in the folder as a
 valid file; nothing in the format marks it. It is no longer the newest one once
@@ -1589,9 +1628,10 @@ prevents duplicates whenever it can see them.
     *settled* state with path and hash (`sync_own_snapshots`), in the
     transaction that queues the file. It uses them without a replay; all other
     checks still apply. A state is settled if no check after a change of branch
-    is due, all own streams of readable scopes were checked since and no own
-    stream holds a void segment, the history holds every own segment of the
-    scope, and the base is not one that only the approving device vouched for.
+    is due, all own streams of readable scopes were settled since
+    ([§8.3](#83-concurrent-acl-edits)), the history holds every own segment of
+    the scope that counts, and the base is not one that only the approving device
+    vouched for.
     The record also holds up to which positions the state rests on a snapshot
     the device neither derived nor proved itself: those of its base, or, if
     that is an own or a proven snapshot, those that one rests on. Once a void
@@ -2978,7 +3018,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
 | `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
-| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written |
+| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |

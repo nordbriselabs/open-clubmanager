@@ -83,6 +83,8 @@ type Engine struct {
 	// left: this device's own stream positions then do not vouch for a
 	// snapshot from after the fork (verifiedPosition).
 	proven bool
+	// branches is what revalidate found in this sync (unchecked).
+	branches branchCheck
 }
 
 type keyRef struct {
@@ -138,8 +140,10 @@ type Report struct {
 	// the snapshot author; it is reported on every sync from the stored state.
 	BaseForks []BaseFork
 	// Unwritten is the number of outbox ops that could not be written:
-	// the device lacks rw on their scope, the app is below min_schema, or
-	// an op holds a value the tables refuse (replica.CheckValues).
+	// the device lacks rw on their scope, the app is below min_schema, an op
+	// holds a value the tables refuse (replica.CheckValues) or is a final
+	// erasure this device may not send, or the scope has to be checked first
+	// after a change of branch (unchecked).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.
@@ -175,17 +179,20 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.setClockEpochs(ctx, head); err != nil {
 		return nil, err
 	}
-	if err := e.readBack(ctx, chain, rep); err != nil {
-		return nil, fmt.Errorf("engine: own changes: %w", err)
-	}
-	if err := e.flush(ctx, chain, rep); err != nil {
-		return nil, fmt.Errorf("engine: flush: %w", err)
-	}
-	n, err := replica.Upload(ctx, e.DB, e.Tr)
-	rep.Uploaded = n
+	// After the device left a branch of the ACL nothing is written in a scope
+	// before the data applied there was checked, which revalidate does, and its
+	// own stream settled then if possible (settle.go). The rest is sent first,
+	// so that no error in between holds it back.
+	e.branches = branchCheck{}
+	waiting, err := e.unchecked(ctx, chain)
 	if err != nil {
-		rep.UploadErr = err
+		return nil, fmt.Errorf("engine: own streams: %w", err)
 	}
+	if err := e.send(ctx, chain, waiting, rep); err != nil {
+		return nil, err
+	}
+	missing := rep.Incomplete // settling may help
+	rep.Incomplete = nil
 	// The pinned enrollment checkpoint chooses the bases of its scopes, on
 	// joining and when rebuilding after a revocation (ADR 0005, section 6).
 	cp, err := e.Club.PinnedCheckpoint(ctx)
@@ -200,8 +207,18 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
-	if err := e.checkOwnStreams(ctx, chain); err != nil {
+	held, settled, err := e.settleOwn(ctx, chain)
+	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
+	}
+	if settled || len(held) < len(waiting) {
+		missing = nil // listed again
+		if err := e.send(ctx, chain, held, rep); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range append(missing, held...) {
+		rep.Incomplete = addScope(rep.Incomplete, s)
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
@@ -220,6 +237,21 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		}
 	}
 	return rep, nil
+}
+
+// send reads own changes back after a restore, writes the outbox into segments
+// and uploads what waits. In the scopes held it writes nothing.
+func (e *Engine) send(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
+	if err := e.readBack(ctx, chain, rep); err != nil {
+		return fmt.Errorf("engine: own changes: %w", err)
+	}
+	if err := e.flush(ctx, chain, held, rep); err != nil {
+		return fmt.Errorf("engine: flush: %w", err)
+	}
+	n, err := replica.Upload(ctx, e.DB, e.Tr)
+	rep.Uploaded += n
+	rep.UploadErr = err
+	return nil
 }
 
 // withKeys starts an empty cache of scope keys for one run and returns the

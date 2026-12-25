@@ -126,7 +126,9 @@ With a modified app a device can prepare changes it isn't allowed to make yet. I
 
 The other devices don't have to update at the same time. Devices with an older version can handle the new keys and get them as they did before when a device was removed.
 
-If there are [several device lists](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped) and a device got a larger role in one of them, more changes than before no longer count after the decision with the emergency key: those that were sent under the list you didn't choose. **They then exist only on the device they were made on.** If it is lost, they are gone. The app can't send them again yet. So agree with each other before two board devices change roles or devices, and back up such a device.
+If there are [several device lists](../zusammenarbeit/notfallschluessel.md#several-device-lists-data-exchange-has-stopped) and a device got a larger role in one of them, more changes than before no longer count after the decision with the emergency key: those that were sent under the list you didn't choose. After the decision, the device they were made on sends them again by itself with the next sync, if it may edit the area in the chosen list. If it no longer may, **they exist only on this device** until it gets the permission back. In rare cases the app can't send them again yet, for example if a file of the device is missing from the folder. If the device is lost then, they are gone. So agree with each other before two board devices change roles or devices, and back up such a device.
+
+After such a decision, update the board devices first, and install the new version on new devices right away. A device with an older version stops at the changes that no longer count, and gets the ones sent again only after its update.
 
 ### Back to the old version
 

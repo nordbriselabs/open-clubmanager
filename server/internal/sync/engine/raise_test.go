@@ -318,8 +318,9 @@ func TestPreparedSegmentWithKeyOfAbortedAttempt(t *testing.T) {
 }
 
 // A raise on one branch of a fork, and a rightful change of d, whose rights
-// are the same on both, written on the losing one. It does not count after
-// the decision, but d keeps it, and new changes work everywhere.
+// are the same on both, written on the losing one. Its segment does not count
+// after the decision, but d sends the change again, and new ones work
+// everywhere.
 func TestForkWithRaiseKeepsChangeOfAuthor(t *testing.T) {
 	for _, losing := range []bool{true, false} {
 		t.Run(fmt.Sprintf("raise on the losing branch %v", losing), func(t *testing.T) {
@@ -347,14 +348,14 @@ func TestForkWithRaiseKeepsChangeOfAuthor(t *testing.T) {
 			later := s.d.member(3, "After", "Decision").ID
 			syncAll(s.d, s.a, s.b)
 			for _, n := range []*node{s.a, s.b, s.d} {
-				if n.has(own) != (n == s.d) || !n.has(later) {
+				if !n.has(own) || !n.has(later) {
 					t.Errorf("%s: member of the lost branch %v, later one %v", n.name, n.has(own), n.has(later))
 				}
 			}
 			if got := s.d.voids(s.d, core); got != "1-1 "+VoidEpoch {
 				t.Errorf("d's own void segments %q", got)
 			}
-			converged(t, nil, s.a, s.b)
+			converged(t, nil, s.a, s.b, s.d)
 		})
 	}
 }

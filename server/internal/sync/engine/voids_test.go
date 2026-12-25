@@ -959,9 +959,11 @@ func ownVoid(t *testing.T) (s *branchClub, member string) {
 // This device's own stream: the last segment written and the last one that
 // counts are kept apart. The next segment follows the one written, a
 // checkpoint names the one that counts, and the state, which holds the void
-// changes, does not become a snapshot.
+// changes, does not become a snapshot. That holds while the changes cannot be
+// sent again: here one has a clock epoch the selected chain does not know.
 func TestVoidOwnStream(t *testing.T) {
 	s, member := ownVoid(t)
+	s.b.exec(`UPDATE sync_history SET clock_epoch = 2 WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
 	s.b.eng.SnapshotSegments = 1
 	s.b.sync()
 	if got := s.b.voids(s.b, core); got != "2-2 wrong_epoch" {
@@ -997,10 +999,12 @@ func TestVoidOwnStream(t *testing.T) {
 	converged(t, nil, s.a, s.d)
 }
 
-// A restore while the own stream ends with a void segment: the next segment
-// still follows the last one written.
+// A restore after the changes of a void segment were sent again: the next
+// segment still follows the last one written, and nothing is sent a third time.
+// A backup from before the void segment lacks its changes, and b cannot open
+// it: the scope stays incomplete, but new changes are sent.
 func TestVoidOwnStreamRestored(t *testing.T) {
-	for _, when := range []string{"before the void segment", "after it"} {
+	for _, when := range []string{"before the void segment", "before it was settled", "between settling and writing", "after it"} {
 		t.Run(when, func(t *testing.T) {
 			backup := filepath.Join(t.TempDir(), "backup.db")
 			s := newBranchClub(t, acl.RoleCoach)
@@ -1014,30 +1018,53 @@ func TestVoidOwnStreamRestored(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.b.sync()
-			s.b.member(2, "Raised", "Epoch")
+			raised := s.b.member(2, "Raised", "Epoch").ID
 			s.b.sync()
+			if when == "before it was settled" {
+				s.b.exec(`VACUUM INTO ?`, backup)
+			}
 			s.choose(s.b.club.Chain()[before:], s.unchanged)
+			if when == "between settling and writing" {
+				s.b.refresh()
+				s.b.exec(`CREATE TRIGGER aborted BEFORE INSERT ON sync_uploads BEGIN SELECT RAISE(ABORT, 'aborted'); END`)
+				if _, err := s.b.eng.Sync(ctx); err == nil || !s.b.settled() || s.b.unsent() == 0 {
+					t.Fatalf("sync: %v, settled %v, %d unsent", err, s.b.settled(), s.b.unsent())
+				}
+				s.b.exec(`DROP TRIGGER aborted`)
+				s.b.exec(`VACUUM INTO ?`, backup)
+			}
 			s.b.sync()
-			if when != "before the void segment" {
+			if when == "after it" {
 				s.b.exec(`VACUUM INTO ?`, backup)
 			}
 			if reason := s.b.restoreBackup(backup); reason != "" {
 				t.Fatal(reason)
 			}
-			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 2 {
+			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 3 {
 				t.Fatalf("own stream at %d after the restore", seq)
 			}
 			later := s.b.member(3, "After", "Restore").ID
-			s.b.sync()
-			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 3 {
+			rep := s.b.sync()
+			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 4 {
 				t.Errorf("own stream at %d", seq)
+			}
+			complete := when != "before the void segment"
+			if slices.Contains(rep.Incomplete, core) == complete || (len(s.b.missing()) == 0) != complete || s.b.has(raised) != complete {
+				t.Errorf("incomplete %v, missing %v, member %v", rep.Incomplete, s.b.missing(), s.b.has(raised))
+			}
+			if complete {
+				syncAll(s.a, s.b, s.d)
+				converged(t, nil, s.a, s.b, s.d)
+				if n := s.b.count(`SELECT COUNT(*) FROM sync_history WHERE pk LIKE ? AND tbl = 'members'`, "%"+raised+"%"); n != 1 {
+					t.Errorf("the change is %d times in the history", n)
+				}
 			}
 			if got := s.b.voids(s.b, core); got != "2-2 wrong_epoch" {
 				t.Errorf("void segments %q", got)
 			}
 			s.a.sync()
-			if st, seq := s.a.stream(s.b.dev.ID, core); st != StatusOK || seq != 3 || !s.a.has(later) {
-				t.Errorf("a: %s at %d, member %v", st, seq, s.a.has(later))
+			if st, seq := s.a.stream(s.b.dev.ID, core); st != StatusOK || seq != 4 || !s.a.has(later) {
+				t.Errorf("a:%s at %d, member %v", st, seq, s.a.has(later))
 			}
 		})
 	}

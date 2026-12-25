@@ -75,6 +75,14 @@ export interface CollaborationStatus {
     purges: PurgeListEntry[];
     /** Change files without authority that this device passed over. */
     voidRuns: VoidRun[];
+    /** Areas this device may no longer change, with the number of its own changes that wait there. */
+    unsentAreas: UnsentArea[];
+}
+
+/** Changes made on this device that it may not send; they stay on it until it may change the area again. */
+export interface UnsentArea {
+    scope: string;
+    changes: number;
 }
 
 /** Both lists are empty for accounts other than administrators, who only learn that there is a warning. */

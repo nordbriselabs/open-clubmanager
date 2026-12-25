@@ -45,11 +45,24 @@ var ErrSnapshotOwed = fmt.Errorf("%w: a snapshot with the changes this device re
 // holds; s is the stream's row in sync_streams.
 const heldOwn = `(SELECT COUNT(DISTINCT h.seq) FROM sync_history h WHERE h.device_id = s.device_id AND h.scope = s.scope AND h.seq BETWEEN 1 AND s.seq)`
 
+// voidOwn is the number of void segments of an own stream whose changes were
+// taken back to be sent again: the history does not hold them, and nothing of
+// them is missing.
+const voidOwn = `(CASE WHEN s.own_checked = 1 THEN (SELECT COALESCE(SUM(v.last_seq - v.first_seq + 1), 0) FROM sync_void_runs v WHERE v.device_id = s.device_id AND v.scope = s.scope) ELSE 0 END)`
+
+// missingOwn tells for the row s of an own stream that the history lacks
+// changes of its segments.
+const missingOwn = `s.seq > ` + heldOwn + ` + ` + voidOwn
+
+// settledRun tells for the row v of sync_void_runs that it belongs to an own
+// stream that is settled (settleOwn).
+const settledRun = `EXISTS (SELECT 1 FROM sync_streams c WHERE c.device_id = v.device_id AND c.scope = v.scope AND c.own_checked = 1)`
+
 // MissingOwnScopes returns the scopes, as stored in conn, in which this device
 // lacks changes of its own segments. They are incomplete.
 func MissingOwnScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT s.scope FROM sync_streams s WHERE s.device_id = (SELECT device_id FROM sync_device WHERE id = 1) AND s.seq > `+heldOwn+` ORDER BY s.scope`)
+		`SELECT s.scope FROM sync_streams s WHERE s.device_id = (SELECT device_id FROM sync_device WHERE id = 1) AND `+missingOwn+` ORDER BY s.scope`)
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +87,8 @@ func MissingOwnScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 // read.
 //
 // A scope without a starting state or with a pending rebuild waits for these.
-// So does every scope once the device has left a branch of the ACL: its own
-// segments may then be void, and settling them (ADR 0010, section 2) is not
-// implemented.
+// So does, once the device has left a branch of the ACL, a scope whose own
+// stream is not settled (settleOwn): its segments may be void.
 func (e *Engine) readBack(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	missing, err := MissingOwnScopes(ctx, e.DB)
 	if err != nil || len(missing) == 0 {
@@ -90,6 +102,10 @@ func (e *Engine) readBack(ctx context.Context, chain []*acl.Version, rep *Report
 	if err != nil {
 		return err
 	}
+	open, err := e.unsettledOwn(ctx, chain[len(chain)-1])
+	if err != nil {
+		return err
+	}
 	may := readable(chain[len(chain)-1], e.self())
 	for _, s := range sortedScopes(missing) {
 		if !slices.Contains(may, s) {
@@ -100,7 +116,7 @@ func (e *Engine) readBack(ctx context.Context, chain []*acl.Version, rep *Report
 			return err
 		}
 		done := false
-		if _, rebuild := pending[s]; base && !rebuild && !lost.left {
+		if _, rebuild := pending[s]; base && !rebuild && !(lost.left && slices.Contains(open, s)) {
 			if done, err = e.readBackScope(ctx, chain, s, rep); err != nil {
 				return err
 			}
@@ -232,7 +248,7 @@ func (e *Engine) queuedSnapshot(ctx context.Context, s db.Scope) (bool, error) {
 }
 
 // heldSeqs returns the seqs of this device's own stream of scope s whose
-// changes the history holds.
+// changes the history holds, and those of the void ones of a settled stream.
 func (e *Engine) heldSeqs(ctx context.Context, s db.Scope) (map[uint64]bool, error) {
 	rows, err := e.DB.QueryContext(ctx, `SELECT DISTINCT seq FROM sync_history WHERE device_id = ? AND scope = ?`, e.self(), s)
 	if err != nil {
@@ -247,7 +263,20 @@ func (e *Engine) heldSeqs(ctx context.Context, s db.Scope) (map[uint64]bool, err
 		}
 		out[seq] = true
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	runs, err := queryRuns(ctx, e.DB, `v WHERE device_id = ? AND scope = ? AND `+settledRun, e.self(), s)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range runs {
+		for seq := r.first; seq <= r.last; seq++ {
+			out[seq] = true
+		}
+	}
+	return out, nil
 }
 
 // ownSegment returns the bytes of this device's own segment r, from the files

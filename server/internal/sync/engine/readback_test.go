@@ -52,7 +52,7 @@ func (n *node) hasMember(number int) bool {
 func (n *node) flushOnly() {
 	n.t.Helper()
 	defer n.eng.withKeys()()
-	if err := n.eng.flush(ctx, n.club.Chain(), &Report{}); err != nil {
+	if err := n.eng.flush(ctx, n.club.Chain(), nil, &Report{}); err != nil {
 		n.t.Fatal(err)
 	}
 }
@@ -411,11 +411,11 @@ func TestReadBackKeepsPurges(t *testing.T) {
 	}
 }
 
-// After the device left a branch of the ACL its own segments follow the rules
-// of ADR 0010, section 2, which are not implemented: they are not read back,
-// but no snapshot claims them either.
-func TestReadBackLeavesBranchesAlone(t *testing.T) {
-	_, a, _, _ := restored(t)
+// After the device left a branch of the ACL its own segments are read back once
+// its streams are settled (ADR 0010, section 2). Until then no snapshot claims
+// them either.
+func TestReadBackAfterBranchLeft(t *testing.T) {
+	_, a, b, _ := restored(t)
 	a.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at, recheck) VALUES ('sha256:lost', 99, x'00', x'00', '2026-01-01T00:00:00Z', 'done')`)
 	defer a.eng.withKeys()()
 	rep := &Report{}
@@ -429,4 +429,8 @@ func TestReadBackLeavesBranchesAlone(t *testing.T) {
 	if key, err := a.eng.snapshotKey(ctx, chain[len(chain)-1], core, false); err != nil || key != nil {
 		t.Errorf("may write a snapshot: %v", err)
 	}
+	if rep := a.sync(); rep.ReadBack != 2 || len(rep.Incomplete) != 0 || len(a.missing()) != 0 {
+		t.Errorf("read back %d, incomplete %v, missing %v", rep.ReadBack, rep.Incomplete, a.missing())
+	}
+	converged(t, nil, a, b)
 }

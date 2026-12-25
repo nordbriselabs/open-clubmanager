@@ -119,7 +119,7 @@ func TestRestoreOfNewerBackupMustContinueOwnStream(t *testing.T) {
 	// The next segment is written but not uploaded yet.
 	a.member(2, "Bert", "B")
 	a.eng.keys = map[keyRef][]byte{}
-	err := a.eng.flush(ctx, a.club.Chain(), &Report{})
+	err := a.eng.flush(ctx, a.club.Chain(), nil, &Report{})
 	a.eng.keys = nil
 	if err != nil {
 		t.Fatal(err)

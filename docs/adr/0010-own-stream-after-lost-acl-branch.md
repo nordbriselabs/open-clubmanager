@@ -3,7 +3,11 @@
 - **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
   and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describes). Everything else is open.
+  describes), and sending the changes of void own segments again (section 2)
+  where neither a clock epoch changes nor a purge is dropped. "Implementation
+  status" in [§8.3](../sync-protocol.md#83-concurrent-acl-edits) of the
+  specification lists what is open. Until then a stream that cannot be settled
+  for one of the open reasons does not stop the device from writing.
 - **Date:** 2026-12-22
 - **Issue:** #514
 - **Refines:** §8.3, §11.3, §13.2, §15.1 and §17.4 of the
@@ -141,6 +145,9 @@ the update, after each change of branch and after a restore.
 An author settles each scope it may read after it left a branch. Until that is
 done it writes **no** new segment and no snapshot of the scope. The step comes
 before `flush`, and after or together with the rebuild of #513.
+*(Refined during implementation:)* the wait applies per scope, and as long as the
+data applied on the lost branch was not checked and rebuilt there. A scope
+without an own segment waits too; one that is fine does not wait for another.
 
 **Detection.** Every own stream is checked once after the update, after each
 change of branch and after a restore. A migration resets `own_checked`, because

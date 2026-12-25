@@ -116,10 +116,10 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 // settledState returns the base of scope s if this device derived its state of
 // s itself from segments that count under chain, so that a snapshot of it
 // needs no replay, and nil otherwise. That takes: no check after leaving a
-// branch is due, every own stream was checked since and holds no void segment
-// (its changes are in the local state), the history holds all own segments
-// (after a restore it may not), and the base is not one that only the
-// approving device vouched for.
+// branch is due, every own stream was settled since (until then the changes of
+// its void segments are in the local state only), the history holds all own
+// segments that count (after a restore it may not), and the base is not one
+// that only the approving device vouched for.
 func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Scope) (*ownBase, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil || e.proven || len(lost.due) > 0 {
@@ -130,16 +130,15 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 	if err != nil {
 		return nil, err
 	}
-	var open, written, held int
+	var open, missing int
 	if err := e.DB.QueryRowContext(ctx,
-		`SELECT (SELECT COUNT(*) FROM sync_void_runs WHERE device_id = ?1)
+		`SELECT (SELECT COUNT(*) FROM sync_void_runs v WHERE v.device_id = ?1 AND NOT `+settledRun+`)
 		   + (SELECT COUNT(*) FROM sync_streams WHERE ?2 AND device_id = ?1 AND seq > 0 AND own_checked = 0 AND scope IN (SELECT value FROM json_each(?3))),
-		 COALESCE((SELECT seq FROM sync_streams WHERE device_id = ?1 AND scope = ?4), 0),
-		 (SELECT COUNT(DISTINCT seq) FROM sync_history WHERE device_id = ?1 AND scope = ?4)`,
-		self, lost.left, string(scopes), s).Scan(&open, &written, &held); err != nil {
+		 (SELECT COUNT(*) FROM sync_streams s WHERE s.device_id = ?1 AND s.scope = ?4 AND `+missingOwn+`)`,
+		self, lost.left, string(scopes), s).Scan(&open, &missing); err != nil {
 		return nil, err
 	}
-	if open > 0 || written != held {
+	if open > 0 || missing > 0 {
 		return nil, nil
 	}
 	b, err := e.ownBase(ctx, s)
