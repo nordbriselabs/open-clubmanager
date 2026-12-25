@@ -107,7 +107,7 @@ func TestSettleBranchLeftMeanwhile(t *testing.T) {
 	unchecked([]db.Scope{db.ScopeFinance})
 	s.d.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at, recheck) VALUES ('sha256:later', 9, x'00', x'00', '2026-01-01T00:00:00Z', 'due')`)
 	unchecked(all)
-	if _, err := s.d.eng.settleScope(ctx, chain, core); err != nil || s.d.settled() {
+	if _, _, err := s.d.eng.settleScope(ctx, chain, core); err != nil || s.d.settled() {
 		t.Errorf("settled %v, %v", s.d.settled(), err)
 	}
 }

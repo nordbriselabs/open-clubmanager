@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -787,10 +788,6 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			}
 		}
 	}
-	outbox, err := e.readOutbox(ctx)
-	if err != nil {
-		return err
-	}
 	// What a base covers is not read again below: the verdicts recorded for it
 	// may still be those of the branch left.
 	var judged []judgedRun
@@ -811,19 +808,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if err := saveJudged(ctx, tx, judged); err != nil {
 			return err
 		}
-		if err := e.rebuild(ctx, tx, head, scopes, bases, outbox); err != nil {
-			return err
-		}
-		for _, s := range scopes {
-			if err := e.closeGap(ctx, tx, head, s, bases[s]); err != nil {
-				return err
-			}
-		}
-		// Rows of scopes that are not rebuilt may refer to rows that are gone.
-		if err := replica.DetachOrphans(ctx, tx); err != nil {
-			return err
-		}
-		if err := clearPending(ctx, tx, scopes); err != nil {
+		if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
 			return err
 		}
 		return settleBranches(ctx, tx, rechecked, lost.due)
@@ -907,11 +892,36 @@ func revokedUpTo(ctx context.Context, tx rowQuerier, head *acl.Version, s db.Sco
 	return out, nil
 }
 
+// rebuildScopes rebuilds scopes from bases in tx (rebuild), closes the gaps to
+// the positions this device verified, and ends the wait for a rebuild. It
+// returns errGapLost if a stream would end short of them.
+func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) error {
+	if err := e.rebuild(ctx, tx, head, scopes, bases); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		if err := e.closeGap(ctx, tx, head, s, bases[s]); err != nil {
+			return err
+		}
+	}
+	// Rows of scopes that are not rebuilt may refer to rows that are gone.
+	if err := replica.DetachOrphans(ctx, tx); err != nil {
+		return err
+	}
+	return clearPending(ctx, tx, scopes)
+}
+
 // rebuild resets the derived state of scopes and rebuilds it from their
 // snapshots and this device's own changes; the streams of other devices are
 // then replayed by the following pull from the snapshot frontiers.
-func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base, outbox []outboxEntry) error {
+func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) error {
 	self := e.self()
+	// Read in tx: a change made just before it would otherwise be missing in
+	// the rebuilt data.
+	outbox, err := readOutbox(ctx, tx)
+	if err != nil {
+		return err
+	}
 	// Before anything is reset: the copy of this device's purge marks and its
 	// last verified state of each scope, which the snapshot's marks are
 	// compared with below (ADR 0004 section 2.1, "Rebuild and return"). If it
@@ -1013,18 +1023,19 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 	}
 	for _, s := range scopes {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT clock_epoch, op FROM sync_history WHERE scope = ? AND device_id = ? ORDER BY id`, s, self)
+			`SELECT id, clock_epoch, op FROM sync_history WHERE scope = ? AND device_id = ? ORDER BY id`, s, self)
 		if err != nil {
 			return err
 		}
 		type own struct {
+			id    int64
 			epoch uint64
 			raw   string
 		}
 		var owns []own
 		for rows.Next() {
 			var o own
-			if err := rows.Scan(&o.epoch, &o.raw); err != nil {
+			if err := rows.Scan(&o.id, &o.epoch, &o.raw); err != nil {
 				rows.Close()
 				return err
 			}
@@ -1040,7 +1051,21 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 				return fmt.Errorf("own history: %w", err)
 			}
 			if written, ok := bases[s].own[parsed.HLC]; ok {
+				// Put back into the history too: once the purge that erased them
+				// is gone, nothing tells the next rebuild that they are missing.
 				restoreValues(&parsed, written)
+				if err := replica.ScrubOp(ctx, tx, &parsed); err != nil {
+					return err
+				}
+				raw, err := json.Marshal(parsed)
+				if err != nil {
+					return err
+				}
+				if string(raw) != o.raw {
+					if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET op = ? WHERE id = ?`, string(raw), o.id); err != nil {
+						return err
+					}
+				}
 			}
 			if err := apply(s, replica.FromOp(parsed, o.epoch, self)); err != nil {
 				return err

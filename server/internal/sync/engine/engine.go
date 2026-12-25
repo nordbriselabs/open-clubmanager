@@ -213,11 +213,18 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 			return nil, failed
 		}
 	}
-	held, settled, err := e.settleOwn(ctx, chain)
+	held, epochs, settled, err := e.settleOwn(ctx, chain)
 	if err != nil {
 		return nil, errors.Join(failed, fmt.Errorf("engine: own streams: %w", err))
 	}
-	if settled || len(held) < len(waiting) {
+	rebuilt, err := e.settleEpochs(ctx, chain, cp, epochs, rep)
+	if err != nil {
+		failed = errors.Join(failed, fmt.Errorf("engine: clock epochs: %w", err))
+		if ctx.Err() != nil {
+			return nil, failed
+		}
+	}
+	if settled || rebuilt || len(held) < len(waiting) {
 		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {
 			return nil, errors.Join(failed, err)

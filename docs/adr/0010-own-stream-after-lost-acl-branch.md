@@ -4,7 +4,7 @@
   and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
   describes), and sending the changes of void own segments again (section 2)
-  where neither a clock epoch changes nor a purge is dropped. "Implementation
+  where no purge is dropped. "Implementation
   status" in [§8.3](../sync-protocol.md#83-concurrent-acl-edits) of the
   specification lists what is open. Until then a stream that cannot be settled
   for one of the open reasons does not stop the device from writing.
@@ -175,6 +175,11 @@ newest version of the selected chain in which the device has `rw`, whose clock
 epoch is not above `c` and whose key epoch is the current one; without such a
 version, that of the head. So no entry gets stuck, and nothing is encrypted with
 an old key that a device revoked since may hold.
+*(Refined during implementation:)* "already in the outbox" means made before the
+device last left a branch, or with a clock epoch no version of the chain has in
+which the device may write. Any other waiting change is one made offline, as on a
+device that never left a branch (§12). Without `rw` in the head, a waiting change
+is changed only if its clock epoch is above the head's.
 
 **Rebuild.** The scope is rebuilt in the same transaction if a clock epoch
 changes or an own purge no longer applies. The device then holds exactly the

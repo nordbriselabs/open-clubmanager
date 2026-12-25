@@ -617,11 +617,26 @@ In detail (issue #497):
     **counts**, which goes into frontiers and floors, is the one before the
     recorded run.
   - The changes of void segments go from the history back into the outbox, with
-    their original HLC and clock epoch, unless a change with the same HLC is in
-    an own segment that counts or in the outbox already. The next segments
-    carry them. Values a purge that counts erased stay erased; values erased
-    only by a purge of the lost branch come from the segment itself. No file is
-    changed and no `seq` skipped or used again.
+    their original HLC, unless a change with the same HLC is in an own segment
+    that counts or in the outbox already. The next segments carry them. Values a
+    purge that counts erased stay erased; values erased only by a purge of the
+    lost branch come from the segment itself. No file is changed and no `seq`
+    skipped or used again.
+  - **Clock epochs** ([§12](#12-hybrid-logical-clock)). Changes in own segments
+    that count get the clock epoch of the version the segment names in the
+    selected chain. A change that goes back into the outbox, and one that already
+    waits there from before the device left a branch, gets the clock epoch of the
+    newest version in which the device has `rw`, whose clock epoch is not above
+    that of the change and whose key epoch is the current one; without such a
+    version, that of the head. The same holds for any waiting change whose clock
+    epoch no version of the chain has in which the device may write. Without `rw`
+    in the head only waiting changes with a clock epoch above the head's are
+    changed. If a clock epoch changes, the scope is rebuilt in the same
+    transaction, with all readable ones if it is `members.core`, because an old
+    change may have beaten a later one of another device. Without a usable base
+    nothing changes: the scope is incomplete, the changes concerned wait, new ones
+    are sent, and the next sync tries again. While the own stream cannot be
+    settled, changes that need another clock epoch wait in the outbox too.
   - All of this is one transaction. If something of it is not possible, nothing
     of the stream is taken back, its history stays, and the next sync tries
     again.
@@ -646,16 +661,15 @@ In detail (issue #497):
   - A device MUST NOT write an op with `purge` unless it has `rw` on `admin` in
     the version the segment names: the whole segment would be void. The op stays
     in the outbox.
-- **Implementation status.** A stream is not settled yet if one of its changes
-  needs another clock epoch than it has, if a void segment holds a purge and the
-  device is no longer an admin, if the history lacks the changes of a void
-  segment (after a restore; reading it with a key of the lost branch is not
-  implemented), or if one of its files is missing or names a version above the
-  head. Also not implemented: another clock epoch for changes in the outbox
-  (ADR 0010, section 2), raising the chain with the kit (section 3), the way out
-  for a missing own segment (section 5), and the backup and the number of unsent
-  changes before a new admission (section 6). In these cases the changes stay on
-  the device that made them, and nothing is deleted. Unlike ADR 0010 says, new
+- **Implementation status.** A stream is not settled yet if a void segment holds
+  a purge and the device is no longer an admin, if the history lacks the changes
+  of a void segment (after a restore; reading it with a key of the lost branch is
+  not implemented), or if one of its files is missing or names a version above
+  the head. Also not implemented: raising the chain with the kit (ADR 0010,
+  section 3), the way out for a missing own segment (section 5), and the backup
+  and the number of unsent changes before a new admission (section 6). In these
+  cases the changes stay on the device that made them, and nothing is deleted. A
+  purge the device may not send keeps its clock epoch. Unlike ADR 0010 says, new
   changes are still sent then, as before, once the data of the scope was checked:
   they do not depend on the void ones, and until the missing parts exist nothing
   would end the wait.

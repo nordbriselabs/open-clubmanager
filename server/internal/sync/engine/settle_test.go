@@ -255,13 +255,10 @@ func TestSettleNothingVoid(t *testing.T) {
 
 // What cannot be settled yet stays exactly as it was, nothing is dropped, and
 // new changes are still sent: the file of an own segment is gone, or a change
-// has a clock epoch only the lost branch knows.
+// is one the others would refuse.
 func TestSettleNotPossible(t *testing.T) {
 	for name, damage := range map[string]func(s *branchClub){
 		"file missing": func(s *branchClub) { s.remove(layout.SegmentPath(s.b.dev.ID, core, 2)) },
-		"clock epoch": func(s *branchClub) {
-			s.b.exec(`UPDATE sync_history SET clock_epoch = 2 WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
-		},
 		"invalid change": func(s *branchClub) {
 			s.b.exec(`UPDATE sync_history SET op = json_set(op, '$.set.unknown', 1) WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
 		},

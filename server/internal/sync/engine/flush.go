@@ -26,6 +26,8 @@ type outboxEntry struct {
 	clockEpoch uint64
 	op         op.Op
 	raw        string
+	// beforeLeft: it was made before this device last left a branch of the ACL.
+	beforeLeft bool
 }
 
 // batch is a group of outbox ops that goes into segments under one ACL
@@ -45,12 +47,13 @@ type batch struct {
 // The writer's conflict-ordering generation must be the one its field clocks
 // were stamped with, so ops are grouped by clock epoch and each group names
 // the newest ACL version with that clock epoch in which this device has rw
-// (normally the head). In the scopes held nothing is written (settleOwn).
+// (normally the head). In the scopes held nothing is written (settleOwn), nor
+// is a change that has to get another clock epoch first (settleEpochs).
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
 	self := e.self()
-	entries, err := e.readOutbox(ctx)
+	entries, err := readOutbox(ctx, e.DB)
 	if err != nil || len(entries) == 0 {
 		return err
 	}
@@ -69,7 +72,7 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 			rep.Unwritten++
 			continue
 		}
-		if slices.Contains(held, en.scope) {
+		if slices.Contains(held, en.scope) || outboxEpoch(chain, self, en) != en.clockEpoch {
 			rep.Unwritten++
 			continue
 		}
@@ -132,8 +135,9 @@ func writableVersion(chain []*acl.Version, self string, s db.Scope, clockEpoch u
 	return nil
 }
 
-func (e *Engine) readOutbox(ctx context.Context) ([]outboxEntry, error) {
-	rows, err := e.DB.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op FROM sync_outbox ORDER BY seq`)
+func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
+	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op,
+		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0) FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +145,7 @@ func (e *Engine) readOutbox(ctx context.Context) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw); err != nil {
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.beforeLeft); err != nil {
 			return nil, err
 		}
 		o, err := decodeOp(en.raw)

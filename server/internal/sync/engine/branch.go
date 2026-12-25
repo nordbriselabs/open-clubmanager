@@ -177,9 +177,9 @@ type streamCheck struct {
 	counts target
 	// voids are the void segments before invalid, in descending order.
 	voids []voidSegment
-	// stale: a valid segment was applied with another clock epoch than the
-	// selected chain gives it (§12).
-	stale bool
+	// stale holds, for the valid segments applied with another clock epoch than
+	// the selected chain gives them (§12), the right one by seq.
+	stale map[uint64]uint64
 }
 
 // checkStream checks the segments of device d's stream of scope s from the
@@ -187,7 +187,7 @@ type streamCheck struct {
 // applied holds the clock epochs the segments were applied with, by seq, or
 // is nil.
 func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Scope, d string, seq uint64, hash string, stop uint64, applied map[uint64]uint64) (streamCheck, error) {
-	out := streamCheck{counts: target{seq: seq, hash: hash}}
+	out := streamCheck{counts: target{seq: seq, hash: hash}, stale: map[uint64]uint64{}}
 	for ; seq > stop; seq-- {
 		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
 		if err != nil || !ok {
@@ -197,7 +197,7 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 		switch {
 		case c.valid:
 			if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
-				out.stale = true
+				out.stale[seq] = c.clockEpoch
 			}
 		case c.void:
 			out.voids = append(out.voids, voidSegment{seq: seq, prev: c.prev, hash: hash, cause: c.cause})
@@ -544,7 +544,7 @@ func (e *Engine) recheckScope(ctx context.Context, chain []*acl.Version, from ui
 		if err != nil {
 			return nil, err
 		}
-		differs := !c.known || c.invalid > 0 || c.stale
+		differs := !c.known || c.invalid > 0 || len(c.stale) > 0
 		// The same segments have to be void as when they were read. What the
 		// base covers is not recorded; the base itself was checked above. A
 		// record alone does not show that a segment was not applied: a restore
