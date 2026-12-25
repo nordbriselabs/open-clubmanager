@@ -341,7 +341,7 @@ func TestKeptJournalsWithBrokenLink(t *testing.T) {
 	dir := t.TempDir()
 	link := filepath.Join(dir, "club.db")
 	if err := os.Symlink(link, link); err != nil {
-		t.Skipf("no symbolic links here: %v", err)
+		t.Fatal(err)
 	}
 	if _, err := keptJournalNotices(link); !errors.Is(err, dbpkg.ErrLink) {
 		t.Errorf("error %v, want ErrLink", err)
