@@ -197,6 +197,9 @@ type markStream struct {
 	Status   string  `json:"status"`
 	Failures int     `json:"failures"`
 	Detail   string  `json:"detail"`
+	// SnapshotOwed: the device read own segments of the scope back and has
+	// written no snapshot since (migration 52). Absent in older marks.
+	SnapshotOwed bool `json:"snapshot_owed,omitempty"`
 }
 
 type markUpload struct {
@@ -364,11 +367,11 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, seq, hash, status, failures, detail FROM sync_streams WHERE device_id = ? ORDER BY scope`,
+		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed FROM sync_streams WHERE device_id = ? ORDER BY scope`,
 		func(r scanner) error {
 			var s markStream
 			var hash sql.NullString
-			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail); err != nil {
+			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail, &s.SnapshotOwed); err != nil {
 				return err
 			}
 			s.Hash = nullPtr(hash)
@@ -777,6 +780,14 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			 WHERE excluded.seq > sync_streams.seq`,
 			trusted.DeviceID, s.Scope, s.Seq, s.Hash, s.Status, s.Failures, s.Detail); err != nil {
 			return err
+		}
+		// A snapshot owed in either database stays owed: the one in the folder
+		// that lacks changes read back is still there, whatever the backup holds.
+		if s.SnapshotOwed {
+			if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ?`,
+				trusted.DeviceID, s.Scope); err != nil {
+				return err
+			}
 		}
 	}
 	// Files written but not yet uploaded: a segment whose seq is already

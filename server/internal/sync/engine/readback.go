@@ -34,6 +34,13 @@ import (
 // that finds all files resolves it.
 var ErrOwnChangesMissing = fmt.Errorf("%w: changes this device sent before its database was restored are missing", ErrScopeNotStarted)
 
+// ErrSnapshotOwed: this device read own changes back after a restore and could
+// not yet write the snapshot that holds them (owedSnapshot), or a snapshot it
+// wrote is not in the folder yet (queuedSnapshot). The newest one in the folder
+// may be its own from before, without them. It is an ErrScopeNotStarted: the
+// next sync that can write and upload the snapshot resolves it.
+var ErrSnapshotOwed = fmt.Errorf("%w: a snapshot with the changes this device read back after its database was restored has to be written first", ErrScopeNotStarted)
+
 // heldOwn is the number of own segments of a stream whose changes the history
 // holds; s is the stream's row in sync_streams.
 const heldOwn = `(SELECT COUNT(DISTINCT h.seq) FROM sync_history h WHERE h.device_id = s.device_id AND h.scope = s.scope AND h.seq BETWEEN 1 AND s.seq)`
@@ -61,7 +68,10 @@ func MissingOwnScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 // readBack applies the changes of this device's own segments that its database
 // lacks (§8.4), and lists the scopes in which some remain missing as
 // incomplete. It runs before flush, so that a change the restored outbox still
-// holds although it was sent is not sent again. Positions are only read.
+// holds although it was sent is not sent again. That holds only for a segment
+// it can read back: while the file or key is missing, flush sends the change
+// again under a new seq, and the history shows it twice. Positions are only
+// read.
 //
 // A scope without a starting state or with a pending rebuild waits for these.
 // So does every scope once the device has left a branch of the ACL: its own
@@ -166,7 +176,13 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 			if err := dropSent(ctx, tx, s, c); err != nil {
 				return err
 			}
-			return applyOps(ctx, tx, s, c)
+			if err := applyOps(ctx, tx, s, c); err != nil {
+				return err
+			}
+			// The state changes and the positions do not: a snapshot this device
+			// wrote at them lacks these changes (owedSnapshot).
+			_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, self, s)
+			return err
 		}); err != nil {
 			return false, err
 		}
@@ -174,6 +190,45 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	clear(e.ownPrev)
 	return true, nil
+}
+
+// owedSnapshot reports whether this device owes a snapshot of scope s: it read
+// own segments back since the last one it wrote. An app version before the
+// read-back may have written one after the restore that names the own position
+// without their changes, and the newest valid snapshot is where a new device
+// starts (ADR 0005, section 2). The next snapshot this device writes sets that
+// right (writePeriodic). Until then the scope is due, whatever snapshotDue says,
+// and a snapshot with the same positions in the folder does not count as the
+// same (wroteSame). Writing it clears the mark; until it is uploaded,
+// queuedSnapshot stands for it.
+func (e *Engine) owedSnapshot(ctx context.Context, s db.Scope) (bool, error) {
+	var owed bool
+	err := e.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ? AND scope = ? AND snapshot_owed = 1)`, e.self(), s).Scan(&owed)
+	return owed, err
+}
+
+// queuedSnapshot reports whether a snapshot of scope s that this device wrote
+// still waits for upload. The debt of owedSnapshot is cleared in the
+// transaction that queues its snapshot, so until that file is in the folder
+// the newest one there may still be the incomplete one: scopeStart treats the
+// scope as owed meanwhile. A restore keeps the queued files of both databases.
+func (e *Engine) queuedSnapshot(ctx context.Context, s db.Scope) (bool, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT path FROM sync_uploads`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	self := e.self()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return false, err
+		}
+		if en, ok := layout.Parse(path); ok && en.Kind == layout.KindSnapshot && en.Scope == s && en.DeviceID == self {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // heldSeqs returns the seqs of this device's own stream of scope s whose

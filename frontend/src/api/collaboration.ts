@@ -63,7 +63,11 @@ export interface CollaborationStatus {
     quarantinedStreams: number;
     /** Received changes waiting for a row they reference. */
     waitingChanges: number;
-    /** Readable areas without a verified starting snapshot yet. */
+    /**
+     * Readable areas that are not complete yet. They have no verified starting snapshot, wait for a
+     * rebuild or for changes the invitation names, or lack changes this device sent before its
+     * database was restored.
+     */
     incompleteAreas: number;
     /** Devices whose changes carried a clock far in the future. */
     clockWarnings: number;

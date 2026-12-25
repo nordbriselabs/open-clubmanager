@@ -80,7 +80,7 @@ type snapSeen struct {
 type markRef struct{ table, pk string }
 
 // periodicSnapshots writes, after a sync run, a snapshot of every scope that
-// is due (snapshotDue) and that this device may author (ADR 0004 section 6:
+// is due (snapshotDue) or owed (owedSnapshot) and that this device may author (ADR 0004 section 6:
 // active, rw on admin and rw on the scope in the head, which the snapshot
 // names). It runs only from a state that is derived from verified stream
 // prefixes alone: no file of this device waits for upload (its frontier
@@ -103,9 +103,15 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if key == nil {
 			continue
 		}
-		due, err := e.snapshotDue(ctx, chain, s)
+		owed, err := e.owedSnapshot(ctx, s)
 		if err != nil {
 			return err
+		}
+		due := owed
+		if !due {
+			if due, err = e.snapshotDue(ctx, chain, s); err != nil {
+				return err
+			}
 		}
 		if !due {
 			continue
@@ -114,7 +120,7 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if err != nil {
 			return err
 		}
-		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, false)
+		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, owed)
 		if err != nil {
 			return err
 		}
@@ -501,6 +507,12 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed); err != nil {
 				return err
 			}
+		}
+		// This one holds what was read back (owedSnapshot): snapshotKey lets none
+		// be written while own changes are missing. Until it is in the folder,
+		// the file in sync_uploads stands for the debt (queuedSnapshot).
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 0 WHERE device_id = ? AND scope = ? AND snapshot_owed = 1`, dev.ID, s); err != nil {
+			return err
 		}
 		wrote = true
 		return nil
