@@ -139,7 +139,7 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil {
 		return none, err
 	}
-	if len(lost.due) > 0 || pending[s].branch {
+	if len(lost.due) > 0 || pending[s].unchecked {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrScopeUnchecked}
 	}
 	missing, err := MissingOwnScopes(ctx, e.DB)

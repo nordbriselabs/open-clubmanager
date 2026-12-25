@@ -204,18 +204,27 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.syncFloors(ctx, head, cp); err != nil {
 		return nil, fmt.Errorf("engine: checkpoint floors: %w", err)
 	}
-	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
-		return nil, fmt.Errorf("engine: revocation check: %w", err)
+	// Once the check is done, a rebuild that fails holds only its own scopes
+	// back: the others are settled and sent before the sync ends with its error.
+	failed := e.revalidate(ctx, chain, cp, rep)
+	if failed != nil {
+		failed = fmt.Errorf("engine: revocation check: %w", failed)
+		if !e.branches.known || ctx.Err() != nil {
+			return nil, failed
+		}
 	}
 	held, settled, err := e.settleOwn(ctx, chain)
 	if err != nil {
-		return nil, fmt.Errorf("engine: own streams: %w", err)
+		return nil, errors.Join(failed, fmt.Errorf("engine: own streams: %w", err))
 	}
 	if settled || len(held) < len(waiting) {
 		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {
-			return nil, err
+			return nil, errors.Join(failed, err)
 		}
+	}
+	if failed != nil {
+		return nil, failed
 	}
 	for _, s := range append(missing, held...) {
 		rep.Incomplete = addScope(rep.Incomplete, s)

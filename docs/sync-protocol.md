@@ -630,9 +630,13 @@ In detail (issue #497):
     has no own segment there: a new change may build on data that does not count.
     Its changes wait in the outbox, and the scope is incomplete. This is decided
     per scope; only `members.core` holds all others back, as they are rebuilt with
-    it. Once the check is done the device settles the stream and then writes. A
-    rebuild that waits because of a revocation holds nothing back, but the stream
-    is settled after it. Files that wait for upload are uploaded in any case.
+    it. Once the check is done the device settles the stream and then writes. If
+    the rebuild of one scope then fails with an error, the others are still
+    settled and sent. A rebuild that waits because of a revocation alone holds
+    nothing back, but the stream is settled after it. A scope that waits for both
+    is held back until it is rebuilt, whichever came first and also if the device
+    could not read it in between: that its data is unchecked is stored apart from
+    the revocation. Files that wait for upload are uploaded in any case.
   - While an own stream is not settled and holds a void segment, the device
     writes no snapshot of the scope, because its state contains changes that do
     not count.
@@ -3044,7 +3048,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
-| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
+| `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; and, apart from the cause, whether the data of the scope is still unchecked under the selected chain, so that nothing is written there; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
 | `sync_restore_marks` | High-water marks of a database replaced by a restore, or left for a copy of it, that could not be applied ([§8.4](#84-rollback-protection)); with purges also the purge marks as `{t, pk, cols}` |
 | `sync_unfinished_clubs` | Clubs this device began to create and that are not confirmed: `club_id` and the folder, if known ([§17.1](#171-creating-a-club)). Noted before the first file is written, removed once the club is confirmed, which stores this folder as the storage location |

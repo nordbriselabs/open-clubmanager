@@ -699,7 +699,8 @@ func restoreValues(o *op.Op, written op.Op) {
 
 // settleBranches records in tx that the data applied under the versions due
 // was checked and, where needed, rebuilt, for every scope of readable. Data of
-// a scope this device cannot read stays pending: it has no key to check it.
+// a scope this device cannot read stays pending: it has no key to check it. One
+// that already waits because of a revocation keeps that cause.
 func settleBranches(ctx context.Context, tx *sql.Tx, readable []db.Scope, due []string) error {
 	if len(due) == 0 {
 		return nil
@@ -721,8 +722,8 @@ func settleBranches(ctx context.Context, tx *sql.Tx, readable []db.Scope, due []
 		}
 		en, _ := layout.Parse(path)
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason, acl_branch) VALUES (?, ?, ?, ?, 1)
-			 ON CONFLICT (scope) DO NOTHING`, s, en.DeviceID, s, StartScopeUnread); err != nil {
+			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason, acl_branch, unchecked) VALUES (?, ?, ?, ?, 1, 1)
+			 ON CONFLICT (scope) DO UPDATE SET unchecked = 1`, s, en.DeviceID, s, StartScopeUnread); err != nil {
 			return err
 		}
 	}
