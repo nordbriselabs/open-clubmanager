@@ -40,6 +40,7 @@ func newPublicTestRouter(t *testing.T, adminPassword string) (*API, chi.Router) 
 	api.MountAPI(router, auth.MiddlewareAllowing(publicTestSecret, api.AllowAnonymous))
 	router.Post("/api/v2/system/backup", auth.Middleware(publicTestSecret)(http.HandlerFunc(api.BackupDatabase)).ServeHTTP)
 	router.Post("/api/v2/system/restore", auth.Middleware(publicTestSecret)(http.HandlerFunc(api.RestoreDatabase)).ServeHTTP)
+	router.Get("/api/v2/system/kept-journals", auth.Middleware(publicTestSecret)(http.HandlerFunc(api.KeptJournals)).ServeHTTP)
 	return api, router
 }
 

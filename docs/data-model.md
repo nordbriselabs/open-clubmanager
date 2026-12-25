@@ -455,8 +455,10 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>` | `db.TakeOverLinkJournal`: the database file from before it got that journal | 30 days |
+| `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | `keepJournalsAside`: journal files found aside without a main file and not put back next to `club.db`. Next to a link they are named after the link | 30 days |
+| `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>` | `keepJournalsAside`: the database file as it was when the journal files of that stamp were not put back. Always next to the database itself, never next to a link | 30 days |
 | `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore of an older backup: the restored database from before its migration (`restoredBackupPath`); renamed after a successful switch, so it stays only after a failed or interrupted restore | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
@@ -538,10 +540,52 @@ states before it opens the database:
   without its journal, wherever this is cut off. A rollback uses the same order.
 - `club.db` and only journal files under `club.db.restore-old`: an earlier version,
   which moved the main file back first, was cut off. They can hold the last
-  changes and are moved back. If `club.db` was written to without them, they no
-  longer belong to it (`journalBelongs`) and are renamed to
-  `club.db.restore-failed-<stamp>`. If `club.db` has journal files of its own, they
-  stay where they are, and the database is opened.
+  changes and are moved back. If `club.db` was written to without them
+  (`journalBelongs`), or has journal files of its own, they do not come back:
+  `keepJournalsAside` renames them to `club.db.restore-aside-<stamp>-wal` and so
+  on, and the database is opened without them.
+  - **Exception the time rule cannot see.** For a `-wal`, `journalBelongs` asks
+    whether `club.db` is newer than it. A checkpoint writes `club.db` after the
+    `-wal` too, so one that was cut off leaves a database that is newer than a
+    `-wal` it still needs. That `-wal` is taken for a foreign one, and the
+    database then lacks changes or is damaged. The times cannot tell the two
+    cases apart.
+  - **Safe path.** So before any journal file is renamed, the database file is
+    copied as it is, without journal files of its own, to
+    `club.db.restore-aside-<stamp>` (mode 0600, flushed, compared;
+    `db.KeepDatabase`). Under one stamp the pair can be opened together by hand,
+    and it expires together. If the copy fails, nothing is renamed; if a rename
+    fails, the others go back and the copy is removed. The journal files then
+    stay under `club.db.restore-old`, the database is opened, and the next start
+    tries again. If a journal file that already has its stamp cannot go back
+    either, the copy stays with it, so that it does not lie there without a
+    notice. If the start is cut off after the copy, the copy stays alone and
+    expires.
+  - **A `-shm` alone** holds no changes. If it cannot come back because the
+    database has journal files of its own, it is renamed to
+    `club.db.restore-failed-<stamp>-shm` and expires; no copy of the database is
+    written for it, and there is no notice.
+  - **Next to a link.** If the configured path is a link and the journal files
+    are aside next to it (`recoverBesideLinks`), the copy is still written next
+    to the database and named after it (`db.Locate`): it holds all member and
+    bank data in clear text, and the folder of the link is not one the user chose
+    for the database. The journal files stay in the folder of the link, as
+    `<link>.restore-aside-<stamp>-wal` and so on, like a journal that is taken
+    over from there. A stamp is used only if it is free in both folders.
+  - **Notice.** `GET /api/v2/system/kept-journals` (admins only,
+    `handlers.KeptJournals`) lists each copy of the database file next to the
+    database that has journal files of the same stamp, next to it or next to a
+    link that leads to it. The name of the copy tells the kind:
+    `club.db.restore-aside-<stamp>` is `aside`, `club.db.restore-failed-<stamp>`
+    with a `-wal` next to a link is `takenOver` (`db.TakeOverLinkJournal`). Each
+    notice has an `id`, the file name of the copy without its folder, absolute
+    paths of the files, and the time from which they are deleted. It reads only
+    file names, so it answers the same after every start until the files expire.
+    The UI shows it above every page (`KeptJournalsBanner`); closing the notice
+    touches no file and is remembered on that computer in `localStorage` under
+    the `id` only, never a path, and forgotten once the server no longer names
+    the notice. Journal files without a copy of the database file, as earlier
+    versions and `movePreviousBack` leave them, are not listed.
 - both: the switch is finished, sync state included
   (`docs/sync-protocol.md` §8.4). `club.db` is used. `club.db.restore-old` is a
   leftover: it is renamed to `club.db.restore-old-<stamp>` with the time of this
@@ -606,7 +650,10 @@ folder `keys` with the device keys stays next to the configured path.
   link expire and rotate by the rules above, and staging files are deleted.
   Another database aside there (`<link>.restore-old`) is never moved over the
   link; while there is no database at the target, it may be the only copy, and
-  none is created (`ErrPreviousDatabaseAside`).
+  none is created (`ErrPreviousDatabaseAside`). Journal files alone aside there
+  (`<link>.restore-old-wal`) that are not put back get a stamp next to the link,
+  and the copy of the database that goes with them is written next to the
+  target (`keepJournalsAside`, see above).
 - The file a link leads to is never cleaned up, even if its name is that of a
   copy of the database at the link (`isDatabaseFile`). Nor are files named after
   it taken for staging files of the database at the link (`belongsToTarget`).

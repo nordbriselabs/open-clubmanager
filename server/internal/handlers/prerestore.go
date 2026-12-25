@@ -55,6 +55,12 @@ var (
 	// (keepLeftovers), or found next to a link and taken over, and then also
 	// the database from before that (dbpkg.TakeOverLinkJournal).
 	restoreFailedKind = copyKind{what: "files kept out of the way", infix: dbpkg.KeptJournalInfix, fullName: true, layout: copyStampLayout}
+	// restoreAsideKind: journal files that were aside without a database and
+	// were not put back next to the one in use, and the copy of that database
+	// from this moment (keepJournalsAside). The name tells the pair apart from
+	// a journal that was taken over (restoreFailedKind): the UI says something
+	// else about it (keptJournalNotices).
+	restoreAsideKind = copyKind{what: "journal files not put back, with the database from then", infix: ".restore-aside-", fullName: true, layout: copyStampLayout}
 	// restoreDiscardedKind: the copy of a restored database from before its
 	// migration (restoredBackupPath). It keeps this name if the restore
 	// failed or was cut off before its switch was final.
@@ -65,7 +71,7 @@ var (
 
 	// expiringKinds are the copies RemoveExpiredCopies deletes after
 	// preRestoreRetention. Pre-migration backups are not among them.
-	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreDiscardedKind, &preUUIDKind}
+	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreAsideKind, &restoreDiscardedKind, &preUUIDKind}
 )
 
 // around returns what stands before and after the time stamp in the name of a

@@ -112,6 +112,9 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 	// they are wired up manually here with the same JWT auth enforcement.
 	router.Post("/api/v2/system/backup", bearerAuthRequired(jwtAuth, api.BackupDatabase))
 	router.Post("/api/v2/system/restore", bearerAuthRequired(jwtAuth, api.RestoreDatabase))
+	// Journal files of the database that a start kept out of the way or took
+	// over, for the notice in the UI.
+	router.Get("/api/v2/system/kept-journals", bearerAuthRequired(jwtAuth, api.KeptJournals))
 
 	// GDPR data export for a member (Art. 15/20), PDF or JSON.
 	router.Get("/api/v2/members/{id}/data-export", bearerAuthRequired(jwtAuth, api.ExportMemberData))
