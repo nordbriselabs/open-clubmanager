@@ -720,7 +720,8 @@ func TestDecidedForkIsRemembered(t *testing.T) {
 
 // A database whose chain another version of the same number replaces was on
 // that version without having left it: its data is due to be checked too. A
-// scope pending for a revocation in one database stays so in the restored one.
+// scope pending for a revocation in one database stays so in the restored one,
+// and one unchecked in either of them stays unchecked.
 func TestRestoreChecksReplacedChain(t *testing.T) {
 	s := newForkSetup(t)
 	backup := backupOf(t, s.a.conn)
@@ -734,7 +735,7 @@ func TestRestoreChecksReplacedChain(t *testing.T) {
 		}{
 			{`INSERT INTO sync_acl (version, hash, body, sig) VALUES (?, ?, ?, ?)`, []any{v.ACL.Version, v.Hash(), v.Raw, v.Sig}},
 			{`UPDATE sync_club SET acl_version = ?, acl_hash = ?`, []any{v.ACL.Version, v.Hash()}},
-			{`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason, acl_branch) VALUES ('finance', 'dev-b', 'finance', 'no_base', ?)`, []any{branch}},
+			{`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason, acl_branch, unchecked) VALUES ('finance', 'dev-b', 'finance', 'no_base', ?1, ?1)`, []any{branch}},
 		} {
 			if _, err := conn.Exec(q.q, q.args...); err != nil {
 				t.Fatal(err)
@@ -758,5 +759,8 @@ func TestRestoreChecksReplacedChain(t *testing.T) {
 	}
 	if n := queryInt(t, conn, `SELECT acl_branch FROM sync_rebuild_pending WHERE scope = 'finance'`); n != 0 {
 		t.Error("the pending rebuild after a revocation became one after a branch was left")
+	}
+	if n := queryInt(t, conn, `SELECT unchecked FROM sync_rebuild_pending WHERE scope = 'finance'`); n != 1 {
+		t.Error("the restore made unchecked data count as checked")
 	}
 }

@@ -56,10 +56,15 @@ func (e *Engine) unsettledOwn(ctx context.Context, head *acl.Version) ([]db.Scop
 // branchCheck is what revalidate found about the data applied on branches of
 // the ACL this device left.
 type branchCheck struct {
+	// known is set once the check is done, also if the rebuild then fails.
+	known bool
 	// due are the hashes of the versions left that it covered.
 	due []string
-	// open are the scopes that have to be rebuilt. The others are fine.
+	// open are the scopes that have to be rebuilt for it. The others are fine.
 	open []db.Scope
+	// rebuild are all scopes to rebuild, also after a revocation, until that
+	// succeeded.
+	rebuild []db.Scope
 }
 
 // unchecked returns the readable scopes that may still hold data from a branch
@@ -82,7 +87,7 @@ func (e *Engine) unchecked(ctx context.Context, chain []*acl.Version) ([]db.Scop
 		return nil, err
 	}
 	return slices.DeleteFunc(may, func(s db.Scope) bool {
-		return !pending[s].branch && (len(lost.due) == 0 || !slices.Contains(e.branches.open, s))
+		return !pending[s].unchecked && (len(lost.due) == 0 || !slices.Contains(e.branches.open, s))
 	}), nil
 }
 
@@ -104,7 +109,7 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held []db
 	for _, s := range open {
 		// A purge that does not count after a revocation may still have erased
 		// values, which would then go into the outbox without them.
-		if _, ok := pending[s]; ok || slices.Contains(held, s) {
+		if _, ok := pending[s]; ok || slices.Contains(e.branches.rebuild, s) || slices.Contains(held, s) {
 			continue
 		}
 		done, err := e.settleScope(ctx, chain, s)

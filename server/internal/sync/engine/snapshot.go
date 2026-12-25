@@ -674,8 +674,10 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	defer func() { e.proven = false }()
 	var fine, differ []db.Scope
 	for _, s := range rechecked {
-		if stored[s].branch {
+		c, waits := stored[s]
+		if c.branch {
 			delete(stored, s)
+			waits = false
 		}
 		cause, err := e.recheckScope(ctx, chain, lost.from, s)
 		if err != nil {
@@ -683,19 +685,21 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		if cause == nil {
 			fine = append(fine, s)
+			if waits {
+				c.unchecked = false
+				stored[s] = c
+			}
 			continue
 		}
 		differ = append(differ, s)
 		affected = addScope(affected, s)
-		if _, ok := stored[s]; !ok {
-			stored[s] = *cause
+		if !waits {
+			c = *cause
 		}
+		c.unchecked = true
+		stored[s] = c
 	}
 	if due {
-		e.branches = branchCheck{due: lost.due, open: differ}
-		if slices.Contains(differ, db.ScopeMembersCore) {
-			e.branches.open = rechecked // all scopes are rebuilt with it
-		}
 		if err := e.dropUncheckedRuns(ctx, head, lost.from, fine, differ); err != nil {
 			return err
 		}
@@ -703,10 +707,21 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	// A pending scope this device can no longer read is left as it is: it
 	// has no key to rebuild with, and pull does not touch it.
 	for _, s := range readable(head, self) {
-		if c, ok := stored[s]; ok {
+		if _, ok := stored[s]; ok {
 			affected = addScope(affected, s)
-			e.proven = e.proven || c.branch
 		}
+	}
+	scopes := affected
+	if slices.Contains(affected, db.ScopeMembersCore) {
+		scopes = readable(head, self)
+	}
+	scopes = sortedScopes(scopes)
+	for _, s := range scopes {
+		e.proven = e.proven || stored[s].unchecked
+	}
+	e.branches = branchCheck{known: true, due: lost.due, open: differ, rebuild: scopes}
+	if slices.Contains(differ, db.ScopeMembersCore) {
+		e.branches.open = rechecked // all scopes are rebuilt with it
 	}
 	if len(affected) == 0 {
 		if !due {
@@ -723,13 +738,6 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return settleBranches(ctx, tx, rechecked, lost.due)
 		})
 	}
-	scopes := affected
-	for _, s := range affected {
-		if s == db.ScopeMembersCore {
-			scopes = readable(head, self)
-		}
-	}
-	scopes = sortedScopes(scopes)
 	bases := map[db.Scope]*base{}
 	// How each scope starts is reported only once the rebuild happened; if
 	// it does not, only the scope without a base is reported.
@@ -843,6 +851,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok })
 		return errors.Join(err, e.markPending(ctx, open, nil, found, stored, StartRebuildFailed, false))
 	}
+	e.branches.rebuild = nil
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
 	rep.Starts = append(rep.Starts, starts...)
 	return nil

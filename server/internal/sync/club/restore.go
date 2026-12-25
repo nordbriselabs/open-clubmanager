@@ -119,7 +119,10 @@ type markPending struct {
 	Reason          string  `json:"reason"`
 	SecurityWarning bool    `json:"security_warning"`
 	// Branch is sync_rebuild_pending.acl_branch.
-	Branch    bool   `json:"acl_branch,omitempty"`
+	Branch bool `json:"acl_branch,omitempty"`
+	// Unchecked is sync_rebuild_pending.unchecked. Marks remembered by an
+	// earlier app version lack it; the check is due again after a restore.
+	Unchecked bool   `json:"unchecked,omitempty"`
 	Since     string `json:"since"`
 	UpdatedAt string `json:"updated_at"`
 }
@@ -439,13 +442,13 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read clock epochs: %w", err)
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, since, updated_at
+		`SELECT scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, unchecked, since, updated_at
 		 FROM sync_rebuild_pending ORDER BY scope`,
 		func(r scanner) error {
 			var p markPending
 			var seq sql.NullInt64
 			var hash sql.NullString
-			if err := r.Scan(&p.Scope, &p.DeviceID, &p.CauseScope, &seq, &hash, &p.Reason, &p.SecurityWarning, &p.Branch, &p.Since, &p.UpdatedAt); err != nil {
+			if err := r.Scan(&p.Scope, &p.DeviceID, &p.CauseScope, &seq, &hash, &p.Reason, &p.SecurityWarning, &p.Branch, &p.Unchecked, &p.Since, &p.UpdatedAt); err != nil {
 				return err
 			}
 			if seq.Valid {
@@ -895,16 +898,18 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	// Pending rebuilds (§17.4): only a successful rebuild lifts one, never a
 	// restore. The replaced database's state wins for a scope both hold, and
 	// the restored database's own pending scopes stay. A scope that one of
-	// them holds for a revocation is never pending only for a branch left.
+	// them holds for a revocation is never pending only for a branch left, and
+	// one that is unchecked in either of them stays so.
 	for _, p := range trusted.RebuildPending {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, since, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, unchecked, since, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT (scope) DO UPDATE SET device_id = excluded.device_id, cause_scope = excluded.cause_scope,
 			   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
 			   security_warning = excluded.security_warning, acl_branch = MIN(acl_branch, excluded.acl_branch),
+			   unchecked = MAX(unchecked, excluded.unchecked),
 			   since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
-			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Branch, p.Since, p.UpdatedAt); err != nil {
+			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Branch, p.Unchecked || p.Branch, p.Since, p.UpdatedAt); err != nil {
 			return err
 		}
 	}
