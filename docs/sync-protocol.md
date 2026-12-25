@@ -760,8 +760,26 @@ reads them back:
   segment: with the original HLC and the clock epoch of the segment's ACL
   version, by the usual conflict and purge rules, and with its history entries.
   A change the restored outbox still holds is removed from it there, so that it
-  is not sent twice.
+  is not sent twice. That holds only once the segment is read back: while its
+  file or key is missing, the next run sends the change from the outbox again
+  under a new `seq`, with its original HLC. The data stays the same on every
+  device; the history then shows the change twice.
 - Positions are never changed by this.
+- **Snapshot owed.** Reading back changes the state behind positions that stay
+  the same. An app version before this rule may have written a snapshot after
+  the restore that names the own position without these changes, and the newest
+  valid snapshot is where a new device starts
+  ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 2). With every segment
+  read back the device therefore records, in the same transaction, that it owes
+  a snapshot of the scope (`sync_streams.snapshot_owed`). A device that may
+  author snapshots of the scope then writes one at the end of the next sync run
+  that allows it ([§15.1](#151-snapshots), "Periodic snapshots"), also when the
+  thresholds are not reached and a snapshot of its own with the same frontiers
+  and ACL version is in the folder. The mark is cleared in the transaction that
+  queues the snapshot, so exactly one is written. Until then the device MUST NOT
+  name a snapshot in an enrollment checkpoint without writing the owed one
+  first; if it cannot, the approval fails before anything is written. A restore
+  keeps the mark of both databases.
 - If a file or key is missing, a hash does not fit or a segment does not count,
   nothing local is dropped. The scope stays incomplete, also in the sync status,
   and the next run tries again. Meanwhile the device MUST NOT write a snapshot
@@ -773,8 +791,18 @@ reads them back:
   implemented they are not read back; the scope stays incomplete with the
   restrictions above.
 
-Not implemented yet: replacing an incomplete snapshot an older app version wrote
-after a restore, and starting such a scope from a snapshot if the own segments
+Limits. The incomplete snapshot of an older app version stays in the folder as a
+valid file; nothing in the format marks it. It is no longer the newest one once
+its author has read back and synced, and a device without a pinned checkpoint
+starts from the oldest valid snapshot and replays every segment. Another admin
+device cannot tell it from a complete one, so until its author has synced with
+this version, an approval by another admin device may still name it. A device
+that restored a database holding all changes after an older app version wrote
+such a snapshot reads nothing back and owes nothing. Compaction
+([§15.2](#152-compaction)) is not implemented; its replay check has to refuse
+such a snapshot as a base.
+
+Not implemented yet: starting such a scope from a snapshot if the own segments
 were compacted ([§15.2](#152-compaction)).
 
 **Switching to another database file** (issues #582 and #589). The person
@@ -1680,7 +1708,9 @@ prevents duplicates whenever it can see them.
   1,000 segments were accepted (sum over streams of position minus snapshot
   frontier), or at least 30 days passed by the snapshot's HLC and at least one
   segment was accepted. A purge applied on the device (written there or
-  received) also triggers a snapshot of its scope in the next sync run.
+  received) also triggers a snapshot of its scope in the next sync run, and
+  so does reading own segments back after a restore
+  ([§8.4](#84-rollback-protection), "Snapshot owed").
   Implemented at the end of every sync run, after the pull: an active
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no

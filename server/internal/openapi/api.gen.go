@@ -800,7 +800,7 @@ type CollaborationStatus struct {
 	DeviceId      *string `json:"deviceId,omitempty"`
 	DeviceName    *string `json:"deviceName,omitempty"`
 
-	// IncompleteAreas Readable areas without a verified starting snapshot yet.
+	// IncompleteAreas Readable areas that are not complete yet. They have no verified starting snapshot, wait for a rebuild or for changes the invitation names, or lack changes this device sent before its database was restored.
 	IncompleteAreas int  `json:"incompleteAreas"`
 	IsAdmin         bool `json:"isAdmin"`
 

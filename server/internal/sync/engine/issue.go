@@ -148,6 +148,23 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	if slices.Contains(missing, s) {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrOwnChangesMissing}
 	}
+	// The newest snapshot may be one of this device that lacks changes it read
+	// back since (owedSnapshot): the new device would start without them. Only
+	// a device that may author snapshots of the scope can have a valid one.
+	head := chain[len(chain)-1]
+	if self := e.self(); head.IsAdmin(self) && head.Perm(self, s).CanWrite() {
+		owed, err := e.owedSnapshot(ctx, s)
+		if err != nil {
+			return none, err
+		}
+		if owed {
+			if wrote, err := e.writeToPin(ctx, chain, s); err != nil {
+				return none, err
+			} else if !wrote {
+				return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotOwed}
+			}
+		}
+	}
 	sc, ok, err := e.pinNewest(ctx, chain, s)
 	if err != nil || ok {
 		return sc, err
