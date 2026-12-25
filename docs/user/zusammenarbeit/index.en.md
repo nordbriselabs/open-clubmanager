@@ -56,7 +56,7 @@ An icon in the header shows the state of collaboration:
 | **Everything is in sync** | Your changes are in the folder, the others' changes have arrived. |
 | **Synchronizing …** | Open ClubManager is exchanging changes (automatically every 30 seconds). |
 | **Storage location not reachable** | The folder isn't available right now (e.g. offline). You can keep working; your changes wait and are transferred later. |
-| **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests, a security warning about [final erasures](loeschungen.md) or another problem. |
+| **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests, a security warning about [final erasures](loeschungen.md) or about [devices that may be able to read too much](personen-geraete.md#warning-a-device-may-be-able-to-read-too-much), or another problem. |
 | **Waiting for your request to be approved** | You asked to join and the board still has to approve. |
 
 !!! warning "“… device(s) sent changes they were not allowed to make”"

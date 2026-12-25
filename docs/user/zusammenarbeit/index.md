@@ -56,7 +56,7 @@ Oben in der Kopfzeile zeigt ein Symbol den Stand der Zusammenarbeit:
 | **Alles synchronisiert** | Deine Änderungen sind im Ordner, die der anderen sind da. |
 | **Wird synchronisiert …** | Open ClubManager tauscht gerade Änderungen aus (automatisch alle 30 Sekunden). |
 | **Speicherort nicht erreichbar** | Der Ordner ist gerade nicht da (z. B. offline). Du kannst normal weiterarbeiten; deine Änderungen warten und werden später übertragen. |
-| **Bitte ansehen** | Es gibt [Klärungsbedarf](konflikte.md), Beitrittsanfragen, eine Sicherheitswarnung zu [endgültigen Löschungen](loeschungen.md) oder ein anderes Problem. |
+| **Bitte ansehen** | Es gibt [Klärungsbedarf](konflikte.md), Beitrittsanfragen, eine Sicherheitswarnung zu [endgültigen Löschungen](loeschungen.md) oder zu [Geräten, die vielleicht zu viel lesen können](personen-geraete.md#warnung-ein-gerat-kann-vielleicht-zu-viel-lesen), oder ein anderes Problem. |
 | **Warte auf Bestätigung** | Du hast den Beitritt angefragt, der Vorstand muss noch zustimmen. |
 
 !!! warning "„… Gerät(e) haben Änderungen geschickt, die sie nicht machen durften“"

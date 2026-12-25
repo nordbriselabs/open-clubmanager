@@ -47,7 +47,10 @@ export interface CollaborationStatus {
     isAdmin: boolean;
     permissions: AreaPermissions;
     lastSync?: string;
+    /** Why the last sync failed; warnings have fields of their own. */
     lastError?: string;
+    /** Security warning on admin devices, also during `aclFork`: devices may have keys their role does not allow. */
+    keyWarning?: KeyWarning;
     syncing: boolean;
     pendingChanges: number;
     pendingRequests: number;
@@ -68,6 +71,23 @@ export interface CollaborationStatus {
     purges: PurgeListEntry[];
     /** Change files without authority that this device passed over. */
     voidRuns: VoidRun[];
+}
+
+/** Both lists are empty for accounts other than administrators, who only learn that there is a warning. */
+export interface KeyWarning {
+    /** The next change of roles or devices on this computer replaces their keys. */
+    holders: KeyHolder[];
+    /** Areas the last change could not check in the folder. */
+    uncheckedScopes: string[];
+}
+
+/** A device that may have the current keys of `scopes`, which its role does not let it read. */
+export interface KeyHolder {
+    deviceId: string;
+    /** Missing if the access list does not name the device. */
+    person?: string;
+    deviceName?: string;
+    scopes: string[];
 }
 
 /** Undecided fork of the access list (docs/sync-protocol.md §8.3). */
@@ -205,6 +225,7 @@ interface ErrorBody {
     error?: string;
     aclFork?: AccessListFork;
     folderEntry?: string;
+    keyHolders?: KeyHolder[];
     lostScopes?: string[];
     unknownScopes?: string[];
     unreadableScopes?: string[];
@@ -230,10 +251,11 @@ export class CollaborationError extends Error {
     /**
      * `aclFork`: with ACL_FORK, the branches to choose from. `loss`: with REVOKE_LOSES_CHANGES, the areas.
      * `folderEntry`: with KEY_ENTRY_BLOCKED and KEY_ENTRY_DENIED, the entry in the club folder.
+     * `keyHolders`: with any code, devices that may have got keys by the failed change.
      */
     constructor(
         public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss,
-        public folderEntry?: string,
+        public folderEntry?: string, public keyHolders?: KeyHolder[],
     ) {
         super(message);
     }
@@ -245,7 +267,7 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     } catch (e) {
         if (axios.isAxiosError(e)) {
             const data = e.response?.data as ErrorBody | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry);
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders);
         }
         throw e;
     }

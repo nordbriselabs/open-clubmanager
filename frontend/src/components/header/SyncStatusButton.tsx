@@ -10,6 +10,7 @@ import { CollaborationStatus, purgeWarnings } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { useIsAdminAccount, useLockedText, useManagesClub } from '../../hooks/useCollaborationAccess';
 import AclForkAlert, { AclBranchLeftAlert } from '../collaboration/AclForkAlert';
+import KeyWarningAlert from '../collaboration/KeyWarningAlert';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
 
@@ -25,6 +26,8 @@ export function syncState(st: CollaborationStatus): State {
         return 'attention';
     }
     if (st.storageError || st.lastError) return 'offline';
+    // After the outage: this warning can stay for long and must not hide one.
+    if (st.keyWarning) return 'attention';
     return 'ok';
 }
 
@@ -133,6 +136,7 @@ export default function SyncStatusButton() {
                             {status.storageError ? t('collaboration.errors.STORAGE_MISSING') : t('collaboration.popover.error', { error: status.lastError })}
                         </Alert>
                     )}
+                    {status.keyWarning && <KeyWarningAlert warning={status.keyWarning} fork={!!status.aclFork} onDevices={() => go('/collaboration?tab=people')} />}
                     {status.pendingRequests > 0 && !managesClub && <Alert severity="info">{t('collaboration.adminNeeded.requests')}</Alert>}
                     {status.pendingRequests > 0 && managesClub && (
                         <Alert severity="info" action={<Button size="small" onClick={() => go('/collaboration?tab=people')}>{t('collaboration.popover.view')}</Button>}>

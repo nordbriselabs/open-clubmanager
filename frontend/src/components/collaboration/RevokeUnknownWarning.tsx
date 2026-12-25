@@ -1,7 +1,7 @@
 import React from 'react';
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { useScopeNames } from './RevokeLossWarning';
+import { useScopeNames } from './common';
 
 // Section "This computer doesn't know all changes" of the user guide (German and English only).
 const GUIDE = {

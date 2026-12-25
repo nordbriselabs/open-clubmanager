@@ -17,9 +17,10 @@ import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
 import CreationPending from '../../components/collaboration/CreationPending';
 import InviteWizard from '../../components/collaboration/InviteWizard';
-import RevokeLossWarning, { coveringRoles, useScopeNames } from '../../components/collaboration/RevokeLossWarning';
+import KeyWarningAlert from '../../components/collaboration/KeyWarningAlert';
+import RevokeLossWarning, { coveringRoles } from '../../components/collaboration/RevokeLossWarning';
 import RevokeUnknownWarning from '../../components/collaboration/RevokeUnknownWarning';
-import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName } from '../../components/collaboration/common';
+import { ChoiceCard, PermissionRow, RoleTable, useErrorText, useRoleName, useScopeNames } from '../../components/collaboration/common';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { useIsAdminAccount, useLockedText, useManagesClub } from '../../hooks/useCollaborationAccess';
 import { apppreference } from '../../lib/preferences';
@@ -691,6 +692,7 @@ export default function CollaborationSettings() {
             {status?.aclFork && (
                 <Box sx={{ mb: 2 }}><AclForkAlert fork={status.aclFork} onResolve={() => navigate('/collaboration/recover')} /></Box>
             )}
+            {status?.keyWarning && <Box sx={{ mb: 2 }}><KeyWarningAlert warning={status.keyWarning} fork={!!status.aclFork} /></Box>}
             {body}
         </Box>
     );

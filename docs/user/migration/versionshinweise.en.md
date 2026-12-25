@@ -150,6 +150,7 @@ If changing a role or adding a device stops halfway, the keys for the device can
 
 1. **Update all board devices first, then all other devices.** On devices with an older version, syncing can stop after a new key. It goes on after the update, and nothing is lost.
 2. Has such a change ever been interrupted in your club? Then change a role or add a device on the **same** board device. If the keys are still in the folder, that starts a new one. The app has no record of interruptions before this update. If you still have a suspicion, remove a device that may see the area and add it again: that always starts new keys.
+3. If such a change is interrupted from now on, the app names the device and the areas: [what to do then](../zusammenarbeit/personen-geraete.md#warning-a-device-may-be-able-to-read-too-much).
 
 ### Collaboration
 

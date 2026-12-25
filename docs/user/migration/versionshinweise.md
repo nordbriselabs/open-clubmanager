@@ -150,6 +150,7 @@ Bricht das Ändern einer Rolle oder das Aufnehmen eines Geräts mittendrin ab, k
 
 1. **Aktualisiert zuerst alle Vorstandsgeräte, danach alle übrigen Geräte.** Auf Geräten mit einer älteren Version kann der Abgleich nach einem neuen Schlüssel stehen bleiben. Er läuft nach dem Update weiter, es geht nichts verloren.
 2. Ist euch schon einmal eine solche Änderung abgebrochen? Ändert dann auf **demselben** Vorstandsgerät eine Rolle oder nehmt ein Gerät auf. Liegen die Schlüssel noch im Ordner, beginnt damit ein neuer. Abbrüche vor diesem Update merkt sich die App nicht. Bleibt ein Verdacht, entfernt ein Gerät, das den Bereich sehen darf, und nehmt es neu auf: Das beginnt immer neue Schlüssel.
+3. Bricht ab jetzt eine solche Änderung ab, nennt die App das Gerät und die Bereiche: [Was dann zu tun ist](../zusammenarbeit/personen-geraete.md#warnung-ein-gerat-kann-vielleicht-zu-viel-lesen).
 
 ### Zusammenarbeit
 

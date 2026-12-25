@@ -859,7 +859,18 @@
             "creating": "Das Einrichten des Vereins ist nicht fertig geworden. Ein Konto mit der Rolle „Administrator“ muss es zurücknehmen. Die Daten sind noch da, werden aber erst danach wieder angezeigt.",
             "recovering": "Die Wiederherstellung mit dem Notfallschlüssel ist noch nicht abgeschlossen. Ein Konto mit der Rolle „Administrator“ muss sie noch einmal starten. Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten.",
             "requests": "Jemand möchte dem Verein beitreten. Ein Konto mit der Rolle „Administrator“ muss die Anfrage bearbeiten.",
-            "kit": "Den Notfallschlüssel verwenden kann auf diesem Gerät nur ein Konto mit der Rolle „Administrator“."
+            "kit": "Den Notfallschlüssel verwenden kann auf diesem Gerät nur ein Konto mit der Rolle „Administrator“.",
+            "keys": "Sicherheitswarnung: Ein Gerät kann vielleicht neue Daten lesen, die es nicht sehen darf. Ein Konto mit der Rolle „Administrator“ muss sich das auf diesem Computer ansehen."
+        },
+        "keyWarning": {
+            "title": "Sicherheitswarnung: Ein Gerät kann vielleicht neue Daten lesen, die es nicht sehen darf.",
+            "unknownDevice": "Unbekanntes Gerät {{id}}",
+            "more": "Weitere Geräte: {{count}}",
+            "why": "Das kommt zum Beispiel vor, wenn das Ändern einer Rolle oder das Aufnehmen eines Geräts mittendrin abbricht. Dann können die Schlüssel für diese Bereiche schon beim Gerät sein.",
+            "unchecked": "Bei der letzten Änderung an Rollen oder Geräten konnte die App im Ordner nicht prüfen, ob ein Gerät Schlüssel hat, die es nicht haben darf. Betroffene Bereiche: {{areas}}. Prüfe zuerst, ob der Ordner erreichbar und das Sync-Programm fertig ist.",
+            "fix": "Das behebt die nächste Änderung an Rollen oder Geräten, wenn du sie auf diesem Computer machst. Steht keine an, verwende hier den Notfallschlüssel noch einmal. Andere Computer wissen vielleicht nichts davon. Was bis dahin geschrieben wurde, bleibt für das Gerät lesbar.",
+            "fixFork": "Zuerst muss der Notfallschlüssel entscheiden, welche Geräteliste gilt. Verwende ihn möglichst auf diesem Computer, denn das behebt auch diese Warnung. Andere Computer wissen vielleicht nichts davon.",
+            "failed": "Achtung: Diese Geräte können jetzt vielleicht neue Daten lesen, die sie nicht sehen dürfen: {{devices}}. Das behebt die nächste Änderung an Rollen oder Geräten, wenn du sie auf diesem Computer machst, oder der Notfallschlüssel, wenn du ihn hier noch einmal verwendest. Andere Computer wissen vielleicht nichts davon."
         },
         "creating": {
             "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",

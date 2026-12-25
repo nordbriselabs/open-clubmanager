@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -646,6 +647,246 @@ func TestCurrentEpochBlocked(t *testing.T) {
 	}
 }
 
+// The same where the admin device that makes the change may not read the scope
+// itself, so that it has no key of it.
+func TestCurrentEpochBlockedForNonReader(t *testing.T) {
+	for _, kind := range []string{"file", "dead link"} {
+		for _, change := range []string{"admission", "kit", "removal with kit", "removal", "removal not possible"} {
+			t.Run(kind+"/"+change, func(t *testing.T) {
+				s := newBlockSetup(t)
+				// Only b reads finance.
+				s.a.mustRole(s.b, acl.RoleTreasurer)
+				d := s.node("d")
+				s.a.admit(d, acl.RoleCoach)
+				s.a.club.mu.Lock()
+				_, err := s.a.club.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
+					delete(next.Roles[acl.RoleBoard], finance)
+					return nil
+				})
+				s.a.club.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.synced(s.a, s.b, s.c, d)
+				before := s.c.club.Head()
+				e := before.Epochs[finance]
+				if before.Perm(s.c.dev.ID, finance).CanRead() {
+					t.Fatal("setup: c reads finance")
+				}
+				if err := os.RemoveAll(s.path(epochDir(finance, e))); err != nil {
+					t.Fatal(err)
+				}
+				s.plant(kind, epochDir(finance, e))
+
+				switch change {
+				case "admission":
+					s.c.admit(s.node("e"), acl.RoleCoach)
+				case "kit":
+					_, err = s.c.club.Recover(ctx, s.kit, "", "", "")
+				case "removal with kit":
+					_, err = s.c.club.RevokeWithRoot(ctx, s.kit, d.dev.ID, nil)
+				case "removal":
+					_, err = s.c.club.Revoke(ctx, d.dev.ID, nil)
+				case "removal not possible":
+					s.c.club.tr = &wrapped{Transport: s.c.tr, create: failAt("keys/finance/")}
+					if _, err := s.c.club.Revoke(ctx, d.dev.ID, nil); !errors.Is(err, errFolder) {
+						t.Fatalf("got %v", err)
+					}
+					s.c.club.tr = s.c.tr
+					s.c.refresh()
+					s.c.mustFollow(before)
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, unchecked, err := s.c.club.KeyHolders(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasPrefix(change, "removal") {
+					// A new epoch, whose key the only reader gets.
+					if got := epochs(s.c)[finance]; got != e+1 || len(unchecked) != 0 {
+						t.Errorf("finance epoch %d, want %d; unchecked %v", got, e+1, unchecked)
+					}
+					s.synced(s.c, s.a, s.b)
+					return
+				}
+				if got := epochs(s.c)[finance]; got != e || !slices.Equal(unchecked, []db.Scope{finance}) {
+					t.Errorf("finance epoch %d, want %d; unchecked %v", got, e, unchecked)
+				}
+			})
+		}
+	}
+}
+
+// If the kit gives the device a role that may read the blocked scope, it needs
+// the key that is in the blocked place. So the kit fails and publishes nothing.
+func TestKitNeedsBlockedCurrentKey(t *testing.T) {
+	s := newBlockSetup(t)
+	s.a.club.mu.Lock()
+	_, err := s.a.club.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
+		next.Roles["office"] = maps.Clone(next.Roles[acl.RoleBoard])
+		delete(next.Roles["office"], finance)
+		next.Device(s.c.dev.ID).Role = "office"
+		return nil
+	})
+	s.a.club.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.synced(s.a, s.b, s.c)
+	before := s.c.club.Head()
+	if err := os.RemoveAll(s.path(epochDir(finance, before.Epochs[finance]))); err != nil {
+		t.Fatal(err)
+	}
+	s.plant("file", epochDir(finance, before.Epochs[finance]))
+	if _, err := s.c.club.Recover(ctx, s.kit, "", "", ""); !errors.Is(err, ErrMissingKey) {
+		t.Fatalf("got %v", err)
+	}
+	s.c.refresh()
+	s.c.mustFollow(before)
+	// The device that has the key can still make changes.
+	s.a.mustRole(s.b, acl.RoleCoach)
+}
+
+// The error of a change that failed after it may have written current keys
+// names the devices, and only then: the caller has to say that the next change
+// belongs on this device (ADR 0012, section 4).
+func TestAbortedChangeNamesHolders(t *testing.T) {
+	named := func(t *testing.T, err, cause error, want ...string) {
+		t.Helper()
+		if !errors.Is(err, cause) || err.Error() == "" {
+			t.Fatalf("got %v, want %v", err, cause)
+		}
+		var held *HeldKeysError
+		got := []string{}
+		if errors.As(err, &held) {
+			for _, h := range held.Holders {
+				if h.Device == nil || h.Device.Person == "" {
+					t.Errorf("%s has no name", h.DeviceID)
+				}
+				got = append(got, string(h.Scope)+" "+h.DeviceID)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("names %v, want %v", got, want)
+		}
+	}
+	fail := func(s *forkSetup, part string) {
+		s.a.club.tr = &failBefore{Transport: s.mem, part: part, fn: func(string) error { return errAborted }}
+	}
+
+	t.Run("role change", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, "acl/")
+		named(t, s.a.role(s.b, acl.RoleTreasurer), errAborted, asTreasurer(s.b.dev.ID)...)
+		s.a.club.tr = s.mem
+		s.a.wantHeld("as in the status", asTreasurer(s.b.dev.ID)...)
+		// b is a reader of all but nothing current is left over: no new names.
+		s.a.mustRole(s.b, acl.RoleTreasurer)
+		fail(s, "acl/")
+		named(t, s.a.role(s.b, acl.RoleTreasurer), errAborted)
+	})
+	t.Run("at a key file", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, layout.KeyPath(bank, 1, s.b.dev.ID))
+		named(t, s.a.role(s.b, acl.RoleTreasurer), errAborted, asTreasurer(s.b.dev.ID)...)
+	})
+	t.Run("before the first key file", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, "acl/")
+		if _, err := s.a.conn.Exec(`CREATE TRIGGER no_record BEFORE INSERT ON sync_key_recipients BEGIN SELECT RAISE(ABORT, 'no record'); END`); err != nil {
+			t.Fatal(err)
+		}
+		err := s.a.role(s.b, acl.RoleTreasurer)
+		var held *HeldKeysError
+		if err == nil || errors.As(err, &held) {
+			t.Errorf("got %v, names %v", err, held)
+		}
+	})
+	t.Run("admission", func(t *testing.T) {
+		s := newForkSetup(t)
+		d := newNode(t, "d", s.mem)
+		d.join(s.a.invite(acl.RoleCoach))
+		code := s.a.exchange(d)
+		fail(s, "acl/")
+		_, err := s.a.club.Approve(ctx, d.dev.ID, code)
+		named(t, err, errAborted, string(core)+" "+d.dev.ID, string(db.ScopeInventory)+" "+d.dev.ID)
+	})
+	t.Run("removal", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, "acl/")
+		named(t, s.revoked(s.a, s.c)(), errAborted)
+	})
+	t.Run("lost version", func(t *testing.T) {
+		s := newForkSetup(t)
+		y := s.signed(s.c, s.base, 8, nil)
+		y5 := s.rootSigned(y, 9)
+		s.a.club.tr = &onACLCreate{Transport: s.mem, fn: sync.OnceFunc(func() { s.publish(y, y5) })}
+		named(t, s.a.role(s.b, acl.RoleTreasurer), acl.ErrLostConcurrent, asTreasurer(s.b.dev.ID)...)
+	})
+	// The version that won counts, not the one a's change followed: there the
+	// attempt's keys are not current any more, or b may have them.
+	for _, tc := range []struct {
+		name string
+		won  func(s *forkSetup, next *acl.ACL)
+		want []db.Scope
+	}{
+		{"lost to a new epoch", func(_ *forkSetup, next *acl.ACL) {
+			next.Epochs[finance]++
+			// Not the key a's attempt has for the same number.
+			next.KeyChecks[finance] = append(next.KeyChecks[finance], next.KeyChecks[bank][0])
+		}, []db.Scope{bank, contact}},
+		{"lost to a version that lets the device read", func(s *forkSetup, next *acl.ACL) {
+			next.Device(s.b.dev.ID).Role = acl.RoleTreasurer
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newForkSetup(t)
+			y := s.signed(s.c, s.base, 8, func(next *acl.ACL) { tc.won(s, next) })
+			y5 := s.rootSigned(y, 9)
+			s.a.club.tr = &onACLCreate{Transport: s.mem, fn: sync.OnceFunc(func() { s.publish(y, y5) })}
+			err := s.a.role(s.b, acl.RoleTreasurer)
+			s.a.mustFollow(y5)
+			want := []string{}
+			for _, sc := range tc.want {
+				want = append(want, string(sc)+" "+s.b.dev.ID)
+			}
+			named(t, err, acl.ErrLostConcurrent, want...)
+			s.a.wantHeld("as in the status", want...)
+		})
+	}
+	// Whoever enters the kit may not be the one who uses the device later.
+	t.Run("kit on this device", func(t *testing.T) {
+		s := newForkSetup(t)
+		s.b.club.tr = &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errAborted }}
+		_, err := s.b.club.Recover(ctx, s.kit, "", "", "")
+		want := append(asTreasurer(s.b.dev.ID), string(db.ScopeAdmin)+" "+s.b.dev.ID)
+		named(t, err, errAborted, want...)
+		s.b.wantHeld("as in the status", want...)
+	})
+	t.Run("kit on a board device", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, "acl/")
+		_, err := s.a.club.Recover(ctx, s.kit, "", "", "")
+		named(t, err, errAborted)
+	})
+	t.Run("kit on a new device", func(t *testing.T) {
+		s := newForkSetup(t)
+		d := newNode(t, "d", s.mem)
+		tr := &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errAborted }}
+		_, _, err := RecoverNew(ctx, d.conn, d.dev, tr, s.kit, "D", "PC", "")
+		var want []string
+		for _, sc := range db.Scopes {
+			want = append(want, string(sc)+" "+d.dev.ID)
+		}
+		named(t, err, errAborted, want...)
+	})
+}
+
 // A holder is known, but the folder cannot be looked into: the status says both,
 // unless the new epoch started.
 func TestHolderKnownButNotChecked(t *testing.T) {
@@ -844,6 +1085,39 @@ func TestRestoreKeepsKeyRecipients(t *testing.T) {
 	}
 	restored.mustRole(s.b, acl.RoleSecretary)
 	restored.wantEpochs("after the restore", asSecretary())
+}
+
+// Both records are on disk when they are written (db.DurableTx): a power loss
+// must not undo them while the key files or the version stay in the folder.
+func TestRecordIsDurable(t *testing.T) {
+	s := newForkSetup(t)
+	// A temporary trigger, since others may not read a pragma. It belongs to the
+	// connection, of which db.Open allows only one.
+	if _, err := s.a.conn.Exec(`CREATE TEMP TRIGGER durable BEFORE INSERT ON main.sync_key_recipients
+		WHEN (SELECT synchronous FROM pragma_synchronous) <> 2
+		BEGIN SELECT RAISE(ABORT, 'not durable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.a.conn.Exec(`INSERT INTO sync_key_recipients (scope, key_check, recipient) VALUES ('finance', 'x', 'x')`); err == nil || !strings.Contains(err.Error(), "not durable") {
+		t.Fatalf("setup: the trigger lets an ordinary write pass: %v", err)
+	}
+	rows := func(found int) int {
+		return queryInt(t, s.a.conn, fmt.Sprintf(`SELECT COUNT(*) FROM sync_key_recipients WHERE found = %d`, found))
+	}
+	before := rows(0)
+	// recordRecipients.
+	s.a.noVersion(func() error { return s.a.role(s.b, acl.RoleTreasurer) })
+	if n := rows(0); n <= before {
+		t.Errorf("%d recipients stored, %d before", n, before)
+	}
+	// recordHolders: the folder names a device, and the epoch cannot start.
+	const x = "abcdefghijklmnopqrstuvwxyz"
+	s.mem.Put(layout.KeyPath(db.ScopeInventory, 1, x), nil)
+	s.a.club.tr = &wrapped{Transport: s.mem, create: failAt("keys/inventory/")}
+	s.a.mustRole(s.c, acl.RoleBoard)
+	if n := rows(1); n != 1 {
+		t.Errorf("%d devices found in the folder stored, want 1", n)
+	}
 }
 
 // If the record cannot be stored, no key file is written.
