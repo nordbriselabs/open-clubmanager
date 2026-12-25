@@ -544,6 +544,15 @@ states before it opens the database:
   (`journalBelongs`), or has journal files of its own, they do not come back:
   `keepJournalsAside` renames them to `club.db.restore-aside-<stamp>-wal` and so
   on, and the database is opened without them.
+  - **An empty `club.db-wal`** is not a journal file of its own. It holds no
+    changes, and it is easily there: a start empties the `-wal`, and a kill leaves
+    it. It is removed right before the journal files come back, and only if it is
+    still an empty regular file then. If it cannot be removed, the database stays
+    closed (`ErrPreviousDatabaseAside`), and the journal files stay aside. A
+    `club.db-shm` does not count either if the `-wal` is empty or missing: it is
+    only an index, which SQLite builds again. It is not written over, so a `-shm`
+    aside is then renamed to `club.db.restore-failed-<stamp>-shm`. A `-wal` with
+    content and any `-journal`, also an empty one, still count.
   - **Exception the time rule cannot see.** For a `-wal`, `journalBelongs` asks
     whether `club.db` is newer than it. A checkpoint writes `club.db` after the
     `-wal` too, so one that was cut off leaves a database that is newer than a

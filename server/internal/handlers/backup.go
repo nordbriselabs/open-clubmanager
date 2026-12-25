@@ -669,10 +669,14 @@ func recoverMissingAt(dbPath string) error {
 	return recoverAt(dbPath, time.Now())
 }
 
+// errNotEmpty: removeEmptyFile found something other than an empty file.
+var errNotEmpty = errors.New("no longer empty")
+
 // removeEmptyFile deletes the empty file at path, if there is one. It checks
-// right before that the file is still empty.
+// right before that the file is still empty. If it is not, or if it is a link,
+// the error is an errNotEmpty.
 func removeEmptyFile(path string) error {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -680,7 +684,7 @@ func removeEmptyFile(path string) error {
 		return fmt.Errorf("look for %s: %w", filepath.Base(path), unwrapPathError(err))
 	}
 	if !info.Mode().IsRegular() || info.Size() > 0 {
-		return fmt.Errorf("%s is no longer empty", filepath.Base(path))
+		return fmt.Errorf("%s is %w", filepath.Base(path), errNotEmpty)
 	}
 	if err := removeFile(path); err != nil {
 		return fmt.Errorf("remove the empty file %s: %w", filepath.Base(path), unwrapPathError(err))
@@ -752,6 +756,14 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 // UI can tell the user (keptJournalNotices). If that fails, they stay where
 // they are, and the error is an ordinary one, so that the database can be
 // opened; the next start tries again.
+//
+// An empty -wal of the database holds no changes and does not count as a
+// journal file of its own (journalInTheWay): a start empties the -wal, and a
+// kill leaves it there. It is removed right before the journal comes back.
+// A -shm, which is only an index of the -wal, does not count either if the -wal
+// is empty or missing. It stays, since nothing with content is written over, and
+// a -shm aside gets a time stamp instead of coming back. SQLite builds the index
+// again when it opens the database.
 func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	var back []string
 	foreign := false
@@ -776,14 +788,24 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	if len(back) == 0 && !foreign {
 		return nil
 	}
-	for _, suffix := range dbFileSuffixes[1:] {
-		if there, err := fileExists(dbPath + suffix); err != nil {
-			return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(dbPath+suffix), unwrapPathError(err))
-		} else if there {
-			// None of them can come back, whatever the times say.
-			log.Printf("restore: journal files of %s not moved back: %s exists", filepath.Base(aside), filepath.Base(dbPath+suffix))
-			return keepJournalsAside(dbPath, now)
-		}
+	ownIndex, err := fileExists(dbPath + "-shm")
+	if err != nil {
+		return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(dbPath+"-shm"), unwrapPathError(err))
+	}
+	isIndex := func(suffix string) bool { return suffix == "-shm" }
+	changes := slices.ContainsFunc(back, func(suffix string) bool { return !isIndex(suffix) })
+	inTheWay, err := journalInTheWay(dbPath, changes)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPreviousDatabaseAside, err)
+	}
+	if inTheWay != "" {
+		// None of them can come back, whatever the times say.
+		log.Printf("restore: journal files of %s not moved back: %s exists", filepath.Base(aside), inTheWay)
+		return keepJournalsAside(dbPath, now)
+	}
+	indexStaysAside := ownIndex && slices.ContainsFunc(back, isIndex)
+	if indexStaysAside {
+		back = slices.DeleteFunc(back, isIndex)
 	}
 	var indexErr error
 	for _, suffix := range back {
@@ -803,11 +825,40 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	}
 	if foreign {
 		log.Printf("restore: %s was used without the journal files left at %s; they no longer belong to it", filepath.Base(dbPath), filepath.Base(aside))
+	}
+	if foreign || indexStaysAside {
 		if err := keepJournalsAside(dbPath, now); err != nil {
 			return err
 		}
 	}
 	return indexErr
+}
+
+// journalInTheWay returns the name of a journal file next to the database at
+// dbPath that keeps those aside from coming back, or "" if there is none. With
+// changes, that is, if a -wal or -journal is to come back, only a -journal or a
+// -wal that is not an empty file is in the way, and an empty -wal is removed.
+// Without changes, every journal file is in the way, and nothing is removed.
+func journalInTheWay(dbPath string, changes bool) (string, error) {
+	suffixes := dbFileSuffixes[1:]
+	if changes {
+		suffixes = []string{"-journal"}
+	}
+	for _, suffix := range suffixes {
+		if there, err := fileExists(dbPath + suffix); err != nil {
+			return "", fmt.Errorf("look for %s: %w", filepath.Base(dbPath+suffix), unwrapPathError(err))
+		} else if there {
+			return filepath.Base(dbPath + suffix), nil
+		}
+	}
+	if !changes {
+		return "", nil
+	}
+	err := removeEmptyFile(dbPath + "-wal")
+	if errors.Is(err, errNotEmpty) {
+		return filepath.Base(dbPath + "-wal"), nil
+	}
+	return "", err
 }
 
 // keepDatabaseCopy copies a database file, flushed and compared; a variable so
