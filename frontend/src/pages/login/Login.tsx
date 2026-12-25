@@ -4,6 +4,7 @@ import {Visibility, VisibilityOff} from '@mui/icons-material';
 import {useAuth} from '../../context/AuthContext';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {login} from '../../api/authentication';
+import {NotOwnServerError} from '../../api/ownServer';
 import {getSetupStatus} from '../../api/setup';
 import {useTranslation} from "react-i18next";
 import {setAccessToken} from "../../api/api";
@@ -70,11 +71,13 @@ const Login: React.FC = () => {
             setAuthAccessToken(accessToken);
             navigate(target, {replace: true});
         } catch (e) {
+            setSubmitting(false);
+            // Nothing was sent, and RequireOwnServer shows why.
+            if (e instanceof NotOwnServerError) return;
             console.log('Login error', e);
             const status = (e as { status?: number }).status;
             setError(t(status === 429 ? 'login.errorTooManyAttempts' : 'login.errorInvalidCredentials'));
             setErrorKey((k) => k + 1);
-            setSubmitting(false);
         }
     };
 

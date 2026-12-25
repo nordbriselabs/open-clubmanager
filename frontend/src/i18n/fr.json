@@ -63,6 +63,20 @@
             }
         }
     },
+    "ownServer": {
+        "starting": "Open ClubManager démarre",
+        "foreign": {
+            "title": "Un autre programme utilise le port d'Open ClubManager",
+            "cause": "Sur le port {{port}} de cet ordinateur, un autre programme répond à la place du serveur d'Open ClubManager. Il peut aussi s'agir d'une ancienne version d'Open ClubManager encore ouverte. Open ClubManager n'y envoie aucun mot de passe.",
+            "next": "Fermez l'autre programme ou redémarrez l'ordinateur. Relancez ensuite Open ClubManager."
+        },
+        "unknown": {
+            "title": "Open ClubManager ne peut pas joindre son serveur",
+            "cause": "Le serveur d'Open ClubManager sur cet ordinateur (port {{port}}) ne répond pas. Il est peut-être encore en train de démarrer, ou il s'est arrêté.",
+            "next": "Patientez un instant. Si le message reste affiché, fermez Open ClubManager et relancez-le. Si cela ne suffit pas, redémarrez l'ordinateur."
+        },
+        "retry": "Open ClubManager continue de vérifier. Dès que son propre serveur répond, ce message disparaît de lui-même."
+    },
     "databaseTooNew": {
         "title": "Veuillez mettre à jour Open ClubManager",
         "message": "Les données de l'association ont déjà été ouvertes avec une version plus récente d'Open ClubManager. Cette version ne peut pas les lire. Pour qu'elles restent intactes, elles n'ont pas été modifiées. Installez la dernière version et redémarrez le programme. Vous pouvez aussi choisir une autre base de données ou restaurer une sauvegarde dans les paramètres.",

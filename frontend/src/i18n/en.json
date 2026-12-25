@@ -63,6 +63,20 @@
             }
         }
     },
+    "ownServer": {
+        "starting": "Open ClubManager is starting",
+        "foreign": {
+            "title": "Another program is using the port of Open ClubManager",
+            "cause": "On port {{port}} of this computer, another program answers instead of the server of Open ClubManager. It can also be an older version of Open ClubManager that is still running. Open ClubManager sends no password there.",
+            "next": "Close the other program or restart the computer. Then start Open ClubManager again."
+        },
+        "unknown": {
+            "title": "Open ClubManager cannot reach its server",
+            "cause": "The server of Open ClubManager on this computer (port {{port}}) does not answer. It may still be starting, or it has ended.",
+            "next": "Wait a moment. If the message stays, close Open ClubManager and start it again. If that does not help, restart the computer."
+        },
+        "retry": "Open ClubManager keeps checking. As soon as its own server answers, this message disappears by itself."
+    },
     "databaseTooNew": {
         "title": "Please update Open ClubManager",
         "message": "The club data has already been opened with a newer version of Open ClubManager. This version cannot read it. To keep it safe, it was not changed. Install the latest version and start the program again. Instead, you can choose another database or restore a backup in the settings.",

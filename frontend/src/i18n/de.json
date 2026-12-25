@@ -63,6 +63,20 @@
             }
         }
     },
+    "ownServer": {
+        "starting": "Open ClubManager startet",
+        "foreign": {
+            "title": "Ein anderes Programm belegt den Port von Open ClubManager",
+            "cause": "Auf Port {{port}} dieses Computers antwortet nicht der Server von Open ClubManager, sondern ein anderes Programm. Es kann auch eine ältere Version von Open ClubManager sein, die noch läuft. Open ClubManager sendet dorthin kein Passwort.",
+            "next": "Beende das andere Programm oder starte den Computer neu. Starte dann Open ClubManager neu."
+        },
+        "unknown": {
+            "title": "Open ClubManager erreicht seinen Server nicht",
+            "cause": "Der Server von Open ClubManager auf diesem Computer (Port {{port}}) antwortet nicht. Vielleicht startet er noch, oder er wurde beendet.",
+            "next": "Warte einen Moment. Bleibt die Meldung, beende Open ClubManager und starte es neu. Hilft das nicht, starte den Computer neu."
+        },
+        "retry": "Open ClubManager prüft weiter. Sobald der eigene Server antwortet, verschwindet diese Meldung von selbst."
+    },
     "databaseTooNew": {
         "title": "Bitte aktualisiere Open ClubManager",
         "message": "Die Vereinsdaten wurden schon mit einer neueren Version von Open ClubManager geöffnet. Diese Version kann sie nicht lesen. Damit nichts verloren geht, wurden sie nicht verändert. Installiere die neueste Version und starte das Programm neu. In den Einstellungen kannst du stattdessen eine andere Datenbank wählen oder eine Sicherung wiederherstellen.",
