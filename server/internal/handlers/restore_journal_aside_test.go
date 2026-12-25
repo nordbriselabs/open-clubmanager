@@ -429,6 +429,68 @@ func TestJournalAsideNextToLinkInTheFolderOfTheDatabase(t *testing.T) {
 	assertMissing(t, keptMain, keptWAL, link+stamp+"-shm")
 }
 
+// The time stamp must be free in both folders (freeAsidePaths). A name that is
+// taken in only one of them, next to the link or next to the database, is never
+// written over: a kept -wal may hold the last changes. The copy and the journal
+// files both get the next time stamp, so that they still go together.
+func TestJournalAsideNextToLinkSkipsStampTakenInOneFolder(t *testing.T) {
+	stamp := func(at time.Time) string { return ".restore-aside-" + at.UTC().Format(copyStampLayout) }
+	for name, taken := range map[string]func(link, target string) string{
+		"journal next to the link":  func(link, _ string) string { return link + stamp(expiryNow) + "-wal" },
+		"copy next to the database": func(_, target string) string { return target + stamp(expiryNow) },
+	} {
+		test := func(t *testing.T, link, target string) {
+			writePartlyCheckpointed(t, target, link+asideSuffix)
+			before, wal := string(readFile(t, target)), string(readFile(t, link+asideSuffix+"-wal"))
+			shm := string(readFile(t, link+asideSuffix+"-shm"))
+			occupied := taken(link, target)
+			writeFiles(t, map[string]string{occupied: "kept earlier"})
+
+			if err := RecoverInterruptedRestore(link, expiryNow); err != nil {
+				t.Fatal(err)
+			}
+			assertNoAside(t, link)
+			assertLink(t, link, target)
+			next := stamp(expiryNow.Add(time.Millisecond))
+			keptMain, keptWAL, keptSHM := target+next, link+next+"-wal", link+next+"-shm"
+			assertFiles(t, map[string]string{occupied: "kept earlier", target: before, keptMain: before, keptWAL: wal, keptSHM: shm})
+			// Nothing else got the time stamp that was taken, in either folder.
+			for _, base := range []string{link + stamp(expiryNow), target + stamp(expiryNow)} {
+				for _, suffix := range dbFileSuffixes {
+					if base+suffix != occupied {
+						assertMissing(t, base+suffix)
+					}
+				}
+			}
+			if got := markersOfPair(t, keptMain, keptWAL); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users in the kept pair: %v, want %v", got, previousMarkers)
+			}
+
+			got := noticesOf(t, link)
+			if len(got) != 1 || got[0].ID != filepath.Base(keptMain) || got[0].Kind != noticeJournalAside {
+				t.Fatalf("notices %+v, want one for the pair with the next time stamp", got)
+			}
+			files := got[0].Files
+			if len(files) != 3 || !dbpkg.SameFile(files[0], keptMain) || files[1] != keptWAL || files[2] != keptSHM {
+				t.Errorf("files %v, want %v", files, []string{keptMain, keptWAL, keptSHM})
+			}
+		}
+		t.Run(name, func(t *testing.T) {
+			// The link in a folder of its own, under the name of the database.
+			eachLink(t, test)
+			// The link in the folder of the database. It has another name there,
+			// so the two names still differ and each can be taken on its own.
+			// Without a link there is only one name, and nothing to tell apart.
+			t.Run("same folder", func(t *testing.T) {
+				dir := t.TempDir()
+				target, link := filepath.Join(dir, "club.db"), filepath.Join(dir, "verein.db")
+				symlink(t, "club.db", link)
+				test(t, link, target)
+			})
+		})
+	}
+}
+
 // With a link, too, nothing is half done if the copy or a rename fails: no copy
 // is left in either folder, the journal stays next to the link, and the next
 // start tries again.
