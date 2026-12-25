@@ -11,7 +11,6 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -810,43 +809,49 @@ func TestBranchLeftPurgeUndone(t *testing.T) {
 	if s.d.count(named) != 1 {
 		t.Error("the erased values are not back")
 	}
+	// Nor does a later rebuild need the segment for them.
+	if n := s.d.count(`SELECT COUNT(*) FROM sync_history WHERE device_id = ? AND op LIKE '%Musterfrau%'`, s.d.dev.ID); n != 1 {
+		t.Errorf("%d history entries hold the values", n)
+	}
 	s.d.wantSettled()
 	converged(t, nil, s.a, s.d)
 }
 
 // Changes that count on both branches, but were ordered by a clock epoch only
-// the lost one had, are applied again with the right one (§12).
+// the lost one had, are applied again with the right one (§12): on d, which
+// received them, and on b, which made them, whether it had sent them or not. A
+// later change of a then wins everywhere, and nothing is sent twice.
 func TestBranchLeftClockEpoch(t *testing.T) {
-	s := newBranchClub(t, acl.RoleCoach)
-	base := s.b.club.Head()
-	next := base.Next(s.b.dev.ID, hlc.Timestamp{MS: 7})
-	next.ClockEpochs[core]++
-	raw, sig, err := acl.Sign(next, s.b.dev.Sign)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err := acl.Verify(s.b.club.Genesis(), base, raw, sig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.mem.Put(layout.SigPath(v.Path()), sig)
-	s.mem.Put(v.Path(), raw)
-	s.follow(s.b, s.d)
-	s.b.member(2, "Other", "Epoch")
-	s.follow(s.b, s.d)
-	const raised = `SELECT COUNT(*) FROM sync_field_clock WHERE clock_epoch = 2`
-	if s.d.count(raised) == 0 {
-		t.Fatal("no change with the raised clock epoch")
-	}
-	s.choose([]*acl.Version{v}, s.unchanged)
+	s, sent, waiting := epochClub(t)
+	// a and d accept b's segment as it is, before b did anything.
 	syncAll(s.a, s.d)
-	if n := s.d.count(raised); n != 0 {
-		t.Errorf("%d clocks of the lost branch left", n)
+	if n := s.d.raised(); n != 0 {
+		t.Errorf("%d clocks of the lost branch left on d", n)
 	}
 	s.d.wantSettled()
-	// b is left out: its own changes keep the clock epoch of the lost branch,
-	// as every device's own segments written there (#514).
 	converged(t, nil, s.a, s.d)
+
+	rep := s.b.sync()
+	if !slices.Contains(rep.Rebuilt, core) || rep.Written != 1 || rep.Unwritten != 0 || len(rep.Incomplete) != 0 {
+		t.Fatalf("rebuilt %v, written %d, not written %d, incomplete %v", rep.Rebuilt, rep.Written, rep.Unwritten, rep.Incomplete)
+	}
+	if n := s.b.raised(); n != 0 || s.b.unsent() != 0 || !s.b.settled() {
+		t.Errorf("b: %d of the lost clock epoch left, %d unsent, settled %v", n, s.b.unsent(), s.b.settled())
+	}
+	s.b.wantSettled()
+	syncAll(s.a, s.b, s.d)
+	for _, n := range []*node{s.a, s.b, s.d} {
+		if n.first(sent) != "Newer" || n.first(waiting) != "Newer" {
+			t.Errorf("%s: names %s and %s", n.name, n.first(sent), n.first(waiting))
+		}
+	}
+	if got := s.a.voids(s.b, core); got != "" {
+		t.Errorf("void segments %q", got)
+	}
+	converged(t, nil, s.a, s.b, s.d)
+	if rep := s.b.sync(); rep.Written != 0 || len(rep.Rebuilt) != 0 {
+		t.Errorf("written %d, rebuilt %v again", rep.Written, rep.Rebuilt)
+	}
 }
 
 // Data of a scope this device could read only on the lost branch cannot be

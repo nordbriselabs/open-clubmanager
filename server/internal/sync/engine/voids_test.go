@@ -960,10 +960,10 @@ func ownVoid(t *testing.T) (s *branchClub, member string) {
 // counts are kept apart. The next segment follows the one written, a
 // checkpoint names the one that counts, and the state, which holds the void
 // changes, does not become a snapshot. That holds while the changes cannot be
-// sent again: here one has a clock epoch the selected chain does not know.
+// sent again: here one is damaged.
 func TestVoidOwnStream(t *testing.T) {
 	s, member := ownVoid(t)
-	s.b.exec(`UPDATE sync_history SET clock_epoch = 2 WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
+	s.b.exec(`UPDATE sync_history SET op = json_set(op, '$.set.unknown', 1) WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
 	s.b.eng.SnapshotSegments = 1
 	s.b.sync()
 	if got := s.b.voids(s.b, core); got != "2-2 wrong_epoch" {

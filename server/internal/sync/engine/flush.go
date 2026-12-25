@@ -26,10 +26,12 @@ type outboxEntry struct {
 	clockEpoch uint64
 	op         op.Op
 	raw        string
+	// beforeLeft: it was made before this device last left a branch of the ACL.
+	beforeLeft bool
 }
 
-// batch is a group of outbox ops that goes into segments under one ACL
-// version: same scope, same clock epoch.
+// batch is a group of outbox ops of one scope that goes into segments under
+// one ACL version.
 type batch struct {
 	scope   db.Scope
 	version *acl.Version
@@ -43,14 +45,15 @@ type batch struct {
 // seq with different content.
 //
 // The writer's conflict-ordering generation must be the one its field clocks
-// were stamped with, so ops are grouped by clock epoch and each group names
-// the newest ACL version with that clock epoch in which this device has rw
-// (normally the head). In the scopes held nothing is written (settleOwn).
+// were stamped with, so each op goes into a segment that names the newest ACL
+// version with its clock epoch in which this device may write it (normally the
+// head, versionToSend). In the scopes held nothing is written (settleOwn), nor
+// is a change that has to get another clock epoch first (settleEpochs).
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
 	self := e.self()
-	entries, err := e.readOutbox(ctx)
+	entries, err := readOutbox(ctx, e.DB)
 	if err != nil || len(entries) == 0 {
 		return err
 	}
@@ -69,28 +72,25 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 			rep.Unwritten++
 			continue
 		}
-		if slices.Contains(held, en.scope) {
+		if slices.Contains(held, en.scope) || outboxEpoch(chain, self, en) != en.clockEpoch {
 			rep.Unwritten++
 			continue
 		}
-		k := fmt.Sprintf("%s/%d", en.scope, en.clockEpoch)
+		v := versionToSend(chain, self, en)
+		if v == nil {
+			rep.Unwritten++
+			continue
+		}
+		k := fmt.Sprintf("%s/%d", en.scope, v.ACL.Version)
 		b := byKey[k]
 		if b == nil {
-			b = &batch{scope: en.scope, version: writableVersion(chain, self, en.scope, en.clockEpoch)}
-			if b.version != nil {
-				key, err := e.key(ctx, en.scope, b.version.Epochs[en.scope])
-				if err != nil {
-					return err
-				}
-				b.key = key
+			key, err := e.key(ctx, en.scope, v.Epochs[en.scope])
+			if err != nil {
+				return err
 			}
+			b = &batch{scope: en.scope, version: v, key: key}
 			byKey[k] = b
 			batches = append(batches, b)
-		}
-		// Every other device would pass over the whole segment (§13.2, void).
-		if en.op.Purge != nil && b.version != nil && !b.version.IsAdmin(self) {
-			rep.Unwritten++
-			continue
 		}
 		b.entries = append(b.entries, en)
 	}
@@ -103,7 +103,7 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 				if b.scope != s {
 					continue
 				}
-				if b.version == nil || b.key == nil || !head.Perm(self, s).CanWrite() {
+				if b.key == nil {
 					rep.Unwritten += len(b.entries)
 					continue
 				}
@@ -120,20 +120,39 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 	return err
 }
 
-// writableVersion returns the newest version of the chain in which self has
-// rw on scope and whose clock epoch for scope is clockEpoch.
-func writableVersion(chain []*acl.Version, self string, s db.Scope, clockEpoch uint64) *acl.Version {
+// writableVersion returns the newest version of the chain in which self may
+// write in scope s (maySend) and whose clock epoch for s is clockEpoch.
+func writableVersion(chain []*acl.Version, self string, s db.Scope, clockEpoch uint64, purge bool) *acl.Version {
 	for i := len(chain) - 1; i >= 0; i-- {
 		v := chain[i]
-		if v.ClockEpochs[s] == clockEpoch && v.Perm(self, s).CanWrite() {
+		if v.ClockEpochs[s] == clockEpoch && maySend(v, self, s, purge) {
 			return v
 		}
 	}
 	return nil
 }
 
-func (e *Engine) readOutbox(ctx context.Context) ([]outboxEntry, error) {
-	rows, err := e.DB.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op FROM sync_outbox ORDER BY seq`)
+// versionToSend returns the version of the chain the change en in the outbox is
+// sent under, or nil if self may not send it. That takes the same right in the
+// head too, so that a final erasure needs a device that is still an admin.
+func versionToSend(chain []*acl.Version, self string, en outboxEntry) *acl.Version {
+	purge := en.op.Purge != nil
+	if !maySend(chain[len(chain)-1], self, en.scope, purge) {
+		return nil
+	}
+	return writableVersion(chain, self, en.scope, en.clockEpoch, purge)
+}
+
+// maySend reports whether self may write in scope s under v, and with purge set
+// also final erasures: every other device would pass over the whole segment
+// otherwise (§13.2, void).
+func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
+	return v.Perm(self, s).CanWrite() && (!purge || v.IsAdmin(self))
+}
+
+func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
+	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op,
+		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0) FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +160,7 @@ func (e *Engine) readOutbox(ctx context.Context) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw); err != nil {
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.beforeLeft); err != nil {
 			return nil, err
 		}
 		o, err := decodeOp(en.raw)
