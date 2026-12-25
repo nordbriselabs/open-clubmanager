@@ -35,7 +35,7 @@ Mit **Prüfung / Wartung erfassen** dokumentierst du Datum, wer geprüft hat, Ko
 
 In der Liste zeigt eine Markierung den Prüfstatus: **Im Plan**, **Bald fällig** oder **Überfällig**. Fällige Prüfungen erscheinen auch auf der [Übersicht](dashboard.md).
 
-Die **Wartungshistorie** zeigt alle bisherigen Prüfungen – nützlich als Nachweis, z. B. gegenüber Versicherungen.
+Die **Wartungshistorie** zeigt alle bisherigen Prüfungen – nützlich als Nachweis, z. B. gegenüber Versicherungen. Die Kosten sieht jeder, der das Inventar sehen darf. Den Zusatz **im Kassenbuch gebucht** sehen nur **Administrator** und **Kassenwart**, und nur auf einem Gerät, das die Finanzen sehen darf. Siehe [Benutzer & Rollen](../erste-schritte/rollen.md).
 
 Eine **Inventarliste** mit Zustand, Ausleihen und Gesamtwert als PDF, CSV oder Excel-Datei, z. B. für die Versicherung, erstellst du unter [Berichte](berichte.md#inventarliste).
 

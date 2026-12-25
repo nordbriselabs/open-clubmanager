@@ -59,9 +59,16 @@ type maintenanceRequest struct {
 	} `json:"bookExpense"`
 }
 
-func toMaintenanceJSON(m store.Maintenance) maintenanceJSON {
-	return maintenanceJSON{ID: m.ID, ItemID: m.ItemID, Date: m.Date.Format(dateLayout), PerformedBy: m.PerformedBy,
-		Note: m.Note, Cost: m.Cost, TransactionID: m.TransactionID}
+// toMaintenanceJSON leaves out the booking in the cash book unless the login
+// may read the finances (canReadFinance). The cost is part of the inventory,
+// like the purchase price of an item, and stays.
+func toMaintenanceJSON(m store.Maintenance, finance bool) maintenanceJSON {
+	out := maintenanceJSON{ID: m.ID, ItemID: m.ItemID, Date: m.Date.Format(dateLayout), PerformedBy: m.PerformedBy,
+		Note: m.Note, Cost: m.Cost}
+	if finance {
+		out.TransactionID = m.TransactionID
+	}
+	return out
 }
 
 // ListMaintenanceStates returns all items with condition, schedule and due
@@ -142,9 +149,10 @@ func (a *API) ListItemMaintenance(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "", "failed to list maintenance")
 		return
 	}
+	finance := a.canReadFinance(r)
 	out := make([]maintenanceJSON, 0, len(list))
 	for _, m := range list {
-		out = append(out, toMaintenanceJSON(m))
+		out = append(out, toMaintenanceJSON(m, finance))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -210,7 +218,7 @@ func (a *API) RecordMaintenance(w http.ResponseWriter, r *http.Request) {
 	if m.TransactionID != nil {
 		st.Audit(r.Context(), "CREATE", "Transaction", *m.TransactionID, currentUserID(r))
 	}
-	writeJSON(w, http.StatusCreated, toMaintenanceJSON(m))
+	writeJSON(w, http.StatusCreated, toMaintenanceJSON(m, a.canReadFinance(r)))
 }
 
 // DeleteMaintenance: DELETE /api/v2/inventory/maintenance/{id}.

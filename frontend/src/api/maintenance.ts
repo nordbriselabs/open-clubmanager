@@ -29,6 +29,7 @@ export interface Maintenance {
     performedBy?: string;
     note?: string;
     cost?: number;
+    /** The booked expense. Also missing if this login may not read the finances. */
     transactionId?: string;
 }
 

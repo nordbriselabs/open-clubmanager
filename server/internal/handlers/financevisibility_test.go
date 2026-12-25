@@ -14,12 +14,14 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 // What an account must be allowed to read to see the conflicts of a table.
 const (
 	needsNothing = "nothing"
+	needsContact = "contact data"
 	needsFinance = "finance"
 	needsBank    = "finance and bank data"
 )
@@ -28,7 +30,7 @@ const (
 // tests until it is entered here.
 var conflictNeeds = map[string]string{
 	"members":              needsNothing,
-	"member_contacts":      needsNothing,
+	"member_contacts":      needsContact,
 	"roles":                needsNothing,
 	"groups":               needsNothing,
 	"sections":             needsNothing,
@@ -44,7 +46,7 @@ var (
 
 // conflictTables returns the tables of db.UniqueColumns, sorted, whose
 // conflicts are visible to an account that may read what is given.
-func conflictTables(t *testing.T, finance, bank bool) []string {
+func conflictTables(t *testing.T, contact, finance, bank bool) []string {
 	t.Helper()
 	out := []string{}
 	for _, u := range dbpkg.UniqueColumns {
@@ -52,7 +54,7 @@ func conflictTables(t *testing.T, finance, bank bool) []string {
 		if !ok {
 			t.Fatalf("%s is missing in conflictNeeds", u.Table)
 		}
-		if need == needsNothing || need == needsFinance && finance || need == needsBank && finance && bank {
+		if need == needsNothing || need == needsContact && contact || need == needsFinance && finance || need == needsBank && finance && bank {
 			out = append(out, u.Table)
 		}
 	}
@@ -121,15 +123,18 @@ func TestConflictsHideFinances(t *testing.T) {
 	h := accountRouter(d.api)
 
 	for _, role := range financeRoles {
-		checkConflicts(t, h, role, conflictTables(t, true, true))
+		checkConflicts(t, h, role, conflictTables(t, true, true, true))
 	}
 	for _, role := range otherRoles {
-		checkConflicts(t, h, role, conflictTables(t, false, false))
+		checkConflicts(t, h, role, conflictTables(t, true, false, false))
 	}
 
-	// While the device keys are locked nothing says what the device may read.
+	// While the device keys are locked nothing says what the device may read,
+	// so contact data is hidden as well (#716).
 	h = accountRouter(d.restarted().api)
-	checkConflicts(t, h, openapi.ADMIN, conflictTables(t, false, false))
+	for _, role := range slices.Concat(financeRoles, otherRoles) {
+		checkConflicts(t, h, role, conflictTables(t, false, false, false))
+	}
 }
 
 // The conflicts need the right of the account and that of the device. No role
@@ -144,11 +149,12 @@ func TestConflictScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, role := range slices.Concat(financeRoles, otherRoles) {
-		for _, c := range []struct{ finance, bank bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
+		for i := range 8 {
+			c := struct{ contact, finance, bank bool }{i&1 != 0, i&2 != 0, i&4 != 0}
 			var visible map[dbpkg.Scope]bool
 			h := auth.Middleware(testJWTSecret)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				visible = conflictScopes(r, func(s dbpkg.Scope) bool {
-					return s == dbpkg.ScopeFinance && c.finance || s == dbpkg.ScopeMembersBank && c.bank
+					return s == dbpkg.ScopeMembersContact && c.contact || s == dbpkg.ScopeFinance && c.finance || s == dbpkg.ScopeMembersBank && c.bank
 				})
 			}))
 			serve(h, http.MethodGet, "/", "", tokenFor(t, role))
@@ -160,7 +166,7 @@ func TestConflictScopes(t *testing.T) {
 			}
 			slices.Sort(got)
 			may := slices.Contains(financeRoles, role)
-			if want := conflictTables(t, may && c.finance, may && c.bank); !slices.Equal(got, want) {
+			if want := conflictTables(t, c.contact, may && c.finance, may && c.bank); !slices.Equal(got, want) {
 				t.Errorf("%q on a device with %+v sees %v, want %v", role, c, got, want)
 			}
 		}
@@ -179,7 +185,7 @@ func TestSyncCountsVisibleConflicts(t *testing.T) {
 	if err := json.Unmarshal(d.must(http.StatusOK, http.MethodPost, "collaboration/sync", nil), &st); err != nil {
 		t.Fatal(err)
 	}
-	if want := len(conflictTables(t, false, false)); st.Conflicts != want {
+	if want := len(conflictTables(t, true, false, false)); st.Conflicts != want {
 		t.Errorf("%d conflicts, want %d", st.Conflicts, want)
 	}
 }
@@ -191,7 +197,18 @@ func TestConflictsHideFinancesOfDevice(t *testing.T) {
 	addConflicts(t, device.api)
 	h := accountRouter(device.api)
 	for _, role := range slices.Concat(financeRoles, otherRoles) {
-		checkConflicts(t, h, role, conflictTables(t, false, false))
+		checkConflicts(t, h, role, conflictTables(t, true, false, false))
+	}
+}
+
+// The role "coach" gives a device no contact data. Conflicts about email
+// addresses, for example left from an earlier role, are hidden there (#716).
+func TestConflictsHideContactOfDevice(t *testing.T) {
+	_, device := newClubWith(t, acl.RoleCoach)
+	addConflicts(t, device.api)
+	h := accountRouter(device.api)
+	for _, role := range slices.Concat(financeRoles, otherRoles) {
+		checkConflicts(t, h, role, conflictTables(t, false, false, false))
 	}
 }
 
