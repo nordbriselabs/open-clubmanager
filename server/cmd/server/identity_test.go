@@ -6,7 +6,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -110,16 +112,14 @@ func TestCheckRejectsAnotherProgramOnIPv6(t *testing.T) {
 	port := startServer(t)
 	foreign, _ := occupiedPort(t)
 	onIPv6 := net.JoinHostPort("::1", strconv.Itoa(port))
-	load := func() (config.Config, error) { return config.Config{JWTSecret: "test-secret"}, nil }
 
 	check := func() int {
-		code, _ := checkPort(port, load, func(network, addr string, timeout time.Duration) (net.Conn, error) {
+		return checkWith(port, portProbe{free: addrFree, dial: func(network, addr string, timeout time.Duration) (net.Conn, error) {
 			if addr == onIPv6 {
 				addr = foreign.Addr().String()
 			}
 			return net.DialTimeout(network, addr, timeout)
-		})
-		return code
+		}})
 	}
 	if code := check(); code != exitForeignServer {
 		t.Errorf("code = %d, want %d", code, exitForeignServer)
@@ -128,6 +128,54 @@ func TestCheckRejectsAnotherProgramOnIPv6(t *testing.T) {
 	foreign.Close()
 	if code := check(); code != exitOwnServer {
 		t.Errorf("after the other program ended: code = %d, want %d", code, exitOwnServer)
+	}
+}
+
+// checkWith checks port with probe and the secret of startServer.
+func checkWith(port int, probe portProbe) int {
+	code, _ := checkPort(port, func() (config.Config, error) {
+		return config.Config{JWTSecret: "test-secret"}, nil
+	}, probe)
+	return code
+}
+
+// A firewall may drop packets to ::1 without a word. That must not keep the
+// user out, but a program there that only does not accept stays foreign.
+func TestCheckWithoutAnswerOnIPv6(t *testing.T) {
+	port := startServer(t)
+	onIPv6 := net.JoinHostPort("::1", strconv.Itoa(port))
+	dial := func(network, addr string, timeout time.Duration) (net.Conn, error) {
+		if addr == onIPv6 {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: os.ErrDeadlineExceeded}
+		}
+		return net.DialTimeout(network, addr, timeout)
+	}
+	inUse, cannotTell := exitForeignServer, exitUnknownServer
+	if runtime.GOOS == "windows" {
+		// A timeout is the usual answer there when nothing listens.
+		inUse, cannotTell = exitOwnServer, exitOwnServer
+	}
+	for name, tc := range map[string]struct {
+		free func(string) (bool, error)
+		want int
+	}{
+		"nobody there, asked of the system": {addrFree, exitOwnServer},
+		"another program there":             {func(string) (bool, error) { return false, nil }, inUse},
+		"system does not tell":              {func(string) (bool, error) { return false, syscall.EACCES }, cannotTell},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked string
+			code := checkWith(port, portProbe{dial: dial, free: func(addr string) (bool, error) {
+				asked = addr
+				return tc.free(addr)
+			}})
+			if code != tc.want {
+				t.Errorf("code = %d, want %d", code, tc.want)
+			}
+			if runtime.GOOS != "windows" && asked != onIPv6 {
+				t.Errorf("asked for %q, want %q", asked, onIPv6)
+			}
+		})
 	}
 }
 
@@ -144,8 +192,9 @@ func TestCheckCannotTell(t *testing.T) {
 		})
 	}
 	t.Run("config not readable", func(t *testing.T) {
-		code, _ := checkPortCommand([]string{checkPortArg, strconv.Itoa(silent)}, func() (config.Config, error) {
-			return config.Config{}, errors.New("not readable")
+		// The right secret comes along, so only the error can decide.
+		code, _ := checkPortCommand([]string{checkPortArg, strconv.Itoa(startServer(t))}, func() (config.Config, error) {
+			return config.Config{JWTSecret: "test-secret"}, errors.New("not readable")
 		})
 		if code != exitUnknownServer {
 			t.Errorf("code = %d, want %d", code, exitUnknownServer)

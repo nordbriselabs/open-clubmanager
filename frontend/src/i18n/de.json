@@ -67,7 +67,7 @@
         "starting": "Open ClubManager startet",
         "foreign": {
             "title": "Ein anderes Programm belegt den Port von Open ClubManager",
-            "cause": "Auf Port {{port}} dieses Computers antwortet nicht der Server von Open ClubManager, sondern ein anderes Programm. Es kann auch eine ältere Version von Open ClubManager sein, die noch läuft. Open ClubManager sendet dorthin kein Passwort.",
+            "cause": "Auf Port {{port}} dieses Computers antwortet nicht der Server von Open ClubManager, sondern ein anderes Programm. Es kann auch Open ClubManager selbst sein, das noch in einer älteren Version oder in einem anderen Benutzerkonto dieses Computers läuft. Open ClubManager sendet dorthin kein Passwort.",
             "next": "Beende das andere Programm oder starte den Computer neu. Starte dann Open ClubManager neu."
         },
         "unknown": {

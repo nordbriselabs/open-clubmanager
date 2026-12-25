@@ -9,6 +9,11 @@ import { BACKEND_ORIGIN } from './baseUrl';
  *   That is also true for the server of a second running instance.
  * - `foreign`: another program answers.
  * - `unknown`: nobody can tell, e.g. because nothing answers.
+ *
+ * The check is a connection of its own. The webview may send a request over a
+ * connection that is still open from before, and the page cannot force a new
+ * one. So the check does not reach a program that took such a connection
+ * earlier, nor one that takes the port afterwards. See ADR 0013.
  */
 export type ServerCheck = 'own' | 'foreign' | 'unknown';
 
@@ -16,8 +21,11 @@ export type ServerCheck = 'own' | 'foreign' | 'unknown';
 const EXIT_OWN = 0;
 const EXIT_FOREIGN = 3;
 
+/** The only address the shell checks (UI_PORT in src-tauri/src/lib.rs) and the CSP allows. */
+const CHECKED_ORIGIN = 'http://localhost:3001';
+
 interface TauriInternals {
-    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    invoke<T>(command: string): Promise<T>;
 }
 
 export const BACKEND_PORT = Number(new URL(BACKEND_ORIGIN).port);
@@ -42,9 +50,9 @@ async function runCheck(): Promise<ServerCheck> {
     if (import.meta.env.DEV) return 'own';
     // Tauri puts this into its own window only. It is what @tauri-apps/api uses.
     const tauri = (window as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
-    if (!tauri) return 'unknown';
+    if (!tauri || BACKEND_ORIGIN !== CHECKED_ORIGIN) return 'unknown';
     try {
-        const code = await tauri.invoke<number | null>('check_server', { port: BACKEND_PORT });
+        const code = await tauri.invoke<number | null>('check_server');
         if (code === EXIT_OWN) return 'own';
         return code === EXIT_FOREIGN ? 'foreign' : 'unknown';
     } catch {
@@ -80,16 +88,19 @@ export async function ensureOwnServer(): Promise<void> {
 }
 
 /**
- * After a request without an answer the server may have ended, and another
- * program may have taken the port. The next request checks again.
+ * Makes the next request check again before it is sent. Called after a request
+ * without an answer, because the server may have ended and another program may
+ * have taken the port.
  */
 export function forgetOwnServer(): void {
     verified = false;
 }
 
 /**
- * fetch for the own server only. `fresh` checks right before the request, for
- * those that carry a password or the long-lived refresh token.
+ * fetch for the own server only. With `fresh` it checks right before the
+ * request; every request with a password, the emergency key or the refresh
+ * token needs that. Those sent with axios set `freshServerCheck` (api.ts).
+ * All others, which carry the access token, rely on the last check.
  */
 export async function serverFetch(url: string, init?: RequestInit, { fresh = false } = {}): Promise<Response> {
     if (fresh) forgetOwnServer();

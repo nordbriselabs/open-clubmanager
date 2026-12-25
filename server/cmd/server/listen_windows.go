@@ -21,3 +21,8 @@ func controlListener(_, _ string, c syscall.RawConn) error {
 	}
 	return os.NewSyscallError("setsockopt", optErr)
 }
+
+// controlProbe is for addrFree, which checkPort does not use on Windows.
+func controlProbe(network, address string, c syscall.RawConn) error {
+	return controlListener(network, address, c)
+}

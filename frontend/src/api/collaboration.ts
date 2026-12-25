@@ -292,7 +292,7 @@ export const checkFolder = (path: string) => call(() => api.post<FolderInfo>('/c
 export const getLocalData = () => call(() => api.get<{ hasLocalData: boolean }>('/collaboration/local-data'));
 
 export const createClub = (req: { folder: string; clubName: string; person: string; deviceName: string; password: string }) =>
-    call(() => api.post<{ path: string; clubId: string; recoveryKit: string }>('/collaboration/club', req));
+    call(() => api.post<{ path: string; clubId: string; recoveryKit: string }>('/collaboration/club', req, { freshServerCheck: true }));
 
 /** Takes a new club into use once the person keeps its emergency key. The key is not sent. Can be repeated. */
 export const confirmClub = (clubId: string) => call(() => api.post<void>('/collaboration/club/confirm', { clubId }));
@@ -321,7 +321,7 @@ export interface JoinState {
 
 export const joinClub = (req: {
     folder: string; code: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;
-}) => call(() => api.post<JoinState>('/collaboration/join', req));
+}) => call(() => api.post<JoinState>('/collaboration/join', req, { freshServerCheck: true }));
 
 /** Withdraws the pending join request; the device is then no longer in a club. */
 export const cancelJoin = () => call(() => api.post<void>('/collaboration/join/cancel'));
@@ -331,7 +331,7 @@ export const cancelJoin = () => call(() => api.post<void>('/collaboration/join/c
  * start of the app from then on. Needed before the account that opened them so far is deleted.
  */
 export const takeOverKeys = (password: string) =>
-    call(() => api.post<void>('/collaboration/keys/take-over', { password }));
+    call(() => api.post<void>('/collaboration/keys/take-over', { password }, { freshServerCheck: true }));
 
 export const getJoinState =() => call(() => api.get<JoinState>('/collaboration/join/safety-code'));
 
@@ -339,7 +339,7 @@ export const recoverClub = (req: {
     folder?: string; recoveryKit: string; person: string; deviceName: string; password: string; replaceLocalData?: boolean;
     /** During a fork of the access list: id of the branch the person chose. */
     aclBranch?: string;
-}) => call(() => api.post<CollaborationStatus>('/collaboration/recover', req));
+}) => call(() => api.post<CollaborationStatus>('/collaboration/recover', req, { freshServerCheck: true }));
 
 export const listInvites = () => call(() => api.get<ClubInvite[]>('/collaboration/invites'));
 export const createInvite = (person: string, role: string) =>

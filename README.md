@@ -158,7 +158,7 @@ Settings are read from `config.json` (default `~/.config/open-clubmanager/config
 |---|---|---|---|
 | `PORT` | `port` | `3001` | Port of the local API |
 | `BIND_ADDRESS` | `bindAddress` | `127.0.0.1` | Interface the API listens on. Keep the default – the API is meant for the desktop UI on the same machine. |
-| `JWT_SECRET` / `JWT_ACCESS_SECRET` | `jwtSecret` | *generated* | Secret for login tokens. Generated on first start and stored in `jwt_secret` next to `config.json` (`0600`). |
+| `JWT_SECRET` / `JWT_ACCESS_SECRET` | `jwtSecret` | *generated* | Secret for login tokens. Generated on first start and stored in `jwt_secret` next to `config.json` (`0600`). The app also uses it to recognise its own server. If you set your own, use at least 32 random characters: other programs on the computer could guess a short one ([ADR 0013](docs/adr/0013-proof-of-the-own-server.md)). |
 | `JWT_SECRET_FILE` | – | `<config dir>/jwt_secret` | Alternative location of the generated secret |
 | `DATABASE_PATH` | `databasePath` | `./clubmanager.db` | SQLite database file, created and migrated on first use |
 | `CORS_ALLOWED_ORIGINS` | `allowedOrigins` | – | Comma-separated browser origins allowed to call the API besides the Tauri app, e.g. `http://localhost:5173` for the Vite dev server (`npm run dev:browser` sets it). Other origins get `403`. |

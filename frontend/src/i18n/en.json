@@ -67,7 +67,7 @@
         "starting": "Open ClubManager is starting",
         "foreign": {
             "title": "Another program is using the port of Open ClubManager",
-            "cause": "On port {{port}} of this computer, another program answers instead of the server of Open ClubManager. It can also be an older version of Open ClubManager that is still running. Open ClubManager sends no password there.",
+            "cause": "On port {{port}} of this computer, another program answers instead of the server of Open ClubManager. It can also be Open ClubManager itself, still running in an older version or in another user account of this computer. Open ClubManager sends no password there.",
             "next": "Close the other program or restart the computer. Then start Open ClubManager again."
         },
         "unknown": {

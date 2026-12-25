@@ -9,7 +9,7 @@ export async function listAppUsers(): Promise<AppUser[]> {
 }
 
 export async function createAppUser(email: string, password: string, appRole: AppRole): Promise<AppUser> {
-    const res = await api.post<AppUser>('/users', { email, password, appRole });
+    const res = await api.post<AppUser>('/users', { email, password, appRole }, { freshServerCheck: true });
     return res.data;
 }
 
@@ -45,5 +45,5 @@ export function deviceKeysAtStake(e: unknown): AccountDeviceKeys | undefined {
 
 /** Changes the signed-in user's own password; the current one is required. */
 export async function changePassword(newPassword: string, currentPassword: string): Promise<void> {
-    await api.post('/auth/change-password', { newPassword, currentPassword });
+    await api.post('/auth/change-password', { newPassword, currentPassword }, { freshServerCheck: true });
 }

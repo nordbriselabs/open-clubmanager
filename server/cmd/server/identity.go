@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
@@ -26,8 +28,10 @@ import (
 // give. The secret never goes over the connection.
 //
 // This does not stop a program that may read the config directory, that is, one
-// that runs under the same user account. Nor does it cover what takes the port
-// after the check.
+// that runs under the same user account. Nor does it cover a program that takes
+// the port after the check, or one that holds a connection of the webview from
+// earlier: the check uses a connection of its own, and the webview may go on
+// using an open one. See docs/adr/0013-proof-of-the-own-server.md.
 
 const (
 	identityPath = "/api/v2/system/identity"
@@ -46,11 +50,34 @@ const (
 	identityTimeout = 3 * time.Second
 
 	// ipv6Timeout is short because Windows takes about two seconds to report
-	// that nothing listens, while a listener on this computer accepts at once.
+	// that nothing listens, while the system normally accepts for a listener
+	// on this computer at once.
 	ipv6Timeout = 300 * time.Millisecond
 )
 
-type dialFunc func(network, addr string, timeout time.Duration) (net.Conn, error)
+// portProbe is how checkPort looks at a port. Tests replace parts of it.
+type portProbe struct {
+	dial func(network, addr string, timeout time.Duration) (net.Conn, error)
+	free func(addr string) (bool, error)
+}
+
+var systemProbe = portProbe{dial: net.DialTimeout, free: addrFree}
+
+// addrFree reports whether no program listens at addr, by taking it for a
+// moment.
+func addrFree(addr string) (bool, error) {
+	lc := net.ListenConfig{Control: controlProbe}
+	l, err := lc.Listen(context.Background(), "tcp", addr)
+	switch {
+	case err == nil:
+		return true, l.Close()
+	case portInUse(err):
+		return false, nil
+	case errors.Is(err, syscall.EADDRNOTAVAIL), errors.Is(err, syscall.EAFNOSUPPORT):
+		return true, nil // this computer does not have the address
+	}
+	return false, err
+}
 
 // identityProof is the answer to challenge at the local address addr. The
 // address is part of it so that a program cannot pass the challenge on to the
@@ -99,7 +126,7 @@ func checkPortCommand(args []string, load func() (config.Config, error)) (code i
 		log.Printf("%s: %v", checkPortArg, err)
 		return exitUnknownServer, true
 	}
-	code, err = checkPort(int(port), load, net.DialTimeout)
+	code, err = checkPort(int(port), load, systemProbe)
 	if err != nil {
 		log.Printf("%s: %v", checkPortArg, err)
 	}
@@ -107,21 +134,32 @@ func checkPortCommand(args []string, load func() (config.Config, error)) (code i
 }
 
 // checkPort finds out who answers at http://localhost:port, the address the UI
-// uses. dial is net.DialTimeout outside of tests.
-func checkPort(port int, load func() (config.Config, error), dial dialFunc) (int, error) {
+// uses.
+func checkPort(port int, load func() (config.Config, error), probe portProbe) (int, error) {
 	// A browser tries ::1 for localhost too, and first. The own server never
 	// listens there, so whoever does would get what the UI sends.
-	conn, err := dial("tcp", net.JoinHostPort("::1", strconv.Itoa(port)), ipv6Timeout)
+	ipv6 := net.JoinHostPort("::1", strconv.Itoa(port))
+	conn, err := probe.dial("tcp", ipv6, ipv6Timeout)
 	if err == nil {
 		conn.Close()
 		return exitForeignServer, errors.New("another program listens on ::1")
 	}
+	// Windows is slow to say that nothing listens, so there a timeout has to
+	// count as that. A listener that does not accept in time goes unnoticed.
+	// Elsewhere a timeout means a firewall that drops the packets, which must
+	// not keep the user out forever, or a listener that does not accept.
 	if isTimeout(err) && runtime.GOOS != "windows" {
-		return exitUnknownServer, err
+		free, err := probe.free(ipv6)
+		if err != nil {
+			return exitUnknownServer, fmt.Errorf("no answer on ::1, and it cannot be taken: %w", err)
+		}
+		if !free {
+			return exitForeignServer, errors.New("another program holds ::1 without accepting")
+		}
 	}
 
 	addr := net.JoinHostPort(config.DefaultBindAddress, strconv.Itoa(port))
-	conn, err = dial("tcp", addr, identityTimeout)
+	conn, err = probe.dial("tcp", addr, identityTimeout)
 	if err != nil {
 		return exitUnknownServer, err
 	}

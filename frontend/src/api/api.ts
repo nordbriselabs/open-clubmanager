@@ -8,6 +8,13 @@ import { NotOwnServerError, ensureOwnServer, forgetOwnServer } from './ownServer
 
 export { BACKEND_ORIGIN, BACKEND_URL, BACKEND_V2_URL };
 
+declare module 'axios' {
+    interface AxiosRequestConfig {
+        /** Check the server right before this request. Needed whenever it carries a password or the emergency key. */
+        freshServerCheck?: boolean;
+    }
+}
+
 interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
     _retry?: boolean;
 }
@@ -67,6 +74,7 @@ export const refreshSession = (): Promise<string> => {
 };
 
 api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+    if (config.freshServerCheck) forgetOwnServer();
     await ensureOwnServer();
     if (accessToken) {
         config.headers = config.headers ?? {};
