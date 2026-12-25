@@ -647,8 +647,10 @@ func databaseExists(dbPath string) (bool, error) {
 // recoverMissing runs RecoverInterruptedRestore if there is no database at
 // dbPath, or if journal files of the one there may still be aside, before
 // something opens or creates one there. An error means that neither may happen.
-// The caller holds a.dbMu, and no database is open at dbPath, so no restore is
-// running.
+// The caller holds a.dbMu, so no restore is running, and makes sure that the
+// database at dbPath is not open, also not under another name: its -wal, even
+// an empty one, must not be replaced while it is in use. A database open
+// elsewhere, as during a switch (openDatabase), does not matter.
 func recoverMissing(dbPath string) error {
 	return recoverThroughLink(dbPath, recoverMissingAt)
 }

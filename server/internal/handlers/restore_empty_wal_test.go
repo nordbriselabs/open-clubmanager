@@ -218,6 +218,84 @@ func TestIndexWithoutStampKeepsNothingClosed(t *testing.T) {
 	assertNoAside(t, dbPath)
 }
 
+// The database is open while a journal that belongs to it is aside, and the same
+// file is chosen under another name. Its -wal is empty then, but in use: if the
+// journal took its place, SQLite would go on with the index of the empty one,
+// not see the changes in the journal and write over them. So nothing is touched
+// next to the open database, and the journal comes back on the next start.
+func TestSwitchToSameFileLeavesJournalAside(t *testing.T) {
+	for _, kind := range []string{"symbolic link", "symbolic link, journal next to it", "hard link, journal next to it"} {
+		t.Run(kind, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			other := filepath.Join(t.TempDir(), "club.db")
+			// Older than the journal, or it would not be taken over from there.
+			symlink(t, dbPath, other)
+			aside := dbPath + asideSuffix
+			if kind != "symbolic link" {
+				aside = other + asideSuffix
+			}
+			writePrevious(t, dbPath, aside)
+			if kind == "hard link, journal next to it" {
+				if err := os.Remove(other); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(dbPath, other); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			e := closedEnv(t)
+			old, err := dbpkg.Open(context.Background(), dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { old.Close() })
+			e.api.conn, e.api.cfg.DatabasePath = old, dbPath
+			ownWAL, err := os.Stat(dbPath + "-wal")
+			if err != nil || ownWAL.Size() != 0 {
+				t.Fatalf("own -wal: %v, %v; the test needs an empty one", ownWAL, err)
+			}
+			want := map[string]string{
+				aside + "-wal": string(readFile(t, aside+"-wal")),
+				aside + "-shm": string(readFile(t, aside+"-shm")),
+			}
+
+			conn := e.mustSwitch(t, other)
+			for path, content := range want {
+				if data, err := os.ReadFile(path); err != nil || string(data) != content {
+					t.Errorf("%s did not stay aside unchanged: %d bytes, %v", filepath.Base(path), len(data), err)
+				}
+			}
+			if now, err := os.Stat(dbPath + "-wal"); err != nil || !os.SameFile(ownWAL, now) {
+				t.Errorf("the own -wal was replaced or removed: %v", err)
+			}
+			if got := markersIn(t, conn); !slices.Equal(got, previousMarkers[:1]) {
+				t.Errorf("users %v, want %v", got, previousMarkers[:1])
+			}
+			// It can be written to; rolled back, so that the journal still belongs to it.
+			tx, err := conn.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(`UPDATE users SET password = 'y'`); err != nil {
+				t.Errorf("write to the database: %v", err)
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := markersIn(t, startApp(t, other, time.Now())); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users after the next start %v, want %v", got, previousMarkers)
+			}
+			assertNoAside(t, dbPath)
+			assertNoAside(t, other)
+		})
+	}
+}
+
 // An earlier version left the journal aside and an empty -wal next to a link.
 // The journal comes back there, and opening the database takes it over.
 func TestEmptyWALNextToLinkDoesNotKeepJournalAside(t *testing.T) {

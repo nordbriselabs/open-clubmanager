@@ -553,6 +553,10 @@ states before it opens the database:
     only an index, which SQLite builds again. It is not written over, so a `-shm`
     aside is then renamed to `club.db.restore-failed-<stamp>-shm`. A `-wal` with
     content and any `-journal`, also an empty one, still count.
+  - **Never next to an open database.** If the user chooses the file in use again
+    under another name, such as a link, nothing is moved: SQLite would go on with
+    the index of the empty `-wal` and write over the journal. The journal files
+    stay aside until the next start.
   - **Exception the time rule cannot see.** For a `-wal`, `journalBelongs` asks
     whether `club.db` is newer than it. A checkpoint writes `club.db` after the
     `-wal` too, so one that was cut off leaves a database that is newer than a

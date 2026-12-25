@@ -50,7 +50,8 @@ var (
 // written to it. Without an open database there is no state to carry over.
 //
 // Choosing the file already in use again, also through a link, does not change
-// its sync state.
+// its sync state. Journal files that a cut-off restore left aside stay there
+// until the next start, since the database is open.
 //
 // If there is no database at path, but a cut-off restore left the previous one
 // aside there, that one is moved back and opened. If that fails, nothing is
@@ -116,9 +117,14 @@ func (a *API) openDatabase(ctx context.Context, path string) error {
 	switchStep("previous read")
 
 	// Open would create an empty database where one is missing. If a cut-off
-	// restore left the previous database aside there, that one comes back.
-	if err := recoverMissing(path); err != nil {
-		return err
+	// restore left the previous database aside there, that one comes back. Not
+	// if path is another name of the open database: it is not missing, and a
+	// journal moved next to it would replace its -wal while it is in use. The
+	// journal stays aside until the next start.
+	if !same {
+		if err := recoverMissing(path); err != nil {
+			return err
+		}
 	}
 	conn, err := dbpkg.Open(ctx, path)
 	if err != nil {
