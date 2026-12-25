@@ -1041,14 +1041,16 @@ func pkID(encoded string) string {
 // conflictScopes returns the scopes whose conflicts the login behind r may see
 // on a device that may read the scopes canRead names. A conflict shows its
 // value, so those about finances need the rights for the finances and the
-// mandate references those for the bank data as well. The conflicts of scopes
-// not named here are hidden.
+// mandate references those for the bank data as well. Those about email
+// addresses need a device that may read contact data; every app role may. The
+// conflicts of scopes not named here are hidden. While the device keys are
+// locked the device may read nothing, so only those of members.core are left.
 func conflictScopes(r *http.Request, canRead func(dbpkg.Scope) bool) map[dbpkg.Scope]bool {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	finance := ok && slices.Contains(financeEditors, claims.AppRole) && canRead(dbpkg.ScopeFinance)
 	return map[dbpkg.Scope]bool{
 		dbpkg.ScopeMembersCore:    true,
-		dbpkg.ScopeMembersContact: true,
+		dbpkg.ScopeMembersContact: canRead(dbpkg.ScopeMembersContact),
 		dbpkg.ScopeFinance:        finance,
 		dbpkg.ScopeMembersBank:    finance && roleMayUseBank(claims.AppRole) && canRead(dbpkg.ScopeMembersBank),
 	}

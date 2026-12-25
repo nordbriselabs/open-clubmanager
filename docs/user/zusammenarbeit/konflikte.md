@@ -14,7 +14,9 @@ Weil jedes Gerät auch offline arbeitet, können zwei Personen gleichzeitig dens
 - **Namen** von Gruppen, Rollen, Abteilungen und Qualifikationen
 - **Namen von Beitragsmodellen** und **Mandatsreferenzen**
 
-Fälle zu Beitragsmodellen und Mandatsreferenzen sehen nur **Administrator** und **Kassenwart**, und nur auf einem Gerät, das die Finanzen sehen darf. Für Mandatsreferenzen muss das Gerät auch die Bankdaten sehen dürfen. Für alle anderen fehlen diese Fälle in der Liste und in der Zahl, die Sync-Status und Glocke anzeigen. Siehe [Benutzer & Rollen](../erste-schritte/rollen.md).
+Fälle zu Beitragsmodellen und Mandatsreferenzen sehen nur **Administrator** und **Kassenwart**, und nur auf einem Gerät, das die Finanzen sehen darf. Für Mandatsreferenzen muss das Gerät auch die Bankdaten sehen dürfen. Fälle zu E-Mail-Adressen erscheinen nur auf einem Gerät, das die Kontaktdaten sehen darf.
+
+Sonst fehlen diese Fälle in der Liste und in der Zahl, die Sync-Status und Glocke anzeigen. Das gilt auch, solange die App meldet, dass die Zusammenarbeit gesperrt ist. Siehe [Benutzer & Rollen](../erste-schritte/rollen.md).
 
 ## So löst du es
 

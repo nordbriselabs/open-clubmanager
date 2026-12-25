@@ -35,7 +35,7 @@ For equipment that must be inspected regularly (life jackets, climbing ropes, fi
 
 In the list, a badge shows the inspection status: **On schedule**, **Due soon** or **Overdue**. Due inspections also appear on the [overview](dashboard.md).
 
-The **maintenance history** lists all past inspections, useful as evidence for insurers, for example.
+The **maintenance history** lists all past inspections, useful as evidence for insurers, for example. Everyone who may see the inventory sees the cost. Only **Administrator** and **Treasurer** see the note **booked in the cash book**, and only on a device that may see the finances. See [Users & roles](../erste-schritte/rollen.md).
 
 You create an **inventory list** with condition, loans and total value as PDF, CSV or Excel file, e.g. for the insurance, under [Reports](berichte.md#inventory-list).
 

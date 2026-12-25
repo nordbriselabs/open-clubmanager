@@ -5367,7 +5367,9 @@ paths:
         Entries of `fee_models` are missing unless the login has the app role
         ADMIN or TREASURER and the device may read the finances. Entries of
         `member_sepa_mandates` also need a device that may read bank data.
-        `conflicts` in the collaboration status counts the same entries.
+        Entries of `member_contacts` are missing unless the device may read
+        contact data. While the device keys are locked all of these are
+        missing. `conflicts` in the collaboration status counts the same entries.
       operationId: listCollaborationConflicts
       security:
         - bearerAuth: []

@@ -14,7 +14,9 @@ Because every device also works offline, two people can assign the same unique v
 - **Names** of groups, roles, sections and qualifications
 - **Names of fee models** and **mandate references**
 
-Only **Administrator** and **Treasurer** see cases about fee models and mandate references, and only on a device that may see the finances. For mandate references the device must be allowed to see the bank details as well. For everyone else these cases are missing from the list and from the number shown by the sync status and the bell. See [Users & roles](../erste-schritte/rollen.md).
+Only **Administrator** and **Treasurer** see cases about fee models and mandate references, and only on a device that may see the finances. For mandate references the device must be allowed to see the bank details as well. Cases about email addresses only appear on a device that may see the contact details.
+
+Otherwise these cases are missing from the list and from the number shown by the sync status and the bell. This is also true while the app says that collaboration is locked. See [Users & roles](../erste-schritte/rollen.md).
 
 ## How to resolve it
 

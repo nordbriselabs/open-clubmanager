@@ -42,9 +42,9 @@ func newHouseholdAPIWithoutBank(t *testing.T) *memberBankAPI {
 	return b
 }
 
-// newHouseholdClub is a club of a device with the role "board" and one with
-// the role "secretary"; b serves the routes of the second one.
-func newHouseholdClub(t *testing.T) (board, device *boardDevice, b *memberBankAPI) {
+// newClubWith is a club of a device with the role "board" and one with the
+// given role.
+func newClubWith(t *testing.T, role string) (board, device *boardDevice) {
 	t.Helper()
 	ctx, shared := context.Background(), t.TempDir()
 	check := func(err error) {
@@ -61,7 +61,7 @@ func newHouseholdClub(t *testing.T) (board, device *boardDevice, b *memberBankAP
 
 	// The new device joins with an invite, the safety code (ADR 0006) and the
 	// code of its checkpoint (ADR 0005).
-	invite, err := board.api.Collab().CreateInvite(ctx, acl.RoleSecretary, "Max")
+	invite, err := board.api.Collab().CreateInvite(ctx, role, "Max")
 	check(err)
 	_, err = device.api.Collab().Join(ctx, shared, invite.Code, "Max", "PC", "admin-password", false)
 	check(err)
@@ -82,7 +82,15 @@ func newHouseholdClub(t *testing.T) (board, device *boardDevice, b *memberBankAP
 	_, err = device.api.Collab().EnterCheckpointCode(ctx, code)
 	check(err)
 	device.sync()
+	return board, device
+}
 
+// newHouseholdClub is newClubWith the role "secretary"; b serves the routes of
+// that device.
+func newHouseholdClub(t *testing.T) (board, device *boardDevice, b *memberBankAPI) {
+	t.Helper()
+	ctx := context.Background()
+	board, device = newClubWith(t, acl.RoleSecretary)
 	api, router := device.api, chi.NewRouter()
 	api.MountAPI(router, auth.MiddlewareAllowing(testJWTSecret, api.AllowAnonymous))
 	mountHouseholds(router, api)
