@@ -342,8 +342,8 @@ func TestRemoveEmptyFile(t *testing.T) {
 		t.Errorf("missing file: %v", err)
 	}
 	writeFiles(t, map[string]string{path: "data"})
-	if err := removeEmptyFile(path); err == nil {
-		t.Error("no error for a file with content")
+	if err := removeEmptyFile(path); !errors.Is(err, errNotEmpty) {
+		t.Errorf("file with content: %v, want errNotEmpty", err)
 	}
 	assertFiles(t, map[string]string{path: "data"})
 	writeFiles(t, map[string]string{path: ""})
