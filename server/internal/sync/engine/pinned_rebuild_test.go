@@ -796,6 +796,7 @@ func revokedBelowCutoff(t *testing.T) (a, x, j *node, c *base) {
 // While a segment up to the cutoff is missing, nothing is reset, as the
 // pull would not go on either; once it is there, the rebuild follows.
 func TestPinnedRebuildRevokedCutoffHonest(t *testing.T) {
+	t.Parallel()
 	t.Run("verified beyond the cutoff", func(t *testing.T) {
 		a, b, j, c := rebuildClub(t, false)
 		a.sync()

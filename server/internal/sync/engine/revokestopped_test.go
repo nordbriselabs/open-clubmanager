@@ -75,6 +75,7 @@ func TestRevokeAsksAfterWrongPrev(t *testing.T) {
 // A fork stored at a floor of the enrollment checkpoint leaves the scope
 // unknown for good, whichever device it belongs to.
 func TestRevokeSaysSyncDoesNotHelpAfterFork(t *testing.T) {
+	t.Parallel()
 	forks := map[string]func(t *testing.T) (a, x, j *node){
 		"base fork": func(t *testing.T) (a, x, j *node) {
 			a, x, j, _, _ = baseForkClub(t, true, signedByA)

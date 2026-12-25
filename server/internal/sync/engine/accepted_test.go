@@ -224,6 +224,7 @@ func TestOwnSnapshotRebuild(t *testing.T) {
 // started from. If its author may not write snapshots any more, it can still
 // prove one, but not refute it.
 func TestReplayFromOwnBase(t *testing.T) {
+	t.Parallel()
 	change := func(s *replica.Snapshot) {
 		for i := range s.Rows {
 			if cell, ok := s.Rows[i].Cells["last_name"]; ok {

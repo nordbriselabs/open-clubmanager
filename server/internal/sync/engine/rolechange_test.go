@@ -27,6 +27,7 @@ import (
 // keeps what the device wrote after the change with its former rights: nothing
 // tells these segments apart, so the club has to check the content.
 func TestFormerRightsUntilRevoked(t *testing.T) {
+	t.Parallel()
 	const fin, core = db.ScopeFinance, db.ScopeMembersCore
 	for _, tc := range []struct {
 		name           string

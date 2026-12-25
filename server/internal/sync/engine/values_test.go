@@ -62,6 +62,7 @@ func (n *node) transaction(description string) {
 // value would do on this device: fail at once, lose against a newer one or
 // wait for its row. The other streams and scopes go on in the same run.
 func TestInvalidValueStopsOnlyItsStream(t *testing.T) {
+	t.Parallel()
 	const late, early = "0000019a1b2c-0200", "0000019a1b2c-0001"
 	set := func(table, id, ts string, set map[string]any) op.Op {
 		return op.Op{T: table, PK: map[string]any{"id": id}, HLC: ts, Set: set}
@@ -388,6 +389,7 @@ func TestRebuildFromSnapshotPastInvalidSegment(t *testing.T) {
 // values this app's tables refuse is not the author's fault: the stream
 // waits for an app update and is not quarantined.
 func TestUpcastToRefusedValueWaits(t *testing.T) {
+	changesPackageState(t)
 	mem, _, w, _, r := valueClub(t)
 	last := upcasters[resolutionElectionSchema-1]
 	t.Cleanup(func() { upcasters[resolutionElectionSchema-1] = last })

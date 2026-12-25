@@ -52,6 +52,7 @@ func TestUpcastPurge(t *testing.T) {
 // the PR for #371–#374 enables. Production code keeps it off.
 func openPurgeGate(t *testing.T) {
 	t.Helper()
+	changesPackageState(t)
 	prev := applyPurges
 	applyPurges = true
 	t.Cleanup(func() { applyPurges = prev })
