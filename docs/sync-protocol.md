@@ -625,9 +625,14 @@ In detail (issue #497):
   - All of this is one transaction. If something of it is not possible, nothing
     of the stream is taken back, its history stays, and the next sync tries
     again.
-  - **Order.** A device that left a branch writes no segment before it tried
-    this, and none in a scope while its data still has to be checked or rebuilt
-    after the change of branch. Its changes wait in the outbox meanwhile.
+  - **Order.** After a change of branch the device writes no segment in a scope
+    while its data still has to be checked or rebuilt for that reason, also if it
+    has no own segment there: a new change may build on data that does not count.
+    Its changes wait in the outbox, and the scope is incomplete. This is decided
+    per scope; only `members.core` holds all others back, as they are rebuilt with
+    it. Once the check is done the device settles the stream and then writes. A
+    rebuild that waits because of a revocation holds nothing back, but the stream
+    is settled after it. Files that wait for upload are uploaded in any case.
   - While an own stream is not settled and holds a void segment, the device
     writes no snapshot of the scope, because its state contains changes that do
     not count.
@@ -647,8 +652,9 @@ In detail (issue #497):
   for a missing own segment (section 5), and the backup and the number of unsent
   changes before a new admission (section 6). In these cases the changes stay on
   the device that made them, and nothing is deleted. Unlike ADR 0010 says, new
-  changes are still sent then, as before: they do not depend on the void ones,
-  and until the missing parts exist nothing would end the wait.
+  changes are still sent then, as before, once the data of the scope was checked:
+  they do not depend on the void ones, and until the missing parts exist nothing
+  would end the wait.
 
 ### 8.4 Rollback protection
 

@@ -25,11 +25,11 @@ import (
 // long ago, whether that was recorded or not.
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
-// local data and the history, new changes are sent as always, no snapshot is
-// written of a state with void changes): a stream with a change that needs
-// another clock epoch, a final erasure this device may not send any more, a
-// segment that cannot be read or names a version above the head, or a void one
-// whose changes the history lacks.
+// local data and the history, new changes are sent once the data of the scope
+// was checked (unchecked), no snapshot is written of a state with void changes):
+// a stream with a change that needs another clock epoch, a final erasure this
+// device may not send any more, a segment that cannot be read or names a version
+// above the head, or a void one whose changes the history lacks.
 
 // unsettledOwn returns the readable scopes whose own stream has segments and is
 // not settled.
@@ -53,16 +53,47 @@ func (e *Engine) unsettledOwn(ctx context.Context, head *acl.Version) ([]db.Scop
 	return sortedScopes(out), rows.Err()
 }
 
-// settleOwn settles the own streams that are not. held are the scopes in which
-// nothing may be written yet, because what was applied on the branch left was
-// not checked or rebuilt so far: that comes first. moved reports whether
-// changes went back into the outbox.
-func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held []db.Scope, moved bool, err error) {
-	open, err := e.unsettledOwn(ctx, chain[len(chain)-1])
-	if err != nil || len(open) == 0 {
+// branchCheck is what revalidate found about the data applied on branches of
+// the ACL this device left.
+type branchCheck struct {
+	// due are the hashes of the versions left that it covered.
+	due []string
+	// open are the scopes that have to be rebuilt. The others are fine.
+	open []db.Scope
+}
+
+// unchecked returns the readable scopes that may still hold data from a branch
+// of the ACL this device left that does not count: those revalidate could not
+// rebuild, and all of them while it has not covered every version left. Nothing
+// is written there. It does not matter whether this device has an own segment
+// in the scope: its new changes may build on such data too. A rebuild that
+// waits because of a revocation alone holds nothing back.
+func (e *Engine) unchecked(ctx context.Context, chain []*acl.Version) ([]db.Scope, error) {
+	may := readable(chain[len(chain)-1], e.self())
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(lost.due, func(h string) bool { return !slices.Contains(e.branches.due, h) }) {
+		return may, nil
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(may, func(s db.Scope) bool {
+		return !pending[s].branch && (len(lost.due) == 0 || !slices.Contains(e.branches.open, s))
+	}), nil
+}
+
+// settleOwn settles the own streams that are not, except in scopes that wait
+// for a rebuild. held is the result of unchecked, and settled reports whether
+// it settled any.
+func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held []db.Scope, settled bool, err error) {
+	if held, err = e.unchecked(ctx, chain); err != nil {
 		return nil, false, err
 	}
-	lost, err := e.lostBranches(ctx, chain)
+	open, err := e.unsettledOwn(ctx, chain[len(chain)-1])
 	if err != nil {
 		return nil, false, err
 	}
@@ -71,17 +102,18 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held []db
 		return nil, false, err
 	}
 	for _, s := range open {
-		if _, ok := pending[s]; ok || len(lost.due) > 0 {
-			held = append(held, s)
+		// A purge that does not count after a revocation may still have erased
+		// values, which would then go into the outbox without them.
+		if _, ok := pending[s]; ok || slices.Contains(held, s) {
 			continue
 		}
-		m, err := e.settleScope(ctx, chain, s)
+		done, err := e.settleScope(ctx, chain, s)
 		if err != nil {
 			return nil, false, err
 		}
-		moved = moved || m
+		settled = settled || done
 	}
-	return held, moved, nil
+	return held, settled, nil
 }
 
 // ownFiles is what settleScope read from the files of an own stream.
@@ -99,8 +131,8 @@ type ownFiles struct {
 
 // settleScope settles the own stream of scope s, if all of it can be checked
 // and every change of its void segments can be sent as it is. It reports
-// whether changes went back into the outbox. All of it happens in one
-// transaction, so an interruption repeats it from the same files.
+// whether it did. All of it happens in one transaction, so an interruption
+// repeats it from the same files.
 func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	self := e.self()
 	pos, err := e.position(ctx, self, s)
@@ -119,17 +151,22 @@ func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Sco
 	if err != nil {
 		return false, err
 	}
-	settled, moved := ok && !c.stale, false
+	settled, done := ok && !c.stale, false
+	covered, err := json.Marshal(append([]string{}, e.branches.due...))
+	if err != nil {
+		return false, err
+	}
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
 		// Not if a refresh changed the ACL meanwhile, or made the device leave
-		// another branch.
+		// another branch than revalidate covered.
 		if ok, err := onHead(ctx, tx, chain[len(chain)-1].Hash()); err != nil || !ok {
 			return err
 		}
 		var before uint64
 		err := tx.QueryRowContext(ctx,
 			`SELECT settled_seq FROM sync_streams WHERE device_id = ? AND scope = ? AND seq = ? AND hash = ? AND own_checked = 0
-			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due')`, self, s, pos.seq, pos.hash).Scan(&before)
+			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due' AND hash NOT IN (SELECT hash FROM sync_acl)
+			     AND hash NOT IN (SELECT value FROM json_each(?)))`, self, s, pos.seq, pos.hash, string(covered)).Scan(&before)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -137,7 +174,7 @@ func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Sco
 			return err
 		}
 		if settled && len(c.voids) > 0 {
-			if settled, moved, err = e.takeBack(ctx, tx, chain, s, c.voids, files, before); err != nil {
+			if settled, err = e.takeBack(ctx, tx, chain, s, c.voids, files, before); err != nil {
 				return err
 			}
 		}
@@ -148,9 +185,10 @@ func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Sco
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 1, settled_seq = MAX(settled_seq, ?) WHERE device_id = ? AND scope = ?`,
 			files.whole, self, s)
+		done = err == nil
 		return err
 	})
-	return moved && err == nil, err
+	return done && err == nil, err
 }
 
 // ownEpochs returns the clock epochs of this device's changes in the history of
@@ -252,7 +290,7 @@ func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
 //
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
-func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64) (settled, moved bool, err error) {
+func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64) (bool, error) {
 	self, head := e.self(), chain[len(chain)-1]
 	seqs := make([]uint64, 0, len(voids))
 	missing := map[uint64]bool{}
@@ -262,12 +300,12 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	}
 	list, err := json.Marshal(seqs)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	const inVoids = ` FROM sync_history WHERE device_id = ? AND scope = ? AND seq IN (SELECT value FROM json_each(?))`
 	rows, err := tx.QueryContext(ctx, `SELECT seq, clock_epoch, op`+inVoids+` ORDER BY id`, self, s, string(list))
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	type change struct {
 		epoch uint64
@@ -280,22 +318,22 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		var raw string
 		if err := rows.Scan(&seq, &ch.epoch, &raw); err != nil {
 			rows.Close()
-			return false, false, err
+			return false, err
 		}
 		if ch.op, err = decodeOp(raw); err != nil {
 			rows.Close()
-			return false, false, err
+			return false, err
 		}
 		delete(missing, seq)
 		back = append(back, ch)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return false, false, err
+		return false, err
 	}
 	for _, m := range missing {
 		if m {
-			return false, false, nil
+			return false, nil
 		}
 	}
 
@@ -304,19 +342,19 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		`SELECT hlc FROM sync_outbox WHERE scope = ?1
 		 UNION SELECT hlc FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))`, s, self, string(list))
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	for rows.Next() {
 		var h string
 		if err := rows.Scan(&h); err != nil {
 			rows.Close()
-			return false, false, err
+			return false, err
 		}
 		known[h] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return false, false, err
+		return false, err
 	}
 
 	send := back[:0]
@@ -326,39 +364,39 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		}
 		known[ch.op.HLC] = true
 		if ch.op.Purge != nil && !head.IsAdmin(self) {
-			return false, false, nil
+			return false, nil
 		}
 		if sendEpoch(chain, self, s, ch.epoch) != ch.epoch {
-			return false, false, nil
+			return false, nil
 		}
 		if o, ok := files.written[ch.op.HLC]; ok {
 			restoreValues(&ch.op, o)
 		}
 		if err := replica.ScrubOp(ctx, tx, &ch.op); err != nil {
-			return false, false, err
+			return false, err
 		}
 		// Every other device would stop the stream at an invalid one.
 		if err := replica.Validate(ctx, tx, segment.SchemaVersion, s, &ch.op); err != nil {
 			if errors.Is(err, replica.ErrInvalidOp) {
 				err = nil
 			}
-			return false, false, err
+			return false, err
 		}
 		send = append(send, ch)
 	}
 	for _, ch := range send {
 		raw, err := json.Marshal(ch.op)
 		if err != nil {
-			return false, false, err
+			return false, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES (?, ?, ?, ?)`, s, ch.op.HLC, string(raw), ch.epoch); err != nil {
-			return false, false, err
+			return false, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE`+inVoids, self, s, string(list)); err != nil {
-		return false, false, err
+		return false, err
 	}
-	return true, len(send) > 0, nil
+	return true, nil
 }
 
 // sendEpoch returns the clock epoch a change with the clock epoch c gets when

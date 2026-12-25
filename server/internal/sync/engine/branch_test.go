@@ -641,6 +641,10 @@ func TestBranchLeftWithoutBase(t *testing.T) {
 		if due, _ := s.d.recheck(); due != 1 {
 			t.Errorf("%s: %d versions due", when, due)
 		}
+		// Nothing is written, although the scope has no own segment so far.
+		if n := s.d.unsent(); n == 0 || rep.Unwritten != n || rep.Written != 0 {
+			t.Errorf("%s: written %d, not written %d of %d", when, rep.Written, rep.Unwritten, n)
+		}
 		if _, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrScopeUnchecked) || !errors.Is(err, ErrScopeNotStarted) {
 			t.Errorf("%s: checkpoint entry: %v", when, err)
 		}

@@ -83,6 +83,8 @@ type Engine struct {
 	// left: this device's own stream positions then do not vouch for a
 	// snapshot from after the fork (verifiedPosition).
 	proven bool
+	// branches is what revalidate found in this sync (unchecked).
+	branches branchCheck
 }
 
 type keyRef struct {
@@ -141,7 +143,7 @@ type Report struct {
 	// the device lacks rw on their scope, the app is below min_schema, an op
 	// holds a value the tables refuse (replica.CheckValues) or is a final
 	// erasure this device may not send, or the scope has to be checked first
-	// after a change of branch (settleOwn).
+	// after a change of branch (unchecked).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.
@@ -177,18 +179,20 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.setClockEpochs(ctx, head); err != nil {
 		return nil, err
 	}
-	// After the device left a branch of the ACL nothing is written before its
-	// own streams are settled (settle.go), which comes after the check of what
-	// it applied there.
-	late, err := e.settlesFirst(ctx, chain)
+	// After the device left a branch of the ACL nothing is written in a scope
+	// before the data applied there was checked, which revalidate does, and its
+	// own stream settled then if possible (settle.go). The rest is sent first,
+	// so that no error in between holds it back.
+	e.branches = branchCheck{}
+	waiting, err := e.unchecked(ctx, chain)
 	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
 	}
-	if !late {
-		if err := e.send(ctx, chain, nil, rep); err != nil {
-			return nil, err
-		}
+	if err := e.send(ctx, chain, waiting, rep); err != nil {
+		return nil, err
 	}
+	missing := rep.Incomplete // settling may help
+	rep.Incomplete = nil
 	// The pinned enrollment checkpoint chooses the bases of its scopes, on
 	// joining and when rebuilding after a revocation (ADR 0005, section 6).
 	cp, err := e.Club.PinnedCheckpoint(ctx)
@@ -203,14 +207,18 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err := e.revalidate(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: revocation check: %w", err)
 	}
-	held, moved, err := e.settleOwn(ctx, chain)
+	held, settled, err := e.settleOwn(ctx, chain)
 	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
 	}
-	if late || moved {
+	if settled || len(held) < len(waiting) {
+		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {
 			return nil, err
 		}
+	}
+	for _, s := range append(missing, held...) {
+		rep.Incomplete = addScope(rep.Incomplete, s)
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, fmt.Errorf("engine: pull: %w", err)
@@ -229,17 +237,6 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		}
 	}
 	return rep, nil
-}
-
-// settlesFirst reports whether this device left a branch of the ACL and has an
-// own stream that is not settled since.
-func (e *Engine) settlesFirst(ctx context.Context, chain []*acl.Version) (bool, error) {
-	lost, err := e.lostBranches(ctx, chain)
-	if err != nil || !lost.left {
-		return false, err
-	}
-	open, err := e.unsettledOwn(ctx, chain[len(chain)-1])
-	return len(open) > 0, err
 }
 
 // send reads own changes back after a restore, writes the outbox into segments

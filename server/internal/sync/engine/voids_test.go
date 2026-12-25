@@ -1004,7 +1004,7 @@ func TestVoidOwnStream(t *testing.T) {
 // A backup from before the void segment lacks its changes, and b cannot open
 // it: the scope stays incomplete, but new changes are sent.
 func TestVoidOwnStreamRestored(t *testing.T) {
-	for _, when := range []string{"before the void segment", "before it was settled", "after it"} {
+	for _, when := range []string{"before the void segment", "before it was settled", "between settling and writing", "after it"} {
 		t.Run(when, func(t *testing.T) {
 			backup := filepath.Join(t.TempDir(), "backup.db")
 			s := newBranchClub(t, acl.RoleCoach)
@@ -1024,6 +1024,15 @@ func TestVoidOwnStreamRestored(t *testing.T) {
 				s.b.exec(`VACUUM INTO ?`, backup)
 			}
 			s.choose(s.b.club.Chain()[before:], s.unchanged)
+			if when == "between settling and writing" {
+				s.b.refresh()
+				s.b.exec(`CREATE TRIGGER aborted BEFORE INSERT ON sync_uploads BEGIN SELECT RAISE(ABORT, 'aborted'); END`)
+				if _, err := s.b.eng.Sync(ctx); err == nil || !s.b.settled() || s.b.unsent() == 0 {
+					t.Fatalf("sync: %v, settled %v, %d unsent", err, s.b.settled(), s.b.unsent())
+				}
+				s.b.exec(`DROP TRIGGER aborted`)
+				s.b.exec(`VACUUM INTO ?`, backup)
+			}
 			s.b.sync()
 			if when == "after it" {
 				s.b.exec(`VACUUM INTO ?`, backup)

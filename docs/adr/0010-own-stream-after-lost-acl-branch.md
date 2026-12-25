@@ -145,6 +145,9 @@ the update, after each change of branch and after a restore.
 An author settles each scope it may read after it left a branch. Until that is
 done it writes **no** new segment and no snapshot of the scope. The step comes
 before `flush`, and after or together with the rebuild of #513.
+*(Refined during implementation:)* the wait applies per scope, and as long as the
+data applied on the lost branch was not checked and rebuilt there. A scope
+without an own segment waits too; one that is fine does not wait for another.
 
 **Detection.** Every own stream is checked once after the update, after each
 change of branch and after a restore. A migration resets `own_checked`, because

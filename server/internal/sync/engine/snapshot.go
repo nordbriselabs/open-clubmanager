@@ -692,6 +692,10 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 	}
 	if due {
+		e.branches = branchCheck{due: lost.due, open: differ}
+		if slices.Contains(differ, db.ScopeMembersCore) {
+			e.branches.open = rechecked // all scopes are rebuilt with it
+		}
 		if err := e.dropUncheckedRuns(ctx, head, lost.from, fine, differ); err != nil {
 			return err
 		}
