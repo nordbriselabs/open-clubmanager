@@ -143,6 +143,9 @@ func backupTooLarge() *restoreFailure {
 // copy, the switch or the carry-over fails, the previous database stays
 // active and unchanged. If the database was switched while the upload was
 // checked, it answers 409 RESTORE_DATABASE_SWITCHED and changes neither file.
+// If journal files are aside that no start could keep with a copy of the
+// database, and this fails again, it answers 500 RESTORE_JOURNAL_NOT_KEPT and
+// changes nothing (keepUnstampedJournals).
 // Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
@@ -253,6 +256,14 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Before the copy, so that nothing is left if this fails.
+	if err := a.keepUnstampedJournals(loc, time.Now()); err != nil {
+		log.Printf("restore: nothing was changed, journal files aside could not be kept with a copy of the database: %v", err)
+		(&restoreFailure{http.StatusInternalServerError, "RESTORE_JOURNAL_NOT_KEPT",
+			"journal files that may hold the last changes could not be kept together with a copy of the database, nothing was changed: " + err.Error()}).write(w)
+		return
+	}
+
 	// While sync of the current database is blocked, an older copy may be
 	// the only one whose marks lift the block: none is deleted then.
 	keepOlder := previousSyncBlocked(ctx, a.conn)
@@ -306,6 +317,77 @@ func databaseSwitched() *restoreFailure {
 	log.Printf("restore: the database was switched during the restore, nothing was changed")
 	return &restoreFailure{http.StatusConflict, "RESTORE_DATABASE_SWITCHED",
 		"the database was switched while the backup was being checked, nothing was changed; restore the backup again"}
+}
+
+// keepUnstampedJournals keeps the journal files that are still aside without
+// their main file, because a start could not copy the database file, together
+// with a copy of it, as that start would have done (keepJournalsAside). They may
+// hold the last changes, and the restore is about to replace the only database
+// file they fit to. On an error the database must not be replaced; it and the
+// journal files are as they were.
+//
+// Earlier versions left such files next to the configured link, too. Left alone
+// are journal files with their main file aside, a -shm alone, which holds no
+// changes, and all of them if there is no database to copy: those next to the
+// database get their time stamp in keepLeftovers. The caller holds a.dbMu.
+func (a *API) keepUnstampedJournals(loc dbpkg.Location, now time.Time) error {
+	if there, err := fileExists(loc.Path); err != nil {
+		return fmt.Errorf("look for %s: %w", filepath.Base(loc.Path), unwrapPathError(err))
+	} else if !there {
+		return nil
+	}
+	copyDatabase := keepDatabaseCopy
+	if a.conn != nil {
+		copyDatabase = func(path, kept string) error {
+			release, err := keepOpenDatabaseCopy(path, kept)
+			a.openCopies = append(a.openCopies, release)
+			return err
+		}
+	}
+	for _, path := range placesOfJournals(loc) {
+		journals, err := unstampedJournals(path)
+		if err != nil {
+			return err
+		}
+		if len(journals) == 0 {
+			continue
+		}
+		if err := keepJournalsAsideWith(path, now, copyDatabase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placesOfJournals returns the paths next to which journal files of the
+// database at loc can be aside: the database itself and the configured link
+// (recoverBesideLinks).
+func placesOfJournals(loc dbpkg.Location) []string {
+	if len(loc.Links) == 0 {
+		return []string{loc.Path}
+	}
+	return []string{loc.Path, loc.Links[0]}
+}
+
+// unstampedJournals returns the paths of the journal files aside next to dbPath
+// that can hold changes, if their main file is not aside with them. It reads
+// only file names.
+func unstampedJournals(dbPath string) ([]string, error) {
+	aside := dbPath + asideSuffix
+	if there, err := nameExists(aside); err != nil {
+		return nil, fmt.Errorf("look for %s: %w", filepath.Base(aside), unwrapPathError(err))
+	} else if there {
+		return nil, nil
+	}
+	var found []string
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if there, err := fileExists(aside + suffix); err != nil {
+			return nil, fmt.Errorf("look for %s: %w", filepath.Base(aside+suffix), unwrapPathError(err))
+		} else if there {
+			found = append(found, aside+suffix)
+		}
+	}
+	return found, nil
 }
 
 // checkLinkedDatabase makes sure that a restore through a link replaces the
@@ -867,6 +949,9 @@ func journalInTheWay(dbPath string, changes bool) (string, error) {
 // tests can make it fail.
 var keepDatabaseCopy = dbpkg.KeepDatabase
 
+// keepOpenDatabaseCopy is the same for the database the app has open.
+var keepOpenDatabaseCopy = dbpkg.KeepOpenDatabase
+
 // keepJournalsAside renames the journal files that are still aside without
 // their main file to "club.db.restore-aside-<stamp>-wal" and so on, so that
 // they expire (RemoveExpiredCopies). The database at dbPath goes on without
@@ -894,7 +979,16 @@ var keepDatabaseCopy = dbpkg.KeepDatabase
 // and the copy is removed; if one of them cannot go back either, the copy
 // stays with it. If this is cut off in between, the copy stays alone and
 // expires, and the next call makes a new one.
+//
+// A restore does the same before it replaces the database
+// (keepUnstampedJournals).
 func keepJournalsAside(dbPath string, now time.Time) error {
+	return keepJournalsAsideWith(dbPath, now, keepDatabaseCopy)
+}
+
+// keepJournalsAsideWith is keepJournalsAside with the function that copies the
+// database file.
+func keepJournalsAsideWith(dbPath string, now time.Time, copyDatabase func(path, kept string) error) error {
 	aside := dbPath + asideSuffix
 	var present []string
 	changes := false
@@ -931,7 +1025,7 @@ func keepJournalsAside(dbPath string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := keepDatabaseCopy(loc.Path, keptDatabase); err != nil {
+	if err := copyDatabase(loc.Path, keptDatabase); err != nil {
 		return fmt.Errorf("journal files of %s stay there: copy %s to %s: %w",
 			filepath.Base(aside), filepath.Base(loc.Path), filepath.Base(keptDatabase), unwrapPathError(err))
 	}
@@ -1300,6 +1394,9 @@ func previousSyncState(ctx context.Context, dbPath string) *club.PreviousSyncSta
 // aside. If the app crashes before they have a time stamp, or if they cannot
 // be renamed, the next start gives them one (RecoverInterruptedRestore). If
 // they cannot be deleted, they expire after 30 days (RemoveExpiredCopies).
+//
+// Before this, journal files aside that may hold changes of the current database
+// must have been kept with a copy of it (keepUnstampedJournals).
 func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	aside := dbPath + asideSuffix
 	if _, err := keepLeftovers(dbPath, time.Now()); err != nil {
@@ -1318,6 +1415,10 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 		}
 		prev = previousSyncState(ctx, dbPath)
 	}
+	for _, release := range a.openCopies {
+		release()
+	}
+	a.openCopies = nil
 	restoreStep("previous closed")
 
 	backup, reason, err := prepareRestored(ctx, dbPath, staged, prev)
@@ -1484,6 +1585,12 @@ func anyDBFileExists(path string) bool {
 // call goes on with the time stamp the journal files already have. Journal
 // files aside without a main file are kept as ".restore-failed-": under
 // ".restore-old-" they could be taken for such a cut-off copy.
+//
+// It makes no copy of the database for journal files without a main file. Those
+// that may hold changes of the database in use are kept by keepJournalsAside
+// instead, on a start (recoverJournalAfterRollback) and before a restore
+// (keepUnstampedJournals). What comes here is a -shm alone, or files of a
+// database that had no main file when the restore began.
 func keepLeftovers(dbPath string, now time.Time) (dbCopy, error) {
 	aside := dbPath + asideSuffix
 	var present []string

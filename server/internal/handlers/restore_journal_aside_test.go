@@ -229,9 +229,7 @@ func TestKeepingJournalAsideFails(t *testing.T) {
 				if copies, err := listCopies(dbPath, expiringKinds...); err != nil || len(copies) != 0 {
 					t.Errorf("copies that expire: %+v, %v", copies, err)
 				}
-				if got := noticesOf(t, dbPath); len(got) != 0 {
-					t.Errorf("notices %+v, want none", got)
-				}
+				assertNotKept(t, noticesOf(t, dbPath), dbPath+".restore-old-wal")
 
 				renameFile, keepDatabaseCopy = worksRename, worksCopy
 				if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
@@ -267,9 +265,7 @@ func TestKeepingJournalAsideGetsRenamedFilesBack(t *testing.T) {
 	}
 	assertFolder(t, filepath.Dir(dbPath), state)
 	assertFiles(t, map[string]string{dbPath: before, dbPath + asideSuffix + "-wal": wal})
-	if got := noticesOf(t, dbPath); len(got) != 0 {
-		t.Errorf("notices %+v, want none", got)
-	}
+	assertNotKept(t, noticesOf(t, dbPath), dbPath+asideSuffix+"-wal")
 }
 
 // A journal file cannot be renamed, and the one that already has its time stamp
@@ -520,9 +516,7 @@ func TestKeepingJournalAsideNextToLinkFails(t *testing.T) {
 				}
 				assertFolder(t, linkDir, links)
 				assertFolder(t, targetDir, targets)
-				if got := noticesOf(t, link); len(got) != 0 {
-					t.Errorf("notices %+v, want none", got)
-				}
+				assertNotKept(t, noticesOf(t, link), link+asideSuffix+"-wal")
 
 				renameFile, keepDatabaseCopy = worksRename, worksCopy
 				if err := RecoverInterruptedRestore(link, expiryNow); err != nil {
@@ -548,9 +542,8 @@ func TestKeepingJournalAsideCutOffAfterCopy(t *testing.T) {
 	lone := filepath.Join(filepath.Dir(dbPath), restoreAsideName(expiryNow))
 	writeFiles(t, map[string]string{lone: before})
 
-	if got := noticesOf(t, dbPath); len(got) != 0 {
-		t.Errorf("notices for a copy without a journal: %+v", got)
-	}
+	// Only the journal, which is still aside; the copy alone is none.
+	assertNotKept(t, noticesOf(t, dbPath), dbPath+asideSuffix+"-wal")
 	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
 		t.Fatal(err)
 	}

@@ -56,10 +56,14 @@ var (
 	// restoreOldKind: the files of a previous database that a restore had
 	// moved aside and replaced, but not deleted (keepLeftovers).
 	restoreOldKind = copyKind{what: "previous database left by a restore", infix: asideSuffix + "-", fullName: true, layout: copyStampLayout}
-	// restoreFailedKind: journal files of a restored database whose switch
-	// was cut off (movePreviousBack), or found aside without a database
-	// (keepLeftovers), or found next to a link and taken over, and then also
-	// the database from before that (dbpkg.TakeOverLinkJournal).
+	// restoreFailedKind: journal files without a copy of the database: those of
+	// a restored database whose switch was cut off (movePreviousBack), a -shm
+	// alone that was not put back (keepJournalsAside, or keepLeftovers in a
+	// restore), and those aside without a main file in a restore that found no
+	// database to copy (keepLeftovers). Also a journal found next to a link and
+	// taken over, with the database file from before that
+	// (dbpkg.TakeOverLinkJournal). All others that are aside without a main file
+	// are of the restoreAsideKind.
 	restoreFailedKind = copyKind{what: "files kept out of the way", infix: dbpkg.KeptJournalInfix, fullName: true, layout: copyStampLayout}
 	// restoreAsideKind: journal files that were aside without a database and
 	// were not put back next to the one in use, and the copy of that database

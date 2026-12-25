@@ -37,7 +37,8 @@ const LAST_BACKUP_KEY = 'lastBackupDate';
 /** Error codes of the restore endpoint that have their own message. */
 const RESTORE_ERROR_CODES = [
     'BACKUP_INVALID', 'BACKUP_TOO_LARGE', 'BACKUP_NOT_SQLITE', 'BACKUP_CORRUPT', 'BACKUP_TOO_NEW',
-    'RESTORE_COPY_FAILED', 'RESTORE_FAILED', 'RESTORE_SYNC_BUSY', 'RESTORE_DATABASE_SWITCHED',
+    'RESTORE_COPY_FAILED', 'RESTORE_JOURNAL_NOT_KEPT', 'RESTORE_FAILED', 'RESTORE_SYNC_BUSY',
+    'RESTORE_DATABASE_SWITCHED',
 ];
 
 /** A sync run did not end in time, so the database was not switched. */

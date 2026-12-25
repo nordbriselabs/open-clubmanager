@@ -455,7 +455,7 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or found aside without a main file and not belonging to `club.db` (`keepLeftovers`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`, or `keepLeftovers` in a restore), or found aside without a main file by a restore while there was no `club.db` to copy (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>` | `db.TakeOverLinkJournal`: the database file from before it got that journal | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | `keepJournalsAside`: journal files found aside without a main file and not put back next to `club.db`. Next to a link they are named after the link | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>` | `keepJournalsAside`: the database file as it was when the journal files of that stamp were not put back. Always next to the database itself, never next to a link | 30 days |
@@ -611,6 +611,15 @@ states before it opens the database:
     either, the copy stays with it, so that it does not lie there without a
     notice. If the start is cut off after the copy, the copy stays alone and
     expires.
+  - **Before a restore.** A restore replaces the only database file these journal
+    files fit to. So if some are still aside, next to `club.db` or next to the
+    configured link, it first does the same (`keepUnstampedJournals`). If the copy
+    or a rename fails again, the restore ends with `RESTORE_JOURNAL_NOT_KEPT`
+    before anything is moved, closed or replaced. The database is usually open
+    then, so the copy lacks what is still in its own `-wal`; that is in the
+    `.pre-restore-` copy. On Unix, closing a handle of an open database would drop
+    the locks of SQLite, so the handle stays open until the database is closed
+    (`db.KeepOpenDatabase`).
   - **A `-shm` alone** holds no changes. If it cannot come back because the
     database has journal files of its own, it is renamed to
     `club.db.restore-failed-<stamp>-shm` and expires; no copy of the database is
@@ -629,13 +638,19 @@ states before it opens the database:
     `club.db.restore-aside-<stamp>` is `aside`, `club.db.restore-failed-<stamp>`
     with a `-wal` next to a link is `takenOver` (`db.TakeOverLinkJournal`). Each
     notice has an `id`, the file name of the copy without its folder, absolute
-    paths of the files, and the time from which they are deleted. It reads only
-    file names, so it answers the same after every start until the files expire.
+    paths of the files, and the time from which they are deleted. Journal files
+    that could not be kept yet are listed first, in one notice of the kind
+    `notKept`: a `-wal` or `-journal` under `.restore-old` without a main file
+    aside, next to the database or the configured link. It has no such time, since
+    these files do not expire, and its `id` is `club.db.restore-old`. The answer
+    needs only file names, so it is the same after every start until the files
+    expire.
     The UI shows it above every page (`KeptJournalsBanner`); closing the notice
     touches no file and is remembered on that computer in `localStorage` under
     the `id` only, never a path, and forgotten once the server no longer names
-    the notice. Journal files without a copy of the database file, as earlier
-    versions and `movePreviousBack` leave them, are not listed.
+    the notice. A closed `notKept` notice is not remembered and comes back after a
+    restart. Journal files with a stamp but without a copy of the database file, as
+    earlier versions and `movePreviousBack` leave them, are not listed.
 - both: the switch is finished, sync state included
   (`docs/sync-protocol.md` §8.4). `club.db` is used. `club.db.restore-old` is a
   leftover: it is renamed to `club.db.restore-old-<stamp>` with the time of this

@@ -93,6 +93,11 @@
             "title": "Änderungen aus einer Journaldatei übernommen",
             "text": "Neben dem Link zur Datenbank lag eine Journaldatei. Open ClubManager hat ihre Änderungen in die Datenbank übernommen und vorher eine Kopie der Datenbank angelegt. Prüfe, ob deine Daten stimmen. Fehlt etwas oder siehst du einen falschen Stand, gib nichts Neues ein, schließe Open ClubManager und kopiere diese Dateien auf ein verschlüsseltes Laufwerk. Sie sind nicht verschlüsselt und enthalten Mitglieder- und Bankdaten:"
         },
+        "notKept": {
+            "title": "Letzte Änderungen sind noch nicht gesichert",
+            "text": "Nach einem abgebrochenen Einspielen liegt eine Journaldatei der Datenbank beiseite. Darin können deine letzten Änderungen stecken. Open ClubManager konnte sie noch nicht zusammen mit einer Kopie der Datenbank aufheben, etwa weil der Speicherplatz nicht reicht, und arbeitet ohne sie weiter. Lösche und verschiebe diese Dateien nicht. Sie sind nicht verschlüsselt und können Mitglieder- und Bankdaten enthalten:",
+            "next": "Schaffe freien Speicherplatz auf dem Laufwerk der Datenbank und starte Open ClubManager neu. Gib bis dahin möglichst nichts Neues ein. Mehr dazu steht im Handbuch unter „Einstellungen“ im Abschnitt „Automatisch angelegte Kopien“."
+        },
         "retention": "Open ClubManager löscht diese Dateien beim ersten Start ab dem {{date}}. Wie es weitergeht, steht im Handbuch unter „Einstellungen“ im Abschnitt „Automatisch angelegte Kopien“."
     },
     "header": {
@@ -563,6 +568,7 @@
                 "BACKUP_CORRUPT": "Die Sicherung ist beschädigt und kann nicht eingespielt werden. Die aktuellen Daten bleiben unverändert.",
                 "BACKUP_TOO_NEW": "Die Sicherung stammt aus einer neueren Version von Open ClubManager. Bitte aktualisieren Sie zuerst die App. Die aktuellen Daten bleiben unverändert.",
                 "RESTORE_COPY_FAILED": "Die aktuelle Datenbank konnte nicht gesichert werden, daher wurde nichts eingespielt. Bitte prüfen Sie den freien Speicherplatz.",
+                "RESTORE_JOURNAL_NOT_KEPT": "Neben der Datenbank liegt eine Journaldatei, in der letzte Änderungen stecken können. Sie konnte nicht zusammen mit einer Kopie der Datenbank aufgehoben werden, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte schaffen Sie freien Speicherplatz, starten Sie die App neu und spielen Sie die Sicherung erneut ein.",
                 "RESTORE_FAILED": "Die Sicherung konnte nicht eingespielt werden. Die bisherige Datenbank ist weiterhin aktiv.",
                 "RESTORE_SYNC_BUSY": "Die Synchronisierung läuft noch, daher wurde nichts eingespielt. Die aktuellen Daten bleiben unverändert. Bitte versuchen Sie es später erneut.",
                 "RESTORE_DATABASE_SWITCHED": "Während des Einspielens wurde die Datenbank gewechselt, daher wurde nichts eingespielt. Keine Datenbank wurde verändert. Bitte spielen Sie die Sicherung erneut ein."
