@@ -1377,7 +1377,7 @@ components:
           description: Received changes waiting for a row they reference.
         incompleteAreas:
           type: integer
-          description: Readable areas without a verified starting snapshot yet.
+          description: Readable areas that are not complete yet. They have no verified starting snapshot, wait for a rebuild or for changes the invitation names, or lack changes this device sent before its database was restored.
         clockWarnings:
           type: integer
           description: Devices whose changes carried a clock far ahead of this device's clock.

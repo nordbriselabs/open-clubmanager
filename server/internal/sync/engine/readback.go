@@ -35,9 +35,10 @@ import (
 var ErrOwnChangesMissing = fmt.Errorf("%w: changes this device sent before its database was restored are missing", ErrScopeNotStarted)
 
 // ErrSnapshotOwed: this device read own changes back after a restore and could
-// not yet write the snapshot that holds them (owedSnapshot). The newest one in
-// the folder may be its own from before, without them. It is an
-// ErrScopeNotStarted: the next sync that can write the snapshot resolves it.
+// not yet write the snapshot that holds them (owedSnapshot), or a snapshot it
+// wrote is not in the folder yet (queuedSnapshot). The newest one in the folder
+// may be its own from before, without them. It is an ErrScopeNotStarted: the
+// next sync that can write and upload the snapshot resolves it.
 var ErrSnapshotOwed = fmt.Errorf("%w: a snapshot with the changes this device read back after its database was restored has to be written first", ErrScopeNotStarted)
 
 // heldOwn is the number of own segments of a stream whose changes the history
@@ -198,11 +199,36 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 // starts (ADR 0005, section 2). The next snapshot this device writes sets that
 // right (writePeriodic). Until then the scope is due, whatever snapshotDue says,
 // and a snapshot with the same positions in the folder does not count as the
-// same (wroteSame).
+// same (wroteSame). Writing it clears the mark; until it is uploaded,
+// queuedSnapshot stands for it.
 func (e *Engine) owedSnapshot(ctx context.Context, s db.Scope) (bool, error) {
 	var owed bool
 	err := e.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ? AND scope = ? AND snapshot_owed = 1)`, e.self(), s).Scan(&owed)
 	return owed, err
+}
+
+// queuedSnapshot reports whether a snapshot of scope s that this device wrote
+// still waits for upload. The debt of owedSnapshot is cleared in the
+// transaction that queues its snapshot, so until that file is in the folder
+// the newest one there may still be the incomplete one: scopeStart treats the
+// scope as owed meanwhile. A restore keeps the queued files of both databases.
+func (e *Engine) queuedSnapshot(ctx context.Context, s db.Scope) (bool, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT path FROM sync_uploads`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	self := e.self()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return false, err
+		}
+		if en, ok := layout.Parse(path); ok && en.Kind == layout.KindSnapshot && en.Scope == s && en.DeviceID == self {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // heldSeqs returns the seqs of this device's own stream of scope s whose

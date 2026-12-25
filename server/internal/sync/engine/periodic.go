@@ -509,7 +509,8 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			}
 		}
 		// This one holds what was read back (owedSnapshot): snapshotKey lets none
-		// be written while own changes are missing.
+		// be written while own changes are missing. Until it is in the folder,
+		// the file in sync_uploads stands for the debt (queuedSnapshot).
 		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 0 WHERE device_id = ? AND scope = ? AND snapshot_owed = 1`, dev.ID, s); err != nil {
 			return err
 		}

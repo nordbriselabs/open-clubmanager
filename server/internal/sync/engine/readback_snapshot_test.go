@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -143,6 +145,119 @@ func TestOwedSnapshotSurvivesRestartAndRestore(t *testing.T) {
 	converged(t, nil, a, b)
 }
 
+// The debt also comes back with a backup that holds it when the replaced
+// database had already paid it: carrying over the own position leaves the
+// column of the backup alone. One more snapshot is written; none is skipped.
+func TestOwedSnapshotInTheBackupStaysOwed(t *testing.T) {
+	mem, a, b, _ := restored(t)
+	a.staleSnapshot()
+	func() {
+		defer a.eng.withKeys()()
+		rep := &Report{}
+		if err := a.eng.readBack(ctx, a.club.Chain(), rep); err != nil || rep.ReadBack != 2 {
+			t.Fatalf("read back %d: %v", rep.ReadBack, err)
+		}
+	}()
+	marked := a.backupOf()
+	if rep := a.sync(); !slices.Contains(rep.Snapshots, core) || a.owed() {
+		t.Fatalf("the owed snapshot was not written: %v", rep.Snapshots)
+	}
+	before := snapshotCount(t, mem)
+
+	a.mustRestore(marked)
+	if !a.owed() {
+		t.Fatal("the debt of the backup was dropped by the restore")
+	}
+	if rep := a.sync(); !slices.Contains(rep.Snapshots, core) || a.owed() || snapshotCount(t, mem) != before+1 {
+		t.Errorf("no snapshot after the restore: %v", rep.Snapshots)
+	}
+	if rep := a.sync(); len(rep.Snapshots) != 0 {
+		t.Errorf("wrote the same snapshot again: %v", rep.Snapshots)
+	}
+	converged(t, nil, a, b)
+}
+
+// The debt survives a restore of a backup without a club: it is remembered
+// with the other marks (sync_restore_marks), only for the stream that has it,
+// and set again when a backup of the club is restored after that.
+func TestOwedSnapshotIsRememberedAcrossABackupWithoutClub(t *testing.T) {
+	mem := transport.NewMemory()
+	a, b := newNode(t, "a", mem), newNode(t, "b", mem)
+	blank := a.backupOf()
+	a.create()
+	a.admit(b, acl.RoleBoard)
+	a.member(1, "Anna", "A")
+	syncAll(a, b)
+	older, again := a.backupOf(), a.backupOf()
+	a.member(2, "Bert", "B")
+	syncAll(a, b)
+	a.mustRestore(older)
+	a.staleSnapshot()
+	before := snapshotCount(t, mem)
+	func() {
+		defer a.eng.withKeys()()
+		rep := &Report{}
+		if err := a.eng.readBack(ctx, a.club.Chain(), rep); err != nil || rep.ReadBack != 1 {
+			t.Fatalf("read back %d: %v", rep.ReadBack, err)
+		}
+	}()
+	// A second own stream, which owes nothing.
+	a.exec(`INSERT INTO sync_streams (device_id, scope, seq, hash, status) VALUES (?, ?, 0, NULL, ?) ON CONFLICT DO NOTHING`, a.dev.ID, db.ScopeFinance, StatusOK)
+
+	// The database without a club takes the place of a's; no club is opened on it.
+	prev, err := club.ReadPreviousSyncState(ctx, a.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := db.Open(ctx, blank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { empty.Close() })
+	if reason, err := club.CarryOverSyncState(ctx, empty, prev); err != nil || reason != "" {
+		t.Fatalf("restore of the database without a club: %q, %v", reason, err)
+	}
+	a.conn = empty
+	var raw string
+	if err := a.conn.QueryRow(`SELECT marks FROM sync_restore_marks WHERE id = 1`).Scan(&raw); err != nil {
+		t.Fatalf("remembered marks: %v", err)
+	}
+	var marks struct {
+		Streams []map[string]any `json:"streams"`
+	}
+	if err := json.Unmarshal([]byte(raw), &marks); err != nil {
+		t.Fatal(err)
+	}
+	owing, others := 0, 0
+	for _, s := range marks.Streams {
+		v, has := s["snapshot_owed"]
+		switch {
+		case s["scope"] == string(core) && v == true:
+			owing++
+		case !has:
+			others++
+		default:
+			t.Errorf("stream %v remembered with snapshot_owed %v", s["scope"], v)
+		}
+	}
+	if owing != 1 || others == 0 {
+		t.Fatalf("remembered %d owing streams and %d others: %s", owing, others, raw)
+	}
+
+	// The same backup as before, which knows of no debt.
+	a.mustRestore(again)
+	if !a.owed() {
+		t.Fatal("the remembered debt was not set on the restored club")
+	}
+	if a.count(`SELECT COUNT(*) FROM sync_streams WHERE device_id = ? AND scope != ? AND snapshot_owed = 1`, a.dev.ID, core) != 0 {
+		t.Error("a stream that owed nothing owes a snapshot now")
+	}
+	if rep := a.sync(); rep.ReadBack != 1 || !slices.Contains(rep.Snapshots, core) || a.owed() || snapshotCount(t, mem) != before+1 {
+		t.Errorf("no snapshot replaces the incomplete one: %+v", rep)
+	}
+	converged(t, nil, a, b)
+}
+
 // While the device cannot write the snapshot it owes, it stays owed, and
 // nothing is written meanwhile.
 func TestOwedSnapshotWaitsUntilItCanBeWritten(t *testing.T) {
@@ -224,6 +339,100 @@ func TestApprovalWritesTheOwedSnapshotFirst(t *testing.T) {
 	if n := snapshotCount(t, mem); n != len(stale)+1 {
 		t.Errorf("%d snapshots, want %d", n, len(stale)+1)
 	}
+}
+
+// The owed snapshot is written but its upload fails, so the folder still holds
+// only the incomplete one. An approval then uploads the waiting file first and
+// fails while it cannot, also after a restart: it never names the old one.
+func TestApprovalWaitsForTheQueuedOwedSnapshot(t *testing.T) {
+	mem, a, _, _ := restored(t)
+	a.staleSnapshot()
+	stale := a.snapshotsBy(core, a.dev.ID)
+	before := snapshotCount(t, mem)
+	ft := &failingCreate{Transport: mem, fail: "snapshots/"}
+	a.eng.Tr = ft
+	a.refresh()
+	rep, err := a.eng.Sync(ctx)
+	if err != nil || rep.UploadErr == nil || rep.ReadBack != 2 || !slices.Contains(rep.Snapshots, core) {
+		t.Fatalf("sync: %+v, %v", rep, err)
+	}
+	if snapshotCount(t, mem) != before || a.count(`SELECT COUNT(*) FROM sync_uploads`) != 1 {
+		t.Fatal("the snapshot is not waiting for upload")
+	}
+	for _, restart := range []bool{false, true} {
+		if restart {
+			a.eng = New(a.conn, a.club, a.tr)
+			a.eng.Tr = ft
+		}
+		sc, err := a.startOf(core, a.club.Chain())
+		if !errors.Is(err, ErrSnapshotOwed) || !errors.Is(err, ErrScopeNotStarted) {
+			t.Fatalf("start while the snapshot waits (restart %v): %+v, %v", restart, sc, err)
+		}
+	}
+	if snapshotCount(t, mem) != before || a.count(`SELECT COUNT(*) FROM sync_uploads`) != 1 {
+		t.Fatal("the waiting snapshot was dropped or another one written")
+	}
+
+	ft.fail = ""
+	sc, err := a.startOf(core, a.club.Chain())
+	if err != nil || sc.Snapshot == nil {
+		t.Fatalf("start once the folder takes the file: %+v, %v", sc, err)
+	}
+	if slices.Contains(stale, sc.Snapshot.Path) {
+		t.Errorf("the approval names %s, written before the changes were read back", sc.Snapshot.Path)
+	}
+	if n := snapshotCount(t, mem); n != before+1 || a.count(`SELECT COUNT(*) FROM sync_uploads`) != 0 {
+		t.Errorf("%d snapshots, want %d", n, before+1)
+	}
+	if rep := a.sync(); len(rep.Snapshots) != 0 {
+		t.Errorf("wrote the same snapshot again: %v", rep.Snapshots)
+	}
+}
+
+// The same when the approval itself writes the owed snapshot and cannot upload
+// it: the next approval does not fall back to the incomplete one, and the new
+// device starts from the corrected one.
+func TestSecondApprovalAfterFailedUploadOfTheOwedSnapshot(t *testing.T) {
+	mem, a, b, _ := restored(t)
+	a.staleSnapshot()
+	stale := a.snapshotsBy(core, a.dev.ID)
+	before := snapshotCount(t, mem)
+	c := newNode(t, "c", mem)
+	safety := a.request(c, acl.RoleBoard)
+	func() {
+		defer a.eng.withKeys()()
+		if err := a.eng.readBack(ctx, a.club.Chain(), &Report{}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	ft := &failingCreate{Transport: mem, fail: "snapshots/"}
+	a.eng.Tr = ft
+	if _, err := a.eng.Approve(ctx, c.dev.ID, safety); err == nil {
+		t.Fatal("approved although the owed snapshot could not be uploaded")
+	}
+	if snapshotCount(t, mem) != before {
+		t.Fatal("a snapshot reached the folder")
+	}
+	if _, err := a.eng.Approve(ctx, c.dev.ID, safety); !errors.Is(err, ErrSnapshotOwed) {
+		t.Fatalf("second approval while the snapshot waits: %v", err)
+	}
+
+	ft.fail = ""
+	if _, err := a.eng.Approve(ctx, c.dev.ID, safety); err != nil {
+		t.Fatal(err)
+	}
+	cp := a.finish(c)
+	if sc := cp.Scopes[core]; sc.Snapshot == nil || slices.Contains(stale, sc.Snapshot.Path) {
+		t.Errorf("the checkpoint names %+v, not the corrected snapshot", sc.Snapshot)
+	}
+	if n := snapshotCount(t, mem); n != before+1 {
+		t.Errorf("%d snapshots, want %d", n, before+1)
+	}
+	syncAll(a, b, c)
+	if !c.hasMember(2) || !c.hasMember(3) {
+		t.Error("the new device lacks the changes the incomplete snapshot lacked")
+	}
+	converged(t, []db.Scope{core}, a, b, c)
 }
 
 // If an own segment cannot be read back, a change of it that the backup still

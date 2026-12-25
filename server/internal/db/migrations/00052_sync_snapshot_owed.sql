@@ -11,8 +11,9 @@
 --
 -- sync_streams.snapshot_owed is set on a stream of this device in the
 -- transaction that applies a segment read back, and cleared in the one that
--- queues the next snapshot of the scope this device writes. A restore keeps it
--- from both databases. Streams from before this migration owe nothing: whether
+-- queues the next snapshot of the scope this device writes; while that file
+-- waits in sync_uploads, it stands for the debt. A restore keeps it from both
+-- databases. Streams from before this migration owe nothing: whether
 -- one of them was read back is not known, and no released version did that.
 
 -- +goose Up

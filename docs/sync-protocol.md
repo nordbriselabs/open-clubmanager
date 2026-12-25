@@ -776,10 +776,18 @@ reads them back:
   that allows it ([§15.1](#151-snapshots), "Periodic snapshots"), also when the
   thresholds are not reached and a snapshot of its own with the same frontiers
   and ACL version is in the folder. The mark is cleared in the transaction that
-  queues the snapshot, so exactly one is written. Until then the device MUST NOT
-  name a snapshot in an enrollment checkpoint without writing the owed one
-  first; if it cannot, the approval fails before anything is written. A restore
-  keeps the mark of both databases.
+  queues the snapshot for upload, so exactly one is written. The debt ends only
+  when that file is in the folder: while a snapshot of the scope that this
+  device wrote still waits for upload (`sync_uploads`), after a failed upload or
+  when the app stopped in between, the scope counts as owed as well. Before the
+  device names a snapshot of the scope in an enrollment checkpoint, it MUST
+  upload such a waiting file, and write and upload an owed snapshot. If it
+  cannot, the approval fails before anything is written (`SCOPE_NOT_STARTED`),
+  for as long as that lasts: a device that cannot write a snapshot of the scope
+  (a stream of the scope waits or is quarantined, a rebuild is pending, or
+  another condition of [§15.1](#151-snapshots)) admits no device that may read
+  it meanwhile. A restore keeps the mark and the waiting files of both
+  databases.
 - If a file or key is missing, a hash does not fit or a segment does not count,
   nothing local is dropped. The scope stays incomplete, also in the sync status,
   and the next run tries again. Meanwhile the device MUST NOT write a snapshot
@@ -798,7 +806,9 @@ starts from the oldest valid snapshot and replays every segment. Another admin
 device cannot tell it from a complete one, so until its author has synced with
 this version, an approval by another admin device may still name it. A device
 that restored a database holding all changes after an older app version wrote
-such a snapshot reads nothing back and owes nothing. Compaction
+such a snapshot reads nothing back and owes nothing. Nothing notices when the
+corrected snapshot is removed from the folder later: the incomplete one is then
+the newest again. Compaction
 ([§15.2](#152-compaction)) is not implemented; its replay check has to refuse
 such a snapshot as a base.
 

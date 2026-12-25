@@ -13,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -147,6 +148,21 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	if slices.Contains(missing, s) {
 		return none, &ScopeNotReadyError{Scope: s, Err: ErrOwnChangesMissing}
+	}
+	// A snapshot of this device that is written but not in the folder may be the
+	// one that replaces an incomplete one there: the debt is cleared when it is
+	// queued (writePeriodic), and pinNewest reads only the folder. So it is
+	// uploaded first, and while it waits the scope has no start.
+	if waiting, err := e.queuedSnapshot(ctx, s); err != nil {
+		return none, err
+	} else if waiting {
+		// Why it failed does not matter here: the next sync reports it.
+		_, _ = replica.Upload(ctx, e.DB, e.Tr)
+		if waiting, err = e.queuedSnapshot(ctx, s); err != nil {
+			return none, err
+		} else if waiting {
+			return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotOwed}
+		}
 	}
 	// The newest snapshot may be one of this device that lacks changes it read
 	// back since (owedSnapshot): the new device would start without them. Only
