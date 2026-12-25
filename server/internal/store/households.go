@@ -331,7 +331,7 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers [
 	if in.PayerID != nil {
 		source = *in.PayerID
 	}
-	if err := shareHouseholdData(w, source, now, withoutBank(allScopes)); err != nil {
+	if err := shareHouseholdData(w, source, now, allScopes, nil); err != nil {
 		return err
 	}
 	if in.PayerID == nil {
@@ -343,7 +343,8 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers [
 // copyPayerBank gives the bank details of payer to takers. Saving a household
 // must not erase bank details: without an IBAN there is no account to take
 // over, and a taker who already has the account keeps what only they have
-// about it, e.g. the mandate date.
+// about it, e.g. the mandate date. For one that cannot be read see
+// shareMandateDate.
 func copyPayerBank(w *writer, payer string, takers []string, now string) error {
 	details, err := liveColumns(w, "member_bank_details", payer, BankColumns...)
 	if err != nil {
@@ -366,11 +367,27 @@ func copyPayerBank(w *writer, payer string, takers []string, now string) error {
 				}
 			}
 		}
+		shareMandateDate(set, own)
 		if err := copyBank(w, t, set, now); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// shareMandateDate decides about the mandate date in set, bank details that a
+// member with the stored ones own takes over from another member. A date that
+// cannot be read says nothing: it is not passed on, own keeps its date. One in
+// own is only replaced by a readable one (keepUnreadableDates).
+func shareMandateDate(set, own row) {
+	const col = "sepa_mandate_date"
+	if set[col] == "" {
+		set[col] = nil
+	}
+	if set[col] != nil && !readableDate(set[col]) {
+		set[col] = own[col]
+	}
+	keepUnreadableDates(set, own, col)
 }
 
 // DeleteHousehold tombstones a household and its memberships; the members
@@ -407,10 +424,12 @@ func (s *Store) HouseholdPayer(ctx context.Context, memberID string) (*MemberRef
 
 // shareHouseholdData copies the address and/or bank details of source to the
 // other members of its household, as far as the household shares them and
-// their scope is writable. A mandate date that cannot be read counts as none:
-// that of source is not passed on, and an empty one keeps that of the others
-// (keepUnreadableDates).
-func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool) error {
+// their scope is writable. changedBank lists the BankColumns that changed for
+// source: without any, no bank details are copied. A new or cleared IBAN takes
+// all details to everybody. Otherwise only the changed ones go to the members
+// with the same IBAN, because they belong to that account; without an IBAN
+// there is none. For a mandate date that cannot be read see shareMandateDate.
+func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool, changedBank []string) error {
 	var hid string
 	var addr, bank int
 	err := w.QueryRowContext(w.ctx, `SELECT h.id, h.share_address, h.share_bank FROM household_members hm
@@ -425,7 +444,7 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 	if !writable(db.ScopeMembersContact) {
 		addr = 0
 	}
-	if !writable(db.ScopeMembersBank) {
+	if len(changedBank) == 0 || !writable(db.ScopeMembersBank) {
 		bank = 0
 	}
 	if addr == 0 && bank == 0 {
@@ -468,16 +487,24 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 		if err != nil {
 			return err
 		}
-		if !readableDate(details["sepa_mandate_date"]) {
-			details["sepa_mandate_date"] = nil
+		iban := canonicalBank(details)["iban"]
+		newIBAN := slices.Contains(changedBank, "iban")
+		if newIBAN {
+			changedBank = BankColumns
 		}
 		for _, t := range targets {
-			own, err := liveColumns(w, "member_bank_details", t, "sepa_mandate_date")
+			own, err := liveColumns(w, "member_bank_details", t, BankColumns...)
 			if err != nil {
 				return err
 			}
-			set := maps.Clone(details)
-			keepUnreadableDates(set, own, "sepa_mandate_date")
+			if !newIBAN && (iban == nil || canonicalBank(own)["iban"] != iban) {
+				continue
+			}
+			set := maps.Clone(own)
+			for _, c := range changedBank {
+				set[c] = details[c]
+			}
+			shareMandateDate(set, own)
 			if err := copyBank(w, t, set, now); err != nil {
 				return err
 			}
