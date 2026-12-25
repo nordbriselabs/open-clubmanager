@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"maps"
 	"slices"
 	"time"
 
@@ -333,8 +332,8 @@ func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
 // An empty date keeps a stored one that cannot be read (keepUnreadableDates).
 //
 // In a household that shares them, the others get the address, and the bank
-// details if this save changes them. MemberInput.Expected keeps a save made
-// for an older state from bringing that state back.
+// details this save changes (shareHouseholdData). MemberInput.Expected keeps a
+// save made for an older state from bringing that state back.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
@@ -353,16 +352,13 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		if in.keepsAllBank() {
 			writable = withoutBank(writable)
 		}
-		// The household gets the bank details only when this save changes them.
-		// That has to be known before they are written.
-		shared := writable
+		// The household gets only bank details that this save changes. They have
+		// to be known before they are written.
+		var changedBank []string
 		if writable(db.ScopeMembersBank) {
-			changed, err := bankChanges(w, id, in)
-			if err != nil {
+			var err error
+			if changedBank, err = bankChanges(w, id, in); err != nil {
 				return err
-			}
-			if !changed {
-				shared = withoutBank(writable)
 			}
 		}
 		if writable(db.ScopeMembersCore) {
@@ -387,7 +383,7 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		if err := writeMemberParts(w, id, in, now, writable); err != nil {
 			return err
 		}
-		return shareHouseholdData(w, id, now, shared)
+		return shareHouseholdData(w, id, now, writable, changedBank)
 	})
 	if err != nil {
 		return Member{}, err
@@ -588,18 +584,26 @@ func canonicalBank(details row) row {
 	return bankColumns(in.Bank)
 }
 
-// bankChanges reports whether saving in changes the bank details of member id.
-// A missing row counts as empty details.
-func bankChanges(w *writer, id string, in MemberInput) (bool, error) {
+// bankChanges returns the BankColumns of member id that saving in changes;
+// another notation is no change (canonicalBank). A missing row counts as empty
+// details.
+func bankChanges(w *writer, id string, in MemberInput) ([]string, error) {
 	set, err := bankRow(w, id, in)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	stored, err := liveColumns(w, "member_bank_details", id, BankColumns...)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return !maps.Equal(canonicalBank(set), canonicalBank(stored)), nil
+	set, stored = canonicalBank(set), canonicalBank(stored)
+	var changed []string
+	for _, c := range BankColumns {
+		if set[c] != stored[c] {
+			changed = append(changed, c)
+		}
+	}
+	return changed, nil
 }
 
 // memberLink is one kind of link of a member input; nil ids leave the links

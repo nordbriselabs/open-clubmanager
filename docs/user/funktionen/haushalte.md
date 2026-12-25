@@ -40,7 +40,16 @@ Open ClubManager übernimmt die Bankdaten des Hauptzahlers (Kontoinhaber, IBAN, 
 
 Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle Bankdaten, wie sie sind. Das Speichern eines Haushalts löscht nie Bankdaten. Auch beim Umbenennen und beim Ausschalten bleiben sie unverändert.
 
-Ändert oder löscht ein Administrator oder Kassenwart bei eingeschalteter gemeinsamer Bankverbindung die Bankdaten **eines Mitglieds**, gilt das für den ganzen Haushalt. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
+Ändert oder löscht ein Administrator oder Kassenwart bei eingeschalteter gemeinsamer Bankverbindung die Bankdaten **eines Mitglieds**, kommt es auf die IBAN an:
+
+| Änderung am Mitglied | Was gilt für die anderen Mitglieder des Haushalts? |
+|---|---|
+| IBAN eingetragen, geändert oder gelöscht | Alle bekommen die Bankdaten dieses Mitglieds. Eine abweichende IBAN wird ersetzt. |
+| IBAN gleich, aber Kontoinhaber, BIC, Bank oder Mandatsdatum geändert | Nur Mitglieder mit **derselben IBAN** bekommen die geänderten Angaben. Bei allen anderen, auch bei denen ohne IBAN, bleiben die Bankdaten, wie sie sind. |
+
+Eine andere Schreibweise derselben IBAN, z. B. mit Leerzeichen, zählt nicht als Änderung. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
+
+Prüfe nach einer neuen IBAN bei allen betroffenen Mitgliedern das Mandat und das Mandatsdatum, bevor du den nächsten Lastschriftlauf startest.
 
 **Ohne das Recht, Bankdaten zu ändern** (z. B. als Schriftführer), kannst du einen Haushalt mit gemeinsamer Bankverbindung umbenennen, die Adresse teilen und andere Mitglieder als den Hauptzahler entfernen. Mitglieder hinzufügen und den Hauptzahler ändern kannst du erst, wenn du die gemeinsame Bankverbindung ausschaltest. Dabei bleiben alle Bankdaten erhalten. Danach wieder einschalten kann sie nur ein Administrator oder Kassenwart.
 
