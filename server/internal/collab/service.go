@@ -93,7 +93,7 @@ type Service struct {
 	dev      *identity.Device
 	club     *club.Club
 	engine   *engine.Engine
-	tr       *transport.LocalFolder
+	tr       *clubFolder
 	path     string
 	lastSync time.Time
 	lastErr  string
@@ -101,6 +101,9 @@ type Service struct {
 	lostOwn  int
 	badKeys  int
 	syncing  bool
+	// folderMissing is set if the open club's folder was not at its path at the
+	// last sync. The club stays open, so that people can go on working.
+	folderMissing bool
 	// busy counts sync runs and admin actions that use the club outside
 	// s.mu; paused is set while Pause waits for them to end. idle is
 	// signalled when busy drops or a pause ends.
@@ -248,7 +251,7 @@ func (s *Service) closeLocked() {
 	}
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
 	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
-	s.lastSync = time.Time{}
+	s.lastSync, s.folderMissing = time.Time{}, false
 	s.joinRejected, s.joinFailed = false, nil
 }
 
@@ -260,7 +263,7 @@ func (s *Service) dropClubLocked() {
 	}
 	s.club, s.engine, s.tr, s.path = nil, nil, nil, ""
 	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
-	s.lastSync = time.Time{}
+	s.lastSync, s.folderMissing = time.Time{}, false
 }
 
 // Unlock loads the device keys with the login password and opens the club.
@@ -391,7 +394,7 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 		}
 		return fmt.Errorf("collab: no storage location recorded: %w", ErrStorageMissing)
 	}
-	tr, err := transport.OpenLocalFolder(st.Path)
+	tr, err := openStoredFolder(st.Path)
 	if err != nil {
 		s.path = st.Path
 		return fmt.Errorf("%w: %v", ErrStorageMissing, err)
@@ -401,13 +404,14 @@ func (s *Service) openClubLocked(ctx context.Context) error {
 		_ = tr.Close()
 		return err
 	}
+	tr.pin(c.Genesis(), c.Head())
 	s.tr, s.club, s.path = tr, c, st.Path
 	s.engine = engine.New(s.conn, c, tr)
 	return nil
 }
 
 // adopt records a freshly joined or recovered club. Callers hold s.mu.
-func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFolder, path string) error {
+func (s *Service) adopt(ctx context.Context, c *club.Club, tr *clubFolder, path string) error {
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -426,7 +430,8 @@ func (s *Service) adopt(ctx context.Context, c *club.Club, tr *transport.LocalFo
 	if s.tr != nil && s.tr != tr {
 		_ = s.tr.Close()
 	}
-	s.club, s.tr, s.path = c, tr, path
+	tr.pin(c.Genesis(), c.Head())
+	s.club, s.tr, s.path, s.folderMissing = c, tr, path, false
 	s.engine = engine.New(s.conn, c, tr)
 	return nil
 }
@@ -453,16 +458,27 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			return s.Status(ctx)
 		}
 	}
-	c, eng := s.club, s.engine
+	c, eng, tr := s.club, s.engine, s.tr
 	s.syncing = true
 	s.busy++
 	s.mu.Unlock()
 
+	// While the club's folder is not at its path, nothing is read or written
+	// and every change stays where it waits (spec §18.2). A club blocked after a
+	// restore does not touch the folder at all.
+	var res *club.RefreshResult
+	var err error
+	if c.SyncBlocked() == "" {
+		tr.pin(c.Genesis(), c.Head())
+		err = tr.Check(ctx)
+	}
 	// Refresh the ACL and keys, then exchange data (spec §13: flush the
 	// outbox, upload, pull and apply). A joining device receives its
 	// enrollment checkpoint and pins it once its code was typed (ADR 0005);
 	// the engine exchanges nothing before that.
-	res, err := c.Refresh(ctx)
+	if err == nil {
+		res, err = c.Refresh(ctx)
+	}
 	if err == nil && c.Status() == club.StatusJoining && c.AwaitsCheckpoint() {
 		_, err = c.JoinStep(ctx)
 	}
@@ -534,9 +550,11 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			s.requests = reqs
 		}
 		s.lastErr = ""
-		if shown := joinSyncErrors(err, copyErr); shown != nil {
+		shown := joinSyncErrors(err, copyErr)
+		if shown != nil {
 			s.lastErr = shown.Error()
 		}
+		s.folderMissing = errors.Is(shown, ErrStorageMissing)
 		if err == nil {
 			s.lastSync = s.Now()
 			// The files stay in the folder: every refresh reports all of them.
@@ -811,7 +829,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	st.DeviceID = s.dev.ID
 	st.StoragePath = s.path
-	st.StorageError = s.club == nil && !recovering
+	st.StorageError = s.club == nil && !recovering || s.folderMissing
 	st.LastError, st.Syncing = s.lastErr, s.syncing
 	st.LostChanges, st.BadKeys = s.lostOwn, s.badKeys
 	st.IncompleteAreas = len(s.incomplete)

@@ -55,7 +55,7 @@ Oben in der Kopfzeile zeigt ein Symbol den Stand der Zusammenarbeit:
 |---|---|
 | **Alles synchronisiert** | Deine Änderungen sind im Ordner, die der anderen sind da. |
 | **Wird synchronisiert …** | Open ClubManager tauscht gerade Änderungen aus (automatisch alle 30 Sekunden). |
-| **Speicherort nicht erreichbar** | Der Ordner ist gerade nicht da (z. B. offline). Du kannst normal weiterarbeiten; deine Änderungen warten und werden später übertragen. |
+| **Speicherort nicht erreichbar** | Der Ordner ist gerade nicht da (z. B. offline). Du kannst normal weiterarbeiten; deine Änderungen warten und werden später übertragen. Die Meldung kommt auch, wenn der Ordner [verschoben oder umbenannt](#der-ordner-wurde-verschoben-oder-umbenannt) wurde. |
 | **Bitte ansehen** | Es gibt [Klärungsbedarf](konflikte.md), Beitrittsanfragen, eine Sicherheitswarnung zu [endgültigen Löschungen](loeschungen.md) oder zu [Geräten, die vielleicht zu viel lesen können](personen-geraete.md#warnung-ein-gerat-kann-vielleicht-zu-viel-lesen), oder ein anderes Problem. |
 | **Warte auf Bestätigung** | Du hast den Beitritt angefragt, der Vorstand muss noch zustimmen. |
 
@@ -69,6 +69,14 @@ Mit **Jetzt synchronisieren** stößt du den Austausch sofort an.
 
 !!! info "Wie schnell kommen Änderungen an?"
     Open ClubManager selbst schaut alle 30 Sekunden nach. Wie schnell eine Änderung im Ordner der anderen ankommt, hängt aber vom Sync-Programm eures Cloud-Anbieters ab – meist Sekunden bis wenige Minuten.
+
+### Der Ordner wurde verschoben oder umbenannt
+
+Open ClubManager sucht den Ordner eures Vereins immer am selben Pfad. Liegt er nicht mehr dort, oder liegt dort ein anderer Ordner, tauscht die App nichts aus und meldet **Speicherort nicht erreichbar**. Unter dem Symbol in der Kopfzeile steht der Pfad, an dem sie sucht.
+
+- **Verschiebe den Ordner an diesen Pfad zurück** oder gib ihm seinen alten Namen. Der Abgleich läuft dann von selbst weiter, und deine wartenden Änderungen werden übertragen.
+- **Legt dein Sync-Programm den Ordner selbst neu an**, etwa nach einer neuen Anmeldung, wartest du, bis es alle Dateien geladen hat. Die App erkennt euren Verein und macht dort weiter.
+- **Lösche den verschobenen Ordner nicht**, solange du nicht sicher bist, dass dein Sync-Programm vorher alles hochgeladen hatte. Sonst können Änderungen fehlen, die du kurz vor dem Verschieben gemacht hast.
 
 ## Gleichzeitige Änderungen
 

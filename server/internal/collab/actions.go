@@ -323,7 +323,7 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 	if err != nil {
 		return nil, err
 	}
-	tr, err := transport.OpenLocalFolder(dir)
+	tr, err := openChosenFolder(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +458,7 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 	if err != nil {
 		return err
 	}
-	tr, err := transport.OpenLocalFolder(dir)
+	tr, err := openChosenFolder(ctx, dir)
 	if err != nil {
 		return err
 	}
