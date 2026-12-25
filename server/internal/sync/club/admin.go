@@ -137,7 +137,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	recorded := false
 	defer func() {
 		if err != nil && recorded {
-			err = c.heldKeysError(err, head, next, jobs, root != nil)
+			err = c.heldKeysError(err, head, next, jobs)
 		}
 		wipeJobs(jobs)
 		for _, x := range extras {

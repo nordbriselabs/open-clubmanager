@@ -186,7 +186,10 @@ We accept the rest, but it is not only an accident:
 
 So already **the error of an aborted change** that wrote a current key for a new
 reader has to say: this device may have keys now, and the next change belongs on
-**this** computer. If that is not possible, section 5 gives the way out.
+**this** computer. If that is not possible, section 5 gives the way out. This includes
+the device the recovery kit is used on, if it was no reader: whoever enters the kit
+may not be the one who uses the device later. The app shows the device id with the
+names, because a device chooses its names itself.
 
 ### 5. Clubs that are already in this state
 

@@ -25,8 +25,8 @@ export default function KeyWarningAlert({ warning, fork, onDevices }: {
                 <>
                     <Typography sx={{ fontWeight: 600 }}>{t('collaboration.keyWarning.title')}</Typography>
                     <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 3 }}>
-                        {keyHolderNames(holders).map((line) => (
-                            <li key={line}><Typography variant="body2" sx={{ wordBreak: 'break-word' }}>{line}</Typography></li>
+                        {keyHolderNames(holders).map(({ id, text }) => (
+                            <li key={id}><Typography variant="body2" sx={{ wordBreak: 'break-word' }}>{text}</Typography></li>
                         ))}
                     </Box>
                     <Typography variant="body2" sx={{ mt: 0.5 }}>{t('collaboration.keyWarning.why')}</Typography>

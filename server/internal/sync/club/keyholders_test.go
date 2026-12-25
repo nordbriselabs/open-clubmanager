@@ -828,11 +828,62 @@ func TestAbortedChangeNamesHolders(t *testing.T) {
 		s.a.club.tr = &onACLCreate{Transport: s.mem, fn: sync.OnceFunc(func() { s.publish(y, y5) })}
 		named(t, s.a.role(s.b, acl.RoleTreasurer), acl.ErrLostConcurrent, asTreasurer(s.b.dev.ID)...)
 	})
+	// The version that won counts, not the one a's change followed: there the
+	// attempt's keys are not current any more, or b may have them.
+	for _, tc := range []struct {
+		name string
+		won  func(s *forkSetup, next *acl.ACL)
+		want []db.Scope
+	}{
+		{"lost to a new epoch", func(_ *forkSetup, next *acl.ACL) {
+			next.Epochs[finance]++
+			// Not the key a's attempt has for the same number.
+			next.KeyChecks[finance] = append(next.KeyChecks[finance], next.KeyChecks[bank][0])
+		}, []db.Scope{bank, contact}},
+		{"lost to a version that lets the device read", func(s *forkSetup, next *acl.ACL) {
+			next.Device(s.b.dev.ID).Role = acl.RoleTreasurer
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newForkSetup(t)
+			y := s.signed(s.c, s.base, 8, func(next *acl.ACL) { tc.won(s, next) })
+			y5 := s.rootSigned(y, 9)
+			s.a.club.tr = &onACLCreate{Transport: s.mem, fn: sync.OnceFunc(func() { s.publish(y, y5) })}
+			err := s.a.role(s.b, acl.RoleTreasurer)
+			s.a.mustFollow(y5)
+			want := []string{}
+			for _, sc := range tc.want {
+				want = append(want, string(sc)+" "+s.b.dev.ID)
+			}
+			named(t, err, acl.ErrLostConcurrent, want...)
+			s.a.wantHeld("as in the status", want...)
+		})
+	}
+	// Whoever enters the kit may not be the one who uses the device later.
 	t.Run("kit on this device", func(t *testing.T) {
 		s := newForkSetup(t)
 		s.b.club.tr = &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errAborted }}
 		_, err := s.b.club.Recover(ctx, s.kit, "", "", "")
+		want := append(asTreasurer(s.b.dev.ID), string(db.ScopeAdmin)+" "+s.b.dev.ID)
+		named(t, err, errAborted, want...)
+		s.b.wantHeld("as in the status", want...)
+	})
+	t.Run("kit on a board device", func(t *testing.T) {
+		s := newForkSetup(t)
+		fail(s, "acl/")
+		_, err := s.a.club.Recover(ctx, s.kit, "", "", "")
 		named(t, err, errAborted)
+	})
+	t.Run("kit on a new device", func(t *testing.T) {
+		s := newForkSetup(t)
+		d := newNode(t, "d", s.mem)
+		tr := &failBefore{Transport: s.mem, part: "acl/", fn: func(string) error { return errAborted }}
+		_, _, err := RecoverNew(ctx, d.conn, d.dev, tr, s.kit, "D", "PC", "")
+		var want []string
+		for _, sc := range db.Scopes {
+			want = append(want, string(sc)+" "+d.dev.ID)
+		}
+		named(t, err, errAborted, want...)
 	})
 }
 

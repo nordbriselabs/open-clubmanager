@@ -218,12 +218,16 @@ If changing a role or adding a device stops halfway, the keys for the device can
 
 The warning appears on board devices only. There, only accounts with the role **Administrator** see the device and the areas. Other accounts read that an administrator has to look after it.
 
+**Look at the ID in front of the name.** Each device states its person and device name itself when it joins, so one device can be called like another. The ID cannot be forged.
+
 1. **Stay at the computer that shows the warning.** Other board devices may not know about it.
 2. **Make the next change there:** repeat the interrupted change, change another role, add a device or remove one. If there is nothing to change, [use the emergency key](notfallschluessel.md#using-it) on this computer once more. After that the keys match the roles again, and the warning disappears.
 3. **If you do not know the device**, it may belong to an interrupted admission. Or someone put a file with an invented name into the folder: check who may write there.
 4. **If the warning stays**, something in the folder prevents the new keys. Take away unauthorised people's access to the folder, clear the obstacle [as when removing a device](#something-in-the-folder-prevents-the-removal), and repeat step 2 on the same computer.
 
 What was written before the new keys stays readable for the device.
+
+**If using the emergency key stops halfway**, the error message can also name the device you use it on. Use it there once more, and the device becomes a board device. If it was not one before, it shows no warning after the error message. If it is not to get access after all, remove another device that may see the areas on a board device, and add it again, as in the next paragraph.
 
 **If the computer that showed the warning is gone**, remove a device that may see the areas on another board device, and add it again. That always starts new keys. Read [Removing a device](#removing-a-device) first.
 

@@ -2,35 +2,20 @@ import React from 'react';
 import { Alert, Box, Chip, FormControlLabel, Paper, Radio, RadioGroup, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { AccessListBranch, AccessListFork, ClubDevice } from '../../api/collaboration';
-import { useRoleName } from './common';
+import { shownDeviceId, shownName, useRoleName } from './common';
 
 /** Author of a version signed with the recovery kit. */
 const ROOT = 'root';
 
-/** Longest name shown; a longer one ends in "…". */
-const MAX_NAME = 40;
-
-/**
- * Makes a name safe to show. The author of a branch chooses the names in it,
- * so characters that are invisible or change the direction of the text around
- * them (control, format, private and unassigned ones) are replaced by a
- * visible mark, and long names are cut.
- */
-function shown(name: string): string {
-    const chars = [...name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '\uFFFD').replace(/\s+/gu, ' ').trim()];
-    return chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME).join('')}…` : chars.join('');
-}
-
 /** A name from the access list, kept apart from the text around it. */
-const Name = ({ children }: { children: string }) => <bdi>{shown(children)}</bdi>;
+const Name = ({ children }: { children: string }) => <bdi>{shownName(children)}</bdi>;
 
-/** The whole device id in groups of four, to read out: only the id cannot be chosen freely. */
 function DeviceId({ id }: { id: string }) {
     const { t } = useTranslation();
     return (
         <Typography variant="caption" component="div" color="text.secondary">
             {t('collaboration.fork.deviceId')}{' '}
-            <Box component="span" sx={{ fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{id.match(/.{1,4}/g)?.join(' ')}</Box>
+            <Box component="span" sx={{ fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shownDeviceId(id)}</Box>
         </Typography>
     );
 }

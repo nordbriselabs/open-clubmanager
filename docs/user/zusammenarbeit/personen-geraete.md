@@ -218,12 +218,16 @@ Bricht das Ändern einer Rolle oder das Aufnehmen eines Geräts mittendrin ab, k
 
 Die Warnung erscheint nur auf Vorstandsgeräten. Gerät und Bereiche sehen dort nur Konten mit der Rolle **Administrator**. Andere Konten lesen, dass sich ein Administrator darum kümmern muss.
 
+**Achtet auf die Kennung vor dem Namen.** Personen- und Gerätenamen gibt jedes Gerät beim Beitritt selbst an, deshalb kann ein Gerät wie ein anderes heißen. Die Kennung lässt sich nicht fälschen.
+
 1. **Bleibt an dem Computer, der die Warnung zeigt.** Andere Vorstandsgeräte wissen vielleicht nichts davon.
 2. **Macht dort die nächste Änderung:** Wiederholt die abgebrochene Änderung, ändert eine andere Rolle, nehmt ein Gerät auf oder entfernt eines. Steht nichts an, [verwendet den Notfallschlüssel](notfallschluessel.md#verwenden) auf diesem Computer noch einmal. Danach passen die Schlüssel wieder zu den Rollen, und die Warnung verschwindet.
 3. **Kennt ihr das Gerät nicht**, gehört es vielleicht zu einer abgebrochenen Aufnahme. Oder jemand hat eine Datei mit einem erfundenen Namen in den Ordner gelegt: Prüft, wer dort schreiben darf.
 4. **Bleibt die Warnung**, verhindert etwas im Ordner die neuen Schlüssel. Entzieht unbefugten Personen den Zugriff auf den Ordner, beseitigt das Hindernis [wie beim Entfernen](#etwas-im-ordner-verhindert-das-entfernen) und wiederholt Schritt 2 auf demselben Computer.
 
 Was bis zu den neuen Schlüsseln geschrieben wurde, bleibt für das Gerät lesbar.
+
+**Bricht der Notfallschlüssel ab**, kann die Fehlermeldung auch das Gerät nennen, auf dem du ihn verwendest. Verwende ihn dort noch einmal, dann wird es ein Vorstandsgerät. War es noch keines, zeigt es nach der Fehlermeldung keine Warnung mehr. Soll es doch keinen Zugriff bekommen, entfernt auf einem Vorstandsgerät ein anderes Gerät, das die Bereiche sehen darf, und nehmt es neu auf, wie im nächsten Absatz.
 
 **Gibt es den Computer nicht mehr**, der die Warnung gezeigt hat, entfernt auf einem anderen Vorstandsgerät ein Gerät, das die Bereiche sehen darf, und nehmt es neu auf. Das beginnt immer neue Schlüssel. Lest vorher [Gerät entfernen](#gerat-entfernen).
 

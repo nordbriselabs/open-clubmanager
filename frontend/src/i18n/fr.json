@@ -1890,6 +1890,7 @@
             "meRemoved": "Dans cette liste, cet appareil est retiré. Si c'est la bonne, utilisez la clé de secours sur un appareil qui y a encore accès."
         },
         "people": {
+            "unnamedDevice": "Appareil",
             "roleLosesWrite": "Avec ce rôle, {{name}} pourrait modifier moins de données qu'actuellement ({{areas}}). Pour cela, il faut retirer l'appareil et l'inviter à nouveau, car avec une application modifiée il pourrait sinon continuer à utiliser ses anciens droits.",
             "earlierRole": "L'appareil « {{device}} » pouvait auparavant modifier plus de données qu'actuellement ({{areas}}). Si vous le retirez simplement, toutes ses modifications antérieures dans ces domaines seront perdues. L'étape suivante montre comment les conserver.",
             "adminRemoved": "Après le retrait, utilisez encore une fois la clé de secours (Collaboration → Emergency). C'est nécessaire pour tout appareil qui a eu un jour le rôle du comité. Si vous ne faites plus confiance à {{name}} ou si l'appareil a disparu, bloquez son accès au dossier avant d'utiliser la clé de secours.",
@@ -2013,7 +2014,7 @@
             "unchecked": "Lors de la dernière modification de rôles ou d'appareils, l'application n'a pas pu vérifier dans le dossier si un appareil a des clés qu'il ne doit pas avoir. Domaines concernés : {{areas}}. Vérifiez d'abord que le dossier est accessible et que le programme de synchronisation a terminé.",
             "fix": "La prochaine modification de rôles ou d'appareils corrige cela si vous la faites sur cet ordinateur. S'il n'y a rien à modifier, utilisez ici encore une fois la clé de secours. Les autres ordinateurs ne sont peut-être pas au courant. Ce qui a été écrit jusque-là reste lisible pour l'appareil.",
             "fixFork": "La clé de secours doit d'abord décider quelle liste d'appareils s'applique. Utilisez-la si possible sur cet ordinateur, car cela corrige aussi cet avertissement. Les autres ordinateurs ne sont peut-être pas au courant.",
-            "failed": "Attention : ces appareils peuvent peut-être lire maintenant de nouvelles données qu'ils n'ont pas le droit de voir : {{devices}}. La prochaine modification de rôles ou d'appareils corrige cela si vous la faites sur cet ordinateur. Les autres ordinateurs ne sont peut-être pas au courant."
+            "failed": "Attention : ces appareils peuvent peut-être lire maintenant de nouvelles données qu'ils n'ont pas le droit de voir : {{devices}}. La prochaine modification de rôles ou d'appareils corrige cela si vous la faites sur cet ordinateur, tout comme la clé de secours si vous l'utilisez ici encore une fois. Les autres ordinateurs ne sont peut-être pas au courant."
         },
         "creating": {
             "text": "La création du club a été interrompue avant que vous ayez confirmé la clé de secours. Le club n'est donc pas encore utilisé. Avec « Annuler et recréer », vous recommencez. Toutes vos données sont encore sur cet appareil et sont conservées. L'application crée d'abord une sauvegarde à côté de la base de données.",

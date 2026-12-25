@@ -320,17 +320,17 @@ func (e *HeldKeysError) Unwrap() error { return e.Err }
 
 // heldKeysError wraps err, the error of the change from head to next, if one of
 // jobs is a current key for a device that may not read the scope. If next was
-// published and lost, the version accepted now counts instead of head. A change
-// with the root key does not name this device: its user has the recovery kit,
-// which opens every key.
-func (c *Club) heldKeysError(err error, head *acl.Version, next *acl.ACL, jobs []keyJob, withRoot bool) error {
+// published and lost, the version accepted now counts instead of head. With the
+// recovery kit this also names the device it is used on, like KeyHolders does:
+// whoever enters the kit may not be the one who uses the device later.
+func (c *Club) heldKeysError(err error, head *acl.Version, next *acl.ACL, jobs []keyJob) error {
 	if now := c.head(); now != nil && errors.Is(err, acl.ErrLostConcurrent) {
 		head = now
 	}
 	var holders []KeyHolder
 	for _, j := range jobs {
 		s, id := j.scope, j.recipient
-		if id == layout.RootRecipient || withRoot && id == c.dev.ID || j.epoch != head.Epochs[s] ||
+		if id == layout.RootRecipient || j.epoch != head.Epochs[s] ||
 			next.KeyChecks[s][j.epoch-1] != currentCheck(head.ACL, s) || head.Perm(id, s).CanRead() {
 			continue
 		}

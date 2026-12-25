@@ -870,7 +870,7 @@
             "unchecked": "At the last change of roles or devices, the app could not check in the folder whether a device has keys it must not have. Areas concerned: {{areas}}. First check that the folder can be reached and the sync program has finished.",
             "fix": "The next change of roles or devices fixes this if you make it on this computer. If there is nothing to change, use the emergency key here once more. Other computers may not know about this. What was written until then stays readable for the device.",
             "fixFork": "First the emergency key has to decide which device list applies. If possible, use it on this computer, because that also fixes this warning. Other computers may not know about it.",
-            "failed": "Attention: these devices may now be able to read new data they are not allowed to see: {{devices}}. The next change of roles or devices fixes this if you make it on this computer. Other computers may not know about it."
+            "failed": "Attention: these devices may now be able to read new data they are not allowed to see: {{devices}}. The next change of roles or devices fixes this if you make it on this computer, or the emergency key if you use it here once more. Other computers may not know about it."
         },
         "creating": {
             "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",

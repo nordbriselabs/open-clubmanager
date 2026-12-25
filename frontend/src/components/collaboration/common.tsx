@@ -22,24 +22,49 @@ export function useScopeNames(): (scopes: string[]) => string {
     return (scopes) => scopes.map((s) => (SCOPE_AREAS[s] ? t(`collaboration.areas.${SCOPE_AREAS[s]}`) : s)).join(', ');
 }
 
+/** Longest name shown; a longer one ends in "…". */
+const MAX_NAME = 40;
+
+/**
+ * Makes a name from the access list safe to show. Whoever wrote the entry
+ * chose it, so characters that are invisible or change the direction of the
+ * text around them (control, format, private and unassigned ones) are replaced
+ * by a visible mark, and long names are cut.
+ */
+export function shownName(name: string): string {
+    const chars = [...name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '\uFFFD').replace(/\s+/gu, ' ').trim()];
+    return chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME).join('')}…` : chars.join('');
+}
+
+/** The whole device id in groups of four, to read out: only the id cannot be chosen freely. */
+export const shownDeviceId = (id: string): string => id.match(/.{1,4}/g)?.join(' ') ?? id;
+
 /** More devices than this are only counted: anybody who can write to the folder can invent some, which come last. */
 const MAX_KEY_HOLDERS = 10;
 
-/** One line per device that may have a key its role does not allow, with the areas. */
-export function useKeyHolderNames(): (holders: KeyHolder[]) => string[] {
+/**
+ * One line per device that may have a key its role does not allow, with the
+ * areas. The id comes first: the device chose its names itself, so they may be
+ * those of another device or look like the end of the line. `id` is unique.
+ */
+export function useKeyHolderNames(): (holders: KeyHolder[]) => { id: string; text: string }[] {
     const { t } = useTranslation();
     const scopeNames = useScopeNames();
     return (holders) => {
         const lines = holders.slice(0, MAX_KEY_HOLDERS).map((h) => {
+            const id = shownDeviceId(h.deviceId);
             const device = h.person
-                ? `${h.person} – ${h.deviceName || t('collaboration.people.unnamedDevice')}`
-                : t('collaboration.keyWarning.unknownDevice', { id: h.deviceId });
-            return `${device} (${scopeNames(h.scopes)})`;
+                ? `${t('collaboration.fork.deviceId')} ${id}, ${shownName(h.person)} – ${h.deviceName ? shownName(h.deviceName) : t('collaboration.people.unnamedDevice')}`
+                : t('collaboration.keyWarning.unknownDevice', { id });
+            return { id: h.deviceId, text: `${device} (${scopeNames(h.scopes)})` };
         });
-        if (holders.length > lines.length) lines.push(t('collaboration.keyWarning.more', { count: holders.length - lines.length }));
+        if (holders.length > lines.length) lines.push({ id: 'more', text: t('collaboration.keyWarning.more', { count: holders.length - lines.length }) });
         return lines;
     };
 }
+
+/** Ends a text with a full stop if it has no end of its own, e.g. a message of the server, so that a sentence can follow. */
+const asSentence = (text: string): string => (/[.!?…]$/.test(text) ? text : `${text}.`);
 
 /** Turns an error of the collaboration API into a sentence for the user. */
 export function useErrorText(): (e: unknown) => string {
@@ -55,8 +80,9 @@ export function useErrorText(): (e: unknown) => string {
         if (e instanceof CollaborationError) {
             if (e.code === 'LOCKED') return lockedText;
             // Another computer may not know that the failed change left keys behind, so the person has to.
-            const held = e.keyHolders?.length ? t('collaboration.keyWarning.failed', { devices: keyHolderNames(e.keyHolders).join('; ') }) : '';
-            return `${collaborationText(e)} ${held}`.trim();
+            if (!e.keyHolders?.length) return collaborationText(e);
+            const devices = keyHolderNames(e.keyHolders).map((line) => line.text).join('; ');
+            return `${asSentence(collaborationText(e).trim())} ${t('collaboration.keyWarning.failed', { devices })}`;
         }
         // Plain API calls (members, groups, ...) fail with an Axios error; use the
         // server's code or message instead of "Request failed with status code …".
