@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 )
@@ -103,19 +104,30 @@ func TestCheckRejectsForeignPrograms(t *testing.T) {
 }
 
 // The own server holds 127.0.0.1, but the UI asks for localhost, and that is
-// ::1 first.
+// ::1 first. Not every computer has IPv6, so the connection to ::1 is led to a
+// real listener of another program at a free IPv4 port.
 func TestCheckRejectsAnotherProgramOnIPv6(t *testing.T) {
 	port := startServer(t)
-	l, err := net.Listen("tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
-	if err != nil {
-		if errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT) {
-			t.Skip("this computer has no IPv6")
-		}
-		t.Fatal(err)
+	foreign, _ := occupiedPort(t)
+	onIPv6 := net.JoinHostPort("::1", strconv.Itoa(port))
+	load := func() (config.Config, error) { return config.Config{JWTSecret: "test-secret"}, nil }
+
+	check := func() int {
+		code, _ := checkPort(port, load, func(network, addr string, timeout time.Duration) (net.Conn, error) {
+			if addr == onIPv6 {
+				addr = foreign.Addr().String()
+			}
+			return net.DialTimeout(network, addr, timeout)
+		})
+		return code
 	}
-	serveForeign(t, l, func(http.ResponseWriter, *http.Request) {})
-	if code := checkAs(t, port, "test-secret"); code != exitForeignServer {
+	if code := check(); code != exitForeignServer {
 		t.Errorf("code = %d, want %d", code, exitForeignServer)
+	}
+	// Without the other program, the same check finds the own server.
+	foreign.Close()
+	if code := check(); code != exitOwnServer {
+		t.Errorf("after the other program ended: code = %d, want %d", code, exitOwnServer)
 	}
 }
 

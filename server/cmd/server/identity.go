@@ -50,6 +50,8 @@ const (
 	ipv6Timeout = 300 * time.Millisecond
 )
 
+type dialFunc func(network, addr string, timeout time.Duration) (net.Conn, error)
+
 // identityProof is the answer to challenge at the local address addr. The
 // address is part of it so that a program cannot pass the challenge on to the
 // own server at another port and use its answer.
@@ -97,7 +99,7 @@ func checkPortCommand(args []string, load func() (config.Config, error)) (code i
 		log.Printf("%s: %v", checkPortArg, err)
 		return exitUnknownServer, true
 	}
-	code, err = checkPort(int(port), load)
+	code, err = checkPort(int(port), load, net.DialTimeout)
 	if err != nil {
 		log.Printf("%s: %v", checkPortArg, err)
 	}
@@ -105,11 +107,11 @@ func checkPortCommand(args []string, load func() (config.Config, error)) (code i
 }
 
 // checkPort finds out who answers at http://localhost:port, the address the UI
-// uses.
-func checkPort(port int, load func() (config.Config, error)) (int, error) {
+// uses. dial is net.DialTimeout outside of tests.
+func checkPort(port int, load func() (config.Config, error), dial dialFunc) (int, error) {
 	// A browser tries ::1 for localhost too, and first. The own server never
 	// listens there, so whoever does would get what the UI sends.
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort("::1", strconv.Itoa(port)), ipv6Timeout)
+	conn, err := dial("tcp", net.JoinHostPort("::1", strconv.Itoa(port)), ipv6Timeout)
 	if err == nil {
 		conn.Close()
 		return exitForeignServer, errors.New("another program listens on ::1")
@@ -119,7 +121,7 @@ func checkPort(port int, load func() (config.Config, error)) (int, error) {
 	}
 
 	addr := net.JoinHostPort(config.DefaultBindAddress, strconv.Itoa(port))
-	conn, err = net.DialTimeout("tcp", addr, identityTimeout)
+	conn, err = dial("tcp", addr, identityTimeout)
 	if err != nil {
 		return exitUnknownServer, err
 	}
