@@ -53,7 +53,9 @@ So setzt du sie fort, auch nach einem Neustart:
 2. Klicke auf **Notfallschlüssel verwenden**.
 3. Gib **denselben Notfallschlüssel** ein und wähle **denselben Ordner** wie beim ersten Mal. Bei einem anderen Verein lehnt die App ab und ändert nichts.
 
-Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten, und du kannst weder einem Verein beitreten noch einen einrichten. Hatte das Gerät vorher eigene Vereinsdaten und wurden sie schon ersetzt, liegt die Sicherung davon weiter neben der Datenbank. Sind noch Daten da, fragt die App, bevor sie sie ersetzt, und legt vorher eine Sicherung an.
+Bis dahin zeigt die App auf diesem Gerät keine Vereinsdaten, und du kannst weder einem Verein beitreten noch einen einrichten. Hatte das Gerät vorher eigene Vereinsdaten und wurden sie schon ersetzt, liegt die Sicherung davon (`…-vor-beitritt-…`) weiter neben der Datenbank. Sind noch Daten da, fragt die App, bevor sie sie ersetzt, und legt vorher eine weitere Sicherung an.
+
+Diese Sicherungen sind **nicht verschlüsselt**. Solange die Wiederherstellung nicht abgeschlossen ist, löscht die App keine davon, danach frühestens nach 30 Tagen. Das gilt auch, wenn die Wiederherstellung gleich geklappt hat. Brauchst du die Daten länger, verschiebe die Sicherung vorher in einen anderen Ordner ([mehr dazu](../funktionen/einstellungen.md#automatisch-angelegte-kopien)).
 
 ## Nach dem Entfernen eines Vorstandsgeräts
 

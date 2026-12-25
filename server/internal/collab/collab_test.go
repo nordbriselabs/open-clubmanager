@@ -478,7 +478,7 @@ func TestJoinThroughLinkKeepsCopyAtTarget(t *testing.T) {
 	if has, err := n.svc.HasLocalData(ctx); err != nil || !has { // uses the database
 		t.Fatalf("HasLocalData = %v, %v", has, err)
 	}
-	copyPath, _, err := n.svc.backupLocalData(ctx)
+	copyPath, _, err := n.svc.backupLocalData(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,12 @@ var foreignFiles = []string{
 	"club.pre-migration-v00017-20200101-000000.000.db",
 	"club.pre-migration-v00017-20200101-000000.000.db-wal",
 	"club.db.bak",
+	"club-vor-beitritt-20200101.db",
+	"club-vor-beitritt-20201399-000000.000.db",
+	"club-vor-beitritt-20200101-000000.000.db.bak",
+	"club-vor-beitritt-20200101-000000.sqlite",
+	"other-vor-beitritt-20200101-000000.db",
+	"other-vor-neuanlegen-20200101-000000.000.db",
 }
 
 func TestRemoveExpiredCopiesOfEveryKind(t *testing.T) {
@@ -276,9 +283,13 @@ func TestExpiredCopyKindsMatchTheirOwnNamesOnly(t *testing.T) {
 			&restoreAsideKind:     base + ".restore-aside-20261215-101500.123",
 			&restoreDiscardedKind: base + ".discarded-restore-20261215-101500.123",
 			&preUUIDKind:          stem + ".pre-uuid-20261215-101500" + ext,
+			&joinKind:             stem + "-vor-beitritt-20261215-101500.123" + ext,
+			&createKind:           stem + "-vor-neuanlegen-20261215-101500.123" + ext,
+			&undatedJoinKind:      stem + "-vor-beitritt-20261215-101500.db",
+			&undatedCreateKind:    stem + "-vor-neuanlegen-20261215-101500.db",
 		}
 		for kind, name := range names {
-			for _, other := range expiringKinds {
+			for _, other := range slices.Concat(expiringKinds, undatedKinds) {
 				got, ok := other.created(dbPath, name)
 				if other != kind && ok {
 					t.Errorf("%s: %s taken for a %s", dbPath, name, other.what)

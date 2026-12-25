@@ -364,18 +364,11 @@ func TestUndoCreateRefusedElsewhere(t *testing.T) {
 // Without a backup nothing is undone, and neither if the club cannot be removed.
 func TestUndoCreateFails(t *testing.T) {
 	n, left := halfCreated(t, t.TempDir(), creations[0], false)
-	n.svc.Now = func() time.Time { return time.Unix(1<<30, 0) }
-	taken := filepath.Join(filepath.Dir(n.path), "clubmanager-vor-neuanlegen-"+n.svc.Now().Format("20060102-150405")+".db")
-	if err := os.WriteFile(taken, []byte("something else"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	n.mustNotUndo(t, left, nil)
-	if b, err := os.ReadFile(taken); err != nil || string(b) != "something else" {
-		t.Errorf("the file was changed: %v", err)
-	}
-	if err := os.Remove(taken); err != nil {
-		t.Fatal(err)
-	}
+	flushed := flushCopy
+	flushCopy = func(string) error { return os.ErrInvalid }
+	t.Cleanup(func() { flushCopy = flushed })
+	n.mustNotUndo(t, left, os.ErrInvalid)
+	flushCopy = flushed
 	if _, err := n.conn.Exec(`CREATE TRIGGER stop_here BEFORE DELETE ON sync_club BEGIN SELECT RAISE(ABORT, 'stopped'); END`); err != nil {
 		t.Fatal(err)
 	}

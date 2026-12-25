@@ -32,9 +32,9 @@ const restampInfix = ".restamp-"
 
 // restamp is a renaming that has begun, as its note tells.
 type restamp struct {
-	kind     *copyKind
-	note     string // file name
-	from, to string // main file names of the copy
+	kind     *copyKind // of the new name
+	note     string    // file name
+	from, to string    // main file names of the copy
 	created  time.Time
 }
 
@@ -56,7 +56,15 @@ func listRestamps(dbPath string, kinds ...*copyKind) ([]restamp, error) {
 			if _, ok := kind.created(dbPath, from); !ok {
 				continue
 			}
-			created, ok := kind.parseStamp(stamp)
+			// The stamp tells whether the copy gets or loses its deadline.
+			newKind := kind
+			created, ok := newKind.parseStamp(stamp)
+			for _, other := range []*copyKind{kind.dated, kind.undated} {
+				if !ok && other != nil {
+					newKind = other
+					created, ok = newKind.parseStamp(stamp)
+				}
+			}
 			if !ok {
 				break
 			}
@@ -64,10 +72,10 @@ func listRestamps(dbPath string, kinds ...*copyKind) ([]restamp, error) {
 			if err != nil {
 				return nil, err
 			}
-			to := kind.fileName(dbPath, created)
+			to := newKind.fileName(dbPath, created)
 			if info.Size() == 0 && from != to &&
 				!isDatabaseFile(filepath.Join(dir, from), dbPath) && !isDatabaseFile(filepath.Join(dir, to), dbPath) {
-				found = append(found, restamp{kind: kind, note: e.Name(), from: from, to: to, created: created})
+				found = append(found, restamp{kind: newKind, note: e.Name(), from: from, to: to, created: created})
 			}
 			break
 		}
@@ -82,10 +90,11 @@ func inRestamp(restamps []restamp, name string) bool {
 }
 
 // restampCopies finishes the renamings begun, and then gives the copies future,
-// oldest first, the time stamp now. Copies of one kind keep their order: the new
-// time stamps follow each other and those in copies, all copies there are. If
-// one cannot be renamed, later ones of its kind wait for the next start too.
-// Failures are logged with file names only.
+// oldest first, the time stamp now, and the name of their new kind if they get
+// one (dbCopy.to). Copies of one kind keep their order: the new time stamps
+// follow each other and those in copies, all copies there are. If one cannot be
+// renamed, later ones of its kind wait for the next start too. Failures are
+// logged with file names only.
 func restampCopies(dbPath string, begun []restamp, future, copies []dbCopy, now time.Time) {
 	dir := filepath.Dir(dbPath)
 	newest := map[*copyKind]time.Time{}
@@ -109,27 +118,28 @@ func restampCopies(dbPath string, begun []restamp, future, copies []dbCopy, now 
 		}
 	}
 	for _, c := range future {
-		if failed[c.kind] {
+		kind := c.newKind()
+		if failed[kind] {
 			continue
 		}
 		at := now
-		if last := newest[c.kind]; !at.Truncate(c.kind.step()).After(last) {
-			at = last.Add(c.kind.step())
+		if last := newest[kind]; !at.Truncate(kind.step()).After(last) {
+			at = last.Add(kind.step())
 		}
-		path, err := freeCopyPath(dbPath, c.kind, at)
+		path, err := freeCopyPath(dbPath, kind, at)
 		if err != nil {
-			fail(c.kind, c.name, err)
+			fail(kind, c.name, err)
 			continue
 		}
 		to := filepath.Base(path)
-		created, _ := c.kind.created(dbPath, to)
-		r := restamp{kind: c.kind, from: c.name, to: to, created: created}
-		r.note = r.from + restampInfix + created.Format(c.kind.layout)
+		created, _ := kind.created(dbPath, to)
+		r := restamp{kind: kind, from: c.name, to: to, created: created}
+		r.note = r.from + restampInfix + created.Format(kind.layout)
 		if err := beginRestamp(dir, r); err != nil {
-			fail(c.kind, c.name, err)
+			fail(kind, c.name, err)
 			continue
 		}
-		newest[c.kind] = created
+		newest[kind] = created
 	}
 }
 
@@ -172,7 +182,7 @@ func finishRestamp(dir string, r restamp) error {
 			}
 			return err
 		}
-		log.Printf("cleanup: the time stamp of the %s %s was in the future, renamed it to %s", r.kind.what, r.from, r.to)
+		log.Printf("cleanup: renamed the %s %s to %s", r.kind.what, r.from, r.to)
 	}
 	if err := syncDir(dir); err != nil {
 		return fmt.Errorf("flush the directory: %w", unwrapPathError(err))

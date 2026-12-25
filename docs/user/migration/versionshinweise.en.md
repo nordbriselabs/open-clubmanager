@@ -4,6 +4,35 @@ Normally an update needs [no manual steps](updates.md): the database is adjusted
 
 If a version **exceptionally** needs a manual step (e.g. because an export format changes, a setting has to be set again, or with collaboration all devices must update at the same time), you'll find instructions here.
 
+## Next version – backups made before joining get a time limit
+
+**Affects:** only devices on which existing data was replaced when joining a club or with the emergency key, or on which an unfinished club was undone
+**Effort:** about 5 minutes
+
+### What changes?
+
+Before a club replaces the data on your device, Open ClubManager writes a backup into the folder of the database (`<name>-vor-beitritt-<date>-<time>.db`), and before undoing an unfinished club one with `-vor-neuanlegen-` in its name. It is **not encrypted** and until now stayed for good. From this version on, it is deleted after 30 days (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)).
+
+**The first start after the update does not delete existing backups**, even if they are old. It renames them: they get the current date, and only then do the 30 days begin. On Linux and macOS, only your user account can read them after that, too.
+
+### Before the update
+
+1. Create a backup (Settings → Back up now).
+2. If one of these backups holds data you still need, move it to another folder, ideally on an encrypted drive. Open ClubManager deletes nothing there. You can still do this in the 30 days after the update.
+
+### After the update
+
+1. Nothing to do. If you no longer need the backups, delete them yourself.
+
+### Collaboration
+
+The devices do not have to be updated at the same time. If a recovery with the emergency key is interrupted on a device or its sync is blocked, Open ClubManager deletes none of these backups there until that is solved.
+
+### Back to the old version
+
+Install the older version and restore the backup made before the update.
+Changes since the update are lost. The older version does not delete these backups. Those already deleted do not come back.
+
 ## Next version – bank details only for Administrator and Treasurer
 
 **Affects:** clubs in which accounts with the role "Secretary", "Trainer" or "Read Only" use the program

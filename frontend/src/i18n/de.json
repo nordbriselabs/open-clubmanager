@@ -898,7 +898,7 @@
             "failed": "Achtung: Diese Geräte können jetzt vielleicht neue Daten lesen, die sie nicht sehen dürfen: {{devices}}. Das behebt die nächste Änderung an Rollen oder Geräten, wenn du sie auf diesem Computer machst, oder der Notfallschlüssel, wenn du ihn hier noch einmal verwendest. Andere Computer wissen vielleicht nichts davon."
         },
         "creating": {
-            "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an.",
+            "text": "Das Einrichten des Vereins wurde abgebrochen, bevor du den Notfallschlüssel bestätigt hast. Der Verein ist deshalb noch nicht in Benutzung. Mit „Zurücknehmen und neu einrichten“ fängst du noch einmal an. Deine Daten sind alle noch auf diesem Gerät und bleiben erhalten. Die App legt vorher eine Sicherung neben der Datenbank an. Sie ist nicht verschlüsselt. Lösche sie, wenn alles stimmt; sonst löscht die App sie frühestens nach 30 Tagen.",
             "oldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, vernichte ihn, sobald der neue Verein fertig ist: Schreddere den Ausdruck und lösche die Datei. Er passt nicht zum neuen Verein, aber mit ihm lassen sich die Daten im angefangenen Ordner weiter lesen.",
             "keepOldKey": "Der neue Verein bekommt einen neuen Notfallschlüssel. Hast du den alten schon ausgedruckt oder gespeichert, bewahre ihn vorerst sicher auf und lösche keinen Ordner: Vielleicht benutzt ein anderes Gerät oder ein anderer Verein den Ordner. Erst wenn du sicher weißt, dass niemand damit arbeitet, vernichte den alten Schlüssel und lösche den Ordner. Mit dem Schlüssel lassen sich die Daten darin weiter lesen.",
             "unchecked": "Die App kann den angefangenen Ordner gerade nicht prüfen. Es wurde nichts geändert. Vielleicht ist das Laufwerk nicht verbunden, oder dein Sync-Programm läuft nicht. Stelle die Verbindung her und prüfe noch einmal. Nimm nur dann ohne Prüfung zurück, wenn der Ordner nicht mehr da ist und du den Notfallschlüssel auf keinem anderen Gerät verwendet hast.",
@@ -1020,7 +1020,7 @@
             "storageQuestion": "Wo liegen die Daten deines Vereins?",
             "storageIntro": "Wähle den Ordner aus, der mit dir geteilt wurde.",
             "localDataTitle": "Auf diesem Gerät gibt es schon Vereinsdaten.",
-            "localDataText": "Beim Beitritt werden sie durch die Daten des Vereins ersetzt. Vorher wird neben der Datenbank eine Sicherung gespeichert.",
+            "localDataText": "Beim Beitritt werden sie durch die Daten des Vereins ersetzt. Vorher wird neben der Datenbank eine Sicherung gespeichert. Sie ist nicht verschlüsselt, und die App löscht sie frühestens nach 30 Tagen. Brauchst du sie länger, kopiere sie vorher an einen sicheren Ort.",
             "localDataConfirm": "Ich bin einverstanden: Sicherung speichern und lokale Daten ersetzen.",
             "submit": "Beitritt anfragen",
             "safetyTitle": "Fast geschafft!",

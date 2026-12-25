@@ -898,7 +898,7 @@
             "failed": "Attention: these devices may now be able to read new data they are not allowed to see: {{devices}}. The next change of roles or devices fixes this if you make it on this computer, or the emergency key if you use it here once more. Other computers may not know about it."
         },
         "creating": {
-            "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database.",
+            "text": "Setting up the club was interrupted before you confirmed the emergency key. So the club is not in use yet. With \"Undo and set up again\" you start over. All your data is still on this device and is kept. The app first writes a backup next to the database. It is not encrypted. Delete it once everything is right; otherwise the app deletes it after 30 days at the earliest.",
             "oldKey": "The new club gets a new emergency key. If you already printed or saved the old one, destroy it once the new club is ready: shred the printout and delete the file. It does not fit the new club, but the data in the unfinished folder can still be read with it.",
             "keepOldKey": "The new club gets a new emergency key. If you already printed or saved the old one, keep it safe for now and do not delete any folder: another device or another club may be using the folder. Only once you know for sure that nobody works with it, destroy the old key and delete the folder. The data in it can still be read with the key.",
             "unchecked": "The app cannot check the unfinished folder right now. Nothing was changed. Maybe the drive is not connected, or your sync client is not running. Restore the connection and check again. Undo without the check only if the folder is gone and you did not use the emergency key on any other device.",
@@ -1020,7 +1020,7 @@
             "storageQuestion": "Where is your club's data?",
             "storageIntro": "Choose the folder that was shared with you.",
             "localDataTitle": "There is already club data on this device.",
-            "localDataText": "Joining replaces it with the club's data. A backup is saved next to the database first.",
+            "localDataText": "Joining replaces it with the club's data. A backup is saved next to the database first. It is not encrypted, and the app deletes it after 30 days at the earliest. If you need it for longer, copy it to a safe place before that.",
             "localDataConfirm": "I agree: save a backup and replace the local data.",
             "submit": "Request to join",
             "safetyTitle": "Almost done!",

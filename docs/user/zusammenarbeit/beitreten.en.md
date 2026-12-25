@@ -27,6 +27,8 @@ Choose the shared folder. Open ClubManager shows which club is in it.
 !!! warning "Existing data on this device"
     If there is already club data on your device, it is **replaced** by the club's data. A backup is saved next to the database beforehand automatically. You have to agree to this explicitly. It is replaced only once your password, the folder and the invite code have been checked. If one of them is wrong, your data stays as it is.
 
+    The backup (`…-vor-beitritt-…`) is in the folder of the database. It is **not encrypted** and contains your former member and bank data. Open ClubManager deletes it on the first start **after 30 days**. If you need it for longer, move it to another folder before that, ideally on an encrypted drive. If you no longer need it, delete it earlier. [More about this](../funktionen/einstellungen.md#copies-made-automatically)
+
 ## 3. Your name
 
 Your name and the name of this device, so the others recognise you. Plus your password, which protects this device's key.

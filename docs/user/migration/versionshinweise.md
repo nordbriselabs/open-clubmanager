@@ -4,6 +4,35 @@ Normalerweise ist ein Update [ohne Handarbeit](updates.md) möglich: Die Datenba
 
 Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil sich ein Exportformat ändert, eine Einstellung neu gesetzt werden muss oder bei der Zusammenarbeit alle Geräte gleichzeitig aktualisiert werden müssen –, steht hier eine Anleitung.
 
+## Nächste Version – Sicherungen vor einem Beitritt bekommen eine Frist
+
+**Betrifft:** nur Geräte, auf denen beim Beitritt zu einem Verein oder mit dem Notfallschlüssel vorhandene Daten ersetzt wurden oder ein angefangener Verein zurückgenommen wurde
+**Aufwand:** ca. 5 Minuten
+
+### Was ändert sich?
+
+Bevor ein Verein die Daten auf deinem Gerät ersetzt, legt Open ClubManager eine Sicherung im Ordner der Datenbank an (`<Name>-vor-beitritt-<Datum>-<Uhrzeit>.db`), vor dem Zurücknehmen eines angefangenen Vereins eine mit `-vor-neuanlegen-` im Namen. Sie ist **nicht verschlüsselt** und blieb bisher für immer liegen. Ab dieser Version wird sie nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)).
+
+**Vorhandene Sicherungen löscht der erste Start nach dem Update nicht**, auch wenn sie alt sind. Er benennt sie um: Sie bekommen das aktuelle Datum, und erst ab dann laufen die 30 Tage. Unter Linux und macOS kann sie danach außerdem nur noch dein Benutzerkonto lesen.
+
+### Vor dem Update
+
+1. Datensicherung erstellen (Einstellungen → Jetzt sichern).
+2. Enthält eine dieser Sicherungen Daten, die du noch brauchst, verschiebe sie in einen anderen Ordner, am besten auf ein verschlüsseltes Laufwerk. Dort löscht Open ClubManager nichts. Das geht auch noch in den 30 Tagen nach dem Update.
+
+### Nach dem Update
+
+1. Nichts zu tun. Brauchst du die Sicherungen nicht mehr, lösche sie selbst.
+
+### Zusammenarbeit
+
+Die Geräte müssen nicht gleichzeitig aktualisiert werden. Ist auf einem Gerät eine Wiederherstellung mit dem Notfallschlüssel unterbrochen oder die Synchronisierung gesperrt, löscht Open ClubManager dort keine dieser Sicherungen, bis das behoben ist.
+
+### Zurück zur alten Version
+
+Ältere Version installieren und die Datensicherung von vor dem Update einspielen.
+Änderungen seit dem Update gehen dabei verloren. Die ältere Version löscht diese Sicherungen nicht. Bereits gelöschte kommen nicht zurück.
+
 ## Nächste Version – Bankdaten nur für Administrator und Kassenwart
 
 **Betrifft:** Vereine, in denen Konten mit der Rolle „Schriftführer“, „Trainer“ oder „Nur lesen“ das Programm nutzen

@@ -265,15 +265,14 @@ func (s *Service) UndoCreate(ctx context.Context, acceptUnchecked bool) error {
 	if err := s.checkUnfinished(ctx, conn, folder); err != nil && !(acceptUnchecked && errors.Is(err, club.ErrUnfinishedUnchecked)) {
 		return err
 	}
-	backup, err := s.copyDatabase(ctx, "vor-neuanlegen")
+	backup, err := s.copyDatabase(ctx, db.CreateCopy, true, func(path string) error {
+		return club.ForgetUnfinishedInCopy(ctx, conn, path)
+	})
 	if err != nil {
 		return err
 	}
-	if err = club.ForgetUnfinishedInCopy(ctx, conn, backup); err == nil {
-		err = club.UndoCreate(ctx, conn)
-	}
-	if err != nil {
-		_ = os.Remove(backup)
+	if err := club.UndoCreate(ctx, conn); err != nil {
+		db.RemoveClubCopy(backup)
 		return err
 	}
 	s.dropClubLocked()
@@ -352,7 +351,7 @@ func (s *Service) joinNew(ctx context.Context, tr transport.Transport, code, per
 		// club will know.
 		var done func()
 		var err error
-		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
+		if room, done, err = s.backupToMakeRoom(ctx, false); err != nil {
 			return nil, err
 		}
 		defer done()
@@ -504,7 +503,7 @@ func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitTex
 		// Before newDevice and RecoverNew: the backup must hold neither the
 		// identity the club will know nor the new club.
 		var done func()
-		if room, done, err = s.backupToMakeRoom(ctx); err != nil {
+		if room, done, err = s.backupToMakeRoom(ctx, true); err != nil {
 			return nil, err
 		}
 		defer done()
@@ -636,9 +635,10 @@ func clubDir(folder string) (string, error) {
 // unless they changed since the copy; it is nil if there was nothing to back
 // up. The caller calls done at the end: it removes the copy again if room was
 // not called or refused with club.ErrLocalData. After any other error of room
-// the copy stays, even if nothing was cleared.
-func (s *Service) backupToMakeRoom(ctx context.Context) (room func(context.Context) error, done func(), err error) {
-	backup, mark, err := s.backupLocalData(ctx)
+// the copy stays, even if nothing was cleared. recovery is as in
+// backupLocalData.
+func (s *Service) backupToMakeRoom(ctx context.Context, recovery bool) (room func(context.Context) error, done func(), err error) {
+	backup, mark, err := s.backupLocalData(ctx, recovery)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -653,7 +653,7 @@ func (s *Service) backupToMakeRoom(ctx context.Context) (room func(context.Conte
 	}
 	done = func() {
 		if untouched {
-			_ = os.Remove(backup)
+			db.RemoveClubCopy(backup)
 		}
 	}
 	return room, done, nil
@@ -663,7 +663,10 @@ func (s *Service) backupToMakeRoom(ctx context.Context) (room func(context.Conte
 // club.ClearSyncedData with mark. It returns "" if there is nothing to back
 // up. The copy does not hold an interrupted recovery: whoever restores it wants
 // the data, not a device that waits for the recovery kit.
-func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64, err error) {
+//
+// With recovery, the copy gets no deadline: the recovery can stay open for long,
+// and until it ended the copy may be all there is of the data.
+func (s *Service) backupLocalData(ctx context.Context, recovery bool) (path string, mark int64, err error) {
 	empty, err := s.syncedTablesEmpty(ctx)
 	if err != nil || empty {
 		return "", 0, err
@@ -671,31 +674,35 @@ func (s *Service) backupLocalData(ctx context.Context) (path string, mark int64,
 	if mark, err = club.LocalChangeMark(ctx, s.conn); err != nil {
 		return "", 0, err
 	}
-	if path, err = s.copyDatabase(ctx, "vor-beitritt"); err != nil {
-		return "", 0, err
-	}
-	pending, err := club.RecoveryPending(ctx, s.conn)
-	if err == nil && pending {
-		err = club.ForgetInterruptedInCopy(ctx, s.conn, path)
-	}
+	path, err = s.copyDatabase(ctx, db.JoinCopy, !recovery, func(path string) error {
+		pending, err := club.RecoveryPending(ctx, s.conn)
+		if err == nil && pending {
+			err = club.ForgetInterruptedInCopy(ctx, s.conn, path)
+		}
+		return err
+	})
 	if err != nil {
-		_ = os.Remove(path)
-		return "", 0, fmt.Errorf("collab: backup before join: %w", err)
+		return "", 0, err
 	}
 	return path, mark, nil
 }
 
-// copyDatabase writes a copy of the database next to it, with label and the time
-// in its name, and returns its path.
-func (s *Service) copyDatabase(ctx context.Context, label string) (string, error) {
-	// Next to the database itself, not next to a link that leads to it: the
-	// copy is not encrypted, and the link may be outside an encrypted drive.
-	loc, err := db.Locate(s.DBPath())
+// flushCopy puts a copy on disk; a variable so tests can make it fail.
+var flushCopy = db.FlushClubCopy
+
+// copyDatabase writes a copy of the open database next to it (db.NewClubCopy),
+// changes the copy with edit and returns its path once it is on disk. On an error
+// no copy is left.
+func (s *Service) copyDatabase(ctx context.Context, kind db.ClubCopyKind, deadline bool, edit func(path string) error) (string, error) {
+	path, err := db.NewClubCopy(ctx, s.conn, kind, deadline, s.Now())
 	if err != nil {
 		return "", fmt.Errorf("collab: backup: %w", err)
 	}
-	path := strings.TrimSuffix(loc.Path, filepath.Ext(loc.Path)) + "-" + label + "-" + s.Now().Format("20060102-150405") + ".db"
-	if _, err := s.conn.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+	if err = edit(path); err == nil {
+		err = flushCopy(path)
+	}
+	if err != nil {
+		db.RemoveClubCopy(path)
 		return "", fmt.Errorf("collab: backup: %w", err)
 	}
 	return path, nil
