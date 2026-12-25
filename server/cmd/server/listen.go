@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -85,8 +86,9 @@ func takePort(load func() (config.Config, error), wait time.Duration) (config.Co
 // waiting, but nothing is answered before the listener is served.
 func listen(addr string, wait time.Duration) (heldListener, error) {
 	deadline := time.Now().Add(wait)
+	lc := net.ListenConfig{Control: controlListener}
 	for logged := false; ; logged = true {
-		l, err := net.Listen("tcp", addr)
+		l, err := lc.Listen(context.Background(), "tcp", addr)
 		if err == nil {
 			return heldListener{l.(*net.TCPListener)}, nil
 		}

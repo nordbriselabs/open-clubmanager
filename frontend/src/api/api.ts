@@ -4,8 +4,16 @@ import axios, {
     InternalAxiosRequestConfig,
 } from "axios";
 import { BACKEND_ORIGIN, BACKEND_URL, BACKEND_V2_URL } from './baseUrl';
+import { NotOwnServerError, ensureOwnServer, forgetOwnServer } from './ownServer';
 
 export { BACKEND_ORIGIN, BACKEND_URL, BACKEND_V2_URL };
+
+declare module 'axios' {
+    interface AxiosRequestConfig {
+        /** Check the server right before this request. Needed whenever it carries a password or the emergency key. */
+        freshServerCheck?: boolean;
+    }
+}
 
 interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
     _retry?: boolean;
@@ -65,7 +73,9 @@ export const refreshSession = (): Promise<string> => {
     return refreshing;
 };
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+    if (config.freshServerCheck) forgetOwnServer();
+    await ensureOwnServer();
     if (accessToken) {
         config.headers = config.headers ?? {};
         config.headers.Authorization = `Bearer ${accessToken}`;
@@ -123,6 +133,8 @@ export const resetDatabaseTooNew = () => setDatabaseTooNew(false);
 api.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
+        if (!error.response) forgetOwnServer();
+
         // 503: the server could not open its database at all. A 409 only
         // refuses switching to another database and is shown where it occurs.
         if (error.response?.status === 503 && isDatabaseTooNew(error)) {
@@ -148,8 +160,9 @@ api.interceptors.response.use(
         try {
             // Another request may have refreshed while this one was in flight.
             token = accessToken && accessToken !== sentToken ? accessToken : await refreshSession();
-        } catch {
-            if (accessToken) {
+        } catch (e) {
+            // An unproven server got no token, so the session is still valid.
+            if (accessToken && !(e instanceof NotOwnServerError)) {
                 sessionExpiredHandler?.();
                 setAccessToken(null);
             }

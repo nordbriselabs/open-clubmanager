@@ -1,4 +1,5 @@
 import { BACKEND_V2_URL } from './baseUrl';
+import { serverFetch } from './ownServer';
 
 const BASE_URL = `${BACKEND_V2_URL}/auth`;
 
@@ -48,12 +49,12 @@ function refreshHeaders(): Record<string, string> {
 type TokenResponse = { accessToken: string; refreshToken?: string };
 
 export async function login(email: string, password: string): Promise<TokenResponse> {
-    const res = await fetch(`${BASE_URL}/login`, {
+    const res = await serverFetch(`${BASE_URL}/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password, refreshTokenInBody: REFRESH_IN_BODY }),
         credentials: "include", // receives the httpOnly refresh cookie
-    });
+    }, { fresh: true });
 
     // status lets the caller tell a lockout (429) from wrong credentials (401).
     if (!res.ok) throw Object.assign(new Error("Login failed"), { status: res.status });
@@ -73,11 +74,11 @@ export async function refreshAccessToken(): Promise<TokenResponse> {
     if (REFRESH_IN_BODY && !headers["X-Refresh-Token"]) {
         throw new Error("No refresh token");
     }
-    const res = await fetch(`${BASE_URL}/refresh-token`, {
+    const res = await serverFetch(`${BASE_URL}/refresh-token`, {
         method: "POST",
         headers,
         credentials: "include", // sends the httpOnly refresh cookie
-    });
+    }, { fresh: true });
 
     if (!res.ok) {
         if (REFRESH_IN_BODY && res.status === 401) storeRefreshToken(null);
@@ -94,14 +95,14 @@ export async function logout(): Promise<void> {
     const headers = refreshHeaders();
     storeRefreshToken(null);
     try {
-        await fetch(`${BASE_URL}/logout`, { method: "POST", headers, credentials: "include" });
+        await serverFetch(`${BASE_URL}/logout`, { method: "POST", headers, credentials: "include" }, { fresh: true });
     } catch {
         // The server may be gone; the local session is cleared regardless.
     }
 }
 
 export async function getProfile(token: string) {
-    const res = await fetch(`${BASE_URL}/profile`, {
+    const res = await serverFetch(`${BASE_URL}/profile`, {
         headers: { Authorization: `Bearer ${token}` },
     });
 
@@ -111,7 +112,7 @@ export async function getProfile(token: string) {
 }
 
 export async function forgotPassword(email: string) {
-    const res = await fetch(`${BASE_URL}/forgot-password`, {
+    const res = await serverFetch(`${BASE_URL}/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
@@ -126,11 +127,11 @@ export async function forgotPassword(email: string) {
 export type ResetDeviceKeys = 'locked' | 'take_over_failed' | 'unsaved' | 'unknown';
 
 export async function resetPassword(token: string, newPassword: string): Promise<{ message: string; deviceKeys?: ResetDeviceKeys }> {
-    const res = await fetch(`${BASE_URL}/reset-password`, {
+    const res = await serverFetch(`${BASE_URL}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, newPassword }),
-    });
+    }, { fresh: true });
 
     if (!res.ok) {
         const data = await res.json().catch(() => ({}));

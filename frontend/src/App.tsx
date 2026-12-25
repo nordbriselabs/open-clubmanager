@@ -4,6 +4,7 @@ import {ThemeProvider} from './theme/ThemeContext';
 import {NotificationProvider} from "./context/NotificationContext";
 import {AuthProvider} from "./context/AuthContext";
 import {CollaborationProvider} from "./context/CollaborationContext";
+import RequireOwnServer from "./guards/RequireOwnServer";
 import './i18n';
 import '@fontsource-variable/space-grotesk';
 import '@fontsource-variable/jetbrains-mono';
@@ -16,13 +17,15 @@ import '@fontsource-variable/jetbrains-mono';
 export default function App() {
     return (
         <ThemeProvider>
-            <NotificationProvider>
-                <AuthProvider>
-                    <CollaborationProvider>
-                        <RouterProvider router={router}/>
-                    </CollaborationProvider>
-                </AuthProvider>
-            </NotificationProvider>
+            <RequireOwnServer>
+                <NotificationProvider>
+                    <AuthProvider>
+                        <CollaborationProvider>
+                            <RouterProvider router={router}/>
+                        </CollaborationProvider>
+                    </AuthProvider>
+                </NotificationProvider>
+            </RequireOwnServer>
         </ThemeProvider>
     );
 }

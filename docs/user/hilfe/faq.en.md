@@ -17,6 +17,23 @@
 ??? question "Do I need the internet?"
     Only for downloading, updates and collaboration. In "Only on this device" mode you work completely offline.
 
+## Start
+
+Before the login or the setup appears, Open ClubManager checks that its own background service answers on your computer. Only then does it send your password there. If the check fails, you see one of these messages instead of the login. It disappears by itself as soon as the right service answers.
+
+??? question "\"Another program is using the port of Open ClubManager\": what should I do?"
+    Open ClubManager and its background service talk to each other on your computer through port 3001. If another program already uses it, the service cannot work. Close the other program (often a developer tool) or restart the computer, then start Open ClubManager again. The message also appears if the old version is still running after an update: close it first.
+
+    If someone else is logged in on the same computer, Open ClubManager may also be running in their user account. It can only run in one user account at a time. Close it there, or log the other account out.
+
+    Your club data is not affected.
+
+??? question "\"Open ClubManager cannot reach its server\": what should I do?"
+    The background service does not answer. After an update the first start can take longer, so wait a moment. If the message stays, close Open ClubManager and start it again. If that does not help either, restart the computer.
+
+??? question "Does the check also protect against malware?"
+    Only in part. It detects another program that uses the port at the moment of the check. If a program steps in after that, Open ClubManager does not always notice. Malware that runs under your own user account can read your files and therefore pretend to be the service. Keep your operating system up to date, and do not share your user account on the computer with others.
+
 ## Data
 
 ??? question "Where is my data?"

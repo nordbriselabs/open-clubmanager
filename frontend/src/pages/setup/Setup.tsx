@@ -24,6 +24,7 @@ import {
     getSetupStatus,
 } from '../../api/setup';
 import { login, logout } from '../../api/authentication';
+import { NotOwnServerError } from '../../api/ownServer';
 import { useAuth } from '../../context/AuthContext';
 import { ChoiceCard } from '../../components/collaboration/common';
 import { setAccessToken } from '../../api/api';
@@ -104,6 +105,8 @@ const Setup: React.FC = () => {
             setDatabaseConfigured(true);
             setCurrentStep(2);
         } catch (e: unknown) {
+            // Nothing was sent, and RequireOwnServer shows why.
+            if (e instanceof NotOwnServerError) return;
             if (e instanceof DatabaseTooNewError) {
                 setError(t('databaseTooNew.switch'));
             } else if (e instanceof DatabaseSwitchUnsafeError) {
@@ -167,6 +170,8 @@ const Setup: React.FC = () => {
 
             navigate('/login', { replace: true, state: { setupComplete: true, setupWarning, email } });
         } catch (e: unknown) {
+            // RequireOwnServer shows why.
+            if (e instanceof NotOwnServerError) return;
             setError(e instanceof Error ? e.message : t('setup.error.generic'));
         } finally {
             setSubmitting(false);

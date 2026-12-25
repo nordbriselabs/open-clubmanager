@@ -17,6 +17,23 @@
 ??? question "Brauche ich Internet?"
     Nur für Download, Updates und die Zusammenarbeit. Im Modus „Nur auf diesem Gerät“ arbeitest du komplett offline.
 
+## Start
+
+Bevor die Anmeldung oder Einrichtung erscheint, prüft Open ClubManager, ob auf deinem Computer sein eigener Hintergrunddienst antwortet. Erst dann schickt es ihm dein Passwort. Klappt die Prüfung nicht, siehst du statt der Anmeldung eine dieser Meldungen. Sie verschwindet von selbst, sobald der eigene Dienst antwortet.
+
+??? question "„Ein anderes Programm belegt den Port von Open ClubManager“ – was tun?"
+    Open ClubManager und sein Hintergrunddienst sprechen auf deinem Computer über den Port 3001 miteinander. Nutzt ihn schon ein anderes Programm, kann der Dienst nicht arbeiten. Beende das andere Programm (oft ein Entwicklungswerkzeug) oder starte den Computer neu, und starte dann Open ClubManager neu. Die Meldung erscheint auch, wenn nach einem Update noch die alte Version läuft: Beende sie zuerst.
+
+    Ist auf demselben Computer noch jemand anderes angemeldet, kann Open ClubManager auch in dessen Benutzerkonto laufen. Es kann immer nur in einem Benutzerkonto gleichzeitig laufen. Beende es dort, oder melde das andere Konto ab.
+
+    Deine Vereinsdaten sind davon nicht betroffen.
+
+??? question "„Open ClubManager erreicht seinen Server nicht“ – was tun?"
+    Der Hintergrunddienst antwortet nicht. Nach einem Update kann der erste Start länger dauern, warte dann einen Moment. Bleibt die Meldung, beende Open ClubManager und starte es neu. Hilft auch das nicht, starte den Computer neu.
+
+??? question "Schützt die Prüfung auch vor Schadsoftware?"
+    Nur zum Teil. Sie erkennt ein fremdes Programm, das den Port belegt, wenn geprüft wird. Schiebt sich ein Programm erst danach dazwischen, bemerkt Open ClubManager das nicht immer. Ein Schadprogramm, das unter deinem eigenen Benutzerkonto läuft, kann deine Dateien lesen und sich deshalb als der Dienst ausgeben. Halte dein Betriebssystem aktuell, und teile dein Benutzerkonto am Computer nicht mit anderen.
+
 ## Daten
 
 ??? question "Wo liegen meine Daten?"

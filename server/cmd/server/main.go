@@ -29,6 +29,9 @@ func bearerAuthRequired(jwtMw openapi.MiddlewareFunc, h http.HandlerFunc) http.H
 }
 
 func main() {
+	if code, asked := checkPortCommand(os.Args[1:], config.Load); asked {
+		os.Exit(code)
+	}
 	if err := run(config.Load, portWait, make(chan os.Signal, 1)); err != nil {
 		log.Fatalf("server failed: %v", err)
 	}
@@ -115,6 +118,9 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 	// Journal files of the database that a start kept out of the way or took
 	// over, for the notice in the UI.
 	router.Get("/api/v2/system/kept-journals", bearerAuthRequired(jwtAuth, api.KeptJournals))
+
+	// Proves to the check before the login that this is the app's own server.
+	router.Get(identityPath, identityHandler(cfg.JWTSecret))
 
 	// GDPR data export for a member (Art. 15/20), PDF or JSON.
 	router.Get("/api/v2/members/{id}/data-export", bearerAuthRequired(jwtAuth, api.ExportMemberData))
