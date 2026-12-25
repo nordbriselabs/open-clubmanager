@@ -44,10 +44,12 @@ If an administrator or treasurer changes or deletes the bank details of **one me
 
 | Change to the member | What applies to the other members of the household? |
 |---|---|
-| IBAN changed or deleted | All of them get the bank details of this member. A different IBAN is replaced. |
+| IBAN entered, changed or deleted | All of them get the bank details of this member. A different IBAN is replaced. |
 | Same IBAN, but account holder, BIC, bank or mandate date changed | Only members with **the same IBAN** get the changed details. For all others, including those without an IBAN, the bank details stay as they are. |
 
 Another spelling of the same IBAN, e.g. with spaces, does not count as a change. Other changes to the member, e.g. to the comment, do not transfer any bank details.
+
+After a new IBAN, check the mandate and the mandate date of all affected members before you start the next direct debit run.
 
 **Without the right to change bank details** (e.g. as secretary), you can rename a household with shared bank details, share the address and remove members other than the main payer. You can add members and change the main payer only once you have switched off the shared bank details. All bank details are kept when you do. After that, only an administrator or treasurer can switch them on again.
 
