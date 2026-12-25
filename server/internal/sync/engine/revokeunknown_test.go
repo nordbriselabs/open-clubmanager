@@ -198,6 +198,7 @@ func unknown(scopes ...db.Scope) club.ChangeLossError {
 }
 
 func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
+	t.Parallel()
 	const keeper = "keeper"
 	for _, tc := range []struct {
 		name  string
@@ -464,6 +465,7 @@ func TestRevokeUnknownAndFormerRights(t *testing.T) {
 // sync has checked that, the app asks, also if the revocation itself is what
 // takes over the other branch.
 func TestRevokeAsksAfterBranchLeft(t *testing.T) {
+	t.Parallel()
 	for name, revoke := range map[string]func(d *node, kit, device string, opts ...club.RevokeOption) (*acl.Version, error){
 		"Revoke": func(d *node, _, device string, opts ...club.RevokeOption) (*acl.Version, error) {
 			return d.club.Revoke(ctx, device, nil, opts...)

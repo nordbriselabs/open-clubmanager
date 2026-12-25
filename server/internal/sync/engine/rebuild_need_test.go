@@ -106,6 +106,7 @@ func TestUnpinnedRebuildSegmentsDeleted(t *testing.T) {
 // Placeholder files under the segment names in the gap (empty or not
 // verifying) do not let an old snapshot reach the verified position.
 func TestUnpinnedRebuildPlaceholderSegments(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		for _, content := range []string{"", "placeholder"} {
 			t.Run(tc.name+"/"+map[string]string{"": "empty", "placeholder": "invalid"}[content], func(t *testing.T) {

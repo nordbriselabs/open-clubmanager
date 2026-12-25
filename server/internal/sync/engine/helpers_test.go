@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,10 +37,52 @@ type node struct {
 	kit   string // text of the recovery kit after create
 }
 
+// changesPackageState marks a test that changes a variable of the package. The
+// slowest tests run in parallel (t.Parallel), each with its own folder,
+// databases and engines; such a test must not, so that it runs alone, before
+// them. It panics if the test, or one it is part of, is a parallel one:
+// t.Setenv refuses that. The environment variable has no other use.
+func changesPackageState(t *testing.T) {
+	t.Helper()
+	t.Setenv("ENGINE_TEST_CHANGES_PACKAGE_STATE", "1")
+}
+
+// migratedDB is the file of a new database that db.Open created and migrated,
+// before anything was written to it. Running all migrations takes a large part
+// of the time of a test, so it happens once, and every node gets its own copy.
+var migratedDB = sync.OnceValues(func() (raw []byte, err error) {
+	dir, err := os.MkdirTemp("", "engine-test")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	path := filepath.Join(dir, "club.db")
+	conn, err := db.Open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	// Closing the only connection writes the WAL into the file.
+	if err := conn.Close(); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(path + "-wal"); !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the WAL of the new database is left: %v", err)
+	}
+	return os.ReadFile(path)
+})
+
 func newNode(t *testing.T, name string, tr transport.Transport) *node {
 	t.Helper()
 	dir := t.TempDir()
-	conn, err := db.Open(ctx, filepath.Join(dir, "club.db"))
+	raw, err := migratedDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "club.db")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,6 +46,27 @@ func (n *node) spoilKey(mem *transport.Memory, e uint64, state string) (putBack 
 	return func() { mem.Put(path, old) }
 }
 
+// spoilKeyInTurn puts n's key file of epoch e of members.core into every state
+// of badKeyFiles, last at the end, and runs check in each. A device that waits
+// for the key keeps waiting, so all states are checked on one device. It
+// returns what puts the original file back.
+func (n *node) spoilKeyInTurn(mem *transport.Memory, e uint64, last string, check func()) (putBack func()) {
+	n.t.Helper()
+	i := slices.Index(badKeyFiles, last)
+	if i < 0 {
+		n.t.Fatalf("setup: unknown state %q", last)
+	}
+	for _, state := range slices.Concat(badKeyFiles[i+1:], badKeyFiles[:i+1]) {
+		n.t.Logf("key file of epoch %d: %s", e, state)
+		restore := n.spoilKey(mem, e, state)
+		if putBack == nil {
+			putBack = restore // later calls find the spoiled file
+		}
+		check()
+	}
+	return putBack
+}
+
 // wantNoKey checks that n lacks the key of epoch e of members.core, and
 // whether e is skipped in its chain.
 func (n *node) wantNoKey(e uint64, skipped bool) {
@@ -112,6 +133,7 @@ func joinPinned(t *testing.T, b, d *node, kind string) {
 // An admin device without the keys of two skipped epochs admits a device with
 // a checkpoint: the scope starts there, without a warning.
 func TestPinnedStartWithoutSkippedKey(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"streams", "snapshot"} {
 		for _, state := range badKeyFiles {
 			t.Run(kind+" "+state, func(t *testing.T) {
@@ -143,28 +165,35 @@ func TestPinnedStartWithoutSkippedKey(t *testing.T) {
 // also beside a skipped one and if the pinned snapshot does not use it: the
 // scope waits with a warning and starts once the key is there.
 func TestPinnedStartWaitsForUsedKey(t *testing.T) {
-	for _, kind := range []string{"streams", "snapshot"} {
-		for name, e := range map[string]uint64{"earlier": 1, "current": 3} {
-			for _, state := range badKeyFiles {
-				t.Run(kind+" "+name+" "+state, func(t *testing.T) {
-					mem, a, b := skippedClub(t, 1)
-					d := newNode(t, "d", mem)
-					joinPinned(t, b, d, kind)
-					putBack := d.spoilKey(mem, e, state)
-					d.wantNoKey(2, true)
-					d.wantNoKey(e, false)
-					for range 2 {
-						wantIncomplete(t, d, d.sync(), ScopeStart{Reason: StartScopeKey, SecurityWarning: true})
-					}
-					putBack()
-					if rep := d.sync(); len(rep.Starts) != 0 || len(rep.Incomplete) != 0 {
-						t.Fatalf("starts %+v, incomplete %v", rep.Starts, rep.Incomplete)
-					}
-					syncAll(a, b, d)
-					converged(t, nil, a, b, d)
-				})
+	t.Parallel()
+	for _, tc := range []struct {
+		kind, name string
+		epoch      uint64
+		last       string // the state the key file is in before it is put back
+	}{
+		{"streams", "earlier", 1, "missing"},
+		{"streams", "current", 3, "unreadable"},
+		{"snapshot", "earlier", 1, "foreign"},
+		{"snapshot", "current", 3, "missing"},
+	} {
+		t.Run(tc.kind+" "+tc.name, func(t *testing.T) {
+			mem, a, b := skippedClub(t, 1)
+			d := newNode(t, "d", mem)
+			joinPinned(t, b, d, tc.kind)
+			putBack := d.spoilKeyInTurn(mem, tc.epoch, tc.last, func() {
+				d.wantNoKey(2, true)
+				d.wantNoKey(tc.epoch, false)
+				for range 2 {
+					wantIncomplete(t, d, d.sync(), ScopeStart{Reason: StartScopeKey, SecurityWarning: true})
+				}
+			})
+			putBack()
+			if rep := d.sync(); len(rep.Starts) != 0 || len(rep.Incomplete) != 0 {
+				t.Fatalf("starts %+v, incomplete %v", rep.Starts, rep.Incomplete)
 			}
-		}
+			syncAll(a, b, d)
+			converged(t, nil, a, b, d)
+		})
 	}
 }
 
@@ -215,6 +244,7 @@ func TestSkippedEpochNeverCounts(t *testing.T) {
 // After a revocation the scopes are rebuilt from the pinned base, though the
 // key of the epoch the revocation skipped is missing.
 func TestPinnedRebuildWithoutSkippedKey(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"streams", "snapshot"} {
 		for _, state := range badKeyFiles {
 			t.Run(kind+" "+state, func(t *testing.T) {
@@ -310,16 +340,24 @@ func TestForkRebuildWithoutSkippedKey(t *testing.T) {
 // earlier app version left waiting for the key of a skipped epoch has the same
 // stored state, and goes on the same way.
 func TestForkRebuildWaitsForUsedKey(t *testing.T) {
-	for name, e := range map[string]uint64{"earlier": 1, "current": 3} {
-		for _, state := range badKeyFiles {
-			t.Run(name+" "+state, func(t *testing.T) {
-				s, bad, own := lostRevocation(t)
-				putBack := s.d.spoilKey(s.mem, e, state)
-				before := s.d.dump()
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		epoch uint64
+		last  string // the state the key file is in before it is put back
+	}{
+		// TestForkRebuildEpochUsedOnlyOnChosenBranch goes on after "missing".
+		{"earlier", 1, "unreadable"},
+		{"current", 3, "foreign"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, bad, own := lostRevocation(t)
+			before := s.d.dump()
+			putBack := s.d.spoilKeyInTurn(s.mem, tc.epoch, tc.last, func() {
 				for range 2 {
 					rep := s.d.sync()
 					s.d.wantNoKey(2, true)
-					s.d.wantNoKey(e, false)
+					s.d.wantNoKey(tc.epoch, false)
 					wantStarts(t, rep, ScopeStart{Scope: core, Reason: StartScopeKey, SecurityWarning: true})
 					if len(rep.Rebuilt) != 0 || !slices.Contains(rep.Incomplete, core) {
 						t.Errorf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
@@ -331,11 +369,11 @@ func TestForkRebuildWaitsForUsedKey(t *testing.T) {
 						t.Fatalf("data changed while waiting:\n--- before\n%s\n--- after\n%s", before, after)
 					}
 				}
-				putBack()
-				s.d.attach(s.d.club)
-				s.wantFollowed(s.d.sync(), bad, own)
 			})
-		}
+			putBack()
+			s.d.attach(s.d.club)
+			s.wantFollowed(s.d.sync(), bad, own)
+		})
 	}
 }
 

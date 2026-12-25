@@ -164,6 +164,7 @@ func streamDetail(r, w *node) string {
 // applied with all the data that version could write; what it did not know
 // gets its default.
 func TestApplySegmentOfEverySchemaVersion(t *testing.T) {
+	t.Parallel()
 	if segment.SchemaVersion != resolutionElectionSchema {
 		t.Fatalf("SchemaVersion %d: add the new version to compatOps and checkCompatState", segment.SchemaVersion)
 	}

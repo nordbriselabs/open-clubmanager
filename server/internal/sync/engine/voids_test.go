@@ -554,6 +554,7 @@ func TestVoidSnapshots(t *testing.T) {
 // An honest admin device writes periodic snapshots behind void segments, the
 // others use them, and a new device joins from one.
 func TestVoidPeriodicSnapshot(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cvcv")
 	c.r.eng.SnapshotSegments = 1
@@ -839,6 +840,7 @@ func TestBranchLeftVoidCounts(t *testing.T) {
 // of it. If the selected branch lets a segment of that run count, it is
 // applied and not passed over, whenever the restore happened.
 func TestBranchLeftVoidAheadOfRestored(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"before the decision", "while the check is due"} {
 		t.Run(when, func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleBoard)

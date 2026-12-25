@@ -75,6 +75,7 @@ func (n *node) wantManyRoles() {
 // stop the sync, whether they arrive in one segment, in a snapshot, or are
 // applied again by a rebuild (#531).
 func TestManyRowsOfOneTable(t *testing.T) {
+	t.Parallel()
 	a := replayClub(t)
 	b, w := newNode(t, "b", a.tr), newNode(t, "w", a.tr)
 	a.admit(b, acl.RoleBoard)

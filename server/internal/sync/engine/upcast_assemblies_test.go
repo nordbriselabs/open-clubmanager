@@ -68,6 +68,7 @@ func TestUpcastAssemblies(t *testing.T) {
 // A segment of any older schema that names a new table or the new category
 // is rejected and nothing of it is applied.
 func TestApplyOldSchemaSegmentWithAssembly(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for v := 1; v < assembliesSchema; v++ {
 		for _, ops := range [][]op.Op{

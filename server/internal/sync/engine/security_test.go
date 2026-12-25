@@ -240,6 +240,7 @@ func TestTamperedAndPartialSegments(t *testing.T) {
 
 // Crafted, validly signed segments that break other rules of §13.2.
 func TestVerificationRules(t *testing.T) {
+	t.Parallel()
 	hash := func(data []byte) *string { h := wire.Hash(data); return &h }
 	ts := "0000019a1b2c-0001"
 

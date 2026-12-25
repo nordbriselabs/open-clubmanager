@@ -103,6 +103,7 @@ func wantCutoffState(t *testing.T, j *node, rep *Report, path string) {
 // without a warning, and is complete. A replacement that names the cutoff's
 // seq with another hash is refused with a warning naming x.
 func TestPinnedFloorLoweredToCutoff(t *testing.T) {
+	t.Parallel()
 	t.Run("honest replacement", func(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
@@ -256,6 +257,7 @@ func TestPinnedFloorLoweredToCutoff(t *testing.T) {
 // state a verified, so that is a warning naming b. When a file of that chain
 // is missing, the hash there is not known and nothing warns.
 func TestPinnedFloorForkBelowCutoff(t *testing.T) {
+	t.Parallel()
 	streams := func(t *testing.T, a, j *node, c *base) {
 		t.Helper()
 		fl := floors(t, c.hdr.Streams)

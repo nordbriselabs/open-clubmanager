@@ -22,6 +22,7 @@ import (
 // had before (ADR 0011). So no prepared segment counts, whichever version and
 // epoch it names and whether or not the admin device syncs in between.
 func TestPreparedSegmentWhileRaised(t *testing.T) {
+	t.Parallel()
 	const core = db.ScopeMembersCore
 	for _, tc := range []struct {
 		name   string
