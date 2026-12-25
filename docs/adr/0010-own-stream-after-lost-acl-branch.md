@@ -179,13 +179,23 @@ an old key that a device revoked since may hold.
 device last left a branch, or with a clock epoch no version of the chain has in
 which the device may write. Any other waiting change is one made offline, as on a
 device that never left a branch (§12). Without `rw` in the head, a waiting change
-is changed only if its clock epoch is above the head's.
+is changed only if its clock epoch is above the head's. For a purge the version
+must also give the device `rw` on `admin`, or it could not be sent under it.
+**Limit:** whether a change was made before the device left the branch follows
+from two times of the device's own system clock (`sync_outbox.created_at` and
+`sync_acl_branches.left_at`). If that clock was changed in between, the answer
+may be wrong. A change from before then counts as one made offline: if the
+selected chain has its clock epoch, it keeps that and may be encrypted with an
+older key, which a device revoked since may hold, as with any offline change
+(§9). The other way round, a change made offline gets the clock epoch of the rule
+above. No change is lost and none waits for this reason.
 
 **Rebuild.** The scope is rebuilt in the same transaction if a clock epoch
 changes or an own purge no longer applies. The device then holds exactly the
 tuples `(clock_epoch, hlc, device_id)` everyone else computes. As in §17.4, a
 rebuild of `members.core` covers all readable scopes in one transaction, so they
-are settled together.
+are settled together. Without `members.core` each scope has its own transaction,
+so one that cannot be rebuilt holds no other back.
 
 **Why the original HLC.** Later changes by others still win, and sending an op
 twice has no effect (§13.3). A new HLC would let old changes beat newer ones.

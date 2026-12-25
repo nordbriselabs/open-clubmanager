@@ -154,7 +154,7 @@ func (e *Engine) waitingScopes(ctx context.Context, held []db.Scope) ([]db.Scope
 	return slices.AppendSeq(slices.Concat(held, e.branches.rebuild), maps.Keys(pending)), nil
 }
 
-// errNothingSettled rolls the transaction of settleEpochs back when it could
+// errNothingSettled rolls the transaction of settleTogether back when it could
 // settle none of its scopes: then nothing has to be rebuilt.
 var errNothingSettled = errors.New("engine: nothing settled")
 
@@ -163,22 +163,37 @@ var errNothingSettled = errors.New("engine: nothing settled")
 // segments on their way back into the outbox, and those that wait there. The
 // field clocks still hold the one of the lost branch, with which an old change
 // may have beaten a later one of somebody else. The scopes are therefore
-// rebuilt in the same transaction, with all readable ones if members.core is
-// among them. It reports whether that happened. Without a base for one of them
-// nothing changes: scopes are then reported incomplete, so that no snapshot is
-// written of their state, and the next sync tries again.
+// rebuilt in the same transaction, all readable ones together if members.core
+// is among them, and each one on its own otherwise. It reports whether it
+// rebuilt any. Without a base, or after an error, nothing changes for the scopes
+// of that transaction. Those that still need another clock epoch are reported
+// incomplete, so that no snapshot is written of their state, and the next sync
+// tries again.
 func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (rebuilt bool, err error) {
-	if len(scopes) == 0 {
-		return false, nil
+	size := 1
+	if slices.Contains(scopes, db.ScopeMembersCore) {
+		size = len(scopes)
 	}
-	defer func() {
-		if rebuilt {
-			return
+	for group := range slices.Chunk(scopes, size) {
+		done, failed := e.settleTogether(ctx, chain, cp, group, rep)
+		err = errors.Join(err, failed)
+		rebuilt = rebuilt || len(done) > 0
+		for _, s := range group {
+			if !slices.Contains(done, s) {
+				rep.Incomplete = addScope(rep.Incomplete, s)
+			}
 		}
-		for _, s := range scopes {
-			rep.Incomplete = addScope(rep.Incomplete, s)
+		if ctx.Err() != nil {
+			break
 		}
-	}()
+	}
+	return rebuilt, err
+}
+
+// settleTogether does the work of settleEpochs for scopes in one transaction. It
+// returns those whose changes have the right clock epochs now; if there are
+// none, nothing has changed.
+func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) ([]db.Scope, error) {
 	head := chain[len(chain)-1]
 	all := scopes
 	if slices.Contains(scopes, db.ScopeMembersCore) {
@@ -186,35 +201,35 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 	}
 	waits, err := e.waitingScopes(ctx, nil)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if slices.ContainsFunc(all, func(s db.Scope) bool { return slices.Contains(waits, s) }) {
-		return false, nil
+		return nil, nil
 	}
 	bases := map[db.Scope]*base{}
 	var starts []ScopeStart
 	for _, s := range all {
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		if b == nil {
 			if st != nil {
 				rep.Starts = append(rep.Starts, *st)
 			}
-			return false, nil
+			return nil, nil
 		}
 		if st != nil {
 			starts = append(starts, *st)
 		}
 		if b.own, err = e.ownOps(ctx, s); err != nil {
-			return false, err
+			return nil, err
 		}
 		bases[s] = b
 	}
 	open, err := e.unsettledOwn(ctx, head)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	own := map[db.Scope]*ownStream{}
 	for _, s := range scopes {
@@ -222,9 +237,10 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 			continue
 		}
 		if own[s], err = e.checkOwn(ctx, chain, s); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
+	var done []db.Scope
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil {
 			return err
@@ -234,14 +250,12 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 		changed := false
 		for _, s := range scopes {
 			if slices.Contains(open, s) {
-				done := false
-				if own[s] != nil {
-					var err error
-					if done, err = e.settleIn(ctx, tx, chain, s, own[s], true); err != nil {
-						return err
-					}
+				if own[s] == nil {
+					continue
 				}
-				if !done {
+				if ok, err := e.settleIn(ctx, tx, chain, s, own[s], true); err != nil {
+					return err
+				} else if !ok {
 					continue
 				}
 				changed = true
@@ -251,6 +265,7 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 				return err
 			}
 			changed = changed || moved
+			done = append(done, s)
 		}
 		if !changed {
 			return errNothingSettled
@@ -260,18 +275,18 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 	var short errGapLost
 	switch {
 	case errors.Is(err, errNothingSettled):
-		return false, nil
+		return nil, nil
 	case errors.As(err, &short):
 		rep.Starts = append(rep.Starts, ScopeStart{Scope: short.scope, Reason: StartRebuildBehind})
-		return false, nil
+		return nil, nil
 	case err != nil:
-		return false, err
+		return nil, err
 	}
 	for _, s := range all {
 		rep.Rebuilt = addScope(rep.Rebuilt, s)
 	}
 	rep.Starts = append(rep.Starts, starts...)
-	return true, nil
+	return done, nil
 }
 
 // moveOutbox gives the changes of scope s in the outbox the clock epoch
@@ -313,6 +328,7 @@ type ownFiles struct {
 type ownStream struct {
 	pos    position
 	epochs map[uint64]uint64 // ownEpochs
+	purges map[uint64]bool   // ownEpochs
 	check  streamCheck
 	files  ownFiles
 	// readable: files holds all that takeBack needs.
@@ -327,7 +343,7 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 		return nil, err
 	}
 	o := &ownStream{pos: pos}
-	if o.epochs, err = e.ownEpochs(ctx, s); err != nil {
+	if o.epochs, o.purges, err = e.ownEpochs(ctx, s); err != nil {
 		return nil, err
 	}
 	o.check, err = e.checkStream(ctx, chain, s, e.self(), pos.seq, pos.hash, 0, o.epochs)
@@ -346,7 +362,7 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 func (o *ownStream) needsEpochs(chain []*acl.Version, self string, s db.Scope) bool {
 	return len(o.check.stale) > 0 || slices.ContainsFunc(o.check.voids, func(v voidSegment) bool {
 		c, ok := o.epochs[v.seq]
-		return ok && sendEpoch(chain, self, s, c) != c
+		return ok && (sendEpoch(chain, self, s, c, false) != c || (o.purges[v.seq] && sendEpoch(chain, self, s, c, true) != c))
 	})
 }
 
@@ -420,22 +436,28 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 }
 
 // ownEpochs returns the clock epochs of this device's changes in the history of
-// scope s, by the seq of their segment.
-func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, error) {
-	rows, err := e.DB.QueryContext(ctx, `SELECT DISTINCT seq, clock_epoch FROM sync_history WHERE device_id = ? AND scope = ?`, e.self(), s)
+// scope s, by the seq of their segment, and the seqs that hold a final erasure.
+func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, map[uint64]bool, error) {
+	rows, err := e.DB.QueryContext(ctx,
+		`SELECT seq, clock_epoch, MAX(CASE WHEN json_valid(op) THEN json_extract(op, '$.purge') IS NOT NULL ELSE 0 END)
+		 FROM sync_history WHERE device_id = ? AND scope = ? GROUP BY seq, clock_epoch`, e.self(), s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	out := map[uint64]uint64{}
+	epochs, purges := map[uint64]uint64{}, map[uint64]bool{}
 	for rows.Next() {
 		var seq, epoch uint64
-		if err := rows.Scan(&seq, &epoch); err != nil {
-			return nil, err
+		var purge bool
+		if err := rows.Scan(&seq, &epoch, &purge); err != nil {
+			return nil, nil, err
 		}
-		out[seq] = epoch
+		epochs[seq] = epoch
+		if purge {
+			purges[seq] = true
+		}
 	}
-	return out, rows.Err()
+	return epochs, purges, rows.Err()
 }
 
 // ownFiles reads the own segments of scope s that takeBack needs, after
@@ -532,21 +554,22 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err != nil {
 		return false, err
 	}
-	const inVoids = ` FROM sync_history WHERE device_id = ? AND scope = ? AND seq IN (SELECT value FROM json_each(?))`
-	rows, err := tx.QueryContext(ctx, `SELECT seq, clock_epoch, op`+inVoids+` ORDER BY id`, self, s, string(list))
+	const inVoids = ` FROM sync_history AS h WHERE device_id = ? AND scope = ? AND seq IN (SELECT value FROM json_each(?))`
+	rows, err := tx.QueryContext(ctx, `SELECT seq, clock_epoch, op, `+purgeWaits+inVoids+` ORDER BY id`, self, s, string(list))
 	if err != nil {
 		return false, err
 	}
 	type change struct {
-		epoch uint64
-		op    op.Op
+		epoch  uint64
+		op     op.Op
+		erased bool // by a purge that still waits: values it lacks stay erased
 	}
 	var back []change
 	for rows.Next() {
 		var seq uint64
 		var ch change
 		var raw string
-		if err := rows.Scan(&seq, &ch.epoch, &raw); err != nil {
+		if err := rows.Scan(&seq, &ch.epoch, &raw, &ch.erased); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -596,8 +619,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if ch.op.Purge != nil && !head.IsAdmin(self) {
 			return false, nil
 		}
-		ch.epoch = sendEpoch(chain, self, s, ch.epoch)
-		if o, ok := files.written[ch.op.HLC]; ok {
+		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
+		if o, ok := files.written[ch.op.HLC]; ok && !ch.erased {
 			restoreValues(&ch.op, o)
 		}
 		if err := replica.ScrubOp(ctx, tx, &ch.op); err != nil {
@@ -630,11 +653,13 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 // sendEpoch returns the clock epoch a change with the clock epoch c gets when
 // it is sent again (ADR 0010, section 2): that of the newest version of the
 // chain in which self has rw on scope s, whose clock epoch is not above c and
-// whose key epoch is the current one, and without one that of the head.
-func sendEpoch(chain []*acl.Version, self string, s db.Scope, c uint64) uint64 {
+// whose key epoch is the current one, and without one that of the head. For a
+// final erasure (purge) self must be an admin in that version too, or it could
+// not be sent under it (maySend).
+func sendEpoch(chain []*acl.Version, self string, s db.Scope, c uint64, purge bool) uint64 {
 	head := chain[len(chain)-1]
 	for _, v := range slices.Backward(chain) {
-		if v.Perm(self, s).CanWrite() && v.ClockEpochs[s] <= c && v.Epochs[s] == head.Epochs[s] {
+		if maySend(v, self, s, purge) && v.ClockEpochs[s] <= c && v.Epochs[s] == head.Epochs[s] {
 			return v.ClockEpochs[s]
 		}
 	}
@@ -643,24 +668,24 @@ func sendEpoch(chain []*acl.Version, self string, s db.Scope, c uint64) uint64 {
 
 // outboxEpoch returns the clock epoch the change en in the outbox has to be
 // sent with. It keeps its own if the chain has a version with it in which self
-// may write, as every change made offline does. A change from before this
-// device left a branch keeps it only as far as sendEpoch says, so that it is
-// not encrypted with an old key. Without the right to write only a clock epoch
-// above that of the head is replaced: the change is not sent now. A final
-// erasure this device may not send stays as it is.
+// may write it (maySend), as every change made offline does. A change from
+// before this device left a branch keeps it only as far as sendEpoch says, so
+// that it is not encrypted with an old key. Without the right to write only a
+// clock epoch above that of the head is replaced: the change is not sent now. A
+// final erasure this device may not send stays as it is.
 func outboxEpoch(chain []*acl.Version, self string, en outboxEntry) uint64 {
-	head, s := chain[len(chain)-1], en.scope
+	head, s, purge := chain[len(chain)-1], en.scope, en.op.Purge != nil
 	switch {
-	case en.op.Purge != nil && !head.IsAdmin(self):
+	case purge && !head.IsAdmin(self):
 		return en.clockEpoch
 	case !head.Perm(self, s).CanWrite():
 		if en.clockEpoch <= head.ClockEpochs[s] {
 			return en.clockEpoch
 		}
-	case !en.beforeLeft && writableVersion(chain, self, s, en.clockEpoch) != nil:
+	case !en.beforeLeft && writableVersion(chain, self, s, en.clockEpoch, purge) != nil:
 		return en.clockEpoch
 	}
-	return sendEpoch(chain, self, s, en.clockEpoch)
+	return sendEpoch(chain, self, s, en.clockEpoch, purge)
 }
 
 // UnsentArea is a scope with changes made on this device that it may not send.

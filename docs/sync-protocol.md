@@ -619,9 +619,9 @@ In detail (issue #497):
   - The changes of void segments go from the history back into the outbox, with
     their original HLC, unless a change with the same HLC is in an own segment
     that counts or in the outbox already. The next segments carry them. Values a
-    purge that counts erased stay erased; values erased only by a purge of the
-    lost branch come from the segment itself. No file is changed and no `seq`
-    skipped or used again.
+    purge that counts erased stay erased, also while that purge waits for its row
+    after a rebuild; values erased only by a purge of the lost branch come from
+    the segment itself. No file is changed and no `seq` skipped or used again.
   - **Clock epochs** ([§12](#12-hybrid-logical-clock)). Changes in own segments
     that count get the clock epoch of the version the segment names in the
     selected chain. A change that goes back into the outbox, and one that already
@@ -629,14 +629,17 @@ In detail (issue #497):
     newest version in which the device has `rw`, whose clock epoch is not above
     that of the change and whose key epoch is the current one; without such a
     version, that of the head. The same holds for any waiting change whose clock
-    epoch no version of the chain has in which the device may write. Without `rw`
-    in the head only waiting changes with a clock epoch above the head's are
-    changed. If a clock epoch changes, the scope is rebuilt in the same
-    transaction, with all readable ones if it is `members.core`, because an old
-    change may have beaten a later one of another device. Without a usable base
-    nothing changes: the scope is incomplete, the changes concerned wait, new ones
-    are sent, and the next sync tries again. While the own stream cannot be
-    settled, changes that need another clock epoch wait in the outbox too.
+    epoch no version of the chain has in which the device may write. For a purge
+    the version must also give the device `rw` on `admin`, as it is sent under
+    that version. Without `rw` in the head only waiting changes with a clock
+    epoch above the head's are changed. If a clock epoch changes, the scope is
+    rebuilt in the same transaction, with all readable ones if it is
+    `members.core`, because an old change may have beaten a later one of another
+    device. Other scopes are handled one by one. Without a usable base, or after
+    an error, nothing changes: the scope is incomplete, the changes concerned
+    wait, new ones are sent, all scopes go on receiving, and the next sync tries
+    again. While the own stream cannot be settled, changes that need another clock
+    epoch wait in the outbox too.
   - All of this is one transaction. If something of it is not possible, nothing
     of the stream is taken back, its history stays, and the next sync tries
     again.
@@ -659,8 +662,8 @@ In detail (issue #497):
     stay in the local data and in the outbox until the device gets the right.
     The sync status names the scope and their number (`unsentAreas`).
   - A device MUST NOT write an op with `purge` unless it has `rw` on `admin` in
-    the version the segment names: the whole segment would be void. The op stays
-    in the outbox.
+    the version the segment names, as the whole segment would be void, and in the
+    head. The op stays in the outbox.
 - **Implementation status.** A stream is not settled yet if a void segment holds
   a purge and the device is no longer an admin, if the history lacks the changes
   of a void segment (after a restore; reading it with a key of the lost branch is

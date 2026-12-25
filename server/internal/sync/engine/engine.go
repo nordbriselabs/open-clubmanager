@@ -142,8 +142,9 @@ type Report struct {
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, the app is below min_schema, an op
 	// holds a value the tables refuse (replica.CheckValues) or is a final
-	// erasure this device may not send, or the scope has to be checked first
-	// after a change of branch (unchecked).
+	// erasure this device may not send, the scope has to be checked first
+	// after a change of branch (unchecked), or the op has to get another clock
+	// epoch first and could not yet (settleEpochs).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.
@@ -217,33 +218,35 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, errors.Join(failed, fmt.Errorf("engine: own streams: %w", err))
 	}
-	rebuilt, err := e.settleEpochs(ctx, chain, cp, epochs, rep)
-	if err != nil {
-		failed = errors.Join(failed, fmt.Errorf("engine: clock epochs: %w", err))
+	// An error there changed nothing in its scopes, which are incomplete then.
+	// It is returned at the end, so that every scope goes on receiving.
+	rebuilt, unsettled := e.settleEpochs(ctx, chain, cp, epochs, rep)
+	if unsettled != nil {
+		unsettled = fmt.Errorf("engine: clock epochs: %w", unsettled)
 		if ctx.Err() != nil {
-			return nil, failed
+			return nil, errors.Join(failed, unsettled)
 		}
 	}
 	if settled || rebuilt || len(held) < len(waiting) {
 		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {
-			return nil, errors.Join(failed, err)
+			return nil, errors.Join(failed, unsettled, err)
 		}
 	}
 	if failed != nil {
-		return nil, failed
+		return nil, errors.Join(failed, unsettled)
 	}
 	for _, s := range append(missing, held...) {
 		rep.Incomplete = addScope(rep.Incomplete, s)
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
-		return nil, fmt.Errorf("engine: pull: %w", err)
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: pull: %w", err))
 	}
 	if err := e.explainVoids(ctx, chain); err != nil {
-		return nil, fmt.Errorf("engine: void segments: %w", err)
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: void segments: %w", err))
 	}
 	if err := e.periodicSnapshots(ctx, chain, rep); err != nil {
-		return nil, fmt.Errorf("engine: periodic snapshots: %w", err)
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: periodic snapshots: %w", err))
 	}
 	if len(rep.Snapshots) > 0 {
 		n, err := replica.Upload(ctx, e.DB, e.Tr)
@@ -251,6 +254,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		if err != nil {
 			rep.UploadErr = errors.Join(rep.UploadErr, err)
 		}
+	}
+	if unsettled != nil {
+		return nil, unsettled
 	}
 	return rep, nil
 }

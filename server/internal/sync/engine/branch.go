@@ -661,13 +661,20 @@ func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, erro
 	return out, nil
 }
 
+// purgeWaits is the condition that a purge of the row of the entry h of
+// sync_history waits for that row in sync_pending. The entry may lack the
+// values it erases, if this device had applied it before a rebuild.
+const purgeWaits = `EXISTS (SELECT 1 FROM sync_pending p WHERE p.scope = h.scope AND CASE WHEN json_valid(p.op) THEN
+	json_extract(p.op, '$.t') = h.tbl AND json_extract(p.op, '$.pk') = h.pk AND json_extract(p.op, '$.purge') IS NOT NULL END)`
+
 // ownErasedMissing reports whether the history of scope s holds an own op on
-// a purged row that own (ownOps) lacks. While a branch left is checked, the
-// purge may not count, and rebuilding without the op would lose its values.
+// a purged row, or one whose purge waits, that own (ownOps) lacks. While a
+// branch left is checked, the purge may not count, and rebuilding without the op
+// would lose its values.
 func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[string]op.Op) (bool, error) {
 	rows, err := e.DB.QueryContext(ctx,
 		`SELECT hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
-		   AND EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1)`, s, e.self())
+		   AND (EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1) OR `+purgeWaits+`)`, s, e.self())
 	if err != nil {
 		return false, err
 	}
