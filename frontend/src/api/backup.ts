@@ -39,6 +39,30 @@ export interface RestoreResult {
 }
 
 /**
+ * Journal files of the database that a start has kept under a name with a time
+ * stamp, with the database file from that moment. They can hold changes the
+ * database lacks, and they are deleted after 30 days.
+ */
+export interface KeptJournalNotice {
+    /**
+     * `aside`: the database went on without the journal files, changes that are
+     * only in them are missing. `takenOver`: a journal next to a link was taken
+     * over into the database; the copy is the database from before.
+     */
+    kind: 'aside' | 'takenOver';
+    /** Absolute paths on this computer: the copy of the database file first. */
+    files: string[];
+    /** From this time on, the files are deleted on the next start (ISO 8601). */
+    deleteAfter: string;
+}
+
+/** What the server kept; only administrators may ask. */
+export async function fetchKeptJournals(): Promise<KeptJournalNotice[]> {
+    const response = await api.get<{ notices?: KeptJournalNotice[] }>(`${SYSTEM_URL}/kept-journals`);
+    return response.data?.notices ?? [];
+}
+
+/**
  * Uploads a ZIP backup file to the server and restores the database from it.
  */
 export async function restoreBackup(file: File): Promise<RestoreResult> {

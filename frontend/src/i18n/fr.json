@@ -70,6 +70,17 @@
         "settingsHint": "Les données de l'association proviennent d'une version plus récente d'Open ClubManager et restent inchangées. Mettez à jour Open ClubManager, ou choisissez ici une autre base de données ou restaurez une sauvegarde.",
         "switch": "Cette base de données provient d'une version plus récente d'Open ClubManager. Veuillez mettre à jour Open ClubManager pour l'ouvrir. Rien n'a été modifié."
     },
+    "keptJournals": {
+        "aside": {
+            "title": "Vos dernières modifications manquent peut-être",
+            "text": "Après une restauration interrompue, un fichier journal de la base de données était resté de côté. Open ClubManager n'a pas pu établir avec certitude qu'il appartient à la base de données et continue sans lui. Vérifiez que vos dernières saisies sont présentes. S'il manque quelque chose, ne saisissez rien de nouveau, fermez Open ClubManager et copiez ces fichiers sur un lecteur chiffré. Ils ne sont pas chiffrés et contiennent des données des membres et des données bancaires :"
+        },
+        "takenOver": {
+            "title": "Modifications reprises d'un fichier journal",
+            "text": "Un fichier journal se trouvait à côté du lien vers la base de données. Open ClubManager a repris ses modifications dans la base de données et en a d'abord fait une copie. Vérifiez que vos données sont correctes. S'il manque quelque chose ou si vous voyez un état erroné, ne saisissez rien de nouveau, fermez Open ClubManager et copiez ces fichiers sur un lecteur chiffré. Ils ne sont pas chiffrés et contiennent des données des membres et des données bancaires :"
+        },
+        "retention": "Open ClubManager supprime ces fichiers au premier démarrage à partir du {{date}}. La suite est décrite dans le guide d'utilisation sous « Paramètres », section « Copies créées automatiquement »."
+    },
     "header": {
         "notifications": {
             "title": "Notifications",

@@ -260,7 +260,7 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	}
 	// The checks cannot prove that the two belong together: a WAL file does not
 	// name its database.
-	if err := keepDatabase(path, keptDatabase); err != nil {
+	if err := KeepDatabase(path, keptDatabase); err != nil {
 		return fmt.Errorf("keep the database: %w", err)
 	}
 	added := []string{keptDatabase}
@@ -292,10 +292,12 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	return nil
 }
 
-// keepDatabase copies the database file at path, without its journal, to kept,
+// KeepDatabase copies the database file at path, without its journal, to kept,
 // flushed to disk, and checks that the copy is the same. An existing kept is an
-// error. On an error no copy is left behind.
-func keepDatabase(path, kept string) error {
+// error. On an error no copy is left behind. Until it is complete, the copy is
+// a staging file, which the next start deletes after a crash
+// (handlers.RemoveRestoreStaging).
+func KeepDatabase(path, kept string) error {
 	if err := copyNoReplace(path, kept, path); err != nil {
 		return err
 	}

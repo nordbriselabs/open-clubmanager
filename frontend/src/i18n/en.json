@@ -70,6 +70,17 @@
         "settingsHint": "The club data comes from a newer version of Open ClubManager and stays unchanged. Update Open ClubManager, or choose another database or restore a backup here.",
         "switch": "This database comes from a newer version of Open ClubManager. Please update Open ClubManager to open it. Nothing was changed."
     },
+    "keptJournals": {
+        "aside": {
+            "title": "Your last changes may be missing",
+            "text": "After an interrupted restore, a journal file of the database was left aside. Open ClubManager could not tell for sure that it belongs to the database and goes on without it. Check whether your last entries are there. If something is missing, enter nothing new, close Open ClubManager and copy these files to an encrypted drive. They are not encrypted and contain member and bank data:"
+        },
+        "takenOver": {
+            "title": "Changes taken over from a journal file",
+            "text": "A journal file was lying next to the link to the database. Open ClubManager has taken its changes over into the database and made a copy of the database before. Check whether your data is right. If something is missing or you see a wrong state, enter nothing new, close Open ClubManager and copy these files to an encrypted drive. They are not encrypted and contain member and bank data:"
+        },
+        "retention": "Open ClubManager deletes these files on the first start from {{date}}. What to do next is described in the user guide under \"Settings\", section \"Copies made automatically\"."
+    },
     "header": {
         "notifications": {
             "title": "Notifications",

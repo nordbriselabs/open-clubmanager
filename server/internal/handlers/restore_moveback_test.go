@@ -249,18 +249,22 @@ func TestIndexLeftAsideKeepsNothingClosed(t *testing.T) {
 }
 
 // If the database has a journal of its own by now, the one aside cannot come
-// back. The database must still open, or the user would be stuck for good.
+// back. The database must still open, or the user would be stuck for good. The
+// journal aside is kept under a name that expires
+// (TestJournalAsideGetsStampNextToOwnJournal).
 func TestJournalInTheWayKeepsNothingClosed(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "club.db")
 	writePrevious(t, dbPath, dbPath)
 	writeFiles(t, map[string]string{dbPath + ".restore-old-wal": "old wal"})
-	if err := RecoverInterruptedRestore(dbPath, time.Now()); err == nil || errors.Is(err, ErrPreviousDatabaseAside) {
-		t.Errorf("error %v, want one that does not keep the database closed", err)
-	}
 	if got := markersIn(t, closedEnv(t).mustSwitch(t, dbPath)); !slices.Equal(got, previousMarkers) {
 		t.Errorf("users %v, want %v", got, previousMarkers)
 	}
-	assertFiles(t, map[string]string{dbPath + ".restore-old-wal": "old wal"})
+	assertNoAside(t, dbPath)
+	if copies, err := listCopies(dbPath, &restoreFailedKind); err != nil || len(copies) != 1 {
+		t.Fatalf("kept journals: %+v, %v; want one", copies, err)
+	} else if got := string(readFile(t, filepath.Join(filepath.Dir(dbPath), copies[0].name+"-wal"))); got != "old wal" {
+		t.Errorf("the kept journal holds %q", got)
+	}
 }
 
 // A journal aside is not put next to a database that was written to since: it

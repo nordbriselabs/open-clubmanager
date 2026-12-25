@@ -245,19 +245,27 @@ func TestRecoverInterruptedRestoreMovesJournalBackAfterRollback(t *testing.T) {
 	assertMissing(t, dbPath+".restore-old-wal", dbPath+".restore-old-shm")
 }
 
-func TestRecoverInterruptedRestoreLeavesJournalAsideIfOneIsInTheWay(t *testing.T) {
+// A journal aside is never moved back over one the database has by now. It is
+// kept under a name that expires (#598), not left aside for good.
+func TestRecoverInterruptedRestoreKeepsJournalAsideIfOneIsInTheWay(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "club.db")
-	files := map[string]string{
+	writeFiles(t, map[string]string{
 		dbPath:                      "current",
 		dbPath + "-wal":             "current wal",
 		dbPath + ".restore-old-wal": "previous wal",
+	})
+	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
+		t.Fatal(err)
 	}
-	writeFiles(t, files)
-	if err := RecoverInterruptedRestore(dbPath, time.Now()); err == nil {
-		t.Fatal("journal moved back over an existing one")
-	}
-	assertFiles(t, files)
+	kept := filepath.Join(dir, restoreFailedName(expiryNow))
+	assertFiles(t, map[string]string{
+		dbPath:          "current",
+		dbPath + "-wal": "current wal",
+		kept:            "current",
+		kept + "-wal":   "previous wal",
+	})
+	assertNoAside(t, dbPath)
 }
 
 func TestOpenCopyDoesNotTrustSchema(t *testing.T) {

@@ -70,6 +70,17 @@
         "settingsHint": "Die Vereinsdaten stammen aus einer neueren Version von Open ClubManager und bleiben unverändert. Aktualisiere Open ClubManager, oder wähle hier eine andere Datenbank oder stelle eine Sicherung wieder her.",
         "switch": "Diese Datenbank stammt aus einer neueren Version von Open ClubManager. Bitte aktualisiere Open ClubManager, um sie zu öffnen. Es wurde nichts verändert."
     },
+    "keptJournals": {
+        "aside": {
+            "title": "Möglicherweise fehlen deine letzten Änderungen",
+            "text": "Nach einem abgebrochenen Einspielen lag eine Journaldatei der Datenbank beiseite. Open ClubManager konnte sie nicht sicher zuordnen und arbeitet ohne sie weiter. Prüfe, ob deine letzten Eingaben da sind. Fehlt etwas, gib nichts Neues ein, schließe Open ClubManager und kopiere diese Dateien auf ein verschlüsseltes Laufwerk. Sie sind nicht verschlüsselt und enthalten Mitglieder- und Bankdaten:"
+        },
+        "takenOver": {
+            "title": "Änderungen aus einer Journaldatei übernommen",
+            "text": "Neben dem Link zur Datenbank lag eine Journaldatei. Open ClubManager hat ihre Änderungen in die Datenbank übernommen und vorher eine Kopie der Datenbank angelegt. Prüfe, ob deine Daten stimmen. Fehlt etwas oder siehst du einen falschen Stand, gib nichts Neues ein, schließe Open ClubManager und kopiere diese Dateien auf ein verschlüsseltes Laufwerk. Sie sind nicht verschlüsselt und enthalten Mitglieder- und Bankdaten:"
+        },
+        "retention": "Open ClubManager löscht diese Dateien beim ersten Start ab dem {{date}}. Wie es weitergeht, steht im Handbuch unter „Einstellungen“ im Abschnitt „Automatisch angelegte Kopien“."
+    },
     "header": {
         "notifications": {
             "title": "Benachrichtigungen",

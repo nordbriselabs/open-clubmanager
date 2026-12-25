@@ -744,12 +744,14 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 // and if that fails, the error is an ErrPreviousDatabaseAside: the database must
 // not be opened without them.
 //
-// They stay out of the way if the database went on without them. If it has
-// journal files of its own, those aside stay there, and the error is an ordinary
-// one, so that the database can be opened. If it was written to since
-// (journalBelongs), they are kept under a name with a time stamp
-// (keepLeftovers). Next to a database they do not belong to, SQLite would
-// overwrite newer data with them.
+// They stay out of the way if the database went on without them: if it has
+// journal files of its own, or if it was written to since (journalBelongs).
+// Next to a database they do not belong to, SQLite would overwrite newer data
+// with them. They are then kept under a name with a time stamp, together with
+// a copy of the database file (keepJournalsAside), so that they expire and the
+// UI can tell the user (keptJournalNotices). If that fails, they stay where
+// they are, and the error is an ordinary one, so that the database can be
+// opened; the next start tries again.
 func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	var back []string
 	foreign := false
@@ -778,7 +780,9 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 		if there, err := fileExists(dbPath + suffix); err != nil {
 			return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(dbPath+suffix), unwrapPathError(err))
 		} else if there {
-			return fmt.Errorf("journal files of %s not moved back: %s exists", filepath.Base(aside), filepath.Base(dbPath+suffix))
+			// None of them can come back, whatever the times say.
+			log.Printf("restore: journal files of %s not moved back: %s exists", filepath.Base(aside), filepath.Base(dbPath+suffix))
+			return keepJournalsAside(dbPath, now)
 		}
 	}
 	var indexErr error
@@ -799,11 +803,65 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 	}
 	if foreign {
 		log.Printf("restore: %s was used without the journal files left at %s; they no longer belong to it", filepath.Base(dbPath), filepath.Base(aside))
-		if _, err := keepLeftovers(dbPath, now); err != nil {
+		if err := keepJournalsAside(dbPath, now); err != nil {
 			return err
 		}
 	}
 	return indexErr
+}
+
+// keepDatabaseCopy copies a database file, flushed and compared; a variable so
+// tests can make it fail.
+var keepDatabaseCopy = dbpkg.KeepDatabase
+
+// keepJournalsAside renames the journal files that are still aside without
+// their main file to "club.db.restore-failed-<stamp>-wal" and so on, so that
+// they expire (RemoveExpiredCopies). The database at dbPath goes on without
+// them.
+//
+// Whether they belong to it cannot be told for sure (journalBelongs), and then
+// the database lacks changes that are only in them. So the database file is
+// first copied as it is, without journal files of its own, to
+// "club.db.restore-failed-<stamp>", flushed and compared; only then are the
+// journal files renamed. Under one time stamp the two can be opened together
+// by hand, and they expire together.
+//
+// If the copy fails, nothing is renamed. If a rename fails, the others go back
+// and the copy is removed. If this is cut off in between, the copy stays alone
+// and expires, and the next call makes a new one.
+func keepJournalsAside(dbPath string, now time.Time) error {
+	aside := dbPath + asideSuffix
+	var present []string
+	for _, suffix := range dbFileSuffixes[1:] {
+		there, err := fileExists(aside + suffix)
+		if err != nil {
+			return fmt.Errorf("look for %s: %w", filepath.Base(aside+suffix), unwrapPathError(err))
+		}
+		if there {
+			present = append(present, suffix)
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	kept, err := freeCopyPath(dbPath, &restoreFailedKind, now)
+	if err != nil {
+		return err
+	}
+	if err := keepDatabaseCopy(dbPath, kept); err != nil {
+		return fmt.Errorf("journal files of %s stay there: copy %s to %s: %w",
+			filepath.Base(aside), filepath.Base(dbPath), filepath.Base(kept), unwrapPathError(err))
+	}
+	if err := moveTogether(aside, kept, present); err != nil {
+		if rerr := removeFile(kept); rerr != nil {
+			log.Printf("restore: could not remove %s again: %v", filepath.Base(kept), unwrapPathError(rerr))
+		}
+		return err
+	}
+	logSyncDir(filepath.Dir(dbPath))
+	log.Printf("restore: journal files left at %s kept as %s, with a copy of %s as it is now; changes that are only in them are missing in the database",
+		filepath.Base(aside), filepath.Base(kept), filepath.Base(dbPath))
+	return nil
 }
 
 // journalBelongs reports whether the journal file aside with this suffix can
@@ -811,7 +869,12 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 // written to without it:
 //
 //   - "-wal": the database has not changed after it. Changes go to the -wal
-//     first, and a database closed in good order has none.
+//     first, and a database closed in good order has none. Exception: a
+//     checkpoint writes the database after the -wal too. One that was cut off
+//     leaves the database newer than a -wal it still needs, and this rule
+//     takes that -wal for a foreign one. The two cannot be told apart by
+//     their times, so a -wal that does not come back is kept with a copy of
+//     the database file (keepJournalsAside).
 //   - "-journal": the database is not in WAL mode. The app switches every
 //     database it opens to WAL mode, which uses no such file. The time says
 //     nothing here, since SQLite writes this file before the database.

@@ -1,6 +1,7 @@
 import {Box} from "@mui/material";
 import { Outlet } from "react-router";
 import CollaborationBanner from "../collaboration/CollaborationBanner";
+import KeptJournalsBanner from "../common/KeptJournalsBanner";
 
 export default function Content() {
     return (
@@ -19,6 +20,7 @@ export default function Content() {
             }}
         >
             <CollaborationBanner />
+            <KeptJournalsBanner />
             <Outlet></Outlet>
         </Box>
     )
