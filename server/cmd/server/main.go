@@ -85,10 +85,11 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 		} else {
 			conn = opened
 			defer conn.Close()
-			// Unencrypted copies of the database (kept by a restore or
-			// before the pre-UUID migration) are deleted after 30 days,
-			// on the first start that opens the database. Those with a
-			// time stamp in the future get the current time.
+			// Unencrypted copies of the database (kept by a restore,
+			// before the pre-UUID migration or before a club replaced its
+			// data) are deleted after 30 days, on the first start that opens
+			// the database. Those with a time stamp in the future or without
+			// a deadline get the current time.
 			handlers.RemoveExpiredCopies(context.Background(), conn, sqlitePath, time.Now())
 		}
 	}

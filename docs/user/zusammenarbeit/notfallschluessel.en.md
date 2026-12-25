@@ -53,7 +53,9 @@ To continue, also after a restart:
 2. Click **Use the emergency key**.
 3. Enter **the same emergency key** and choose **the same folder** as the first time. For another club the app refuses and changes nothing.
 
-Until then the app shows no club data on this device, and you can neither join nor set up a club. If the device had club data of its own before and it was already replaced, its backup is still next to the database. If there still is data, the app asks before it replaces it, and makes a backup first.
+Until then the app shows no club data on this device, and you can neither join nor set up a club. If the device had club data of its own before and it was already replaced, its backup (`…-vor-beitritt-…`) is still next to the database. If there still is data, the app asks before it replaces it, and makes another backup first.
+
+These backups are **not encrypted**. As long as the recovery is not finished, the app deletes none of them, and after that not before 30 days are over. This also applies if the recovery worked right away. If you need the data for longer, move the backup to another folder before that ([more about this](../funktionen/einstellungen.md#copies-made-automatically)).
 
 ## After removing a board device
 

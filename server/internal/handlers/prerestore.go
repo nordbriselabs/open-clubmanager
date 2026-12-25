@@ -7,6 +7,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +43,10 @@ type copyKind struct {
 	infix    string
 	fullName bool   // the infix follows the full file name, extension included
 	layout   string // of the time stamp
+	ext      string // instead of the extension of the database
+	// dated is set for a kind whose copies have no deadline, however old they
+	// are: the kind they become to get one. undated is the way back.
+	dated, undated *copyKind
 }
 
 var (
@@ -68,11 +74,33 @@ var (
 	// preUUIDKind: the copy of a database in the pre-UUID schema written
 	// before its data was carried over (db.Open).
 	preUUIDKind = copyKind{what: "copy of the pre-UUID database", infix: dbpkg.LegacyBackupInfix, layout: dbpkg.LegacyBackupStampLayout}
+	// joinKind and createKind: the copies from before a join or a recovery, and
+	// from before an unfinished club was undone (dbpkg.NewClubCopy).
+	joinKind   = copyKind{what: joinWhat, infix: string(dbpkg.JoinCopy), layout: copyStampLayout, undated: &undatedJoinKind}
+	createKind = copyKind{what: createWhat, infix: string(dbpkg.CreateCopy), layout: copyStampLayout, undated: &undatedCreateKind}
+	// undatedJoinKind and undatedCreateKind: the same copies without a deadline,
+	// as earlier versions named them all, and as a recovery or a slow clock still
+	// makes them.
+	undatedJoinKind   = copyKind{what: joinWhat, infix: string(dbpkg.JoinCopy), layout: dbpkg.UndatedCopyStampLayout, ext: dbpkg.UndatedCopyExt}
+	undatedCreateKind = copyKind{what: createWhat, infix: string(dbpkg.CreateCopy), layout: dbpkg.UndatedCopyStampLayout, ext: dbpkg.UndatedCopyExt}
 
 	// expiringKinds are the copies RemoveExpiredCopies deletes after
 	// preRestoreRetention. Pre-migration backups are not among them.
-	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreAsideKind, &restoreDiscardedKind, &preUUIDKind}
+	expiringKinds = []*copyKind{&preRestoreKind, &restoreOldKind, &restoreFailedKind, &restoreAsideKind, &restoreDiscardedKind, &preUUIDKind, &joinKind, &createKind}
+	// undatedKinds are the copies RemoveExpiredCopies never deletes, but gives a
+	// deadline.
+	undatedKinds = []*copyKind{&undatedJoinKind, &undatedCreateKind}
 )
+
+const (
+	joinWhat   = "copy from before joining a club"
+	createWhat = "copy from before undoing a club"
+)
+
+func init() {
+	// Not above, where the kinds would refer to each other.
+	undatedJoinKind.dated, undatedCreateKind.dated = &joinKind, &createKind
+}
 
 // around returns what stands before and after the time stamp in the name of a
 // copy of this kind of the database at dbPath.
@@ -81,6 +109,9 @@ func (k *copyKind) around(dbPath string) (before, after string) {
 	if !k.fullName {
 		tail = filepath.Ext(head)
 		head = strings.TrimSuffix(head, tail)
+	}
+	if k.ext != "" {
+		tail = k.ext
 	}
 	return head + k.infix, tail
 }
@@ -134,6 +165,15 @@ type dbCopy struct {
 	name    string    // main file name, e.g. "club.pre-restore-20261215-101500.123.db"; it may be missing
 	created time.Time // from the name
 	files   []string  // file names present: journal files first, main file last
+	to      *copyKind // the kind restampCopies renames it to; nil for its own
+}
+
+// newKind returns the kind restampCopies renames c to.
+func (c dbCopy) newKind() *copyKind {
+	if c.to != nil {
+		return c.to
+	}
+	return c.kind
 }
 
 // preRestoreCopyTime reports whether name is exactly the name preRestorePath
@@ -298,7 +338,14 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 //
 // A copy whose time stamp lies more than maxStampAhead in the future is renamed
 // to the time now under the same conditions, so that it expires too
-// (restampCopies), unless now itself is before earliestRightClock.
+// (restampCopies), unless now itself is before dbpkg.EarliestRightClock.
+//
+// The copies from before a join, a recovery or undoing a club may be all there is
+// of the former data, and a recovery can stay open for long. A start while one is
+// takes their deadline: it renames them to their undated kind. The first start
+// after the recovery renames those without a deadline, also of earlier versions, to the
+// time now, and they expire from then on. So no start deletes a copy it finds
+// without a deadline. One that cannot be renamed keeps its name.
 //
 // If dbPath is a link, the copies are those next to its target, and those earlier
 // versions left next to the link. Next to the other links of a chain, only
@@ -310,9 +357,10 @@ func RemoveExpiredCopies(ctx context.Context, conn *sql.DB, dbPath string, now t
 		log.Printf("cleanup: could not look for expired copies of the database: %v", err)
 		return
 	}
-	removeExpiredCopiesAt(ctx, conn, loc.Path, now, expiringKinds)
+	all := slices.Concat(expiringKinds, undatedKinds)
+	removeExpiredCopiesAt(ctx, conn, loc.Path, now, all)
 	for i, link := range loc.Links {
-		kinds := expiringKinds
+		kinds := all
 		if i > 0 {
 			kinds = []*copyKind{&restoreFailedKind}
 		}
@@ -331,17 +379,31 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 		log.Printf("cleanup: could not look for copies of the database renamed half-way: %v", unwrapPathError(err))
 		return
 	}
-	var due, future []dbCopy
+	restrictClubCopies(dbPath, copies)
+	open, known := false, true
+	if slices.ContainsFunc(copies, func(c dbCopy) bool { return c.kind.ofClub() }) {
+		open, known = recoveryOpen(ctx, conn)
+	}
+	var due, future []dbCopy // future: to be renamed
 	for _, c := range copies {
 		switch {
 		case inRestamp(begun, c.name): // maybe only a part of a copy
+		case c.kind.ofClub() && !known:
+		case c.kind.undated != nil && open:
+			c.to = c.kind.undated
+			future = append(future, c)
+		case c.kind.dated != nil:
+			if !open {
+				c.to = c.kind.dated
+				future = append(future, c)
+			}
 		case expired(c, now):
 			due = append(due, c)
 		case stampedAhead(c.created, now) && !waitsForMainFile(dbPath, c):
 			future = append(future, c)
 		}
 	}
-	if now.Before(earliestRightClock) && len(begun)+len(future) > 0 {
+	if now.Before(dbpkg.EarliestRightClock) && len(begun)+len(future) > 0 {
 		log.Printf("cleanup: the clock of the computer is slow, keeping the time stamps of the copies of the database")
 		begun, future = nil, nil
 	}
@@ -349,10 +411,10 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 		return
 	}
 	if previousSyncBlocked(ctx, conn) {
-		log.Printf("cleanup: keeping %d expired copies of the database and %d with a time stamp in the future while sync is blocked", len(due), len(begun)+len(future))
+		log.Printf("cleanup: keeping %d expired copies of the database and the names of %d others while sync is blocked", len(due), len(begun)+len(future))
 		return
 	}
-	restampCopies(dbPath, begun, future, copies, now)
+	restampCopies(dbPath, begun, future, copies, now, known && !open)
 	keepPreUUID := false
 	for _, c := range due {
 		if c.kind == &preUUIDKind {
@@ -365,6 +427,47 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 			continue
 		}
 		_ = removeCopy(filepath.Dir(dbPath), c, "older than 30 days")
+	}
+}
+
+// ofClub reports whether copies of this kind stay while a recovery is open.
+func (k *copyKind) ofClub() bool { return k.dated != nil || k.undated != nil }
+
+// recoveryOpen reports whether a recovery with the recovery kit was started but
+// did not end in the database open as conn, and whether that is known.
+func recoveryOpen(ctx context.Context, conn *sql.DB) (open, known bool) {
+	if conn == nil {
+		return false, false
+	}
+	open, err := club.RecoveryPending(ctx, conn)
+	if err != nil {
+		log.Printf("cleanup: could not read whether a recovery is open, keeping the copies from before it: %v", err)
+		return false, false
+	}
+	return open, true
+}
+
+// restrictClubCopies takes the access to the copies from before a join, a
+// recovery or undoing a club from everybody but the owner: earlier versions
+// created them with the default mode. Failures are logged.
+func restrictClubCopies(dbPath string, copies []dbCopy) {
+	if runtime.GOOS == "windows" {
+		return // no such modes; the folder decides who may read
+	}
+	for _, c := range copies {
+		if !c.kind.ofClub() {
+			continue
+		}
+		for _, name := range c.files {
+			path := filepath.Join(filepath.Dir(dbPath), name)
+			info, err := os.Lstat(path)
+			if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+				err = os.Chmod(path, info.Mode().Perm()&^0o077)
+			}
+			if err != nil {
+				log.Printf("cleanup: could not make the %s %s private: %v", c.kind.what, name, unwrapPathError(err))
+			}
+		}
 	}
 }
 

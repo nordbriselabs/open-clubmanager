@@ -55,7 +55,7 @@ Bricht das Einrichten ab, bevor du den Notfallschlüssel bestätigt hast, meldet
 
 Lösche den Ordner und vernichte den alten Schlüssel **nicht**, wenn die App den Ordner nicht prüfen konnte oder darin Dateien eines anderen Geräts gefunden hat. Kläre zuerst, ob ein anderes Gerät oder ein anderer Verein ihn benutzt.
 
-Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt.
+Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt. Sonst löscht Open ClubManager sie beim ersten Start nach 30 Tagen ([mehr dazu](../funktionen/einstellungen.md#automatisch-angelegte-kopien)).
 
 Meldet die App, dass in dem angefangenen Ordner Dateien liegen, die nicht von diesem Gerät stammen, nimmt sie nichts zurück. Prüfe dann, wer Zugriff auf den Ordner hat. Vielleicht hat jemand den alten Notfallschlüssel schon auf einem anderen Gerät verwendet.
 

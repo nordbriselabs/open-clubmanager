@@ -150,7 +150,7 @@ func TestClearNeedsACurrentBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.status(t) // opens the database for the service
-	_, mark, err := n.svc.backupLocalData(ctx)
+	_, mark, err := n.svc.backupLocalData(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}

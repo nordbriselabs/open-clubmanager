@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
 
 // Copies whose time stamp lies in the future: the clock of the computer was
@@ -108,7 +110,7 @@ func TestRestampNothingWithSlowClock(t *testing.T) {
 	}
 	writeCopies(t, dir, files)
 
-	for _, slow := range []time.Time{time.Unix(0, 0), earliestRightClock.Add(-time.Second)} {
+	for _, slow := range []time.Time{time.Unix(0, 0), dbpkg.EarliestRightClock.Add(-time.Second)} {
 		RemoveExpiredCopies(context.Background(), conn, dbPath, slow)
 		assertCopies(t, dir, files)
 	}

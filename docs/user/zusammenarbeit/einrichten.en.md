@@ -55,7 +55,7 @@ If setting up stops before you confirmed the emergency key, the app says: "Setti
 
 Do **not** delete the folder or destroy the old key if the app could not check the folder or found files of another device in it. First find out whether another device or another club uses it.
 
-The backup is not encrypted. Delete it once everything is right.
+The backup is not encrypted. Delete it once everything is right. Otherwise Open ClubManager deletes it on the first start after 30 days ([more about this](../funktionen/einstellungen.md#copies-made-automatically)).
 
 If the app says that the unfinished folder holds files that do not come from this device, it undoes nothing. Then check who has access to the folder. Maybe somebody already used the old emergency key on another device.
 

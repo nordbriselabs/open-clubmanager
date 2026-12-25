@@ -27,6 +27,8 @@ Wähle den freigegebenen Ordner. Open ClubManager zeigt an, welcher Verein darin
 !!! warning "Vorhandene Daten auf diesem Gerät"
     Gibt es auf deinem Gerät schon Vereinsdaten, werden sie durch die Daten des Vereins **ersetzt**. Vorher wird neben der Datenbank automatisch eine Sicherung gespeichert. Du musst dem ausdrücklich zustimmen. Ersetzt wird erst, wenn Passwort, Ordner und Einladungscode geprüft sind. Stimmt etwas davon nicht, bleiben deine Daten, wie sie sind.
 
+    Die Sicherung (`…-vor-beitritt-…`) liegt im Ordner der Datenbank. Sie ist **nicht verschlüsselt** und enthält deine früheren Mitglieder- und Bankdaten. Open ClubManager löscht sie beim ersten Start **nach 30 Tagen**. Brauchst du sie länger, verschiebe sie vorher in einen anderen Ordner, am besten auf ein verschlüsseltes Laufwerk. Brauchst du sie nicht mehr, lösche sie früher. [Mehr dazu](../funktionen/einstellungen.md#automatisch-angelegte-kopien)
+
 ## 3. Dein Name
 
 Dein Name und der Name dieses Geräts, damit die anderen dich erkennen. Dazu dein Passwort, das den Schlüssel dieses Geräts schützt.
