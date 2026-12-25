@@ -124,6 +124,14 @@ components:
             `keys/members.core/3`. For display only: characters other than ASCII
             letters, digits, `.`, `_`, `-` and `/` are replaced by U+FFFD, and a
             long path is cut and ends with `…`.
+        keyHolders:
+          type: array
+          description: |
+            With any code, if a change of roles or devices failed: devices that
+            may have got current keys by it which their role does not allow. The
+            next such change made on this computer replaces the keys. Another
+            computer may not know of it.
+          items: { $ref: '#/components/schemas/KeyHolder' }
         lostScopes:
           type: array
           description: |
@@ -1413,7 +1421,10 @@ components:
         isAdmin: { type: boolean }
         permissions: { $ref: '#/components/schemas/AreaPermissions' }
         lastSync: { type: string, format: date-time }
-        lastError: { type: string }
+        lastError:
+          type: string
+          description: Why the last sync failed. Warnings have fields of their own.
+        keyWarning: { $ref: '#/components/schemas/KeyWarning' }
         syncing: { type: boolean }
         pendingChanges: { type: integer }
         pendingRequests: { type: integer }
@@ -1865,6 +1876,42 @@ components:
             would get read access back, but a key of the data area named in
             `error` is not in the storage location.
           additionalProperties: { type: string }
+    KeyWarning:
+      type: object
+      description: |
+        Security warning on admin devices: a device may have the current key of
+        a data area its role does not let it read, e.g. after an aborted change
+        of roles (docs/sync-protocol.md §9). It could read new data there until
+        a new epoch begins. The sync itself works. For an account without the
+        app role ADMIN both lists are always empty: it only learns that there is
+        a warning.
+      properties:
+        holders:
+          type: array
+          description: |
+            The devices, those the access list names first. The next change of
+            roles or devices made on this computer replaces the keys.
+          items: { $ref: '#/components/schemas/KeyHolder' }
+        uncheckedScopes:
+          type: array
+          description: |
+            The data areas (docs/sync-protocol.md §4.1) for which the last
+            change of roles or devices could not check the storage location for
+            such keys. Forgotten when the app ends.
+          items: { type: string }
+      required: [holders, uncheckedScopes]
+    KeyHolder:
+      type: object
+      description: A device that may have current keys its role does not allow.
+      properties:
+        deviceId: { type: string }
+        person: { type: string, description: Missing if the access list does not name the device. }
+        deviceName: { type: string }
+        scopes:
+          type: array
+          description: The data areas (docs/sync-protocol.md §4.1) whose current key it may have.
+          items: { type: string }
+      required: [deviceId, scopes]
     DeviceWriteLoss:
       type: object
       description: A device that lost write access, by a reset of the roles or before it.

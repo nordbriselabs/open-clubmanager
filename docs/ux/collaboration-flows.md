@@ -619,6 +619,7 @@ Shown as notifications and in the status popover, never as blocking dialogs.
 | Clock far ahead on another device (§12) | admins | „Die Uhrzeit auf dem Gerät von Max (PC) geht deutlich vor. Seine Änderungen können dadurch andere überschreiben. Bitte Max, die Uhrzeit zu prüfen.“ | „Gerät ansehen“ |
 | Own clock wrong (detected against storage file times) | the person | „Die Uhrzeit dieses Geräts scheint falsch zu sein. Bitte stelle sie auf automatisch.“ | – |
 | Rejected or quarantined changes (§13.2) | admins | „Ungültige Änderungen vom Gerät ‚PC‘ von Max wurden abgelehnt. Das kann ein Übertragungsfehler oder ein Manipulationsversuch sein.“ | „Details“, „Gerät entfernen“ |
+| A device may have a key its role does not allow (§9) | admin devices; device and areas for administrator accounts only | „Sicherheitswarnung: Ein Gerät kann vielleicht neue Daten lesen, die es nicht sehen darf.“ | „Geräteliste prüfen“ |
 | Waiting for missing files (gap) longer than 1 day | everyone | „Es fehlen Daten vom Gerät ‚Laptop‘ von Erika. Vermutlich ist ihr Sync-Programm nicht fertig.“ | – |
 | Storage not reachable longer than 7 days | everyone | „Seit 7 Tagen keine Verbindung zum Speicherort. Deine Änderungen sind nur auf diesem Gerät.“ | „Speicherort prüfen“ |
 

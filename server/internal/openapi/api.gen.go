@@ -812,9 +812,19 @@ type CollaborationStatus struct {
 
 	// JoinRejected Only in mode local: an admin rejected this device's join request, and
 	// the device left the club. Reset by the next join attempt.
-	JoinRejected *bool      `json:"joinRejected,omitempty"`
-	LastError    *string    `json:"lastError,omitempty"`
-	LastSync     *time.Time `json:"lastSync,omitempty"`
+	JoinRejected *bool `json:"joinRejected,omitempty"`
+
+	// KeyWarning Security warning on admin devices: a device may have the current key of
+	// a data area its role does not let it read, e.g. after an aborted change
+	// of roles (docs/sync-protocol.md §9). It could read new data there until
+	// a new epoch begins. The sync itself works. For an account without the
+	// app role ADMIN both lists are always empty: it only learns that there is
+	// a warning.
+	KeyWarning *KeyWarning `json:"keyWarning,omitempty"`
+
+	// LastError Why the last sync failed. Warnings have fields of their own.
+	LastError *string    `json:"lastError,omitempty"`
+	LastSync  *time.Time `json:"lastSync,omitempty"`
 
 	// Locked Device keys exist but are locked until the user who set up collaboration logs in.
 	Locked bool `json:"locked"`
@@ -1031,6 +1041,12 @@ type ErrorResponse struct {
 	// letters, digits, `.`, `_`, `-` and `/` are replaced by U+FFFD, and a
 	// long path is cut and ends with `…`.
 	FolderEntry *string `json:"folderEntry,omitempty"`
+
+	// KeyHolders With any code, if a change of roles or devices failed: devices that
+	// may have got current keys by it which their role does not allow. The
+	// next such change made on this computer replaces the keys. Another
+	// computer may not know of it.
+	KeyHolders *[]KeyHolder `json:"keyHolders,omitempty"`
 
 	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
 	// §4.1) in which removing the device would discard all its earlier
@@ -1330,6 +1346,35 @@ type JoinClubRequest struct {
 
 	// ReplaceLocalData Back up and clear existing local data before joining.
 	ReplaceLocalData *bool `json:"replaceLocalData,omitempty"`
+}
+
+// KeyHolder A device that may have current keys its role does not allow.
+type KeyHolder struct {
+	DeviceId   string  `json:"deviceId"`
+	DeviceName *string `json:"deviceName,omitempty"`
+
+	// Person Missing if the access list does not name the device.
+	Person *string `json:"person,omitempty"`
+
+	// Scopes The data areas (docs/sync-protocol.md §4.1) whose current key it may have.
+	Scopes []string `json:"scopes"`
+}
+
+// KeyWarning Security warning on admin devices: a device may have the current key of
+// a data area its role does not let it read, e.g. after an aborted change
+// of roles (docs/sync-protocol.md §9). It could read new data there until
+// a new epoch begins. The sync itself works. For an account without the
+// app role ADMIN both lists are always empty: it only learns that there is
+// a warning.
+type KeyWarning struct {
+	// Holders The devices, those the access list names first. The next change of
+	// roles or devices made on this computer replaces the keys.
+	Holders []KeyHolder `json:"holders"`
+
+	// UncheckedScopes The data areas (docs/sync-protocol.md §4.1) for which the last
+	// change of roles or devices could not check the storage location for
+	// such keys. Forgotten when the app ends.
+	UncheckedScopes []string `json:"uncheckedScopes"`
 }
 
 // LocalDataResponse defines model for LocalDataResponse.

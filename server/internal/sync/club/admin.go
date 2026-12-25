@@ -83,7 +83,10 @@ type keyJob struct {
 // *ForkError before anything is written. use, or nil, checks what the root key
 // signs: before the refresh changes anything, and again after the last read
 // of the folder, directly before signing. c.mu must be held.
-func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string, use *recovery, fn func(next *acl.ACL) error) (*acl.Version, error) {
+//
+// If the change fails after it may have written a current key for a new reader,
+// the error is a *HeldKeysError with these devices.
+func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string, use *recovery, fn func(next *acl.ACL) error) (_ *acl.Version, err error) {
 	if c.blocked != "" {
 		return nil, ErrSyncBlocked
 	}
@@ -131,7 +134,11 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 	var jobs []keyJob
 	var extras []*extraEpoch
 	var unchecked []db.Scope
+	recorded := false
 	defer func() {
+		if err != nil && recorded {
+			err = c.heldKeysError(err, head, next, jobs, root != nil)
+		}
 		wipeJobs(jobs)
 		for _, x := range extras {
 			wipeJobs(x.jobs)
@@ -212,6 +219,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 		if err := c.recordRecipients(ctx, next, all); err != nil {
 			return nil, err
 		}
+		recorded = true
 		if err := c.writeKeys(ctx, jobs); err != nil {
 			return nil, keyEntryError(err)
 		}

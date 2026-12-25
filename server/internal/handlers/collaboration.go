@@ -48,8 +48,21 @@ func collabError(w http.ResponseWriter, err error) {
 	writeJSON(w, status, out)
 }
 
-// collabFailure is the response of collabError.
+// collabFailure is the response of collabError. Whatever failed, it names the
+// devices that may have got a key by it. Only an administrator can send the
+// requests that change the access list, so nobody else gets their names.
 func collabFailure(err error) (int, openapi.ErrorResponse) {
+	status, out := codedFailure(err)
+	var held *club.HeldKeysError
+	if errors.As(err, &held) {
+		holders := keyHolders(collab.GroupKeyHolders(held.Holders))
+		out.KeyHolders = &holders
+	}
+	return status, out
+}
+
+// codedFailure is collabFailure without the devices.
+func codedFailure(err error) (int, openapi.ErrorResponse) {
 	type mapping struct {
 		target error
 		status int
@@ -372,6 +385,18 @@ func clubDevices(devs []collab.DeviceInfo) []openapi.ClubDevice {
 	return out
 }
 
+// keyHolders is never nil.
+func keyHolders(list []collab.KeyHolder) []openapi.KeyHolder {
+	out := make([]openapi.KeyHolder, 0, len(list))
+	for _, h := range list {
+		out = append(out, openapi.KeyHolder{
+			DeviceId: h.DeviceID, Person: strPtr(h.Person), DeviceName: strPtr(h.DeviceName), Scopes: *scopeNames(h.Scopes),
+		})
+	}
+	return out
+}
+
+// toStatus is the status every account may see; statusFor adds the rest.
 func toStatus(st *collab.Status) openapi.CollaborationStatus {
 	out := openapi.CollaborationStatus{
 		Mode:            openapi.CollaborationStatusMode(st.Mode),
@@ -404,6 +429,9 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		AclFork:            toFork(st.Fork),
 		AclBranchLeftAt:    st.BranchLeftAt,
 	}
+	if st.KeyWarning != nil {
+		out.KeyWarning = &openapi.KeyWarning{Holders: []openapi.KeyHolder{}, UncheckedScopes: []string{}}
+	}
 	if st.StorageError {
 		t := true
 		out.StorageError = &t
@@ -427,10 +455,21 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 
 // statusFor is toStatus for the login behind r. Only an admin, who may see the
 // list of accounts anyway, learns which account opens the locked device keys.
+// And only an admin can end a key warning: other accounts learn that there is
+// one, so that they can tell an admin, but not which device may read what.
 func (a *API) statusFor(r *http.Request, st *collab.Status) openapi.CollaborationStatus {
 	out := toStatus(st)
-	if claims, ok := auth.ClaimsFromContext(r.Context()); ok && claims.AppRole == openapi.ADMIN && st.KeyAccount != "" {
+	if claims, ok := auth.ClaimsFromContext(r.Context()); !ok || claims.AppRole != openapi.ADMIN {
+		return out
+	}
+	if st.KeyAccount != "" {
 		out.LockedAccount = strPtr(a.accountEmail(r.Context(), st.KeyAccount))
+	}
+	if w := st.KeyWarning; w != nil {
+		out.KeyWarning.Holders = keyHolders(w.Holders)
+		if w.Unchecked != nil {
+			out.KeyWarning.UncheckedScopes = *scopeNames(w.Unchecked)
+		}
 	}
 	return out
 }
@@ -719,7 +758,7 @@ func (a *API) RecoverCollaborationClub(w http.ResponseWriter, r *http.Request) {
 		recoverError(w, err, losses)
 		return
 	}
-	out := toStatus(st)
+	out := a.statusFor(r, st)
 	if req.ResetRoles != nil {
 		out.WriteLosses = writeLosses(losses)
 	}

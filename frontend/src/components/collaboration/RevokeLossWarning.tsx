@@ -2,19 +2,13 @@ import React from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Area, AREAS, ClubDevice, ClubRole, SCOPE_AREAS } from '../../api/collaboration';
-import { useRoleName } from './common';
+import { useRoleName, useScopeNames } from './common';
 
 // Section "Was the role already reduced earlier?" of the user guide (German and English only).
 const GUIDE = {
     de: 'https://nordbriselabs.github.io/open-clubmanager/zusammenarbeit/personen-geraete/#wurde-die-rolle-fruher-schon-verkleinert',
     en: 'https://nordbriselabs.github.io/open-clubmanager/en/zusammenarbeit/personen-geraete/#was-the-role-already-reduced-earlier',
 };
-
-/** Names of data areas as the API lists them; one this app does not know shows its id. */
-export function useScopeNames(): (scopes: string[]) => string {
-    const { t } = useTranslation();
-    return (scopes) => scopes.map((s) => (SCOPE_AREAS[s] ? t(`collaboration.areas.${SCOPE_AREAS[s]}`) : s)).join(', ');
-}
 
 const writeAreas = (role?: ClubRole): Area[] => AREAS.filter((a) => role?.permissions[a] === 'write');
 

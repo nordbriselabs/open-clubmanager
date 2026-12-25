@@ -1994,7 +1994,26 @@
             "creating": "La création du club n'a pas été terminée. Un compte ayant le rôle « Administrateur » doit l'annuler. Les données sont toujours là, mais elles ne s'afficheront de nouveau qu'ensuite.",
             "recovering": "La restauration avec la clé de secours n'est pas encore terminée. Un compte ayant le rôle « Administrateur » doit la recommencer. D'ici là, l'application n'affiche aucune donnée du club sur cet appareil.",
             "requests": "Quelqu'un souhaite rejoindre le club. Un compte ayant le rôle « Administrateur » doit traiter la demande.",
-            "kit": "Sur cet appareil, seul un compte ayant le rôle « Administrateur » peut utiliser la clé de secours."
+            "kit": "Sur cet appareil, seul un compte ayant le rôle « Administrateur » peut utiliser la clé de secours.",
+            "keys": "Avertissement de sécurité : un appareil peut peut-être lire de nouvelles données qu'il n'a pas le droit de voir. Un compte ayant le rôle « Administrateur » doit s'en occuper sur cet ordinateur."
+        },
+        "areas": {
+            "membersCore": "Membres",
+            "membersContact": "Coordonnées",
+            "membersBank": "Données bancaires",
+            "finance": "Finances",
+            "inventory": "Inventaire",
+            "admin": "Administration"
+        },
+        "keyWarning": {
+            "title": "Avertissement de sécurité : un appareil peut peut-être lire de nouvelles données qu'il n'a pas le droit de voir.",
+            "unknownDevice": "Appareil inconnu {{id}}",
+            "more": "Autres appareils : {{count}}",
+            "why": "Cela arrive par exemple lorsque la modification d'un rôle ou l'ajout d'un appareil s'interrompt en cours de route. L'appareil peut alors déjà avoir les clés de ces domaines.",
+            "unchecked": "Lors de la dernière modification de rôles ou d'appareils, l'application n'a pas pu vérifier dans le dossier si un appareil a des clés qu'il ne doit pas avoir. Domaines concernés : {{areas}}. Vérifiez d'abord que le dossier est accessible et que le programme de synchronisation a terminé.",
+            "fix": "La prochaine modification de rôles ou d'appareils corrige cela si vous la faites sur cet ordinateur. S'il n'y a rien à modifier, utilisez ici encore une fois la clé de secours. Les autres ordinateurs ne sont peut-être pas au courant. Ce qui a été écrit jusque-là reste lisible pour l'appareil.",
+            "fixFork": "La clé de secours doit d'abord décider quelle liste d'appareils s'applique. Utilisez-la si possible sur cet ordinateur, car cela corrige aussi cet avertissement. Les autres ordinateurs ne sont peut-être pas au courant.",
+            "failed": "Attention : ces appareils peuvent peut-être lire maintenant de nouvelles données qu'ils n'ont pas le droit de voir : {{devices}}. La prochaine modification de rôles ou d'appareils corrige cela si vous la faites sur cet ordinateur. Les autres ordinateurs ne sont peut-être pas au courant."
         },
         "creating": {
             "text": "La création du club a été interrompue avant que vous ayez confirmé la clé de secours. Le club n'est donc pas encore utilisé. Avec « Annuler et recréer », vous recommencez. Toutes vos données sont encore sur cet appareil et sont conservées. L'application crée d'abord une sauvegarde à côté de la base de données.",

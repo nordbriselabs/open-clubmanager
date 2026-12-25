@@ -300,8 +300,46 @@ func recordFound(ctx context.Context, tx *sql.Tx, check string, x *extraEpoch, v
 type KeyHolder struct {
 	Scope    db.Scope
 	DeviceID string
-	// Device is its entry in the accepted access list, or nil.
+	// Device is its entry in the accepted access list, or nil. In a
+	// HeldKeysError it is the one of the version that was not made.
 	Device *acl.Device
+}
+
+// HeldKeysError is the error of a change that may have written the current key
+// of a scope for a new reader, but failed or lost (ADR 0012, section 4). Another
+// admin device may not know of it. So whoever shows the error has to name
+// Holders and say that the next change belongs on this device. The message is
+// that of Err.
+type HeldKeysError struct {
+	Holders []KeyHolder
+	Err     error
+}
+
+func (e *HeldKeysError) Error() string { return e.Err.Error() }
+func (e *HeldKeysError) Unwrap() error { return e.Err }
+
+// heldKeysError wraps err, the error of the change from head to next, if one of
+// jobs is a current key for a device that may not read the scope. If next was
+// published and lost, the version accepted now counts instead of head. A change
+// with the root key does not name this device: its user has the recovery kit,
+// which opens every key.
+func (c *Club) heldKeysError(err error, head *acl.Version, next *acl.ACL, jobs []keyJob, withRoot bool) error {
+	if now := c.head(); now != nil && errors.Is(err, acl.ErrLostConcurrent) {
+		head = now
+	}
+	var holders []KeyHolder
+	for _, j := range jobs {
+		s, id := j.scope, j.recipient
+		if id == layout.RootRecipient || withRoot && id == c.dev.ID || j.epoch != head.Epochs[s] ||
+			next.KeyChecks[s][j.epoch-1] != currentCheck(head.ACL, s) || head.Perm(id, s).CanRead() {
+			continue
+		}
+		holders = append(holders, KeyHolder{Scope: s, DeviceID: id, Device: next.Device(id)})
+	}
+	if len(holders) == 0 {
+		return err
+	}
+	return &HeldKeysError{Holders: holders, Err: err}
 }
 
 // KeyHolders returns the devices this one knows, without the folder, to maybe

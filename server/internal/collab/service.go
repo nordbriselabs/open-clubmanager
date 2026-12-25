@@ -722,6 +722,10 @@ type Status struct {
 	// Voids lists the change files without authority this device passed over
 	// (spec §13.2); entries carry a warning on admin devices only.
 	Voids []engine.VoidRun
+	// KeyWarning is a security warning, on admin devices only and also during a
+	// Fork: devices may have a key their role does not allow. LastError never
+	// holds it, as the sync itself works.
+	KeyWarning *KeyWarning
 }
 
 // Status returns the current status. In local mode every area is writable.
@@ -845,7 +849,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		if st.Voids, err = engine.VoidRuns(ctx, conn, true); err != nil {
 			return nil, err
 		}
-		if err := st.addKeyHolderWarning(ctx, s.club); err != nil {
+		if st.KeyWarning, err = keyWarning(ctx, s.club); err != nil {
 			return nil, err
 		}
 	}

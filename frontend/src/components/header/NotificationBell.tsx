@@ -33,6 +33,11 @@ export default function NotificationBell() {
             // The page explains the fork to every account.
             collabItems.push({ id: 'fork', message: t('collaboration.fork.title'), link: adminAccount ? '/collaboration/recover' : '/collaboration' });
         }
+        if (status.keyWarning) {
+            collabItems.push(adminAccount
+                ? { id: 'keyWarning', message: t('collaboration.keyWarning.title'), link: '/collaboration' }
+                : { id: 'keyWarning', message: t('collaboration.adminNeeded.keys') });
+        }
         if (status.pendingRequests > 0) {
             collabItems.push(managesClub
                 ? { id: 'requests', message: t('collaboration.popover.requests', { count: status.pendingRequests }), link: '/collaboration?tab=people' }

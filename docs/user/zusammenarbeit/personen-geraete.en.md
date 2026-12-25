@@ -211,3 +211,20 @@ This is how the changes are kept:
 If you have just [given the device its former role back](#was-the-role-already-reduced-earlier), follow the steps above as well. Changes it prepared for this role beforehand do not become valid when you synchronize. **Exception:** an older app version gave the role, and you had synchronized completely before that. Then do not synchronize again, but confirm the possible loss and remove the device at once. In any case, afterwards check the areas from step 6 [of the procedure there](#was-the-role-already-reduced-earlier).
 
 Board devices with an older app version go on removing devices **without a warning**. Update them first.
+
+## Warning: a device may be able to read too much
+
+If changing a role or adding a device stops halfway, the keys for the device can already be in the shared folder. It may then be able to read new data its role is not allowed to see. The error message of the interrupted change already names the device and the areas. After that, the sync status and the **Collaboration** page show the warning until the problem is fixed. Syncing is not affected.
+
+The warning appears on board devices only. There, only accounts with the role **Administrator** see the device and the areas. Other accounts read that an administrator has to look after it.
+
+1. **Stay at the computer that shows the warning.** Other board devices may not know about it.
+2. **Make the next change there:** repeat the interrupted change, change another role, add a device or remove one. If there is nothing to change, [use the emergency key](notfallschluessel.md#using-it) on this computer once more. After that the keys match the roles again, and the warning disappears.
+3. **If you do not know the device**, it may belong to an interrupted admission. Or someone put a file with an invented name into the folder: check who may write there.
+4. **If the warning stays**, something in the folder prevents the new keys. Take away unauthorised people's access to the folder, clear the obstacle [as when removing a device](#something-in-the-folder-prevents-the-removal), and repeat step 2 on the same computer.
+
+What was written before the new keys stays readable for the device.
+
+**If the computer that showed the warning is gone**, remove a device that may see the areas on another board device, and add it again. That always starts new keys. Read [Removing a device](#removing-a-device) first.
+
+**If the app says that it could not check in the folder** whether a device has too many keys, the folder could not be read for some areas at the last change. Make sure that it can be reached and the sync program has finished, and then make another change as in step 2. After a restart of the app this note no longer appears, even if nothing has been checked yet.

@@ -13,19 +13,50 @@ import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import RadioButtonCheckedIcon from '@mui/icons-material/RadioButtonChecked';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
-import { AREAS, AreaPermission, AreaPermissions, ClubRole, CollaborationError } from '../../api/collaboration';
+import { AREAS, AreaPermission, AreaPermissions, ClubRole, CollaborationError, KeyHolder, SCOPE_AREAS } from '../../api/collaboration';
 import { useLockedText } from '../../hooks/useCollaborationAccess';
+
+/** Names of data areas as the API lists them; one this app does not know shows its id. */
+export function useScopeNames(): (scopes: string[]) => string {
+    const { t } = useTranslation();
+    return (scopes) => scopes.map((s) => (SCOPE_AREAS[s] ? t(`collaboration.areas.${SCOPE_AREAS[s]}`) : s)).join(', ');
+}
+
+/** More devices than this are only counted: anybody who can write to the folder can invent some, which come last. */
+const MAX_KEY_HOLDERS = 10;
+
+/** One line per device that may have a key its role does not allow, with the areas. */
+export function useKeyHolderNames(): (holders: KeyHolder[]) => string[] {
+    const { t } = useTranslation();
+    const scopeNames = useScopeNames();
+    return (holders) => {
+        const lines = holders.slice(0, MAX_KEY_HOLDERS).map((h) => {
+            const device = h.person
+                ? `${h.person} – ${h.deviceName || t('collaboration.people.unnamedDevice')}`
+                : t('collaboration.keyWarning.unknownDevice', { id: h.deviceId });
+            return `${device} (${scopeNames(h.scopes)})`;
+        });
+        if (holders.length > lines.length) lines.push(t('collaboration.keyWarning.more', { count: holders.length - lines.length }));
+        return lines;
+    };
+}
 
 /** Turns an error of the collaboration API into a sentence for the user. */
 export function useErrorText(): (e: unknown) => string {
     const { t, i18n } = useTranslation();
     const lockedText = useLockedText();
+    const keyHolderNames = useKeyHolderNames();
+    const collaborationText = (e: CollaborationError) => {
+        const key = `collaboration.errors.${e.code}`;
+        if (i18n.exists(key)) return t(key, { entry: e.folderEntry });
+        return t('collaboration.errors.default', { message: e.message });
+    };
     return (e: unknown) => {
         if (e instanceof CollaborationError) {
             if (e.code === 'LOCKED') return lockedText;
-            const key = `collaboration.errors.${e.code}`;
-            if (i18n.exists(key)) return t(key, { entry: e.folderEntry });
-            return t('collaboration.errors.default', { message: e.message });
+            // Another computer may not know that the failed change left keys behind, so the person has to.
+            const held = e.keyHolders?.length ? t('collaboration.keyWarning.failed', { devices: keyHolderNames(e.keyHolders).join('; ') }) : '';
+            return `${collaborationText(e)} ${held}`.trim();
         }
         // Plain API calls (members, groups, ...) fail with an Axios error; use the
         // server's code or message instead of "Request failed with status code …".
