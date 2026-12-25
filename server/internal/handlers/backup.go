@@ -815,23 +815,36 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 var keepDatabaseCopy = dbpkg.KeepDatabase
 
 // keepJournalsAside renames the journal files that are still aside without
-// their main file to "club.db.restore-failed-<stamp>-wal" and so on, so that
+// their main file to "club.db.restore-aside-<stamp>-wal" and so on, so that
 // they expire (RemoveExpiredCopies). The database at dbPath goes on without
 // them.
 //
 // Whether they belong to it cannot be told for sure (journalBelongs), and then
 // the database lacks changes that are only in them. So the database file is
 // first copied as it is, without journal files of its own, to
-// "club.db.restore-failed-<stamp>", flushed and compared; only then are the
+// "club.db.restore-aside-<stamp>", flushed and compared; only then are the
 // journal files renamed. Under one time stamp the two can be opened together
 // by hand, and they expire together.
 //
+// dbPath can be a link to the database, next to which an earlier version left
+// the journal files (recoverBesideLinks). The copy holds the whole database in
+// clear text, so it is always written next to the database itself and named
+// after it, never into the folder of the link, which the user did not choose
+// for the database. The journal files stay in the folder they are in and get
+// the name of the link with the same time stamp, like a journal that is taken
+// over from there (dbpkg.TakeOverLinkJournal).
+//
+// A -shm alone holds no changes: it only gets a time stamp, as
+// "club.db.restore-failed-<stamp>-shm", without a copy of the database.
+//
 // If the copy fails, nothing is renamed. If a rename fails, the others go back
-// and the copy is removed. If this is cut off in between, the copy stays alone
-// and expires, and the next call makes a new one.
+// and the copy is removed; if one of them cannot go back either, the copy
+// stays with it. If this is cut off in between, the copy stays alone and
+// expires, and the next call makes a new one.
 func keepJournalsAside(dbPath string, now time.Time) error {
 	aside := dbPath + asideSuffix
 	var present []string
+	changes := false
 	for _, suffix := range dbFileSuffixes[1:] {
 		there, err := fileExists(aside + suffix)
 		if err != nil {
@@ -839,29 +852,72 @@ func keepJournalsAside(dbPath string, now time.Time) error {
 		}
 		if there {
 			present = append(present, suffix)
+			changes = changes || suffix != "-shm"
 		}
 	}
 	if len(present) == 0 {
 		return nil
 	}
-	kept, err := freeCopyPath(dbPath, &restoreFailedKind, now)
+	if !changes {
+		kept, err := freeCopyPath(dbPath, &restoreFailedKind, now)
+		if err != nil {
+			return err
+		}
+		if err := moveTogether(aside, kept, present); err != nil {
+			return err
+		}
+		logSyncDir(filepath.Dir(dbPath))
+		log.Printf("restore: %s, which holds no changes, kept as %s", filepath.Base(aside+"-shm"), filepath.Base(kept+"-shm"))
+		return nil
+	}
+	loc, err := dbpkg.Locate(dbPath)
+	if err != nil {
+		return fmt.Errorf("journal files of %s stay there: %w", filepath.Base(aside), err)
+	}
+	kept, keptDatabase, err := freeAsidePaths(dbPath, loc.Path, now)
 	if err != nil {
 		return err
 	}
-	if err := keepDatabaseCopy(dbPath, kept); err != nil {
+	if err := keepDatabaseCopy(loc.Path, keptDatabase); err != nil {
 		return fmt.Errorf("journal files of %s stay there: copy %s to %s: %w",
-			filepath.Base(aside), filepath.Base(dbPath), filepath.Base(kept), unwrapPathError(err))
+			filepath.Base(aside), filepath.Base(loc.Path), filepath.Base(keptDatabase), unwrapPathError(err))
 	}
 	if err := moveTogether(aside, kept, present); err != nil {
-		if rerr := removeFile(kept); rerr != nil {
-			log.Printf("restore: could not remove %s again: %v", filepath.Base(kept), unwrapPathError(rerr))
+		// A journal file that could not go back has its time stamp. Without the
+		// copy nothing would tell the user about it.
+		for _, suffix := range dbFileSuffixes[1:] {
+			if there, lerr := nameExists(kept + suffix); there || lerr != nil {
+				log.Printf("restore: %s could not be renamed back; the copy %s of %s stays with it",
+					filepath.Base(kept+suffix), filepath.Base(keptDatabase), filepath.Base(loc.Path))
+				return err
+			}
+		}
+		if rerr := removeFile(keptDatabase); rerr != nil {
+			log.Printf("restore: could not remove %s again: %v", filepath.Base(keptDatabase), unwrapPathError(rerr))
 		}
 		return err
 	}
 	logSyncDir(filepath.Dir(dbPath))
-	log.Printf("restore: journal files left at %s kept as %s, with a copy of %s as it is now; changes that are only in them are missing in the database",
-		filepath.Base(aside), filepath.Base(kept), filepath.Base(dbPath))
+	log.Printf("restore: journal files left at %s kept as %s, with a copy of %s as it is now next to it as %s; changes that are only in them are missing in the database",
+		filepath.Base(aside), filepath.Base(kept), filepath.Base(loc.Path), filepath.Base(keptDatabase))
 	return nil
+}
+
+// freeAsidePaths returns the names keepJournalsAside gives the journal files
+// that are aside next to dbPath, and the copy of the database at target, which
+// dbPath is or leads to: both with the same time stamp, and neither in use. If
+// a name is taken, it tries the next time stamp.
+func freeAsidePaths(dbPath, target string, now time.Time) (journals, database string, err error) {
+	kind := &restoreAsideKind
+	for i := range maxCopyNameTries {
+		at := now.Add(time.Duration(i) * kind.step())
+		journals = filepath.Join(filepath.Dir(dbPath), kind.fileName(dbPath, at))
+		database = filepath.Join(filepath.Dir(target), kind.fileName(target, at))
+		if !anyDBFileExists(journals) && !anyDBFileExists(database) && !anyDBFileExists(database+dbpkg.TempBackupSuffix) {
+			return journals, database, nil
+		}
+	}
+	return "", "", fmt.Errorf("no free name for the %s", kind.what)
 }
 
 // journalBelongs reports whether the journal file aside with this suffix can

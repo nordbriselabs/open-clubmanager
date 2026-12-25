@@ -260,7 +260,7 @@ func TestJournalInTheWayKeepsNothingClosed(t *testing.T) {
 		t.Errorf("users %v, want %v", got, previousMarkers)
 	}
 	assertNoAside(t, dbPath)
-	if copies, err := listCopies(dbPath, &restoreFailedKind); err != nil || len(copies) != 1 {
+	if copies, err := listCopies(dbPath, &restoreAsideKind); err != nil || len(copies) != 1 {
 		t.Fatalf("kept journals: %+v, %v; want one", copies, err)
 	} else if got := string(readFile(t, filepath.Join(filepath.Dir(dbPath), copies[0].name+"-wal"))); got != "old wal" {
 		t.Errorf("the kept journal holds %q", got)
@@ -289,7 +289,7 @@ func TestForeignJournalAsideIsNotMovedBack(t *testing.T) {
 			}
 			assertMissing(t, dbPath+suffix)
 			assertNoAside(t, dbPath)
-			assertFiles(t, map[string]string{filepath.Join(dir, restoreFailedName(expiryNow)) + suffix: "old"})
+			assertFiles(t, map[string]string{filepath.Join(dir, restoreAsideName(expiryNow)) + suffix: "old"})
 			if got := markersInFile(t, dbPath); len(got) != 1 || got[0] != "current@example.org" {
 				t.Errorf("users %v", got)
 			}

@@ -45,6 +45,11 @@ export interface RestoreResult {
  */
 export interface KeptJournalNotice {
     /**
+     * Names the notice without a folder: the file name of the copy of the
+     * database file, with its time stamp.
+     */
+    id: string;
+    /**
      * `aside`: the database went on without the journal files, changes that are
      * only in them are missing. `takenOver`: a journal next to a link was taken
      * over into the database; the copy is the database from before.

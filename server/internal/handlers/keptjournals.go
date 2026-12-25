@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -27,6 +28,10 @@ const (
 // name with a time stamp, with the database file from that moment. Until then
 // only the log said so, and the files expire.
 type keptJournalNotice struct {
+	// ID names the notice without a folder, which can hold the name of a
+	// person: the file name of the copy of the database file, with its stamp.
+	// The UI remembers under it that the notice was closed.
+	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	// Files are absolute paths: the copy of the database file first, then
 	// the journal files.
@@ -44,6 +49,11 @@ type keptJournalsResponse struct {
 // the database, and next to its links, so it says the same after every start
 // until the files expire.
 //
+// The copy of the database file always lies next to the database, and its name
+// tells the kind: ".restore-aside-" (keepJournalsAside) or ".restore-failed-"
+// (dbpkg.TakeOverLinkJournal). The journal files of the same stamp lie next to
+// it or, named after the link, next to a link that leads to the database.
+//
 // A copy of the database file alone is no notice: a start cut off between the
 // copy and the renaming leaves one (keepJournalsAside). Journal files alone
 // are none either: those are of a restored database that was never in use
@@ -53,7 +63,7 @@ func keptJournalNotices(configured string) ([]keptJournalNotice, error) {
 	if err != nil {
 		return nil, err
 	}
-	copies, err := listCopies(loc.Path, &restoreFailedKind)
+	copies, err := listCopies(loc.Path, &restoreAsideKind, &restoreFailedKind)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []keptJournalNotice{}, nil
@@ -66,20 +76,21 @@ func keptJournalNotices(configured string) ([]keptJournalNotice, error) {
 		if len(c.files) == 0 || c.files[len(c.files)-1] != c.name {
 			continue // no database file
 		}
-		n := keptJournalNotice{Kind: noticeJournalAside, Files: []string{absPath(filepath.Join(dir, c.name))}, DeleteAfter: c.created.Add(preRestoreRetention)}
-		for _, suffix := range dbFileSuffixes[1:] {
-			for _, name := range c.files {
-				if name == c.name+suffix {
-					n.Files = append(n.Files, absPath(filepath.Join(dir, name)))
+		n := keptJournalNotice{ID: c.name, Kind: noticeJournalTakenOver, Files: []string{absPath(filepath.Join(dir, c.name))}, DeleteAfter: c.created.Add(preRestoreRetention)}
+		suffixes := []string{"-wal"}
+		if c.kind == &restoreAsideKind {
+			n.Kind, suffixes = noticeJournalAside, dbFileSuffixes[1:]
+			for _, suffix := range suffixes {
+				if slices.Contains(c.files, c.name+suffix) {
+					n.Files = append(n.Files, absPath(filepath.Join(dir, c.name+suffix)))
 				}
 			}
 		}
-		if len(n.Files) == 1 {
-			n.Kind = noticeJournalTakenOver
-			stamp := restoreFailedKind.infix + c.created.Format(restoreFailedKind.layout)
-			for _, link := range loc.Links {
-				if info, err := os.Lstat(link + stamp + "-wal"); err == nil && info.Mode().IsRegular() {
-					n.Files = append(n.Files, absPath(link+stamp+"-wal"))
+		for _, link := range loc.Links {
+			kept := filepath.Join(filepath.Dir(link), c.kind.fileName(link, c.created))
+			for _, suffix := range suffixes {
+				if info, err := os.Lstat(kept + suffix); err == nil && info.Mode().IsRegular() {
+					n.Files = append(n.Files, absPath(kept+suffix))
 				}
 			}
 		}

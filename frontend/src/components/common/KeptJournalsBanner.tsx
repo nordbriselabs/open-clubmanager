@@ -6,15 +6,25 @@ import { useAuth } from '../../context/AuthContext';
 
 const DISMISSED_KEY = 'clubmanager.keptJournals.dismissed';
 
-/** The copy of the database file names a notice: its name holds the time stamp. */
-const idOf = (notice: KeptJournalNotice) => notice.files[0] ?? '';
-
 function readDismissed(): string[] {
     try {
         const parsed: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]');
         return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
     } catch {
         return [];
+    }
+}
+
+/**
+ * Remembers which notices are closed. Only their ids are stored, which are file
+ * names with a time stamp: a path could hold the name of a person.
+ */
+function writeDismissed(ids: string[]) {
+    try {
+        if (ids.length === 0) localStorage.removeItem(DISMISSED_KEY);
+        else localStorage.setItem(DISMISSED_KEY, JSON.stringify(ids));
+    } catch {
+        // Without storage the notice comes back after a restart.
     }
 }
 
@@ -37,7 +47,14 @@ export default function KeptJournalsBanner() {
         let current = true;
         fetchKeptJournals().then(
             (list) => {
-                if (current) setNotices(list);
+                if (!current) return;
+                setNotices(list);
+                // What the server no longer names is forgotten, so that nothing
+                // stays in the storage once the files are gone.
+                const stored = readDismissed();
+                const still = stored.filter((id) => list.some((n) => n.id === id));
+                if (still.length !== stored.length) writeDismissed(still);
+                setDismissed(still);
             },
             () => {
                 // The banner is a hint; the pages work without it.
@@ -50,21 +67,17 @@ export default function KeptJournalsBanner() {
 
     const dismiss = (id: string) => {
         // Only what is still there is remembered, so the list does not grow.
-        const next = [...dismissed.filter((d) => notices.some((n) => idOf(n) === d)), id];
+        const next = [...dismissed.filter((d) => d !== id && notices.some((n) => n.id === d)), id];
         setDismissed(next);
-        try {
-            localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
-        } catch {
-            // Without storage the notice comes back after a restart.
-        }
+        writeDismissed(next);
     };
 
-    const shown = appRole === 'ADMIN' ? notices.filter((n) => !dismissed.includes(idOf(n))) : [];
+    const shown = appRole === 'ADMIN' ? notices.filter((n) => !dismissed.includes(n.id)) : [];
     if (shown.length === 0) return null;
     return (
         <Stack spacing={1} sx={{ mb: 2 }}>
             {shown.map((notice) => (
-                <Alert key={idOf(notice)} severity="warning" onClose={() => dismiss(idOf(notice))}>
+                <Alert key={notice.id} severity="warning" onClose={() => dismiss(notice.id)}>
                     <AlertTitle>{t(`keptJournals.${notice.kind}.title`)}</AlertTitle>
                     {t(`keptJournals.${notice.kind}.text`)}
                     <Box component="code" sx={{ display: 'block', my: 1, wordBreak: 'break-all' }}>

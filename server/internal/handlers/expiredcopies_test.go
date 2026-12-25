@@ -273,6 +273,7 @@ func TestExpiredCopyKindsMatchTheirOwnNamesOnly(t *testing.T) {
 			&preRestoreKind:       filepath.Base(preRestorePath(dbPath, created)),
 			&restoreOldKind:       base + ".restore-old-20261215-101500.123",
 			&restoreFailedKind:    base + ".restore-failed-20261215-101500.123",
+			&restoreAsideKind:     base + ".restore-aside-20261215-101500.123",
 			&restoreDiscardedKind: base + ".discarded-restore-20261215-101500.123",
 			&preUUIDKind:          stem + ".pre-uuid-20261215-101500" + ext,
 		}

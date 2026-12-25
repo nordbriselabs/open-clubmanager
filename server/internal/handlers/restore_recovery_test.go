@@ -258,7 +258,7 @@ func TestRecoverInterruptedRestoreKeepsJournalAsideIfOneIsInTheWay(t *testing.T)
 	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
 		t.Fatal(err)
 	}
-	kept := filepath.Join(dir, restoreFailedName(expiryNow))
+	kept := filepath.Join(dir, restoreAsideName(expiryNow))
 	assertFiles(t, map[string]string{
 		dbPath:          "current",
 		dbPath + "-wal": "current wal",

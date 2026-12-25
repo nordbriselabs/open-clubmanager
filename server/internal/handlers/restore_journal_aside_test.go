@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,9 +76,15 @@ func writePartlyCheckpointed(t *testing.T, main, journals string) {
 	setModTime(t, journals+"-wal", time.Now().Add(-time.Hour))
 }
 
+// restoreAsideName is the name of the copy of club.db that keepJournalsAside
+// writes at the given time.
+func restoreAsideName(created time.Time) string {
+	return "club.db.restore-aside-" + created.UTC().Format(copyStampLayout)
+}
+
 // keptPair returns the paths of the database file and the -wal kept at now.
 func keptPair(dbPath string, now time.Time) (main, wal string) {
-	main = filepath.Join(filepath.Dir(dbPath), restoreFailedName(now))
+	main = filepath.Join(filepath.Dir(dbPath), restoreAsideName(now))
 	return main, main + "-wal"
 }
 
@@ -136,12 +144,13 @@ func TestPartlyCheckpointedDatabaseStaysWithItsJournal(t *testing.T) {
 
 	// Not only the log says so.
 	want := []keptJournalNotice{{
+		ID:          restoreAsideName(expiryNow),
 		Kind:        noticeJournalAside,
 		Files:       []string{keptMain, keptWAL, keptMain + "-shm"},
 		DeleteAfter: expiryNow.Add(preRestoreRetention),
 	}}
 	got := noticesOf(t, dbPath)
-	if len(got) != 1 || got[0].Kind != want[0].Kind || !slices.Equal(got[0].Files, want[0].Files) || !got[0].DeleteAfter.Equal(want[0].DeleteAfter) {
+	if len(got) != 1 || got[0].ID != want[0].ID || got[0].Kind != want[0].Kind || !slices.Equal(got[0].Files, want[0].Files) || !got[0].DeleteAfter.Equal(want[0].DeleteAfter) {
 		t.Errorf("notices %+v, want %+v", got, want)
 	}
 
@@ -236,6 +245,237 @@ func TestKeepingJournalAsideFails(t *testing.T) {
 	}
 }
 
+// The second journal file cannot be renamed. The first one, which already has
+// its time stamp, goes back, and the copy is removed.
+func TestKeepingJournalAsideGetsRenamedFilesBack(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "club.db")
+	writePartlyCheckpointed(t, dbPath, dbPath+asideSuffix)
+	before, wal := string(readFile(t, dbPath)), string(readFile(t, dbPath+asideSuffix+"-wal"))
+	state := folderState(t, filepath.Dir(dbPath))
+	var renamed []string
+	failRename(t, func(from, _ string) bool {
+		renamed = append(renamed, from)
+		return from == asideName+"-shm"
+	})
+
+	err := RecoverInterruptedRestore(dbPath, expiryNow)
+	if err == nil || errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want one that does not keep the database closed", err)
+	}
+	if want := []string{asideName + "-wal", asideName + "-shm", restoreAsideName(expiryNow) + "-wal"}; !slices.Equal(renamed, want) {
+		t.Errorf("renamed %v, want %v: the test needs a file that has to go back", renamed, want)
+	}
+	assertFolder(t, filepath.Dir(dbPath), state)
+	assertFiles(t, map[string]string{dbPath: before, dbPath + asideSuffix + "-wal": wal})
+	if got := noticesOf(t, dbPath); len(got) != 0 {
+		t.Errorf("notices %+v, want none", got)
+	}
+}
+
+// A journal file cannot be renamed, and the one that already has its time stamp
+// cannot go back either. It must not stay there without the copy of the
+// database file and without a notice: nothing else tells the user about it.
+func TestKeepingJournalAsideKeepsCopyWithJournalThatCannotGoBack(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "club.db")
+	writePartlyCheckpointed(t, dbPath, dbPath+asideSuffix)
+	before, wal := string(readFile(t, dbPath)), string(readFile(t, dbPath+asideSuffix+"-wal"))
+	works := renameFile
+	failRename(t, func(from, _ string) bool {
+		return from == asideName+"-shm" || from == restoreAsideName(expiryNow)+"-wal"
+	})
+
+	err := RecoverInterruptedRestore(dbPath, expiryNow)
+	if err == nil || errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want one that does not keep the database closed", err)
+	}
+	keptMain, keptWAL := keptPair(dbPath, expiryNow)
+	assertFiles(t, map[string]string{dbPath: before, keptMain: before, keptWAL: wal})
+	assertExist(t, filepath.Dir(dbPath), asideName+"-shm")
+	assertMissing(t, dbPath+asideSuffix+"-wal", keptMain+"-shm")
+	want := []string{keptMain, keptWAL}
+	if got := noticesOf(t, dbPath); len(got) != 1 || got[0].Kind != noticeJournalAside || !slices.Equal(got[0].Files, want) {
+		t.Errorf("notices %+v, want one for %v", got, want)
+	}
+
+	// The next start has only the -shm left, which holds no changes.
+	renameFile = works
+	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
+		t.Fatal(err)
+	}
+	assertNoAside(t, dbPath)
+	assertFiles(t, map[string]string{dbPath: before, keptMain: before, keptWAL: wal})
+	if got := noticesOf(t, dbPath); len(got) != 1 || !slices.Equal(got[0].Files, want) {
+		t.Errorf("notices after the next start: %+v, want one for %v", got, want)
+	}
+	// It expires like every pair.
+	_ = startApp(t, dbPath, expiryNow.Add(preRestoreRetention+time.Hour)).Close()
+	assertMissing(t, keptMain, keptWAL)
+}
+
+// Only a -shm is aside, and the database has a journal of its own. A -shm holds
+// no changes, so nothing is missing: it gets a time stamp and expires, but no
+// copy of the whole database is written for it, and no notice appears.
+func TestIndexAsideAloneGetsNoCopyOfTheDatabase(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "club.db")
+	dir := filepath.Dir(dbPath)
+	writePrevious(t, dbPath, dbPath)
+	writeFiles(t, map[string]string{dbPath + ".restore-old-shm": "index"})
+	before, own := string(readFile(t, dbPath)), string(readFile(t, dbPath+"-wal"))
+
+	if err := RecoverInterruptedRestore(dbPath, expiryNow); err != nil {
+		t.Fatal(err)
+	}
+	assertNoAside(t, dbPath)
+	kept := filepath.Join(dir, restoreFailedName(expiryNow)) + "-shm"
+	assertFiles(t, map[string]string{dbPath: before, dbPath + "-wal": own, kept: "index"})
+	if copies, err := listCopies(dbPath, expiringKinds...); err != nil || len(copies) != 1 || !slices.Equal(copies[0].files, []string{filepath.Base(kept)}) {
+		t.Errorf("copies that expire: %+v, %v; want only the -shm", copies, err)
+	}
+	if got := noticesOf(t, dbPath); len(got) != 0 {
+		t.Errorf("notices %+v, want none", got)
+	}
+	_ = startApp(t, dbPath, expiryNow.Add(preRestoreRetention+time.Hour)).Close()
+	assertMissing(t, kept)
+
+	// If it cannot be renamed, it stays, and the database still opens.
+	writeFiles(t, map[string]string{dbPath + ".restore-old-shm": "index"})
+	failRename(t, func(from, _ string) bool { return from == asideName+"-shm" })
+	later := expiryNow.Add(time.Hour)
+	if err := RecoverInterruptedRestore(dbPath, later); err == nil || errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want one that does not keep the database closed", err)
+	}
+	assertFiles(t, map[string]string{dbPath + ".restore-old-shm": "index"})
+	assertMissing(t, filepath.Join(dir, restoreFailedName(later))+"-shm", filepath.Join(dir, restoreAsideName(later)))
+}
+
+// The configured path is a link, and an earlier version left the journal next to
+// the link. The copy of the database holds all member and bank data in clear
+// text: it must lie next to the database, never in the folder of the link, which
+// the user did not choose for the database and which may be a cloud folder. The
+// journal files stay where they are, and the notice names both places.
+func TestJournalAsideNextToLinkKeepsCopyNextToDatabase(t *testing.T) {
+	eachLink(t, func(t *testing.T, link, target string) {
+		linkDir, targetDir := filepath.Dir(link), filepath.Dir(target)
+		writePartlyCheckpointed(t, target, link+asideSuffix)
+		before, wal := string(readFile(t, target)), string(readFile(t, link+asideSuffix+"-wal"))
+		linksBefore := folderState(t, linkDir)
+
+		if err := RecoverInterruptedRestore(link, expiryNow); err != nil {
+			t.Fatal(err)
+		}
+		assertNoAside(t, link)
+		assertLink(t, link, target)
+		keptMain := filepath.Join(targetDir, restoreAsideName(expiryNow))
+		keptWAL := filepath.Join(linkDir, restoreAsideName(expiryNow)) + "-wal"
+		keptSHM := filepath.Join(linkDir, restoreAsideName(expiryNow)) + "-shm"
+		assertFolder(t, targetDir, map[string]string{"club.db": before, restoreAsideName(expiryNow): before})
+		// Next to the link: only the journal files, under their new names.
+		wantLinks := maps.Clone(linksBefore)
+		delete(wantLinks, asideName+"-wal")
+		delete(wantLinks, asideName+"-shm")
+		wantLinks[filepath.Base(keptWAL)] = wal
+		wantLinks[filepath.Base(keptSHM)] = linksBefore[asideName+"-shm"]
+		assertFolder(t, linkDir, wantLinks)
+		if info, err := os.Stat(keptMain); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("mode of the kept database file: %v, %v; want 0600", info.Mode().Perm(), err)
+		}
+		if got := markersOfPair(t, keptMain, keptWAL); !slices.Equal(got, previousMarkers) {
+			t.Errorf("users in the kept pair: %v, want %v", got, previousMarkers)
+		}
+
+		got := noticesOf(t, link)
+		if len(got) != 1 || got[0].ID != restoreAsideName(expiryNow) || got[0].Kind != noticeJournalAside ||
+			!got[0].DeleteAfter.Equal(expiryNow.Add(preRestoreRetention)) {
+			t.Fatalf("notices %+v, want one for the journal aside", got)
+		}
+		files := got[0].Files
+		if len(files) != 3 || !dbpkg.SameFile(files[0], keptMain) || files[1] != keptWAL || files[2] != keptSHM {
+			t.Errorf("files %v, want the copy next to the database and the journal files next to the link", files)
+		}
+
+		// Both places expire, but not earlier.
+		_ = startApp(t, link, expiryNow.Add(preRestoreRetention-time.Hour)).Close()
+		assertFiles(t, map[string]string{keptMain: before, keptWAL: wal})
+		_ = startApp(t, link, expiryNow.Add(preRestoreRetention+time.Hour)).Close()
+		assertMissing(t, keptMain, keptWAL, keptSHM)
+		if got := noticesOf(t, link); len(got) != 0 {
+			t.Errorf("notices after the files expired: %+v", got)
+		}
+	})
+}
+
+// The link lies in the folder of the database under another name. The copy is
+// named after the database, the journal files after the link, and the notice
+// finds both.
+func TestJournalAsideNextToLinkInTheFolderOfTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "club.db"), filepath.Join(dir, "verein.db")
+	symlink(t, "club.db", link)
+	writePartlyCheckpointed(t, target, link+asideSuffix)
+	before, wal := string(readFile(t, target)), string(readFile(t, link+asideSuffix+"-wal"))
+
+	if err := RecoverInterruptedRestore(link, expiryNow); err != nil {
+		t.Fatal(err)
+	}
+	stamp := ".restore-aside-" + expiryNow.UTC().Format(copyStampLayout)
+	keptMain, keptWAL := target+stamp, link+stamp+"-wal"
+	assertFiles(t, map[string]string{target: before, keptMain: before, keptWAL: wal})
+	assertMissing(t, link+stamp, link+asideSuffix+"-wal", link+asideSuffix+"-shm")
+	if got := noticesOf(t, link); len(got) != 1 || got[0].Kind != noticeJournalAside ||
+		!slices.Equal(got[0].Files, []string{keptMain, keptWAL, link + stamp + "-shm"}) {
+		t.Errorf("notices %+v, want one for the copy and the journal files", got)
+	}
+	_ = startApp(t, link, expiryNow.Add(preRestoreRetention+time.Hour)).Close()
+	assertMissing(t, keptMain, keptWAL, link+stamp+"-shm")
+}
+
+// With a link, too, nothing is half done if the copy or a rename fails: no copy
+// is left in either folder, the journal stays next to the link, and the next
+// start tries again.
+func TestKeepingJournalAsideNextToLinkFails(t *testing.T) {
+	for name, breakIt := range map[string]func(t *testing.T){
+		"copy": func(t *testing.T) {
+			old := keepDatabaseCopy
+			keepDatabaseCopy = func(string, string) error { return errors.New("disk full") }
+			t.Cleanup(func() { keepDatabaseCopy = old })
+		},
+		"rename": func(t *testing.T) {
+			failRename(t, func(from, _ string) bool { return from == asideName+"-shm" })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachLink(t, func(t *testing.T, link, target string) {
+				linkDir, targetDir := filepath.Dir(link), filepath.Dir(target)
+				writePartlyCheckpointed(t, target, link+asideSuffix)
+				before := string(readFile(t, target))
+				links, targets := folderState(t, linkDir), folderState(t, targetDir)
+				worksRename, worksCopy := renameFile, keepDatabaseCopy
+				breakIt(t)
+
+				err := RecoverInterruptedRestore(link, expiryNow)
+				if err == nil || errors.Is(err, ErrPreviousDatabaseAside) {
+					t.Errorf("error %v, want one that does not keep the database closed", err)
+				}
+				assertFolder(t, linkDir, links)
+				assertFolder(t, targetDir, targets)
+				if got := noticesOf(t, link); len(got) != 0 {
+					t.Errorf("notices %+v, want none", got)
+				}
+
+				renameFile, keepDatabaseCopy = worksRename, worksCopy
+				if err := RecoverInterruptedRestore(link, expiryNow); err != nil {
+					t.Fatal(err)
+				}
+				assertNoAside(t, link)
+				assertFolder(t, targetDir, map[string]string{"club.db": before, restoreAsideName(expiryNow): before})
+				if got := noticesOf(t, link); len(got) != 1 || len(got[0].Files) != 3 {
+					t.Errorf("notices %+v, want one for the pair", got)
+				}
+			})
+		})
+	}
+}
+
 // A start that was cut off after the copy of the database file, before the
 // journal got its name, leaves a copy without a journal. It is no notice, and
 // the next start keeps the journal with a copy of its own.
@@ -243,7 +483,7 @@ func TestKeepingJournalAsideCutOffAfterCopy(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "club.db")
 	writePartlyCheckpointed(t, dbPath, dbPath+asideSuffix)
 	before := string(readFile(t, dbPath))
-	lone := filepath.Join(filepath.Dir(dbPath), restoreFailedName(expiryNow))
+	lone := filepath.Join(filepath.Dir(dbPath), restoreAsideName(expiryNow))
 	writeFiles(t, map[string]string{lone: before})
 
 	if got := noticesOf(t, dbPath); len(got) != 0 {
@@ -297,7 +537,7 @@ func TestKeptJournalsEndpoint(t *testing.T) {
 	if status != http.StatusOK || len(resp.Notices) != 1 {
 		t.Fatalf("%d %+v, want one notice", status, resp)
 	}
-	if n := resp.Notices[0]; n.Kind != noticeJournalAside || !slices.Equal(n.Files, []string{keptMain, keptWAL, keptMain + "-shm"}) ||
+	if n := resp.Notices[0]; n.ID != filepath.Base(keptMain) || n.Kind != noticeJournalAside || !slices.Equal(n.Files, []string{keptMain, keptWAL, keptMain + "-shm"}) ||
 		!n.DeleteAfter.Equal(expiryNow.Add(preRestoreRetention)) {
 		t.Errorf("notice %+v", n)
 	}
@@ -322,6 +562,9 @@ func TestKeptJournalsNameJournalTakenOverFromLink(t *testing.T) {
 			t.Fatalf("notices %+v, want one for the journal taken over", got)
 		}
 		n := got[0]
+		if n.ID != filepath.Base(n.Files[0]) || !strings.HasPrefix(n.ID, "club.db.restore-failed-") {
+			t.Errorf("id %q, want the name of the copy of the database, without its folder", n.ID)
+		}
 		if filepath.Dir(n.Files[0]) != filepath.Dir(target) || filepath.Dir(n.Files[1]) != filepath.Dir(link) {
 			t.Errorf("files %v, want the database next to the target and the journal next to the link", n.Files)
 		}
