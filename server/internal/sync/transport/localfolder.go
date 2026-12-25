@@ -35,6 +35,20 @@ func OpenLocalFolder(dir string) (*LocalFolder, error) {
 	return &LocalFolder{root: r}, nil
 }
 
+// IsAt reports whether the open folder is the directory at dir now. An open
+// folder follows a rename on Linux and macOS; Windows usually refuses to rename
+// it. false does not prove a move: some network and cloud file systems change
+// the identity of a directory, and it is also the answer if one of the two
+// cannot be looked at.
+func (l *LocalFolder) IsAt(dir string) bool {
+	at, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	held, err := l.root.Stat(".")
+	return err == nil && os.SameFile(at, held)
+}
+
 // Close releases the folder.
 func (l *LocalFolder) Close() error { return l.root.Close() }
 

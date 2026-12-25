@@ -2944,6 +2944,21 @@ Because files are immutable, transports do not need locking.
   immediately ([§23.2](#232-other-decisions)).
 - Files that are still being synced fail verification and are retried
   ([§13.2](#132-verification)).
+- **The folder is the one at the stored path**, not the directory that was
+  opened: an open directory follows a rename. Before every sync and every
+  file operation the device compares the two. If they differ, or the club was
+  only just opened, it opens the path anew and uses that folder only if it
+  holds a signed `club.json` with the pinned values ([§7](#7-club-genesis))
+  or, if one of the two genesis files is missing, the newest ACL version the
+  device accepted. Otherwise it reads no other file, writes nothing, keeps
+  every change queued, reports the folder as missing and tries again at the
+  next sync. A new identity alone is no error, because network drives and
+  cloud clients may change it at any time.
+- After a `Create` the device compares again. If the folder moved meanwhile,
+  the write counts only if the file is in the folder at the path.
+- Limit: files a device wrote before its folder was moved are not written
+  again. If the sync client had not uploaded them and makes the folder anew,
+  they exist only in the moved folder.
 
 ### 18.3 WebDAVTransport
 

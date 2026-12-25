@@ -55,7 +55,7 @@ An icon in the header shows the state of collaboration:
 |---|---|
 | **Everything is in sync** | Your changes are in the folder, the others' changes have arrived. |
 | **Synchronizing …** | Open ClubManager is exchanging changes (automatically every 30 seconds). |
-| **Storage location not reachable** | The folder isn't available right now (e.g. offline). You can keep working; your changes wait and are transferred later. |
+| **Storage location not reachable** | The folder isn't available right now (e.g. offline). You can keep working; your changes wait and are transferred later. You also see this if the folder was [moved or renamed](#the-folder-was-moved-or-renamed). |
 | **Please have a look** | There are [conflicts to resolve](konflikte.md), join requests, a security warning about [final erasures](loeschungen.md) or about [devices that may be able to read too much](personen-geraete.md#warning-a-device-may-be-able-to-read-too-much), or another problem. |
 | **Waiting for your request to be approved** | You asked to join and the board still has to approve. |
 
@@ -69,6 +69,14 @@ An icon in the header shows the state of collaboration:
 
 !!! info "How fast do changes arrive?"
     Open ClubManager itself checks every 30 seconds. How quickly a change reaches the others' folders depends on your cloud provider's sync app, usually seconds to a few minutes.
+
+### The folder was moved or renamed
+
+Open ClubManager always looks for your club's folder at the same path. If it is no longer there, or another folder is there, the app exchanges nothing and reports **Storage location not reachable**. The path it looks at is shown under the icon in the header.
+
+- **Move the folder back to this path** or give it its old name. Synchronisation then goes on by itself, and your waiting changes are transferred.
+- **If your sync client makes the folder anew**, for example after a new login, wait until it has downloaded all files. The app recognises your club and goes on there.
+- **Do not delete the moved folder** until you are sure that your sync client had uploaded everything before. Otherwise changes you made shortly before the move can be missing.
 
 ## Simultaneous changes
 
