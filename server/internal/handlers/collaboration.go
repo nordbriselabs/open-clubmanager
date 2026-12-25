@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -424,7 +425,6 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		Syncing:         st.Syncing,
 		PendingChanges:  st.PendingChanges,
 		PendingRequests: st.PendingRequests,
-		Conflicts:       st.Conflicts,
 		LostChanges:     st.LostChanges,
 		BadKeys:         st.BadKeys,
 
@@ -467,8 +467,15 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 // list of accounts anyway, learns which account opens the locked device keys.
 // And only an admin can end a key warning: other accounts learn that there is
 // one, so that they can tell an admin, but not which device may read what.
+// Conflicts are counted as ListCollaborationConflicts lists them.
 func (a *API) statusFor(r *http.Request, st *collab.Status) openapi.CollaborationStatus {
 	out := toStatus(st)
+	visible := conflictScopes(r, st.CanRead)
+	for scope, n := range st.Conflicts {
+		if visible[scope] {
+			out.Conflicts += n
+		}
+	}
 	if claims, ok := auth.ClaimsFromContext(r.Context()); !ok || claims.AppRole != openapi.ADMIN {
 		return out
 	}
@@ -1031,6 +1038,24 @@ func pkID(encoded string) string {
 	return encoded
 }
 
+// conflictScopes returns the scopes whose conflicts the login behind r may see
+// on a device that may read the scopes canRead names. A conflict shows its
+// value, so those about finances need the rights for the finances and the
+// mandate references those for the bank data as well. The conflicts of scopes
+// not named here are hidden.
+func conflictScopes(r *http.Request, canRead func(dbpkg.Scope) bool) map[dbpkg.Scope]bool {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	finance := ok && slices.Contains(financeEditors, claims.AppRole) && canRead(dbpkg.ScopeFinance)
+	return map[dbpkg.Scope]bool{
+		dbpkg.ScopeMembersCore:    true,
+		dbpkg.ScopeMembersContact: true,
+		dbpkg.ScopeFinance:        finance,
+		dbpkg.ScopeMembersBank:    finance && roleMayUseBank(claims.AppRole) && canRead(dbpkg.ScopeMembersBank),
+	}
+}
+
+// ListCollaborationConflicts returns the values to resolve, without those the
+// login may not see (conflictScopes).
 func (a *API) ListCollaborationConflicts(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok {
@@ -1041,8 +1066,12 @@ func (a *API) ListCollaborationConflicts(w http.ResponseWriter, r *http.Request)
 		writeStoreError(w, err, "", "failed to list conflicts")
 		return
 	}
+	visible := conflictScopes(r, func(s dbpkg.Scope) bool { return a.collab.CanRead(r.Context(), s) })
 	out := []openapi.SyncConflict{}
 	for _, c := range conflicts {
+		if !visible[c.Scope()] {
+			continue
+		}
 		out = append(out, openapi.SyncConflict{
 			Table: c.Table, RowId: pkID(c.PK), Column: c.Column, Value: fmt.Sprint(c.Value),
 			KeptRowId: pkID(c.KeptPK), DetectedAt: c.DetectedAt,

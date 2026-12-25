@@ -11,7 +11,10 @@ Weil jedes Gerät auch offline arbeitet, können zwei Personen gleichzeitig dens
 
 - **Mitgliedsnummern**
 - **E-Mail-Adressen** von Mitgliedern
-- **Namen** von Gruppen, Rollen und Abteilungen
+- **Namen** von Gruppen, Rollen, Abteilungen und Qualifikationen
+- **Namen von Beitragsmodellen** und **Mandatsreferenzen**
+
+Fälle zu Beitragsmodellen und Mandatsreferenzen sehen nur **Administrator** und **Kassenwart**, und nur auf einem Gerät, das die Finanzen sehen darf. Für Mandatsreferenzen muss das Gerät auch die Bankdaten sehen dürfen. Für alle anderen fehlen diese Fälle in der Liste und in der Zahl, die Sync-Status und Glocke anzeigen. Siehe [Benutzer & Rollen](../erste-schritte/rollen.md).
 
 ## So löst du es
 
@@ -25,4 +28,6 @@ Für jeden Fall zeigt Open ClubManager, welcher Eintrag den Wert **behält** und
 
 Klicke auf **Übernehmen**. Die Änderung wird an alle verteilt, und der Eintrag verschwindet aus der Liste.
 
-Klären kann das jeder, der für den betroffenen Bereich Schreibrecht hat. Wer nur lesen darf, sieht den Hinweis, kann aber nichts ändern.
+Doppelte Namen von Beitragsmodellen und Qualifikationen sowie doppelte Mandatsreferenzen änderst du dort, wo du sie sonst pflegst: bei den [Beitragsmodellen](../funktionen/finanzen.md#beitragsmodelle), den [Qualifikationen](../funktionen/qualifikationen.md) oder beim [Mitglied](../funktionen/mitglieder.md). Auch dann verschwindet der Eintrag.
+
+Klären kann das jeder, der für den betroffenen Bereich Schreibrecht hat. Wer einen Bereich nur lesen darf, sieht den Hinweis, kann aber nichts ändern.

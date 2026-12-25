@@ -24,3 +24,5 @@ The overview is your start page after logging in.
 - **Statistics & charts:** member development over the last 12 months, income and expenses, fee status and members per section.
 
 Notice cards only appear when there really is something to show, and only for areas your role may see.
+
+Only **Administrator** and **Treasurer** see the number of paid fees, the fee status and the income and expenses, and only on a device that may see the finances. For everyone else they are missing from the overview. See [Users & roles](../erste-schritte/rollen.md).

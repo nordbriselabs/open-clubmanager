@@ -796,9 +796,11 @@ type CollaborationStatus struct {
 	ClockWarnings int     `json:"clockWarnings"`
 	ClubId        *string `json:"clubId,omitempty"`
 	ClubName      *string `json:"clubName,omitempty"`
-	Conflicts     int     `json:"conflicts"`
-	DeviceId      *string `json:"deviceId,omitempty"`
-	DeviceName    *string `json:"deviceName,omitempty"`
+
+	// Conflicts Number of entries `GET /collaboration/conflicts` lists for this login.
+	Conflicts  int     `json:"conflicts"`
+	DeviceId   *string `json:"deviceId,omitempty"`
+	DeviceName *string `json:"deviceName,omitempty"`
 
 	// IncompleteAreas Readable areas that are not complete yet. They have no verified starting snapshot, wait for a rebuild or for changes the invitation names, or lack changes this device sent before its database was restored.
 	IncompleteAreas int  `json:"incompleteAreas"`
@@ -1844,8 +1846,10 @@ type SetupStatus struct {
 // Statistic defines model for Statistic.
 type Statistic struct {
 	Details *[]string `json:"details,omitempty"`
-	Id      int       `json:"id"`
-	Value   int       `json:"value"`
+
+	// Id 1 members, 2 active members, 3 groups, 4 roles, 5 sections, 6 fees, 7 paid fees.
+	Id    int `json:"id"`
+	Value int `json:"value"`
 }
 
 // SuccessResponse defines model for SuccessResponse.

@@ -48,6 +48,9 @@ export default function Dashboard() {
     const active = stat(STAT.activeMembers);
     const fees = stat(STAT.fees);
     const paidFees = stat(STAT.paidFees);
+    // The server leaves out the fees if this login may not read the finances.
+    // Until it answered, the menu tells whether to keep a place for them.
+    const showFees = loaded ? statistics.some((s) => s.id === STAT.fees) : navLinks.includes('/finance');
     const number = new Intl.NumberFormat(i18n.language);
 
     // The member panel is the one solid Tiefsee surface on the page (nordbriselabs CI).
@@ -159,32 +162,34 @@ export default function Dashboard() {
                         <Grid size={4}>
                             <StatTile label={t('dashboard.stats.roles')} value={loaded ? number.format(stat(STAT.roles)) : null} onClick={() => navigate('/entities')} />
                         </Grid>
-                        <Grid size={12}>
-                            <Paper sx={{ p: { xs: 2, sm: 2.5 } }}>
-                                <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, mb: 1.5 }}>
-                                    <Typography sx={{ fontWeight: 600, color: 'text.secondary' }}>{t('dashboard.stats.fees')}</Typography>
-                                    {loaded ? (
-                                        <Typography sx={{ fontFamily: theme.typography.h1.fontFamily, fontWeight: 700, fontSize: '1.75rem', lineHeight: 1 }}>
-                                            {number.format(paidFees)}
-                                            <Typography component="span" sx={{ ml: 1, fontSize: '0.95rem', fontWeight: 500, color: 'text.secondary', fontFamily: theme.typography.fontFamily }}>
-                                                {t('dashboard.stats.feesOf', { total: number.format(fees) })}
+                        {showFees && (
+                            <Grid size={12}>
+                                <Paper sx={{ p: { xs: 2, sm: 2.5 } }}>
+                                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, mb: 1.5 }}>
+                                        <Typography sx={{ fontWeight: 600, color: 'text.secondary' }}>{t('dashboard.stats.fees')}</Typography>
+                                        {loaded ? (
+                                            <Typography sx={{ fontFamily: theme.typography.h1.fontFamily, fontWeight: 700, fontSize: '1.75rem', lineHeight: 1 }}>
+                                                {number.format(paidFees)}
+                                                <Typography component="span" sx={{ ml: 1, fontSize: '0.95rem', fontWeight: 500, color: 'text.secondary', fontFamily: theme.typography.fontFamily }}>
+                                                    {t('dashboard.stats.feesOf', { total: number.format(fees) })}
+                                                </Typography>
                                             </Typography>
-                                        </Typography>
-                                    ) : <Skeleton width={80} />}
-                                </Box>
-                                <LinearProgress
-                                    variant="determinate"
-                                    value={fees ? Math.min(100, (paidFees / fees) * 100) : 0}
-                                    aria-label={t('dashboard.stats.fees')}
-                                    sx={{
-                                        height: 8,
-                                        borderRadius: 4,
-                                        bgcolor: theme.custom.sunken,
-                                        '& .MuiLinearProgress-bar': { borderRadius: 4 },
-                                    }}
-                                />
-                            </Paper>
-                        </Grid>
+                                        ) : <Skeleton width={80} />}
+                                    </Box>
+                                    <LinearProgress
+                                        variant="determinate"
+                                        value={fees ? Math.min(100, (paidFees / fees) * 100) : 0}
+                                        aria-label={t('dashboard.stats.fees')}
+                                        sx={{
+                                            height: 8,
+                                            borderRadius: 4,
+                                            bgcolor: theme.custom.sunken,
+                                            '& .MuiLinearProgress-bar': { borderRadius: 4 },
+                                        }}
+                                    />
+                                </Paper>
+                            </Grid>
+                        )}
                     </Grid>
                 </Grid>
             </Grid>
@@ -241,13 +246,17 @@ export default function Dashboard() {
                         <Grid size={{ xs: 12, lg: 8 }}>
                             <MemberGrowthChart data={charts.memberGrowth} />
                         </Grid>
-                        <Grid size={{ xs: 12, md: 6, lg: 4 }}>
-                            <FeeStatusChart data={charts.feeStatus} />
-                        </Grid>
-                        <Grid size={{ xs: 12, md: 6, lg: 8 }} sx={{ order: { md: 4, lg: 3 } }}>
-                            <FinanceChart data={charts.financeTimeSeries} />
-                        </Grid>
-                        <Grid size={{ xs: 12, md: 6, lg: 4 }} sx={{ order: { md: 3, lg: 4 } }}>
+                        {charts.feeStatus && (
+                            <Grid size={{ xs: 12, md: 6, lg: 4 }}>
+                                <FeeStatusChart data={charts.feeStatus} />
+                            </Grid>
+                        )}
+                        {charts.financeTimeSeries && (
+                            <Grid size={{ xs: 12, md: 6, lg: 8 }} sx={{ order: { md: 4, lg: 3 } }}>
+                                <FinanceChart data={charts.financeTimeSeries} />
+                            </Grid>
+                        )}
+                        <Grid size={{ xs: 12, md: charts.feeStatus ? 6 : 12, lg: 4 }} sx={{ order: { md: 3, lg: 4 } }}>
                             <MembersBySectionChart data={charts.membersBySection} />
                         </Grid>
                     </Grid>
