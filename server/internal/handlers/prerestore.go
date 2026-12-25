@@ -79,7 +79,8 @@ var (
 	joinKind   = copyKind{what: joinWhat, infix: string(dbpkg.JoinCopy), layout: copyStampLayout, undated: &undatedJoinKind}
 	createKind = copyKind{what: createWhat, infix: string(dbpkg.CreateCopy), layout: copyStampLayout, undated: &undatedCreateKind}
 	// undatedJoinKind and undatedCreateKind: the same copies without a deadline,
-	// as earlier versions named them all and a recovery still does.
+	// as earlier versions named them all, and as a recovery or a slow clock still
+	// makes them.
 	undatedJoinKind   = copyKind{what: joinWhat, infix: string(dbpkg.JoinCopy), layout: dbpkg.UndatedCopyStampLayout, ext: dbpkg.UndatedCopyExt}
 	undatedCreateKind = copyKind{what: createWhat, infix: string(dbpkg.CreateCopy), layout: dbpkg.UndatedCopyStampLayout, ext: dbpkg.UndatedCopyExt}
 
@@ -337,12 +338,12 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 //
 // A copy whose time stamp lies more than maxStampAhead in the future is renamed
 // to the time now under the same conditions, so that it expires too
-// (restampCopies), unless now itself is before earliestRightClock.
+// (restampCopies), unless now itself is before dbpkg.EarliestRightClock.
 //
 // The copies from before a join, a recovery or undoing a club may be all there is
-// of the former data, and a recovery can stay open for long. While one is, they
-// lose their deadline: they are renamed to their undated kind. The first start
-// after it renames those without a deadline, also of earlier versions, to the
+// of the former data, and a recovery can stay open for long. A start while one is
+// takes their deadline: it renames them to their undated kind. The first start
+// after the recovery renames those without a deadline, also of earlier versions, to the
 // time now, and they expire from then on. So no start deletes a copy it finds
 // without a deadline. One that cannot be renamed keeps its name.
 //
@@ -402,7 +403,7 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 			future = append(future, c)
 		}
 	}
-	if now.Before(earliestRightClock) && len(begun)+len(future) > 0 {
+	if now.Before(dbpkg.EarliestRightClock) && len(begun)+len(future) > 0 {
 		log.Printf("cleanup: the clock of the computer is slow, keeping the time stamps of the copies of the database")
 		begun, future = nil, nil
 	}
@@ -413,7 +414,7 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 		log.Printf("cleanup: keeping %d expired copies of the database and the names of %d others while sync is blocked", len(due), len(begun)+len(future))
 		return
 	}
-	restampCopies(dbPath, begun, future, copies, now)
+	restampCopies(dbPath, begun, future, copies, now, known && !open)
 	keepPreUUID := false
 	for _, c := range due {
 		if c.kind == &preUUIDKind {

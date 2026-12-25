@@ -72,6 +72,27 @@ func TestCopyBeforeCreatingAgainIsPrivateAndExpires(t *testing.T) {
 	n.mustHoldCopies(t, "clubmanager-vor-neuanlegen-20261225-223005.123.db")
 }
 
+// With a clock far behind, a time stamp would say that the copy is long due. So it
+// has no deadline yet.
+func TestCopiesMadeWithSlowClockHaveNoDeadline(t *testing.T) {
+	slow := func() time.Time { return time.Date(2020, 1, 2, 3, 4, 5, 6e6, time.UTC) }
+	_, dir, inv := invitation(t)
+	b := newNode(t)
+	b.member(t, 1, "Erika")
+	b.svc.Now = slow
+	if _, err := b.svc.Join(context.Background(), dir, inv.Code, "Erika", "PC", "pw-b", true); err != nil {
+		t.Fatal(err)
+	}
+	b.mustHoldCopies(t, "clubmanager-vor-beitritt-20200102-030405.db")
+
+	n, _ := halfCreated(t, t.TempDir(), creations[0], false)
+	n.svc.Now = slow
+	if err := n.svc.UndoCreate(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	n.mustHoldCopies(t, "clubmanager-vor-neuanlegen-20200102-030405.db")
+}
+
 // The copies of a recovery have no deadline yet: their data must stay until the
 // recovery ended. The first start after that gives them one. This holds for the
 // copy of every attempt.

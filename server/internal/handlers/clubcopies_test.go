@@ -124,19 +124,107 @@ func TestOldClubCopyThatCannotBeRenamedStays(t *testing.T) {
 	assertCopies(t, dir, map[string]string{renamed: "data", renamed + "-wal": "wal"})
 }
 
-// A start that was cut off while it renamed an old copy is finished by the next
-// one, and no part of the copy is deleted by that start.
+// A start was cut off while it gave an old copy its deadline. However long ago
+// that was, the 30 days run from the start that finishes it.
 func TestOldClubCopyRenamedHalfway(t *testing.T) {
+	for _, label := range clubCopyLabels {
+		old, begun := oldClubCopyName(label, daysAgo(400)), clubCopyName(label, daysAgo(40))
+		note := old + ".restamp-" + daysAgo(40).Format("20060102-150405.000")
+		for state, files := range map[string]map[string]string{
+			"nothing renamed": {old: "data", old + "-wal": "wal", note: ""},
+			"journal renamed": {old: "data", begun + "-wal": "wal", note: ""},
+			"all renamed":     {begun: "data", begun + "-wal": "wal", note: ""},
+		} {
+			t.Run(label+" "+state, func(t *testing.T) {
+				dir, dbPath, conn := expiryEnv(t)
+				writeCopies(t, dir, files)
+				renamed := clubCopyName(label, expiryNow)
+				want := map[string]string{renamed: "data", renamed + "-wal": "wal"}
+
+				RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
+				assertCopies(t, dir, want)
+				RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow.Add(preRestoreRetention-time.Second))
+				assertCopies(t, dir, want)
+				RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow.Add(preRestoreRetention))
+				assertCopies(t, dir, nil)
+			})
+		}
+	}
+}
+
+// If such a copy cannot be renamed, its note stays. Without it, the copy would be
+// one that is long due.
+func TestOldClubCopyRenamedHalfwayStaysIfRenamingFails(t *testing.T) {
 	dir, dbPath, conn := expiryEnv(t)
-	old, renamed := oldClubCopyName("vor-beitritt", daysAgo(400)), clubCopyName("vor-beitritt", daysAgo(40))
+	old, begun := oldClubCopyName("vor-beitritt", daysAgo(400)), clubCopyName("vor-beitritt", daysAgo(40))
+	files := map[string]string{
+		begun: "data", begun + "-wal": "wal",
+		old + ".restamp-" + daysAgo(40).Format("20060102-150405.000"): "",
+	}
+	writeCopies(t, dir, files)
+	defer func() { renameFile = os.Rename }()
+	for _, stuck := range []string{begun, begun + "-wal"} {
+		renameFile = func(from, to string) error {
+			if filepath.Base(from) == stuck {
+				return os.ErrPermission
+			}
+			return os.Rename(from, to)
+		}
+		for range 2 {
+			RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
+			assertCopies(t, dir, files)
+		}
+	}
+}
+
+// While a recovery is open, such a copy gets no deadline at all.
+func TestOldClubCopyRenamedHalfwayWhileRecoveryIsOpen(t *testing.T) {
+	dir, dbPath, conn := expiryEnv(t)
+	setRecoveryPending(t, conn, true)
+	old, begun := oldClubCopyName("vor-beitritt", daysAgo(400)), clubCopyName("vor-beitritt", daysAgo(40))
 	writeCopies(t, dir, map[string]string{
-		old: "data", renamed + "-wal": "wal",
+		old: "data", begun + "-wal": "wal",
 		old + ".restamp-" + daysAgo(40).Format("20060102-150405.000"): "",
 	})
 
 	RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
 
-	assertCopies(t, dir, map[string]string{renamed: "data", renamed + "-wal": "wal"})
+	assertCopies(t, dir, map[string]string{old: "data", old + "-wal": "wal"})
+}
+
+// If the clock was far behind when the copy was made, no time stamp tells its age.
+// The first start with a right clock must not delete it.
+func TestClubCopyMadeWithSlowClock(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []dbpkg.ClubCopyKind{dbpkg.JoinCopy, dbpkg.CreateCopy} {
+		for _, slow := range []time.Time{time.Unix(0, 0), time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC), dbpkg.EarliestRightClock.Add(-time.Millisecond)} {
+			t.Run(string(kind)+slow.UTC().Format(time.DateOnly), func(t *testing.T) {
+				dir, dbPath, conn := expiryEnv(t)
+				if _, err := dbpkg.NewClubCopy(ctx, conn, kind, true, slow); err != nil {
+					t.Fatal(err)
+				}
+				copies := func() int {
+					t.Helper()
+					names, err := filepath.Glob(filepath.Join(dir, "club"+string(kind)+"*"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return len(names)
+				}
+				right := dbpkg.EarliestRightClock.Add(100 * 24 * time.Hour)
+				for _, now := range []time.Time{slow, right, right.Add(preRestoreRetention - time.Second)} {
+					RemoveExpiredCopies(ctx, conn, dbPath, now)
+					if got := copies(); got != 1 {
+						t.Fatalf("%d copies left on %s", got, now)
+					}
+				}
+				RemoveExpiredCopies(ctx, conn, dbPath, right.Add(preRestoreRetention))
+				if got := copies(); got != 0 {
+					t.Errorf("%d copies left for good", got)
+				}
+			})
+		}
+	}
 }
 
 // With a blocked sync, no open database or a slow clock nothing gets a name with
@@ -153,7 +241,7 @@ func TestOldClubCopiesWait(t *testing.T) {
 	RemoveExpiredCopies(context.Background(), nil, dbPath, expiryNow)
 	assertCopies(t, dir, files)
 
-	RemoveExpiredCopies(context.Background(), conn, dbPath, earliestRightClock.Add(-time.Second))
+	RemoveExpiredCopies(context.Background(), conn, dbPath, dbpkg.EarliestRightClock.Add(-time.Second))
 	assertCopies(t, dir, files)
 
 	blockSyncState(t)

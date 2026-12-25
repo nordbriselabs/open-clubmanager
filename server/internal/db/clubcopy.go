@@ -19,8 +19,8 @@ import (
 //
 // A copy without a deadline has a time without milliseconds and always the
 // extension ".db". Earlier versions named all of these copies like that, in local
-// time. The first start at which no recovery is open gives it a name with a
-// deadline.
+// time. The first start with a right clock at which no recovery is open gives it a
+// name with a deadline.
 type ClubCopyKind string
 
 const (
@@ -35,11 +35,17 @@ const (
 	UndatedCopyExt         = ".db"
 )
 
+// EarliestRightClock is a time before this code was released. A clock that shows an
+// earlier one is slow. Copies with a right time stamp then look as if they were
+// from the future, and one that gets the time now would be deleted on the next start
+// with a right clock.
+var EarliestRightClock = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
 // NewClubCopy writes a copy of the database behind conn next to the file that is
 // open, only readable by the owner, and returns its path. If a name is taken, it
-// takes the next time stamp. The caller calls FlushClubCopy before it relies on
-// the copy, and RemoveClubCopy if it does not need it. On an error nothing is
-// left behind.
+// takes the next time stamp. If the clock is slow, the copy has no deadline yet.
+// The caller calls FlushClubCopy before it relies on the copy, and RemoveClubCopy
+// if it does not need it. On an error nothing is left behind.
 func NewClubCopy(ctx context.Context, conn *sql.DB, kind ClubCopyKind, deadline bool, now time.Time) (string, error) {
 	// Not the configured path: a link there may lead to another file by now, and
 	// the copy must not leave an encrypted drive.
@@ -51,7 +57,7 @@ func NewClubCopy(ctx context.Context, conn *sql.DB, kind ClubCopyKind, deadline 
 		return "", errors.New("the open database is not a file")
 	}
 	layout, step, ext := CopyStampLayout, time.Millisecond, filepath.Ext(file)
-	if !deadline {
+	if !deadline || now.Before(EarliestRightClock) {
 		layout, step, ext = UndatedCopyStampLayout, time.Second, UndatedCopyExt
 	}
 	stem := strings.TrimSuffix(file, filepath.Ext(file)) + string(kind)

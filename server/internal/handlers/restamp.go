@@ -19,12 +19,6 @@ import (
 // still count as right.
 const maxStampAhead = 24 * time.Hour
 
-// earliestRightClock is a time before this code was released. A clock that
-// shows an earlier one is slow, and copies with a right time stamp then look as
-// if they were from the future. Renamed, they would be deleted on the next start
-// with a right clock, so nothing is renamed.
-var earliestRightClock = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-
 // restampInfix makes up the name of a note: "<copy>.restamp-<new time stamp>",
 // an empty file. It is there while the files of a copy get a new time stamp, so
 // that a start after a crash knows which files belong together.
@@ -36,6 +30,7 @@ type restamp struct {
 	note     string    // file name
 	from, to string    // main file names of the copy
 	created  time.Time
+	undated  bool // the copy had no deadline and was getting one
 }
 
 // listRestamps finds the notes of cut-off renamings next to dbPath.
@@ -75,7 +70,7 @@ func listRestamps(dbPath string, kinds ...*copyKind) ([]restamp, error) {
 			to := newKind.fileName(dbPath, created)
 			if info.Size() == 0 && from != to &&
 				!isDatabaseFile(filepath.Join(dir, from), dbPath) && !isDatabaseFile(filepath.Join(dir, to), dbPath) {
-				found = append(found, restamp{kind: newKind, note: e.Name(), from: from, to: to, created: created})
+				found = append(found, restamp{kind: newKind, note: e.Name(), from: from, to: to, created: created, undated: newKind == kind.dated})
 			}
 			break
 		}
@@ -95,7 +90,11 @@ func inRestamp(restamps []restamp, name string) bool {
 // follow each other and those in copies, all copies there are. If one cannot be
 // renamed, later ones of its kind wait for the next start too. Failures are
 // logged with file names only.
-func restampCopies(dbPath string, begun []restamp, future, copies []dbCopy, now time.Time) {
+//
+// A copy that was getting its deadline when the renaming was cut off gets its old
+// name back instead, and then, with giveDeadline, a new deadline: the one begun may
+// be long over.
+func restampCopies(dbPath string, begun []restamp, future, copies []dbCopy, now time.Time, giveDeadline bool) {
 	dir := filepath.Dir(dbPath)
 	newest := map[*copyKind]time.Time{}
 	seen := func(kind *copyKind, created time.Time) {
@@ -111,13 +110,23 @@ func restampCopies(dbPath string, begun []restamp, future, copies []dbCopy, now 
 		failed[kind] = true
 		log.Printf("cleanup: could not give the %s %s the current time: %v", kind.what, name, unwrapPathError(err))
 	}
+	var undone []dbCopy
 	for _, r := range begun {
+		if r.undated {
+			if err := undoRestamp(dir, r); err != nil {
+				fail(r.kind, r.from, err)
+			} else if giveDeadline && anyDBFileExists(filepath.Join(dir, r.from)) {
+				undone = append(undone, dbCopy{kind: r.kind.undated, name: r.from, to: r.kind})
+			}
+			continue
+		}
 		seen(r.kind, r.created)
 		if err := finishRestamp(dir, r); err != nil {
 			fail(r.kind, r.from, err)
 		}
 	}
-	for _, c := range future {
+	// The renamings cut off had begun with the oldest copy.
+	for _, c := range slices.Concat(undone, future) {
 		kind := c.newKind()
 		if failed[kind] {
 			continue
@@ -183,6 +192,26 @@ func finishRestamp(dir string, r restamp) error {
 			return err
 		}
 		log.Printf("cleanup: renamed the %s %s to %s", r.kind.what, r.from, r.to)
+	}
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("flush the directory: %w", unwrapPathError(err))
+	}
+	removeNote(dir, r)
+	return nil
+}
+
+// undoRestamp gives the files of a copy that already have their new name the old
+// one back, the main file last, and deletes the note. If one cannot be renamed, the
+// note stays: without it, the copy would keep the deadline it was getting.
+func undoRestamp(dir string, r restamp) error {
+	present, err := restampFiles(dir, restamp{from: r.to, to: r.from})
+	if err != nil {
+		return err
+	}
+	if len(present) > 0 {
+		if err := moveTogether(filepath.Join(dir, r.to), filepath.Join(dir, r.from), present); err != nil {
+			return err
+		}
 	}
 	if err := syncDir(dir); err != nil {
 		return fmt.Errorf("flush the directory: %w", unwrapPathError(err))

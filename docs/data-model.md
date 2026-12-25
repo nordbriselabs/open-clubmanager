@@ -462,9 +462,9 @@ Names are shown for `club.db`; time stamps are UTC.
 | `club.db.discarded-restore-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore of an older backup: the restored database from before its migration (`restoredBackupPath`); renamed after a successful switch, so it stays only after a failed or interrupted restore | 30 days |
 | `club.pre-uuid-<yyyymmdd-hhmmss>.db` | `db.Open` before importing a legacy database | 30 days, once migrated |
 | `club-vor-beitritt-<yyyymmdd-hhmmss.mmm>.db` | `collab.backupLocalData`: the local data from before it is cleared for a join | 30 days |
-| `club-vor-beitritt-<yyyymmdd-hhmmss>.db` | the same before a recovery with the recovery kit; and before a join in earlier versions (local time) | no deadline yet, see [below](#copies-made-before-a-club-replaces-data) |
+| `club-vor-beitritt-<yyyymmdd-hhmmss>.db` | the same before a recovery with the recovery kit or with a slow clock; and before a join in earlier versions (local time) | no deadline yet, see [below](#copies-made-before-a-club-replaces-data) |
 | `club-vor-neuanlegen-<yyyymmdd-hhmmss.mmm>.db` | `collab.UndoCreate`: the database from before an unfinished club is undone | 30 days |
-| `club-vor-neuanlegen-<yyyymmdd-hhmmss>.db` | the same in earlier versions (local time) | no deadline yet, see [below](#copies-made-before-a-club-replaces-data) |
+| `club-vor-neuanlegen-<yyyymmdd-hhmmss>.db` | the same with a slow clock; and in earlier versions (local time) | no deadline yet, see [below](#copies-made-before-a-club-replaces-data) |
 | `club.pre-migration-v<NNNNN>-<yyyymmdd-hhmmss.mmm>[-n].db` | `db.Open` before pending migrations | newest per schema version, three versions; rotated after a successful update |
 
 They are out of reach of deletions in the app (GDPR), so all but the
@@ -489,7 +489,7 @@ stamp lies more than a day in the future is renamed to the current time
 (`restampCopies`), and its 30 days run from then on:
 
 - Nothing is renamed if the current time is before a fixed date in the code
-  (`earliestRightClock`): the clock is slow then, and copies with a right stamp
+  (`db.EarliestRightClock`): the clock is slow then, and copies with a right stamp
   only look as if they were from the future. **Limit:** a clock that is wrong but
   after that date is not noticed, so a copy can be kept shorter or longer than 30
   days.
@@ -519,16 +519,21 @@ undone. If a step fails, the copy is removed and nothing is changed.
 Such a copy can be all there is of the former data. So it also has a form
 **without a deadline**: a stamp without milliseconds, always with the ending `.db`.
 All copies of earlier versions look like this, when nobody was told of a deadline.
-A recovery writes it too, since it can be interrupted and stay open for long. On
-every start, under the conditions above (sync not blocked, clock not slow),
+A recovery writes it too, since it can be interrupted and stay open for long. So
+does every step while the clock is slow (before `db.EarliestRightClock`): a stamp
+from it would be long over on the first start with a right clock. On every start, under the conditions above (sync not blocked, clock not slow),
 `RemoveExpiredCopies`
 
 - renames copies without a deadline to the current time in the form with one, and
   their 30 days run from then on. No start deletes a copy that it finds without a
-  deadline. If the renaming fails, the copy stays without one;
+  deadline. If the renaming fails, the copy stays without one. If it is cut off,
+  the next start does not finish it but gives the files their old name back and
+  begins anew, because the 30 days begun may be over by then;
 - does the reverse while a recovery is open (`club.RecoveryPending`): no copy of
   these kinds is deleted then, and those with a deadline lose it. After the
-  recovery ended, all of them have 30 full days again;
+  recovery ended, these and the ones the recovery made have 30 full days. **Limit:**
+  if there was no start while it was open, a copy from an earlier join or from
+  undoing a club keeps the deadline it had;
 - does neither, and deletes none of them, if it cannot be read whether a recovery
   is open.
 
