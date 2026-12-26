@@ -48,6 +48,9 @@ type API struct {
 	// openErr is why the configured database could not be opened at start;
 	// it only matters while no database is open.
 	openErr error
+	// openCopies are the releases of dbpkg.KeepOpenDatabase, called once the
+	// database is closed (swapInRestored); guarded by dbMu like conn.
+	openCopies []func()
 
 	// collab is the collaboration service. Its pause (collab.Pause) comes
 	// after passwordMu and before dbMu in the lock order; it is never taken

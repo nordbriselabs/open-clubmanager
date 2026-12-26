@@ -93,6 +93,11 @@
             "title": "Modifications reprises d'un fichier journal",
             "text": "Un fichier journal se trouvait à côté du lien vers la base de données. Open ClubManager a repris ses modifications dans la base de données et en a d'abord fait une copie. Vérifiez que vos données sont correctes. S'il manque quelque chose ou si vous voyez un état erroné, ne saisissez rien de nouveau, fermez Open ClubManager et copiez ces fichiers sur un lecteur chiffré. Ils ne sont pas chiffrés et contiennent des données des membres et des données bancaires :"
         },
+        "notKept": {
+            "title": "Vos dernières modifications ne sont pas encore en sécurité",
+            "text": "Après une restauration interrompue, un fichier journal de la base de données est encore de côté. Il peut contenir vos dernières modifications. Open ClubManager n'a pas encore pu le conserver avec une copie de la base de données, par exemple faute d'espace disque, et continue sans lui. Ne supprimez pas et ne déplacez pas ces fichiers. Ils ne sont pas chiffrés et peuvent contenir des données des membres et des données bancaires :",
+            "next": "Libérez de l'espace sur le lecteur de la base de données et redémarrez Open ClubManager. Si possible, ne saisissez rien de nouveau d'ici là. Pour en savoir plus, consultez le guide d'utilisation sous « Paramètres », section « Copies créées automatiquement »."
+        },
         "retention": "Open ClubManager supprime ces fichiers au premier démarrage à partir du {{date}}. La suite est décrite dans le guide d'utilisation sous « Paramètres », section « Copies créées automatiquement »."
     },
     "header": {
@@ -563,6 +568,7 @@
                 "BACKUP_CORRUPT": "La sauvegarde est endommagée et ne peut pas être restaurée. Vos données actuelles restent inchangées.",
                 "BACKUP_TOO_NEW": "La sauvegarde provient d'une version plus récente d'Open ClubManager. Veuillez d'abord mettre à jour l'application. Vos données actuelles restent inchangées.",
                 "RESTORE_COPY_FAILED": "La base de données actuelle n'a pas pu être copiée, rien n'a donc été restauré. Veuillez vérifier l'espace disque disponible.",
+                "RESTORE_JOURNAL_NOT_KEPT": "À côté de la base de données se trouve un fichier journal qui peut contenir vos dernières modifications. Il n'a pas pu être conservé avec une copie de la base de données, rien n'a donc été restauré. Vos données actuelles restent inchangées. Veuillez libérer de l'espace disque, redémarrer l'application et restaurer la sauvegarde à nouveau.",
                 "RESTORE_FAILED": "La sauvegarde n'a pas pu être restaurée. La base de données précédente reste active.",
                 "RESTORE_SYNC_BUSY": "La synchronisation est encore en cours, rien n'a donc été restauré. Les données actuelles restent inchangées. Veuillez réessayer plus tard.",
                 "RESTORE_DATABASE_SWITCHED": "La base de données a été changée pendant la restauration, rien n'a donc été restauré. Aucune base de données n'a été modifiée. Veuillez restaurer la sauvegarde à nouveau."

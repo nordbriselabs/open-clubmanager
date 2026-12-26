@@ -34,7 +34,9 @@ function writeDismissed(ids: string[]) {
  * they are deleted after 30 days, they and the copy of the database kept with
  * them are the only way to get missing changes back, so the log must not be
  * the only place that says so. A closed notice stays closed on this computer;
- * the files are not touched by closing it.
+ * the files are not touched by closing it. Exception: as long as journal files
+ * could not be kept (`notKept`), the user has to do something, so that notice
+ * comes back after a restart.
  */
 export default function KeptJournalsBanner() {
     const { t, i18n } = useTranslation();
@@ -69,7 +71,7 @@ export default function KeptJournalsBanner() {
         // Only what is still there is remembered, so the list does not grow.
         const next = [...dismissed.filter((d) => d !== id && notices.some((n) => n.id === d)), id];
         setDismissed(next);
-        writeDismissed(next);
+        writeDismissed(next.filter((d) => notices.some((n) => n.id === d && n.kind !== 'notKept')));
     };
 
     const shown = appRole === 'ADMIN' ? notices.filter((n) => !dismissed.includes(n.id)) : [];
@@ -85,9 +87,11 @@ export default function KeptJournalsBanner() {
                             <Box component="span" key={file} sx={{ display: 'block' }}>{file}</Box>
                         ))}
                     </Box>
-                    {t('keptJournals.retention', {
-                        date: new Date(notice.deleteAfter).toLocaleDateString(i18n.language),
-                    })}
+                    {notice.deleteAfter
+                        ? t('keptJournals.retention', {
+                            date: new Date(notice.deleteAfter).toLocaleDateString(i18n.language),
+                        })
+                        : t('keptJournals.notKept.next')}
                 </Alert>
             ))}
         </Stack>

@@ -40,25 +40,33 @@ export interface RestoreResult {
 
 /**
  * Journal files of the database that a start has kept under a name with a time
- * stamp, with the database file from that moment. They can hold changes the
- * database lacks, and they are deleted after 30 days.
+ * stamp, with the database file from that moment, or could not keep yet. They
+ * can hold changes the database lacks. The kept ones are deleted after 30 days.
  */
 export interface KeptJournalNotice {
     /**
      * Names the notice without a folder: the file name of the copy of the
-     * database file, with its time stamp.
+     * database file, with its time stamp. `notKept` has no copy and no stamp.
      */
     id: string;
     /**
      * `aside`: the database went on without the journal files, changes that are
      * only in them are missing. `takenOver`: a journal next to a link was taken
-     * over into the database; the copy is the database from before.
+     * over into the database; the copy is the database from before. `notKept`:
+     * the database went on without the journal files, and they could not be kept
+     * with a copy of it yet; every start tries again.
      */
-    kind: 'aside' | 'takenOver';
-    /** Absolute paths on this computer: the copy of the database file first. */
+    kind: 'aside' | 'takenOver' | 'notKept';
+    /**
+     * Absolute paths on this computer: the copy of the database file first.
+     * `notKept`: only the journal files.
+     */
     files: string[];
-    /** From this time on, the files are deleted on the next start (ISO 8601). */
-    deleteAfter: string;
+    /**
+     * From this time on, the files are deleted on the next start (ISO 8601).
+     * Absent with `notKept`: those files are not deleted.
+     */
+    deleteAfter?: string;
 }
 
 /** What the server kept; only administrators may ask. */

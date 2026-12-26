@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -338,10 +339,50 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 // a staging file, which the next start deletes after a crash
 // (handlers.RemoveRestoreStaging).
 func KeepDatabase(path, kept string) error {
-	if err := copyNoReplace(path, kept, path); err != nil {
+	source, err := os.Open(path)
+	if err != nil {
 		return err
 	}
-	same, err := sameContent(path, kept)
+	defer source.Close()
+	return keepDatabase(source, path, kept)
+}
+
+// KeepOpenDatabase is KeepDatabase for a database that this process has open.
+// The caller calls release only once the database is closed, also after an
+// error: on Unix, closing any handle of a file drops the locks SQLite holds on
+// it (https://www.sqlite.org/howtocorrupt.html, "Posix advisory locks canceled
+// by a separate thread doing close()"). Another program with an older SQLite that
+// opens and closes the database could then take itself for the last user and
+// delete the -wal, and what the app writes after that would be lost. (3.55 also
+// looks at the lock on the -shm.) On Windows, where locks belong to a handle,
+// nothing is held: an open handle would keep the file from being renamed.
+//
+// What is still in the -wal of the database is not in the copy. If the main file
+// changes meanwhile, the copy differs, and that is an error.
+func KeepOpenDatabase(path, kept string) (release func(), err error) {
+	source, err := os.Open(path)
+	if err != nil {
+		return func() {}, err
+	}
+	err = keepDatabase(source, path, kept)
+	if runtime.GOOS == "windows" {
+		_ = source.Close()
+		return func() {}, err
+	}
+	return func() { _ = source.Close() }, err
+}
+
+// keepDatabase copies the database at path, open as source, to kept. source is
+// not closed, and path is not opened again.
+func keepDatabase(source *os.File, path, kept string) error {
+	tmp, err := fillTemp(path, source)
+	if err != nil {
+		return err
+	}
+	if err := placeCopy(tmp, kept); err != nil {
+		return err
+	}
+	same, err := sameAsFile(source, kept)
 	if err == nil && !same {
 		err = errors.New("the copy differs")
 	}
@@ -351,10 +392,11 @@ func KeepDatabase(path, kept string) error {
 	return err
 }
 
-// copyWAL copies the WAL file at source to dest next to the database at path
-// like copyNoReplace, but in place of an empty file there. That one is removed
-// only once the copy is written, and only if nobody uses it. After that the
-// database must still be as in its copy keptDatabase.
+// copyWAL copies the WAL file at source to dest next to the database at path,
+// flushed to disk and under that name only when it is complete. An existing dest
+// is an error, except for an empty file. That one is removed only once the copy
+// is written, and only if nobody uses it. After that the database must still be
+// as in its copy keptDatabase.
 func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) error {
 	tmp, err := copyToTemp(source, path)
 	if err != nil {
@@ -517,18 +559,6 @@ func foldWAL(ctx context.Context, path string) error {
 	return conn.Close()
 }
 
-// copyNoReplace copies the file at source to dest next to the database at path,
-// flushed to disk and under that name only when it is complete. An existing
-// dest is an error. Until then it is a staging file, which the next start
-// deletes after a crash.
-func copyNoReplace(source, dest, path string) error {
-	tmp, err := copyToTemp(source, path)
-	if err != nil {
-		return err
-	}
-	return placeCopy(tmp, dest)
-}
-
 // placeCopy gives the finished staging file tmp the name dest and flushes the
 // directory. An existing dest is an error and stays. On an error no copy is left
 // behind.
@@ -547,13 +577,24 @@ func placeCopy(tmp, dest string) error {
 // copyToTemp copies the file at source to a new staging file of the database
 // at path and flushes it.
 func copyToTemp(source, path string) (string, error) {
+	in, err := os.Open(source)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	return fillTemp(path, in)
+}
+
+// fillTemp writes what is in in to a new staging file of the database at path,
+// which the next start deletes after a crash, and flushes it.
+func fillTemp(path string, in io.Reader) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".restore-*")
 	if err != nil {
 		return "", err
 	}
 	tmp := f.Name()
 	if err = f.Close(); err == nil {
-		err = copyInto(source, tmp, os.O_TRUNC)
+		err = writeInto(in, tmp, os.O_TRUNC)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -568,6 +609,10 @@ func copyInto(source, dest string, flags int) error {
 		return err
 	}
 	defer in.Close()
+	return writeInto(in, dest, flags)
+}
+
+func writeInto(in io.Reader, dest string, flags int) error {
 	out, err := os.OpenFile(dest, os.O_WRONLY|flags, 0o600)
 	if err != nil {
 		return err
@@ -588,6 +633,15 @@ func sameContent(a, b string) (bool, error) {
 		return false, err
 	}
 	defer fa.Close()
+	return sameAsFile(fa, b)
+}
+
+// sameAsFile reports whether fa, read from its start, holds the same as the
+// file at b.
+func sameAsFile(fa *os.File, b string) (bool, error) {
+	if _, err := fa.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
 	fb, err := os.Open(b)
 	if err != nil {
 		return false, err

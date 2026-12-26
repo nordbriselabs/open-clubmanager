@@ -93,6 +93,11 @@
             "title": "Changes taken over from a journal file",
             "text": "A journal file was lying next to the link to the database. Open ClubManager has taken its changes over into the database and made a copy of the database before. Check whether your data is right. If something is missing or you see a wrong state, enter nothing new, close Open ClubManager and copy these files to an encrypted drive. They are not encrypted and contain member and bank data:"
         },
+        "notKept": {
+            "title": "Your last changes are not secured yet",
+            "text": "After an interrupted restore, a journal file of the database is still lying aside. It can hold your last changes. Open ClubManager could not keep it together with a copy of the database yet, for example because there is not enough disk space, and goes on without it. Do not delete or move these files. They are not encrypted and can contain member and bank data:",
+            "next": "Free up space on the drive of the database and restart Open ClubManager. If possible, enter nothing new until then. More about this is in the user guide under \"Settings\", section \"Copies made automatically\"."
+        },
         "retention": "Open ClubManager deletes these files on the first start from {{date}}. What to do next is described in the user guide under \"Settings\", section \"Copies made automatically\"."
     },
     "header": {
@@ -563,6 +568,7 @@
                 "BACKUP_CORRUPT": "The backup is damaged and cannot be restored. Your current data is unchanged.",
                 "BACKUP_TOO_NEW": "The backup comes from a newer version of Open ClubManager. Please update the app first. Your current data is unchanged.",
                 "RESTORE_COPY_FAILED": "The current database could not be copied, so nothing was restored. Please check the free disk space.",
+                "RESTORE_JOURNAL_NOT_KEPT": "Next to the database there is a journal file that can hold your last changes. It could not be kept together with a copy of the database, so nothing was restored. Your current data is unchanged. Please free up disk space, restart the app and restore the backup again.",
                 "RESTORE_FAILED": "The backup could not be restored. The previous database is still active.",
                 "RESTORE_SYNC_BUSY": "Synchronisation is still running, so nothing was restored. The current data is unchanged. Please try again later.",
                 "RESTORE_DATABASE_SWITCHED": "The database was switched during the restore, so nothing was restored. No database was changed. Please restore the backup again."
