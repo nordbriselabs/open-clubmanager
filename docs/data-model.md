@@ -566,9 +566,18 @@ from it would be long over on the first start with a right clock. On every start
   (`otherDatabase` in `copyorigin.go`), all copies without a deadline stay as they
   are, for both databases. The database itself, a link, journal files, files a
   restore moved aside and copies with that ending count; a file that is not an
-  SQLite database, like `club.xlsx`, does not. Once the folder shows no other
+  SQLite database, like `club.xlsx`, does not. One named like a database (no
+  ending, `.db`, `.db3`, `.sqlite`, `.sqlite3`) always counts: if it is damaged,
+  a copy can be all that is left of its data. Once the folder shows no other
   database any more, the 30 days begin. **Limit:** if another database was moved
-  away with all these files, nothing tells that a copy was one of it.
+  away with all these files, nothing tells that a copy was one of it. **Limit:**
+  if the own database is exactly `club` (no ending), some names are ambiguous. A
+  pre-migration backup ending in `.123.tmp` (milliseconds) and a copy
+  `club.pre-uuid-<yyyymmdd-hhmmss>.tmp` can be an unfinished one of `club` or a
+  finished one of `club.tmp`; a pre-migration backup whose time stamp is followed
+  by `.123` can be one of `club` with milliseconds or one of `club.123` without.
+  All count as files of `club`. So if such a file is the only trace of the second
+  database, the copies without a deadline get one, also those of that database.
 
 After a join or a recovery that failed, the copy is removed again only if nothing
 was cleared for certain: the clearing was not reached, or it failed before its

@@ -67,6 +67,13 @@ func parsePreMigrationBackup(path, name string) (preMigrationBackup, bool) {
 	return b, true
 }
 
+// IsPreMigrationBackup reports whether name is exactly the file name of an
+// automatic pre-migration backup of the database at path.
+func IsPreMigrationBackup(path, name string) bool {
+	_, ok := parsePreMigrationBackup(path, name)
+	return ok
+}
+
 // rotatePreMigrationBackups deletes old automatic pre-migration backups of the
 // database at path. keep is the backup Open wrote before the migrations it
 // has just applied; Open calls this only after all of them succeeded. goose

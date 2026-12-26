@@ -3,6 +3,7 @@ package handlers
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -61,10 +62,22 @@ func databaseNameOf(name string) string {
 	if main, ok := strings.CutSuffix(name, asideSuffix); ok {
 		return main
 	}
-	if head, _, ok := strings.Cut(name, dbpkg.PreMigrationInfix); ok {
-		return head + filepath.Ext(name)
+	// A copy that was not finished when the app stopped.
+	backup := strings.TrimSuffix(name, dbpkg.TempBackupSuffix)
+	if head, _, ok := strings.Cut(backup, dbpkg.PreMigrationInfix); ok {
+		// Without an ending, the milliseconds in the name look like one.
+		if dbpkg.IsPreMigrationBackup(head, backup) {
+			return head
+		}
+		return head + filepath.Ext(backup)
 	}
 	for _, kind := range expiringKinds {
+		name := name
+		// Only these are written under a temporary name (db.writeBackup). For the
+		// others, ".tmp" can only be the ending of their database.
+		if kind == &preUUIDKind || kind == &restoreDiscardedKind {
+			name = backup
+		}
 		i := strings.LastIndex(name, kind.infix)
 		if i < 0 {
 			continue
@@ -82,9 +95,16 @@ func databaseNameOf(name string) string {
 	return name
 }
 
+// databaseEndings are the endings of files that count as a database whatever they
+// hold: if one is damaged, the copies can be all that is left of its data.
+var databaseEndings = []string{"", ".db", ".db3", ".sqlite", ".sqlite3"}
+
 // isOtherContent reports whether the file is certainly no database, for example a
 // table exported as "club.xlsx". An empty one can be a database that was cut off.
 func isOtherContent(dir string, e os.DirEntry) bool {
+	if slices.Contains(databaseEndings, strings.ToLower(filepath.Ext(e.Name()))) {
+		return false
+	}
 	info, err := e.Info()
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0 && dbpkg.IsOtherContent(filepath.Join(dir, e.Name()))
 }
