@@ -11,6 +11,9 @@ import (
 	"runtime"
 	"strings"
 	"unicode/utf8"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // The SQLite driver takes the path and the options of a database in one text
@@ -138,9 +141,36 @@ func holdsDatabase(path string) (bool, error) {
 		}
 		return err == nil && wal.Size() > 0, err
 	}
-	err = checkHeader(path)
-	if errors.Is(err, ErrNotSQLite) {
-		return false, nil
+	return readsAsDatabase(path)
+}
+
+// readsAsDatabase reports whether the file at path, which is not empty, is an
+// SQLite database, also a damaged one. The file can be the open database, so it
+// is not opened directly (checkHeader) but through SQLite, which knows the locks
+// this process holds on a file and closes it only once they are gone. With
+// immutable=1 it takes no locks, creates no files and does not look at the
+// journal, which does not matter here.
+//
+// Only a file SQLite cannot read as a database, so not the open one, is opened
+// directly: its header can be damaged after the part that names SQLite.
+func readsAsDatabase(path string) (bool, error) {
+	conn, err := OpenExisting(path, readOnly(true))
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	var version int64
+	err = conn.QueryRow(`PRAGMA schema_version`).Scan(&version)
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() & 0xff { // without the extended part
+		case sqlite3.SQLITE_NOTADB:
+			if err = checkHeader(path); errors.Is(err, ErrNotSQLite) {
+				return false, nil
+			}
+		case sqlite3.SQLITE_CORRUPT:
+			return true, nil
+		}
 	}
 	return err == nil, err
 }

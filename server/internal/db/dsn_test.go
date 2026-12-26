@@ -253,6 +253,18 @@ func TestCheckMisplacedIgnoresOtherFiles(t *testing.T) {
 	if err := checkMisplaced(Location{Path: at("club?.db")}, false); !errors.Is(err, ErrMisplacedDatabase) {
 		t.Errorf("a database at the shortened name: %v, want ErrMisplacedDatabase", err)
 	}
+	// A damaged one counts, too: it can be the only one of the club.
+	data := readTestFile(t, at("club"))
+	badHeader := append([]byte(nil), data...)
+	clear(badHeader[len(sqliteHeader):100])
+	for name, content := range map[string][]byte{"cut": data[:len(data)/2], "cut-header": data[:50], "bad-header": badHeader} {
+		if err := os.WriteFile(at(name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkMisplaced(Location{Path: at(name + "?.db")}, false); !errors.Is(err, ErrMisplacedDatabase) {
+			t.Errorf("damaged database %q at the shortened name: %v, want ErrMisplacedDatabase", name, err)
+		}
+	}
 	// On Windows only the prefix of a path has a '?'.
 	if err := checkMisplaced(Location{Path: at("club?.db")}, true); err != nil {
 		t.Errorf("on Windows: %v", err)

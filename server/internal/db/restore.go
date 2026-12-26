@@ -117,6 +117,11 @@ func checkNoTriggersOrViews(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+// checkHeader returns ErrNotSQLite if the file at path does not start like an
+// SQLite database. It must not be used for a file that can be the open database:
+// that one must never be opened and closed directly, because on Unix this drops
+// the locks SQLite holds on it (KeepOpenDatabase). holdsDatabase looks through
+// SQLite instead.
 func checkHeader(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
