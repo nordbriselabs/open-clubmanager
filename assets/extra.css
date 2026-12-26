@@ -1,0 +1,63 @@
+/* nordbriselabs corporate identity (github.com/nordbriselabs/corporate-identity),
+   the same colours and fonts as the app (frontend/src/theme/createAppTheme.ts).
+   Fonts are self-hosted (SIL Open Font License 1.1), no Google Fonts request. */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("fonts/space-grotesk.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --md-text-font: "Space Grotesk";
+  --md-code-font: "JetBrains Mono";
+}
+
+:root,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #0e2a47;
+  --md-primary-fg-color--light: #1c4066;
+  --md-primary-fg-color--dark: #071a2e;
+  --md-primary-bg-color: #e8f4f3;
+  --md-accent-fg-color: #138a86;
+  --md-typeset-a-color: #138a86;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 210;
+  --md-default-bg-color: #071a2e;
+  --md-primary-fg-color: #0b2239;
+  --md-primary-fg-color--light: #10304f;
+  --md-primary-fg-color--dark: #061627;
+  --md-accent-fg-color: #5fd3c9;
+  --md-typeset-a-color: #5fd3c9;
+}
+
+.md-header__title,
+.md-typeset h1,
+.md-typeset h2 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.md-typeset h1 {
+  color: var(--md-default-fg-color);
+}
+
+::selection {
+  background: #5fd3c9;
+  color: #0e2a47;
+}
+
+/* Screenshots: framed so they stand out from the page. */
+.md-typeset img.screenshot {
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 8%);
+}
