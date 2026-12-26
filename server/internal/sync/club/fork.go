@@ -146,9 +146,9 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 		return err
 	}
 	// Of a fork that was already decided when this device saw it, one version
-	// next to each of the chain's is enough: the engine only needs to know
-	// from which version number on a snapshot may stem from a lost branch. No
-	// data was applied under it here (recheck stays NULL).
+	// next to each of the chain's is kept: the engine needs to know from which
+	// version number on a snapshot may stem from a lost branch, and what counted
+	// there (mayOmit). No data was applied under it here (recheck stays NULL).
 	for _, v := range lost {
 		n := v.ACL.Version
 		if n > uint64(len(chain)) || !slices.ContainsFunc(chain, func(p *acl.Version) bool { return v.Prev != nil && p.Hash() == *v.Prev }) {

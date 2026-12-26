@@ -43,7 +43,8 @@ type ownBase struct {
 }
 
 // assumed are the positions, by device, up to which a state may hold effects
-// of void segments that are not known yet; nil means that they are not known.
+// of void segments that are not known yet, or lack changes of ones that count
+// (mayOmit); nil means that they are not known.
 type assumed map[string]uint64
 
 // assumedOf returns the positions a snapshot with the header frontiers covers.
@@ -57,7 +58,8 @@ func assumedOf(streams map[string]segment.Frontier) assumed {
 
 // vouches reports whether the state holds no effect of a void segment, given
 // the lowest one known in each stream: beyond a, this device passed over them
-// itself.
+// itself. The same goes for the segments whose changes it may lack (mayOmit):
+// beyond a, this device applied them itself.
 func (a assumed) vouches(lowest map[string]uint64) bool {
 	for d, seq := range lowest {
 		if a == nil || seq <= a[d] {
