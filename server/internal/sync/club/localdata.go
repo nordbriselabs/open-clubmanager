@@ -19,6 +19,10 @@ import (
 // an export or backup and then calls ClearSyncedData.
 var ErrLocalData = errors.New("club: synced tables are not empty; export and clear them before joining")
 
+// ErrNotCleared is returned by ClearSyncedData, together with the cause, if it is
+// certain that nothing was cleared.
+var ErrNotCleared = errors.New("club: local data was not cleared")
+
 // requireEmptySyncedData enforces that a joining device has no synced rows
 // and no pending local ops.
 func requireEmptySyncedData(ctx context.Context, conn *sql.DB) error {
@@ -61,12 +65,22 @@ func LocalChangeMark(ctx context.Context, conn *sql.DB) (mark int64, err error) 
 // what LocalChangeMark returned before that. If local data was changed since
 // then, the backup lacks the change: nothing is cleared and the error is
 // ErrLocalData.
+//
+// Every error before the commit is also an ErrNotCleared. If the commit itself
+// fails, it is not known whether the data is still there, and the error is none.
 func ClearSyncedData(ctx context.Context, conn *sql.DB, mark int64) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotCleared, err)
 	}
 	defer tx.Rollback()
+	if err := clearSyncedData(ctx, tx, mark); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotCleared, err)
+	}
+	return tx.Commit()
+}
+
+func clearSyncedData(ctx context.Context, tx *sql.Tx, mark int64) error {
 	var now int64
 	if err := tx.QueryRowContext(ctx, localChangeMark).Scan(&now); err != nil {
 		return err
@@ -90,7 +104,7 @@ func ClearSyncedData(ctx context.Context, conn *sql.DB, mark int64) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // adoptLocalData prepares the data of the creating device for the new club

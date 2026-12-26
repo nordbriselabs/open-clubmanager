@@ -553,7 +553,22 @@ from it would be long over on the first start with a right clock. On every start
   if there was no start while it was open, a copy from an earlier join or from
   undoing a club keeps the deadline it had;
 - does neither, and deletes none of them, if it cannot be read whether a recovery
-  is open.
+  is open;
+- gives no deadline to a copy that can be from another database, and leaves a
+  renaming alone that was cut off while doing so. Because of the fixed ending
+  `.db`, the copies of `club.db` and `club.sqlite` have the same names. So if the
+  folder shows that there is or was another database `club.<other ending>`
+  (`otherDatabase` in `copyorigin.go`), all copies without a deadline stay as they
+  are, for both databases. The database itself, a link, journal files, files a
+  restore moved aside and copies with that ending count; a file that is not an
+  SQLite database, like `club.xlsx`, does not. Once the folder shows no other
+  database any more, the 30 days begin. **Limit:** if another database was moved
+  away with all these files, nothing tells that a copy was one of it.
+
+After a join or a recovery that failed, the copy is removed again only if nothing
+was cleared for certain: the clearing was not reached, or it failed before its
+commit (`club.ErrNotCleared`). If the commit itself reports an error, the copy
+stays (`collab.backupToMakeRoom`).
 
 Whatever the state, it takes the access of group and others from these copies:
 earlier versions created them with the default mode. Windows has no such modes.
@@ -754,7 +769,9 @@ folder `keys` with the device keys stays next to the configured path.
   target (`keepJournalsAside`, see above).
 - The file a link leads to is never cleaned up, even if its name is that of a
   copy of the database at the link (`isDatabaseFile`). Nor are files named after
-  it taken for staging files of the database at the link (`belongsToTarget`).
+  it taken for staging files of the database at the link (`belongsToTarget`). If
+  the name of the link begins with that of the target (`club.db.sicher` leads to
+  `club.db`), the staging files named after the link are deleted.
 
 Earlier versions replaced the link by the restored database and left the
 previous one at the target. The app does not delete it, since it cannot tell

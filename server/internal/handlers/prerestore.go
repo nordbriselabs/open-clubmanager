@@ -349,7 +349,8 @@ func migratedFromLegacy(ctx context.Context, conn *sql.DB) bool {
 // takes their deadline: it renames them to their undated kind. The first start
 // after the recovery renames those without a deadline, also of earlier versions, to the
 // time now, and they expire from then on. So no start deletes a copy it finds
-// without a deadline. One that cannot be renamed keeps its name.
+// without a deadline. One that cannot be renamed keeps its name, and so does each
+// that can be from another database in the folder (otherDatabase).
 //
 // If dbPath is a link, the copies are those next to its target, and those earlier
 // versions left next to the link. Next to the other links of a chain, only
@@ -388,6 +389,20 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 	if slices.ContainsFunc(copies, func(c dbCopy) bool { return c.kind.ofClub() }) {
 		open, known = recoveryOpen(ctx, conn)
 	}
+	// Copies without a deadline, and those that were getting one, stay as they are
+	// if they can be from another database.
+	undatedHere := func(c dbCopy) bool { return c.kind.dated != nil }
+	begins := func(r restamp) bool { return r.undated }
+	unclear := false
+	if slices.ContainsFunc(copies, undatedHere) || slices.ContainsFunc(begun, begins) {
+		other, err := otherDatabase(dbPath)
+		if err != nil {
+			log.Printf("cleanup: could not look for other databases, keeping the copies without a deadline: %v", unwrapPathError(err))
+		} else if other != "" {
+			log.Printf("cleanup: keeping the copies without a deadline: because of %s, they can be from another database", other)
+		}
+		unclear = err != nil || other != ""
+	}
 	var due, future []dbCopy // future: to be renamed
 	for _, c := range copies {
 		switch {
@@ -397,7 +412,7 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 			c.to = c.kind.undated
 			future = append(future, c)
 		case c.kind.dated != nil:
-			if !open {
+			if !open && !unclear {
 				c.to = c.kind.dated
 				future = append(future, c)
 			}
@@ -406,6 +421,9 @@ func removeExpiredCopiesAt(ctx context.Context, conn *sql.DB, dbPath string, now
 		case stampedAhead(c.created, now) && !waitsForMainFile(dbPath, c):
 			future = append(future, c)
 		}
+	}
+	if unclear {
+		begun = slices.DeleteFunc(begun, begins)
 	}
 	if now.Before(dbpkg.EarliestRightClock) && len(begun)+len(future) > 0 {
 		log.Printf("cleanup: the clock of the computer is slow, keeping the time stamps of the copies of the database")

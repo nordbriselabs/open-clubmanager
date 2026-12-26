@@ -31,6 +31,10 @@ import (
 // is added only if that name is already taken.
 const preMigrationInfix = ".pre-migration-v"
 
+// PreMigrationInfix is preMigrationInfix for callers that only tell from the name
+// of a backup which database it is from.
+const PreMigrationInfix = preMigrationInfix
+
 // maxBackupNameTries bounds the counter added to a taken backup name.
 const maxBackupNameTries = 100
 

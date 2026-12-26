@@ -414,6 +414,28 @@ func TestStagingCleanupSparesFilesOfTheTarget(t *testing.T) {
 	}
 }
 
+// The name of the link begins with that of the target in the same folder. A
+// staging file of the link looks like a file of the target then, but is none.
+func TestStagingOfLinkNamedAfterTargetIsRemoved(t *testing.T) {
+	for _, linkName := range []string{"club.db.sicher", "club.db-sicher"} {
+		t.Run(linkName, func(t *testing.T) {
+			dir := t.TempDir()
+			symlink(t, "club.db", filepath.Join(dir, linkName))
+			unfinished := linkName + ".discarded-restore-" + time.Now().UTC().Format(copyStampLayout) + ".tmp"
+			gone := []string{linkName + ".restore-1234", linkName + ".restore-1234-wal", unfinished}
+			kept := []string{"club.db", "club.db-wal", "club.db.sicher2", linkName + asideSuffix, linkName + ".restore-x"}
+			createFiles(t, dir, append(gone, kept...)...)
+			// A further name of the database itself is never cleaned up.
+			symlink(t, "club.db", filepath.Join(dir, linkName+".restore-5"))
+
+			RemoveRestoreStaging(filepath.Join(dir, linkName))
+
+			assertGone(t, dir, gone...)
+			assertExist(t, dir, append(kept, linkName, linkName+".restore-5")...)
+		})
+	}
+}
+
 // A journal next to the link that cannot be taken over keeps everything
 // closed and unchanged.
 func TestForeignJournalNextToLinkChangesNothing(t *testing.T) {

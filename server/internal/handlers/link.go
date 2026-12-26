@@ -69,11 +69,19 @@ func recoverBesideLinks(loc dbpkg.Location, moveBack func(path string) error) er
 	return nil
 }
 
-// belongsToTarget reports whether path, a file in the folder of the link, is
-// the database at target or named after it, like its journal files and copies.
-// A link may lead to a file in its own folder whose name looks like a staging
-// file of the database at the link; then those files look like one too.
-func belongsToTarget(path, target string) bool {
+// belongsToTarget reports whether path, a file that looks like a staging file of
+// the database at link, is the database at target or named after it, like its
+// journal files and copies. A link may lead to a file in its own folder whose name
+// looks like a staging file of the database at the link; then those files look
+// like one too.
+//
+// If instead the name of the link begins with that of the target ("club.db.sicher"
+// leads to "club.db"), every file named after the link begins so, and path is one
+// of the link.
+func belongsToTarget(path, link, target string) bool {
+	if strings.HasPrefix(filepath.Base(link), filepath.Base(target)) {
+		return false
+	}
 	rest, ok := strings.CutPrefix(filepath.Base(path), filepath.Base(target))
 	return ok && (rest == "" || rest[0] == '-' || rest[0] == '.') &&
 		dbpkg.SameFile(filepath.Dir(path), filepath.Dir(target))

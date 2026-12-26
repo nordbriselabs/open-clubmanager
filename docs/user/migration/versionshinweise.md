@@ -13,7 +13,7 @@ Erfordert eine Version **ausnahmsweise** einen manuellen Schritt – z. B. weil 
 
 Bevor ein Verein die Daten auf deinem Gerät ersetzt, legt Open ClubManager eine Sicherung im Ordner der Datenbank an (`<Name>-vor-beitritt-<Datum>-<Uhrzeit>.db`), vor dem Zurücknehmen eines angefangenen Vereins eine mit `-vor-neuanlegen-` im Namen. Sie ist **nicht verschlüsselt** und blieb bisher für immer liegen. Ab dieser Version wird sie nach 30 Tagen gelöscht (siehe [Einstellungen](../funktionen/einstellungen.md#automatisch-angelegte-kopien)).
 
-**Vorhandene Sicherungen löscht der erste Start nach dem Update nicht**, auch wenn sie alt sind. Er benennt sie um: Sie bekommen das aktuelle Datum, und erst ab dann laufen die 30 Tage. Unter Linux und macOS kann sie danach außerdem nur noch dein Benutzerkonto lesen.
+**Vorhandene Sicherungen löscht der erste Start nach dem Update nicht**, auch wenn sie alt sind. Er benennt sie um: Sie bekommen das aktuelle Datum, und erst ab dann laufen die 30 Tage. Liegen zwei Datenbanken nebeneinander, deren Namen sich nur in der Endung unterscheiden, bleiben sie [ohne Frist](../funktionen/einstellungen.md#automatisch-angelegte-kopien) liegen. Unter Linux und macOS kann sie danach außerdem nur noch dein Benutzerkonto lesen.
 
 ### Vor dem Update
 

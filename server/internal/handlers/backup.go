@@ -573,7 +573,7 @@ func RemoveRestoreStaging(dbPath string) {
 	removeRestoreStagingAt(loc.Path, func(path string) bool { return isDatabaseFile(path, loc.Path) })
 	if len(loc.Links) > 0 {
 		removeRestoreStagingAt(loc.Links[0], func(path string) bool {
-			return isDatabaseFile(path, loc.Path) || belongsToTarget(path, loc.Path)
+			return isDatabaseFile(path, loc.Path) || belongsToTarget(path, loc.Links[0], loc.Path)
 		})
 	}
 }

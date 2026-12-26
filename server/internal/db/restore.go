@@ -141,6 +141,10 @@ func checkHeader(path string) error {
 	return nil
 }
 
+// IsOtherContent reports whether the file at path was read and is no SQLite
+// database. As with checkHeader, it must not be the open one.
+func IsOtherContent(path string) bool { return errors.Is(checkHeader(path), ErrNotSQLite) }
+
 func checkIntegrity(ctx context.Context, conn *sql.DB) error {
 	rows, err := conn.QueryContext(ctx, `PRAGMA integrity_check`)
 	if err != nil {
