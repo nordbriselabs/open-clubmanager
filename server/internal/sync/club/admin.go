@@ -73,7 +73,8 @@ type keyJob struct {
 //     (startExtra); KeyHolders then names the devices. A device this version
 //     revokes always counts as something else;
 //   - devices that gained read access receive the keys of all existing
-//     epochs (§9, §17.2 step 5, §17.3).
+//     epochs (§9, §17.2 step 5, §17.3), except of a skipped one whose key is
+//     that of a lost branch where they could not read (mayHaveSkipped).
 //
 // Key files are written before the ACL, so a device that finds itself in
 // the ACL also finds its keys. If root is set, the version is signed by the
@@ -182,6 +183,9 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
 				skipped := SkippedEpoch(line, s, e)
+				if skipped && !mayHaveSkipped(others, s, e, head.KeyChecks[s][e-1], id) {
+					continue
+				}
 				k, err := c.scopeKey(ctx, head, s, e, rootAge)
 				if skipped && errors.Is(err, ErrMissingKey) {
 					// Only the device that skipped the epoch may have its key.

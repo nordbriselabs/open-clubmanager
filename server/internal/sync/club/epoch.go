@@ -48,13 +48,18 @@ func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
 // the folder, or anything else in place of its directory. What lies under an
 // earlier one belongs to a branch the root key decided against, to an aborted
 // attempt or to somebody else; it stays as it is, and key_checks gets an entry
-// for each such epoch, which no ACL version ever has as its current one. The
-// only occupied epoch used again is one holding nothing but this device's own
-// files of an aborted attempt for readers that all remain. Nobody can tell who
-// knows its key by now, so it is not used if a device gains rights on s in next
-// (gained, see gainsRights), nor if one may have since: only while the epoch
-// the attempt was made under, its base, is the current one of head (ADR 0011
-// section 2).
+// for each such epoch, which no version of this chain ever has as its current
+// one. An epoch also counts as occupied without any file if a lost version
+// commits to the key this device drafted for it (lostDraft). If a lost version
+// commits to the key of a skipped epoch, only root and devices that could read
+// s there get it (mayHaveSkipped).
+//
+// The only occupied epoch used again is one holding nothing but this device's
+// own files of an aborted attempt for readers that all remain. Nobody can tell
+// who knows its key by now, so it is not used if a device gains rights on s in
+// next (gained, see gainsRights), nor if one may have since: only while the
+// epoch the attempt was made under, its base, is the current one of head (ADR
+// 0011 section 2).
 //
 // lost are the known versions outside the chain. The keys and the exact
 // texts of the current epoch's files are stored before rotate returns the
@@ -121,8 +126,12 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if err != nil {
 			return jobs, err
 		}
-		checks = append(checks, keys.Check(s, e, k))
+		check := keys.Check(s, e, k)
+		checks = append(checks, check)
 		for _, id := range ids {
+			if id != layout.RootRecipient && !mayHaveSkipped(lost, s, e, check, id) {
+				continue
+			}
 			jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: recipients[id], key: slices.Clone(k), skipped: true})
 		}
 		clear(k)
@@ -300,7 +309,9 @@ func (c *Club) sameFile(ctx context.Context, path string, data []byte) (bool, er
 // skippedKey returns the key that key_checks names for the skipped epoch e:
 // the one a lost branch commits to, if this device has it, so that the files
 // already there keep matching; else the one of an own aborted attempt; else
-// a new one, stored as a draft. Nothing is ever encrypted with it.
+// a new one, stored as a draft. Nothing that counts on this chain is ever
+// encrypted with it, but others may have written on the lost branch with the
+// key of that branch (mayHaveSkipped).
 func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version, readable bool) ([]byte, error) {
 	var other []byte
 	for _, w := range [][]byte{local.draft, local.cached} {
@@ -323,6 +334,18 @@ func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64,
 		return other, nil
 	}
 	return c.newDraft(ctx, tx, s, e, readable)
+}
+
+// mayHaveSkipped reports whether device id may be given the key with the given
+// check, which key_checks names for the skipped epoch e of s. Nobody needs that
+// key on this chain. If versions of lost commit to it, it opens what was written
+// on their branch, e.g. after they removed the device. So each of them has to
+// let the device read s: one alone may be signed by the very admin another one
+// removed, as key_checks is public (ADR 0009, section 5).
+func mayHaveSkipped(lost []*acl.Version, s db.Scope, e uint64, check, id string) bool {
+	return !slices.ContainsFunc(lost, func(v *acl.Version) bool {
+		return e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check && !v.Perm(id, s).CanRead()
+	})
 }
 
 // newDraft stores a new key for epoch e as a draft. A key that was there is
@@ -395,9 +418,9 @@ func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (texts map[s
 // before, or lies under a skipped epoch, and is left alone. Its reader
 // checks it against key_checks.
 //
-// Nobody needs the key of a skipped epoch, so its files are left out if they
-// cannot be written, whatever the reason: nothing in the folder may stop a
-// change there. Every other file has to be written.
+// Nobody needs the key of a skipped epoch on this chain, so its files are left
+// out if they cannot be written, whatever the reason: nothing in the folder may
+// stop a change there. Every other file has to be written.
 func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
 	blocked := map[db.Scope]map[uint64]string{}
 	for _, j := range jobs {
@@ -481,9 +504,9 @@ func (c *Club) checkKeys(ctx context.Context, jobs []keyJob) error {
 }
 
 // SkippedEpoch reports whether no version of the chain line has e as the
-// current epoch of s: nothing is encrypted with its key, and a device can do
-// without it. line is a whole accepted chain; another branch may use the
-// epoch, so the answer holds only for that chain and must not be stored.
+// current epoch of s: nothing that counts there is encrypted with its key, and
+// a device can do without it. line is a whole accepted chain; another branch may
+// use the epoch, so the answer holds only for that chain and must not be stored.
 func SkippedEpoch(line []*acl.Version, s db.Scope, e uint64) bool {
 	return !slices.ContainsFunc(line, func(v *acl.Version) bool { return v.Epochs[s] == e })
 }
@@ -534,11 +557,12 @@ func (c *Club) storeKey(ctx context.Context, s db.Scope, e uint64, wrapped []byt
 // to into sync_keys, or deletes them if head does not let this device read
 // the scope: a device keeps only the keys its role allows. The readers and
 // root have such a key, since the version was published only after their
-// files were read back (checkKeys); the key of a skipped epoch is needed by
-// nobody. The same holds if one of lost, the versions the root key decided
-// against, commits to the key and gave this device no right to read either.
-// Any other draft stays: it may be the only copy of a key, and the root key
-// may still select the branch it belongs to.
+// files were read back (checkKeys). The same holds if one of lost, the versions
+// the root key decided against, commits to the key and gave this device no right
+// to read either. Any other draft stays: it may be the only copy of a key, and
+// the root key may still select the branch it belongs to. So does the key of an
+// epoch the chain only skips if a version of lost commits to it and let this
+// device read: its own changes there may need it (LostKey, ADR 0010).
 func (c *Club) settleDrafts(ctx context.Context, head *acl.Version, lost []*acl.Version) error {
 	type draft struct {
 		s db.Scope
@@ -567,7 +591,15 @@ func (c *Club) settleDrafts(ctx context.Context, head *acl.Version, lost []*acl.
 		if err != nil {
 			return err
 		}
-		if !head.Perm(c.dev.ID, d.s).CanRead() || cached != nil && c.verifyWrapped(cached, d.s, d.e, head.KeyChecks[d.s][d.e-1]) == nil {
+		check := head.KeyChecks[d.s][d.e-1]
+		same := cached != nil && c.verifyWrapped(cached, d.s, d.e, check) == nil
+		readable := head.Perm(c.dev.ID, d.s).CanRead()
+		if !same && !readable && SkippedEpoch(c.chain, d.s, d.e) && slices.ContainsFunc(lost, func(v *acl.Version) bool {
+			return d.e <= v.Epochs[d.s] && v.KeyChecks[d.s][d.e-1] == check && v.Perm(c.dev.ID, d.s).CanRead()
+		}) {
+			continue
+		}
+		if same || !readable {
 			// Not for this device, or the same key is in sync_keys already.
 			if err := c.dropDraft(ctx, d.s, d.e); err != nil {
 				return err

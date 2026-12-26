@@ -55,9 +55,10 @@ status.
   branch if the device has it and a known version of that branch commits to it,
   else for one it has from an aborted attempt or creates. Free paths under the epoch are
   written, occupied ones left alone; one that cannot be written is left out (addendum
-  below). No ACL version has a skipped epoch as its current one, so nothing is
-  ever encrypted with its key, and a device without that key can still admit
-  readers.
+  below). Section 5 limits who gets the key of a lost branch. No version of the
+  chosen chain has a skipped epoch as its current one, so nothing that counts
+  there is ever encrypted with its key, and a device without that key can still
+  admit readers.
 - The exact text of every file of the current epoch is stored locally before it
   is written, and read back directly before the ACL version is published. If
   one differs or is missing, nothing is published, and the device remembers
@@ -67,6 +68,7 @@ status.
 - A drafted key is removed only once the accepted ACL commits to it. If the
   role of the device may read the scope, the key is stored as an accepted one
   first. Otherwise it is deleted: a device keeps only the keys its role allows.
+  Section 5 names an exception for the key of a lost branch.
   Nothing is lost, because the files of all readers and of the root key were
   read back before the version was published.
 - At most 64 epochs are skipped at once. Beyond that the change fails and
@@ -200,14 +202,38 @@ wrong branch for good. They wait closed, and only joining again helped.
   commits to it, unless such a version let the device read the scope: then its
   own changes there may need it
   ([ADR 0010](0010-own-stream-after-lost-acl-branch.md)). A restore can bring
-  such a draft back; the next refresh deletes it again.
+  such a draft back; the next refresh deletes it again. The exception also holds
+  once the chosen branch skips the epoch and its `key_checks` name the key.
+  Section 2 deleted the draft then, and with it maybe the only copy the device
+  had. The key of an epoch the chosen branch uses is deleted as before.
+- **Who gets the key of a lost branch.** Section 2 names this key for a skipped
+  epoch and wrote its files for every reader of the new version. If the lost
+  branch had removed a device that stays on the chosen one, the device could then
+  read what others wrote on the lost branch after the removal; a test showed it.
+  So a device gets the key only if **every known version outside the chain that
+  names it** lets the device read the scope. `root` always gets it. This holds
+  for the version that skips the epoch and for every later new reader.
+  - Every version, not any one: a removed admin can sign a competitor with the
+    same public `key_checks` that keeps itself active.
+  - Nobody else needs it. What was written with it does not count on the chosen
+    branch, and the authors send it again. For that they need the key only for
+    their own segments, and they had it when they wrote them. Files already in
+    the folder stay. If the root key chooses the other branch after all, its
+    readers get copies as above.
+  - **What remains:** a device admitted or removed later on the lost branch also
+    counts as no reader there. If its key file is deleted from the folder *and* it
+    lost its own copy, nobody writes the file again when an epoch is skipped. The
+    file then has to come from the folder's bin or version history (ADR 0010,
+    section 2). A lost version the author does not know cannot be considered.
+  - App versions that need the keys of all epochs (see Consequences) have to be
+    updated on a device left out here.
 
 ## Consequences
 
 - A revocation can be repeated after any fork, and no existing key file is
   overwritten or deleted.
 - A recipient of a foreign file under a skipped epoch has no key for it.
-  Nothing is encrypted with that key, so the device does not warn. App versions
+  Nothing that counts is encrypted with that key, so the device does not warn. App versions
   from before this decision show a lasting warning about a wrong key.
 - Until an attempt is completed or repeated, an admin device whose role may not
   read a scope holds the drafted key of its unfinished rotation. No data is
