@@ -98,8 +98,9 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		// A draft without texts is of an attempt checkKeys stopped, of a lost
 		// branch or from before a restore: the epoch is used even if the
 		// folder lists no file, since a directory in the place of a key file
-		// is not listed.
-		if len(occupied[e]) == 0 && (local.draft == nil || len(texts) > 0) {
+		// is not listed. So it is if a lost version commits to the draft, also
+		// after its files were deleted: newDraft may have no room for that key.
+		if len(occupied[e]) == 0 && (local.draft == nil || len(texts) > 0 && !c.lostDraft(lost, s, e, local.draft)) {
 			break
 		}
 		if !gained && madeUnder != "" && madeUnder == base {
@@ -240,6 +241,17 @@ func committed(versions []*acl.Version, s db.Scope, e uint64, key []byte) bool {
 	return slices.ContainsFunc(versions, func(v *acl.Version) bool {
 		return e <= v.Epochs[s] && keys.Verify(s, e, key, v.KeyChecks[s][e-1]) == nil
 	})
+}
+
+// lostDraft reports whether one of lost commits to the wrapped draft as K(s,e).
+// The root key may still select its branch, and others may have used the key.
+func (c *Club) lostDraft(lost []*acl.Version, s db.Scope, e uint64, draft []byte) bool {
+	k, err := keys.Unwrap(draft, c.dev.Age)
+	if err != nil {
+		return false
+	}
+	defer clear(k)
+	return committed(lost, s, e, k)
 }
 
 // ownAttempt reports whether the files of epoch e are nothing but this

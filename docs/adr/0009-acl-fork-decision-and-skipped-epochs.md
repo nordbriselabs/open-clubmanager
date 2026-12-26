@@ -189,6 +189,11 @@ wrong branch for good. They wait closed, and only joining again helped.
   overwrite a third one. Now it writes the one it gives up as its own copy
   first. If that fails, for example because somebody took the name, it changes
   nothing and reports a wrong key for this epoch only; everything else goes on.
+- **A drafted key of a lost version is never replaced.** If a known version
+  outside the chain commits to the key a device drafted for an epoch, that epoch
+  counts as used, even if somebody deleted its files from the folder. The next
+  rotation skips it. Before, it drafted a new key for the same epoch and lost
+  the old one if the device already held the key of yet another branch.
 - **Drafts without read access.** Section 2 kept a draft of a branch that lost.
   If the device crashed after publishing, others may already have written with
   this key. So it is deleted as well once a known version of a lost branch
