@@ -654,6 +654,20 @@ In detail (issue #497):
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
     row somebody else made with the same key.
+  - **Changes taken back while a purge counts.** A change goes back into the
+    outbox without the columns of a purge applied on the device, also of an own
+    one that was never sent, and loses them there if the purge comes later. The
+    entry stays, even with no column left, and is marked (`sync_outbox`,
+    `taken_back`), since the void segment still holds the whole change. An empty
+    one is not sent, not counted and holds no snapshot back. A rebuild after
+    which the purge does not count any more (its author revoked with an earlier
+    cutoff, or another branch selected) completes it from the segment. While that
+    cannot be read, the rebuild waits. If the rest of the change was sent
+    meanwhile, it is sent once more in full with the same HLC: a device that has
+    a column of it already ignores that one. Two things do not come back: the
+    columns a new row cannot exist without, if they were sent with the erased
+    value, and purged columns of a change whose void segment no key of the
+    selected chain opens; it counts as never sent.
   - **Deletions to repeat.** The device stores table and key of the row of each
     own purge it left out, never a value (`sync_undone_purges`). An admin device
     does the same for each row that was erased before the rebuild after it left
@@ -2001,9 +2015,10 @@ rationale and the list of tables and columns erased for a member:
 5. In the same transaction the device removes the purged values from every
    local table that copies synced values: it replaces them with the erased
    value in `sync_history` and `sync_pending` (and records later ops for
-   purged columns there with the erased value). From an op in `sync_outbox`,
-   which nobody has yet, it removes the purged columns, and the op itself if
-   nothing is left; an insert keeps the `NOT NULL` columns without a default,
+   purged columns there with the erased value). From an op in `sync_outbox`
+   it removes the purged columns, and the op itself if
+   nothing is left and no void own segment holds it
+   ([§8.3](#83-concurrent-acl-edits)); an insert keeps the `NOT NULL` columns without a default,
    with the erased value. Erased values in it would overwrite those of the
    others if the purge turns out not to count
    ([§8.3](#83-concurrent-acl-edits)). It also sets
@@ -3088,7 +3103,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
-| `sync_outbox` | Local ops not yet in a segment |
+| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |

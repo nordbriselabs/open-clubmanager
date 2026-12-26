@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +11,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
@@ -319,22 +319,19 @@ func prevOf(raw []byte) (string, bool) {
 }
 
 // dropSent removes from the outbox in tx the changes of the own segment c: a
-// backup made before they were sent still holds them. Only the very same
-// change is removed, apart from values erased since.
+// backup made before they were sent still holds them (leaveOutbox). Only the very
+// same change is removed: all it holds, apart from what a purge erases, is in the
+// segment. It may lack columns, if it lost them to a purge since the backup.
 func dropSent(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
-	rows, err := tx.QueryContext(ctx, `SELECT seq, hlc, op FROM sync_outbox WHERE scope = ? AND hlc BETWEEN ? AND ?`, s, c.hdr.HLCMin, c.hdr.HLCMax)
+	rows, err := tx.QueryContext(ctx, `SELECT seq, hlc, op, taken_back FROM sync_outbox WHERE scope = ? AND hlc BETWEEN ? AND ?`, s, c.hdr.HLCMin, c.hdr.HLCMax)
 	if err != nil {
 		return err
 	}
-	type entry struct {
-		id  int64
-		raw string
-	}
-	waiting := map[string]entry{}
+	waiting := map[string]outboxEntry{}
 	for rows.Next() {
 		var clock string
-		var en entry
-		if err := rows.Scan(&en.id, &clock, &en.raw); err != nil {
+		var en outboxEntry
+		if err := rows.Scan(&en.id, &clock, &en.raw, &en.taken); err != nil {
 			rows.Close()
 			return err
 		}
@@ -349,28 +346,33 @@ func dropSent(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
 		if !ok {
 			continue
 		}
-		have, err := decodeOp(en.raw)
-		if err != nil {
+		if en.op, err = decodeOp(en.raw); err != nil {
 			return fmt.Errorf("outbox entry %d: %w", en.id, err)
 		}
+		// Both as the purges known here leave them.
+		have := op.Op{T: en.op.T, PK: en.op.PK, Set: maps.Clone(en.op.Set)}
 		o.Set = maps.Clone(o.Set)
-		if err := replica.ScrubOp(ctx, tx, &o); err != nil {
-			return err
+		for _, x := range []*op.Op{&have, &o} {
+			if _, err := replica.DropPurged(ctx, tx, x, false); err != nil {
+				return err
+			}
 		}
-		a, err := json.Marshal(have)
-		if err != nil {
-			return err
-		}
-		b, err := json.Marshal(o)
-		if err != nil {
-			return err
-		}
-		if string(a) != string(b) {
+		if !sameRow(have, o) || !slices.Equal(en.op.Purge, o.Purge) || !holds(o.Set, have.Set) {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id); err != nil {
+		if err := leaveOutbox(ctx, tx, en); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// holds reports whether set has all columns of part, with the same values.
+func holds(set, part map[string]any) bool {
+	for c, v := range part {
+		if w, ok := set[c]; !ok || w != v {
+			return false
+		}
+	}
+	return true
 }

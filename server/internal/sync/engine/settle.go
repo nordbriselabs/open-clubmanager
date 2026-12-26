@@ -138,7 +138,7 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held, epo
 			}
 		}
 		if other || slices.ContainsFunc(outbox, func(en outboxEntry) bool {
-			return en.scope == s && outboxEpoch(chain, e.self(), en) != en.clockEpoch
+			return en.scope == s && en.taken != replica.OutboxEmpty && outboxEpoch(chain, e.self(), en) != en.clockEpoch
 		}) {
 			epochs = append(epochs, s)
 		}
@@ -567,11 +567,16 @@ func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
 // in the outbox already, is only removed from the history. before is
 // settled_seq.
 //
+// A change goes back as its segment holds it, without the columns of a purge that
+// is applied here (replica.DropPurged): with erased values it would overwrite
+// what the others have if they never get that purge, or if it stops counting. The
+// entry stays also with no column left, so that a rebuild without the purge can
+// complete it (completeOutbox).
+//
 // A final erasure this device may not send any more is removed as well, and
-// recorded (recordUndone). The changes of its row go into the outbox as the
-// history has them; the rebuild the caller does brings the erased values back.
-// Those of a change that was not sent before the erasure are lost. It does not
-// name their columns (scrubTraces in package replica), so it overwrites nothing.
+// recorded (recordUndone). The rebuild the caller does brings the erased values
+// back and completes the changes of the row. Those of a change that was not sent
+// before the erasure are lost.
 //
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
@@ -595,7 +600,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	type change struct {
 		epoch  uint64
 		op     op.Op
-		erased bool // by a purge that still waits: values it lacks stay erased
+		erased bool // by a purge that still waits
+		state  int  // replica.OutboxTakenBack and so on
 	}
 	var back []change
 	for rows.Next() {
@@ -654,12 +660,21 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			undone = append(undone, ch.op)
 			continue
 		}
-		if o, ok := files.written[ch.op.HLC]; ok && !ch.erased {
-			restoreValues(&ch.op, o)
+		// If its segment does not open, only the history held it: then it is like
+		// a change that was never sent.
+		o, taken := files.written[ch.op.HLC]
+		if taken = taken && sameRow(ch.op, o); taken {
+			ch.op.Set = maps.Clone(o.Set)
 		}
 		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
-		if err := replica.ScrubOp(ctx, tx, &ch.op); err != nil {
+		dropped, err := replica.DropPurged(ctx, tx, &ch.op, ch.erased)
+		if err != nil {
 			return false, err
+		}
+		ch.state = replica.TakenBackState(taken, dropped, &ch.op)
+		if dropped && len(ch.op.Set) == 0 {
+			send = append(send, ch)
+			continue
 		}
 		// Every other device would stop the stream at an invalid one.
 		if err := replica.Validate(ctx, tx, segment.SchemaVersion, s, &ch.op); err != nil {
@@ -671,13 +686,25 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		send = append(send, ch)
 	}
 	for _, ch := range send {
+		if ch.erased {
+			// The rebuild before may have put it there with the erased values.
+			if err := replica.ReducePending(ctx, tx, s, self, ch.op); err != nil {
+				return false, err
+			}
+		}
+		if len(ch.op.Set) == 0 && ch.state == replica.OutboxOwn {
+			continue // nothing left, and no segment to complete it from
+		}
 		raw, err := json.Marshal(ch.op)
 		if err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES (?, ?, ?, ?)`, s, ch.op.HLC, string(raw), ch.epoch); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back) VALUES (?, ?, ?, ?, ?)`, s, ch.op.HLC, string(raw), ch.epoch, ch.state); err != nil {
 			return false, err
 		}
+	}
+	if err := markTakenBack(ctx, tx, s, files.written); err != nil {
+		return false, err
 	}
 	for _, u := range undone {
 		if err := recordUndone(ctx, tx, UndonePurge{Table: u.T, PK: op.EncodePK(u.PK), Scope: s, Own: true}); err != nil {
@@ -688,6 +715,25 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	return true, nil
+}
+
+// markTakenBack marks the changes that waited in the outbox of scope s already
+// and are in a void segment too: an app version before the mark took them back.
+func markTakenBack(ctx context.Context, tx *sql.Tx, s db.Scope, written map[string]op.Op) error {
+	entries, err := readOutbox(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, en := range entries {
+		o, ok := written[en.op.HLC]
+		if !ok || en.scope != s || en.taken != replica.OutboxOwn || en.op.Purge != nil || !sameRow(en.op, o) || !holds(en.op.Set, o.Set) {
+			continue
+		}
+		if err := replica.UpdateOutbox(ctx, tx, en.id, en.op, replica.OutboxTakenBack); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sendEpoch returns the clock epoch a change with the clock epoch c gets when
@@ -738,7 +784,7 @@ type UnsentArea struct {
 // while changes made on it wait in the outbox. They stay there, and in the
 // local data, until it gets that right.
 func UnsentAreas(ctx context.Context, conn *sql.DB, head *acl.Version, self string) ([]UnsentArea, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT scope, COUNT(*) FROM sync_outbox GROUP BY scope ORDER BY scope`)
+	rows, err := conn.QueryContext(ctx, `SELECT scope, COUNT(*) FROM sync_outbox WHERE taken_back != ? GROUP BY scope ORDER BY scope`, replica.OutboxEmpty)
 	if err != nil {
 		return nil, err
 	}

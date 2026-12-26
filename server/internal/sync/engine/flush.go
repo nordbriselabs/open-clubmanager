@@ -26,6 +26,7 @@ type outboxEntry struct {
 	clockEpoch uint64
 	op         op.Op
 	raw        string
+	taken      int // replica.OutboxOwn and so on
 	// beforeLeft: it was made before this device last left a branch of the ACL.
 	beforeLeft bool
 }
@@ -54,8 +55,12 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 	head := chain[len(chain)-1]
 	self := e.self()
 	entries, err := readOutbox(ctx, e.DB)
-	if err != nil || len(entries) == 0 {
+	if err != nil {
 		return err
+	}
+	entries = slices.DeleteFunc(entries, func(en outboxEntry) bool { return en.taken == replica.OutboxEmpty })
+	if len(entries) == 0 {
+		return nil
 	}
 	if head.MinSchema > segment.SchemaVersion {
 		rep.Outdated, rep.Unwritten = true, len(entries)
@@ -151,7 +156,7 @@ func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
 }
 
 func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
-	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op,
+	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back,
 		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0) FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
@@ -160,7 +165,7 @@ func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.beforeLeft); err != nil {
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.beforeLeft); err != nil {
 			return nil, err
 		}
 		o, err := decodeOp(en.raw)
@@ -248,7 +253,7 @@ func (e *Engine) writeBatch(ctx context.Context, tx *sql.Tx, b *batch) (int, err
 			if err := addHistory(ctx, tx, b.scope, self, seq, b.version.ClockEpochs[b.scope], en.op); err != nil {
 				return n, err
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id); err != nil {
+			if err := leaveOutbox(ctx, tx, en); err != nil {
 				return n, err
 			}
 		}
@@ -256,6 +261,20 @@ func (e *Engine) writeBatch(ctx context.Context, tx *sql.Tx, b *batch) (int, err
 		n++
 	}
 	return n, nil
+}
+
+// leaveOutbox removes the entry en, which is in a segment now, from the outbox in
+// tx. If it had lost columns to a purge and a void segment holds them, an empty
+// entry stays: should the purge stop counting, the change is sent once more with
+// all of its columns. Those that were sent already have the same clock and
+// change nothing.
+func leaveOutbox(ctx context.Context, tx *sql.Tx, en outboxEntry) error {
+	if en.taken >= replica.OutboxReduced {
+		en.op.Set = map[string]any{}
+		return replica.UpdateOutbox(ctx, tx, en.id, en.op, replica.OutboxEmpty)
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id)
+	return err
 }
 
 // setPosition records the last accepted (or, for this device, written)

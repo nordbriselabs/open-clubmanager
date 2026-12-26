@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
@@ -35,8 +36,8 @@ type base struct {
 	// voids are the void segments it covers, as far as its replay met them.
 	voids []*checked
 	// own holds, on a rebuild of a device that knows a lost branch of the
-	// ACL, this device's ops by HLC as its segments hold them (ownOps).
-	own map[string]op.Op
+	// ACL, this device's ops as its segments hold them (ownOps).
+	own ownSent
 	// accepted is what sync_scopes.accepted says once it is loaded, and head
 	// the hash of the ACL version it was checked under.
 	accepted, head string
@@ -770,7 +771,11 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		bases[s] = b
 	}
-	if lost.from > 0 {
+	reduced, err := e.reducedChanges(ctx)
+	if err != nil {
+		return err
+	}
+	if lost.from > 0 || reduced {
 		for _, s := range scopes {
 			if bases[s].own, err = e.ownOps(ctx, s); err != nil {
 				return err
@@ -927,6 +932,9 @@ func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Versio
 	if err := saveRestored(ctx, tx, restored); err != nil {
 		return err
 	}
+	if err := completeOutbox(ctx, tx, e.self(), scopes, bases); err != nil {
+		return err
+	}
 	// Rows of scopes that are not rebuilt may refer to rows that are gone.
 	if err := replica.DetachOrphans(ctx, tx); err != nil {
 		return err
@@ -934,19 +942,16 @@ func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Versio
 	return clearPending(ctx, tx, scopes)
 }
 
-// restoredOp is the entry id of sync_history, or of sync_outbox, with the values
-// its segment holds.
+// restoredOp is the entry id of sync_history with the values its segment holds.
 type restoredOp struct {
-	id     int64
-	outbox bool
-	op     op.Op
+	id int64
+	op op.Op
 }
 
-// saveRestored puts the values of ops back into the history and the outbox: once
-// the purge that erased them is gone, nothing tells the next rebuild that they
-// are missing, and the others need the values. It runs after every purge that
-// counts was applied, whose values stay erased. While such a purge waits for its
-// row, the entry stays as it is.
+// saveRestored puts the values of ops back into the history: once the purge that
+// erased them is gone, nothing tells the next rebuild that they are missing. It
+// runs after every purge that counts was applied, whose values stay erased. While
+// such a purge waits for its row, the entry stays as it is.
 func saveRestored(ctx context.Context, tx *sql.Tx, ops []restoredOp) error {
 	for _, r := range ops {
 		if err := replica.ScrubOp(ctx, tx, &r.op); err != nil {
@@ -956,16 +961,79 @@ func saveRestored(ctx context.Context, tx *sql.Tx, ops []restoredOp) error {
 		if err != nil {
 			return err
 		}
-		update := `UPDATE sync_history AS h SET op = ? WHERE id = ? AND NOT ` + purgeWaits
-		if r.outbox {
-			update = `UPDATE sync_outbox SET op = ? WHERE seq = ? AND seq NOT IN (SELECT seq FROM (
-				SELECT seq, scope, json_extract(op, '$.t') AS tbl, json_extract(op, '$.pk') AS pk FROM sync_outbox) h WHERE ` + purgeWaits + `)`
-		}
-		if _, err := tx.ExecContext(ctx, update, string(raw), r.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_history AS h SET op = ? WHERE id = ? AND NOT `+purgeWaits, string(raw), r.id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// reducedChanges reports whether a change that was taken back from a void segment
+// lost columns to a purge.
+func (e *Engine) reducedChanges(ctx context.Context) (bool, error) {
+	var found bool
+	err := e.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_outbox WHERE taken_back >= ?)`, replica.OutboxReduced).Scan(&found)
+	return found, err
+}
+
+// completeOutbox gives the changes in the outbox that were taken back from a void
+// segment all their columns again, also those with none left, apart from what a
+// purge that counts after the rebuild in tx erases, also while that waits for its
+// row. If one cannot be completed because its segment cannot be read now, it
+// returns errGapLost: the row is back without the change, and no later rebuild
+// would bring it.
+func completeOutbox(ctx context.Context, tx *sql.Tx, self string, scopes []db.Scope, bases map[db.Scope]*base) error {
+	entries, err := readOutbox(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, en := range entries {
+		if en.taken == replica.OutboxOwn || !slices.Contains(scopes, en.scope) {
+			continue
+		}
+		var waits bool
+		if err := tx.QueryRowContext(ctx, `SELECT `+purgeWaits+` FROM (SELECT ? AS scope, ? AS tbl, ? AS pk) h`,
+			en.scope, en.op.T, op.EncodePK(en.op.PK)).Scan(&waits); err != nil {
+			return err
+		}
+		whole, readable := takenBackOp(en, bases[en.scope].own)
+		dropped, err := replica.DropPurged(ctx, tx, &whole, waits)
+		if err != nil {
+			return err
+		}
+		if !readable {
+			marks, err := store.PurgeMarks(ctx, tx, en.op.T, op.EncodePK(en.op.PK))
+			if err != nil {
+				return err
+			}
+			if en.taken >= replica.OutboxReduced && len(marks) == 0 && !waits {
+				return errGapLost{en.scope}
+			}
+			dropped = dropped || en.taken >= replica.OutboxReduced
+		}
+		if err := replica.UpdateOutbox(ctx, tx, en.id, whole, replica.TakenBackState(true, dropped, &whole)); err != nil {
+			return err
+		}
+		if waits {
+			if err := replica.ReducePending(ctx, tx, en.scope, self, whole); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// takenBackOp returns the change en of the outbox with all its columns, as the
+// void segment holds it, or as it is and false if own lacks it.
+func takenBackOp(en outboxEntry, own ownSent) (op.Op, bool) {
+	o := en.op
+	w, ok := own.first[o.HLC]
+	ok = ok && sameRow(o, w) && o.Purge == nil && w.Purge == nil
+	if ok {
+		o = w
+	}
+	o.Set = maps.Clone(o.Set)
+	return o, ok
 }
 
 // rebuild resets the derived state of scopes and rebuilds it from their
@@ -1080,9 +1148,9 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 		return nil
 	}
 	var restored []restoredOp
-	// restore puts the values its segment holds into o, stored as raw.
-	restore := func(s db.Scope, id int64, outbox bool, o *op.Op, raw string) error {
-		written, ok := bases[s].own[o.HLC]
+	// restore puts the values its segment seq holds into o, stored as raw.
+	restore := func(s db.Scope, id int64, seq uint64, o *op.Op, raw string) error {
+		written, ok := bases[s].own.at[ownRef{seq, o.HLC}]
 		if !ok {
 			return nil
 		}
@@ -1095,25 +1163,26 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 			return err
 		}
 		if string(now) != raw {
-			restored = append(restored, restoredOp{id, outbox, *o})
+			restored = append(restored, restoredOp{id, *o})
 		}
 		return nil
 	}
 	for _, s := range scopes {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT id, clock_epoch, op FROM sync_history WHERE scope = ? AND device_id = ? ORDER BY id`, s, self)
+			`SELECT id, seq, clock_epoch, op FROM sync_history WHERE scope = ? AND device_id = ? ORDER BY id`, s, self)
 		if err != nil {
 			return nil, err
 		}
 		type own struct {
 			id    int64
+			seq   uint64
 			epoch uint64
 			raw   string
 		}
 		var owns []own
 		for rows.Next() {
 			var o own
-			if err := rows.Scan(&o.id, &o.epoch, &o.raw); err != nil {
+			if err := rows.Scan(&o.id, &o.seq, &o.epoch, &o.raw); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -1128,7 +1197,7 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 			if err != nil {
 				return nil, fmt.Errorf("own history: %w", err)
 			}
-			if err := restore(s, o.id, false, &parsed, o.raw); err != nil {
+			if err := restore(s, o.id, o.seq, &parsed, o.raw); err != nil {
 				return nil, err
 			}
 			if err := apply(s, replica.FromOp(parsed, o.epoch, self)); err != nil {
@@ -1136,14 +1205,20 @@ func (e *Engine) rebuild(ctx context.Context, tx *sql.Tx, head *acl.Version, sco
 			}
 		}
 		for _, en := range outbox {
-			if en.scope == s {
-				// One of a void segment that was taken back (takeBack).
-				if err := restore(s, en.id, true, &en.op, en.raw); err != nil {
-					return nil, err
-				}
-				if err := apply(s, replica.FromOp(en.op, en.clockEpoch, self)); err != nil {
-					return nil, err
-				}
+			if en.scope != s {
+				continue
+			}
+			o := en.op
+			if en.taken != replica.OutboxOwn {
+				// What a purge took from it comes back, unless one that counts
+				// erases it again below (completeOutbox).
+				o, _ = takenBackOp(en, bases[s].own)
+			}
+			if len(o.Set) == 0 && o.Purge == nil {
+				continue
+			}
+			if err := apply(s, replica.FromOp(o, en.clockEpoch, self)); err != nil {
+				return nil, err
 			}
 		}
 	}

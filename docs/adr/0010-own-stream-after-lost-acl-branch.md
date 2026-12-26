@@ -214,11 +214,24 @@ read its scope. A change that still waited in the outbox when its row was purged
 loses the purged columns there and then (§15.3 rule 5). If it carried erased
 values instead, they would overwrite what the others have once the purge does not
 count. That could not be corrected later: the change may be in another segment
-than the purge, even in one that counts. Changes sent before the purge are
-complete and are sent again as they are.
+than the purge, even in one that counts. The same holds for every change that
+goes back into the outbox while a purge of its row counts on the device, also an
+own purge that was never sent and still waits.
+A change taken back from a void segment is marked as such (`sync_outbox`,
+`taken_back`), because that segment still holds all of it. If a purge takes
+columns of it, the entry stays, even with none left. Every rebuild completes it
+from the segment, apart from what a purge that still counts erases. If the
+segment cannot be read then and no purge of the row counts any more, the rebuild
+waits, as the change would be lost otherwise. If what was left had been sent
+meanwhile, the whole change is sent once more with the same HLC; only its missing
+columns have an effect.
 **Limits:** the purged columns of a change that was not sent before the purge are
-lost for good, also a field cleared on purpose. An unsent new row keeps the
-columns it cannot exist without, with the erased value (`''` or `0`). If somebody
+lost for good, also a field cleared on purpose. A void segment that no key of the
+selected chain opens cannot give a change back, so its changes are treated like
+ones never sent. A new row keeps the
+columns it cannot exist without, with the erased value (`''` or `0`), as long as
+the purge counts. If it is sent then, these values stay, also if the purge stops
+counting. If somebody
 else made a row with the same key on the selected branch (attendance, SEPA
 mandate, membership years), an older value there is overwritten.
 

@@ -604,17 +604,32 @@ func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope
 	return lowered, nil
 }
 
-// ownOps returns this device's ops of scope s by HLC, as far as its own
+// ownRef names a change in this device's own stream of a scope.
+type ownRef struct {
+	seq uint64
+	hlc string
+}
+
+// ownSent is what this device's own segments of a scope hold.
+type ownSent struct {
+	at map[ownRef]op.Op
+	// first has each change as the first segment that holds it does. One of a
+	// void segment that was sent again may have lost columns to a purge since.
+	first map[string]op.Op
+}
+
+// ownOps returns this device's ops of scope s, as far as its own
 // segments can be read back along the hash chain. A purge accepted on a lost
-// branch erased the values of its row from sync_history too; the rebuild
-// takes them from here, because every other device still has them.
-func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, error) {
+// branch erased the values of its row from sync_history and sync_outbox too; the
+// rebuild takes them from here, because every other device still has them or
+// nobody else does.
+func (e *Engine) ownOps(ctx context.Context, s db.Scope) (ownSent, error) {
 	self := e.self()
+	out := ownSent{at: map[ownRef]op.Op{}, first: map[string]op.Op{}}
 	pos, err := e.position(ctx, self, s)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := map[string]op.Op{}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
 		path := layout.SegmentPath(self, s, seq)
@@ -627,7 +642,7 @@ func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, erro
 			}
 		}
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		if wire.Hash(raw) != hash {
 			return out, nil
@@ -642,13 +657,13 @@ func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, erro
 		}
 		key, err := e.key(ctx, s, h.Epoch)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		if key != nil {
 			if plain, err := f.Open(key, h.Nonce); err == nil {
 				if ops, err := segment.DecodeOps(plain); err == nil {
 					for _, o := range ops {
-						out[o.HLC] = o
+						out.at[ownRef{seq, o.HLC}], out.first[o.HLC] = o, o
 					}
 				}
 			}
@@ -671,20 +686,20 @@ const purgeWaits = `EXISTS (SELECT 1 FROM sync_pending p WHERE p.scope = h.scope
 // a purged row, or one whose purge waits, that own (ownOps) lacks. While a
 // branch left is checked, the purge may not count, and rebuilding without the op
 // would lose its values.
-func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[string]op.Op) (bool, error) {
+func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own ownSent) (bool, error) {
 	rows, err := e.DB.QueryContext(ctx,
-		`SELECT hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
+		`SELECT seq, hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
 		   AND (EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1) OR `+purgeWaits+`)`, s, e.self())
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
+		var r ownRef
+		if err := rows.Scan(&r.seq, &r.hlc); err != nil {
 			return false, err
 		}
-		if _, ok := own[h]; !ok {
+		if _, ok := own.at[r]; !ok {
 			return true, nil
 		}
 	}
@@ -694,7 +709,7 @@ func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[strin
 // restoreValues puts the values of the written op back into o, its copy from
 // sync_history. It adds no column.
 func restoreValues(o *op.Op, written op.Op) {
-	if written.T != o.T || op.EncodePK(written.PK) != op.EncodePK(o.PK) {
+	if !sameRow(*o, written) {
 		return
 	}
 	for c := range o.Set {
@@ -702,6 +717,10 @@ func restoreValues(o *op.Op, written op.Op) {
 			o.Set[c] = v
 		}
 	}
+}
+
+func sameRow(a, b op.Op) bool {
+	return a.T == b.T && op.EncodePK(a.PK) == op.EncodePK(b.PK)
 }
 
 // settleBranches records in tx that the data applied under the versions due

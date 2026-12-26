@@ -66,10 +66,17 @@ func TestRebuildKeepsWaitingPurgeErased(t *testing.T) {
 			converged(t, nil, s.a, s.d)
 
 			// While the purge waits, the next check after a change of branch
-			// still knows that the values may be missing here.
-			missing, err := s.d.eng.ownErasedMissing(ctx, core, map[string]op.Op{})
-			if err != nil || !missing {
+			// still knows that the values may be missing here. A change taken back
+			// is in the outbox instead, with nothing left, and in no other copy.
+			missing, err := s.d.eng.ownErasedMissing(ctx, core, ownSent{})
+			if err != nil || missing == void {
 				t.Errorf("missing values noticed: %v, %v", missing, err)
+			}
+			if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back = 3`); (n > 0) != void {
+				t.Errorf("%d waiting changes with nothing left", n)
+			}
+			if n := s.d.count(`SELECT COUNT(*) FROM sync_pending WHERE op LIKE '%Secret%'`); void && n != 0 {
+				t.Errorf("%d waiting copies of the erased values", n)
 			}
 		})
 	}

@@ -806,7 +806,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			st.Checkpoint = cs
 		}
 	}
-	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
+	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 3`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = map[db.Scope]int{}
 		for _, c := range conflicts {

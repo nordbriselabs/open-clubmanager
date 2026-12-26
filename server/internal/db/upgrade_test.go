@@ -382,6 +382,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	55: {
 		{table: "sync_undone_purges", set: map[string]any{"tbl": "members", "pk": `{"id":"m"}`, "scope": "members.core", "own": 1, "noted_at": tsMar}},
 	},
+	56: {
+		{table: "sync_outbox", where: map[string]any{"scope": "members.core"}, set: map[string]any{"taken_back": 1}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
