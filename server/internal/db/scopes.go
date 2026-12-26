@@ -107,7 +107,7 @@ var LocalTables = []string{
 	"sync_scopes", "sync_uploads", "sync_pending", "sync_history", "sync_clock_warnings", "sync_clock_epochs",
 	"sync_restore_marks", "sync_purge_list", "sync_rebuild_marks", "sync_rebuild_pending",
 	"sync_checkpoint_floors", "sync_join_pins", "sync_issued_checkpoints", "sync_acl_branches", "sync_key_files", "sync_key_recipients",
-	"sync_void_runs", "sync_own_snapshots", "sync_unfinished_clubs", "print_template",
+	"sync_void_runs", "sync_own_snapshots", "sync_unfinished_clubs", "sync_undone_purges", "print_template",
 }
 
 // SyncedTable returns the registry entry of a synced table.

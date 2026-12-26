@@ -28,14 +28,15 @@ import (
 //
 // Changes with a clock epoch the selected chain does not give them, in the
 // history or still waiting in the outbox, get the right one in the transaction
-// that rebuilds their scope (settleEpochs).
+// that rebuilds their scope (settleEpochs). So does a scope with a final erasure
+// in a void segment, if this device is no admin any more: the erasure is
+// undone and never sent (undonepurge.go).
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
 // was checked (unchecked), no snapshot is written of a state with void changes):
-// a stream with a void segment that holds a final erasure this device may not
-// send any more, with a segment that cannot be read or names a version above the
-// head, or with a void one whose changes the history lacks.
+// a stream with a segment that cannot be read or names a version above the head,
+// or with a void one whose changes the history lacks.
 
 // unsettledOwn returns the readable scopes whose own stream has segments and is
 // not settled.
@@ -162,11 +163,13 @@ var errNothingSettled = errors.New("engine: nothing settled")
 // selected chain (ADR 0010, section 2): those in the history, those of void
 // segments on their way back into the outbox, and those that wait there. The
 // field clocks still hold the one of the lost branch, with which an old change
-// may have beaten a later one of somebody else. The scopes are therefore
+// may have beaten a later one of somebody else. It also undoes this device's
+// final erasures that do not count and that it may not send again: the values
+// they erased are back only after a rebuild. The scopes are therefore
 // rebuilt in the same transaction, all readable ones together if members.core
 // is among them, and each one on its own otherwise. It reports whether it
 // rebuilt any. Without a base, or after an error, nothing changes for the scopes
-// of that transaction. Those that still need another clock epoch are reported
+// of that transaction. Those that still need the rebuild are reported
 // incomplete, so that no snapshot is written of their state, and the next sync
 // tries again.
 func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (rebuilt bool, err error) {
@@ -238,6 +241,18 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		}
 		if own[s], err = e.checkOwn(ctx, chain, s); err != nil {
 			return nil, err
+		}
+		if own[s] == nil || !own[s].undoesPurge(head, e.self()) {
+			continue
+		}
+		// Without the values the erasure took from the history, they would be
+		// lost: here in the rebuild, and for the others in what is sent again.
+		missing, err := e.ownErasedMissing(ctx, s, bases[s].own)
+		if err != nil {
+			return nil, err
+		}
+		if missing {
+			own[s] = nil
 		}
 	}
 	var done []db.Scope
@@ -366,11 +381,23 @@ func (o *ownStream) needsEpochs(chain []*acl.Version, self string, s db.Scope) b
 	})
 }
 
+// undoesPurge reports whether a void segment of the stream holds a final erasure
+// that self may not send again.
+func (o *ownStream) undoesPurge(head *acl.Version, self string) bool {
+	return !head.IsAdmin(self) && slices.ContainsFunc(o.check.voids, func(v voidSegment) bool { return o.purges[v.seq] })
+}
+
+// needsRebuild reports whether the stream can be settled only together with a
+// rebuild of its scope.
+func (o *ownStream) needsRebuild(chain []*acl.Version, self string, s db.Scope) bool {
+	return o.needsEpochs(chain, self, s) || o.undoesPurge(chain[len(chain)-1], self)
+}
+
 // settleScope settles the own stream of scope s, if all of it can be checked
 // and every change of its void segments can be sent as it is. It reports
-// whether it did, or else whether only a clock epoch is in the way
-// (settleEpochs). All of it happens in one transaction, so an interruption
-// repeats it from the same files.
+// whether it did, or else whether only a clock epoch or an own final erasure is
+// in the way (settleEpochs). All of it happens in one transaction, so an
+// interruption repeats it from the same files.
 func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Scope) (done, epochs bool, err error) {
 	o, err := e.checkOwn(ctx, chain, s)
 	if err != nil || o == nil {
@@ -383,12 +410,12 @@ func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Sco
 	if err != nil {
 		return false, false, err
 	}
-	return done, !done && o.readable && o.needsEpochs(chain, e.self(), s), nil
+	return done, !done && o.readable && o.needsRebuild(chain, e.self(), s), nil
 }
 
 // settleIn settles the own stream o of scope s in tx and reports whether it
-// did. A stream whose changes need another clock epoch is settled only with
-// rebuild set: the caller then rebuilds the scope in tx too.
+// did. A stream that needs a rebuild (needsRebuild) is settled only with rebuild
+// set: the caller then rebuilds the scope in tx too.
 func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, o *ownStream, rebuild bool) (bool, error) {
 	self := e.self()
 	covered, err := json.Marshal(append([]string{}, e.branches.due...))
@@ -411,7 +438,7 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err != nil {
 		return false, err
 	}
-	settled := o.readable && (rebuild || !o.needsEpochs(chain, self, s))
+	settled := o.readable && (rebuild || !o.needsRebuild(chain, self, s))
 	if settled && len(o.check.voids) > 0 {
 		if settled, err = e.takeBack(ctx, tx, chain, s, o.check.voids, o.files, before); err != nil {
 			return false, err
@@ -540,6 +567,10 @@ func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
 // in the outbox already, is only removed from the history. before is
 // settled_seq.
 //
+// A final erasure this device may not send any more is removed as well, and
+// recorded (recordUndone). The changes of its row go into the outbox as the
+// history has them; the rebuild the caller does brings the erased values back.
+//
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
 func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64) (bool, error) {
@@ -560,16 +591,16 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	type change struct {
+		seq    uint64
 		epoch  uint64
 		op     op.Op
 		erased bool // by a purge that still waits: values it lacks stay erased
 	}
 	var back []change
 	for rows.Next() {
-		var seq uint64
 		var ch change
 		var raw string
-		if err := rows.Scan(&seq, &ch.epoch, &raw, &ch.erased); err != nil {
+		if err := rows.Scan(&ch.seq, &ch.epoch, &raw, &ch.erased); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -577,7 +608,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			rows.Close()
 			return false, err
 		}
-		delete(missing, seq)
+		delete(missing, ch.seq)
 		back = append(back, ch)
 	}
 	rows.Close()
@@ -610,19 +641,42 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 
+	// The final erasures that are undone, by row.
+	undone := map[string]change{}
+	row := func(o op.Op) string { return o.T + " " + op.EncodePK(o.PK) }
+	for _, ch := range back {
+		if ch.op.Purge != nil && !known[ch.op.HLC] && !head.IsAdmin(self) {
+			undone[row(ch.op)] = ch
+		}
+	}
+
 	send := back[:0]
 	for _, ch := range back {
 		if known[ch.op.HLC] {
 			continue
 		}
 		known[ch.op.HLC] = true
-		if ch.op.Purge != nil && !head.IsAdmin(self) {
-			return false, nil
-		}
-		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
 		if o, ok := files.written[ch.op.HLC]; ok && !ch.erased {
 			restoreValues(&ch.op, o)
 		}
+		if u, ok := undone[row(ch.op)]; ok {
+			if ch.op.Purge != nil {
+				continue
+			}
+			// Changes in the segment of the erasure itself were still waiting
+			// when it was made, so they were written without the values it
+			// erased. Those are gone. A new row, which nobody else has, goes as
+			// it is, or it would be invalid.
+			if _, created := ch.op.Set["created_at"]; !created && ch.seq == u.seq && ch.op.HLC < u.op.HLC {
+				if err := replica.DropErased(ctx, tx, &ch.op); err != nil {
+					return false, err
+				}
+				if len(ch.op.Set) == 0 {
+					continue
+				}
+			}
+		}
+		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
 		if err := replica.ScrubOp(ctx, tx, &ch.op); err != nil {
 			return false, err
 		}
@@ -641,6 +695,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES (?, ?, ?, ?)`, s, ch.op.HLC, string(raw), ch.epoch); err != nil {
+			return false, err
+		}
+	}
+	for _, u := range undone {
+		if err := recordUndone(ctx, tx, UndonePurge{Table: u.op.T, PK: op.EncodePK(u.op.PK), Scope: s, Own: true}); err != nil {
 			return false, err
 		}
 	}

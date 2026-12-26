@@ -310,6 +310,21 @@ func voidRuns(list []engine.VoidRun) []openapi.VoidRun {
 	return out
 }
 
+// undonePurges maps the rows whose final erasure did not count; never nil.
+func undonePurges(list []engine.UndonePurge) []openapi.UndonePurge {
+	out := make([]openapi.UndonePurge, 0, len(list))
+	for _, u := range list {
+		row := u.PK
+		if pk, err := op.DecodePK(u.PK); err == nil && len(pk) == 1 {
+			if id, ok := pk["id"].(string); ok {
+				row = id
+			}
+		}
+		out = append(out, openapi.UndonePurge{Table: u.Table, RowId: row, Scope: string(u.Scope), Own: u.Own})
+	}
+	return out
+}
+
 // unsentAreas maps the areas with changes this device may not send; never nil.
 func unsentAreas(list []engine.UnsentArea) []openapi.UnsentArea {
 	out := make([]openapi.UnsentArea, 0, len(list))
@@ -435,6 +450,7 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		ClockWarnings:      st.ClockWarnings,
 		Purges:             purgeList(st.Purges),
 		VoidRuns:           voidRuns(st.Voids),
+		UndonePurges:       undonePurges(st.Undone),
 		UnsentAreas:        unsentAreas(st.Unsent),
 		AclFork:            toFork(st.Fork),
 		AclBranchLeftAt:    st.BranchLeftAt,

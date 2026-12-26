@@ -183,6 +183,23 @@ func ScrubOp(ctx context.Context, tx *sql.Tx, o *op.Op) error {
 	return nil
 }
 
+// DropErased removes from o the columns a ["*"] purge erases that hold the
+// erased value. It is for a change that was still waiting when a purge that does
+// not count was applied: the value entered is gone (ScrubOp), and sending the
+// erased one would overwrite what the others have.
+func DropErased(ctx context.Context, tx *sql.Tx, o *op.Op) error {
+	m, err := meta(ctx, tx, o.T)
+	if err != nil {
+		return err
+	}
+	for _, c := range m.purgeable() {
+		if v, ok := o.Set[c]; ok && v == m.columns[c].erased() {
+			delete(o.Set, c)
+		}
+	}
+	return nil
+}
+
 // scrubSet replaces the values of the purged columns in set.
 func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 	changed := false

@@ -3,8 +3,8 @@
 - **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
   and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describes), and sending the changes of void own segments again (section 2)
-  where no purge is dropped. "Implementation
+  describes), and sending the changes of void own segments again, with undone
+  purges named (section 2). "Implementation
   status" in [§8.3](../sync-protocol.md#83-concurrent-acl-edits) of the
   specification lists what is open. Until then a stream that cannot be settled
   for one of the open reasons does not stop the device from writing.
@@ -207,6 +207,14 @@ is still an admin. Otherwise it is not applied in the rebuild and never sent
 later by itself, since erasing needs a confirmed action (ADR 0004). An admin
 device that had applied a purge of the lost branch, its own or not, lists table
 and row id with the note to repeat the deletion, never values.
+*(Refined during implementation:)* a device that is no admin any more lists its
+own purges it left out in the same way, since its user confirmed them. A row is
+listed until it is erased again. An edit that was still waiting when the purge
+was made was written without its values (§15.3 rule 5). They cannot be restored,
+so its columns with an erased value are not sent again, except for a new row:
+they would overwrite what the others have.
+**Limit:** the device cannot tell such a value from a field the user had cleared
+just before. That clearing is then not sent either.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

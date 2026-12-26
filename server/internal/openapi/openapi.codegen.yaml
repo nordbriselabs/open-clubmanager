@@ -1399,6 +1399,14 @@ components:
             with `warning` are security warnings; they occur on admin
             devices only.
           items: { $ref: '#/components/schemas/VoidRun' }
+        undonePurges:
+          type: array
+          description: |
+            Rows erased for good on a branch of the access list that was not
+            chosen (docs/sync-protocol.md §8.3). The erasure does not count,
+            the values are back, and it is not repeated by itself: an admin
+            device has to repeat the deletion. The row leaves the list then.
+          items: { $ref: '#/components/schemas/UndonePurge' }
         unsentAreas:
           type: array
           description: |
@@ -1419,7 +1427,7 @@ components:
             then. An empty list does not mean that all devices can be trusted:
             one that keeps its write access is not listed.
           items: { $ref: '#/components/schemas/DeviceWriteLoss' }
-      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns, unsentAreas]
+      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns, undonePurges, unsentAreas]
     AccessListFork:
       type: object
       description: |
@@ -1637,6 +1645,14 @@ components:
         id: { type: string }
         known: { type: boolean, description: The member was in this device's member list when the entry was made. }
       required: [id, known]
+    UndonePurge:
+      type: object
+      properties:
+        table: { type: string, description: Table of the row. }
+        rowId: { type: string, description: 'Id of the row, or its key as a JSON object if the table has no id. Never a value.' }
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        own: { type: boolean, description: 'The erasure was made on this device, which is no admin device any more.' }
+      required: [table, rowId, scope, own]
     UnsentArea:
       type: object
       properties:

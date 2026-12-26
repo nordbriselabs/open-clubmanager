@@ -742,6 +742,9 @@ type Status struct {
 	// Voids lists the change files without authority this device passed over
 	// (spec §13.2); entries carry a warning on admin devices only.
 	Voids []engine.VoidRun
+	// Undone lists the rows whose final erasure did not count and has to be
+	// repeated by an admin device (spec §8.3).
+	Undone []engine.UndonePurge
 	// Unsent lists the scopes in which changes made on this device wait
 	// although it may not send them (spec §8.3).
 	Unsent []engine.UnsentArea
@@ -822,6 +825,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	if st.Voids, err = engine.VoidRuns(ctx, conn, false); err != nil {
+		return nil, err
+	}
+	if st.Undone, err = engine.UndonePurges(ctx, conn); err != nil {
 		return nil, err
 	}
 	if s.dev == nil {

@@ -872,6 +872,12 @@ type CollaborationStatus struct {
 	SyncBlocked *CollaborationStatusSyncBlocked `json:"syncBlocked,omitempty"`
 	Syncing     bool                            `json:"syncing"`
 
+	// UndonePurges Rows erased for good on a branch of the access list that was not
+	// chosen (docs/sync-protocol.md §8.3). The erasure does not count,
+	// the values are back, and it is not repeated by itself: an admin
+	// device has to repeat the deletion. The row leaves the list then.
+	UndonePurges []UndonePurge `json:"undonePurges"`
+
 	// UnsentAreas Areas this device may no longer change, but in which it holds
 	// changes made on it that were never sent or did not count. They stay
 	// on this device and are sent once it may change the area again
@@ -1878,6 +1884,21 @@ type UndoClubRequest struct {
 	// AcceptUncheckedFolder The person agreed to give the club up although the storage location
 	// cannot be checked for files of another device.
 	AcceptUncheckedFolder bool `json:"acceptUncheckedFolder"`
+}
+
+// UndonePurge defines model for UndonePurge.
+type UndonePurge struct {
+	// Own The erasure was made on this device, which is no admin device any more.
+	Own bool `json:"own"`
+
+	// RowId Id of the row, or its key as a JSON object if the table has no id. Never a value.
+	RowId string `json:"rowId"`
+
+	// Scope Data area (docs/sync-protocol.md §4).
+	Scope string `json:"scope"`
+
+	// Table Table of the row.
+	Table string `json:"table"`
 }
 
 // UnsentArea defines model for UnsentArea.
