@@ -65,7 +65,7 @@ func TestRevokeLossOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tr.Close()
-	dev, err := identity.Ensure(ctx, admin.api.conn, &identity.PassphraseFileStore{Dir: filepath.Join(admin.dir, "keys"), Passphrase: "admin-password", WorkFactor: 10})
+	dev, err := identity.Load(ctx, admin.api.conn, &identity.PassphraseFileStore{Dir: filepath.Join(admin.dir, "keys"), Passphrase: "admin-password", WorkFactor: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

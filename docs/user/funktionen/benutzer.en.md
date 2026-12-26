@@ -33,6 +33,9 @@ When [collaboration](../zusammenarbeit/index.md) is turned on, the password of *
 
 You cannot delete your own account this way. Another administrator does that.
 
+!!! warning "Older copies of the key file"
+    After taking over, only your password opens the key on this computer. A **copy** of the key file from before, for example in a backup of the computer, can still be opened with the password of the deleted account. The same applies to the keys of earlier entries of this computer in the device list. Keep this in mind when somebody leaves the board. If the person could have such a file, only removing the entry of this device and adding it again helps for sure. Send your own changes first. The steps are described under [Does somebody know your old password?](../erste-schritte/anmelden.md#altes-passwort-bekannt)
+
 **The key is locked.** Then nobody can take it over. Cancel the deletion. First log in with the account in question and then with your own again. Do not close the app in between. Then continue as above.
 
 !!! danger "Deleting anyway"

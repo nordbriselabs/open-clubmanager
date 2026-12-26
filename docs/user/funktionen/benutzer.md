@@ -33,6 +33,9 @@ Ist die [Zusammenarbeit](../zusammenarbeit/index.md) eingeschaltet, schützt das
 
 Dein eigenes Konto kannst du so nicht löschen. Das macht ein anderer Administrator.
 
+!!! warning "Ältere Kopien der Schlüsseldatei"
+    Nach dem Übernehmen öffnet nur noch dein Passwort den Schlüssel auf diesem Computer. Eine **Kopie** der Schlüsseldatei von vorher, zum Beispiel aus einer Sicherung des Computers, lässt sich weiter mit dem Passwort des gelöschten Kontos öffnen. Dasselbe gilt für die Schlüssel früherer Einträge dieses Computers in der Geräteliste. Denkt daran, wenn jemand den Vorstand verlässt. Könnte die Person eine solche Datei haben, hilft sicher nur, den Eintrag dieses Geräts zu entfernen und es neu aufzunehmen. Sendet vorher die eigenen Änderungen. Die Schritte stehen unter [Kennt jemand dein altes Passwort?](../erste-schritte/anmelden.md#altes-passwort-bekannt)
+
 **Der Schlüssel ist gesperrt.** Dann kann ihn niemand übernehmen. Brich das Löschen ab. Melde dich zuerst mit dem betroffenen Konto an und danach wieder mit deinem. Beende die App dazwischen nicht. Danach geht es wie oben.
 
 !!! danger "Trotzdem löschen"

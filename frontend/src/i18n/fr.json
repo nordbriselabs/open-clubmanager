@@ -607,6 +607,7 @@
             "wrongCurrent": "Le mot de passe actuel n'est pas correct.",
             "keysPasswordMismatch": "Le mot de passe n'a pas été changé, mais la clé d'appareil de la collaboration est déjà protégée par le nouveau mot de passe. Changez à nouveau le mot de passe pour le même nouveau mot de passe.",
             "tooManyAttempts": "Trop de tentatives erronées. Veuillez patienter un moment puis réessayer.",
+            "earlierKeysFailed": "Votre nouveau mot de passe est valable. Mais cet ordinateur a déjà fait partie du club comme appareil, et la clé de cette ancienne entrée n'a pas pu être convertie : votre ancien mot de passe l'ouvre peut-être encore. Synchronisez complètement. Ensuite, un appareil du comité doit retirer l'ancienne entrée sous « Personnes et appareils », sauf si elle y est déjà indiquée comme retirée.",
             "signInAgain": "Mot de passe changé. Veuillez vous reconnecter avec le nouveau mot de passe."
         }
     },

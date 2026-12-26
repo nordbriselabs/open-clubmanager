@@ -79,8 +79,9 @@ type Service struct {
 	WorkFactor int
 	// Now is the wall clock, replaceable in tests.
 	Now func() time.Time
-	// afterRewrap runs in ChangePassphrase between writing the re-encrypted
-	// keys and reading them back; tests use it to break the key folder.
+	// afterRewrap runs in ChangePassphrase, TakeOverKeys and
+	// EarlierKeys.Replace between writing the re-encrypted keys and reading
+	// them back; tests use it to break the key folder.
 	afterRewrap func()
 	// recoverFolder replaces the storage location while recoverNew uses the
 	// kit; tests use it to interrupt that.
@@ -313,9 +314,10 @@ func shownByMode(err error) bool {
 
 // ChangePassphrase re-encrypts the stored device keys from the old login
 // password to the new one, so they still unlock after a password change. The
-// keys themselves stay the same. It reports false without touching anything
-// when there are no device keys yet or they are protected with another
-// password (another local user set up collaboration). On an error the key
+// keys themselves stay the same. Key files of earlier entries follow only when
+// the new password is stored (EarlierKeys). It reports false without
+// touching anything when there are no device keys yet or they are protected with
+// another password (another local user set up collaboration). On an error the key
 // file is unchanged (the file is replaced atomically), except for
 // ErrKeysPassphraseUnknown.
 func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassphrase string) (bool, error) {

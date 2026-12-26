@@ -23,7 +23,7 @@ import (
 func createClub(t *testing.T, conn *sql.DB, name string) *club.Club {
 	t.Helper()
 	ks := &identity.PassphraseFileStore{Dir: filepath.Join(t.TempDir(), "keys"), Passphrase: "pw", WorkFactor: 10}
-	dev, err := identity.Ensure(context.Background(), conn, ks)
+	dev, err := identity.Replace(context.Background(), conn, ks)
 	if err != nil {
 		t.Fatal(err)
 	}

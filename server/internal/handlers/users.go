@@ -252,6 +252,11 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Key files of earlier entries of this computer in the club are prepared
+	// here and replaced only once the new password is stored. A client that is
+	// gone must not leave them behind.
+	earlier := a.collab.PrepareEarlierKeys(context.WithoutCancel(r.Context()), current, req.NewPassword)
+
 	// The device keys of collaboration mode are protected with the login
 	// password of the user who set it up. Re-encrypt them first; if the new
 	// password cannot be stored afterwards, they go back to the old one.
@@ -305,7 +310,7 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.revokeAdminRefreshTokens(r.Context())
-		writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
+		writePasswordChanged(w, earlier)
 		return
 	}
 
@@ -316,7 +321,20 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, openapi.SuccessResponse{Success: true})
+	writePasswordChanged(w, earlier)
+}
+
+// writePasswordChanged moves the key files of earlier entries of this computer
+// in the club to the new password, which is stored by now, and answers. If one
+// cannot be moved, the password is changed all the same, and the answer says
+// that the old one may still open it. The caller holds passwordMu.
+func writePasswordChanged(w http.ResponseWriter, earlier *collab.EarlierKeys) {
+	out := openapi.ChangePasswordResponse{Success: true}
+	if earlier.Replace() > 0 {
+		failed := true
+		out.EarlierKeysFailed = &failed
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // emailAvailable writes a 409 response and returns false when email already

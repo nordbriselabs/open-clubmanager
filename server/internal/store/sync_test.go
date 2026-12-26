@@ -504,7 +504,7 @@ func TestDetectUniqueConflictsWithoutClocks(t *testing.T) {
 	}
 }
 
-// Once the device identity exists (sync/identity.Ensure), field clocks name
+// Once the device identity exists (sync/identity.Replace), field clocks name
 // this device instead of NULL.
 func TestFieldClocksCarryDeviceID(t *testing.T) {
 	ctx := context.Background()

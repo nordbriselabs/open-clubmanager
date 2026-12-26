@@ -607,6 +607,7 @@
             "wrongCurrent": "Das aktuelle Passwort ist nicht richtig.",
             "keysPasswordMismatch": "Das Passwort wurde nicht geändert, der Geräteschlüssel der Zusammenarbeit ist aber schon mit dem neuen Passwort geschützt. Ändere das Passwort noch einmal auf dasselbe neue Passwort.",
             "tooManyAttempts": "Zu viele falsche Versuche. Bitte warte kurz und versuche es dann erneut.",
+            "earlierKeysFailed": "Dein neues Passwort gilt. Dieser Computer war aber schon früher als Gerät im Verein, und der Schlüssel dieses alten Eintrags konnte nicht umgestellt werden: Dein altes Passwort öffnet ihn vielleicht noch. Gleiche vollständig ab. Danach soll ein Vorstandsgerät den alten Eintrag unter „Personen & Geräte“ entfernen, falls er dort nicht schon als entfernt steht.",
             "signInAgain": "Passwort geändert. Bitte melde dich mit dem neuen Passwort neu an."
         }
     },

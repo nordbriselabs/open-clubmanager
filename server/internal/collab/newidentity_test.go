@@ -137,6 +137,32 @@ func TestOldCopyIsANewDevice(t *testing.T) {
 			admitted(t, admin, b)
 			return b.backups(t)[0]
 		}},
+		// Earlier versions joined with the identity the device had already, so
+		// a backup from before holds the one the club knows.
+		{"backup of an earlier version", func(t *testing.T, admin, b *node, dir, _ string) string {
+			b.member(t, 1, "Erika")
+			path := filepath.Join(filepath.Dir(b.path), "backup.db")
+			if _, err := b.conn.Exec(`VACUUM INTO ?`, path); err != nil {
+				t.Fatal(err)
+			}
+			b.join(t, dir, admin.invite(t))
+			admitted(t, admin, b)
+			var id, ref, encRef, signPub, recipient string
+			if err := b.conn.QueryRow(`SELECT device_id, sign_key_ref, enc_key_ref, sign_pub, age_recipient FROM sync_device`).
+				Scan(&id, &ref, &encRef, &signPub, &recipient); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := db.Open(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?, sign_key_ref = ?, enc_key_ref = ?, sign_pub = ?, age_recipient = ?`,
+				id, ref, encRef, signPub, recipient); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}},
 	}
 	uses := []struct {
 		name                       string

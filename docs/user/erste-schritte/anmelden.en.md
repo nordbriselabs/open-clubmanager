@@ -33,6 +33,20 @@ If you enter the current password wrongly several times, your account is locked 
 
     Rarely, the new password cannot be stored after the device key has already been switched, and the key cannot be switched back. The profile page then reports that the password was not changed, but the device key is already protected with the new password. You still log in with the old password. Change the password again right away to **the same new password**; afterwards your login and the device key match again.
 
+    **If this computer is in the device list more than once**, for example after joining a second time, the keys of its earlier entries are switched as well if your old password protects them. If this fails for one of them, your new password is valid all the same, and the profile page tells you. Then synchronize completely and have a board device [remove](../zusammenarbeit/personen-geraete.md#removing-a-device) the old entry.
+
+### Does somebody know your old password? { #altes-passwort-bekannt }
+
+When collaboration is turned on, changing or resetting the password is then not always enough. **Older copies** of the key file, for example in a backup of the computer, can still be opened with the password of that time. After a reset this also applies to the keys of earlier entries of this computer: they can only be switched with the old password.
+
+If somebody could have such a file **and** the old password, only removing the entry of this device and adding it again helps for sure:
+
+1. Synchronize completely, so that all your changes are sent.
+2. Have another board device [remove](../zusammenarbeit/personen-geraete.md#removing-a-device) the entry, and earlier entries of this computer too.
+3. [Join the club again](../zusammenarbeit/beitreten.md).
+
+The person can still read data that was in the shared folder before the removal if they had access to the folder.
+
 ## Forgot password
 
 **Forgot password?** sends you a reset link by email. This only works if email sending (SMTP) is configured for Open ClubManager, which is usually **not** the case in a normal desktop installation.
