@@ -53,7 +53,8 @@ func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
 // commits to the key this device drafted for it (lostDraft). If a lost version
 // commits to the key of a skipped epoch, only root and devices that could read
 // s there get it (mayHaveSkipped). If no known version does, but this device had
-// the key before, only root and those it wrote it for already do (givenKey).
+// the key before, only root and those it wrote it for already do (givenKey),
+// and without a record of them only root and this device.
 //
 // The only occupied epoch used again is one holding nothing but this device's
 // own files of an aborted attempt for readers that all remain. Nobody can tell
@@ -134,6 +135,15 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 			if given, err = givenKey(ctx, tx, s, check); err != nil {
 				clear(k)
 				return jobs, err
+			}
+			// Without a record that this device has the key, e.g. of an attempt
+			// by an older app version, nothing would tell later that it kept the
+			// key back here (withheld). recordRecipients stores it with the job.
+			if !slices.Contains(given, c.dev.ID) {
+				given = append(given, c.dev.ID)
+				if !slices.Contains(ids, c.dev.ID) {
+					jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: c.dev.ID, skipped: true, noFile: true})
+				}
 			}
 		}
 		for _, id := range ids {
@@ -441,6 +451,9 @@ func (c *Club) writeKeys(ctx context.Context, jobs []keyJob) error {
 	for _, j := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if j.noFile {
+			continue
 		}
 		if j.wrapped == nil && !j.skipped {
 			if err := writeKey(ctx, c.tr, j.scope, j.epoch, j.recipient, j.ageRcpt, j.key); err != nil && !errors.Is(err, transport.ErrExists) {

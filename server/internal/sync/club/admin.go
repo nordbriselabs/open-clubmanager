@@ -59,6 +59,9 @@ type keyJob struct {
 	// skipped is set if no version has the epoch as its current one: the
 	// change goes on without the file if it cannot be written (writeKeys).
 	skipped bool
+	// noFile is set if the job only stores that the recipient, this device,
+	// has the key (recordRecipients): no file is written for it.
+	noFile bool
 }
 
 // mutate creates, signs and publishes the next ACL version. fn edits the
