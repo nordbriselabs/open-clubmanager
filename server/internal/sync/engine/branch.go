@@ -10,6 +10,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
@@ -612,10 +613,12 @@ type ownRef struct {
 
 // ownSent is what this device's own segments of a scope hold.
 type ownSent struct {
+	// By segment, as a change that was sent again may have lost columns to a purge
+	// since: only the segment sync_outbox.taken_from names has all of it.
 	at map[ownRef]op.Op
-	// first has each change as the first segment that holds it does. One of a
-	// void segment that was sent again may have lost columns to a purge since.
-	first map[string]op.Op
+	// read are the segments at holds the ops of, or for which no key of the
+	// selected chain will ever do. The others may be readable later.
+	read map[uint64]bool
 }
 
 // ownOps returns this device's ops of scope s, as far as its own
@@ -623,57 +626,72 @@ type ownSent struct {
 // branch erased the values of its row from sync_history and sync_outbox too; the
 // rebuild takes them from here, because every other device still has them or
 // nobody else does.
-func (e *Engine) ownOps(ctx context.Context, s db.Scope) (ownSent, error) {
+func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (ownSent, error) {
 	self := e.self()
-	out := ownSent{at: map[ownRef]op.Op{}, first: map[string]op.Op{}}
+	out := ownSent{at: map[ownRef]op.Op{}, read: map[uint64]bool{}}
 	pos, err := e.position(ctx, self, s)
 	if err != nil {
 		return out, err
 	}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
-		path := layout.SegmentPath(self, s, seq)
-		var raw []byte
-		err := e.DB.QueryRowContext(ctx, `SELECT data FROM sync_uploads WHERE path = ?`, path).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			raw, err = e.Tr.GetLimited(ctx, path, segment.MaxFile)
-			if err != nil && ctx.Err() == nil {
-				return out, nil
-			}
+		raw, err := e.ownSegment(ctx, segmentRef{self, s, seq, hash})
+		if err != nil || raw == nil {
+			return out, err
 		}
+		prev, ok := prevOf(raw)
+		if !ok {
+			return out, nil
+		}
+		ops, known, err := e.openOps(ctx, chain, s, raw)
 		if err != nil {
 			return out, err
 		}
-		if wire.Hash(raw) != hash {
-			return out, nil
+		for _, o := range ops {
+			out.at[ownRef{seq, o.HLC}] = o
 		}
-		f, err := segment.Parse(raw)
-		if err != nil {
-			return out, nil
+		if known {
+			out.read[seq] = true
 		}
-		h, err := f.SegmentHeader()
-		if err != nil {
-			return out, nil
-		}
-		key, err := e.key(ctx, s, h.Epoch)
-		if err != nil {
-			return out, err
-		}
-		if key != nil {
-			if plain, err := f.Open(key, h.Nonce); err == nil {
-				if ops, err := segment.DecodeOps(plain); err == nil {
-					for _, o := range ops {
-						out.at[ownRef{seq, o.HLC}], out.first[o.HLC] = o, o
-					}
-				}
-			}
-		}
-		if h.Prev == nil {
+		if prev == "" {
 			break
 		}
-		hash = *h.Prev
+		hash = prev
 	}
 	return out, nil
+}
+
+// openOps returns the ops of the own segment raw of scope s. known tells that the
+// answer is final: without ops, no key of the selected chain opens it. It is
+// not while this device lacks the key of an epoch the chain uses.
+func (e *Engine) openOps(ctx context.Context, chain []*acl.Version, s db.Scope, raw []byte) (ops []op.Op, known bool, err error) {
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return nil, false, nil
+	}
+	h, err := f.SegmentHeader()
+	if err != nil {
+		return nil, false, nil
+	}
+	key, err := e.key(ctx, s, h.Epoch)
+	if err != nil {
+		return nil, false, err
+	}
+	if key == nil {
+		// If the chain does not use the epoch, the key is one of another branch.
+		return nil, club.SkippedEpoch(chain, s, h.Epoch), nil
+	}
+	plain, err := f.Open(key, h.Nonce)
+	if errors.Is(err, segment.ErrDecrypt) {
+		return nil, true, nil // another branch had another key for this epoch
+	}
+	if err != nil {
+		return nil, false, nil
+	}
+	if ops, err = segment.DecodeOps(plain); err != nil {
+		return nil, false, nil
+	}
+	return ops, true, nil
 }
 
 // purgeWaits is the condition that a purge of the row of the entry h of

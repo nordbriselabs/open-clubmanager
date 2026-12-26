@@ -661,13 +661,19 @@ In detail (issue #497):
     `taken_back`), since the void segment still holds the whole change. An empty
     one is not sent, not counted and holds no snapshot back. A rebuild after
     which the purge does not count any more (its author revoked with an earlier
-    cutoff, or another branch selected) completes it from the segment. While that
-    cannot be read, the rebuild waits. If the rest of the change was sent
+    cutoff, or another branch selected) completes it from that very segment
+    (`taken_from`), never from a later one, which may hold only the rest. While
+    its file, or the key of an epoch the selected chain uses, is missing, the
+    rebuild waits. If the rest of the change was sent
     meanwhile, it is sent once more in full with the same HLC: a device that has
-    a column of it already ignores that one. Two things do not come back: the
+    a column of it already ignores that one. If the segment with the rest becomes
+    void too, the rest replaces the empty entry, which goes on naming the first
+    segment. Two things do not come back: the
     columns a new row cannot exist without, if they were sent with the erased
     value, and purged columns of a change whose void segment no key of the
-    selected chain opens; it counts as never sent.
+    selected chain opens (the chain does not use its epoch, or has another key
+    for it). Nothing waits for that: the change counts as never sent, with what is
+    left of it, and an empty entry is removed.
   - **Deletions to repeat.** The device stores table and key of the row of each
     own purge it left out, never a value (`sync_undone_purges`). An admin device
     does the same for each row that was erased before the rebuild after it left

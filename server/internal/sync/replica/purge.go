@@ -184,7 +184,8 @@ func ScrubOp(ctx context.Context, tx *sql.Tx, o *op.Op) error {
 	return nil
 }
 
-// The values of sync_outbox.taken_back.
+// The values of sync_outbox.taken_back. docs/data-model.md lists what changes
+// them. taken_from names the void segment meant below.
 const (
 	// OutboxOwn: the change was made here and never sent as far as the entry
 	// knows. What it loses to a purge is lost.
@@ -424,13 +425,14 @@ func TakenBackState(taken, dropped bool, o *op.Op) int {
 	return OutboxReduced
 }
 
-// UpdateOutbox replaces the change of the entry seq of sync_outbox.
+// UpdateOutbox replaces the change of the entry seq of sync_outbox. Unless state is
+// OutboxOwn, the entry goes on naming its void segment (taken_from).
 func UpdateOutbox(ctx context.Context, tx *sql.Tx, seq int64, o op.Op, state int) error {
 	data, err := json.Marshal(o)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE sync_outbox SET op = ?, taken_back = ? WHERE seq = ?`, string(data), state, seq)
+	_, err = tx.ExecContext(ctx, `UPDATE sync_outbox SET op = ?1, taken_back = ?2, taken_from = CASE WHEN ?2 != 0 THEN taken_from END WHERE seq = ?3`, string(data), state, seq)
 	return err
 }
 

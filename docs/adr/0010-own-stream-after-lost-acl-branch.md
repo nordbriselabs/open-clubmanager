@@ -220,15 +220,19 @@ own purge that was never sent and still waits.
 A change taken back from a void segment is marked as such (`sync_outbox`,
 `taken_back`), because that segment still holds all of it. If a purge takes
 columns of it, the entry stays, even with none left. Every rebuild completes it
-from the segment, apart from what a purge that still counts erases. If the
-segment cannot be read then and no purge of the row counts any more, the rebuild
-waits, as the change would be lost otherwise. If what was left had been sent
-meanwhile, the whole change is sent once more with the same HLC; only its missing
-columns have an effect.
+from the segment, apart from what a purge that still counts erases. The entry
+names that segment (`taken_from`), since a later one may hold the same change
+with only what the purge had left. If the file, or the key of an epoch the
+selected chain uses, is missing then and no purge of the row counts any more, the
+rebuild waits, as the change would be lost otherwise. If what was left had been
+sent meanwhile, the whole change is sent once more with the same HLC; only its
+missing columns have an effect. If that later segment becomes void too, what was
+left goes back in place of the empty entry. All cases are in `docs/data-model.md`.
 **Limits:** the purged columns of a change that was not sent before the purge are
 lost for good, also a field cleared on purpose. A void segment that no key of the
 selected chain opens cannot give a change back, so its changes are treated like
-ones never sent. A new row keeps the
+ones never sent: no rebuild waits for them, what is left of one is sent, and an
+entry with nothing left is removed. A new row keeps the
 columns it cannot exist without, with the erased value (`''` or `0`), as long as
 the purge counts. If it is sent then, these values stay, also if the purge stops
 counting. If somebody

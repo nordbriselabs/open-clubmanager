@@ -53,8 +53,8 @@ func TestTakenBackMigration(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	check(streams, want)
-	check(`SELECT group_concat(hlc || ':' || op || ':' || taken_back, ' ') FROM sync_outbox`, `1:{"t":"members"}:0 2:{"t":"finance_transactions"}:0`)
-	if _, err := conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op, taken_back) VALUES ('members.core', '3', '{"set":{}}', 3), ('members.core', '4', '{"t":"x"}', 2)`); err != nil {
+	check(`SELECT group_concat(hlc || ':' || op || ':' || taken_back || ':' || (taken_from IS NULL), ' ') FROM sync_outbox`, `1:{"t":"members"}:0:1 2:{"t":"finance_transactions"}:0:1`)
+	if _, err := conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op, taken_back, taken_from) VALUES ('members.core', '3', '{"set":{}}', 3, 2), ('members.core', '4', '{"t":"x"}', 2, 2)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := provider.DownTo(ctx, 55); err != nil {

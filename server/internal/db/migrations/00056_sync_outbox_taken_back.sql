@@ -10,6 +10,9 @@
 --   3  like 2, with no column left. The entry holds table, key and clock only.
 --      It is no change to send, and nothing counts it as one.
 --
+-- sync_outbox.taken_from: the seq of that segment, for 1 to 3. The change may be
+-- in a later one too, but without the columns the erasure took.
+--
 -- Whether a waiting change was taken back before this migration is not known.
 -- Streams with void segments and waiting changes are therefore settled once
 -- more, which marks these.
@@ -17,6 +20,7 @@
 -- +goose Up
 
 ALTER TABLE sync_outbox ADD COLUMN taken_back INTEGER NOT NULL DEFAULT 0 CHECK (taken_back IN (0, 1, 2, 3));
+ALTER TABLE sync_outbox ADD COLUMN taken_from INTEGER;
 UPDATE sync_streams SET own_checked = 0
 WHERE own_checked = 1
   AND EXISTS (SELECT 1 FROM sync_void_runs v WHERE v.device_id = sync_streams.device_id AND v.scope = sync_streams.scope)
@@ -25,4 +29,5 @@ WHERE own_checked = 1
 -- +goose Down
 
 DELETE FROM sync_outbox WHERE taken_back = 3;
+ALTER TABLE sync_outbox DROP COLUMN taken_from;
 ALTER TABLE sync_outbox DROP COLUMN taken_back;

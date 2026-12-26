@@ -225,7 +225,7 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		if st != nil {
 			starts = append(starts, *st)
 		}
-		if b.own, err = e.ownOps(ctx, s); err != nil {
+		if b.own, err = e.ownOps(ctx, chain, s); err != nil {
 			return nil, err
 		}
 		bases[s] = b
@@ -329,13 +329,20 @@ func (e *Engine) moveOutbox(ctx context.Context, tx *sql.Tx, chain []*acl.Versio
 type ownFiles struct {
 	// written are the ops of void segments, by HLC, as far as they open with a
 	// key of the selected chain. The history may lack values a purge erased
-	// that does not count any more.
-	written map[string]op.Op
+	// that does not count any more. Of a change in several segments it is the
+	// copy with the most columns, and of equal ones the first.
+	written map[string]writtenOp
 	// sent are the HLCs of the ops in segments that count and that the history
 	// lacks after a restore.
 	sent map[string]bool
 	// whole is the last segment up to which the history lacks none that counts.
 	whole uint64
+}
+
+// writtenOp is an op as the own segment seq holds it.
+type writtenOp struct {
+	op.Op
+	seq uint64
 }
 
 // ownStream is an own stream that is not settled yet, as far as its files show
@@ -492,7 +499,7 @@ func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, 
 // history holds. Without voids there is nothing to take back. It returns false
 // if a file it needs has gone meanwhile.
 func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope, pos position, held map[uint64]uint64, voids bool) (ownFiles, bool, error) {
-	out := ownFiles{written: map[string]op.Op{}, sent: map[string]bool{}, whole: pos.seq}
+	out := ownFiles{written: map[string]writtenOp{}, sent: map[string]bool{}, whole: pos.seq}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
 		ref := segmentRef{e.self(), s, seq, hash}
@@ -511,52 +518,28 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 		if !voids {
 			continue
 		}
-		ops, err := e.openOwn(ctx, ref)
-		if err != nil {
+		// The verdict may be an earlier one (checkSegment), and the file gone. A
+		// void segment no key opens is passed over, one not readable now is not.
+		raw, err := e.ownSegment(ctx, ref)
+		if err != nil || raw == nil {
 			return out, false, err
 		}
-		if c.valid && ops == nil {
-			return out, false, nil
+		ops, known, err := e.openOps(ctx, chain, s, raw)
+		if err != nil || !known || (c.valid && ops == nil) {
+			return out, false, err
 		}
 		for _, o := range ops {
 			if c.valid {
 				out.sent[o.HLC] = true
 			} else {
-				out.written[o.HLC] = o
+				// From the last segment to the first.
+				if w, ok := out.written[o.HLC]; !ok || len(o.Set) >= len(w.Set) {
+					out.written[o.HLC] = writtenOp{o, seq}
+				}
 			}
 		}
 	}
 	return out, true, nil
-}
-
-// openOwn returns the ops of this device's own segment r, or nil if its file is
-// not there or does not open with a key the selected chain commits to.
-func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
-	raw, err := e.ownSegment(ctx, r)
-	if err != nil || raw == nil {
-		return nil, err
-	}
-	f, err := segment.Parse(raw)
-	if err != nil {
-		return nil, nil
-	}
-	h, err := f.SegmentHeader()
-	if err != nil {
-		return nil, nil
-	}
-	key, err := e.key(ctx, r.scope, h.Epoch)
-	if err != nil || key == nil {
-		return nil, err
-	}
-	plain, err := f.Open(key, h.Nonce)
-	if err != nil {
-		return nil, nil
-	}
-	ops, err := segment.DecodeOps(plain)
-	if err != nil {
-		return nil, nil
-	}
-	return ops, nil
 }
 
 // takeBack moves the changes of the void segments voids of the own stream of
@@ -564,8 +547,9 @@ func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
 // and the clock epoch of sendEpoch: every other device then gives them the same
 // place in the order as this one. If that is another one than before, the
 // caller rebuilds the scope. A change that is in a segment that counts, or waits
-// in the outbox already, is only removed from the history. before is
-// settled_seq.
+// in the outbox already, is only removed from the history. An entry with nothing
+// left (replica.OutboxEmpty) does not wait: the rest of its change replaces it.
+// before is settled_seq.
 //
 // A change goes back as its segment holds it, without the columns of a purge that
 // is applied here (replica.DropPurged): with erased values it would overwrite
@@ -602,6 +586,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		op     op.Op
 		erased bool // by a purge that still waits
 		state  int  // replica.OutboxTakenBack and so on
+		from   uint64
 	}
 	var back []change
 	for rows.Next() {
@@ -629,10 +614,26 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		}
 	}
 
+	// An entry with nothing left holds nothing that waits: what a purge left of
+	// the change was sent, and goes back into it if that segment is void too.
+	entries, err := readOutbox(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	empty := map[string]outboxEntry{}
 	known := files.sent
+	for _, en := range entries {
+		if en.scope != s {
+			continue
+		}
+		if en.taken == replica.OutboxEmpty {
+			empty[en.op.HLC] = en
+		} else {
+			known[en.op.HLC] = true
+		}
+	}
 	rows, err = tx.QueryContext(ctx,
-		`SELECT hlc FROM sync_outbox WHERE scope = ?1
-		 UNION SELECT hlc FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))`, s, self, string(list))
+		`SELECT hlc FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))`, s, self, string(list))
 	if err != nil {
 		return false, err
 	}
@@ -663,13 +664,20 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		// If its segment does not open, only the history held it: then it is like
 		// a change that was never sent.
 		o, taken := files.written[ch.op.HLC]
-		if taken = taken && sameRow(ch.op, o); taken {
-			ch.op.Set = maps.Clone(o.Set)
+		if taken = taken && sameRow(ch.op, o.Op); taken {
+			ch.op.Set, ch.from = maps.Clone(o.Set), o.seq
 		}
 		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
 		dropped, err := replica.DropPurged(ctx, tx, &ch.op, ch.erased)
 		if err != nil {
 			return false, err
+		}
+		if old, ok := empty[ch.op.HLC]; ok {
+			// Only the segment the empty entry names is known to hold all of the
+			// change. From another one it is the rest, and a rebuild decides
+			// (completeOutbox).
+			dropped = dropped || !taken || o.seq != old.from
+			taken, ch.from = true, old.from
 		}
 		ch.state = replica.TakenBackState(taken, dropped, &ch.op)
 		if dropped && len(ch.op.Set) == 0 {
@@ -699,7 +707,13 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back) VALUES (?, ?, ?, ?, ?)`, s, ch.op.HLC, string(raw), ch.epoch, ch.state); err != nil {
+		if old, ok := empty[ch.op.HLC]; ok {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, old.id); err != nil {
+				return false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0))`,
+			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from); err != nil {
 			return false, err
 		}
 	}
@@ -719,17 +733,17 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 
 // markTakenBack marks the changes that waited in the outbox of scope s already
 // and are in a void segment too: an app version before the mark took them back.
-func markTakenBack(ctx context.Context, tx *sql.Tx, s db.Scope, written map[string]op.Op) error {
+func markTakenBack(ctx context.Context, tx *sql.Tx, s db.Scope, written map[string]writtenOp) error {
 	entries, err := readOutbox(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, en := range entries {
 		o, ok := written[en.op.HLC]
-		if !ok || en.scope != s || en.taken != replica.OutboxOwn || en.op.Purge != nil || !sameRow(en.op, o) || !holds(en.op.Set, o.Set) {
+		if !ok || en.scope != s || en.taken != replica.OutboxOwn || en.op.Purge != nil || !sameRow(en.op, o.Op) || !holds(en.op.Set, o.Set) {
 			continue
 		}
-		if err := replica.UpdateOutbox(ctx, tx, en.id, en.op, replica.OutboxTakenBack); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_outbox SET taken_back = ?, taken_from = ? WHERE seq = ?`, replica.OutboxTakenBack, o.seq, en.id); err != nil {
 			return err
 		}
 	}

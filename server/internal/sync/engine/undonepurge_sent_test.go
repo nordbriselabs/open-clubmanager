@@ -21,6 +21,15 @@ import (
 // selected chain d may only read members.core, and nobody has synced yet.
 func sentEdit(t *testing.T, clock bool, then func(s *branchClub, member string)) (s *branchClub, member string) {
 	t.Helper()
+	return sentChange(t, clock, func(s *branchClub, member string) {
+		s.d.edit(member, 2, "Musterfrau", "Edited", nil)
+		s.d.adjust(member, 7)
+	}, then)
+}
+
+// sentChange is sentEdit with another change of d.
+func sentChange(t *testing.T, clock bool, change, then func(s *branchClub, member string)) (s *branchClub, member string) {
+	t.Helper()
 	openPurgeGate(t)
 	s = newBranchClub(t, acl.RoleCoach)
 	member = s.b.former(2, "Musterfrau")
@@ -36,8 +45,7 @@ func sentEdit(t *testing.T, clock bool, then func(s *branchClub, member string))
 		}
 	}
 	s.follow(s.b, s.d)
-	s.d.edit(member, 2, "Musterfrau", "Edited", nil)
-	s.d.adjust(member, 7)
+	change(s, member)
 	s.d.sync()
 	if then != nil {
 		then(s, member)
@@ -231,7 +239,7 @@ func TestOwnOpsBySegment(t *testing.T) {
 	s.d.sync()
 	own, err := func() (ownSent, error) {
 		defer s.d.eng.withKeys()()
-		return s.d.eng.ownOps(ctx, core)
+		return s.d.eng.ownOps(ctx, s.d.club.Chain(), core)
 	}()
 	if err != nil {
 		t.Fatal(err)
@@ -246,8 +254,12 @@ func TestOwnOpsBySegment(t *testing.T) {
 		if _, ok := o.Set["first_name"]; ok != (ref.seq == 1) {
 			t.Errorf("segment %d: %v", ref.seq, o.Set)
 		}
-		if own.first[o.HLC].Set["first_name"] != "Edited" {
-			t.Errorf("first: %v", own.first[o.HLC].Set)
+		// Whichever copy waits, only the segment it was taken back from has all.
+		if whole, ok := takenBackOp(outboxEntry{op: o, from: 1}, own); !ok || whole.Set["first_name"] != "Edited" {
+			t.Errorf("taken back: %v, %v", whole.Set, ok)
+		}
+		if _, ok := takenBackOp(outboxEntry{op: o, from: 3}, own); ok || own.read[3] {
+			t.Error("complete without its segment")
 		}
 	}
 	if seen != 2 {

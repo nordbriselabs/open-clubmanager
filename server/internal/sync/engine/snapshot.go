@@ -777,7 +777,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	}
 	if lost.from > 0 || reduced {
 		for _, s := range scopes {
-			if bases[s].own, err = e.ownOps(ctx, s); err != nil {
+			if bases[s].own, err = e.ownOps(ctx, chain, s); err != nil {
 				return err
 			}
 			if !e.proven {
@@ -979,9 +979,11 @@ func (e *Engine) reducedChanges(ctx context.Context) (bool, error) {
 // completeOutbox gives the changes in the outbox that were taken back from a void
 // segment all their columns again, also those with none left, apart from what a
 // purge that counts after the rebuild in tx erases, also while that waits for its
-// row. If one cannot be completed because its segment cannot be read now, it
-// returns errGapLost: the row is back without the change, and no later rebuild
-// would bring it.
+// row. If no such purge is left and one cannot be completed because its segment
+// cannot be read now, it returns errGapLost: the row is back without the change,
+// and no later rebuild would bring it. If no key of the selected chain opens the
+// segment, waiting does not help: what is left of the change then counts as one
+// that was never sent.
 func completeOutbox(ctx context.Context, tx *sql.Tx, self string, scopes []db.Scope, bases map[db.Scope]*base) error {
 	entries, err := readOutbox(ctx, tx)
 	if err != nil {
@@ -1007,7 +1009,18 @@ func completeOutbox(ctx context.Context, tx *sql.Tx, self string, scopes []db.Sc
 				return err
 			}
 			if en.taken >= replica.OutboxReduced && len(marks) == 0 && !waits {
-				return errGapLost{en.scope}
+				if !bases[en.scope].own.read[en.from] {
+					return errGapLost{en.scope}
+				}
+				if len(whole.Set) == 0 {
+					_, err = tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id)
+				} else {
+					err = replica.UpdateOutbox(ctx, tx, en.id, whole, replica.OutboxOwn)
+				}
+				if err != nil {
+					return err
+				}
+				continue
 			}
 			dropped = dropped || en.taken >= replica.OutboxReduced
 		}
@@ -1024,10 +1037,11 @@ func completeOutbox(ctx context.Context, tx *sql.Tx, self string, scopes []db.Sc
 }
 
 // takenBackOp returns the change en of the outbox with all its columns, as the
-// void segment holds it, or as it is and false if own lacks it.
+// void segment it was taken back from holds it, or as it is and false if own lacks
+// that one. A later segment may hold only the rest a purge had left.
 func takenBackOp(en outboxEntry, own ownSent) (op.Op, bool) {
 	o := en.op
-	w, ok := own.first[o.HLC]
+	w, ok := own.at[ownRef{en.from, o.HLC}]
 	ok = ok && sameRow(o, w) && o.Purge == nil && w.Purge == nil
 	if ok {
 		o = w

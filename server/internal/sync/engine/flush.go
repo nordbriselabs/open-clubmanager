@@ -27,6 +27,8 @@ type outboxEntry struct {
 	op         op.Op
 	raw        string
 	taken      int // replica.OutboxOwn and so on
+	// from is the own void segment that holds all of a change taken back, or 0.
+	from uint64
 	// beforeLeft: it was made before this device last left a branch of the ACL.
 	beforeLeft bool
 }
@@ -156,7 +158,7 @@ func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
 }
 
 func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
-	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back,
+	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back, COALESCE(taken_from, 0),
 		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0) FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
@@ -165,7 +167,7 @@ func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.beforeLeft); err != nil {
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft); err != nil {
 			return nil, err
 		}
 		o, err := decodeOp(en.raw)
