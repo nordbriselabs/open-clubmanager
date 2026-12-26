@@ -139,7 +139,8 @@ func (c *Club) withheld(ctx context.Context, line, others []*acl.Version, s db.S
 		return false, nil
 	}
 	given, err := givenKey(ctx, c.db, s, check)
-	// A device that is not among them itself only passed the key on.
+	// A device that is not among them itself only passed the key on: one that
+	// keeps a key back is its own recipient, or stored itself then (rotate).
 	if err != nil || slices.Contains(given, id) || !slices.Contains(given, c.dev.ID) {
 		return false, err
 	}

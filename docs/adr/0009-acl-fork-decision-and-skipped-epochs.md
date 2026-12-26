@@ -249,7 +249,10 @@ wrong branch for good. They wait closed, and only joining again helped.
     the epoch is skipped. If that left out a reader, the device gives the key to
     no later reader either. A key created for skipping the epoch still goes to
     everybody. Without a record, for example of an attempt by an older app
-    version, only `root` gets the key.
+    version, only `root` and the device itself get the key. The device then
+    stores itself as a recipient, also where it may not read the scope and
+    writes no file for itself, before the version is published: a test showed
+    that it otherwise gave the key to a reader it admitted later.
   - **What remains of this:** another device with the key does not know that it
     was kept back and gives it to a reader it admits later; so does the recovery
     kit. If all recipients of the attempt are still readers and its files are

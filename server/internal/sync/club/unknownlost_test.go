@@ -3,6 +3,7 @@ package club
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -74,6 +75,76 @@ func TestDraftOfUnknownVersionOnlyForItsRecipients(t *testing.T) {
 			s.currentKey([]*node{s.a, s.c, d, e, s.joins(s.c, "f")}, s.b)
 		})
 	}
+}
+
+// The device has no record of whom it wrote the key of the vanished version
+// for, e.g. because an app version from before sync_key_recipients made the
+// attempt. Then only root and the device itself get the key when the epoch is
+// skipped, and no reader admitted later does either.
+func TestDraftOfUnknownVersionWithoutRecord(t *testing.T) {
+	s, d, x := vanishedRevocation(t)
+	if _, err := s.a.conn.Exec(`DELETE FROM sync_key_recipients`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil, AcceptUnknown(db.Scopes...)); err != nil {
+		t.Fatal(err)
+	}
+	head := s.a.club.Head()
+	if head.Epochs[core] != 3 || head.KeyChecks[core][1] != x.KeyChecks[core][1] {
+		t.Fatalf("setup: epoch %d, or the drafted key is not named", head.Epochs[core])
+	}
+	if _, err := s.mem.Get(ctx, layout.KeyPath(core, 2, layout.RootRecipient)); err != nil {
+		t.Errorf("no file of the drafted key for root: %v", err)
+	}
+	// d has its file of the attempt; nobody else got one.
+	e := s.joins(s.a, "e")
+	for _, n := range []*node{s.c, e} {
+		s.noKeyFor(n, x, db.Scopes...)
+	}
+	if r := e.refresh(); len(r.MissingKeys)+len(r.BadKeys) != 0 {
+		t.Errorf("e: missing %v, bad %v", r.MissingKeys, r.BadKeys)
+	}
+	s.currentKey([]*node{s.a, s.c, d, e}, s.b)
+}
+
+// The same for a scope the author may no longer read: it gets no new file of
+// the key, so it stores that it has the key. If that fails, no version is
+// published.
+func TestDraftOfUnknownVersionWithoutReadRight(t *testing.T) {
+	s, _, x := vanishedRevocation(t)
+	if _, err := s.a.conn.Exec(`DELETE FROM sync_key_recipients`); err != nil {
+		t.Fatal(err)
+	}
+	s.withoutFinance(s.a)
+	const finance = db.ScopeFinance
+	if s.a.club.Head().Perm(s.a.dev.ID, finance).CanRead() || x.Epochs[finance] != 2 {
+		t.Fatal("setup: a may read finance, or the vanished version started no epoch there")
+	}
+	before := s.a.club.Head()
+	if _, err := s.a.conn.Exec(`CREATE TRIGGER no_record BEFORE INSERT ON sync_key_recipients BEGIN SELECT RAISE(ABORT, 'no record'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil, AcceptUnknown(db.Scopes...)); err == nil || !strings.Contains(err.Error(), "no record") {
+		t.Fatalf("revocation without a record: %v", err)
+	}
+	if s.a.refresh(); s.a.club.Head().Sum != before.Sum {
+		t.Fatal("a version was published without the record")
+	}
+	if _, err := s.a.conn.Exec(`DROP TRIGGER no_record`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil, AcceptUnknown(db.Scopes...)); err != nil {
+		t.Fatal(err)
+	}
+	head := s.a.club.Head()
+	if head.Epochs[finance] != 3 || head.KeyChecks[finance][1] != x.KeyChecks[finance][1] {
+		t.Fatalf("setup: epoch %d, or the drafted key is not named", head.Epochs[finance])
+	}
+	if n := queryInt(t, s.a.conn, `SELECT COUNT(*) FROM sync_key_recipients WHERE scope = 'finance' AND key_check = ? AND recipient = ? AND found = 0`,
+		x.KeyChecks[finance][1], s.a.dev.ID); n != 1 {
+		t.Errorf("%d records that a has the key", n)
+	}
+	s.noKeyFor(s.c, x, finance)
 }
 
 // If all recipients of the vanished version remain and its files are still
