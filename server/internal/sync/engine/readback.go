@@ -89,7 +89,31 @@ func MissingOwnScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 // A scope without a starting state or with a pending rebuild waits for these.
 // So does, once the device has left a branch of the ACL, a scope whose own
 // stream is not settled (settleOwn): its segments may be void.
+//
+// raiseSettled runs also if nothing was missing: the sync that read the last
+// segment back may have been interrupted before it, or was one of an app version
+// without it.
 func (e *Engine) readBack(ctx context.Context, chain []*acl.Version, rep *Report) error {
+	if err := e.readBackMissing(ctx, chain, rep); err != nil {
+		return err
+	}
+	return e.raiseSettled(ctx)
+}
+
+// raiseSettled raises settled_seq of the settled own streams that lack nothing
+// to their last segment. Settling left it below the first segment that counts
+// and that the history lacked (ownFiles.whole). Now the changes of every segment
+// are in the history or, for a void one, taken back, which need not happen again
+// after the next change of branch. While one segment is missing nothing is
+// raised: should it become void, its changes would be lost.
+func (e *Engine) raiseSettled(ctx context.Context) error {
+	_, err := e.DB.ExecContext(ctx, `UPDATE sync_streams AS s SET settled_seq = s.seq
+		WHERE s.device_id = ? AND s.own_checked = 1 AND s.settled_seq < s.seq AND NOT (`+missingOwn+`)`, e.self())
+	return err
+}
+
+// readBackMissing does the work of readBack.
+func (e *Engine) readBackMissing(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	missing, err := MissingOwnScopes(ctx, e.DB)
 	if err != nil || len(missing) == 0 {
 		return err

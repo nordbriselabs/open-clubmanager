@@ -976,7 +976,14 @@ reads them back:
   the restrictions above. A void segment whose changes were taken back into the
   outbox is not missing. Up to which `seq` that happened belongs to the restored
   data (`sync_streams.settled_seq`) and is not carried over from the replaced
-  database.
+  database. Settling sets it to the last segment before the first one that
+  counts and that the history lacks, also if it was higher: such a segment may be
+  void after the next change of branch, and its changes would then be passed
+  over. Once no own segment is missing any more, it is raised to the own
+  position, so that a void segment sent again long ago is not read once more: its
+  key may be gone by then, and a purge in it that was only noted would be sent
+  without a new confirmation. Both are local state; other devices see nothing of
+  it.
 
 Limits. The incomplete snapshot of an older app version stays in the folder as a
 valid file; nothing in the format marks it. It is no longer the newest one once
