@@ -475,7 +475,11 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 1, settled_seq = MAX(settled_seq, ?) WHERE device_id = ? AND scope = ?`,
+	// Lowered too: a segment that was void when it was settled may count now, and
+	// the history then lacks it and the void copy sent since. Should both be void
+	// after the next change of branch, their changes have to be read again. Once
+	// the first is read back, raiseSettled raises it.
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 1, settled_seq = ? WHERE device_id = ? AND scope = ?`,
 		o.files.whole, self, s); err != nil {
 		return false, err
 	}
