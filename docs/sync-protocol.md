@@ -609,8 +609,17 @@ In detail (issue #497):
     version has a higher epoch of the scope than the snapshot, or commits to
     another key for one of its epochs: that branch cannot have produced it. Such a
     snapshot is no S0 either, except as the device's own base if a replay had
-    proven it or the device wrote it itself. **Limit:** where the device knows no
-    lost version with the number a segment names, it cannot see this case.
+    proven it or the device wrote it itself. Having written a snapshot itself, here
+    and for its use without a replay, is enough only if every segment concerned
+    lies beyond the positions the device's state rests on
+    ([§15.1](#151-snapshots)): up to there it did not apply the segments itself.
+    The same limit holds for a base proven by a replay that rested on such
+    positions. **Limits:** where the device knows no lost version with the number a
+    segment names, it cannot see this case. The other way round, a device admitted
+    only on the selected chain has no right in the lost version. If one of its
+    segments names the same number, every later snapshot by others that covers it
+    needs the proof, although none may lack anything; without a replay such a
+    snapshot is not checkable.
   - **Writing snapshots.** While the newest snapshot cannot be checked, a new
     one is due until the folder holds a usable one of this device that names
     the current ACL version ([§15.1](#151-snapshots)). A device writes none that

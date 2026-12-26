@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -143,6 +146,126 @@ func TestBranchLeftSnapshotOmitsSegmentFileGone(t *testing.T) {
 	putBack()
 	if got := s.a.issueOf(paths[0]); got != snapInvalid {
 		t.Errorf("with the file: issue %d, want invalid", got)
+	}
+}
+
+// A device that joined with such a snapshot, for which only the approving
+// device vouched, writes none of its own: neither while a replay is impossible,
+// nor when it shows that the changes are missing.
+func TestJoinedWithOmittingSnapshotWritesNone(t *testing.T) {
+	t.Run("no replay", func(t *testing.T) { joinedWritesNone(t, false) })
+	t.Run("replay differs", func(t *testing.T) { joinedWritesNone(t, true) })
+}
+
+func joinedWritesNone(t *testing.T, replay bool) {
+	t.Helper()
+	s, paths, members := omitted(t)
+	s.a.sync()
+	streams := s.a.frontiers(core)
+	putBack := s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
+	e := newNode(t, "e", s.mem)
+	s.a.admitPinned(e, acl.RoleBoard, pinSnapshot(t, s.mem, &base{path: paths[0], hdr: &segment.SnapshotHeader{Streams: streams}}, nil))
+	e.sync()
+	var accepted string
+	if err := e.conn.QueryRow(`SELECT accepted FROM sync_scopes WHERE scope = ?`, core).Scan(&accepted); err != nil {
+		t.Fatal(err)
+	}
+	if accepted != baseUnproven || e.coreBase() != paths[0] || e.has(members[0]) || !e.has(members[1]) {
+		t.Fatalf("base %s (%s), members %v %v", e.coreBase(), accepted, e.has(members[0]), e.has(members[1]))
+	}
+	s.a.member(9, "After", "Joining")
+	s.a.sync()
+	// The ones a wrote meanwhile lack nothing: with them none would be due.
+	for _, p := range s.a.snapshotsBy(core, s.a.dev.ID) {
+		s.remove(p)
+	}
+	if replay {
+		putBack()
+	}
+	e.eng.SnapshotSegments = 1
+	if n := e.written(2); n != 0 {
+		t.Errorf("%d snapshots written", n)
+	}
+	e.eng.keys = map[keyRef][]byte{}
+	if due, err := e.eng.snapshotDue(ctx, e.club.Chain(), core); err != nil || !due {
+		t.Errorf("due %v, %v: nothing was tested", due, err)
+	}
+	if e.has(members[0]) || e.count(`SELECT COUNT(*) FROM members WHERE number = 9`) != 1 {
+		t.Error("the state is not the one to be tested")
+	}
+}
+
+// An own snapshot vouches only for what the device passed over itself: if its
+// state rests on a base that may lack changes, it needs a replay like any
+// other, and as the device's own base it is no S0.
+func TestOwnSnapshotOmittingBase(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		seq   int // of c's stream, up to which the state rests on its base
+		issue snapIssue
+	}{
+		{"segment in the base", 2, snapUnchecked},
+		{"segment after the base", 0, snapOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, paths, _ := omitted(t)
+			s.a.member(9, "After", "Fork")
+			s.a.sync()
+			own := (&voidClub{t: t, mem: s.mem}).ownSnapshot(s.a)
+			s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
+			raw, err := s.mem.Get(ctx, own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rests := fmt.Sprintf(`{%q:%d}`, s.c.dev.ID, c.seq)
+			s.a.exec(`UPDATE sync_scopes SET snapshot = ?, accepted = 'accepted', assumed = ? WHERE scope = ?`, paths[0], rests, core)
+			s.a.exec(`UPDATE sync_own_snapshots SET assumed = ? WHERE path = ?`, rests, own)
+			if got := s.a.issueOf(own); got != c.issue {
+				t.Errorf("own snapshot: issue %d, want %d", got, c.issue)
+			}
+			other, _ := s.a.sealSnapshot(core, hlcAt(time.Now(), 5), nil, s.a.frontiers(core))
+			for _, accepted := range []string{baseOwn, baseProven} {
+				s.a.exec(`UPDATE sync_scopes SET snapshot = ?, hash = ?, accepted = ?, assumed = ? WHERE scope = ?`, own, wire.Hash(raw), accepted, rests, core)
+				if got := s.a.issueOf(other); got != c.issue {
+					t.Errorf("replay from the %s base: issue %d, want %d", accepted, got, c.issue)
+				}
+			}
+		})
+	}
+}
+
+// A segment that counts on both branches, but with another clock epoch, makes a
+// snapshot over it need the replay too.
+func TestBranchLeftSnapshotOtherClockEpoch(t *testing.T) {
+	s, _, _ := epochClub(t)
+	syncAll(s.a, s.d)
+	path, _ := s.a.sealSnapshot(core, hlcAt(time.Now(), 5), nil, s.a.frontiers(core))
+	if got := s.d.issueOf(path); got != snapOK {
+		t.Errorf("issue %d, want none", got)
+	}
+	s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
+	if got := s.d.issueOf(path); got != snapUnchecked {
+		t.Errorf("without a replay: issue %d, want not checkable", got)
+	}
+}
+
+// What a checked segment names includes whether it holds a purge.
+func TestCheckSegmentNamesPurge(t *testing.T) {
+	openPurgeGate(t)
+	c := newVoidClub(t, acl.RoleBoard)
+	c.write("c")
+	raw := c.w.craft(craft{scope: core, seq: 2, prev: &c.hashes[0],
+		ops: []op.Op{purgeOp("members", map[string]any{"id": "m1"}, "0000019a1b2c-0002")}})
+	c.mem.Put(c.path(2), raw)
+	c.hashes = append(c.hashes, wire.Hash(raw))
+	c.a.sync()
+	c.a.eng.keys = map[keyRef][]byte{}
+	head := c.a.club.Head().ACL.Version
+	for i, hash := range c.hashes {
+		got, ok, err := c.a.eng.checkSegment(ctx, c.a.club.Chain(), segmentRef{c.w.dev.ID, core, uint64(i + 1), hash})
+		if want := (namedVersion{head, i == 1}); err != nil || !ok || !got.valid || got.named != want {
+			t.Errorf("segment %d: %+v, %v, %v, want %+v", i+1, got, ok, err, want)
+		}
 	}
 }
 

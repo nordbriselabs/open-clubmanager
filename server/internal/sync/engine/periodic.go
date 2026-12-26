@@ -485,7 +485,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		return false, err
 	}
 	next := &base{hash: "unwritten " + string(s) + string(id), state: state, settled: settled, hdr: &segment.SnapshotHeader{
-		DeviceID: e.self(), Scope: s, ACLVersion: head.ACL.Version, Streams: checked}}
+		DeviceID: e.self(), Scope: s, Epoch: head.Epochs[s], ACLVersion: head.ACL.Version, Streams: checked}}
 	issue, err := e.branchSnapshot(ctx, chain, next, snapUse{})
 	if err != nil || issue != snapOK {
 		return false, err

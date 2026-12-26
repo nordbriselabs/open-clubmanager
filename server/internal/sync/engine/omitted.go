@@ -22,16 +22,18 @@ type namedVersion struct {
 	purge bool
 }
 
-// mayOmit reports whether the snapshot with header h may stem from a known lost
-// branch on which a segment it covers did not count, or had another clock epoch,
+// mayOmit returns, by device, the seq of the lowest segment that the snapshot
+// with header h covers and whose changes it may lack: it may stem from a known
+// lost branch on which the segment did not count, or had another clock epoch,
 // although it counts under chain. cv is what coveredVoids found in all files it
 // covers; for a stream not read in full any version its device could write under
-// is taken as named. A segment that names a version number of which no lost
-// version is known shows nothing.
-func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, cv voidCover) (bool, error) {
+// is taken as named, from the first segment on. A segment that names a version
+// number of which no lost version is known shows nothing.
+func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, cv voidCover) (map[string]uint64, error) {
+	out := map[string]uint64{}
 	versions, err := e.lostACLs(ctx, chain)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, lost := range versions {
 		selected := versionAt(chain, lost.Version)
@@ -41,16 +43,19 @@ func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.S
 		for d := range h.Streams {
 			named := cv.named[d]
 			if slices.Contains(cv.unread, d) {
-				named = map[namedVersion]bool{{lost.Version, selected.IsAdmin(d)}: true}
+				named = map[namedVersion]uint64{{lost.Version, selected.IsAdmin(d)}: 1}
 			}
-			for n := range named {
-				if n.acl == lost.Version && countsOnlyIn(selected.ACL, lost, d, h.Scope, n.purge) {
-					return true, nil
+			for n, seq := range named {
+				if n.acl != lost.Version || !countsOnlyIn(selected.ACL, lost, d, h.Scope, n.purge) {
+					continue
+				}
+				if low, ok := out[d]; !ok || seq < low {
+					out[d] = seq
 				}
 			}
 		}
 	}
-	return false, nil
+	return out, nil
 }
 
 // mayStemFrom reports whether the snapshot with header h, which opens with the

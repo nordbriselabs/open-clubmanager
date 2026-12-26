@@ -300,8 +300,11 @@ therefore treated like one that covers a void segment if a segment it covers
 counts, but would not have, or with another clock epoch, under a known lost
 version with the number it names. This does not apply where the epochs and
 committed keys show that the snapshot cannot stem from that branch. So forks in
-which only keys differ cost no replay. **Limit:** a device that knows no lost
-version with that number cannot see the case.
+which only keys differ cost no replay. An own snapshot vouches here too only beyond
+the positions its state rests on. **Limits:** a device that knows no lost version
+with that number cannot see the case. And if a device admitted only on the selected
+chain wrote a segment naming that number, later snapshots over it by others need
+the replay although they lack nothing.
 
 - **The device's own verified position is no proof** once a void segment is
   covered, also if its file is gone and only the record shows it.

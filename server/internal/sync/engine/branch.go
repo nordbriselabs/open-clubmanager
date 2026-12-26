@@ -182,8 +182,9 @@ type streamCheck struct {
 	counts target
 	// voids are the void segments before invalid, in descending order.
 	voids []voidSegment
-	// named are the ACL versions the valid segments read name.
-	named map[namedVersion]bool
+	// named are the ACL versions the valid segments read name, each with the
+	// lowest seq that does.
+	named map[namedVersion]uint64
 	// stale holds, for the valid segments applied with another clock epoch than
 	// the selected chain gives them (§12), the right one by seq.
 	stale map[uint64]uint64
@@ -194,7 +195,7 @@ type streamCheck struct {
 // applied holds the clock epochs the segments were applied with, by seq, or
 // is nil.
 func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Scope, d string, seq uint64, hash string, stop uint64, applied map[uint64]uint64) (streamCheck, error) {
-	out := streamCheck{counts: target{seq: seq, hash: hash}, named: map[namedVersion]bool{}, stale: map[uint64]uint64{}}
+	out := streamCheck{counts: target{seq: seq, hash: hash}, named: map[namedVersion]uint64{}, stale: map[uint64]uint64{}}
 	for ; seq > stop; seq-- {
 		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
 		if err != nil || !ok {
@@ -203,7 +204,7 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 		before := target{seq: seq - 1, hash: c.prev}
 		switch {
 		case c.valid:
-			out.named[c.named] = true
+			out.named[c.named] = seq // the stream is read downwards
 			if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
 				out.stale[seq] = c.clockEpoch
 			}
@@ -255,7 +256,7 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	if err != nil || cv.invalid {
 		return snapInvalid, err
 	}
-	omits := false
+	var omits map[string]uint64
 	if forked {
 		if omits, err = e.mayOmit(ctx, chain, h, cv); err != nil {
 			return snapInvalid, err
@@ -264,12 +265,12 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	b.accepted, b.assumed = baseAccepted, assumedOf(h.Streams)
 	switch {
 	case use.s0:
-		if omits || len(cv.lowest) > 0 || len(cv.unread) > 0 {
+		if len(omits) > 0 || len(cv.lowest) > 0 || len(cv.unread) > 0 {
 			return snapUnchecked, nil
 		}
 		return snapOK, nil
 	case use.own != nil:
-		if omits && use.own.accepted != baseProven && use.own.accepted != baseOwn {
+		if len(omits) > 0 && ((use.own.accepted != baseProven && use.own.accepted != baseOwn) || !use.own.assumed.vouches(omits)) {
 			return snapUnchecked, nil
 		}
 		if len(cv.lowest) > 0 && (use.own.accepted != baseProven || !use.own.assumed.vouches(cv.lowest)) {
@@ -286,7 +287,7 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 			return snapInvalid, err
 		}
 	}
-	if mine && rests.vouches(cv.lowest) {
+	if mine && rests.vouches(cv.lowest) && rests.vouches(omits) {
 		b.accepted, b.assumed = baseOwn, rests
 		return snapOK, nil
 	}
@@ -300,7 +301,7 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 			return snapUnchecked, nil
 		}
 	}
-	if len(cv.lowest) == 0 && !omits {
+	if len(cv.lowest) == 0 && len(omits) == 0 {
 		return snapOK, nil
 	}
 	p, err := e.proveSnapshot(ctx, chain, b)
@@ -317,8 +318,8 @@ type voidCover struct {
 	// unread are the devices whose segments should all be read, but could not.
 	unread []string
 	// named are the ACL versions the valid segments of each stream read in full
-	// name.
-	named map[string]map[namedVersion]bool
+	// name (streamCheck.named).
+	named map[string]map[namedVersion]uint64
 }
 
 func (c *voidCover) add(d string, seq uint64) {
@@ -331,7 +332,7 @@ func (c *voidCover) add(d string, seq uint64) {
 // covers: with all set in all of their files, otherwise in the one at each
 // frontier. For a stream not read in full the records count too.
 func (e *Engine) coveredVoids(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, all bool) (voidCover, error) {
-	out := voidCover{lowest: map[string]uint64{}, named: map[string]map[namedVersion]bool{}}
+	out := voidCover{lowest: map[string]uint64{}, named: map[string]map[namedVersion]uint64{}}
 	runs, err := voidRuns(ctx, e.DB, h.Scope)
 	if err != nil {
 		return out, err
