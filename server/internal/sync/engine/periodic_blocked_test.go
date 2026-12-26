@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,7 +13,9 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
 // The tests of this file cover periodic snapshots while a stream is stopped by
@@ -288,14 +291,84 @@ func TestPeriodicSnapshotStillStopped(t *testing.T) {
 			t.Errorf("the planted stream is %s", st)
 		}
 	})
-	t.Run("fork within the stream", func(t *testing.T) {
+	t.Run("prev names another segment", func(t *testing.T) {
+		s, _, _ := aboveHead(t)
+		s.b.sync()
+		c := s.c.dev.ID
+		if ok, err := s.b.heldByLostBranch(c); err != nil || !ok {
+			t.Fatalf("with the stream as it is: %v, %v", ok, err)
+		}
+		// The first segment of a stream names none before it. As if b had
+		// verified another stream of c than the one this file starts.
+		other := strings.Repeat("0", 64)
+		s.b.exec(`UPDATE sync_streams SET hash = ? WHERE device_id = ? AND scope = ?`, other, c, core)
+		if ok, err := s.b.heldByLostBranch(c); err != nil || ok {
+			t.Errorf("a first segment passed over after another one: %v, %v", ok, err)
+		}
+
+		// c, which has not heard of the decision, writes a second segment on
+		// the lost branch. With b at the first one, the second is the held file.
+		s.c.member(3, "Second", "Segment")
+		if _, err := s.c.eng.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := s.mem.Get(ctx, layout.SegmentPath(c, core, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := segment.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := `UPDATE sync_streams SET seq = 1, hash = ? WHERE device_id = ? AND scope = ?`
+		s.b.exec(at, first.Hash(), c, core)
+		if ok, err := s.b.heldByLostBranch(c); err != nil || !ok {
+			t.Fatalf("the second segment after the first: %v, %v", ok, err)
+		}
+		// A fork within the stream: b holds another first segment than the one
+		// c's second names.
+		s.b.exec(at, other, c, core)
+		if ok, err := s.b.heldByLostBranch(c); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
+		}
+	})
+	t.Run("file above the size limit", func(t *testing.T) {
+		s, x, _ := onlyThere(t)
+		s.a.sync()
+		if ok, err := s.a.heldByLostBranch(x.dev.ID); err != nil || !ok {
+			t.Fatalf("with the file as it is: %v, %v", ok, err)
+		}
+		path := layout.SegmentPath(x.dev.ID, core, 1)
+		raw, err := s.mem.Get(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// x's segment with bytes after it, one more than a segment may have.
+		s.mem.Put(path, append(slices.Clone(raw), make([]byte, segment.MaxFile+1-len(raw))...))
+		tr := &readsOf{Transport: s.mem, path: path}
+		s.a.tr = tr
+		s.a.eng = New(s.a.conn, s.a.club, s.a.tr)
+		if ok, err := s.a.heldByLostBranch(x.dev.ID); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
+		}
+		// The file is not read beyond the size of a segment.
+		if tr.whole != 0 || !slices.Equal(tr.limits, []int64{segment.MaxFile}) {
+			t.Errorf("%d reads without a limit, limits %v, want one read of at most %d bytes", tr.whole, tr.limits, segment.MaxFile)
+		}
+		if n := due(s); n != 0 {
+			t.Errorf("%d snapshots", n)
+		}
+	})
+	t.Run("seq of another place", func(t *testing.T) {
 		s, _, _ := aboveHead(t)
 		s.b.sync()
 		if ok, err := s.b.heldByLostBranch(s.c.dev.ID); err != nil || !ok {
 			t.Fatalf("with the stream as it is: %v, %v", ok, err)
 		}
-		// As if b held c's stream at another segment than the one c's next names.
-		s.b.exec(`UPDATE sync_streams SET seq = 1, hash = ? WHERE device_id = ? AND scope = ?`, strings.Repeat("0", 64), s.c.dev.ID, core)
+		// As if b's position in c's stream were one further, with nothing else
+		// changed: the file at the next place is c's first one again, which
+		// fits in all but the place it names.
+		s.b.exec(`UPDATE sync_streams SET seq = 1 WHERE device_id = ? AND scope = ?`, s.c.dev.ID, core)
 		raw, err := s.mem.Get(ctx, layout.SegmentPath(s.c.dev.ID, core, 1))
 		if err != nil {
 			t.Fatal(err)
@@ -318,14 +391,49 @@ func TestPeriodicSnapshotStillStopped(t *testing.T) {
 			t.Errorf("passed over: %v, %v", ok, err)
 		}
 	})
-	t.Run("epoch the lost version does not have", func(t *testing.T) {
+	t.Run("no lost version with that number", func(t *testing.T) {
 		s, _, top := aboveHead(t)
 		s.b.sync()
-		// As if the version b knows had another epoch than the segment names: it
-		// does not explain the segment then.
+		// As if b had never stored the version the segment names: nothing
+		// explains the segment then.
 		s.b.exec(`DELETE FROM sync_acl_branches WHERE version = ?`, top)
 		if ok, err := s.b.heldByLostBranch(s.c.dev.ID); err != nil || ok {
 			t.Errorf("passed over without a version %d: %v, %v", top, ok, err)
+		}
+	})
+	t.Run("lost version without the write right", func(t *testing.T) {
+		s, _, _ := aboveHead(t)
+		s.b.sync()
+		c := s.c.dev.ID
+		if ok, err := s.b.heldByLostBranch(c); err != nil || !ok {
+			t.Fatalf("with the versions as they are: %v, %v", ok, err)
+		}
+		// As if c had been a coach on the lost branch too: listed there with the
+		// key that signed the segment, but without rw on members.core.
+		s.b.alterLost(func(a *acl.ACL) {
+			if !a.Perm(c, core).CanWrite() {
+				t.Fatalf("version %d gives c %q", a.Version, a.Perm(c, core))
+			}
+			a.Device(c).Role = acl.RoleCoach
+			if p := a.Perm(c, core); p == "" || p.CanWrite() {
+				t.Fatalf("a coach has %q on members.core", p)
+			}
+		})
+		if ok, err := s.b.heldByLostBranch(c); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
+		}
+	})
+	t.Run("lost version with another epoch", func(t *testing.T) {
+		s, _, _ := aboveHead(t)
+		s.b.sync()
+		if ok, err := s.b.heldByLostBranch(s.c.dev.ID); err != nil || !ok {
+			t.Fatalf("with the versions as they are: %v, %v", ok, err)
+		}
+		// As if the lost branch had rotated the key of the scope: the epoch the
+		// segment header names is not the one of the version it names.
+		s.b.alterLost(func(a *acl.ACL) { a.Epochs[core]++ })
+		if ok, err := s.b.heldByLostBranch(s.c.dev.ID); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
 		}
 	})
 	t.Run("judged under the selected chain", func(t *testing.T) {
@@ -341,21 +449,135 @@ func TestPeriodicSnapshotStillStopped(t *testing.T) {
 			t.Errorf("passed over: %v, %v", ok, err)
 		}
 	})
-	t.Run("cancelled", func(t *testing.T) {
+	t.Run("quarantined stream of a device the head lists", func(t *testing.T) {
+		s, _, top := aboveHead(t)
+		s.b.sync()
+		c := s.c.dev.ID
+		if ok, err := s.b.heldByLostBranch(c); err != nil || !ok {
+			t.Fatalf("while the version lies above the head: %v, %v", ok, err)
+		}
+		// The selected chain reaches the version the segment names, with c
+		// active in it: the chain judges the segment now. As if b had put the
+		// stream into quarantine, which pullStream does not look at again.
+		for s.a.club.Head().ACL.Version < top {
+			if _, err := s.unchanged(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.b.exec(`UPDATE sync_streams SET status = ? WHERE device_id = ? AND scope = ?`, StatusQuarantined, c, core)
+		if ok, err := s.b.heldByLostBranch(c); err != nil || ok {
+			t.Errorf("passed over: %v, %v", ok, err)
+		}
+		if head := s.b.club.Head(); head.ACL.Version < top || !head.ACL.Perm(c, core).CanWrite() {
+			t.Fatalf("b's head is version %d, c has %q there", head.ACL.Version, head.ACL.Perm(c, core))
+		}
+		s.remove(s.a.initialSnapshot(core))
+		if n := s.b.written(DefaultMaxAttempts + 1); n != 0 {
+			t.Errorf("%d snapshots", n)
+		}
+		if st, seq := s.b.stream(c, core); st != StatusQuarantined || seq != 0 {
+			t.Fatalf("c's stream is %s at %d", st, seq)
+		}
+	})
+	t.Run("cancelled while reading", func(t *testing.T) {
 		s, x, _ := onlyThere(t)
 		s.a.sync()
-		stopped, cancel := context.WithCancel(ctx)
-		cancel()
 		lost, err := s.a.eng.lostACLs(ctx, s.a.club.Chain())
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.a.tr = &getFails{Transport: s.mem, fail: layout.SegmentPath(x.dev.ID, core, 1)}
+		// The context ends in the read of the held file, not before: everything
+		// up to it has run.
+		reading, cancel := context.WithCancel(ctx)
+		defer cancel()
+		tr := &cancelsGet{Transport: s.mem, path: layout.SegmentPath(x.dev.ID, core, 1), cancel: cancel}
+		s.a.tr = tr
 		s.a.eng = New(s.a.conn, s.a.club, s.a.tr)
-		if ok, err := s.a.eng.heldByLostBranch(stopped, s.a.club.Chain(), lost, core, x.dev.ID); ok || err == nil {
+		ok, err := s.a.eng.heldByLostBranch(reading, s.a.club.Chain(), lost, core, x.dev.ID)
+		if ok || !errors.Is(err, context.Canceled) {
 			t.Errorf("passed over: %v, %v", ok, err)
 		}
+		if tr.reads != 1 {
+			t.Errorf("%d reads of the held file", tr.reads)
+		}
 	})
+}
+
+// readsOf records how the file at path is read: whole, or up to which limits.
+type readsOf struct {
+	transport.Transport
+	path   string
+	whole  int
+	limits []int64
+}
+
+func (r *readsOf) Get(ctx context.Context, path string) ([]byte, error) {
+	if path == r.path {
+		r.whole++
+	}
+	return r.Transport.Get(ctx, path)
+}
+
+func (r *readsOf) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if path == r.path {
+		r.limits = append(r.limits, limit)
+	}
+	return r.Transport.GetLimited(ctx, path, limit)
+}
+
+// cancelsGet ends the context of the caller while the file at path is read.
+type cancelsGet struct {
+	transport.Transport
+	path   string
+	cancel func()
+	reads  int
+}
+
+func (c *cancelsGet) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if path != c.path {
+		return c.Transport.GetLimited(ctx, path, limit)
+	}
+	c.reads++
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+// alterLost rewrites the versions of the ACL n knows outside its chain, as if
+// the lost branch had said something else.
+func (n *node) alterLost(fn func(*acl.ACL)) {
+	n.t.Helper()
+	rows, err := n.conn.Query(`SELECT hash, body FROM sync_acl_branches WHERE hash NOT IN (SELECT hash FROM sync_acl)`)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	bodies := map[string][]byte{}
+	for rows.Next() {
+		var hash string
+		var body []byte
+		if err := rows.Scan(&hash, &body); err != nil {
+			n.t.Fatal(err)
+		}
+		bodies[hash] = body
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(bodies) == 0 {
+		n.t.Fatalf("%d versions outside the chain: %v", len(bodies), err)
+	}
+	for hash, body := range bodies {
+		var a acl.ACL
+		if err := wire.DecodeStrict(body, &a); err != nil {
+			n.t.Fatal(err)
+		}
+		fn(&a)
+		raw, err := json.Marshal(&a)
+		if err != nil {
+			n.t.Fatal(err)
+		}
+		n.exec(`UPDATE sync_acl_branches SET body = ? WHERE hash = ?`, raw, hash)
+	}
+	lost, err := n.eng.lostACLs(ctx, n.club.Chain())
+	if err != nil || len(lost) != len(bodies) {
+		n.t.Fatalf("%d of %d altered versions can be read: %v", len(lost), len(bodies), err)
+	}
 }
 
 // heldByLostBranch asks n's engine about the stream of device of members.core.
