@@ -566,7 +566,9 @@ from it would be long over on the first start with a right clock. On every start
   (`otherDatabase` in `copyorigin.go`), all copies without a deadline stay as they
   are, for both databases. The database itself, a link, journal files, files a
   restore moved aside and copies with that ending count; a file that is not an
-  SQLite database, like `club.xlsx`, does not. Once the folder shows no other
+  SQLite database, like `club.xlsx`, does not. One named like a database (no
+  ending, `.db`, `.db3`, `.sqlite`, `.sqlite3`) always counts: if it is damaged,
+  a copy can be all that is left of its data. Once the folder shows no other
   database any more, the 30 days begin. **Limit:** if another database was moved
   away with all these files, nothing tells that a copy was one of it.
 

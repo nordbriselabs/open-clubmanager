@@ -92,17 +92,24 @@ func TestTracesOfAnotherDatabase(t *testing.T) {
 		"club.sqlite.restore-old":          {sqliteHead, true},
 		"club.sqlite.restore-old-wal":      {"x", true},
 		"club.sqlite.restore-old-" + stamp: {"x", true},
-		"club.sqlite.restore-failed-" + stamp + "-wal":   {"x", true},
-		"club.pre-restore-" + stamp + ".sqlite":          {"x", true},
-		"club-vor-beitritt-" + stamp + ".sqlite":         {"x", true},
-		"club.pre-migration-v00017-" + stamp + ".sqlite": {"x", true},
-		"club.xlsx":                                  {"no database", false},
-		"other.sqlite":                               {sqliteHead, false},
-		"clubs.sqlite":                               {sqliteHead, false},
-		"club.db.bak":                                {sqliteHead, false},
-		"club.db.restore-old-" + stamp:               {"x", false},
-		"club.db.discarded-restore-" + stamp:         {"x", false},
-		"club.pre-restore-" + stamp + ".db":          {"x", false},
+		"club.sqlite.restore-failed-" + stamp + "-wal":               {"x", true},
+		"club.pre-restore-" + stamp + ".sqlite":                      {"x", true},
+		"club-vor-beitritt-" + stamp + ".sqlite":                     {"x", true},
+		"club.pre-migration-v00017-" + stamp + ".sqlite":             {"x", true},
+		"club.pre-migration-v00017-" + stamp + ".sqlite.tmp-journal": {"x", true},
+		"club.pre-migration-v00017-" + stamp + "-2":                  {"x", true},
+		"club.pre-migration-v00017-" + stamp + ".db.tmp":             {"x", false},
+		"club.pre-migration-v00017-" + stamp + "-2.db.tmp-wal":       {"x", false},
+		"club.db3":                           {"damaged database", true},
+		"club.SQLITE3":                       {"damaged database", true},
+		"club.csv":                           {"no database", false},
+		"club.xlsx":                          {"no database", false},
+		"other.sqlite":                       {sqliteHead, false},
+		"clubs.sqlite":                       {sqliteHead, false},
+		"club.db.bak":                        {sqliteHead, false},
+		"club.db.restore-old-" + stamp:       {"x", false},
+		"club.db.discarded-restore-" + stamp: {"x", false},
+		"club.pre-restore-" + stamp + ".db":  {"x", false},
 		"club.pre-migration-v00017-" + stamp + ".db": {"x", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +124,53 @@ func TestTracesOfAnotherDatabase(t *testing.T) {
 				want = old
 			}
 			mustHold(t, dir, map[string]string{want: "data", name: c.content})
+		})
+	}
+}
+
+// A second database whose file is damaged is still one: the copies can be the only
+// readable version of its data, so no start may delete them.
+func TestCopiesStayNextToDamagedDatabase(t *testing.T) {
+	for _, name := range []string{"club.sqlite", "club.sqlite3", "club"} {
+		t.Run(name, func(t *testing.T) {
+			dir, dbPath, conn := expiryEnv(t)
+			files := map[string]string{name: "\x00\x00 damaged database"}
+			for _, label := range clubCopyLabels {
+				files[oldClubCopyName(label, daysAgo(400))] = label
+			}
+			writeCopies(t, dir, files)
+
+			for i := range 3 {
+				RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow.Add(time.Duration(i)*2*preRestoreRetention))
+			}
+
+			mustHold(t, dir, files)
+		})
+	}
+}
+
+// The backups of a database without an ending are its own, not those of one named
+// after their milliseconds: its copies get their deadline next to them.
+func TestOwnBackupsOfDatabaseWithoutEnding(t *testing.T) {
+	stamp := daysAgo(3).Format(copyStampLayout)
+	for _, backup := range []string{
+		"club.pre-migration-v00017-" + stamp,
+		"club.pre-migration-v00017-" + stamp + "-2",
+		"club.pre-migration-v00017-" + stamp + ".tmp",
+		"club.pre-migration-v00017-" + stamp + ".tmp-journal",
+		"club.pre-migration-v00017-" + daysAgo(3).Format(dbpkg.UndatedCopyStampLayout),
+		"club.pre-restore-" + stamp,
+	} {
+		t.Run(backup, func(t *testing.T) {
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "club")
+			conn := openAt(t, dbPath)
+			writeCopies(t, dir, map[string]string{backup: "x", oldClubCopyName("vor-beitritt", daysAgo(400)): "data"})
+
+			RemoveExpiredCopies(context.Background(), conn, dbPath, expiryNow)
+
+			mustHold(t, dir, map[string]string{backup: "x", "club-vor-beitritt-" + expiryNow.Format(copyStampLayout): "data"})
+			assertGone(t, dir, oldClubCopyName("vor-beitritt", daysAgo(400)))
 		})
 	}
 }
