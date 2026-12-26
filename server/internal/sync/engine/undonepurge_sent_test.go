@@ -337,10 +337,18 @@ func TestTakenBackNewRow(t *testing.T) {
 	}
 }
 
-// If the segment of a void change does not open with a key of the selected
-// chain, only the history holds the change. It goes back unmarked: no rebuild
-// waits for a file that cannot help.
+// If the segment of a void change opens neither with a key of the selected chain
+// nor with one of the lost branch, only the history holds the change. It goes
+// back unmarked: no rebuild waits for a file that cannot help. With the key the
+// entry names the segment.
 func TestTakenBackChangeOfUnreadableSegment(t *testing.T) {
+	for name, key := range map[string]bool{"no key": false, "key of the lost branch": true} {
+		t.Run(name, func(t *testing.T) { testUnreadableSegment(t, key) })
+	}
+}
+
+func testUnreadableSegment(t *testing.T, key bool) {
+	t.Helper()
 	s := newBranchClub(t, acl.RoleCoach)
 	before := s.b.club.Head().ACL.Version
 	if _, err := s.b.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
@@ -350,8 +358,13 @@ func TestTakenBackChangeOfUnreadableSegment(t *testing.T) {
 	member := s.b.member(2, "Other", "Key").ID
 	s.b.sync()
 	s.choose(s.b.club.Chain()[before:], func() (*acl.Version, error) { return s.a.lowerRole(s.b, acl.RoleCoach), nil })
+	marked := s.b.unsent
+	if !key {
+		s.dropKey(s.b, 2)
+		marked = func() int { return 0 }
+	}
 	s.b.sync()
-	if !s.b.settled() || s.b.unsent() == 0 || !s.b.has(member) || s.b.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 0`) != 0 {
+	if !s.b.settled() || s.b.unsent() == 0 || !s.b.has(member) || s.b.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 0`) != marked() {
 		t.Errorf("settled %v, outbox %s", s.b.settled(), s.b.rows(`SELECT taken_back, op FROM sync_outbox`))
 	}
 }

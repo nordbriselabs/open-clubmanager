@@ -1433,6 +1433,18 @@ components:
             on this device and are sent once it may change the area again
             (docs/sync-protocol.md §8.3).
           items: { $ref: '#/components/schemas/UnsentArea' }
+        missingOwnKeys:
+          type: array
+          description: |
+            Keys (`MISSING_KEY`) this device lacks to read back changes it sent
+            itself before its database was restored, if the recovery kit chose
+            another branch of the access list since (docs/sync-protocol.md
+            §8.3). The areas are incomplete until then; nothing is dropped. The
+            way out: bring this device's key file in `folder` back from the
+            bin or version history of the storage location. If it is gone for
+            good, make a backup, admit the device again and enter the missing
+            changes by hand. Empty again after a restart until the next sync.
+          items: { $ref: '#/components/schemas/MissingOwnKey' }
         writeLosses:
           type: array
           description: |
@@ -1445,7 +1457,7 @@ components:
             then. An empty list does not mean that all devices can be trusted:
             one that keeps its write access is not listed.
           items: { $ref: '#/components/schemas/DeviceWriteLoss' }
-      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns, undonePurges, unsentAreas]
+      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns, undonePurges, unsentAreas, missingOwnKeys]
     AccessListFork:
       type: object
       description: |
@@ -1677,6 +1689,13 @@ components:
         scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
         changes: { type: integer, description: Number of changes that wait. }
       required: [scope, changes]
+    MissingOwnKey:
+      type: object
+      properties:
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        epoch: { type: integer, format: int64, description: Epoch of the key. }
+        folder: { type: string, description: 'Folder of its files, relative to the storage location.' }
+      required: [scope, epoch, folder]
     VoidRun:
       type: object
       description: |

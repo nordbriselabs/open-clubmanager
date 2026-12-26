@@ -175,6 +175,43 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 	return errors.Join(errs...)
 }
 
+// LostKey returns the key of epoch e of scope s that check commits to, from
+// this device's keys and drafts or its own files in the folder, or
+// ErrMissingKey. check is an entry of key_checks on a branch of the access list
+// the root key decided against. The key is only for reading this device's own
+// segments from there (ADR 0010, section 2), never for those of others and never
+// for writing: a device that was revoked since may have it.
+//
+// Any other error means that the key may be there but cannot be read now. It
+// needs no lock: what it uses never changes after Open.
+func (c *Club) LostKey(ctx context.Context, s db.Scope, e uint64, check string) ([]byte, error) {
+	var have [][]byte
+	if err := scanAll(ctx, c.db, `SELECT wrapped FROM sync_keys WHERE scope = ?1 AND epoch = ?2
+		UNION ALL SELECT wrapped FROM sync_key_drafts WHERE scope = ?1 AND epoch = ?2`, func(r scanner) error {
+		var w []byte
+		if err := r.Scan(&w); err != nil {
+			return err
+		}
+		have = append(have, w)
+		return nil
+	}, s, e); err != nil {
+		return nil, err
+	}
+	for _, w := range have {
+		if c.verifyWrapped(w, s, e, check) == nil {
+			return keys.Unwrap(w, c.dev.Age)
+		}
+	}
+	w, err := c.fetchKey(ctx, s, e, c.dev.ID, check, func(w []byte) error { return c.verifyWrapped(w, s, e, check) })
+	if errors.Is(err, transport.ErrNotExist) || errors.Is(err, errWrongKey) {
+		return nil, fmt.Errorf("%w: %s epoch %d of another branch", ErrMissingKey, s, e)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return keys.Unwrap(w, c.dev.Age)
+}
+
 // parkKey keeps a wrapped key of another branch that sync_keys and
 // sync_key_drafts have no room for: as this device's copy in the folder,
 // where fetchKey finds it if the root key selects that branch again. A key

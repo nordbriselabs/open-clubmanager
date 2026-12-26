@@ -650,6 +650,28 @@ In detail (issue #497):
     purge that counts erased stay erased, also while that purge waits for its row
     after a rebuild; values erased only by a purge of the lost branch come from
     the segment itself. No file is changed and no `seq` skipped or used again.
+  - **Reading own segments.** The device opens an own segment with the key of the
+    selected chain. If that does not open it, or the device lacks it, it uses a
+    key that `key_checks` of a version in `sync_acl_branches` commits to: from
+    `sync_keys` or `sync_key_drafts`, or from its own files under
+    `keys/<scope>/<epoch>/`. Such a key MUST NOT be used for segments of other
+    devices or for writing, and it changes no verdict: whether a segment counts
+    follows from the selected chain alone.
+  - **Changes the history lacks** (after a restore). They are taken from the void
+    segment, applied to the local data and put into the outbox. Their clock epoch
+    before the next rule is that of the version of the lost branch the segment
+    names, if it gives the device `rw` and commits to the key; of several the
+    lowest, and without one that of the selected version with this number. If the
+    segment does not open because a key is missing, the stream is not settled,
+    the scope is incomplete, and the sync status names scope, epoch and folder of
+    the key (`missingOwnKeys`, for `MISSING_KEY`). The way out is to bring the
+    device's key file back from the bin or version history of the folder, or else
+    a new admission with a backup made before. If a key file is there but cannot
+    be read, the device waits without naming it.
+  - **Changes the history holds** do not wait for a key. If the segment does not
+    open because the key of an epoch the selected chain uses is missing, maybe
+    for good, they go back into the outbox from the history, and the entry names
+    the segment as below, since the key may still arrive.
   - **Clock epochs** ([§12](#12-hybrid-logical-clock)). Changes in own segments
     that count get the clock epoch of the version the segment names in the
     selected chain. A change that goes back into the outbox, and one that already
@@ -700,8 +722,9 @@ In detail (issue #497):
     columns a new row cannot exist without, if they were sent with the erased
     value, and purged columns of a change whose void segment no key of the
     selected chain opens (the chain does not use its epoch, or has another key
-    for it). Nothing waits for that: the change counts as never sent, with what is
-    left of it, and an empty entry is removed.
+    for it), if the device has no key of a lost branch for it either. Nothing
+    waits for that: the change counts as never sent, with what is left of it, and
+    an empty entry is removed.
   - **Deletions to repeat.** The device stores table and key of the row of each
     own purge it left out, never a value (`sync_undone_purges`). An admin device
     does the same for each row that was erased before the rebuild after it left
@@ -734,10 +757,11 @@ In detail (issue #497):
   - A device MUST NOT write an op with `purge` unless it has `rw` on `admin` in
     the version the segment names, as the whole segment would be void, and in the
     head. The op stays in the outbox.
-- **Implementation status.** A stream is not settled yet if the history lacks the
-  changes of a void segment (after a restore; reading it with a key of the lost
-  branch is not implemented), or if one of its files is missing or names a
-  version above the head. A purge that was never sent still waits in the outbox
+- **Implementation status.** A stream is not settled if the history lacks the
+  changes of a void segment and there is no key for it, if the key the selected
+  chain has for a segment written with `rw` and the right epoch is missing (then
+  it is not known whether it counts), or if one of its files is missing or names
+  a version above the head. A purge that was never sent still waits in the outbox
   of a device that is no admin any more, and would be sent if it becomes one
   again. The user interface does not show `undonePurges` yet. Also not
   implemented: raising the chain with the kit (ADR 0010, section 3), the way out

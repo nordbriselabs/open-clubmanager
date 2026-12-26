@@ -65,6 +65,13 @@ Oben in der Kopfzeile zeigt ein Symbol den Stand der Zusammenarbeit:
 !!! danger "„Der Datenaustausch steht, weil es mehrere Gerätelisten gibt“"
     Diese Sicherheitswarnung sehen alle Geräte. Ihr könnt weiterarbeiten, und jedes Gerät behält seine Änderungen. Ausgetauscht wird erst wieder, wenn jemand mit dem Notfallschlüssel entschieden hat, welche Liste gilt: [So geht ihr vor](notfallschluessel.md#mehrere-geratelisten-der-datenaustausch-steht).
 
+!!! warning "„Nach dem Einspielen einer Sicherung fehlen hier frühere Änderungen von diesem Gerät“"
+    Die Meldung kommt nur, wenn du eine [Sicherung eingespielt](../funktionen/einstellungen.md#sicherung-einspielen) hast und jemand mit dem [Notfallschlüssel](notfallschluessel.md) zwischen mehreren Gerätelisten entschieden hat. Deine früheren Änderungen liegen noch verschlüsselt im Ordner, aber die Schlüsseldatei dazu fehlt. Es wird nichts gelöscht, und du kannst weiterarbeiten.
+
+    1. **Hol die Schlüsseldatei zurück.** Öffne beim Cloud-Anbieter den Papierkorb oder Versionsverlauf und stelle gelöschte Dateien aus dem Ordner wieder her, den die Meldung nennt. Beim nächsten Abgleich kommen die Änderungen von selbst zurück und gehen an die anderen.
+    2. **Ist die Datei nicht mehr da,** hast du vielleicht noch eine neuere Sicherung oder die [Kopie von vor dem Einspielen](../funktionen/einstellungen.md#automatisch-angelegte-kopien). Mach zuerst eine Sicherung vom jetzigen Stand und spiele dann die neuere ein.
+    3. **Hilft beides nicht,** mach eine Sicherung, lass das Gerät [entfernen](personen-geraete.md#gerat-entfernen) und [tritt neu bei](beitreten.md). Die fehlenden Änderungen musst du danach noch einmal eintragen, ebenso eigene Änderungen, die noch nicht bei den anderen angekommen sind.
+
 Mit **Jetzt synchronisieren** stößt du den Austausch sofort an.
 
 !!! info "Wie schnell kommen Änderungen an?"

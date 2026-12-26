@@ -10,7 +10,6 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
@@ -616,8 +615,8 @@ type ownSent struct {
 	// By segment, as a change that was sent again may have lost columns to a purge
 	// since: only the segment sync_outbox.taken_from names has all of it.
 	at map[ownRef]op.Op
-	// read are the segments at holds the ops of, or for which no key of the
-	// selected chain will ever do. The others may be readable later.
+	// read are the segments at holds the ops of, or which no key will ever open
+	// (ownContent.final). The others may be readable later.
 	read map[uint64]bool
 }
 
@@ -643,14 +642,14 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 		if !ok {
 			return out, nil
 		}
-		ops, known, err := e.openOps(ctx, chain, s, raw)
+		c, err := e.openOwn(ctx, chain, s, raw)
 		if err != nil {
 			return out, err
 		}
-		for _, o := range ops {
+		for _, o := range c.ops {
 			out.at[ownRef{seq, o.HLC}] = o
 		}
-		if known {
+		if c.final {
 			out.read[seq] = true
 		}
 		if prev == "" {
@@ -659,39 +658,6 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 		hash = prev
 	}
 	return out, nil
-}
-
-// openOps returns the ops of the own segment raw of scope s. known tells that the
-// answer is final: without ops, no key of the selected chain opens it. It is
-// not while this device lacks the key of an epoch the chain uses.
-func (e *Engine) openOps(ctx context.Context, chain []*acl.Version, s db.Scope, raw []byte) (ops []op.Op, known bool, err error) {
-	f, err := segment.Parse(raw)
-	if err != nil {
-		return nil, false, nil
-	}
-	h, err := f.SegmentHeader()
-	if err != nil {
-		return nil, false, nil
-	}
-	key, err := e.key(ctx, s, h.Epoch)
-	if err != nil {
-		return nil, false, err
-	}
-	if key == nil {
-		// If the chain does not use the epoch, the key is one of another branch.
-		return nil, club.SkippedEpoch(chain, s, h.Epoch), nil
-	}
-	plain, err := f.Open(key, h.Nonce)
-	if errors.Is(err, segment.ErrDecrypt) {
-		return nil, true, nil // another branch had another key for this epoch
-	}
-	if err != nil {
-		return nil, false, nil
-	}
-	if ops, err = segment.DecodeOps(plain); err != nil {
-		return nil, false, nil
-	}
-	return ops, true, nil
 }
 
 // purgeWaits is the condition that a purge of the row of the entry h of

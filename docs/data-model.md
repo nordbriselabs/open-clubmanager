@@ -271,16 +271,21 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 | --- | --- | --- | --- | --- |
 | A final erasure of its row is applied | loses the columns; removed if none is left | 2, or 3 if none is left | 2, or 3 if none is left | 3 |
 | What it holds was sent | removed | removed | 3 | is never sent |
-| The segment it was sent in becomes void | new entry: 1, or 0 if no key of the chain opens the segment | the same | the same as for 3 | replaced by what was sent: 2, or 3 if nothing is left, or 1 if it is the whole change and no erasure applies; `taken_from` stays |
+| The segment it was sent in becomes void | new entry: 1, or 0 if no key will open the segment (below) | the same | the same as for 3 | replaced by what was sent: 2, or 3 if nothing is left, or 1 if it is the whole change and no erasure applies; `taken_from` stays |
 | Rebuild, an erasure of the row counts | as if applied | as if applied | 2 | 3, or 2 with the columns it does not take (sent again, no effect) |
 | Rebuild, none counts, void segment read | 0 | 1 | 1 | 1 |
 | Rebuild, none counts, its file or a key the chain uses is missing now | 0 | 1 | the rebuild waits, nothing changes | the rebuild waits, nothing changes |
-| Rebuild, none counts, no key of the chain opens it | 0 | 1 | 0 with what is left | removed |
+| Rebuild, none counts, no key will open it | 0 | 1 | 0 with what is left | removed |
 | Restore of a backup | as in the backup, then the stream is settled again: 1 if a void segment holds the change; removed once a segment that counts and holds it is read back | as in the backup; removed once a segment that counts and holds it is read back | as in the backup; 3 once a segment that counts and holds the rest is read back | as in the backup |
 
-While a purge waits for its row it counts as well. If a restored history lacks
-the changes of a void segment, the stream is not settled and nothing of it goes
-back (`docs/sync-protocol.md` §8.3).
+While a purge waits for its row it counts as well. An own segment is read with the
+key of the chain, or else with one a lost branch commits to. No key will open it
+if neither does and the chain does not use its epoch or has another key for it. If
+only the key of an epoch the chain uses is missing, a change the history holds
+goes back as 1 and names the segment. If a restored history lacks the changes of a
+void segment, they come from the segment and are applied to the synced tables in
+the same transaction. If that does not open, the stream is not settled, nothing of
+it goes back, and the sync status names the key (`docs/sync-protocol.md` §8.3).
 
 Rows that existed before this bookkeeping (or were imported from a legacy
 database) have no field clocks and no outbox entries. Creating a club gives

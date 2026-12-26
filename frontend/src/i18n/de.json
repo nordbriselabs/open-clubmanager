@@ -947,6 +947,7 @@
             "error": "Letzter Fehler: {{error}}",
             "lostChanges": "Eine deiner Änderungen an Rollen oder Geräten wurde von einer gleichzeitigen Änderung überholt. Bitte prüfe sie und mach sie noch einmal.",
             "badKeys": "Einige Schlüsseldateien im Speicherort sind beschädigt oder passen nicht. Bitte den Vorstand, das zu prüfen.",
+            "missingOwnKeys": "Nach dem Einspielen einer Sicherung fehlen hier frühere Änderungen von diesem Gerät ({{areas}}), weil eine Schlüsseldatei fehlt. Hol gelöschte Dateien aus dem Papierkorb oder Versionsverlauf eures Cloud-Anbieters zurück, in diesen Ordner im Speicherort: {{folders}}. Danach geht es von selbst weiter. Hilft das nicht, steht im Handbuch unter „Zusammenarbeit“, was du tun kannst.",
             "quarantined": "Änderungen von {{count}} Gerät(en) haben die Prüfung nicht bestanden und wurden angehalten. Bitte den Vorstand, das zu prüfen.",
             "clockWarnings": "{{count}} Gerät(e) haben Änderungen mit einer weit vorgehenden Uhr geschickt. Bitte den Vorstand, die Geräteuhren zu prüfen.",
             "purges": "Endgültige Löschungen: {{count}}",

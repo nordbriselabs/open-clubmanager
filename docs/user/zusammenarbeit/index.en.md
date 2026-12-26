@@ -65,6 +65,13 @@ An icon in the header shows the state of collaboration:
 !!! danger "“Data exchange has stopped because there are several device lists”"
     All devices see this security warning. You can keep working, and every device keeps its changes. Data is only exchanged again once someone has decided with the emergency key which list applies: [what to do](notfallschluessel.md#several-device-lists-data-exchange-has-stopped).
 
+!!! warning "“After a backup was restored, earlier changes made on this device are missing here”"
+    You only see this message if you [restored a backup](../funktionen/einstellungen.md#restoring-a-backup) and someone decided between several device lists with the [emergency key](notfallschluessel.md). Your earlier changes are still in the folder, encrypted, but the key file for them is missing. Nothing is deleted, and you can keep working.
+
+    1. **Bring the key file back.** Open the bin or version history at your cloud provider and restore deleted files from the folder the message names. With the next exchange the changes come back by themselves and go to the others.
+    2. **If the file is gone,** you may still have a newer backup or the [copy from before the restore](../funktionen/einstellungen.md#copies-made-automatically). First make a backup of the current state, then restore the newer one.
+    3. **If neither helps,** make a backup, have the device [removed](personen-geraete.md#removing-a-device) and [join again](beitreten.md). You then have to enter the missing changes again, and also any changes of yours that had not reached the others yet.
+
 **Synchronize now** starts the exchange immediately.
 
 !!! info "How fast do changes arrive?"

@@ -101,7 +101,9 @@ type Service struct {
 	requests []club.JoinRequest
 	lostOwn  int
 	badKeys  int
-	syncing  bool
+	// ownKeys are the keys the last sync lacked for own changes (Status).
+	ownKeys []club.KeyRef
+	syncing bool
 	// folderMissing is set if the open club's folder was not at its path at the
 	// last sync. The club stays open, so that people can go on working.
 	folderMissing bool
@@ -251,7 +253,7 @@ func (s *Service) closeLocked() {
 		_ = s.tr.Close()
 	}
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
+	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete = nil, 0, 0, nil, "", nil
 	s.lastSync, s.folderMissing = time.Time{}, false
 	s.joinRejected, s.joinFailed = false, nil
 }
@@ -263,7 +265,7 @@ func (s *Service) dropClubLocked() {
 		_ = s.tr.Close()
 	}
 	s.club, s.engine, s.tr, s.path = nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.lastErr, s.incomplete = nil, 0, 0, "", nil
+	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete = nil, 0, 0, nil, "", nil
 	s.lastSync, s.folderMissing = time.Time{}, false
 }
 
@@ -562,6 +564,7 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			// The files stay in the folder: every refresh reports all of them.
 			s.lostOwn = len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)
+			s.ownKeys = slices.Clone(rep.MissingKeys)
 			s.incomplete = slices.Clone(rep.Incomplete)
 		}
 	}
@@ -730,6 +733,9 @@ type Status struct {
 	Conflicts   map[db.Scope]int
 	LostChanges int
 	BadKeys     int
+	// MissingOwnKeys lists the keys without which changes this device sent
+	// before its database was restored cannot be read back (spec §8.3).
+	MissingOwnKeys []club.KeyRef
 	// Sync core (spec §13): streams of other devices that wait or are
 	// quarantined, received changes waiting for a referenced row, readable
 	// areas without a starting snapshot, devices with a clock warning.
@@ -841,7 +847,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	st.StoragePath = s.path
 	st.StorageError = s.club == nil && !recovering || s.folderMissing
 	st.LastError, st.Syncing = s.lastErr, s.syncing
-	st.LostChanges, st.BadKeys = s.lostOwn, s.badKeys
+	st.LostChanges, st.BadKeys, st.MissingOwnKeys = s.lostOwn, s.badKeys, slices.Clone(s.ownKeys)
 	st.IncompleteAreas = len(s.incomplete)
 	if !s.lastSync.IsZero() {
 		t := s.lastSync

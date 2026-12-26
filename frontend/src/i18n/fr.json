@@ -1857,6 +1857,7 @@
     "collaboration": {
         "popover": {
             "syncNow": "Synchroniser maintenant",
+            "missingOwnKeys": "Après la restauration d'une sauvegarde, des modifications faites auparavant sur cet appareil manquent ici ({{areas}}), car un fichier de clé est absent. Récupérez les fichiers supprimés dans la corbeille ou l'historique des versions de votre service cloud et remettez-les dans ce dossier de l'emplacement de stockage : {{folders}}. La suite se fait d'elle-même. Si cela ne suffit pas, le guide d'utilisation explique sous « Collaboration » ce que vous pouvez faire.",
             "purges": "Effacements définitifs : {{count}}",
             "voidWarnings": "Avertissement de sécurité : {{count}} appareil(s) ont envoyé des modifications sans y être autorisés. Ces modifications n'ont pas été appliquées. Veuillez vérifier sous « Personnes et appareils » que tous les appareils font encore partie du club.",
             "purgeWarnings": "Avertissement de sécurité : veuillez vérifier {{count}} effacement(s) définitif(s).",

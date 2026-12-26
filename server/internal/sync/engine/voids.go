@@ -411,32 +411,13 @@ func (e *Engine) explainVoids(ctx context.Context, chain []*acl.Version) error {
 	if err != nil || len(runs) == 0 {
 		return err
 	}
-	rows, err := e.DB.QueryContext(ctx, `SELECT hash, body FROM sync_acl_branches`)
+	versions, err := e.lostACLs(ctx, chain)
 	if err != nil {
 		return err
 	}
-	in := map[string]bool{}
-	for _, v := range chain {
-		in[v.Hash()] = true
-	}
 	lost := map[uint64][]*acl.ACL{}
-	for rows.Next() {
-		var hash string
-		var body []byte
-		if err := rows.Scan(&hash, &body); err != nil {
-			rows.Close()
-			return err
-		}
-		var a acl.ACL
-		// The versions stored were valid; one that cannot be read explains
-		// nothing.
-		if !in[hash] && wire.DecodeStrict(body, &a) == nil {
-			lost[a.Version] = append(lost[a.Version], &a)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
+	for _, a := range versions {
+		lost[a.Version] = append(lost[a.Version], a)
 	}
 	head := chain[len(chain)-1]
 	for _, r := range runs {
@@ -470,13 +451,7 @@ func explains(lost *acl.ACL, selected *acl.Version, device string, s db.Scope, c
 	case VoidPurge:
 		return lost.IsAdmin(device)
 	case VoidKey:
-		check := func(a *acl.ACL) string {
-			if k := a.KeyChecks[s]; c.Epoch >= 1 && c.Epoch <= uint64(len(k)) {
-				return k[c.Epoch-1]
-			}
-			return ""
-		}
-		return selected != nil && check(lost) != check(selected.ACL)
+		return selected != nil && keyCheck(lost, s, c.Epoch) != keyCheck(selected.ACL, s, c.Epoch)
 	}
 	return false
 }

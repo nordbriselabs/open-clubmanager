@@ -59,6 +59,11 @@ type Engine struct {
 
 	mu   sync.Mutex
 	keys map[keyRef][]byte // scope keys fetched during one sync
+	// lost are keys of other branches of the ACL fetched during one sync, or nil
+	// for a missing one. They only open this device's own segments (openOwn).
+	lost map[lostKeyRef][]byte
+	// missingKeys collects Report.MissingKeys during one sync (takeBack).
+	missingKeys []club.KeyRef
 	// scopeKey replaces Club.ScopeKey while the club calls back with its lock
 	// held (scopeStarts); nil otherwise.
 	scopeKey func(ctx context.Context, s db.Scope, epoch uint64) ([]byte, error)
@@ -123,6 +128,11 @@ type Report struct {
 	// rebuild succeeds, and so is one that lacks changes of this device's own
 	// segments (readBack) until they are read back.
 	Incomplete []db.Scope
+	// MissingKeys lists the keys without which changes this device sent before
+	// its database was restored cannot be taken from its own void segments
+	// (settleOwn). Their scopes are incomplete until the key file is in the
+	// folder again. It may be the key of a branch of the ACL that lost.
+	MissingKeys []club.KeyRef
 	// Starts explains, for every scope of the pinned enrollment checkpoint
 	// that this run tried to start and could not start from the pinned base
 	// as planned, why it is incomplete or which replacement it started
@@ -184,7 +194,7 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	// before the data applied there was checked, which revalidate does, and its
 	// own stream settled then if possible (settle.go). The rest is sent first,
 	// so that no error in between holds it back.
-	e.branches = branchCheck{}
+	e.branches, e.missingKeys = branchCheck{}, nil
 	waiting, err := e.unchecked(ctx, chain)
 	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
@@ -227,6 +237,7 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 			return nil, errors.Join(failed, unsettled)
 		}
 	}
+	rep.MissingKeys = e.missingKeys
 	if settled || rebuilt || len(held) < len(waiting) {
 		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {
@@ -279,12 +290,15 @@ func (e *Engine) send(ctx context.Context, chain []*acl.Version, held []db.Scope
 // withKeys starts an empty cache of scope keys for one run and returns the
 // function that wipes it. Callers hold e.mu.
 func (e *Engine) withKeys() (wipe func()) {
-	e.keys = map[keyRef][]byte{}
+	e.keys, e.lost = map[keyRef][]byte{}, map[lostKeyRef][]byte{}
 	return func() {
 		for _, k := range e.keys {
 			clear(k)
 		}
-		e.keys = nil
+		for _, k := range e.lost {
+			clear(k)
+		}
+		e.keys, e.lost = nil, nil
 	}
 }
 
