@@ -86,7 +86,8 @@ type markRef struct{ table, pk string }
 // prefixes alone: no file of this device waits for upload (its frontier
 // segments are in the folder), the scope's starting state is present, its
 // rebuild is not pending, it is complete (floors reached), no stream of it
-// waits or is quarantined, and its outbox is empty (writePeriodic). A sync
+// waits or is quarantined for another reason than a segment of a lost branch
+// of the ACL (streamsStop), and its outbox is empty (writePeriodic). A sync
 // blocked after a restore never gets here. The scopes written are added to
 // rep.Snapshots; the caller uploads them.
 func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
@@ -96,7 +97,7 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if slices.Contains(rep.Incomplete, s) {
 			continue
 		}
-		key, err := e.snapshotKey(ctx, head, s, len(rep.Snapshots) > 0)
+		key, err := e.snapshotKey(ctx, chain, s, len(rep.Snapshots) > 0)
 		if err != nil {
 			return err
 		}
@@ -135,7 +136,8 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 // this device may not write one or its state does not allow it now (see
 // periodicSnapshots; that the scope is complete is left to the caller). With
 // wrote set, the files waiting for upload are snapshots of the same run.
-func (e *Engine) snapshotKey(ctx context.Context, head *acl.Version, s db.Scope, wrote bool) ([]byte, error) {
+func (e *Engine) snapshotKey(ctx context.Context, chain []*acl.Version, s db.Scope, wrote bool) ([]byte, error) {
+	head := chain[len(chain)-1]
 	self := e.self()
 	if !head.IsAdmin(self) || !head.Perm(self, s).CanWrite() {
 		return nil, nil
@@ -147,14 +149,19 @@ func (e *Engine) snapshotKey(ctx context.Context, head *acl.Version, s db.Scope,
 	var queued, base, blocked int
 	if err := e.DB.QueryRowContext(ctx,
 		`SELECT (SELECT COUNT(*) FROM sync_uploads), (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?1),
-		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1) + (SELECT COUNT(*) FROM sync_streams WHERE scope = ?1 AND status != ?2)
-		   + (SELECT COUNT(*) FROM sync_void_runs v WHERE v.scope = ?1 AND v.device_id = ?3 AND NOT `+settledRun+`)
-		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?3 AND `+missingOwn+`)`,
-		s, StatusOK, self).Scan(&queued, &base, &blocked); err != nil {
+		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1)
+		   + (SELECT COUNT(*) FROM sync_void_runs v WHERE v.scope = ?1 AND v.device_id = ?2 AND NOT `+settledRun+`)
+		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?2 AND `+missingOwn+`)`,
+		s, self).Scan(&queued, &base, &blocked); err != nil {
 		return nil, err
 	}
 	if (queued > 0 && !wrote) || base == 0 || blocked > 0 {
 		return nil, nil
+	}
+	// A stream that waits or is quarantined stops the snapshot, unless only a
+	// segment of a lost branch of the ACL holds it (lostblock.go).
+	if stop, err := e.streamsStop(ctx, chain, s); err != nil || stop {
+		return nil, err
 	}
 	return e.key(ctx, s, head.Epochs[s])
 }
@@ -181,7 +188,7 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil || slices.Contains(open, s) {
 		return false, err
 	}
-	key, err := e.snapshotKey(ctx, chain[len(chain)-1], s, false)
+	key, err := e.snapshotKey(ctx, chain, s, false)
 	if err != nil || key == nil {
 		return false, err
 	}
