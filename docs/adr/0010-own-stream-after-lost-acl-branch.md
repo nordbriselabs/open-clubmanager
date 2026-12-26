@@ -160,6 +160,18 @@ or its own key file under `keys/<scope>/<epoch>/`. In both cases `key_checks` of
 a version in `sync_acl_branches` must commit to it. Such a key is
 never used for foreign segments or for writing. If there is none, the header is
 still readable: the verdict is known, and the ops come from `sync_history`.
+*(Refined during implementation:)* the key of the selected chain is tried first.
+Ops the history lacks are applied to the local data too. Their stored clock epoch
+`c` (below) is that of the version of the lost branch the segment names, if it
+gives the device `rw` and commits to the key; of several the lowest, so that an
+old change beats no newer one for that; without one (an unrecorded change of
+branch) that of the selected version with this number. A missing key matters only
+where the history lacks ops or values: otherwise the ops go back from the
+history. If the selected chain uses the epoch, the key may still arrive, so the
+entry names the segment as one that holds the whole change (`taken_from`).
+`MISSING_KEY` appears as `missingOwnKeys` in the sync status, with scope, epoch and
+folder. A key file that cannot be read now is not reported as missing, and nothing
+is decided for good because of it.
 
 | Own segment under the selected chain | What happens |
 |---|---|
@@ -230,7 +242,8 @@ missing columns have an effect. If that later segment becomes void too, what was
 left goes back in place of the empty entry. All cases are in `docs/data-model.md`.
 **Limits:** the purged columns of a change that was not sent before the purge are
 lost for good, also a field cleared on purpose. A void segment that no key of the
-selected chain opens cannot give a change back, so its changes are treated like
+selected chain and no key of a lost branch the device has opens cannot give a
+change back, so its changes are treated like
 ones never sent: no rebuild waits for them, what is left of one is sent, and an
 entry with nothing left is removed. A new row keeps the
 columns it cannot exist without, with the erased value (`''` or `0`), as long as

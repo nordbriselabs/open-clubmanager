@@ -86,10 +86,14 @@ func (n *node) takenBack() string {
 
 // The void segment is in the folder, but no key of the selected chain opens it:
 // the branch that wins last knows nothing of the revocation that started its
-// epoch. The changes in it count as never sent. The rebuild does not wait for
+// epoch. If d has the key of the other branch, the change is whole again.
+// Otherwise the changes in it count as never sent. The rebuild does not wait for
 // a key that never comes, and d goes on receiving.
 func TestTakenBackChangeWithoutKeyDoesNotWait(t *testing.T) {
-	for name, gone := range map[string]bool{"file there": false, "file missing first": true} {
+	for name, c := range map[string]struct{ gone, key bool }{
+		"file there": {}, "file missing first": {gone: true}, "key of the lost branch there": {key: true},
+	} {
+		gone := c.gone
 		t.Run(name, func(t *testing.T) {
 			openPurgeGate(t)
 			s := newBranchClub(t, acl.RoleBoard)
@@ -121,6 +125,9 @@ func TestTakenBackChangeWithoutKeyDoesNotWait(t *testing.T) {
 			}
 
 			s.selects(s.c, append(slices.Clone(s.a.club.Chain()[start:]), v))
+			if !c.key {
+				s.dropKey(s.d, 2)
+			}
 			if gone {
 				// Which key it needs is not known then: this may pass.
 				putBack := s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
@@ -138,11 +145,16 @@ func TestTakenBackChangeWithoutKeyDoesNotWait(t *testing.T) {
 			if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 0`); n != 0 {
 				t.Errorf("still marked: %s", s.d.takenBack())
 			}
-			// The purged columns are lost, and nobody gets erased ones.
+			// Without the key the purged columns are lost, and nobody gets erased
+			// ones.
+			first, years := "Erika", 5
+			if c.key {
+				first, years = "Edited", 7
+			}
 			syncAll(s.c, s.d, s.c)
 			nodes := []*node{s.c, s.d}
-			wantCount(t, 1, nodes, hasName, member, "Erika")
-			wantCount(t, 1, nodes, hasYears, member, 5)
+			wantCount(t, 1, nodes, hasName, member, first)
+			wantCount(t, 1, nodes, hasYears, member, years)
 			converged(t, nil, nodes...)
 		})
 	}

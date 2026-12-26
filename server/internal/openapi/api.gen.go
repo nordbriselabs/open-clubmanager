@@ -840,6 +840,16 @@ type CollaborationStatus struct {
 	// LostChanges Own ACL changes that lost against a concurrent change and must be redone.
 	LostChanges int `json:"lostChanges"`
 
+	// MissingOwnKeys Keys (`MISSING_KEY`) this device lacks to read back changes it sent
+	// itself before its database was restored, if the recovery kit chose
+	// another branch of the access list since (docs/sync-protocol.md
+	// §8.3). The areas are incomplete until then; nothing is dropped. The
+	// way out: bring this device's key file in `folder` back from the
+	// bin or version history of the storage location. If it is gone for
+	// good, make a backup, admit the device again and enter the missing
+	// changes by hand. Empty again after a restart until the next sync.
+	MissingOwnKeys []MissingOwnKey `json:"missingOwnKeys"`
+
 	// Mode recovering: a recovery with the recovery kit on this new device was
 	// interrupted. Every other action answers 409 `RECOVERY_PENDING`.
 	// `POST /collaboration/recover` with the same kit and the folder of the
@@ -1579,6 +1589,18 @@ type MetaResponse struct {
 	ApiVersion            string    `json:"apiVersion"`
 	Now                   time.Time `json:"now"`
 	UsesLegacyJwtFallback bool      `json:"usesLegacyJwtFallback"`
+}
+
+// MissingOwnKey defines model for MissingOwnKey.
+type MissingOwnKey struct {
+	// Epoch Epoch of the key.
+	Epoch int64 `json:"epoch"`
+
+	// Folder Folder of its files, relative to the storage location.
+	Folder string `json:"folder"`
+
+	// Scope Data area (docs/sync-protocol.md §4).
+	Scope string `json:"scope"`
 }
 
 // NamedEntity defines model for NamedEntity.

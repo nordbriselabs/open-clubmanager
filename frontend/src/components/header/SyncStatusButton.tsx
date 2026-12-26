@@ -11,6 +11,7 @@ import { useCollaboration } from '../../context/CollaborationContext';
 import { useIsAdminAccount, useLockedText, useManagesClub } from '../../hooks/useCollaborationAccess';
 import AclForkAlert, { AclBranchLeftAlert } from '../collaboration/AclForkAlert';
 import KeyWarningAlert from '../collaboration/KeyWarningAlert';
+import { useScopeNames } from '../collaboration/common';
 
 type State = 'ok' | 'syncing' | 'offline' | 'attention';
 
@@ -22,7 +23,7 @@ function voidWarningDevices(st: CollaborationStatus): number {
 export function syncState(st: CollaborationStatus): State {
     if (st.syncing) return 'syncing';
     if (st.locked || st.aclFork || st.mode === 'revoked' || st.mode === 'recovering' || st.mode === 'creating' || st.conflicts > 0 || st.pendingRequests > 0 || st.lostChanges > 0 || st.badKeys > 0 || st.quarantinedStreams > 0
-        || voidWarningDevices(st) > 0 || purgeWarnings(st.purges, st.isAdmin) > 0) {
+        || (st.missingOwnKeys ?? []).length > 0 || voidWarningDevices(st) > 0 || purgeWarnings(st.purges, st.isAdmin) > 0) {
         return 'attention';
     }
     if (st.storageError || st.lastError) return 'offline';
@@ -46,12 +47,14 @@ export default function SyncStatusButton() {
     const adminAccount = useIsAdminAccount();
     const managesClub = useManagesClub();
     const lockedText = useLockedText();
+    const scopeNames = useScopeNames();
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
     if (!status || status.mode === 'local' || (status.mode === 'creating' && settingUp)) return null;
 
     const state = syncState(status);
     const voidCount = voidWarningDevices(status);
+    const missingKeys = status.missingOwnKeys ?? [];
     const purgeCount = status.purges?.length ?? 0;
     const purgeWarningCount = purgeWarnings(status.purges, status.isAdmin);
     const time = status.lastSync ? new Date(status.lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -151,6 +154,14 @@ export default function SyncStatusButton() {
                     {status.aclBranchLeftAt && <AclBranchLeftAlert at={status.aclBranchLeftAt} onDevices={() => go('/collaboration?tab=people')} />}
                     {status.lostChanges > 0 && <Alert severity="warning">{t('collaboration.popover.lostChanges')}</Alert>}
                     {status.badKeys > 0 && <Alert severity="error">{t('collaboration.popover.badKeys')}</Alert>}
+                    {missingKeys.length > 0 && (
+                        <Alert severity="warning" sx={{ wordBreak: 'break-word' }}>
+                            {t('collaboration.popover.missingOwnKeys', {
+                                areas: scopeNames([...new Set(missingKeys.map((k) => k.scope))]),
+                                folders: missingKeys.map((k) => k.folder).join(', '),
+                            })}
+                        </Alert>
+                    )}
                     {status.quarantinedStreams > 0 && <Alert severity="error">{t('collaboration.popover.quarantined', { count: status.quarantinedStreams })}</Alert>}
                     {voidCount > 0 && <Alert severity="error">{t('collaboration.popover.voidWarnings', { count: voidCount })}</Alert>}
                     {status.clockWarnings > 0 && <Alert severity="warning">{t('collaboration.popover.clockWarnings', { count: status.clockWarnings })}</Alert>}

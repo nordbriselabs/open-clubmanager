@@ -946,6 +946,7 @@
             "error": "Last error: {{error}}",
             "lostChanges": "One of your changes to roles or devices was overtaken by a simultaneous change. Please check it and make it again.",
             "badKeys": "Some key files in the storage location are damaged or do not match. Ask the board to check.",
+            "missingOwnKeys": "After a backup was restored, earlier changes made on this device are missing here ({{areas}}), because a key file is missing. Bring deleted files back from your cloud provider's bin or version history, into this folder in the storage location: {{folders}}. The rest then happens by itself. If that does not help, the user guide says under “Collaboration” what you can do.",
             "quarantined": "Changes from {{count}} device(s) failed verification and were stopped. Ask the board to check.",
             "clockWarnings": "{{count}} device(s) sent changes with a clock far in the future. Ask the board to check the device clocks.",
             "purges": "Final erasures: {{count}}",

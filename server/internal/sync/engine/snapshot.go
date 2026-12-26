@@ -981,9 +981,9 @@ func (e *Engine) reducedChanges(ctx context.Context) (bool, error) {
 // purge that counts after the rebuild in tx erases, also while that waits for its
 // row. If no such purge is left and one cannot be completed because its segment
 // cannot be read now, it returns errGapLost: the row is back without the change,
-// and no later rebuild would bring it. If no key of the selected chain opens the
-// segment, waiting does not help: what is left of the change then counts as one
-// that was never sent.
+// and no later rebuild would bring it. If no key will open the segment
+// (ownContent.final), waiting does not help: what is left of the change then
+// counts as one that was never sent.
 func completeOutbox(ctx context.Context, tx *sql.Tx, self string, scopes []db.Scope, bases map[db.Scope]*base) error {
 	entries, err := readOutbox(ctx, tx)
 	if err != nil {

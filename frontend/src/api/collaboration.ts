@@ -77,6 +77,15 @@ export interface CollaborationStatus {
     voidRuns: VoidRun[];
     /** Areas this device may no longer change, with the number of its own changes that wait there. */
     unsentAreas: UnsentArea[];
+    /** Keys without which changes this device sent before its database was restored cannot be read back. */
+    missingOwnKeys: MissingOwnKey[];
+}
+
+/** `folder` is where the files of the key belong, relative to the storage location. */
+export interface MissingOwnKey {
+    scope: string;
+    epoch: number;
+    folder: string;
 }
 
 /** Changes made on this device that it may not send; they stay on it until it may change the area again. */

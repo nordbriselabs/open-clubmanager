@@ -960,9 +960,10 @@ func ownVoid(t *testing.T) (s *branchClub, member string) {
 // counts are kept apart. The next segment follows the one written, a
 // checkpoint names the one that counts, and the state, which holds the void
 // changes, does not become a snapshot. That holds while the changes cannot be
-// sent again: here one is damaged.
+// sent again: here one is damaged, and the key of its segment is gone.
 func TestVoidOwnStream(t *testing.T) {
 	s, member := ownVoid(t)
+	s.dropKey(s.b, 2)
 	s.b.exec(`UPDATE sync_history SET op = json_set(op, '$.set.unknown', 1) WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
 	s.b.eng.SnapshotSegments = 1
 	s.b.sync()
@@ -1001,17 +1002,18 @@ func TestVoidOwnStream(t *testing.T) {
 
 // A restore after the changes of a void segment were sent again: the next
 // segment still follows the last one written, and nothing is sent a third time.
-// A backup from before the void segment lacks its changes, and b cannot open
-// it: the scope stays incomplete, but new changes are sent.
+// A backup from before the void segment lacks its changes. They are in the
+// segment, but if b has no key for it, the scope stays incomplete, while new
+// changes are sent.
 func TestVoidOwnStreamRestored(t *testing.T) {
-	for _, when := range []string{"before the void segment", "before it was settled", "between settling and writing", "after it"} {
+	for _, when := range []string{"before the void segment", "before it, without the key", "before it was settled", "between settling and writing", "after it"} {
 		t.Run(when, func(t *testing.T) {
 			backup := filepath.Join(t.TempDir(), "backup.db")
 			s := newBranchClub(t, acl.RoleCoach)
 			before := s.b.club.Head().ACL.Version
 			s.b.member(5, "Before", "Decision")
 			s.b.sync()
-			if when == "before the void segment" {
+			if when == "before the void segment" || when == "before it, without the key" {
 				s.b.exec(`VACUUM INTO ?`, backup)
 			}
 			if _, err := s.b.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
@@ -1043,12 +1045,15 @@ func TestVoidOwnStreamRestored(t *testing.T) {
 			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 3 {
 				t.Fatalf("own stream at %d after the restore", seq)
 			}
+			complete := when != "before it, without the key"
+			if !complete {
+				s.dropKey(s.b, 2)
+			}
 			later := s.b.member(3, "After", "Restore").ID
 			rep := s.b.sync()
 			if _, seq := s.b.stream(s.b.dev.ID, core); seq != 4 {
 				t.Errorf("own stream at %d", seq)
 			}
-			complete := when != "before the void segment"
 			if slices.Contains(rep.Incomplete, core) == complete || (len(s.b.missing()) == 0) != complete || s.b.has(raised) != complete {
 				t.Errorf("incomplete %v, missing %v, member %v", rep.Incomplete, s.b.missing(), s.b.has(raised))
 			}

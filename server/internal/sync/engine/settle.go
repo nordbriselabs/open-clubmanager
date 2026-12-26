@@ -11,6 +11,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -36,7 +37,8 @@ import (
 // local data and the history, new changes are sent once the data of the scope
 // was checked (unchecked), no snapshot is written of a state with void changes):
 // a stream with a segment that cannot be read or names a version above the head,
-// or with a void one whose changes the history lacks.
+// or with a void one whose changes the history lacks and that does not open,
+// also not with a key of a lost branch (ownsegment.go, Report.MissingKeys).
 
 // unsettledOwn returns the readable scopes whose own stream has segments and is
 // not settled.
@@ -327,11 +329,18 @@ func (e *Engine) moveOutbox(ctx context.Context, tx *sql.Tx, chain []*acl.Versio
 
 // ownFiles is what settleScope read from the files of an own stream.
 type ownFiles struct {
-	// written are the ops of void segments, by HLC, as far as they open with a
-	// key of the selected chain. The history may lack values a purge erased
+	// written are the ops of void segments, by HLC, as far as this device has a
+	// key for them (openOwn). The history may lack values a purge erased
 	// that does not count any more. Of a change in several segments it is the
 	// copy with the most columns, and of equal ones the first.
 	written map[string]writtenOp
+	// lacking are the void segments of which the history holds nothing, by seq,
+	// also those that do not open.
+	lacking map[uint64]ownContent
+	// waiting are the void segments whose changes the history holds and that do
+	// not open now, but maybe later: the key of an epoch the chain uses is
+	// missing.
+	waiting map[uint64]bool
 	// sent are the HLCs of the ops in segments that count and that the history
 	// lacks after a restore.
 	sent map[string]bool
@@ -376,7 +385,11 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 	if err != nil {
 		return nil, err
 	}
-	return o, nil
+	if o.readable && len(o.files.lacking) > 0 {
+		// Changes are only applied to a scope with a starting state (readBack).
+		o.readable, err = e.hasBase(ctx, s)
+	}
+	return o, err
 }
 
 // needsEpochs reports whether a change of the stream has another clock epoch in
@@ -499,7 +512,8 @@ func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, 
 // history holds. Without voids there is nothing to take back. It returns false
 // if a file it needs has gone meanwhile.
 func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope, pos position, held map[uint64]uint64, voids bool) (ownFiles, bool, error) {
-	out := ownFiles{written: map[string]writtenOp{}, sent: map[string]bool{}, whole: pos.seq}
+	out := ownFiles{written: map[string]writtenOp{}, lacking: map[uint64]ownContent{}, waiting: map[uint64]bool{},
+		sent: map[string]bool{}, whole: pos.seq}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
 		ref := segmentRef{e.self(), s, seq, hash}
@@ -518,17 +532,25 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 		if !voids {
 			continue
 		}
-		// The verdict may be an earlier one (checkSegment), and the file gone. A
-		// void segment no key opens is passed over, one not readable now is not.
+		// The verdict may be an earlier one (checkSegment), and the file gone.
 		raw, err := e.ownSegment(ctx, ref)
 		if err != nil || raw == nil {
 			return out, false, err
 		}
-		ops, known, err := e.openOps(ctx, chain, s, raw)
-		if err != nil || !known || (c.valid && ops == nil) {
+		own, err := e.openOwn(ctx, chain, s, raw)
+		if err != nil || (c.valid && !own.opened) {
 			return out, false, err
 		}
-		for _, o := range ops {
+		// Whether a void one that does not open stops the stream depends on what
+		// the history lacks (takeBack).
+		switch {
+		case c.valid:
+		case !have:
+			out.lacking[seq] = own
+		case !own.final:
+			out.waiting[seq] = true
+		}
+		for _, o := range own.ops {
 			if c.valid {
 				out.sent[o.HLC] = true
 			} else {
@@ -556,6 +578,13 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // what the others have if they never get that purge, or if it stops counting. The
 // entry stays also with no column left, so that a rebuild without the purge can
 // complete it (completeOutbox).
+//
+// If the history lacks the changes of a void segment (after a restore), they are
+// taken from the segment and applied here as well. If that one does not open,
+// nothing changes, and a key it needs goes into Report.MissingKeys. If the
+// history holds the changes, a segment that does not open stops nothing. While
+// its key may still come, the entry names it: only it has all of a change that a
+// purge reduces later.
 //
 // A final erasure this device may not send any more is removed as well, and
 // recorded (recordUndone). The rebuild the caller does brings the erased values
@@ -586,14 +615,14 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		op     op.Op
 		erased bool // by a purge that still waits
 		state  int  // replica.OutboxTakenBack and so on
+		seq    uint64
 		from   uint64
 	}
 	var back []change
 	for rows.Next() {
-		var seq uint64
 		var ch change
 		var raw string
-		if err := rows.Scan(&seq, &ch.epoch, &raw, &ch.erased); err != nil {
+		if err := rows.Scan(&ch.seq, &ch.epoch, &raw, &ch.erased); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -601,17 +630,41 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			rows.Close()
 			return false, err
 		}
-		delete(missing, seq)
+		delete(missing, ch.seq)
 		back = append(back, ch)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	for _, m := range missing {
-		if m {
-			return false, nil
+	absent := map[string]bool{} // HLCs of changes the local data lacks too
+	complete := true
+	for _, seq := range slices.Sorted(maps.Keys(missing)) {
+		if !missing[seq] {
+			continue
 		}
+		c := files.lacking[seq]
+		if !c.opened {
+			if k := (club.KeyRef{Scope: s, Epoch: c.epoch}); c.noKey && !slices.Contains(e.missingKeys, k) {
+				e.missingKeys = append(e.missingKeys, k)
+			}
+			complete = false
+			continue
+		}
+		for _, o := range c.ops {
+			// It would be applied here, which this app version may not do yet.
+			complete = complete && (o.Purge == nil || applyPurges || !head.IsAdmin(self))
+			ch := change{seq: seq, epoch: c.clockEpoch, op: o}
+			if err := tx.QueryRowContext(ctx, `SELECT `+purgeWaits+` FROM (SELECT ? AS scope, ? AS tbl, ? AS pk) h`,
+				s, o.T, op.EncodePK(o.PK)).Scan(&ch.erased); err != nil {
+				return false, err
+			}
+			absent[o.HLC] = true
+			back = append(back, ch)
+		}
+	}
+	if !complete {
+		return false, nil
 	}
 
 	// An entry with nothing left holds nothing that waits: what a purge left of
@@ -661,11 +714,14 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			undone = append(undone, ch.op)
 			continue
 		}
-		// If its segment does not open, only the history held it: then it is like
-		// a change that was never sent.
+		// If no key will open its segment, only the history held it: then it is
+		// like a change that was never sent.
+		waiting := files.waiting[ch.seq]
 		o, taken := files.written[ch.op.HLC]
-		if taken = taken && sameRow(ch.op, o.Op); taken {
+		if taken = taken && sameRow(ch.op, o.Op) && (!waiting || len(o.Set) >= len(ch.op.Set)); taken {
 			ch.op.Set, ch.from = maps.Clone(o.Set), o.seq
+		} else if waiting {
+			taken, ch.from = true, ch.seq
 		}
 		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
 		dropped, err := replica.DropPurged(ctx, tx, &ch.op, ch.erased)
@@ -676,7 +732,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			// Only the segment the empty entry names is known to hold all of the
 			// change. From another one it is the rest, and a rebuild decides
 			// (completeOutbox).
-			dropped = dropped || !taken || o.seq != old.from
+			dropped = dropped || !taken || ch.from != old.from
 			taken, ch.from = true, old.from
 		}
 		ch.state = replica.TakenBackState(taken, dropped, &ch.op)
@@ -717,6 +773,19 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 	}
+	// After all of them are in the outbox: a purge among them reduces them there.
+	a := replica.NewApplier(ctx, tx)
+	for _, ch := range send {
+		if !absent[ch.op.HLC] || (len(ch.op.Set) == 0 && ch.op.Purge == nil) {
+			continue
+		}
+		if err := applyOwn(ctx, tx, a, s, replica.FromOp(ch.op, ch.epoch, self)); err != nil {
+			return false, err
+		}
+	}
+	if err := a.Finish(); err != nil {
+		return false, err
+	}
 	if err := markTakenBack(ctx, tx, s, files.written); err != nil {
 		return false, err
 	}
@@ -729,6 +798,21 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	return true, nil
+}
+
+// applyOwn applies the change ch of this device, which the local data lacks. A
+// purge is listed first, as on every device that applies one (applyOps).
+func applyOwn(ctx context.Context, tx *sql.Tx, a *replica.Applier, s db.Scope, ch replica.Change) error {
+	if ch.Purge != nil {
+		if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
+			return err
+		}
+	}
+	res, err := a.Apply(ch)
+	if err != nil || res.Pending == "" {
+		return err
+	}
+	return replica.AddPending(ctx, tx, s, ch, res.Pending)
 }
 
 // markTakenBack marks the changes that waited in the outbox of scope s already

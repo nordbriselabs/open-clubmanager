@@ -7,6 +7,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 )
 
@@ -42,6 +43,23 @@ func TestStatusUndonePurges(t *testing.T) {
 		},
 	} {
 		data, err := json.Marshal(toStatus(&collab.Status{Mode: "member", Undone: list}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("status %s, want %s", data, want)
+		}
+	}
+}
+
+// The sync status names the keys own changes cannot be read back without, and
+// where their files belong.
+func TestStatusMissingOwnKeys(t *testing.T) {
+	for want, list := range map[string][]club.KeyRef{
+		`"missingOwnKeys":[]`: nil,
+		`"missingOwnKeys":[{"epoch":2,"folder":"keys/members.core/2","scope":"members.core"}]`: {{Scope: db.ScopeMembersCore, Epoch: 2}},
+	} {
+		data, err := json.Marshal(toStatus(&collab.Status{Mode: "member", MissingOwnKeys: list}))
 		if err != nil {
 			t.Fatal(err)
 		}

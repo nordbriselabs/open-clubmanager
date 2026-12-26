@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/engine"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -334,6 +336,15 @@ func unsentAreas(list []engine.UnsentArea) []openapi.UnsentArea {
 	return out
 }
 
+// missingOwnKeys maps the keys own changes cannot be read back without; never nil.
+func missingOwnKeys(list []club.KeyRef) []openapi.MissingOwnKey {
+	out := make([]openapi.MissingOwnKey, 0, len(list))
+	for _, k := range list {
+		out = append(out, openapi.MissingOwnKey{Scope: string(k.Scope), Epoch: int64(k.Epoch), Folder: path.Dir(layout.KeyPath(k.Scope, k.Epoch, layout.RootRecipient))})
+	}
+	return out
+}
+
 // toFork maps a fork of the access list; nil for none.
 func toFork(f *collab.ForkInfo) *openapi.AccessListFork {
 	if f == nil {
@@ -452,6 +463,7 @@ func toStatus(st *collab.Status) openapi.CollaborationStatus {
 		VoidRuns:           voidRuns(st.Voids),
 		UndonePurges:       undonePurges(st.Undone),
 		UnsentAreas:        unsentAreas(st.Unsent),
+		MissingOwnKeys:     missingOwnKeys(st.MissingOwnKeys),
 		AclFork:            toFork(st.Fork),
 		AclBranchLeftAt:    st.BranchLeftAt,
 	}
