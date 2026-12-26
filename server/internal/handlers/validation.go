@@ -28,6 +28,13 @@ func (a *API) ValidateDbPath(w http.ResponseWriter, r *http.Request) {
 // directory must exist and the file must be creatable/writable. It never leaves
 // a file at path: next to a database that a cut-off restore moved aside, the
 // next start could take an empty one for the finished restore.
+//
+// The file of the open database must never be opened and closed directly: on
+// Unix that drops the locks SQLite holds on it, and another program could then
+// delete its -wal (dbpkg.KeepOpenDatabase). So no existing file is opened here
+// (checkWritable), whichever it is. Unlike a comparison with the open database,
+// this needs no lock and leaves no gap in which a switch or restore could
+// exchange it.
 func validateSQLitePath(raw string) openapi.ValidationResponse {
 	invalid := func(token string) openapi.ValidationResponse {
 		return openapi.ValidationResponse{Valid: false, I18nToken: &token}
@@ -48,18 +55,19 @@ func validateSQLitePath(raw string) openapi.ValidationResponse {
 		return invalid("error.parentdirnotfound")
 	}
 
-	// Open the file, or create another one next to it, to verify write
+	// If there is no file, create another one next to it to verify write
 	// permission.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	err = checkWritable(path)
 	if errors.Is(err, os.ErrNotExist) {
+		var f *os.File
 		if f, err = os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".check-*"); err == nil {
-			defer func() { _ = os.Remove(f.Name()) }()
+			_ = f.Close()
+			_ = os.Remove(f.Name())
 		}
 	}
 	if err != nil {
 		return invalid("error.notwritable")
 	}
-	_ = f.Close()
 	return openapi.ValidationResponse{Valid: true}
 }
 
