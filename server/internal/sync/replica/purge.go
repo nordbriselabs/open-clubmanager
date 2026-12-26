@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,35 +184,61 @@ func ScrubOp(ctx context.Context, tx *sql.Tx, o *op.Op) error {
 	return nil
 }
 
-// DropErased removes from o the columns a ["*"] purge erases that hold the
-// erased value. It is for a change that was still waiting when a purge that does
-// not count was applied: the value entered is gone (ScrubOp), and sending the
-// erased one would overwrite what the others have.
-func DropErased(ctx context.Context, tx *sql.Tx, o *op.Op) error {
-	m, err := meta(ctx, tx, o.T)
-	if err != nil {
-		return err
-	}
-	for _, c := range m.purgeable() {
-		if v, ok := o.Set[c]; ok && v == m.columns[c].erased() {
+// dropPurged removes the purged columns from the set of o, a change that was not
+// sent yet, and reports whether it changed anything. With an erased value instead,
+// the change would overwrite what the others have if the purge turns out not to
+// count (§8.3). If it counts, every device erases these columns anyway.
+//
+// An op that inserts its row keeps the columns the row cannot exist without
+// (Apply), with the erased value: otherwise it and every later change of the row
+// would wait on every device for good.
+func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op) bool {
+	insert := m.inserts(o)
+	changed := false
+	for c := range purgedColumns(m, marks) {
+		v, ok := o.Set[c]
+		if !ok {
+			continue
+		}
+		col := m.columns[c]
+		if !insert || !col.notNull || col.hasDefault {
 			delete(o.Set, c)
+			changed = true
+		} else if e := col.erased(); v != e {
+			o.Set[c] = e
+			changed = true
 		}
 	}
-	return nil
+	return changed
 }
 
-// scrubSet replaces the values of the purged columns in set.
-func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
-	changed := false
-	purged := map[string]bool{}
-	for c := range marks {
-		purged[c] = true
+// inserts reports whether o was written as an insert: only those set the primary
+// key columns (writer.insert in package store). created_at does not tell: some
+// inserts leave it to its default, and some updates set it.
+func (m *tableMeta) inserts(o *op.Op) bool {
+	for _, c := range m.PK {
+		if _, ok := o.Set[c]; !ok {
+			return false
+		}
 	}
+	return true
+}
+
+// purgedColumns returns the columns the purge marks of a row cover.
+func purgedColumns(m *tableMeta, marks map[string]bool) map[string]bool {
+	purged := maps.Clone(marks)
 	if marks[PurgeAll] {
 		for _, c := range m.purgeable() {
 			purged[c] = true
 		}
 	}
+	return purged
+}
+
+// scrubSet replaces the values of the purged columns in set.
+func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
+	changed := false
+	purged := purgedColumns(m, marks)
 	for c := range set {
 		if !purged[c] {
 			continue
@@ -227,7 +254,9 @@ func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 
 // scrubTraces removes the values of a purged row from the local tables that
 // copy synced values: sync_history, sync_outbox and sync_pending, then
-// audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). It runs in
+// audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). A change in
+// sync_outbox loses the purged columns (dropPurged), and is removed if it has no
+// other; elsewhere the erased values take their place. It runs in
 // the transaction that applies the purge, for received purges and for the
 // erasure of a member (PurgeOwn) alike; any error fails the whole purge.
 //
@@ -269,24 +298,36 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 	for _, q := range []struct {
 		sel, upd string
 		args     []any
-		filtered bool // the query already selects only this row
+		outbox   bool // otherwise the query already selects only this row
 	}{
-		{`SELECT id, op FROM sync_history WHERE tbl = ? AND pk = ?`, `UPDATE sync_history SET op = ? WHERE id = ?`, []any{m.Name, pkText}, true},
-		{`SELECT seq, op FROM sync_outbox` + ofTable, `UPDATE sync_outbox SET op = ? WHERE seq = ?`, []any{m.Name}, false},
+		{`SELECT id, op FROM sync_history WHERE tbl = ? AND pk = ?`, `UPDATE sync_history SET op = ? WHERE id = ?`, []any{m.Name, pkText}, false},
+		{`SELECT seq, op FROM sync_outbox` + ofTable, `UPDATE sync_outbox SET op = ? WHERE seq = ?`, []any{m.Name}, true},
 	} {
 		entries, err := read(q.sel, q.args...)
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
-			if !q.filtered && !storedRowIs(e.raw, m.Name, pkText) {
+			if q.outbox && !storedRowIs(e.raw, m.Name, pkText) {
 				continue
 			}
 			o, err := decodeOp(e.raw)
 			if err != nil {
 				return fmt.Errorf("replica: erase %s %s in a stored op: %w", m.Name, pkText, err)
 			}
-			if !scrubSet(m, marks, o.Set) {
+			changed := false
+			if q.outbox {
+				changed = dropPurged(m, marks, &o)
+			} else {
+				changed = scrubSet(m, marks, o.Set)
+			}
+			if !changed {
+				continue
+			}
+			if len(o.Set) == 0 {
+				if _, err := a.tx.ExecContext(a.ctx, `DELETE FROM sync_outbox WHERE seq = ?`, e.id); err != nil {
+					return err
+				}
 				continue
 			}
 			data, err := json.Marshal(o)

@@ -570,6 +570,8 @@ func (e *Engine) openOwn(ctx context.Context, r segmentRef) ([]op.Op, error) {
 // A final erasure this device may not send any more is removed as well, and
 // recorded (recordUndone). The changes of its row go into the outbox as the
 // history has them; the rebuild the caller does brings the erased values back.
+// Those of a change that was not sent before the erasure are lost. It does not
+// name their columns (scrubTraces in package replica), so it overwrites nothing.
 //
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
@@ -591,16 +593,16 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	type change struct {
-		seq    uint64
 		epoch  uint64
 		op     op.Op
 		erased bool // by a purge that still waits: values it lacks stay erased
 	}
 	var back []change
 	for rows.Next() {
+		var seq uint64
 		var ch change
 		var raw string
-		if err := rows.Scan(&ch.seq, &ch.epoch, &raw, &ch.erased); err != nil {
+		if err := rows.Scan(&seq, &ch.epoch, &raw, &ch.erased); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -608,7 +610,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			rows.Close()
 			return false, err
 		}
-		delete(missing, ch.seq)
+		delete(missing, seq)
 		back = append(back, ch)
 	}
 	rows.Close()
@@ -641,40 +643,19 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 
-	// The final erasures that are undone, by row.
-	undone := map[string]change{}
-	row := func(o op.Op) string { return o.T + " " + op.EncodePK(o.PK) }
-	for _, ch := range back {
-		if ch.op.Purge != nil && !known[ch.op.HLC] && !head.IsAdmin(self) {
-			undone[row(ch.op)] = ch
-		}
-	}
-
+	var undone []op.Op // final erasures this device may not send any more
 	send := back[:0]
 	for _, ch := range back {
 		if known[ch.op.HLC] {
 			continue
 		}
 		known[ch.op.HLC] = true
+		if ch.op.Purge != nil && !head.IsAdmin(self) {
+			undone = append(undone, ch.op)
+			continue
+		}
 		if o, ok := files.written[ch.op.HLC]; ok && !ch.erased {
 			restoreValues(&ch.op, o)
-		}
-		if u, ok := undone[row(ch.op)]; ok {
-			if ch.op.Purge != nil {
-				continue
-			}
-			// Changes in the segment of the erasure itself were still waiting
-			// when it was made, so they were written without the values it
-			// erased. Those are gone. A new row, which nobody else has, goes as
-			// it is, or it would be invalid.
-			if _, created := ch.op.Set["created_at"]; !created && ch.seq == u.seq && ch.op.HLC < u.op.HLC {
-				if err := replica.DropErased(ctx, tx, &ch.op); err != nil {
-					return false, err
-				}
-				if len(ch.op.Set) == 0 {
-					continue
-				}
-			}
 		}
 		ch.epoch = sendEpoch(chain, self, s, ch.epoch, ch.op.Purge != nil)
 		if err := replica.ScrubOp(ctx, tx, &ch.op); err != nil {
@@ -699,7 +680,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		}
 	}
 	for _, u := range undone {
-		if err := recordUndone(ctx, tx, UndonePurge{Table: u.op.T, PK: op.EncodePK(u.op.PK), Scope: s, Own: true}); err != nil {
+		if err := recordUndone(ctx, tx, UndonePurge{Table: u.T, PK: op.EncodePK(u.PK), Scope: s, Own: true}); err != nil {
 			return false, err
 		}
 	}

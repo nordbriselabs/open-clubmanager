@@ -11,7 +11,8 @@ import (
 )
 
 // A final erasure (purge) of a branch of the ACL the root key decided against
-// does not count, and the rebuild brings the values back (ADR 0010, section 2).
+// does not count, and the rebuild brings the values back (ADR 0010, section 2),
+// except those of changes that were not sent before the erasure.
 // Erasing needs a confirmed action (ADR 0004), so it is not repeated by itself.
 // sync_undone_purges names the rows instead: on the device that made it and is
 // no admin any more (takeBack), and on the admin devices that had applied it
@@ -29,8 +30,30 @@ type UndonePurge struct {
 
 // UndonePurges returns the rows this device had erased on a lost branch and
 // that are not erased now. Once the deletion was repeated, a row is no longer
-// among them.
-func UndonePurges(ctx context.Context, conn *sql.DB) ([]UndonePurge, error) {
+// among them. Left out, but kept in the table, are rows that do not exist here
+// (they may still arrive) and those of a scope device self may not read under
+// head: nobody could repeat the deletion there.
+func UndonePurges(ctx context.Context, conn *sql.DB, head *acl.Version, self string) ([]UndonePurge, error) {
+	noted, err := notedPurges(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	out := []UndonePurge{}
+	for _, u := range noted {
+		if !head.Perm(self, u.Scope).CanRead() {
+			continue
+		}
+		if ok, err := replica.HasRow(ctx, conn, u.Table, u.PK); err != nil {
+			return nil, err
+		} else if ok {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+// notedPurges returns the rows of sync_undone_purges that are not erased now.
+func notedPurges(ctx context.Context, conn *sql.DB) ([]UndonePurge, error) {
 	rows, err := conn.QueryContext(ctx,
 		`SELECT u.tbl, u.pk, u.scope, u.own FROM sync_undone_purges u
 		 WHERE NOT EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = u.tbl AND c.pk = u.pk AND c.col = ? AND c.purged = 1)
@@ -39,7 +62,7 @@ func UndonePurges(ctx context.Context, conn *sql.DB) ([]UndonePurge, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []UndonePurge{}
+	var out []UndonePurge
 	for rows.Next() {
 		var u UndonePurge
 		if err := rows.Scan(&u.Table, &u.PK, &u.Scope, &u.Own); err != nil {

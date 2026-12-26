@@ -608,6 +608,26 @@ func decodeChange(data string, ch *Change) error {
 	return nil
 }
 
+// HasRow reports whether the row pkText (op.EncodePK) of a synced table exists,
+// live or tombstoned.
+func HasRow(ctx context.Context, q Queryer, table, pkText string) (bool, error) {
+	t, ok := db.SyncedTable(table)
+	if !ok {
+		return false, nil
+	}
+	pk, err := op.DecodePK(pkText)
+	if err != nil {
+		return false, err
+	}
+	where, args := pkWhere(t, pk)
+	rows, err := q.QueryContext(ctx, `SELECT 1 FROM `+t.Name+` WHERE `+where, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	return rows.Next(), rows.Err()
+}
+
 func pkWhere(t db.Table, pk map[string]any) (string, []any) {
 	parts := make([]string, len(t.PK))
 	args := make([]any, len(t.PK))

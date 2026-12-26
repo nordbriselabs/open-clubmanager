@@ -209,12 +209,18 @@ device that had applied a purge of the lost branch, its own or not, lists table
 and row id with the note to repeat the deletion, never values.
 *(Refined during implementation:)* a device that is no admin any more lists its
 own purges it left out in the same way, since its user confirmed them. A row is
-listed until it is erased again. An edit that was still waiting when the purge
-was made was written without its values (§15.3 rule 5). They cannot be restored,
-so its columns with an erased value are not sent again, except for a new row:
-they would overwrite what the others have.
-**Limit:** the device cannot tell such a value from a field the user had cleared
-just before. That clearing is then not sent either.
+listed until it is erased again, but only where the row exists and the device may
+read its scope. A change that still waited in the outbox when its row was purged
+loses the purged columns there and then (§15.3 rule 5). If it carried erased
+values instead, they would overwrite what the others have once the purge does not
+count. That could not be corrected later: the change may be in another segment
+than the purge, even in one that counts. Changes sent before the purge are
+complete and are sent again as they are.
+**Limits:** the purged columns of a change that was not sent before the purge are
+lost for good, also a field cleared on purpose. An unsent new row keeps the
+columns it cannot exist without, with the erased value (`''` or `0`). If somebody
+else made a row with the same key on the selected branch (attendance, SEPA
+mandate, membership years), an older value there is overwritten.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

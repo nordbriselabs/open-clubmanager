@@ -396,6 +396,55 @@ func TestPurgeScrubsLocalTraces(t *testing.T) {
 	}
 }
 
+// A change that was not sent yet loses the purged columns, and goes away if it
+// has no other: erased values would overwrite those of the others if the purge
+// does not count (§8.3). An insert, told by its key columns, keeps the columns
+// the row needs, whether it names created_at or not.
+func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
+	conn := open(t)
+	apply(t, conn,
+		member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1), "first_name": "Erika", "last_name": "Muster"}),
+		Change{T: "member_membership", PK: map[string]any{"member_id": "m"}, Set: map[string]any{"member_id": "m", "years_adjust": int64(5)},
+			Clock: Clock{Epoch: 1, HLC: "0000019a1b2c-0001", Device: devA}})
+	id, ref := `"pk":{"id":"m"}`, `"pk":{"member_id":"m"}`
+	for _, c := range [][2]string{
+		{`{"t":"members",` + id + `,"hlc":"1","set":{"first_name":"A","comment":null}}`, ``},
+		{`{"t":"members",` + id + `,"hlc":"2","set":{"first_name":"A","deleted_at":"x"}}`, `{"t":"members",` + id + `,"hlc":"2","set":{"deleted_at":"x"}}`},
+		{`{"t":"members",` + id + `,"hlc":"3","set":{"id":"m","number":1,"first_name":"A","last_name":"B","comment":"C"}}`,
+			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`},
+		{`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"years_adjust":7,"created_at":"x"}}`,
+			`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"created_at":"x"}}`},
+		{`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":7}}`,
+			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":0}}`},
+	} {
+		if _, err := conn.Exec(`DELETE FROM sync_outbox`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES ('members.core', '1', ?, 1)`, c[0]); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		purge := purgeChange("m", "0000019a1b2c-0002", devA, tombstone)
+		if strings.Contains(c[0], "member_membership") {
+			purge.T, purge.PK = "member_membership", map[string]any{"member_id": "m"}
+		}
+		if _, err := NewApplier(ctx, tx).Apply(purge); err != nil {
+			t.Fatal(err)
+		}
+		var got sql.NullString
+		if err := tx.QueryRow(`SELECT group_concat(op, '|') FROM sync_outbox`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.String != c[1] {
+			t.Errorf("%s\nbecame %s\nwant   %s", c[0], got.String, c[1])
+		}
+		tx.Rollback()
+	}
+}
+
 // A stored entry of the purged row that cannot be decoded fails the purge:
 // its values could not be erased, so nothing of the purge is written.
 func TestPurgeFailsOnUndecodableTraceOfItsRow(t *testing.T) {

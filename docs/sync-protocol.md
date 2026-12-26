@@ -648,16 +648,20 @@ In detail (issue #497):
     action. The other changes of the segment are sent, an ordinary deletion of
     the row among them. If a value the purge erased from the history cannot be
     read back from an own segment, nothing changes and the scope waits. A change
-    of the row in the same segment, made before the purge, was still waiting
-    then and lost its values for good. Its columns with an erased value are not
-    sent, except for a new row, so that they do not overwrite what the others
-    have.
+    of the row sent before the purge is sent again in full. One that still waited
+    then has lost its purged columns ([§15.3](#153-erasure-gdpr) rule 5), so it
+    overwrites nothing with erased values, but what it set there is lost, also a
+    field cleared on purpose. Only a new row carries erased values (`''` or `0`),
+    in the columns it cannot exist without; they win over an older value of a
+    row somebody else made with the same key.
   - **Deletions to repeat.** The device stores table and key of the row of each
     own purge it left out, never a value (`sync_undone_purges`). An admin device
     does the same for each row that was erased before the rebuild after it left
     the branch, and is not after it, whoever made the purge. The sync status
-    names these rows (`undonePurges`) until they are erased again. A restore
-    keeps the entries of both databases.
+    names these rows (`undonePurges`) until they are erased again. It leaves out
+    a row that does not exist on the device or whose scope it may not read, but
+    the entry stays, as the row may still arrive. A restore keeps the entries of
+    both databases.
   - All of this is one transaction. If something of it is not possible, nothing
     of the stream is taken back, its history stays, and the next sync tries
     again.
@@ -1996,8 +2000,13 @@ rationale and the list of tables and columns erased for a member:
    clock of its `deleted_at` cell.
 5. In the same transaction the device removes the purged values from every
    local table that copies synced values: it replaces them with the erased
-   value in `sync_history`, `sync_outbox` and `sync_pending` (and records
-   later ops for purged columns there with the erased value), sets
+   value in `sync_history` and `sync_pending` (and records later ops for
+   purged columns there with the erased value). From an op in `sync_outbox`,
+   which nobody has yet, it removes the purged columns, and the op itself if
+   nothing is left; an insert keeps the `NOT NULL` columns without a default,
+   with the erased value. Erased values in it would overwrite those of the
+   others if the purge turns out not to count
+   ([§8.3](#83-concurrent-acl-edits)). It also sets
    `audit_log.data` to `NULL` for entries of the purged row (named by an
    `entity` of the row's table and the row's id as `entity_id`; a matching
    id under another entity is not touched), and deletes the

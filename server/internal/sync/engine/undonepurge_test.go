@@ -51,7 +51,7 @@ func (n *node) purgeOps() int {
 
 func (n *node) undone() []UndonePurge {
 	n.t.Helper()
-	out, err := UndonePurges(ctx, n.conn)
+	out, err := UndonePurges(ctx, n.conn, n.club.Head(), n.dev.ID)
 	if err != nil {
 		n.t.Fatal(err)
 	}

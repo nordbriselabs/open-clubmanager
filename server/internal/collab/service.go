@@ -827,9 +827,6 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if st.Voids, err = engine.VoidRuns(ctx, conn, false); err != nil {
 		return nil, err
 	}
-	if st.Undone, err = engine.UndonePurges(ctx, conn); err != nil {
-		return nil, err
-	}
 	if s.dev == nil {
 		st.Locked = true
 		st.KeyAccount = s.keyAccount(deviceID(ctx, conn))
@@ -895,6 +892,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		}
 	}
 	if st.Unsent, err = engine.UnsentAreas(ctx, conn, head, s.dev.ID); err != nil {
+		return nil, err
+	}
+	if st.Undone, err = engine.UndonePurges(ctx, conn, head, s.dev.ID); err != nil {
 		return nil, err
 	}
 	// A readable scope whose rebuild is pending (§17.4) stays incomplete
