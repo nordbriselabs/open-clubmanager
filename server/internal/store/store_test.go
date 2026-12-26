@@ -186,9 +186,12 @@ func TestListMembersSearchAndPaging(t *testing.T) {
 		t.Errorf("page 2 = %d of %d: %v", len(page), total, page)
 	}
 
-	found, total, err := s.ListMembers(ctx, MemberFilter{Search: "hopper@"})
+	found, total, err := s.ListMembers(ctx, MemberFilter{Search: "hopper@", SearchEmail: true})
 	if err != nil || total != 1 || len(found) != 1 || found[0].LastName != "Hopper" {
 		t.Errorf("search by email = %v (%d, %v)", found, total, err)
+	}
+	if found, total, err = s.ListMembers(ctx, MemberFilter{Search: "hopper@"}); err != nil || total != 0 || len(found) != 0 {
+		t.Errorf("search without emails = %v (%d, %v), want none", found, total, err)
 	}
 	found, _, _ = s.ListMembers(ctx, MemberFilter{Search: "12"})
 	if len(found) != 1 || found[0].LastName != "Lovelace" {

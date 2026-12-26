@@ -506,14 +506,14 @@ components:
     Member:
       type: object
       description: >-
-        A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value.
+        A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value. The contact fields `email`, `phone`, `phoneMobile`, `street`, `postalCode`, `city` and `state` are only answered on a device that may read contact data, to every app role. On any other device, and while the device keys are locked, they are missing and `contactDataHidden` is true. Without that mark, a missing contact field has no value.
       properties:
         id:
           type: string
         versionToken:
           type: string
           description: >-
-            Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. Without the right to bank data it does not depend on them.
+            Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. It does not depend on contact or bank data that this login may not see.
         number:
           type: integer
         firstName:
@@ -593,6 +593,8 @@ components:
           format: date-time
         bankDataHidden:
           type: boolean
+        contactDataHidden:
+          type: boolean
         roles:
           type: array
           items:
@@ -618,7 +620,7 @@ components:
     MemberCreateRequest:
       type: object
       description: >-
-        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
+        Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Contact fields on an update: a missing field keeps its stored value, `null` or (except for `email`) an empty text clears it. The household gets the shared address only when the update has at least one field of it. For a device that may not see contact data (`contactDataHidden` in `Member`), missing, `null` and (except for `email`) empty all mean unchanged, and a filled contact field is refused on create and update with 403 and code `READ_ONLY_AREA`, whether or not it equals the stored value. Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
       properties:
         number:
           type: integer
@@ -628,7 +630,9 @@ components:
         lastName:
           type: string
         email:
-          type: string
+          type:
+            - string
+            - 'null'
           format: email
         birthday:
           type:
@@ -722,7 +726,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NamedEntityReference'
-      required: [number, firstName, lastName, email]
+      required: [number, firstName, lastName]
       additionalProperties: false
 
     MemberUpdateRequest:

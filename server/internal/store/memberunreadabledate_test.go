@@ -72,7 +72,8 @@ func TestUpdateMemberKeepsUnreadableDates(t *testing.T) {
 		clocks := fieldClocks(t, conn)
 
 		in.FirstName = "Amazing Grace"
-		in.Expected = &MemberVersion{Token: m.VersionToken(true), Bank: true}
+		all := MemberParts{Contact: true, Bank: true}
+		in.Expected = &MemberVersion{Token: m.VersionToken(all), Visible: all}
 		got, err := s.UpdateMember(context.Background(), m.ID, in)
 		if err != nil {
 			t.Fatalf("UpdateMember: %v", err)

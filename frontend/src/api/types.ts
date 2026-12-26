@@ -37,7 +37,8 @@ export type Member = {
     number?: number;
     firstName?: string;
     lastName?: string;
-    email: string;
+    /** Missing when the member has none or when contactDataHidden is set. */
+    email?: string;
     birthday?: Date;
     /** Missing or null: no statement. */
     gender?: Gender | null;
@@ -57,6 +58,8 @@ export type Member = {
     sepaMandateDate?: Date;
     /** The server left out the bank fields: the login or the device may not see them. */
     bankDataHidden?: boolean;
+    /** The server left out the contact fields: the device may not see them, or its keys are locked. */
+    contactDataHidden?: boolean;
     roles?: Role[];
     groups?: Group[];
     sections?: ClubSection[];

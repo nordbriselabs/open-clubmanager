@@ -380,6 +380,7 @@
             }
         },
         "loadFailed": "Le membre n’a pas pu être chargé.",
+        "contactHidden": "Les coordonnées (e-mail, téléphone, adresse) sont seulement masquées pour le moment, pas supprimées. Si cet appareil peut les voir, elles réapparaissent dès que le compte qui a configuré la collaboration sur cet ordinateur se reconnecte.",
         "reloadFailed": "Enregistré. Mais la liste des membres n’a pas pu être rechargée et affiche peut-être d’anciennes données.",
         "changed": {
             "nothingSaved": "Ce membre a été modifié entre-temps, par exemple via le foyer ou la synchronisation. Rien n’a été enregistré, vos saisies sont encore affichées ici.",
@@ -409,6 +410,7 @@
                     "title": "Attribuer les colonnes",
                     "description": "Attribuez les colonnes au modèle d’Open Clubmanager.",
                     "noBankData": "Avec ce compte ou sur cet appareil, vous ne pouvez pas importer de coordonnées bancaires. Les coordonnées bancaires enregistrées restent inchangées.",
+                    "noContactData": "Les coordonnées (e-mail, téléphone, adresse) ne sont pas visibles sur cet appareil pour le moment. Vous ne pouvez donc pas les importer, et l’importation ne reconnaît les membres existants que par leur numéro de membre. Les coordonnées enregistrées restent inchangées.",
                     "ignore": "--- Ignorer ---",
                     "matchField": "Mettre à jour les membres existants via",
                     "keys": {
@@ -421,7 +423,9 @@
                     "duplicateMatchField": "⚠️ Des valeurs {{field}} en double existent dans les données importées !"
                 },
                 "errors": "{{count}} lignes sur {{total}} n'ont pas été importées : {{rows}}",
-                "errorRow": "ligne {{row}} ({{reason}})"
+                "errorRow": "ligne {{row}} ({{reason}})",
+                "aborted": "Rien n’a été importé. {{reason}}",
+                "emailHidden": "Les adresses e-mail sont masquées sur cet appareil. L’importation ne peut donc pas reconnaître les membres existants et les créerait en double. Relancez-la en utilisant le numéro de membre."
             },
             "sections": {
                 "personal": "Informations personnelles",

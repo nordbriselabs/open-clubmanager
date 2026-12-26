@@ -33,5 +33,5 @@ export function isMemberChanged(e: unknown): boolean {
 
 /** Whether a key of a member is data to show, not a mark for the app. */
 export function isMemberData(key: string): boolean {
-    return key !== "bankDataHidden" && key !== "versionToken";
+    return key !== "bankDataHidden" && key !== "contactDataHidden" && key !== "versionToken";
 }

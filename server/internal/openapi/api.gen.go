@@ -1407,39 +1407,40 @@ type LoginRequest struct {
 	RefreshTokenInBody *bool `json:"refreshTokenInBody,omitempty"`
 }
 
-// Member A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value.
+// Member A member. The bank fields `accountHolder`, `iban`, `bic`, `bankName` and `sepaMandateDate` are only answered to the app roles `ADMIN` and `TREASURER`, and only on a device that may read bank data. For every other login they are missing and `bankDataHidden` is true. Without that mark, a missing bank field has no value. The contact fields `email`, `phone`, `phoneMobile`, `street`, `postalCode`, `city` and `state` are only answered on a device that may read contact data, to every app role. On any other device, and while the device keys are locked, they are missing and `contactDataHidden` is true. Without that mark, a missing contact field has no value.
 type Member struct {
-	AccountHolder   *string              `json:"accountHolder,omitempty"`
-	BankDataHidden  *bool                `json:"bankDataHidden,omitempty"`
-	BankName        *string              `json:"bankName,omitempty"`
-	Bic             *string              `json:"bic,omitempty"`
-	Birthday        *time.Time           `json:"birthday,omitempty"`
-	City            *string              `json:"city,omitempty"`
-	Comment         *string              `json:"comment,omitempty"`
-	Email           *openapi_types.Email `json:"email,omitempty"`
-	EntryDate       *time.Time           `json:"entryDate,omitempty"`
-	ExitDate        *time.Time           `json:"exitDate,omitempty"`
-	FirstName       string               `json:"firstName"`
-	Gender          *Gender              `json:"gender,omitempty"`
-	Groups          []NamedEntity        `json:"groups"`
-	Iban            *string              `json:"iban,omitempty"`
-	Id              string               `json:"id"`
-	LastName        string               `json:"lastName"`
-	Number          int                  `json:"number"`
-	Phone           *string              `json:"phone,omitempty"`
-	PhoneMobile     *string              `json:"phoneMobile,omitempty"`
-	PostalCode      *string              `json:"postalCode,omitempty"`
-	Roles           []NamedEntity        `json:"roles"`
-	Sections        []NamedEntity        `json:"sections"`
-	SepaMandateDate *time.Time           `json:"sepaMandateDate,omitempty"`
-	State           *string              `json:"state,omitempty"`
-	Street          *string              `json:"street,omitempty"`
+	AccountHolder     *string              `json:"accountHolder,omitempty"`
+	BankDataHidden    *bool                `json:"bankDataHidden,omitempty"`
+	BankName          *string              `json:"bankName,omitempty"`
+	Bic               *string              `json:"bic,omitempty"`
+	Birthday          *time.Time           `json:"birthday,omitempty"`
+	City              *string              `json:"city,omitempty"`
+	Comment           *string              `json:"comment,omitempty"`
+	ContactDataHidden *bool                `json:"contactDataHidden,omitempty"`
+	Email             *openapi_types.Email `json:"email,omitempty"`
+	EntryDate         *time.Time           `json:"entryDate,omitempty"`
+	ExitDate          *time.Time           `json:"exitDate,omitempty"`
+	FirstName         string               `json:"firstName"`
+	Gender            *Gender              `json:"gender,omitempty"`
+	Groups            []NamedEntity        `json:"groups"`
+	Iban              *string              `json:"iban,omitempty"`
+	Id                string               `json:"id"`
+	LastName          string               `json:"lastName"`
+	Number            int                  `json:"number"`
+	Phone             *string              `json:"phone,omitempty"`
+	PhoneMobile       *string              `json:"phoneMobile,omitempty"`
+	PostalCode        *string              `json:"postalCode,omitempty"`
+	Roles             []NamedEntity        `json:"roles"`
+	Sections          []NamedEntity        `json:"sections"`
+	SepaMandateDate   *time.Time           `json:"sepaMandateDate,omitempty"`
+	State             *string              `json:"state,omitempty"`
+	Street            *string              `json:"street,omitempty"`
 
-	// VersionToken Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. Without the right to bank data it does not depend on them.
+	// VersionToken Opaque value for the state of the member as this login sees it. It changes when a field that an update writes changes, also through the household or the synchronization. Send it as `expectedVersionToken` with the next update. It does not depend on contact or bank data that this login may not see.
 	VersionToken *string `json:"versionToken,omitempty"`
 }
 
-// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
+// MemberCreateRequest Writable fields of a member. The server trims the texts and writes IBAN and BIC without spaces in upper case. It answers 400 with code `VALIDATION_FAILED` and `fields` when first or last name is empty, the number is below 1, a text is too long (names 100, e-mail 254, phone numbers and postal code 50, comment 2000, other texts 200 characters), the e-mail is malformed, the IBAN has the wrong length for its country or wrong check digits, the BIC is malformed, the exit date lies before the entry date, the birthday lies in the future or the gender is not one of `female`, `male`, `diverse` (code `invalid`). On an update, a gender equal to the member's stored value is accepted even when it is none of these (a value synced from a newer version). Contact fields on an update: a missing field keeps its stored value, `null` or (except for `email`) an empty text clears it. The household gets the shared address only when the update has at least one field of it. For a device that may not see contact data (`contactDataHidden` in `Member`), missing, `null` and (except for `email`) empty all mean unchanged, and a filled contact field is refused on create and update with 403 and code `READ_ONLY_AREA`, whether or not it equals the stored value. Bank fields on an update: a missing field keeps its stored value, `null` or an empty text clears it. For a login that may not see bank data (`bankDataHidden` in `Member`), missing, `null` and empty all mean unchanged, and a filled bank field is refused on create and update with 403: code `BANK_DATA_FORBIDDEN` when the app role may not enter bank data, `READ_ONLY_AREA` when the device may not. Nothing is saved then.
 type MemberCreateRequest struct {
 	AccountHolder   *string                 `json:"accountHolder,omitempty"`
 	BankName        *string                 `json:"bankName,omitempty"`
@@ -1447,7 +1448,7 @@ type MemberCreateRequest struct {
 	Birthday        *time.Time              `json:"birthday,omitempty"`
 	City            *string                 `json:"city,omitempty"`
 	Comment         *string                 `json:"comment,omitempty"`
-	Email           openapi_types.Email     `json:"email"`
+	Email           *openapi_types.Email    `json:"email,omitempty"`
 	EntryDate       *time.Time              `json:"entryDate,omitempty"`
 	ExitDate        *time.Time              `json:"exitDate,omitempty"`
 	FirstName       string                  `json:"firstName"`
@@ -1528,15 +1529,15 @@ type MemberSummary struct {
 
 // MemberUpdateRequest defines model for MemberUpdateRequest.
 type MemberUpdateRequest struct {
-	AccountHolder *string             `json:"accountHolder,omitempty"`
-	BankName      *string             `json:"bankName,omitempty"`
-	Bic           *string             `json:"bic,omitempty"`
-	Birthday      *time.Time          `json:"birthday,omitempty"`
-	City          *string             `json:"city,omitempty"`
-	Comment       *string             `json:"comment,omitempty"`
-	Email         openapi_types.Email `json:"email"`
-	EntryDate     *time.Time          `json:"entryDate,omitempty"`
-	ExitDate      *time.Time          `json:"exitDate,omitempty"`
+	AccountHolder *string              `json:"accountHolder,omitempty"`
+	BankName      *string              `json:"bankName,omitempty"`
+	Bic           *string              `json:"bic,omitempty"`
+	Birthday      *time.Time           `json:"birthday,omitempty"`
+	City          *string              `json:"city,omitempty"`
+	Comment       *string              `json:"comment,omitempty"`
+	Email         *openapi_types.Email `json:"email,omitempty"`
+	EntryDate     *time.Time           `json:"entryDate,omitempty"`
+	ExitDate      *time.Time           `json:"exitDate,omitempty"`
 
 	// ExpectedVersionToken The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
 	ExpectedVersionToken string                  `json:"expectedVersionToken"`

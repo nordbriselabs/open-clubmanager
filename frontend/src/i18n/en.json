@@ -380,6 +380,7 @@
             }
         },
         "loadFailed": "The member could not be loaded.",
+        "contactHidden": "Contact details (email, phone, address) are only hidden at the moment, not deleted. If this device may see them, they appear again once the account that set up collaboration on this computer logs in again.",
         "reloadFailed": "Saved. But the member list could not be loaded again and may show old data.",
         "changed": {
             "nothingSaved": "This member was changed in the meantime, for example through the household or the synchronization. Nothing was saved, your entries are still here.",
@@ -409,6 +410,7 @@
                     "title": "Assign Columns",
                     "description": "Assign columns to the Open ClubManager model.",
                     "noBankData": "You cannot import bank details with this account or on this device. Stored bank details stay unchanged.",
+                    "noContactData": "Contact details (email, phone, address) are not visible on this device at the moment. So you cannot import them, and the import recognises existing members only by their member number. Stored contact details stay unchanged.",
                     "ignore": "--- Ignore ---",
                     "matchField": "Update existing members by",
                     "keys": {
@@ -421,7 +423,9 @@
                     "duplicateMatchField": "⚠️ Duplicate {{field}} values exist in the imported data!"
                 },
                 "errors": "{{count}} of {{total}} rows were not imported: {{rows}}",
-                "errorRow": "row {{row}} ({{reason}})"
+                "errorRow": "row {{row}} ({{reason}})",
+                "aborted": "Nothing was imported. {{reason}}",
+                "emailHidden": "The email addresses are hidden on this device. So the import cannot recognise existing members by them and would add them twice. Start it again and match by member number."
             },
             "sections": {
                 "personal": "Personal Information",

@@ -28,9 +28,11 @@ import {DatePicker, LocalizationProvider} from "@mui/x-date-pickers";
 import {AdapterDayjs} from "@mui/x-date-pickers/AdapterDayjs";
 import {deDE, enUS, frFR} from "@mui/x-date-pickers/locales";
 import {withoutBankData} from "../../api/memberBank";
+import {withoutContactData} from "../../api/memberContact";
 import {useBankPermission} from "../../hooks/useBankPermission";
 import {useCollaboration, usePermission} from "../../context/CollaborationContext";
 import {useRoleName} from "../../components/collaboration/common";
+import {ContactHiddenHint} from "./ContactHiddenHint";
 import {FamilySection, PayerExitWarning, useMemberHousehold} from "./FamilySection";
 import {useAuth} from "../../context/AuthContext";
 import {fetchSepaMandate, saveSepaMandate} from "../../api/sepa";
@@ -105,10 +107,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
     const {appRole} = useAuth();
     const editable = canEditData(appRole);
     const core = usePermission('membersCore');
-    const contact = usePermission('membersContact');
-    // Bank data also needs the right account. A member that came without it stays
-    // without the section even if the role changes while the dialog is open: its
-    // fields would look empty although there may be stored values.
+    const contactPermission = usePermission('membersContact');
+    // A member that came without contact or bank data stays without these fields
+    // even if the rights change while the dialog is open: they would look empty
+    // although there may be stored values. Bank data also needs the right account.
+    const contact = member.contactDataHidden ? 'none' : contactPermission;
     const bankPermission = useBankPermission();
     const bank = member.bankDataHidden ? 'none' : bankPermission;
     const coreRO = !editable || core !== 'write';
@@ -255,7 +258,8 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                 birthday: formData.birthday || undefined,
                 sepaMandateDate: formData.sepaMandateDate || undefined,
             };
-            await onSave((bank === 'none' ? withoutBankData(payload) : payload) as Member);
+            const readable = contact === 'none' ? withoutContactData(payload) : payload;
+            await onSave((bank === 'none' ? withoutBankData(readable) : readable) as Member);
         } catch (e) {
             const problems = serverFieldProblems(e);
             if (problems) {
@@ -321,6 +325,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
 
                 <DialogContent>
                     {saveError && <Alert severity="error" sx={{mb: 2}} onClose={() => setSaveError(null)}>{saveError}</Alert>}
+                    <ContactHiddenHint/>
                     <Accordion defaultExpanded expanded={expandedPanel === 'personal'} onChange={handleAccordionChange('personal')}>
                         <AccordionSummary expandIcon={<ExpandMoreIcon/>}>
                             <Typography>{t("members.dialogs.sections.personal")}</Typography>
