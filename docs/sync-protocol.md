@@ -597,6 +597,20 @@ In detail (issue #497):
     instead ([§8.4](#84-rollback-protection)). Only a joining
     device takes the snapshot its checkpoint pins without this proof: the
     approving device had it.
+  - **Changes a base may lack.** A segment may count on the selected chain
+    although it was void on the lost branch. A snapshot derived there lacks its
+    changes, and the header does not show it if a later segment of the stream
+    counts on both. So a snapshot naming a version at or after a known fork needs
+    a proof by replay, exactly like one that covers a void segment
+    ([§15.1](#151-snapshots)), if a segment it covers counts, but a known lost
+    version with the number the segment names would have made it void or given it
+    another clock epoch. If a covered file cannot be read, any version its device
+    could write under is taken as named. The proof is not needed if the lost
+    version has a higher epoch of the scope than the snapshot, or commits to
+    another key for one of its epochs: that branch cannot have produced it. Such a
+    snapshot is no S0 either, except as the device's own base if a replay had
+    proven it or the device wrote it itself. **Limit:** where the device knows no
+    lost version with the number a segment names, it cannot see this case.
   - **Writing snapshots.** While the newest snapshot cannot be checked, a new
     one is due until the folder holds a usable one of this device that names
     the current ACL version ([§15.1](#151-snapshots)). A device writes none that
@@ -1757,6 +1771,9 @@ prevents duplicates whenever it can see them.
   - A device writes a snapshot that covers void segments only with a proof by
     replay, or from a settled state if none of them lies at or below the
     positions that state rests on.
+  - The same proof is needed for a snapshot that may lack the changes of a
+    segment that counts ([§8.3](#83-concurrent-acl-edits), "Changes a base may
+    lack").
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list

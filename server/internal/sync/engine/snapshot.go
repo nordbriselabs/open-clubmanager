@@ -463,9 +463,9 @@ const (
 	snapWaiting
 	// snapUnchecked: the snapshot passes every check of §15.1, but may stem
 	// from a branch of the ACL the root key decided against, and a segment it
-	// covers cannot be checked now, or it covers a void segment and no replay
-	// proves its state (branchSnapshot). checkSnapshot then returns the base
-	// anyway; only pinnedSnapshot uses it, on joining.
+	// covers cannot be checked now, or it covers a void segment, or may lack one
+	// that counts, and no replay proves its state (branchSnapshot). checkSnapshot
+	// then returns the base anyway; only pinnedSnapshot uses it, on joining.
 	snapUnchecked
 	// snapCutoff: the snapshot passes every check of §15.1 except that the
 	// header frontier of a revoked device lies beyond its cutoff (or names a

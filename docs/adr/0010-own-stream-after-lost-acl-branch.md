@@ -291,7 +291,17 @@ it reads.
 | It covers a void segment, and the replay from S0 yields exactly its state | used |
 | It covers a void segment, and the replay differs | invalid (exception below) |
 | It covers a void segment, and no replay is possible | **not checkable** |
-| It covers no void segment | as today (§8.3) |
+| It covers no void segment | as today (§8.3), with the refinement below |
+
+*(Refined during implementation:)* the reverse happens too. A segment may count on
+the selected chain and have been void on the lost branch, so a snapshot derived
+there lacks its changes. A snapshot naming a version at or after the fork is
+therefore treated like one that covers a void segment if a segment it covers
+counts, but would not have, or with another clock epoch, under a known lost
+version with the number it names. This does not apply where the epochs and
+committed keys show that the snapshot cannot stem from that branch. So forks in
+which only keys differ cost no replay. **Limit:** a device that knows no lost
+version with that number cannot see the case.
 
 - **The device's own verified position is no proof** once a void segment is
   covered, also if its file is gone and only the record shows it.

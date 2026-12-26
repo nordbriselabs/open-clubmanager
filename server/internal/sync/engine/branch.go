@@ -100,8 +100,10 @@ type segmentCheck struct {
 	badValue bool
 	// prev is the hash its header names for the segment before it, or "".
 	prev string
-	// clockEpoch of the scope in the ACL version it names, when valid.
+	// clockEpoch of the scope in the ACL version it names, and that version, when
+	// valid.
 	clockEpoch uint64
+	named      namedVersion
 }
 
 // checkSegment verifies the segment r under chain. It returns false when
@@ -142,6 +144,9 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 				}
 				res.valid, res.badValue, res.clockEpoch = c.verdict == accept, c.badValue, c.clockEpoch
 				res.void, res.cause = c.verdict == void, c.cause
+				if res.valid {
+					res.named = namedVersion{h.ACLVersion, slices.ContainsFunc(c.ops, func(o op.Op) bool { return o.Purge != nil })}
+				}
 			}
 		}
 	}
@@ -177,6 +182,8 @@ type streamCheck struct {
 	counts target
 	// voids are the void segments before invalid, in descending order.
 	voids []voidSegment
+	// named are the ACL versions the valid segments read name.
+	named map[namedVersion]bool
 	// stale holds, for the valid segments applied with another clock epoch than
 	// the selected chain gives them (§12), the right one by seq.
 	stale map[uint64]uint64
@@ -187,7 +194,7 @@ type streamCheck struct {
 // applied holds the clock epochs the segments were applied with, by seq, or
 // is nil.
 func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Scope, d string, seq uint64, hash string, stop uint64, applied map[uint64]uint64) (streamCheck, error) {
-	out := streamCheck{counts: target{seq: seq, hash: hash}, stale: map[uint64]uint64{}}
+	out := streamCheck{counts: target{seq: seq, hash: hash}, named: map[namedVersion]bool{}, stale: map[uint64]uint64{}}
 	for ; seq > stop; seq-- {
 		c, ok, err := e.checkSegment(ctx, chain, segmentRef{d, s, seq, hash})
 		if err != nil || !ok {
@@ -196,6 +203,7 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 		before := target{seq: seq - 1, hash: c.prev}
 		switch {
 		case c.valid:
+			out.named[c.named] = true
 			if ce, ok := applied[seq]; ok && ce != c.clockEpoch {
 				out.stale[seq] = c.clockEpoch
 			}
@@ -228,7 +236,8 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 // and one that covers a void segment needs a replay that yields its state
 // (proveSnapshot), unless this device wrote it from a settled state
 // (settledState). What is void is known from the records and from the files
-// read (coveredVoids).
+// read (coveredVoids). The same holds for a snapshot that may lack the changes
+// of a segment that counts, because it did not on a lost branch (mayOmit).
 //
 // Other rules apply to a snapshot that shall be the base of such a replay
 // (snapUse). For one that is used, b.accepted says why.
@@ -246,14 +255,23 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 	if err != nil || cv.invalid {
 		return snapInvalid, err
 	}
+	omits := false
+	if forked {
+		if omits, err = e.mayOmit(ctx, chain, h, cv); err != nil {
+			return snapInvalid, err
+		}
+	}
 	b.accepted, b.assumed = baseAccepted, assumedOf(h.Streams)
 	switch {
 	case use.s0:
-		if len(cv.lowest) > 0 || len(cv.unread) > 0 {
+		if omits || len(cv.lowest) > 0 || len(cv.unread) > 0 {
 			return snapUnchecked, nil
 		}
 		return snapOK, nil
 	case use.own != nil:
+		if omits && use.own.accepted != baseProven && use.own.accepted != baseOwn {
+			return snapUnchecked, nil
+		}
 		if len(cv.lowest) > 0 && (use.own.accepted != baseProven || !use.own.assumed.vouches(cv.lowest)) {
 			return snapUnchecked, nil
 		}
@@ -282,7 +300,7 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 			return snapUnchecked, nil
 		}
 	}
-	if len(cv.lowest) == 0 {
+	if len(cv.lowest) == 0 && !omits {
 		return snapOK, nil
 	}
 	p, err := e.proveSnapshot(ctx, chain, b)
@@ -298,6 +316,9 @@ type voidCover struct {
 	lowest map[string]uint64
 	// unread are the devices whose segments should all be read, but could not.
 	unread []string
+	// named are the ACL versions the valid segments of each stream read in full
+	// name.
+	named map[string]map[namedVersion]bool
 }
 
 func (c *voidCover) add(d string, seq uint64) {
@@ -310,7 +331,7 @@ func (c *voidCover) add(d string, seq uint64) {
 // covers: with all set in all of their files, otherwise in the one at each
 // frontier. For a stream not read in full the records count too.
 func (e *Engine) coveredVoids(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, all bool) (voidCover, error) {
-	out := voidCover{lowest: map[string]uint64{}}
+	out := voidCover{lowest: map[string]uint64{}, named: map[string]map[namedVersion]bool{}}
 	runs, err := voidRuns(ctx, e.DB, h.Scope)
 	if err != nil {
 		return out, err
@@ -332,6 +353,7 @@ func (e *Engine) coveredVoids(ctx context.Context, chain []*acl.Version, h *segm
 				out.add(d, v.seq)
 			}
 			if c.known {
+				out.named[d] = c.named
 				continue
 			}
 			out.unread = append(out.unread, d)
