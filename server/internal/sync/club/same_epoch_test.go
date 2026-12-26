@@ -661,6 +661,77 @@ func TestDraftOfLostVersionWithoutReadRight(t *testing.T) {
 	s.currentKey([]*node{s.a, s.c}, s.b)
 }
 
+// The key a crashed device drafted for a version that lost stays when the
+// device starts an epoch again, also if the files of that epoch are gone from
+// the folder and sync_keys holds the key of yet another branch: the root key
+// may still select its branch, and others may have written with it.
+func TestDraftOfLostVersionSurvivesRotation(t *testing.T) {
+	for name, another := range map[string]bool{"only the draft": false, "with a key of another branch": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newForkSetup(t)
+			rival := s.signed(s.c, s.a.club.Head(), 1<<41+1, nil)
+			s.a.club.tr = &crashAfterACL{Transport: s.mem}
+			if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); !errors.Is(err, errCrash) {
+				t.Fatalf("setup: %v", err)
+			}
+			s.a.club.tr = s.mem
+			var w []byte
+			if err := s.a.conn.QueryRow(`SELECT wrapped FROM sync_key_drafts WHERE scope = ? AND epoch = 2`, core).Scan(&w); err != nil {
+				t.Fatal(err)
+			}
+			draft, err := keys.Unwrap(w, s.a.dev.Age)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.publish(rival)
+			s.c.refresh()
+			s.c.recover(s.kit, rival.Hash())
+			s.a.reopen()
+			s.a.refresh()
+			if s.a.club.Fork() != nil || s.a.club.Head().Epochs[core] != 1 {
+				t.Fatal("setup: a does not follow the kit")
+			}
+
+			held := map[string][]byte{keys.Check(core, 2, draft): draft}
+			if another {
+				k, err := keys.New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				w, err := keys.Wrap(k, s.a.dev.AgeRecipient())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.a.conn.Exec(`INSERT INTO sync_keys (scope, epoch, wrapped) VALUES (?, 2, ?)`, core, w); err != nil {
+					t.Fatal(err)
+				}
+				held[keys.Check(core, 2, k)] = k
+			}
+			for p := range s.snapshotOf(layout.KeysDir + string(core) + "/2/") {
+				if err := s.mem.Delete(ctx, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			s.a.refresh()
+			for check, want := range held {
+				if k, err := s.a.club.LostKey(ctx, core, 2, check); err != nil || !bytes.Equal(k, want) {
+					t.Errorf("a key of another branch is lost (the draft: %v): %v", bytes.Equal(want, draft), err)
+				}
+			}
+			// The key of the lost branch never becomes the current one.
+			head := s.a.club.Head()
+			if bytes.Equal(s.a.key(core, head.Epochs[core]), draft) {
+				t.Error("the key of the lost version is in use")
+			}
+			s.currentKey([]*node{s.a, s.c}, s.b)
+		})
+	}
+}
+
 // The key of a scope the device could read on the lost branch stays, since
 // its own changes there are encrypted with it (ADR 0010).
 func TestDraftReadableOnLostBranchStays(t *testing.T) {

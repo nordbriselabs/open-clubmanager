@@ -1183,7 +1183,10 @@ the current database is then refused, and an older copy raised to them can use a
 - A device keeps the keys of other branches it holds. If it would need room
   for a third key of the same epoch, it first writes the one it gives up as a
   copy for itself. If that fails, it keeps the keys it has, reports the error
-  and a wrong key for this epoch, and goes on with everything else.
+  and a wrong key for this epoch, and goes on with everything else. An epoch
+  counts as used if a known version outside the accepted chain commits to the
+  key the device drafted for it, even if the folder has no file there any more:
+  the device skips it and MUST NOT replace that draft with a new key.
 - Writers MUST encrypt new segments with the current epoch from the newest
   ACL they know.
 - A segment encrypted with an older epoch is still accepted if its author was
