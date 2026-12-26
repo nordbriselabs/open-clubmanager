@@ -1063,7 +1063,8 @@ the current database is then refused, and an older copy raised to them can use a
 - `K(S,e)` is wrapped with age for each **active device that may read `S`**,
   and for `root`, and stored as `keys/<S>/<e>/<recipient-id>.age`.
 - When a device is granted read on `S`, it receives `K(S,e)` for **all epochs
-  `e` up to the current one**, so it can read history.
+  `e` up to the current one**, so it can read history (exception: "Key of a lost
+  branch" below).
 - When a device loses read on `S` (revocation or role change), an admin device
   MUST:
   1. create a new epoch for `S`,
@@ -1126,9 +1127,18 @@ the current database is then refused, and an older copy raised to them can use a
   that epoch be used, and only under the two conditions of the next point.
   `key_checks` commits for every skipped epoch to the key of
   the lost branch if the device has it, else to one it has or creates. At most 64
-  epochs are skipped; beyond that the change fails. Nothing is ever encrypted
-  with the key of a skipped epoch (one that no version of the chain has as its
-  current epoch), so a device that lacks it can still grant read on `S`.
+  epochs are skipped; beyond that the change fails. Nothing that counts on the
+  chain is ever encrypted with the key of a skipped epoch (one that no version of
+  the chain has as its current epoch), so a device that lacks it can still grant
+  read on `S`.
+- **Key of a lost branch.** What was written on a lost branch may be encrypted
+  with its key. If known versions outside the chain commit to the key of a
+  skipped epoch, a device MUST NOT be given that key, now or as a new reader
+  later, unless **each** of them lets it read `S`. One alone is not enough, since
+  a device that another one revoked may have signed it. `root` always gets the
+  key, and files already in the folder stay. **Limit:** an app version that still
+  needs the keys of skipped epochs has to be updated on a device left out
+  ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
 - **Blocked epochs.** Anything but a directory in place of `keys/<S>/<e>`, for
   example a file or a link, makes epoch `e` occupied like a file in it. It is
   skipped, and nothing there is deleted or replaced. Key files of a **skipped**
@@ -1181,13 +1191,16 @@ the current database is then refused, and an older copy raised to them can use a
   hold exactly the bytes its author wrote, read back directly before. The
   author keeps each new key until the accepted ACL commits to it. Then it
   stores the key like any other if its role may read `S`, and otherwise MUST
-  delete it: the readers and `root` have it. A wrong or missing key file of a
-  skipped epoch is not reported, since nothing needs that key; **limit:** app
-  versions from before this rule warn about it. Reasons and alternatives:
+  delete it: the readers and `root` have it (exception in the next point). A wrong
+  or missing key file of a skipped epoch is not reported, since nothing needs
+  that key; **limit:** app versions from before this rule warn about it. Reasons
+  and alternatives:
   [ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md).
 - An author without that right also deletes the key if a version on a branch the
   root key decided against commits to it, unless such a version let it read
-  `S`. Any other key it drafted stays.
+  `S`. In that case the key also stays if the accepted ACL commits to it for a
+  skipped epoch: the author's own segments on that branch may need it. Any other
+  key it drafted stays.
 - **Key copies.** If a device knows a version outside its accepted chain whose
   `key_checks` entry for `(S, e)` differs from the accepted one, and `e` was the
   current epoch of a version of its chain, the key file names of `e` may hold
