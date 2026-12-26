@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,18 +184,103 @@ func ScrubOp(ctx context.Context, tx *sql.Tx, o *op.Op) error {
 	return nil
 }
 
-// scrubSet replaces the values of the purged columns in set.
-func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
-	changed := false
-	purged := map[string]bool{}
-	for c := range marks {
-		purged[c] = true
+// The values of sync_outbox.taken_back. docs/data-model.md lists what changes
+// them. taken_from names the void segment meant below.
+const (
+	// OutboxOwn: the change was made here and never sent as far as the entry
+	// knows. What it loses to a purge is lost.
+	OutboxOwn = 0
+	// OutboxTakenBack: the change was sent in a segment that is void now, and
+	// waits to be sent again. That segment still holds all of it.
+	OutboxTakenBack = 1
+	// OutboxReduced: such a change that lost columns to a purge. If the purge
+	// stops counting, a rebuild completes it from the segment.
+	OutboxReduced = 2
+	// OutboxEmpty: such a change with no column left. Only the entry waits, there
+	// is nothing to send.
+	OutboxEmpty = 3
+)
+
+// DropPurged prepares o for sync_outbox: every change that gets there goes
+// through it or scrubTraces. It applies dropPurged with the purge marks of the
+// row, and with erased set as if the whole row were purged: its purge may still
+// wait for the row. It reports whether it changed anything.
+func DropPurged(ctx context.Context, tx *sql.Tx, o *op.Op, erased bool) (bool, error) {
+	if _, ok := db.SyncedTable(o.T); !ok {
+		return false, nil
 	}
+	marks, err := store.PurgeMarks(ctx, tx, o.T, op.EncodePK(o.PK))
+	if err != nil {
+		return false, err
+	}
+	if erased {
+		marks[PurgeAll] = true
+	}
+	if len(marks) == 0 {
+		return false, nil
+	}
+	m, err := meta(ctx, tx, o.T)
+	if err != nil {
+		return false, err
+	}
+	return dropPurged(m, marks, o), nil
+}
+
+// dropPurged removes the purged columns from the set of o, a change that waits to
+// be sent, and reports whether it changed anything. With an erased value instead,
+// the change would overwrite what the others have if the purge turns out not to
+// count (§8.3). If it counts, every device erases these columns anyway.
+//
+// An op that inserts its row keeps the columns the row cannot exist without
+// (Apply), with the erased value: otherwise it and every later change of the row
+// would wait on every device for good.
+func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op) bool {
+	insert := m.inserts(o)
+	changed := false
+	for c := range purgedColumns(m, marks) {
+		v, ok := o.Set[c]
+		if !ok {
+			continue
+		}
+		col := m.columns[c]
+		if !insert || !col.notNull || col.hasDefault {
+			delete(o.Set, c)
+			changed = true
+		} else if e := col.erased(); v != e {
+			o.Set[c] = e
+			changed = true
+		}
+	}
+	return changed
+}
+
+// inserts reports whether o was written as an insert: only those set the primary
+// key columns (writer.insert in package store). created_at does not tell: some
+// inserts leave it to its default, and some updates set it.
+func (m *tableMeta) inserts(o *op.Op) bool {
+	for _, c := range m.PK {
+		if _, ok := o.Set[c]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// purgedColumns returns the columns the purge marks of a row cover.
+func purgedColumns(m *tableMeta, marks map[string]bool) map[string]bool {
+	purged := maps.Clone(marks)
 	if marks[PurgeAll] {
 		for _, c := range m.purgeable() {
 			purged[c] = true
 		}
 	}
+	return purged
+}
+
+// scrubSet replaces the values of the purged columns in set.
+func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
+	changed := false
+	purged := purgedColumns(m, marks)
 	for c := range set {
 		if !purged[c] {
 			continue
@@ -210,7 +296,10 @@ func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 
 // scrubTraces removes the values of a purged row from the local tables that
 // copy synced values: sync_history, sync_outbox and sync_pending, then
-// audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). It runs in
+// audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). A change in
+// sync_outbox loses the purged columns (dropPurged), and is removed if it has no
+// other, unless a void segment holds it (OutboxTakenBack); elsewhere the erased
+// values take their place. It runs in
 // the transaction that applies the purge, for received purges and for the
 // erasure of a member (PurgeOwn) alike; any error fails the whole purge.
 //
@@ -226,8 +315,9 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		return err
 	}
 	type entry struct {
-		id  int64
-		raw string
+		id    int64
+		raw   string
+		taken int // sync_outbox.taken_back
 	}
 	read := func(query string, args ...any) ([]entry, error) {
 		rows, err := a.tx.QueryContext(a.ctx, query, args...)
@@ -238,7 +328,7 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		var out []entry
 		for rows.Next() {
 			var e entry
-			if err := rows.Scan(&e.id, &e.raw); err != nil {
+			if err := rows.Scan(&e.id, &e.raw, &e.taken); err != nil {
 				return nil, err
 			}
 			out = append(out, e)
@@ -248,41 +338,54 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 	// The table named in a stored op or change; NULL for malformed JSON
 	// (CASE keeps json_extract from failing on it).
 	const ofTable = ` WHERE CASE WHEN json_valid(op) THEN json_extract(op, '$.t') END = ?`
-	// Ops in sync_history and sync_outbox.
-	for _, q := range []struct {
-		sel, upd string
-		args     []any
-		filtered bool // the query already selects only this row
-	}{
-		{`SELECT id, op FROM sync_history WHERE tbl = ? AND pk = ?`, `UPDATE sync_history SET op = ? WHERE id = ?`, []any{m.Name, pkText}, true},
-		{`SELECT seq, op FROM sync_outbox` + ofTable, `UPDATE sync_outbox SET op = ? WHERE seq = ?`, []any{m.Name}, false},
-	} {
-		entries, err := read(q.sel, q.args...)
+	// Ops in sync_history: the query selects only those of this row.
+	entries, err := read(`SELECT id, op, 0 FROM sync_history WHERE tbl = ? AND pk = ?`, m.Name, pkText)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		o, err := decodeOp(e.raw)
+		if err != nil {
+			return fmt.Errorf("replica: erase %s %s in a stored op: %w", m.Name, pkText, err)
+		}
+		if !scrubSet(m, marks, o.Set) {
+			continue
+		}
+		data, err := json.Marshal(o)
 		if err != nil {
 			return err
 		}
-		for _, e := range entries {
-			if !q.filtered && !storedRowIs(e.raw, m.Name, pkText) {
-				continue
-			}
-			o, err := decodeOp(e.raw)
-			if err != nil {
-				return fmt.Errorf("replica: erase %s %s in a stored op: %w", m.Name, pkText, err)
-			}
-			if !scrubSet(m, marks, o.Set) {
-				continue
-			}
-			data, err := json.Marshal(o)
-			if err != nil {
+		if _, err := a.tx.ExecContext(a.ctx, `UPDATE sync_history SET op = ? WHERE id = ?`, string(data), e.id); err != nil {
+			return err
+		}
+	}
+	// Changes in sync_outbox.
+	if entries, err = read(`SELECT seq, op, taken_back FROM sync_outbox`+ofTable, m.Name); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !storedRowIs(e.raw, m.Name, pkText) {
+			continue
+		}
+		o, err := decodeOp(e.raw)
+		if err != nil {
+			return fmt.Errorf("replica: erase %s %s in an unsent op: %w", m.Name, pkText, err)
+		}
+		if !dropPurged(m, marks, &o) {
+			continue
+		}
+		if len(o.Set) == 0 && e.taken == OutboxOwn {
+			if _, err := a.tx.ExecContext(a.ctx, `DELETE FROM sync_outbox WHERE seq = ?`, e.id); err != nil {
 				return err
 			}
-			if _, err := a.tx.ExecContext(a.ctx, q.upd, string(data), e.id); err != nil {
-				return err
-			}
+			continue
+		}
+		if err := UpdateOutbox(a.ctx, a.tx, e.id, o, TakenBackState(e.taken != OutboxOwn, true, &o)); err != nil {
+			return err
 		}
 	}
 	// Changes in sync_pending.
-	entries, err := read(`SELECT id, op FROM sync_pending`+ofTable, m.Name)
+	entries, err = read(`SELECT id, op, 0 FROM sync_pending`+ofTable, m.Name)
 	if err != nil {
 		return err
 	}
@@ -306,6 +409,81 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		}
 	}
 	return scrubLocalCopies(a.ctx, a.tx, m.Name, pkText)
+}
+
+// TakenBackState returns sync_outbox.taken_back of the change o. taken: a void
+// segment holds all of it. dropped: o lost columns to a purge (DropPurged).
+func TakenBackState(taken, dropped bool, o *op.Op) int {
+	switch {
+	case !taken:
+		return OutboxOwn
+	case !dropped:
+		return OutboxTakenBack
+	case len(o.Set) == 0:
+		return OutboxEmpty
+	}
+	return OutboxReduced
+}
+
+// UpdateOutbox replaces the change of the entry seq of sync_outbox. Unless state is
+// OutboxOwn, the entry goes on naming its void segment (taken_from).
+func UpdateOutbox(ctx context.Context, tx *sql.Tx, seq int64, o op.Op, state int) error {
+	data, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE sync_outbox SET op = ?1, taken_back = ?2, taken_from = CASE WHEN ?2 != 0 THEN taken_from END WHERE seq = ?3`, string(data), state, seq)
+	return err
+}
+
+// ReducePending leaves only the columns of o in the copy of this change in
+// sync_pending, or removes it if o has none. The purge of its row waits there too
+// (DropPurged with erased set). device is the author, this device.
+func ReducePending(ctx context.Context, tx *sql.Tx, scope db.Scope, device string, o op.Op) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, op FROM sync_pending WHERE scope = ? AND device_id = ? AND hlc = ?`, scope, device, o.HLC)
+	if err != nil {
+		return err
+	}
+	found := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if storedRowIs(raw, o.T, op.EncodePK(o.PK)) {
+			found[id] = raw
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, raw := range found {
+		var ch Change
+		if err := decodeChange(raw, &ch); err != nil {
+			return err
+		}
+		if ch.Purge != nil {
+			continue
+		}
+		if len(o.Set) == 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_pending WHERE id = ?`, id); err != nil {
+				return err
+			}
+			continue
+		}
+		ch.Set = o.Set
+		data, err := json.Marshal(ch)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_pending SET op = ? WHERE id = ?`, string(data), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // auditEntitiesOf maps a table on the purge allowlist to the entity names

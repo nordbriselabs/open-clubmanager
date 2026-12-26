@@ -440,7 +440,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
 		var unsent int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE scope = ?`, s).Scan(&unsent); err != nil || unsent > 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE scope = ? AND taken_back != ?`, s, replica.OutboxEmpty).Scan(&unsent); err != nil || unsent > 0 {
 			return nil, nil, err
 		}
 		streams, ok, err := snapshotFrontiers(ctx, tx, head, s)

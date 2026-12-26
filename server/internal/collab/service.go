@@ -742,6 +742,9 @@ type Status struct {
 	// Voids lists the change files without authority this device passed over
 	// (spec §13.2); entries carry a warning on admin devices only.
 	Voids []engine.VoidRun
+	// Undone lists the rows whose final erasure did not count and has to be
+	// repeated by an admin device (spec §8.3).
+	Undone []engine.UndonePurge
 	// Unsent lists the scopes in which changes made on this device wait
 	// although it may not send them (spec §8.3).
 	Unsent []engine.UnsentArea
@@ -803,7 +806,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			st.Checkpoint = cs
 		}
 	}
-	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox`).Scan(&st.PendingChanges)
+	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 3`).Scan(&st.PendingChanges)
 	if conflicts, err := store.New(conn).ListConflicts(ctx); err == nil {
 		st.Conflicts = map[db.Scope]int{}
 		for _, c := range conflicts {
@@ -889,6 +892,9 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		}
 	}
 	if st.Unsent, err = engine.UnsentAreas(ctx, conn, head, s.dev.ID); err != nil {
+		return nil, err
+	}
+	if st.Undone, err = engine.UndonePurges(ctx, conn, head, s.dev.ID); err != nil {
 		return nil, err
 	}
 	// A readable scope whose rebuild is pending (§17.4) stays incomplete

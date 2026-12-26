@@ -3,8 +3,8 @@
 - **Status:** Accepted; partly implemented (#514): readers (sections 1 and 4,
   and of section 7 what
   [§8.4](../sync-protocol.md#84-rollback-protection) of the specification
-  describes), and sending the changes of void own segments again (section 2)
-  where no purge is dropped. "Implementation
+  describes), and sending the changes of void own segments again, with undone
+  purges named (section 2). "Implementation
   status" in [§8.3](../sync-protocol.md#83-concurrent-acl-edits) of the
   specification lists what is open. Until then a stream that cannot be settled
   for one of the open reasons does not stop the device from writing.
@@ -207,6 +207,37 @@ is still an admin. Otherwise it is not applied in the rebuild and never sent
 later by itself, since erasing needs a confirmed action (ADR 0004). An admin
 device that had applied a purge of the lost branch, its own or not, lists table
 and row id with the note to repeat the deletion, never values.
+*(Refined during implementation:)* a device that is no admin any more lists its
+own purges it left out in the same way, since its user confirmed them. A row is
+listed until it is erased again, but only where the row exists and the device may
+read its scope. A change that still waited in the outbox when its row was purged
+loses the purged columns there and then (§15.3 rule 5). If it carried erased
+values instead, they would overwrite what the others have once the purge does not
+count. That could not be corrected later: the change may be in another segment
+than the purge, even in one that counts. The same holds for every change that
+goes back into the outbox while a purge of its row counts on the device, also an
+own purge that was never sent and still waits.
+A change taken back from a void segment is marked as such (`sync_outbox`,
+`taken_back`), because that segment still holds all of it. If a purge takes
+columns of it, the entry stays, even with none left. Every rebuild completes it
+from the segment, apart from what a purge that still counts erases. The entry
+names that segment (`taken_from`), since a later one may hold the same change
+with only what the purge had left. If the file, or the key of an epoch the
+selected chain uses, is missing then and no purge of the row counts any more, the
+rebuild waits, as the change would be lost otherwise. If what was left had been
+sent meanwhile, the whole change is sent once more with the same HLC; only its
+missing columns have an effect. If that later segment becomes void too, what was
+left goes back in place of the empty entry. All cases are in `docs/data-model.md`.
+**Limits:** the purged columns of a change that was not sent before the purge are
+lost for good, also a field cleared on purpose. A void segment that no key of the
+selected chain opens cannot give a change back, so its changes are treated like
+ones never sent: no rebuild waits for them, what is left of one is sent, and an
+entry with nothing left is removed. A new row keeps the
+columns it cannot exist without, with the erased value (`''` or `0`), as long as
+the purge counts. If it is sent then, these values stay, also if the purge stops
+counting. If somebody
+else made a row with the same key on the selected branch (attendance, SEPA
+mandate, membership years), an older value there is overwritten.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

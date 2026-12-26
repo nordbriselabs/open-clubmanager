@@ -10,6 +10,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
@@ -604,61 +605,93 @@ func (e *Engine) lowerNeed(ctx context.Context, chain []*acl.Version, s db.Scope
 	return lowered, nil
 }
 
-// ownOps returns this device's ops of scope s by HLC, as far as its own
+// ownRef names a change in this device's own stream of a scope.
+type ownRef struct {
+	seq uint64
+	hlc string
+}
+
+// ownSent is what this device's own segments of a scope hold.
+type ownSent struct {
+	// By segment, as a change that was sent again may have lost columns to a purge
+	// since: only the segment sync_outbox.taken_from names has all of it.
+	at map[ownRef]op.Op
+	// read are the segments at holds the ops of, or for which no key of the
+	// selected chain will ever do. The others may be readable later.
+	read map[uint64]bool
+}
+
+// ownOps returns this device's ops of scope s, as far as its own
 // segments can be read back along the hash chain. A purge accepted on a lost
-// branch erased the values of its row from sync_history too; the rebuild
-// takes them from here, because every other device still has them.
-func (e *Engine) ownOps(ctx context.Context, s db.Scope) (map[string]op.Op, error) {
+// branch erased the values of its row from sync_history and sync_outbox too; the
+// rebuild takes them from here, because every other device still has them or
+// nobody else does.
+func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (ownSent, error) {
 	self := e.self()
+	out := ownSent{at: map[ownRef]op.Op{}, read: map[uint64]bool{}}
 	pos, err := e.position(ctx, self, s)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := map[string]op.Op{}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
-		path := layout.SegmentPath(self, s, seq)
-		var raw []byte
-		err := e.DB.QueryRowContext(ctx, `SELECT data FROM sync_uploads WHERE path = ?`, path).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			raw, err = e.Tr.GetLimited(ctx, path, segment.MaxFile)
-			if err != nil && ctx.Err() == nil {
-				return out, nil
-			}
+		raw, err := e.ownSegment(ctx, segmentRef{self, s, seq, hash})
+		if err != nil || raw == nil {
+			return out, err
 		}
-		if err != nil {
-			return nil, err
-		}
-		if wire.Hash(raw) != hash {
+		prev, ok := prevOf(raw)
+		if !ok {
 			return out, nil
 		}
-		f, err := segment.Parse(raw)
+		ops, known, err := e.openOps(ctx, chain, s, raw)
 		if err != nil {
-			return out, nil
+			return out, err
 		}
-		h, err := f.SegmentHeader()
-		if err != nil {
-			return out, nil
+		for _, o := range ops {
+			out.at[ownRef{seq, o.HLC}] = o
 		}
-		key, err := e.key(ctx, s, h.Epoch)
-		if err != nil {
-			return nil, err
+		if known {
+			out.read[seq] = true
 		}
-		if key != nil {
-			if plain, err := f.Open(key, h.Nonce); err == nil {
-				if ops, err := segment.DecodeOps(plain); err == nil {
-					for _, o := range ops {
-						out[o.HLC] = o
-					}
-				}
-			}
-		}
-		if h.Prev == nil {
+		if prev == "" {
 			break
 		}
-		hash = *h.Prev
+		hash = prev
 	}
 	return out, nil
+}
+
+// openOps returns the ops of the own segment raw of scope s. known tells that the
+// answer is final: without ops, no key of the selected chain opens it. It is
+// not while this device lacks the key of an epoch the chain uses.
+func (e *Engine) openOps(ctx context.Context, chain []*acl.Version, s db.Scope, raw []byte) (ops []op.Op, known bool, err error) {
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return nil, false, nil
+	}
+	h, err := f.SegmentHeader()
+	if err != nil {
+		return nil, false, nil
+	}
+	key, err := e.key(ctx, s, h.Epoch)
+	if err != nil {
+		return nil, false, err
+	}
+	if key == nil {
+		// If the chain does not use the epoch, the key is one of another branch.
+		return nil, club.SkippedEpoch(chain, s, h.Epoch), nil
+	}
+	plain, err := f.Open(key, h.Nonce)
+	if errors.Is(err, segment.ErrDecrypt) {
+		return nil, true, nil // another branch had another key for this epoch
+	}
+	if err != nil {
+		return nil, false, nil
+	}
+	if ops, err = segment.DecodeOps(plain); err != nil {
+		return nil, false, nil
+	}
+	return ops, true, nil
 }
 
 // purgeWaits is the condition that a purge of the row of the entry h of
@@ -671,20 +704,20 @@ const purgeWaits = `EXISTS (SELECT 1 FROM sync_pending p WHERE p.scope = h.scope
 // a purged row, or one whose purge waits, that own (ownOps) lacks. While a
 // branch left is checked, the purge may not count, and rebuilding without the op
 // would lose its values.
-func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[string]op.Op) (bool, error) {
+func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own ownSent) (bool, error) {
 	rows, err := e.DB.QueryContext(ctx,
-		`SELECT hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
+		`SELECT seq, hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
 		   AND (EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1) OR `+purgeWaits+`)`, s, e.self())
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
+		var r ownRef
+		if err := rows.Scan(&r.seq, &r.hlc); err != nil {
 			return false, err
 		}
-		if _, ok := own[h]; !ok {
+		if _, ok := own.at[r]; !ok {
 			return true, nil
 		}
 	}
@@ -694,7 +727,7 @@ func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own map[strin
 // restoreValues puts the values of the written op back into o, its copy from
 // sync_history. It adds no column.
 func restoreValues(o *op.Op, written op.Op) {
-	if written.T != o.T || op.EncodePK(written.PK) != op.EncodePK(o.PK) {
+	if !sameRow(*o, written) {
 		return
 	}
 	for c := range o.Set {
@@ -702,6 +735,10 @@ func restoreValues(o *op.Op, written op.Op) {
 			o.Set[c] = v
 		}
 	}
+}
+
+func sameRow(a, b op.Op) bool {
+	return a.T == b.T && op.EncodePK(a.PK) == op.EncodePK(b.PK)
 }
 
 // settleBranches records in tx that the data applied under the versions due

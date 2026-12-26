@@ -258,6 +258,8 @@ local table that copies synced values:
 - `sync_history`, `sync_outbox` and `sync_pending`: the values of the purged
   columns of that row are replaced with the erased value, and every later op
   recorded there for a purged column is recorded with the erased value.
+  *(Refined during implementation, #514:)* an op in `sync_outbox` loses
+  the purged columns instead (ADR 0010, section 2).
 - `audit_log`: `data` is set to `NULL` for every entry whose `entity` and
   `entity_id` name the purged row. Today only the import of a legacy database
   writes `data` (`db/legacy.go`), with the old app's plaintext; this is the

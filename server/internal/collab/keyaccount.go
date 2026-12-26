@@ -139,9 +139,10 @@ type KeyLoss struct {
 	Unsent int
 }
 
-// unsentChanges counts the changes in the outbox and those in own segments
+// unsentChanges counts the changes in the outbox, apart from entries with nothing
+// left to send (replica.OutboxEmpty), and those in own segments
 // that are written but not uploaded.
-const unsentChanges = `SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM sync_history h
+const unsentChanges = `SELECT (SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 3) + (SELECT COUNT(*) FROM sync_history h
 	WHERE h.device_id = (SELECT device_id FROM sync_device WHERE id = 1) AND EXISTS (SELECT 1 FROM sync_uploads u
 		WHERE u.path = 'segments/' || h.device_id || '/' || h.scope || '/' || printf('%012d', h.seq) || '.seg'))`
 

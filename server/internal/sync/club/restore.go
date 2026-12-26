@@ -87,6 +87,9 @@ type RestoreMarks struct {
 	Branches []markBranch `json:"acl_branches,omitempty"`
 	// Voids are the recorded runs of void segments (sync_void_runs, §13.2).
 	Voids []markVoid `json:"void_runs,omitempty"`
+	// Undone are the rows whose final erasure did not count
+	// (sync_undone_purges, §8.3).
+	Undone []markUndone `json:"undone_purges,omitempty"`
 
 	// remembered is set for marks read from sync_restore_marks, which hold no
 	// secrets (forRemembering).
@@ -191,6 +194,15 @@ type markVoid struct {
 	LastHash    string `json:"last_hash"`
 	Causes      string `json:"causes"`
 	ChainBroken bool   `json:"chain_broken,omitempty"`
+}
+
+// markUndone is a row of sync_undone_purges.
+type markUndone struct {
+	Table   string `json:"t"`
+	PK      string `json:"pk"`
+	Scope   string `json:"scope"`
+	Own     bool   `json:"own,omitempty"`
+	NotedAt string `json:"noted_at"`
 }
 
 type markStream struct {
@@ -368,6 +380,16 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 			return nil
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT tbl, pk, scope, own, noted_at FROM sync_undone_purges ORDER BY tbl, pk`, func(r scanner) error {
+		var u markUndone
+		if err := r.Scan(&u.Table, &u.PK, &u.Scope, &u.Own, &u.NotedAt); err != nil {
+			return err
+		}
+		m.Undone = append(m.Undone, u)
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read undone erasures: %w", err)
 	}
 	if err := scanAll(ctx, q,
 		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed FROM sync_streams WHERE device_id = ? ORDER BY scope`,
@@ -752,6 +774,15 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	}
 	if err := applyVoids(ctx, tx, trusted); err != nil {
 		return err
+	}
+	// A deletion to repeat is named until that is done, whichever database knew.
+	for _, u := range trusted.Undone {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_undone_purges (tbl, pk, scope, own, noted_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (tbl, pk) DO UPDATE SET own = MAX(own, excluded.own), noted_at = MIN(noted_at, excluded.noted_at)`,
+			u.Table, u.PK, u.Scope, u.Own, u.NotedAt); err != nil {
+			return err
+		}
 	}
 	if (trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash)) && len(trusted.ACL) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {

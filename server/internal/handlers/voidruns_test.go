@@ -31,6 +31,26 @@ func TestStatusVoidRuns(t *testing.T) {
 	}
 }
 
+// The sync status names the rows whose deletion has to be repeated, by id or,
+// without one, by key.
+func TestStatusUndonePurges(t *testing.T) {
+	for want, list := range map[string][]engine.UndonePurge{
+		`"undonePurges":[]`: nil,
+		`"undonePurges":[{"own":true,"rowId":"m1","scope":"members.core","table":"members"},{"own":false,"rowId":"{\"group_id\":\"g\",\"member_id\":\"m1\"}","scope":"members.core","table":"member_groups"}]`: {
+			{Table: "members", PK: `{"id":"m1"}`, Scope: db.ScopeMembersCore, Own: true},
+			{Table: "member_groups", PK: `{"group_id":"g","member_id":"m1"}`, Scope: db.ScopeMembersCore},
+		},
+	} {
+		data, err := json.Marshal(toStatus(&collab.Status{Mode: "member", Undone: list}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("status %s, want %s", data, want)
+		}
+	}
+}
+
 // The sync status names the areas whose changes this device may not send.
 func TestStatusUnsentAreas(t *testing.T) {
 	for want, list := range map[string][]engine.UnsentArea{
