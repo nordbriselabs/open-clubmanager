@@ -72,6 +72,12 @@ func databaseNameOf(name string) string {
 		return head + filepath.Ext(backup)
 	}
 	for _, kind := range expiringKinds {
+		name := name
+		// Only these are written under a temporary name (db.writeBackup). For the
+		// others, ".tmp" can only be the ending of their database.
+		if kind == &preUUIDKind || kind == &restoreDiscardedKind {
+			name = backup
+		}
 		i := strings.LastIndex(name, kind.infix)
 		if i < 0 {
 			continue

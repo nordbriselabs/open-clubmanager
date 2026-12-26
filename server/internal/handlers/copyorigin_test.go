@@ -81,6 +81,7 @@ func TestCopiesWithDeadlineExpireNextToAnotherDatabase(t *testing.T) {
 // name, and what does not.
 func TestTracesOfAnotherDatabase(t *testing.T) {
 	stamp := daysAgo(3).Format(copyStampLayout)
+	legacyStamp := daysAgo(3).Format(dbpkg.LegacyBackupStampLayout)
 	for name, c := range map[string]struct {
 		content string
 		stays   bool
@@ -100,16 +101,27 @@ func TestTracesOfAnotherDatabase(t *testing.T) {
 		"club.pre-migration-v00017-" + stamp + "-2":                  {"x", true},
 		"club.pre-migration-v00017-" + stamp + ".db.tmp":             {"x", false},
 		"club.pre-migration-v00017-" + stamp + "-2.db.tmp-wal":       {"x", false},
-		"club.db3":                           {"damaged database", true},
-		"club.SQLITE3":                       {"damaged database", true},
-		"club.csv":                           {"no database", false},
-		"club.xlsx":                          {"no database", false},
-		"other.sqlite":                       {sqliteHead, false},
-		"clubs.sqlite":                       {sqliteHead, false},
-		"club.db.bak":                        {sqliteHead, false},
-		"club.db.restore-old-" + stamp:       {"x", false},
-		"club.db.discarded-restore-" + stamp: {"x", false},
-		"club.pre-restore-" + stamp + ".db":  {"x", false},
+		"club.pre-uuid-" + legacyStamp + ".sqlite.tmp":               {"x", true},
+		"club.pre-uuid-" + legacyStamp + ".sqlite.tmp-journal":       {"x", true},
+		"club.pre-uuid-" + legacyStamp + ".tmp":                      {"x", true},
+		"club.pre-uuid-" + legacyStamp + ".db.tmp":                   {"x", false},
+		"club.sqlite.discarded-restore-" + stamp + ".tmp":            {"x", true},
+		"club.sqlite.discarded-restore-" + stamp + ".tmp-wal":        {"x", true},
+		"club.db.discarded-restore-" + stamp + ".tmp":                {"x", false},
+		// Copies of these kinds are never written under a temporary name, so the
+		// ending is that of their database.
+		"club.pre-restore-" + stamp + ".tmp":         {"x", true},
+		"club-vor-beitritt-" + stamp + ".tmp":        {"x", true},
+		"club.db3":                                   {"damaged database", true},
+		"club.SQLITE3":                               {"damaged database", true},
+		"club.csv":                                   {"no database", false},
+		"club.xlsx":                                  {"no database", false},
+		"other.sqlite":                               {sqliteHead, false},
+		"clubs.sqlite":                               {sqliteHead, false},
+		"club.db.bak":                                {sqliteHead, false},
+		"club.db.restore-old-" + stamp:               {"x", false},
+		"club.db.discarded-restore-" + stamp:         {"x", false},
+		"club.pre-restore-" + stamp + ".db":          {"x", false},
 		"club.pre-migration-v00017-" + stamp + ".db": {"x", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -153,6 +165,7 @@ func TestCopiesStayNextToDamagedDatabase(t *testing.T) {
 // after their milliseconds: its copies get their deadline next to them.
 func TestOwnBackupsOfDatabaseWithoutEnding(t *testing.T) {
 	stamp := daysAgo(3).Format(copyStampLayout)
+	legacyStamp := daysAgo(3).Format(dbpkg.LegacyBackupStampLayout)
 	for _, backup := range []string{
 		"club.pre-migration-v00017-" + stamp,
 		"club.pre-migration-v00017-" + stamp + "-2",
@@ -160,6 +173,10 @@ func TestOwnBackupsOfDatabaseWithoutEnding(t *testing.T) {
 		"club.pre-migration-v00017-" + stamp + ".tmp-journal",
 		"club.pre-migration-v00017-" + daysAgo(3).Format(dbpkg.UndatedCopyStampLayout),
 		"club.pre-restore-" + stamp,
+		"club.pre-uuid-" + legacyStamp,
+		"club.pre-uuid-" + legacyStamp + ".tmp",
+		"club.pre-uuid-" + legacyStamp + ".tmp-journal",
+		"club.discarded-restore-" + stamp + ".tmp",
 	} {
 		t.Run(backup, func(t *testing.T) {
 			dir := t.TempDir()
