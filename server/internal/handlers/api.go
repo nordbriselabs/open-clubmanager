@@ -20,6 +20,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
@@ -308,7 +309,9 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 	if err == nil {
 		return true
 	}
-	log.Printf("switch database to %s: %v", path, err)
+	// The answer below names the path, the log only the file: the directory
+	// usually holds the user's name.
+	log.Printf("switch database to %s: %v", logsafe.Path(dbpkg.CleanPath(path)), LogErr(err, path, a.databasePath()))
 	switch {
 	case errors.Is(err, dbpkg.ErrSchemaTooNew):
 		writeDatabaseTooNew(w, http.StatusConflict)
@@ -440,7 +443,8 @@ func (a *API) checkLoginAndUnlock(r *http.Request, email, password string) (open
 		unlock = a.unlockKeys
 	}
 	if err := unlock(a.withAccount(r.Context(), email), password); err != nil {
-		log.Printf("collaboration: unlock device keys: %v", err)
+		// Without the key file: its path holds the user's name and the device id.
+		log.Printf("collaboration: unlock device keys: %v", logsafe.ErrWithoutFiles(err))
 	}
 	return role, ok
 }

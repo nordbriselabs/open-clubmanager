@@ -159,9 +159,14 @@ func TestRefreshCookie(t *testing.T) {
 	// login is revoked, including the newest token.
 	defer func(g time.Duration) { refreshReuseGrace = g }(refreshReuseGrace)
 	refreshReuseGrace = 0
+	logs := captureLog(t)
 	rec = refreshCall(t, h, "/api/v2/auth/refresh-token", "", first, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("reused token: %d, want 401", rec.Code)
+	}
+	// The log says so, without the e-mail address of the account (#597).
+	if got := logs.String(); !strings.Contains(got, "refresh token reused") || strings.Contains(got, "admin@example.org") {
+		t.Errorf("log of the reused token: %s", got)
 	}
 	if c := refreshCookie(rec); c == nil || c.MaxAge >= 0 {
 		t.Fatalf("failed refresh did not clear the cookie: %+v", c)

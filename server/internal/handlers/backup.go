@@ -159,7 +159,7 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// If the configured path is a link, everything happens at its target.
 	loc, err := dbpkg.Locate(configured)
 	if err != nil {
-		nothingChanged(err).write(w)
+		nothingChanged(err, configured).write(w)
 		return
 	}
 	dbPath := loc.Path
@@ -229,14 +229,14 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// like in every restore.
 	if a.conn == nil {
 		if err := recoverMissing(configured); err != nil {
-			nothingChanged(err).write(w)
+			nothingChanged(err, configured).write(w)
 			return
 		}
 	}
 	// The same for a link that was turned to another file in the meantime, or
 	// that recoverMissing has just moved back.
 	if now, err := dbpkg.Locate(configured); err != nil {
-		nothingChanged(err).write(w)
+		nothingChanged(err, configured).write(w)
 		return
 	} else if now.Path != dbPath {
 		databaseSwitched().write(w)
@@ -246,19 +246,19 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// and before anything is copied or closed: swapInRestored could not reopen
 	// the current database either, so this holds for an open one too.
 	if err := dbpkg.CheckMisplaced(configured); err != nil {
-		nothingChanged(err).write(w)
+		nothingChanged(err, configured, dbPath).write(w)
 		return
 	}
 	if len(loc.Links) > 0 {
 		if err := a.checkLinkedDatabase(ctx, loc); err != nil {
-			nothingChanged(err).write(w)
+			nothingChanged(err, configured, dbPath).write(w)
 			return
 		}
 	}
 
 	// Before the copy, so that nothing is left if this fails.
 	if err := a.keepUnstampedJournals(loc, time.Now()); err != nil {
-		log.Printf("restore: nothing was changed, journal files aside could not be kept with a copy of the database: %v", err)
+		log.Printf("restore: nothing was changed, journal files aside could not be kept with a copy of the database: %v", LogErr(err, configured, dbPath))
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_JOURNAL_NOT_KEPT",
 			"journal files that may hold the last changes could not be kept together with a copy of the database, nothing was changed: " + err.Error()}).write(w)
 		return
@@ -270,7 +270,7 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	copyPath := preRestorePath(dbPath, time.Now())
 	copied, err := copyCurrentDatabase(ctx, a.conn, dbPath, copyPath)
 	if err != nil {
-		log.Printf("restore: copy of the current database failed: %v", err)
+		log.Printf("restore: copy of the current database failed: %v", LogErr(err, configured, dbPath))
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_COPY_FAILED",
 			"failed to copy the current database, nothing was changed: " + err.Error()}).write(w)
 		return
@@ -279,7 +279,8 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		beforeSwap()
 	}
 	if err := a.swapInRestored(ctx, dbPath, staged); err != nil {
-		log.Printf("restore: switching the database failed: %v", err)
+		// The answer names the paths, the log only the files (#597).
+		log.Printf("restore: switching the database failed: %v", LogErr(err, configured, dbPath))
 		(&restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED",
 			"failed to switch to the restored database, the previous database is still active: " + err.Error()}).write(w)
 		return
@@ -307,9 +308,11 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// nothingChanged is a restore that stopped before it changed anything.
-func nothingChanged(err error) *restoreFailure {
-	log.Printf("restore: nothing was changed: %v", err)
+// nothingChanged is a restore that stopped before it changed anything. The
+// log names the files without their directory, which it finds through dbPaths
+// (LogErr); the answer keeps the paths.
+func nothingChanged(err error, dbPaths ...string) *restoreFailure {
+	log.Printf("restore: nothing was changed: %v", LogErr(err, dbPaths...))
 	return &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "nothing was changed: " + err.Error()}
 }
 
@@ -742,7 +745,7 @@ func recoverMissingAt(dbPath string) error {
 		err := recoverAt(dbPath, time.Now())
 		if err != nil && !errors.Is(err, ErrPreviousDatabaseAside) {
 			// Like on start, the database can be opened.
-			log.Printf("restore: %v", err)
+			log.Printf("restore: %v", LogErr(err, dbPath))
 			return nil
 		}
 		return err
@@ -1357,13 +1360,13 @@ var beforeSwap func()
 func previousSyncState(ctx context.Context, dbPath string) *club.PreviousSyncState {
 	conn, err := dbpkg.Open(ctx, dbPath)
 	if err != nil {
-		log.Printf("restore: opening the current database to read its sync state failed, a restored club stays blocked: %v", err)
+		log.Printf("restore: opening the current database to read its sync state failed, a restored club stays blocked: %v", LogErr(err, dbPath))
 		return nil
 	}
 	defer conn.Close()
 	prev, err := readPreviousSyncState(ctx, conn)
 	if err != nil {
-		log.Printf("restore: reading the sync state of the current database failed, a restored club stays blocked: %v", err)
+		log.Printf("restore: reading the sync state of the current database failed, a restored club stays blocked: %v", LogErr(err, dbPath))
 		return nil
 	}
 	return prev
@@ -1464,7 +1467,7 @@ func (a *API) swapInRestored(ctx context.Context, dbPath, staged string) error {
 	}
 	kept, err := keepLeftovers(dbPath, time.Now())
 	if err != nil {
-		log.Printf("restore: the previous database stays aside until the next start: %v", err)
+		log.Printf("restore: the previous database stays aside until the next start: %v", LogErr(err, dbPath))
 		return nil
 	}
 	restoreStep("aside stamped")

@@ -62,6 +62,10 @@ func TestOpenRefusesDatabaseFromNewerVersion(t *testing.T) {
 	if !errors.Is(err, ErrSchemaTooNew) {
 		t.Fatalf("err = %v, want ErrSchemaTooNew", err)
 	}
+	// The error ends up in the log: it names the file, not its directory (#597).
+	if msg := err.Error(); !strings.Contains(msg, "open sqlite "+filepath.Base(path)+": ") || strings.Contains(msg, filepath.Dir(path)) {
+		t.Errorf("err = %v, want the file name without its directory", err)
+	}
 
 	after, err := os.ReadFile(path)
 	if err != nil {
