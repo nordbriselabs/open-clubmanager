@@ -58,12 +58,27 @@ type storedKeys struct {
 const storedKeysType = "ocm.device-keys"
 
 func (s *PassphraseFileStore) Save(d *Device) (string, error) {
+	data, err := s.Seal(d)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := atomicfile.WriteFile(s.Path(d.ID), data); err != nil {
+		return "", err
+	}
+	return s.Ref(d.ID), nil
+}
+
+// Seal returns the content of the key file of d without writing it.
+func (s *PassphraseFileStore) Seal(d *Device) ([]byte, error) {
 	if s.Passphrase == "" {
-		return "", errors.New("identity: empty passphrase")
+		return nil, errors.New("identity: empty passphrase")
 	}
 	r, err := age.NewScryptRecipient(s.Passphrase)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if s.WorkFactor > 0 {
 		r.SetWorkFactor(s.WorkFactor)
@@ -75,30 +90,22 @@ func (s *PassphraseFileStore) Save(d *Device) (string, error) {
 		AgeIdentity: d.Age.String(),
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer clear(plain)
 
 	var buf bytes.Buffer
 	w, err := age.Encrypt(&buf, r)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, err := w.Write(plain); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := w.Close(); err != nil {
-		return "", err
+		return nil, err
 	}
-
-	name := fileName(d.ID)
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return "", err
-	}
-	if err := atomicfile.WriteFile(filepath.Join(s.Dir, name), buf.Bytes()); err != nil {
-		return "", err
-	}
-	return fileRefPrefix + name, nil
+	return buf.Bytes(), nil
 }
 
 func fileName(deviceID string) string { return "device-" + deviceID + ".key.age" }
@@ -126,6 +133,11 @@ func (s *PassphraseFileStore) Load(ref string) (*KeyPair, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.Open(data)
+}
+
+// Open returns the keys in data, the content of a key file.
+func (s *PassphraseFileStore) Open(data []byte) (*KeyPair, error) {
 	id, err := age.NewScryptIdentity(s.Passphrase)
 	if err != nil {
 		return nil, err

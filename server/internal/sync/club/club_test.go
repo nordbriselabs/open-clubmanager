@@ -44,7 +44,7 @@ func newNode(t *testing.T, name string, tr transport.Transport) *node {
 	}
 	t.Cleanup(func() { conn.Close() })
 	ks := &identity.PassphraseFileStore{Dir: filepath.Join(dir, "keys"), Passphrase: "pw-" + name, WorkFactor: 10}
-	dev, err := identity.Ensure(ctx, conn, ks)
+	dev, err := identity.Replace(ctx, conn, ks)
 	if err != nil {
 		t.Fatal(err)
 	}

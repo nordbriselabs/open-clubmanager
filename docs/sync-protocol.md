@@ -176,8 +176,9 @@ as the folder may be out of date, so this does not depend on what the folder say
   references and the device id of the device's own field clocks change in one
   transaction. The local clock ([§12](#12-hybrid-logical-clock)) and the data stay.
 - Key files of earlier identities are neither deleted nor overwritten: another
-  database in the same place may need them. Without a club they need not exist,
-  as in a copy on another computer.
+  database in the same place may need them. Only a password change encrypts some
+  of them anew (see below). Without a club they need not exist, as in a copy on
+  another computer.
 - The entry of an earlier identity stays in the ACL until an admin revokes it.
 
 The private keys MUST be stored encrypted:
@@ -212,8 +213,9 @@ the new file cannot be read back, the bytes of the former one are restored. If
 that fails too, the answer is `KEYS_PASSWORD_MISMATCH`, and as the keys are still
 open, taking them over can be repeated. The same holds if there was no former file
 and a step fails: the keys are then in memory only. Locked keys cannot be taken over. Key files
-of earlier identities stay as they are. Taking over runs under the lock of the
-password changes.
+of earlier identities stay as they are: the open keys are only the current ones, and
+without the former password the others cannot be read. Taking over runs under the
+lock of the password changes.
 
 A **password reset** by e-mail link does without the old password. The new login
 password is stored first, whatever the state of the keys; if that fails, the keys
@@ -223,6 +225,32 @@ the key file stays as it is. The answer to the redeemed link, never one before i
 says in `deviceKeys` if the old password still opens the keys (`locked`,
 `take_over_failed`), if they may be lost once the app is closed (`unsaved`), or if
 it is not known which account opens them (`unknown`).
+
+**Key files of earlier identities** (issue #632). A password change with the old
+password given also moves the key files of the *earlier entries* of this computer:
+those in the key folder whose device id is in the newest accepted ACL of this club,
+revoked devices included, other than the current id.
+- A file whose id is not in this ACL stays as it is: it may belong to another club
+  on the same computer. So does a file the old password does not open, for example
+  one still protected with the password of a deleted account. No file is deleted, as
+  another copy of the database may need it.
+- The new contents are encrypted and checked in memory first. The files are replaced
+  only after the new password is stored, each atomically, and read back. If that
+  fails, the bytes of the former file are restored. If the change is undone or cut
+  off before the password is stored, all of them still fit the old password.
+- A failure does not undo the password change. The answer then has
+  `earlierKeysFailed`, and the app advises removing the old entry. If the app ends
+  between storing the password and replacing the last file, which takes moments, the
+  old password keeps opening the rest without a notice. No key is lost then.
+
+**Limits.** Changing, taking over or resetting replaces the file on this computer
+only. Earlier copies of a key file, for example in a backup of the computer, stay
+readable with the password of that time, as do files of earlier identities after
+taking over or a reset. If someone may have such a file and knows the password, only
+revoking that entry helps for sure ([§17.4](#174-revoking-a-device)); if it is the
+current one, the device then joins again as a new one, after its own changes were
+sent. Even then the keys of earlier epochs, and the data encrypted with them, stay
+readable.
 
 The file `device-<device_id>.account` next to the key file holds only the id of
 the local account whose password opens the keys, so that the app can name it to

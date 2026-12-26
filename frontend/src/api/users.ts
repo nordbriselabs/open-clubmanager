@@ -43,7 +43,11 @@ export function deviceKeysAtStake(e: unknown): AccountDeviceKeys | undefined {
     return data?.code === 'ACCOUNT_OPENS_DEVICE_KEYS' ? data.deviceKeys : undefined;
 }
 
-/** Changes the signed-in user's own password; the current one is required. */
-export async function changePassword(newPassword: string, currentPassword: string): Promise<void> {
-    await api.post('/auth/change-password', { newPassword, currentPassword }, { freshServerCheck: true });
+/**
+ * Changes the signed-in user's own password; the current one is required. `earlierKeysFailed`: it is changed, but the old
+ * one may still open the key file of an earlier entry of this computer in the club.
+ */
+export async function changePassword(newPassword: string, currentPassword: string): Promise<{ earlierKeysFailed?: boolean }> {
+    const res = await api.post<{ earlierKeysFailed?: boolean }>('/auth/change-password', { newPassword, currentPassword }, { freshServerCheck: true });
+    return res.data;
 }

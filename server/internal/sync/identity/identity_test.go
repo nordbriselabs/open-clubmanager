@@ -193,10 +193,10 @@ func TestRecoveryKit(t *testing.T) {
 	}
 }
 
-// TestEnsureDirSyncFailure: a failed directory sync after the key file is in
-// place must not fail Ensure, or the next start would create a new device id
+// TestReplaceDirSyncFailure: a failed directory sync after the key file is in
+// place must not fail Replace, or the next attempt would create a new device id
 // and leave the first key file orphaned.
-func TestEnsureDirSyncFailure(t *testing.T) {
+func TestReplaceDirSyncFailure(t *testing.T) {
 	ctx := context.Background()
 	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "club.db"))
 	if err != nil {
@@ -206,13 +206,13 @@ func TestEnsureDirSyncFailure(t *testing.T) {
 	t.Cleanup(atomicfile.SetDirSyncForTest(func(string) error { return errors.New("injected dir sync failure") }))
 
 	ks := testStore(t)
-	d, err := Ensure(ctx, conn, ks)
+	d, err := Replace(ctx, conn, ks)
 	if err != nil {
-		t.Fatalf("Ensure: %v", err)
+		t.Fatalf("Replace: %v", err)
 	}
-	again, err := Ensure(ctx, conn, ks)
+	again, err := Load(ctx, conn, ks)
 	if err != nil || again.ID != d.ID {
-		t.Fatalf("second Ensure: %v, %v; want device %s", again, err, d.ID)
+		t.Fatalf("Load: %v, %v; want device %s", again, err, d.ID)
 	}
 	entries, err := os.ReadDir(ks.Dir)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestEnsureDirSyncFailure(t *testing.T) {
 	}
 }
 
-func TestEnsureBackfillsFieldClocks(t *testing.T) {
+func TestReplaceBackfillsFieldClocks(t *testing.T) {
 	ctx := context.Background()
 	conn, err := db.Open(ctx, filepath.Join(t.TempDir(), "club.db"))
 	if err != nil {
@@ -241,11 +241,11 @@ func TestEnsureBackfillsFieldClocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Load(ctx, conn, testStore(t)); !errors.Is(err, ErrNoIdentity) {
-		t.Fatalf("Load before Ensure: %v", err)
+		t.Fatalf("Load before Replace: %v", err)
 	}
 
 	ks := testStore(t)
-	d, err := Ensure(ctx, conn, ks)
+	d, err := Replace(ctx, conn, ks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,9 +263,9 @@ func TestEnsureBackfillsFieldClocks(t *testing.T) {
 		t.Errorf("field clocks: %d NULL, %d own, %d other", nulls, own, other)
 	}
 
-	again, err := Ensure(ctx, conn, ks)
+	again, err := Load(ctx, conn, ks)
 	if err != nil || again.ID != d.ID {
-		t.Fatalf("second Ensure: %v, %v", again, err)
+		t.Fatalf("Load: %v, %v", again, err)
 	}
 	if _, err := Load(ctx, conn, &PassphraseFileStore{Dir: ks.Dir, Passphrase: "nope"}); !errors.Is(err, ErrWrongPassphrase) {
 		t.Errorf("Load with wrong passphrase: %v", err)

@@ -55,7 +55,7 @@ func TestReplace(t *testing.T) {
 	}
 	defer conn.Close()
 	ks := testStore(t)
-	former, err := Ensure(ctx, conn, ks)
+	former, err := Replace(ctx, conn, ks)
 	if err != nil {
 		t.Fatal(err)
 	}

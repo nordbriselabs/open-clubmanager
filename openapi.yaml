@@ -458,6 +458,21 @@ components:
       required: [currentPassword, newPassword]
       additionalProperties: false
 
+    ChangePasswordResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        earlierKeysFailed:
+          type: boolean
+          description: >-
+            Only if true: the password is changed, but the key file of an
+            earlier entry of this computer in the club could not be protected
+            with the new password. The old password may still open it; removing
+            the entry from the club helps.
+      required: [success]
+      additionalProperties: false
+
     Gender:
       type: string
       enum: [female, male, diverse]
@@ -3122,7 +3137,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                $ref: '#/components/schemas/ChangePasswordResponse'
         '400':
           description: >-
             Invalid payload, `newPassword` or `currentPassword` missing or

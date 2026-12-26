@@ -7,16 +7,6 @@ import (
 	"fmt"
 )
 
-// Ensure returns this installation's device identity, creating it on first
-// use (see Replace). Starting or entering a club takes Replace instead.
-func Ensure(ctx context.Context, conn *sql.DB, ks KeyStore) (*Device, error) {
-	d, err := Load(ctx, conn, ks)
-	if errors.Is(err, ErrNoIdentity) {
-		return Replace(ctx, conn, ks)
-	}
-	return d, err
-}
-
 // ErrIdentityInUse is returned by Replace while the database holds a club: it
 // knows the device by its identity.
 var ErrIdentityInUse = errors.New("identity: the device identity belongs to a club")

@@ -35,6 +35,8 @@ export default function Profile() {
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [pwLoading, setPwLoading] = useState(false);
+    // Stays on the page, unlike the snackbar: the person has to do something.
+    const [earlierKeysFailed, setEarlierKeysFailed] = useState(false);
     const [snack, setSnack] = useState<{ open: boolean; message: string; severity: "success" | "error" }>({
         open: false,
         message: "",
@@ -70,8 +72,11 @@ export default function Profile() {
             return;
         }
         setPwLoading(true);
+        setEarlierKeysFailed(false);
+        let keysFailed = false;
         try {
-            await changePassword(newPassword, currentPassword);
+            keysFailed = (await changePassword(newPassword, currentPassword)).earlierKeysFailed === true;
+            setEarlierKeysFailed(keysFailed);
         } catch (err) {
             showError(t(changePasswordErrorKey(err)));
             setPwLoading(false);
@@ -91,7 +96,9 @@ export default function Profile() {
             // The password is changed, but this session has ended.
             logout();
             // The login page shows setupWarning as a notice above the form.
-            navigate("/login", { replace: true, state: { email, setupWarning: t("profile.changePassword.signInAgain") } });
+            const notices = [t("profile.changePassword.signInAgain")];
+            if (keysFailed) notices.push(t("profile.changePassword.earlierKeysFailed"));
+            navigate("/login", { replace: true, state: { email, setupWarning: notices.join(" ") } });
         } finally {
             setPwLoading(false);
         }
@@ -177,6 +184,11 @@ export default function Profile() {
                     >
                         {pwLoading ? t("profile.changePassword.saving") : t("profile.changePassword.save")}
                     </Button>
+                    {earlierKeysFailed && (
+                        <Alert severity="warning" onClose={() => setEarlierKeysFailed(false)}>
+                            {t("profile.changePassword.earlierKeysFailed")}
+                        </Alert>
+                    )}
                 </Box>
             </Paper>
 

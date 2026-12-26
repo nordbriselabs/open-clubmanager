@@ -702,6 +702,13 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"newPassword"`
 }
 
+// ChangePasswordResponse defines model for ChangePasswordResponse.
+type ChangePasswordResponse struct {
+	// EarlierKeysFailed Only if true: the password is changed, but the key file of an earlier entry of this computer in the club could not be protected with the new password. The old password may still open it; removing the entry from the club helps.
+	EarlierKeysFailed *bool `json:"earlierKeysFailed,omitempty"`
+	Success           bool  `json:"success"`
+}
+
 // CheckFolderRequest defines model for CheckFolderRequest.
 type CheckFolderRequest struct {
 	Path string `json:"path"`
@@ -6644,7 +6651,7 @@ type ChangePasswordResponseObject interface {
 	VisitChangePasswordResponse(w http.ResponseWriter) error
 }
 
-type ChangePassword200JSONResponse SuccessResponse
+type ChangePassword200JSONResponse ChangePasswordResponse
 
 func (response ChangePassword200JSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
 
