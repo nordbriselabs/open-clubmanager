@@ -176,6 +176,21 @@ wrong branch for good. They wait closed, and only joining again helped.
   Leaving out the author of the version that started the epoch, or readers new
   since the version before it, does not help. An attacker first adds a second
   device of its own in another version, which looks like any honest admission.
+- **It also happens on a device that knows the revocation**, if the person
+  chooses the branch of the revoked admin there. That admin signs a version that
+  names the new key, which is public in `key_checks`, and keeps itself active, and
+  one more version with another key. A test shows that the device then writes it a
+  copy; on the branch with the revocation it gets none.
+  - Refusing a copy to every device that a lost version with the same key removed
+    is no way out. The branches may have parted after the device rightfully got the
+    key, and then it would be locked out; a test covers that case.
+  - Looking only at lost versions that **start** the epoch is none either (read,
+    not run). The revoked admin could sign one that removes everybody, and if a key
+    file was replaced too, its rightful reader would never get a copy. The
+    signed data does not tell which of two such versions is the honest one.
+  - So the person has to choose a branch whose list of devices does not show the
+    revoked one as active. After a wrong choice, revoking the device again starts
+    a new epoch, which protects what is written from then on.
 - Every member with the key writes the copies, not only admin devices: the
   author may be the lost or revoked one. The folder is listed again on every
   refresh while a competing version is known, so deleted copies come back. One
@@ -219,7 +234,29 @@ wrong branch for good. They wait closed, and only joining again helped.
     branch, and the authors send it again. For that they need the key only for
     their own segments, and they had it when they wrote them. Files already in
     the folder stay. If the root key chooses the other branch after all, its
-    readers get copies as above.
+    readers use those files. Copies as above are written only if a known version
+    names **another** key for the epoch. If all branches name the same one, a
+    reader whose key file was deleted and who has no own copy gets none: writing
+    one then as well would hand the key to an admin that signed such a version
+    itself.
+  - **A key of a version nobody here knows.** The author may crash right after
+    publishing, and the ACL file may vanish from the folder before its device
+    reads it. The device then takes the drafted key for that of an aborted
+    attempt; a test showed that it gave the key to the device the lost version
+    had removed. So if no known version names a key the device had before, only
+    `root` and the devices it already wrote that key for (`sync_key_recipients`,
+    [ADR 0012](0012-new-epoch-when-a-key-is-with-a-non-reader.md)) get it when
+    the epoch is skipped. If that left out a reader, the device gives the key to
+    no later reader either. A key created for skipping the epoch still goes to
+    everybody. Without a record, for example of an attempt by an older app
+    version, only `root` gets the key.
+  - **What remains of this:** another device with the key does not know that it
+    was kept back and gives it to a reader it admits later; so does the recovery
+    kit. If all recipients of the attempt are still readers and its files are
+    unchanged, the epoch is not skipped but used with that key (section 2), and
+    the device the lost version removed gets it as well; a test shows it. The
+    author cannot tell that device from one admitted since the attempt, for which
+    [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md) allows this.
   - **What remains:** a device admitted or removed later on the lost branch also
     counts as no reader there. If its key file is deleted from the folder *and* it
     lost its own copy, nobody writes the file again when an epoch is skipped. The
@@ -227,6 +264,9 @@ wrong branch for good. They wait closed, and only joining again helped.
     section 2). A lost version the author does not know cannot be considered.
   - App versions that need the keys of all epochs (see Consequences) have to be
     updated on a device left out here.
+  - An admin device with an app version from before this rule goes on giving the
+    key to every reader. The protection holds only once all admin devices are
+    updated.
 
 ## Consequences
 

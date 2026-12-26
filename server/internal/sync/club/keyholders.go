@@ -116,6 +116,37 @@ func recordedRecipients(ctx context.Context, q queryer, s db.Scope, check string
 	return out, err
 }
 
+// givenKey returns the devices this one wrote files of the key for. Those only
+// found named in the folder are left out: anybody can put a name there.
+func givenKey(ctx context.Context, q queryer, s db.Scope, check string) ([]string, error) {
+	var out []string
+	err := scanAll(ctx, q, `SELECT recipient FROM sync_key_recipients WHERE scope = ? AND key_check = ? AND found = 0`, func(r scanner) error {
+		var id string
+		err := r.Scan(&id)
+		out = append(out, id)
+		return err
+	}, s, check)
+	return out, err
+}
+
+// withheld reports whether id, a new reader, must not get the key that line
+// names for the skipped epoch e, because this device drafted it and kept it back
+// from a reader when it skipped the epoch: the key may be that of a version it
+// does not know (skippedKey). If one of others commits to the key, that version
+// decides instead (mayHaveSkipped).
+func (c *Club) withheld(ctx context.Context, line, others []*acl.Version, s db.Scope, e uint64, check, id string) (bool, error) {
+	if slices.ContainsFunc(others, func(v *acl.Version) bool { return e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check }) {
+		return false, nil
+	}
+	given, err := givenKey(ctx, c.db, s, check)
+	// A device that is not among them itself only passed the key on.
+	if err != nil || slices.Contains(given, id) || !slices.Contains(given, c.dev.ID) {
+		return false, err
+	}
+	first := slices.IndexFunc(line, func(v *acl.Version) bool { return e <= v.Epochs[s] })
+	return first >= 0 && slices.ContainsFunc(line[first].Readers(s), func(r string) bool { return !slices.Contains(given, r) }), nil
+}
+
 // extraEpoch is a new epoch of a scope that only the devices holders need: they
 // may have the current key and may not read the scope in the new version.
 type extraEpoch struct {

@@ -1136,8 +1136,17 @@ the current database is then refused, and an older copy raised to them can use a
   skipped epoch, a device MUST NOT be given that key, now or as a new reader
   later, unless **each** of them lets it read `S`. One alone is not enough, since
   a device that another one revoked may have signed it. `root` always gets the
-  key, and files already in the folder stay. **Limit:** an app version that still
-  needs the keys of skipped epochs has to be updated on a device left out
+  key, and files already in the folder stay. If **no** known version commits to a
+  key the author of the new version already had, its own version may have been
+  published right before a crash and be gone from the folder. When it skips the
+  epoch, the author MUST NOT give that key to a device other than those it wrote
+  it for before, and if that leaves out a reader, to no later reader either.
+  **Limits:** an app version that still needs the keys of skipped epochs has to be
+  updated on a device left out. An admin device with an app version from before
+  this rule goes on giving the key to every reader, so the rule protects only once
+  all admin devices are updated. Other devices do not know that an author kept a
+  key back. If the author uses the attempt again instead of skipping its epoch,
+  every reader gets the key
   ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
 - **Blocked epochs.** Anything but a directory in place of `keys/<S>/<e>`, for
   example a file or a link, makes epoch `e` occupied like a file in it. It is
@@ -2479,9 +2488,10 @@ Steps:
      valid request. The out-of-band comparison is therefore mandatory, not
      optional.
 5. **Approval:** a new ACL version adds the device with the role, the
-   relevant scope keys of all epochs are wrapped for it, and the request file
-   is deleted together with its challenge and reveal. The invite is marked
-   used. The admin device writes the
+   relevant scope keys of all epochs are wrapped for it (exception: "Key of a
+   lost branch", [§9](#9-scope-keys-and-epochs)), and the request file is deleted
+   together with its challenge and reveal. The invite is marked used. The admin
+   device writes the
    enrollment checkpoint of [§8.4](#84-rollback-protection), encrypted to the
    pinned request's `age_recipient`, with the pinned `request_hash` (never a
    hash of the request file read again from the folder), and shows an eight-digit confirmation
@@ -2580,7 +2590,8 @@ has fixed a challenge, and then says so when the person cancels.
   everybody whose rights were enlarged, and it names the devices that lose `rw`.
 - If read on a scope is removed while `rw` is not removed, start a new epoch
   for it ([§9](#9-scope-keys-and-epochs)).
-- If read is added, wrap all epochs of the new scope for the device.
+- If read is added, wrap all epochs of the new scope for the device (exception:
+  "Key of a lost branch", [§9](#9-scope-keys-and-epochs)).
 - If `rw` on a scope is added, start a new epoch for it. If `rw` on `admin` is
   added, start one for every scope the device then has `rw` on
   ([§9](#9-scope-keys-and-epochs), "Prepared segments" below).
@@ -2685,8 +2696,8 @@ holds for prepared purges and snapshots. **Limits:**
 4. A new epoch starts for every scope the device could read. The revoked device
    gets no file with its key, also no key copy: a version it signs itself does
    not make it a recipient ([§9](#9-scope-keys-and-epochs)). Exception: the
-   recovery kit is used on a device that does not know the revocation
-   ([§17.5](#175-recovery)).
+   recovery kit is used on a device that does not know the revocation, or for a
+   branch that lists the device as active ([§17.5](#175-recovery)).
 
 **Warning before a loss** (issue #557). A scope in which the device had `rw` in
 any earlier version of the accepted chain, but not directly before the
@@ -3102,8 +3113,10 @@ revocation from another device and may have opened the fork itself to make
 somebody use the kit. Used on such a device, the kit keeps the revoked admin as
 a reader, and that device writes it a copy of the key of the epoch the
 revocation started ([§9](#9-scope-keys-and-epochs)): it can read at once what was
-written since then. The device cannot detect this
-([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
+written since then. The device cannot detect this. The same happens on a device
+that knows the revocation if the person chooses the branch of the revoked admin
+there. So the person SHOULD choose one that does not list a revoked device as
+active ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
 
 ## 18. Transports
 
@@ -3231,7 +3244,7 @@ data change, it writes the field clocks and the ops to `sync_outbox`.
 | Authorized writer sends a value the tables refuse (by mistake or on purpose) | Could abort every sync of all readers of the scope, so that nothing after it arrives | Values are checked before anything is applied, by fixed rules of the schema version; only the author's stream of that scope is quarantined, with device and scope but no value in the status ([§13.2](#132-verification), "Values"). Residual risk: a device that had gone past such a segment with an older app, because its value lost, keeps its position. If it is an admin device, the difference spreads in two ways: its snapshots are valid, and their frontier includes the segment, so new devices that start from one are past it as well; and if it revokes the author, the cutoff may include the segment. Devices that refuse the segment stay behind in that stream. Other ways for an authorized writer or admin to stop everybody's sync existed before and are not closed by this rule: a segment that touches more rows than one query of the uniqueness check can name ([§14.2](#142-unique-values)), clock epochs in an admin's snapshot beyond what SQLite can store, and a scope whose state exceeds the 64 MiB of a snapshot's plaintext ([§11.2](#112-encryption)), at which writing periodic snapshots fails. |
 | Member writes segments without the right to | Accepted, they would change data the club did not allow it to change; refused for good, they would stop the device's stream and with it snapshots of the scope | They are void ([§13.2](#132-verification)): never applied, also if the device gets the right later, because they name a version without it. A segment counts only by its own signature, version, epoch and key; no device can claim that its segments stem from a lost branch. The stream goes on, and admin devices warn with the device's name, so that it can be revoked. Many such segments cost one check each and one entry per run. Someone with folder access but without the device's key can make no segment void, only invalid. |
 | Admin signs a snapshot with effects of void segments | Could bring changes without authority back | A frontier at a void segment is invalid; otherwise the replay differs or is not possible, and the snapshot is not used. Two unproven snapshots do not confirm each other ([§15.1](#151-snapshots)). A device takes its own snapshots without a replay only by its local record of path and hash, which no file in the folder can change. A joining device trusts the snapshot its checkpoint pins, which the approving device checked. |
-| Revoked device | Keeps what it already had | Cannot be prevented. It gets no key of the epochs its revocation starts, not through key copies either ([§9](#9-scope-keys-and-epochs)), and its later writes are rejected (cutoff). Limit: an admin that can delete files may withhold its revocation from a device. That device still counts the revoked one as a reader ([§8.3](#83-concurrent-acl-edits), "Memory"). A change made there gives it the keys of the epochs that change starts. If the recovery kit is used there, which the revoked admin can provoke with a fork, it also gets the key of the epoch its revocation started and reads at once what was written since. So use the kit on a device that made or knows the revocation, and check the list of devices there first ([§17.5](#175-recovery)). |
+| Revoked device | Keeps what it already had | Cannot be prevented. It gets no key of the epochs its revocation starts, not through key copies either ([§9](#9-scope-keys-and-epochs)), and its later writes are rejected (cutoff). Limit: an admin that can delete files may withhold its revocation from a device. That device still counts the revoked one as a reader ([§8.3](#83-concurrent-acl-edits), "Memory"). A change made there gives it the keys of the epochs that change starts. If the recovery kit is used there, which the revoked admin can provoke with a fork, it also gets the key of the epoch its revocation started and reads at once what was written since. The same happens on any device if the person chooses the revoked admin's branch there. So use the kit on a device that made or knows the revocation, check the list of devices there first, and choose a branch that does not list the revoked device as active ([§17.5](#175-recovery)). |
 | Authorized writer with manipulated clock | Can submit far-future HLCs that win field conflicts | No prevention is possible without trusted time. Warn, revoke the writer, and increment affected scope `clock_epochs` to permit recovery ([§12](#12-hybrid-logical-clock)); this does not undo leaked data. |
 | Replay of old segments | – | `seq` and the hash chain make replays useless. |
 | ACL fork or rollback | Devices could otherwise authorize different writers or rights | Fail closed on competing ACL children; only a root-signed extension resolves a fork. Pin the highest version and hash, and remember a fork once seen ([§8](#8-access-control-list-acl)). Accepted: any admin device, also one being revoked, can stop the club this way until the recovery kit is used. A revocation with the kit is followed by a second root-signed version, after which the revoked device cannot stop devices that can see or already know that version; withdraw the person's access to the folder too, as they could delete it ([§17.4](#174-revoking-a-device)). Also accepted: a device that never saw a version deleted from the folder cannot detect the fork. |

@@ -1,0 +1,213 @@
+package club
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+)
+
+// These tests cover who gets a key this device drafted for a version it does
+// not know any more, and copies for an admin that was removed on another branch
+// (§9, ADR 0009, section 5).
+
+// vanishedRevocation lets a crash right after it published the revocation of c.
+// b follows that version, x, and may write with its keys. Then x vanishes from
+// the folder before a sees it: a takes it for an aborted attempt.
+func vanishedRevocation(t *testing.T) (s *forkSetup, d *node, x *acl.Version) {
+	t.Helper()
+	s = newForkSetup(t)
+	d = s.joins(s.a, "d")
+	for _, n := range []*node{s.a, s.b, s.c} {
+		n.refresh()
+	}
+	base := s.a.club.Head()
+	s.a.club.tr = &crashAfterACL{Transport: s.mem}
+	if _, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil); !errors.Is(err, errCrash) {
+		t.Fatalf("setup: %v", err)
+	}
+	s.b.refresh()
+	x = s.b.club.Head()
+	s.remove(x)
+	s.a.reopen()
+	s.a.refresh()
+	if s.a.club.Fork() != nil || s.a.club.Head().Sum != base.Sum || x.Epochs[core] != 2 {
+		t.Fatal("setup: a knows its version")
+	}
+	return s, d, x
+}
+
+// The key of the vanished version is named for the skipped epoch, but only the
+// devices it was written for before get it, neither c nor one admitted later.
+func TestDraftOfUnknownVersionOnlyForItsRecipients(t *testing.T) {
+	for name, deleted := range map[string]bool{"files still there": false, "only the file for root left": true} {
+		t.Run(name, func(t *testing.T) {
+			s, d, x := vanishedRevocation(t)
+			if deleted {
+				s.emptyEpoch2(layout.RootRecipient)
+			}
+			if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil, AcceptUnknown(db.Scopes...)); err != nil {
+				t.Fatal(err)
+			}
+			head := s.a.club.Head()
+			if head.Epochs[core] != 3 || head.KeyChecks[core][1] != x.KeyChecks[core][1] {
+				t.Fatalf("setup: epoch %d, or the drafted key is not named", head.Epochs[core])
+			}
+			s.noKeyFor(s.c, x, db.Scopes...)
+			for _, id := range []string{s.a.dev.ID, d.dev.ID, layout.RootRecipient} {
+				if _, err := s.mem.Get(ctx, layout.KeyPath(core, 2, id)); err != nil {
+					t.Errorf("no file of the drafted key for %s: %v", id, err)
+				}
+			}
+			e := s.joins(s.a, "e")
+			s.noKeyFor(e, x, db.Scopes...)
+			for _, n := range []*node{s.c, e} {
+				if r := n.refresh(); len(r.MissingKeys)+len(r.BadKeys) != 0 {
+					t.Errorf("%s: missing %v, bad %v", n.name, r.MissingKeys, r.BadKeys)
+				}
+			}
+			// c can still admit readers.
+			s.currentKey([]*node{s.a, s.c, d, e, s.joins(s.c, "f")}, s.b)
+		})
+	}
+}
+
+// If all recipients of the vanished version remain and its files are still
+// there, the next epoch uses its key as that of an aborted attempt, and c, which
+// it removed, gets it: a known limit (ADR 0009, section 5). a cannot tell c from
+// a device admitted since the attempt.
+func TestDraftOfUnknownVersionUsedAgain(t *testing.T) {
+	s, d, x := vanishedRevocation(t)
+	g := s.joins(s.a, "g")
+	if _, err := s.a.club.Revoke(ctx, g.dev.ID, nil, AcceptUnknown(db.Scopes...)); err != nil {
+		t.Fatal(err)
+	}
+	head := s.a.club.Head()
+	if head.Epochs[core] != 2 || head.KeyChecks[core][1] != x.KeyChecks[core][1] {
+		t.Error("the documented limit no longer holds, adapt ADR 0009, section 5")
+	}
+	s.currentKey([]*node{s.a, s.c, d}, g) // b follows x
+}
+
+// A key that is new when its epoch is skipped goes to every reader, also when
+// the change is repeated after its files were written, and to later ones: old
+// app versions need it.
+func TestNewKeyOfSkippedEpochGoesToAllReaders(t *testing.T) {
+	const foreign = "0197f000-0000-7000-8000-000000000001"
+	s := newForkSetup(t)
+	for _, sc := range db.Scopes {
+		s.mem.Put(layout.KeyPath(sc, 2, foreign), []byte("foreign"))
+	}
+	abort := errors.New("aborted")
+	s.a.club.tr = &failBefore{Transport: s.mem, part: layout.ACLDir, fn: func(string) error { return abort }}
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); !errors.Is(err, abort) {
+		t.Fatalf("setup: %v", err)
+	}
+	s.a.club.tr = s.mem
+	s.emptyEpoch2(foreign)
+	if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !SkippedEpoch(s.a.club.Chain(), core, 2) {
+		t.Fatal("setup: epoch 2 is not skipped")
+	}
+	e, f := s.joins(s.a, "e"), s.joins(s.a, "f")
+	for _, n := range []*node{s.a, s.c, e, f} {
+		if _, err := s.mem.Get(ctx, layout.KeyPath(core, 2, n.dev.ID)); err != nil {
+			t.Errorf("no file for %s: %v", n.name, err)
+		}
+	}
+}
+
+// The kit chooses the version of the removed admin c on the device that removed
+// it. That version names the same new keys as the removal. If a third version
+// names others, c gets a copy of the key of the epoch its removal started, a
+// known limit (ADR 0009, section 5). Without one nobody writes copies, and on
+// the branch with the removal c gets none.
+func TestKitChoosesVersionOfRemovedAdmin(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		third, removal, get bool
+	}{
+		{name: "third version", third: true, get: true},
+		{name: "same key on both branches"},
+		{name: "branch with the removal", third: true, removal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newForkSetup(t)
+			x, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := func(sc db.Scope) string { return keys.Check(sc, 2, bytes.Repeat([]byte{1}, keys.Size)) }
+			branch := s.signed(s.c, s.base, 7, startsEpoch2(db.Scopes, func(sc db.Scope) string {
+				if x.Epochs[sc] < 2 {
+					return other(sc)
+				}
+				return x.KeyChecks[sc][1]
+			}))
+			s.publish(branch)
+			if tc.third {
+				s.publish(s.signed(s.c, s.base, 8, startsEpoch2(db.Scopes, other)))
+			}
+			if s.a.refresh(); s.a.club.Fork() == nil || s.a.club.Head().Sum != x.Sum {
+				t.Fatal("setup: a does not know the removal, or sees no fork")
+			}
+			if tc.removal {
+				branch = x
+			}
+			s.a.recover(s.kit, branch.Hash())
+			for range 2 {
+				s.a.refresh()
+			}
+			if !tc.get {
+				s.noKeyFor(s.c, x, db.Scopes...)
+				return
+			}
+			p, err := copyPath(core, 2, s.c.dev.ID, x.KeyChecks[core][1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := s.mem.Get(ctx, p)
+			if err != nil {
+				t.Fatalf("the documented limit no longer holds, adapt ADR 0009, section 5: %v", err)
+			}
+			if k, err := keys.Unwrap(raw, s.c.dev.Age); err != nil || !bytes.Equal(k, s.a.key(core, 2)) {
+				t.Errorf("the copy holds another key: %v", err)
+			}
+		})
+	}
+}
+
+// A lost version that names the key in use and removes d is no reason to keep
+// a copy from d: the branch may have parted after d rightfully got the key. So
+// shareKeys must not apply the rule for skipped epochs (mayHaveSkipped).
+func TestKeyCopyForReaderRemovedOnLostBranch(t *testing.T) {
+	s, d, _, x, _ := sameEpoch(t, func(string) bool { return true })
+	s.a.refresh()
+	without := s.signed(s.a, x, 1<<41+1, func(a *acl.ACL) {
+		dev := a.Device(d.dev.ID)
+		dev.Status, dev.RevokedIn, dev.Cutoff = acl.StatusRevoked, a.Version, map[db.Scope]acl.Cutoff{}
+		for _, sc := range db.Scopes {
+			if x.Perm(d.dev.ID, sc).CanWrite() {
+				dev.Cutoff[sc] = acl.Cutoff{}
+			}
+		}
+	})
+	with := s.signed(s.a, x, 1<<41+2, nil)
+	s.publish(without, with)
+	s.a.refresh()
+	s.a.recover(s.kit, with.Hash())
+	for range 2 {
+		s.a.refresh()
+		d.refresh()
+	}
+	if r := d.refresh(); len(r.BadKeys)+len(r.MissingKeys) != 0 {
+		t.Errorf("d: bad keys %v, missing %v", r.BadKeys, r.MissingKeys)
+	}
+	s.currentKey([]*node{s.a, s.c, d}, s.b)
+}
