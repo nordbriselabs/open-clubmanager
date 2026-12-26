@@ -634,9 +634,8 @@ func clubDir(folder string) (string, error) {
 // "Joining with existing local data"). room then clears the synced tables,
 // unless they changed since the copy; it is nil if there was nothing to back
 // up. The caller calls done at the end: it removes the copy again if room was
-// not called or refused with club.ErrLocalData. After any other error of room
-// the copy stays, even if nothing was cleared. recovery is as in
-// backupLocalData.
+// not called or certainly cleared nothing (club.ErrNotCleared). If it is not known
+// whether the commit succeeded, the copy stays. recovery is as in backupLocalData.
 func (s *Service) backupToMakeRoom(ctx context.Context, recovery bool) (room func(context.Context) error, done func(), err error) {
 	backup, mark, err := s.backupLocalData(ctx, recovery)
 	if err != nil {
@@ -647,8 +646,9 @@ func (s *Service) backupToMakeRoom(ctx context.Context, recovery bool) (room fun
 	}
 	untouched := true
 	room = func(ctx context.Context) error {
+		untouched = false // also if clearing panics
 		err := club.ClearSyncedData(ctx, s.conn, mark)
-		untouched = errors.Is(err, club.ErrLocalData)
+		untouched = errors.Is(err, club.ErrNotCleared)
 		return err
 	}
 	done = func() {

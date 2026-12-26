@@ -13,7 +13,7 @@ If a version **exceptionally** needs a manual step (e.g. because an export forma
 
 Before a club replaces the data on your device, Open ClubManager writes a backup into the folder of the database (`<name>-vor-beitritt-<date>-<time>.db`), and before undoing an unfinished club one with `-vor-neuanlegen-` in its name. It is **not encrypted** and until now stayed for good. From this version on, it is deleted after 30 days (see [Settings](../funktionen/einstellungen.md#copies-made-automatically)).
 
-**The first start after the update does not delete existing backups**, even if they are old. It renames them: they get the current date, and only then do the 30 days begin. On Linux and macOS, only your user account can read them after that, too.
+**The first start after the update does not delete existing backups**, even if they are old. It renames them: they get the current date, and only then do the 30 days begin. If two databases lie next to each other whose names differ only in the ending, they stay [without a time limit](../funktionen/einstellungen.md#copies-made-automatically). On Linux and macOS, only your user account can read them after that, too.
 
 ### Before the update
 
