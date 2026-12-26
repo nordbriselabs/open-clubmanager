@@ -16,14 +16,22 @@ import (
 // was made for. Nothing is written then.
 var ErrMemberChanged = errors.New("member was changed in the meantime")
 
+// MemberParts names the parts of a member that not every login may see.
+type MemberParts struct{ Contact, Bank bool }
+
+// covers reports whether p has every part of q.
+func (p MemberParts) covers(q MemberParts) bool {
+	return (p.Contact || !q.Contact) && (p.Bank || !q.Bank)
+}
+
 // MemberVersion is the state of a member a write was made for.
 type MemberVersion struct {
 	// Token is what Member.VersionToken returned for the state.
 	Token string
-	// Bank says whether the login may see bank data now. Without it, a token
-	// that covers bank data never fits: the answer would tell whether a guessed
-	// IBAN is the stored one.
-	Bank bool
+	// Visible are the parts the login may see now. A token that covers another
+	// one never fits: the answer would tell whether a guessed IBAN or address
+	// is the stored one.
+	Visible MemberParts
 }
 
 // versionHash makes a version token out of the values of a record.
@@ -52,20 +60,20 @@ func (h versionHash) ids(list []string) {
 
 func (h versionHash) token() string { return hex.EncodeToString(h.Sum(nil)) }
 
-// VersionToken identifies the state of the member as a login sees it, with or
-// without the bank details. It changes when any field an update of the member
-// writes changes, and only then. Without withBank it does not depend on the
-// bank details in any way.
+// VersionToken identifies the state of the member as a login sees it. It
+// changes when any field an update of the member writes changes, and only then,
+// but it does not depend in any way on the parts that are not in visible.
 //
-// With withBank the token has to be treated like bank details: who has it can
-// check a guessed IBAN against it. It goes only to logins that may see them,
+// The token has to be treated like the parts it covers: who has it can check a
+// guessed IBAN or address against it. It goes only to logins that may see them,
 // never into a log or an export.
 //
 // It is made of the stored values, not of the ones read from them: an
 // unreadable date reads as none.
-func (m Member) VersionToken(withBank bool) string {
+func (m Member) VersionToken(visible MemberParts) string {
 	h := newVersionHash()
-	h.add(strconv.FormatBool(withBank))
+	h.add(strconv.FormatBool(visible.Contact))
+	h.add(strconv.FormatBool(visible.Bank))
 	h.add(m.ID)
 	h.add(strconv.Itoa(m.Number))
 	h.add(m.FirstName)
@@ -80,7 +88,10 @@ func (m Member) VersionToken(withBank bool) string {
 		}
 		h.ids(ids)
 	}
-	if withBank {
+	if visible.Contact {
+		h.values(m.storedContact...)
+	}
+	if visible.Bank {
 		h.values(m.storedBank...)
 	}
 	return h.token()
@@ -88,18 +99,18 @@ func (m Member) VersionToken(withBank bool) string {
 
 // checkMemberVersion returns ErrMemberChanged when member id is not in the
 // state want, and ErrNotFound when it is not live. It has to run in the
-// transaction of the write, before anything is written. changesBank says
-// whether the write sets bank details: that takes a token that covers them.
-func checkMemberVersion(w *writer, id string, want MemberVersion, changesBank bool) error {
+// transaction of the write, before anything is written. changes are the
+// parts the write sets: that takes a token that covers them.
+func checkMemberVersion(w *writer, id string, want MemberVersion, changes MemberParts) error {
 	m, err := loadMember(w.ctx, w.Tx, id)
 	if err != nil {
 		return err
 	}
-	switch {
-	case want.Bank && want.Token == m.VersionToken(true):
-		return nil
-	case (!want.Bank || !changesBank) && want.Token == m.VersionToken(false):
-		return nil
+	// The login may see more now than when it loaded the member.
+	for _, loaded := range []MemberParts{{Contact: true, Bank: true}, {Contact: true}, {Bank: true}, {}} {
+		if want.Visible.covers(loaded) && loaded.covers(changes) && want.Token == m.VersionToken(loaded) {
+			return nil
+		}
 	}
 	return ErrMemberChanged
 }

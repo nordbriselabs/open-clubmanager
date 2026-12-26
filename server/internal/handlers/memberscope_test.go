@@ -75,7 +75,8 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 	conn, h, body, id := memberScopeSetup(t)
 	lockClub(t, conn)
 	path := "/api/v2/members/" + id
-	delete(body, "iban") // the locked device does not get bank data (#643)
+	delete(body, "iban")  // the locked device gets neither bank data (#643)
+	delete(body, "email") // nor contact data (#718)
 	body["expectedVersionToken"] = memberToken(t, h, path)
 
 	var got openapi.Member
@@ -112,12 +113,13 @@ func TestUpdateMemberRespectsReadOnlyScopes(t *testing.T) {
 	if code := doJSON(t, h, http.MethodGet, path, nil, &got); code != http.StatusOK {
 		t.Fatalf("get: %d", code)
 	}
-	var iban string
-	if err := conn.QueryRow(`SELECT iban FROM member_bank_details WHERE member_id = ? AND deleted_at IS NULL`, id).Scan(&iban); err != nil {
+	var iban, email string
+	if err := conn.QueryRow(`SELECT b.iban, c.email FROM member_bank_details b JOIN member_contacts c ON c.member_id = b.member_id
+		WHERE b.member_id = ? AND b.deleted_at IS NULL AND c.deleted_at IS NULL`, id).Scan(&iban, &email); err != nil {
 		t.Fatal(err)
 	}
-	if got.FirstName != "Grace" || got.Email == nil || string(*got.Email) != "grace@example.org" || iban != "DE02120300000000202051" {
-		t.Errorf("member changed by refused saves: %+v, IBAN %s", got, iban)
+	if got.FirstName != "Grace" || email != "grace@example.org" || iban != "DE02120300000000202051" {
+		t.Errorf("member changed by refused saves: %+v, IBAN %s, email %s", got, iban, email)
 	}
 }
 

@@ -1,3 +1,4 @@
+import { contactFields } from './memberContact';
 import { Member } from './types';
 
 /** The bank fields of a member. Only ADMIN and TREASURER see and change them. */
@@ -11,20 +12,25 @@ export function withoutBankData<T extends Partial<Member>>(member: T): T {
 }
 
 /**
- * The member as it is sent to the server. For the server a missing bank field
- * means "unchanged" and null means "cleared". So the fields of a member that
- * came with bank data are always sent, and those of a member that came without
- * (bankDataHidden) only when they were filled since: otherwise saving would
- * delete bank details the user never saw, e.g. after a change of role.
+ * The member as it is sent to the server. For the server a missing contact or
+ * bank field means "unchanged" and null means "cleared". So the fields of a
+ * member that came with them are always sent, and those of a member that came
+ * without (contactDataHidden, bankDataHidden) only when they were filled since:
+ * otherwise saving would delete data the user never saw, e.g. after a change of
+ * role or after the device keys were unlocked.
  */
 export function memberRequest<T extends Partial<Member>>(member: T): Record<string, unknown> {
-    const { bankDataHidden, ...request }: Record<string, unknown> = { ...member };
-    for (const field of bankFields) {
-        const value = request[field];
-        const empty = value === undefined || value === null || value === '';
-        if (!empty) continue;
-        if (bankDataHidden) delete request[field];
-        else request[field] = null;
-    }
+    const { bankDataHidden, contactDataHidden, ...request }: Record<string, unknown> = { ...member };
+    const send = (fields: readonly (keyof Member)[], hidden: unknown) => {
+        for (const field of fields) {
+            const value = request[field];
+            const empty = value === undefined || value === null || value === '';
+            if (!empty) continue;
+            if (hidden) delete request[field];
+            else request[field] = null;
+        }
+    };
+    send(contactFields, contactDataHidden);
+    send(bankFields, bankDataHidden);
     return request;
 }

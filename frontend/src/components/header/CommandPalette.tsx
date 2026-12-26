@@ -70,7 +70,7 @@ export default function CommandPalette({ open, onClose }: Props) {
                 .map((m) => ({
                     id: `member:${m.id}`,
                     group: t('search.groups.members'),
-                    label: `${m.firstName ?? ''} ${m.lastName ?? ''}`.trim() || m.email,
+                    label: `${m.firstName ?? ''} ${m.lastName ?? ''}`.trim() || m.email || `#${m.number}`,
                     hint: m.number ? `#${m.number}` : undefined,
                     icon: <PersonOutline />,
                     run: go(`/members?q=${encodeURIComponent(`${m.firstName ?? ''} ${m.lastName ?? ''}`.trim())}`),

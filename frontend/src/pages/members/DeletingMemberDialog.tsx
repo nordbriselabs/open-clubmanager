@@ -27,7 +27,7 @@ export function DeletingMemberDialog({ members, onClose, onDelete }: Props) {
                 <ul>
                     {members.map((member) => (
                         <li key={member.id}>
-                            {member.firstName} {member.lastName} ({member.email})
+                            {member.firstName} {member.lastName}{member.email && ` (${member.email})`}
                         </li>
                     ))}
                 </ul>

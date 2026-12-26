@@ -8,7 +8,7 @@ import {Delete, FileDownload, FileUpload} from "@mui/icons-material";
 import DataExportButton from "./DataExportButton";
 import {EditMemberDialog} from "./EditMemberDialog";
 import EditIcon from '@mui/icons-material/Edit';
-import {createMember, deleteMembers, fetchMember, isMemberChanged, isMemberData, updateMember} from "../../api/members";
+import {createMember, deleteMembers, fetchMember, fetchMembers, isMemberChanged, isMemberData, updateMember} from "../../api/members";
 import {fetchRoles, createRole} from "../../api/roles";
 import {fetchGroups, createGroup} from "../../api/groups";
 import {fetchSections, createSection} from "../../api/sections";
@@ -225,8 +225,21 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
     };
 
     async function upsertImportedMembers(imported: Member[], matchField: ImportMatchField) {
+        // The list on the page can be filtered by the search, or loaded while
+        // the e-mail addresses were hidden. Existing members would then not be
+        // recognized and added again.
+        let current: Member[];
+        try {
+            current = await fetchMembers();
+            if (matchField === "email" && current.some((member) => member.contactDataHidden)) {
+                throw new Error(t("members.dialogs.import.emailHidden"));
+            }
+        } catch (e) {
+            addNotification(t("members.dialogs.import.aborted", {reason: importErrorReason(e)}));
+            return;
+        }
         const existingMap = new Map(
-            members
+            current
                 .map((member) => {
                     const key = getImportMatchValue(member, matchField);
                     return key ? [key, member] as const : null;

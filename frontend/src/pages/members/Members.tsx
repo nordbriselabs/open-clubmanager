@@ -11,6 +11,8 @@ import {Link as RouterLink, useSearchParams} from "react-router-dom";
 import {EditMemberDialog} from "./EditMemberDialog";
 import {createMember, fetchMembers, isMemberData} from "../../api/members";
 import {withoutBankData} from "../../api/memberBank";
+import {withoutContactData} from "../../api/memberContact";
+import {ContactHiddenHint} from "./ContactHiddenHint";
 import {useBankPermission} from "../../hooks/useBankPermission";
 import {useNotification} from "../../context/NotificationContext";
 import PageHeader from "../../components/common/PageHeader";
@@ -60,7 +62,8 @@ export default function Members() {
     const canBank = useBankPermission() !== 'none';
     const canEdit = canEditData(appRole) && corePermission === 'write';
     // Same check as the mail page: the list needs core and contact data.
-    const canMail = corePermission !== 'none' && contactPermission !== 'none';
+    const canContact = contactPermission !== 'none';
+    const canMail = corePermission !== 'none' && canContact;
 
     // Deep links: ?new=1 opens the dialog, ?q= prefills the search (command
     // palette), ?edit=<id> opens a member (household page).
@@ -78,8 +81,10 @@ export default function Members() {
 
     const clearOpenMember = useCallback(() => setOpenMemberId(null), []);
 
-    // Members loaded before the login lost the right to bank data still have it.
-    const shown = canBank ? members : members.map(withoutBankData);
+    // Members loaded before the login or the device lost the right to contact or
+    // bank data still have it.
+    const readable = canContact ? members : members.map(withoutContactData);
+    const shown = canBank ? readable : readable.map(withoutBankData);
     const filtered = shown.filter((member) =>
         Object.entries(member ?? {}).some(([key, value]) => {
             if (!isMemberData(key)) return false;
@@ -124,11 +129,11 @@ export default function Members() {
         setLoading(false);
     }, []);
 
-    // Loads again when the login gets or loses the right to bank data: the
-    // server answers with or without it.
+    // Loads again when the login or the device gets or loses the right to
+    // contact or bank data: the server answers with or without it.
     useEffect(() => {
         load((e) => setError(e instanceof Error ? e.message : String(e)));
-    }, [canBank, load]);
+    }, [canBank, canContact, load]);
 
     // A save can change other members too: a household shares address and bank
     // details.
@@ -167,6 +172,7 @@ export default function Members() {
                     )}
                 </>}
             />
+            <ContactHiddenHint/>
             <Box display="flex" justifyContent="flex-start" alignItems="center" mb={2}>
                 <TextField
                     label={t("members.search")}

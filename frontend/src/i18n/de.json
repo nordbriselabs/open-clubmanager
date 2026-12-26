@@ -380,6 +380,7 @@
             }
         },
         "loadFailed": "Das Mitglied konnte nicht geladen werden.",
+        "contactHidden": "Kontaktdaten (E-Mail, Telefon, Adresse) sind im Moment nur ausgeblendet, nicht gelöscht. Darf dieses Gerät sie sehen, erscheinen sie wieder, sobald sich das Konto neu anmeldet, mit dem die Zusammenarbeit auf diesem Computer eingerichtet wurde.",
         "reloadFailed": "Gespeichert. Die Mitgliederliste konnte aber nicht neu geladen werden und zeigt vielleicht alte Angaben.",
         "changed": {
             "nothingSaved": "Dieses Mitglied wurde inzwischen geändert, zum Beispiel über den Haushalt oder den Abgleich. Es wurde nichts gespeichert, deine Eingaben stehen noch hier.",
@@ -409,6 +410,7 @@
                     "title": "Spalten zuordnen",
                     "description": "Ordne die Excel Spalten zu dem Open ClubManager Modell zu.",
                     "noBankData": "Mit diesem Konto oder auf diesem Gerät kannst du keine Bankdaten importieren. Gespeicherte Bankdaten bleiben unverändert.",
+                    "noContactData": "Auf diesem Gerät sind Kontaktdaten (E-Mail, Telefon, Adresse) im Moment nicht sichtbar. Du kannst sie deshalb nicht importieren, und bestehende Mitglieder erkennt der Import nur an der Mitgliedsnummer. Gespeicherte Kontaktdaten bleiben unverändert.",
                     "ignore": "--- Ignorieren ---",
                     "matchField": "Bestehende Mitglieder aktualisieren über",
                     "keys": {
@@ -421,7 +423,9 @@
                     "duplicateMatchField": "⚠️ Es gibt doppelte {{field}}-Werte in den importierten Daten!"
                 },
                 "errors": "{{count}} von {{total}} Zeilen wurden nicht importiert: {{rows}}",
-                "errorRow": "Zeile {{row}} ({{reason}})"
+                "errorRow": "Zeile {{row}} ({{reason}})",
+                "aborted": "Es wurde nichts importiert. {{reason}}",
+                "emailHidden": "Die E-Mail-Adressen sind auf diesem Gerät ausgeblendet. Der Import kann bestehende Mitglieder deshalb nicht daran erkennen und würde sie doppelt anlegen. Starte ihn noch einmal und gleiche über die Mitgliedsnummer ab."
             },
             "sections": {
                 "personal": "Persönliche Informationen",

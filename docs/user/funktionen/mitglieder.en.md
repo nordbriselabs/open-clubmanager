@@ -55,6 +55,11 @@ The details are grouped into collapsible sections:
 
     If your role changed while a member was open, close the dialog and open it again. Only then do the bank details appear.
 
+!!! info "Email, phone and address are missing?"
+    With [collaboration](../zusammenarbeit/index.md), you see contact details only on a device whose [device role](../erste-schritte/rollen.md#device-roles-in-collaboration) may see them. Otherwise they are missing in the table, the search, the dialog and the Excel export. They are **only hidden, not deleted**: when you save a member, they stay unchanged.
+
+    When the app says that collaboration is locked, contact details are hidden on every device. Log in again with the account that set up collaboration on this computer. If the device may see them, they appear again afterwards. If a member was open meanwhile, close the dialog and open it again.
+
 !!! info "Permissions with collaboration"
     With [collaboration](../zusammenarbeit/index.md), the role of your device decides what you may change about members. Only someone who may change the core data (name, number, membership dates) can add new members. If your role may not change contact details (email, phone, address) or bank details, leave those fields empty when adding a member; otherwise Open ClubManager refuses to save and adds nothing.
 
@@ -68,7 +73,7 @@ The details are grouped into collapsible sections:
 The import brings in existing member lists. Described in detail under [Switching from Excel](../migration/von-excel.md).
 
 1. **Select the Excel file** (`.xlsx`).
-2. **Assign columns:** map each column of your file to a field in Open ClubManager or choose "Ignore". Choose whether existing members are recognised and updated by **email** or **membership number**. The gender may be written as `f`/`m`/`d` (or German `w`/`m`/`d`) in the file; the import reports unknown values as an error of the row.
+2. **Assign columns:** map each column of your file to a field in Open ClubManager or choose "Ignore". Choose whether existing members are recognised and updated by **email** or **membership number**. The gender may be written as `f`/`m`/`d` (or German `w`/`m`/`d`) in the file; the import reports unknown values as an error of the row. If contact details are hidden on the device, you cannot map them, and the import recognises existing members only by **membership number**.
 3. **Check the preview:** duplicate values are highlighted. Then import.
 
 ## Excel export

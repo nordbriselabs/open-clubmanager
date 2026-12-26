@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { listConflicts, SyncConflict } from '../../api/collaboration';
 import { fetchMembers, isMemberChanged, updateMember } from '../../api/members';
 import { withoutBankData } from '../../api/memberBank';
+import { withoutContactData } from '../../api/memberContact';
 import { useBankPermission } from '../../hooks/useBankPermission';
 import { fetchGroups, updateGroup } from '../../api/groups';
 import { fetchRoles, updateRole } from '../../api/roles';
@@ -28,7 +29,8 @@ export default function Conflicts() {
     const errorText = useErrorText();
     const { refresh } = useCollaboration();
     const canCore = usePermission('membersCore') === 'write';
-    const canContact = usePermission('membersContact') === 'write';
+    const contactPermission = usePermission('membersContact');
+    const canContact = contactPermission === 'write';
     const canBank = useBankPermission() !== 'none';
 
     const [conflicts, setConflicts] = useState<SyncConflict[] | null>(null);
@@ -57,7 +59,7 @@ export default function Conflicts() {
 
     const memberLabel = (id: string) => {
         const m = members.find((x) => x.id === id);
-        return m ? [m.firstName, m.lastName].filter(Boolean).join(' ') || m.email : t('collaboration.conflicts.unknownRow', { id: id.slice(0, 8) });
+        return (m && ([m.firstName, m.lastName].filter(Boolean).join(' ') || m.email)) || t('collaboration.conflicts.unknownRow', { id: id.slice(0, 8) });
     };
     const nextFreeNumber = () => Math.max(0, ...members.map((m) => m.number ?? 0)) + 1;
 
@@ -67,7 +69,8 @@ export default function Conflicts() {
             if (c.table === 'members' || c.table === 'member_contacts') {
                 const row = members.find((x) => x.id === c.rowId);
                 if (!row) return;
-                const m = canBank ? row : withoutBankData(row);
+                const readable = contactPermission === 'none' ? withoutContactData(row) : row;
+                const m = canBank ? readable : withoutBankData(readable);
                 await updateMember(c.table === 'members' ? { ...m, number: Number(value) } : { ...m, email: value });
             } else {
                 const api = namedApis[c.table as keyof typeof namedApis];

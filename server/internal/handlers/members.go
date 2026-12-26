@@ -33,7 +33,8 @@ func (a *API) ListMembers(w http.ResponseWriter, r *http.Request, params openapi
 	if params.PageSize != nil && *params.PageSize > 0 {
 		pageSize = *params.PageSize
 	}
-	filter := store.MemberFilter{Limit: pageSize, Offset: (page - 1) * pageSize}
+	visible := a.visibleMemberParts(r)
+	filter := store.MemberFilter{Limit: pageSize, Offset: (page - 1) * pageSize, SearchEmail: visible.Contact}
 	if params.Search != nil {
 		filter.Search = *params.Search
 	}
@@ -44,10 +45,9 @@ func (a *API) ListMembers(w http.ResponseWriter, r *http.Request, params openapi
 		return
 	}
 
-	bankVisible := a.mayReadBank(r)
 	items := make([]openapi.Member, len(members))
 	for i, m := range members {
-		items[i] = toAPIMember(m, bankVisible)
+		items[i] = toAPIMember(m, visible)
 	}
 	writeJSON(w, http.StatusOK, openapi.MembersListResponse{
 		Items:      items,
@@ -82,8 +82,8 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	bankVisible := a.mayReadBank(r)
-	if !bankVisible && !a.leaveOutBank(w, r, &in) {
+	visible := a.visibleMemberParts(r)
+	if !leaveOutHidden(w, r, &in, visible) {
 		return
 	}
 	member, err := st.CreateMember(r.Context(), in, readOnly...)
@@ -92,7 +92,7 @@ func (a *API) CreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.Audit(r.Context(), "CREATE", "Member", member.ID, currentUserID(r))
-	writeJSON(w, http.StatusCreated, toAPIMember(member, bankVisible))
+	writeJSON(w, http.StatusCreated, toAPIMember(member, visible))
 }
 
 // ── GetMemberById ─────────────────────────────────────────────────────────────
@@ -107,7 +107,7 @@ func (a *API) GetMemberById(w http.ResponseWriter, r *http.Request, id string) {
 		writeStoreError(w, err, "member not found", "failed to fetch member")
 		return
 	}
-	writeJSON(w, http.StatusOK, toAPIMember(member, a.mayReadBank(r)))
+	writeJSON(w, http.StatusOK, toAPIMember(member, a.visibleMemberParts(r)))
 }
 
 // ── UpdateMember ─────────────────────────────────────────────────────────────
@@ -118,7 +118,7 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	var req openapi.MemberUpdateRequest
-	missingBank, err := decodeMemberRequest(w, r, &req)
+	missing, err := decodeMemberRequest(w, r, &req)
 	if err != nil {
 		writeMemberDecodeError(w, err)
 		return
@@ -141,21 +141,22 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 	if !ok {
 		return
 	}
-	// A client that never got the bank fields leaves them out, which is not the
-	// same as clearing them: the role of the login may have changed since.
-	in.KeepBank = missingBank
-	bankVisible := a.mayReadBank(r)
-	if !bankVisible && !a.leaveOutBank(w, r, &in) {
+	// A client that never got the contact or bank fields leaves them out, which
+	// is not the same as clearing them: since then the role of the login may
+	// have changed, or the device keys may have been unlocked.
+	in.KeepContact, in.KeepBank = missing.contact, missing.bank
+	visible := a.visibleMemberParts(r)
+	if !leaveOutHidden(w, r, &in, visible) {
 		return
 	}
-	in.Expected = &store.MemberVersion{Token: req.ExpectedVersionToken, Bank: bankVisible}
+	in.Expected = &store.MemberVersion{Token: req.ExpectedVersionToken, Visible: visible}
 	member, err := st.UpdateMember(r.Context(), id, in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to update member")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "Member", id, currentUserID(r))
-	writeJSON(w, http.StatusOK, toAPIMember(member, bankVisible))
+	writeJSON(w, http.StatusOK, toAPIMember(member, visible))
 }
 
 // mayReadBank reports whether the login behind r may see the bank data of
@@ -166,19 +167,36 @@ func (a *API) mayReadBank(r *http.Request) bool {
 	return ok && roleMayUseBank(claims.AppRole) && a.collab.CanRead(r.Context(), db.ScopeMembersBank)
 }
 
-// leaveOutBank prepares the input of a login that may not see bank data
-// (mayReadBank): empty bank fields mean "unchanged", as the client was never
-// shown any. Filled ones are refused with 403, on purpose without comparing
-// them with the stored ones, which would confirm a guessed IBAN; then it
-// returns false.
-func (a *API) leaveOutBank(w http.ResponseWriter, r *http.Request, in *store.MemberInput) bool {
+// visibleMemberParts returns what the login behind r may see of members. For
+// contact data only the right of the device counts: every app role may see it.
+// While the device keys are locked that right is unknown, so contact data is
+// hidden like bank data.
+func (a *API) visibleMemberParts(r *http.Request) store.MemberParts {
+	return store.MemberParts{Contact: a.collab.CanRead(r.Context(), db.ScopeMembersContact), Bank: a.mayReadBank(r)}
+}
+
+// leaveOutHidden prepares the input of a login that sees only the visible parts
+// of a member: empty fields of the others mean "unchanged", as the client was
+// never shown any. Filled ones are refused with 403, on purpose without
+// comparing them with the stored ones, which would confirm a guessed IBAN or
+// address; then it returns false.
+func leaveOutHidden(w http.ResponseWriter, r *http.Request, in *store.MemberInput, visible store.MemberParts) bool {
 	store.NormalizeMemberInput(in)
-	if in.Bank.Empty() {
-		in.KeepBank = store.BankColumns
-		return true
+	if !visible.Contact {
+		if !in.Contact.Empty() {
+			writeStoreError(w, store.ErrReadOnlyScope, "", "") // only the device can lack the right
+			return false
+		}
+		in.KeepContact = store.ContactColumns
 	}
-	refuseBank(w, r, "enter bank details")
-	return false
+	if !visible.Bank {
+		if !in.Bank.Empty() {
+			refuseBank(w, r, "enter bank details")
+			return false
+		}
+		in.KeepBank = store.BankColumns
+	}
+	return true
 }
 
 // refuseBank answers 403 to a change of bank data without the right to it, and
@@ -236,20 +254,32 @@ func (a *API) DeleteMember(w http.ResponseWriter, r *http.Request, id string) {
 // maxMemberRequestBytes is far above what the field length limits allow.
 const maxMemberRequestBytes = 1 << 16
 
-// decodeMemberRequest decodes the body into req and returns the
-// store.BankColumns whose field is not in it. The generated types do not tell
-// a missing field from null, which clears the value.
-func decodeMemberRequest(w http.ResponseWriter, r *http.Request, req any) (missingBank []string, err error) {
+// missingColumns are the store.ContactColumns and store.BankColumns whose field
+// is not in a request.
+type missingColumns struct{ contact, bank []string }
+
+// decodeMemberRequest decodes the body into req and returns the columns whose
+// field is not in it. The generated types do not tell a missing field from
+// null, which clears the value.
+func decodeMemberRequest(w http.ResponseWriter, r *http.Request, req any) (missingColumns, error) {
+	var missing missingColumns
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMemberRequestBytes))
 	if err != nil {
-		return nil, err
+		return missing, err
 	}
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(req); err != nil {
-		return nil, err
+		return missing, err
 	}
 	// A json.RawMessage is only nil when the field is missing. Decoding both
 	// times with the same decoder keeps the rules for the names the same.
 	var sent struct {
+		Email           json.RawMessage `json:"email"`
+		Phone           json.RawMessage `json:"phone"`
+		PhoneMobile     json.RawMessage `json:"phoneMobile"`
+		Street          json.RawMessage `json:"street"`
+		PostalCode      json.RawMessage `json:"postalCode"`
+		City            json.RawMessage `json:"city"`
+		State           json.RawMessage `json:"state"`
 		AccountHolder   json.RawMessage `json:"accountHolder"`
 		Iban            json.RawMessage `json:"iban"`
 		Bic             json.RawMessage `json:"bic"`
@@ -257,18 +287,26 @@ func decodeMemberRequest(w http.ResponseWriter, r *http.Request, req any) (missi
 		SepaMandateDate json.RawMessage `json:"sepaMandateDate"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&sent); err != nil {
-		return nil, err
+		return missing, err
 	}
-	for _, f := range []struct {
-		column string
-		value  json.RawMessage
-	}{{"account_holder", sent.AccountHolder}, {"iban", sent.Iban}, {"bic", sent.Bic},
-		{"bank_name", sent.BankName}, {"sepa_mandate_date", sent.SepaMandateDate}} {
-		if f.value == nil {
-			missingBank = append(missingBank, f.column)
+	add := func(list *[]string, column string, value json.RawMessage) {
+		if value == nil {
+			*list = append(*list, column)
 		}
 	}
-	return missingBank, nil
+	add(&missing.contact, "email", sent.Email)
+	add(&missing.contact, "phone", sent.Phone)
+	add(&missing.contact, "phone_mobile", sent.PhoneMobile)
+	add(&missing.contact, "street", sent.Street)
+	add(&missing.contact, "postal_code", sent.PostalCode)
+	add(&missing.contact, "city", sent.City)
+	add(&missing.contact, "state", sent.State)
+	add(&missing.bank, "account_holder", sent.AccountHolder)
+	add(&missing.bank, "iban", sent.Iban)
+	add(&missing.bank, "bic", sent.Bic)
+	add(&missing.bank, "bank_name", sent.BankName)
+	add(&missing.bank, "sepa_mandate_date", sent.SepaMandateDate)
+	return missing, nil
 }
 
 // writeMemberDecodeError answers a request body that could not be decoded.
@@ -290,14 +328,14 @@ func writeMemberDecodeError(w http.ResponseWriter, err error) {
 
 // memberInput builds the store input from the (identical) fields of the create
 // and update requests.
-func memberInput(number int, firstName, lastName string, email openapi_types.Email,
+func memberInput(number int, firstName, lastName string, email *openapi_types.Email,
 	birthday *time.Time, gender *openapi.Gender, entryDate, exitDate *time.Time, comment *string,
 	phone, phoneMobile, street, postalCode, city, state *string,
 	accountHolder, iban, bic, bankName *string, sepaMandateDate *time.Time,
 ) store.MemberInput {
 	var emailPtr *string
-	if email != "" {
-		e := string(email)
+	if email != nil {
+		e := string(*email)
 		emailPtr = &e
 	}
 	// The value is checked by the store (unknown values: field error).
@@ -319,30 +357,34 @@ func memberInput(number int, firstName, lastName string, email openapi_types.Ema
 	}
 }
 
-// toAPIMember maps a member for a response. Without bankVisible (mayReadBank)
-// the bank data is left out, also of the version token, and the response says so.
-func toAPIMember(m store.Member, bankVisible bool) openapi.Member {
-	token := m.VersionToken(bankVisible)
+// toAPIMember maps a member for a response. Parts that are not visible
+// (visibleMemberParts) are left out, also of the version token, and the response
+// says so.
+func toAPIMember(m store.Member, visible store.MemberParts) openapi.Member {
+	token, hidden := m.VersionToken(visible), true
 	out := openapi.Member{
 		VersionToken: &token,
 		Id:           m.ID, Number: m.Number, FirstName: m.FirstName, LastName: m.LastName,
 		Birthday: m.Birthday, EntryDate: m.EntryDate, ExitDate: m.ExitDate, Comment: m.Comment,
-		Phone: m.Contact.Phone, PhoneMobile: m.Contact.PhoneMobile, Street: m.Contact.Street,
-		PostalCode: m.Contact.PostalCode, City: m.Contact.City, State: m.Contact.State,
 		Roles:    toAPINamedList(m.Roles),
 		Groups:   toAPINamedList(m.Groups),
 		Sections: toAPINamedList(m.Sections),
 	}
-	if bankVisible {
+	if visible.Contact {
+		out.Phone, out.PhoneMobile, out.Street = m.Contact.Phone, m.Contact.PhoneMobile, m.Contact.Street
+		out.PostalCode, out.City, out.State = m.Contact.PostalCode, m.Contact.City, m.Contact.State
+		if m.Contact.Email != nil && *m.Contact.Email != "" {
+			email := openapi_types.Email(*m.Contact.Email)
+			out.Email = &email
+		}
+	} else {
+		out.ContactDataHidden = &hidden
+	}
+	if visible.Bank {
 		out.AccountHolder, out.Iban, out.Bic = m.Bank.AccountHolder, m.Bank.IBAN, m.Bank.BIC
 		out.BankName, out.SepaMandateDate = m.Bank.BankName, m.Bank.SEPAMandateDate
 	} else {
-		hidden := true
 		out.BankDataHidden = &hidden
-	}
-	if m.Contact.Email != nil && *m.Contact.Email != "" {
-		email := openapi_types.Email(*m.Contact.Email)
-		out.Email = &email
 	}
 	if m.Gender != nil {
 		gender := openapi.Gender(*m.Gender)

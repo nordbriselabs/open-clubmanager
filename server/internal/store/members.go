@@ -30,8 +30,9 @@ type Member struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 
-	// The nullable columns as stored, for VersionToken; bank details apart.
-	stored, storedBank []sql.NullString
+	// The nullable columns as stored, for VersionToken; contact data and bank
+	// details apart.
+	stored, storedContact, storedBank []sql.NullString
 }
 
 // MemberContact is the members.contact part of a member.
@@ -45,7 +46,14 @@ type MemberContact struct {
 	State       *string
 }
 
-func (c MemberContact) empty() bool {
+// ContactColumns are the columns of member_contacts that hold a MemberContact.
+var ContactColumns = []string{"email", "phone", "phone_mobile", "street", "postal_code", "city", "state"}
+
+// addressColumns are the ContactColumns that a household can share.
+var addressColumns = []string{"street", "postal_code", "city", "state"}
+
+// Empty reports whether c holds no contact data.
+func (c MemberContact) Empty() bool {
 	for _, v := range []*string{c.Email, c.Phone, c.PhoneMobile, c.Street, c.PostalCode, c.City, c.State} {
 		if v != nil && *v != "" {
 			return false
@@ -94,6 +102,11 @@ type MemberInput struct {
 	Comment   *string
 	Contact   MemberContact
 	Bank      MemberBank
+	// KeepContact lists the ContactColumns the input says nothing about: an
+	// update keeps their stored values, whatever Contact holds. With all of them
+	// the contact data is not touched at all. Without any column of the address
+	// it is not shared with the household either. CreateMember ignores it.
+	KeepContact []string
 	// KeepBank lists the BankColumns the input says nothing about: an update
 	// keeps their stored values, whatever Bank holds. With all of them the
 	// bank details are not touched at all, not even to share them with the
@@ -105,8 +118,13 @@ type MemberInput struct {
 }
 
 // keepsAllBank reports whether an update with in leaves the bank details alone.
-func (in MemberInput) keepsAllBank() bool {
-	return !slices.ContainsFunc(BankColumns, func(c string) bool { return !slices.Contains(in.KeepBank, c) })
+func (in MemberInput) keepsAllBank() bool { return containsAll(in.KeepBank, BankColumns) }
+
+// keepsAllContact reports whether an update with in leaves the contact data alone.
+func (in MemberInput) keepsAllContact() bool { return containsAll(in.KeepContact, ContactColumns) }
+
+func containsAll(list, wanted []string) bool {
+	return !slices.ContainsFunc(wanted, func(c string) bool { return !slices.Contains(list, c) })
 }
 
 // MemberSummary is the short form of a member used in lists and references.
@@ -119,10 +137,13 @@ type MemberSummary struct {
 
 // MemberFilter selects a page of members.
 type MemberFilter struct {
-	// Search matches first name, last name, e-mail and member number.
+	// Search matches first name, last name and member number.
 	Search string
-	Limit  int
-	Offset int
+	// SearchEmail lets Search match the e-mail as well. Only for a login that may
+	// see contact data: the matches would confirm a guessed address.
+	SearchEmail bool
+	Limit       int
+	Offset      int
 }
 
 const memberSelect = `
@@ -163,8 +184,8 @@ func scanMember(row scanner) (Member, error) {
 		AccountHolder: nullStr(holder), IBAN: nullStr(iban), BIC: nullStr(bic), BankName: nullStr(bankName),
 		SEPAMandateDate: nullTime(mandate),
 	}
-	m.stored = []sql.NullString{birthday, gender, entryDate, exitDate, comment,
-		email, phone, phoneMobile, street, postalCode, city, state}
+	m.stored = []sql.NullString{birthday, gender, entryDate, exitDate, comment}
+	m.storedContact = []sql.NullString{email, phone, phoneMobile, street, postalCode, city, state}
 	m.storedBank = []sql.NullString{holder, iban, bic, bankName, mandate}
 	m.Roles, m.Groups, m.Sections = []NamedEntity{}, []NamedEntity{}, []NamedEntity{}
 	return m, nil
@@ -177,8 +198,13 @@ func (s *Store) ListMembers(ctx context.Context, f MemberFilter) ([]Member, int,
 	var args []any
 	if f.Search != "" {
 		like := "%" + f.Search + "%"
-		where = ` AND (m.first_name LIKE ? OR m.last_name LIKE ? OR c.email LIKE ? OR CAST(m.number AS TEXT) LIKE ?)`
-		args = []any{like, like, like, like}
+		where = ` AND (m.first_name LIKE ? OR m.last_name LIKE ? OR CAST(m.number AS TEXT) LIKE ?`
+		args = []any{like, like, like}
+		if f.SearchEmail {
+			where += ` OR c.email LIKE ?`
+			args = append(args, like)
+		}
+		where += `)`
 	}
 
 	var total int
@@ -283,11 +309,11 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput, readOnly ...db
 	}
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	if !writable(db.ScopeMembersCore) ||
-		(!writable(db.ScopeMembersContact) && !in.Contact.empty()) ||
+		(!writable(db.ScopeMembersContact) && !in.Contact.Empty()) ||
 		(!writable(db.ScopeMembersBank) && !in.Bank.Empty()) {
 		return Member{}, ErrReadOnlyScope
 	}
-	in.KeepBank = nil
+	in.KeepContact, in.KeepBank = nil, nil
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := w.requireUnique("members", "number", in.Number, "id", id); err != nil {
@@ -310,9 +336,9 @@ func (s *Store) CreateMember(ctx context.Context, in MemberInput, readOnly ...db
 // allScopes is the scope filter that lets every scope be written.
 func allScopes(db.Scope) bool { return true }
 
-// withoutBank is the scope filter writable without members.bank.
-func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
-	return func(sc db.Scope) bool { return sc != db.ScopeMembersBank && writable(sc) }
+// without is the scope filter writable without the scope excluded.
+func without(excluded db.Scope, writable func(db.Scope) bool) func(db.Scope) bool {
+	return func(sc db.Scope) bool { return sc != excluded && writable(sc) }
 }
 
 // UpdateMember replaces the writable fields of a live member. The number is
@@ -326,20 +352,23 @@ func withoutBank(writable func(db.Scope) bool) func(db.Scope) bool {
 // (docs/sync-protocol.md §4).
 // Their columns, rows and links are not written: input that matches the
 // stored data of such a scope is ignored, input that differs from it fails
-// with ErrReadOnlyScope before anything is written. Bank columns the input
-// says nothing about (MemberInput.KeepBank) count as matching.
+// with ErrReadOnlyScope before anything is written. Contact and bank columns
+// the input says nothing about (MemberInput.KeepContact, KeepBank) count as
+// matching.
 //
 // An empty date keeps a stored one that cannot be read (keepUnreadableDates).
 //
-// In a household that shares them, the others get the address, and the bank
-// details this save changes (shareHouseholdData). MemberInput.Expected keeps a
+// In a household that shares them, the others get the address if the input says
+// anything about it, and the bank details this save changes
+// (shareHouseholdData). MemberInput.Expected keeps a
 // save made for an older state from bringing that state back.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if in.Expected != nil {
-			if err := checkMemberVersion(w, id, *in.Expected, !in.keepsAllBank()); err != nil {
+			changes := MemberParts{Contact: !in.keepsAllContact(), Bank: !in.keepsAllBank()}
+			if err := checkMemberVersion(w, id, *in.Expected, changes); err != nil {
 				return err
 			}
 		}
@@ -349,8 +378,11 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		if err := checkReadOnlyMemberScopes(w, id, in, writable); err != nil {
 			return err
 		}
+		if in.keepsAllContact() {
+			writable = without(db.ScopeMembersContact, writable)
+		}
 		if in.keepsAllBank() {
-			writable = withoutBank(writable)
+			writable = without(db.ScopeMembersBank, writable)
 		}
 		// The household gets only bank details that this save changes. They have
 		// to be known before they are written.
@@ -382,6 +414,9 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		now := db.Now()
 		if err := writeMemberParts(w, id, in, now, writable); err != nil {
 			return err
+		}
+		if containsAll(in.KeepContact, addressColumns) {
+			writable = without(db.ScopeMembersContact, writable)
 		}
 		return shareHouseholdData(w, id, now, writable, changedBank)
 	})
@@ -423,6 +458,10 @@ func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable fu
 			}
 		}
 	}
+	contact, err := contactRow(w, id, in)
+	if err != nil {
+		return err
+	}
 	bank, err := bankRow(w, id, in)
 	if err != nil {
 		return err
@@ -434,7 +473,7 @@ func checkReadOnlyMemberScopes(w *writer, id string, in MemberInput, writable fu
 		empty bool
 		set   row
 	}{
-		{db.ScopeMembersContact, "member_contacts", false, in.Contact.empty(), contactRow(in.Contact)},
+		{db.ScopeMembersContact, "member_contacts", in.keepsAllContact(), allNil(contact), contact},
 		{db.ScopeMembersBank, "member_bank_details", in.keepsAllBank(), allNil(bank), bank},
 	} {
 		if p.keep || writable(p.scope) {
@@ -535,13 +574,23 @@ func memberCore(in MemberInput) row {
 	}
 }
 
-// contactRow returns the member_contacts columns of c.
-func contactRow(c MemberContact) row {
-	return row{
-		"email": strArg(c.Email), "phone": strArg(c.Phone), "phone_mobile": strArg(c.PhoneMobile),
-		"street": strArg(c.Street), "postal_code": strArg(c.PostalCode), "city": strArg(c.City),
-		"state": strArg(c.State),
+// contactRow returns the member_contacts columns of member id after saving in:
+// the values of in.Contact, and the stored ones for the columns of
+// in.KeepContact.
+func contactRow(w *writer, id string, in MemberInput) (row, error) {
+	set := row{
+		"email": strArg(in.Contact.Email), "phone": strArg(in.Contact.Phone), "phone_mobile": strArg(in.Contact.PhoneMobile),
+		"street": strArg(in.Contact.Street), "postal_code": strArg(in.Contact.PostalCode), "city": strArg(in.Contact.City),
+		"state": strArg(in.Contact.State),
 	}
+	stored, err := liveColumns(w, "member_contacts", id, ContactColumns...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range in.KeepContact {
+		set[c] = stored[c]
+	}
+	return set, nil
 }
 
 // bankRow returns the member_bank_details columns of member id after saving in:
@@ -625,15 +674,18 @@ func writeMemberParts(w *writer, id string, in MemberInput, now string, writable
 	tombstone := row{"deleted_at": now}
 	live := []any{id}
 
-	c := in.Contact
+	contact, err := contactRow(w, id, in)
+	if err != nil {
+		return err
+	}
 	switch {
 	case !writable(db.ScopeMembersContact):
-	case c.empty():
+	case allNil(contact):
 		if _, err := w.update("member_contacts", `member_id = ? AND deleted_at IS NULL`, live, tombstone); err != nil {
 			return err
 		}
 	default:
-		email := strArg(c.Email)
+		email := contact["email"]
 		unchanged, err := w.holds("member_contacts", "email", email, "member_id", id)
 		if err != nil {
 			return err
@@ -643,9 +695,8 @@ func writeMemberParts(w *writer, id string, in MemberInput, now string, writable
 				return err
 			}
 		}
-		set := contactRow(c)
-		set["deleted_at"] = nil
-		if err := w.upsert("member_contacts", row{"member_id": id}, set); err != nil {
+		contact["deleted_at"] = nil
+		if err := w.upsert("member_contacts", row{"member_id": id}, contact); err != nil {
 			return err
 		}
 	}

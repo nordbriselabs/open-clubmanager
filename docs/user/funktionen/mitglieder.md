@@ -55,6 +55,11 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 
     Hat sich deine Rolle geändert, während ein Mitglied geöffnet war, schließe den Dialog und öffne ihn neu. Erst dann erscheinen die Bankdaten.
 
+!!! info "Fehlen E-Mail, Telefon und Adresse?"
+    Bei der [Zusammenarbeit](../zusammenarbeit/index.md) siehst du Kontaktdaten nur auf einem Gerät, dessen [Geräterolle](../erste-schritte/rollen.md#geraterollen-bei-der-zusammenarbeit) sie sehen darf. Sonst fehlen sie in der Tabelle, in der Suche, im Dialog und im Excel-Export. Sie sind **nur ausgeblendet, nicht gelöscht**: Speicherst du ein Mitglied, bleiben sie unverändert.
+
+    Meldet die App, dass die Zusammenarbeit gesperrt ist, sind Kontaktdaten auf jedem Gerät ausgeblendet. Melde dich mit dem Konto neu an, mit dem die Zusammenarbeit auf diesem Computer eingerichtet wurde. Darf das Gerät sie sehen, erscheinen sie danach wieder. War ein Mitglied dabei geöffnet, schließe den Dialog und öffne ihn neu.
+
 !!! info "Rechte bei der Zusammenarbeit"
     Bei der [Zusammenarbeit](../zusammenarbeit/index.md) bestimmt die Rolle deines Geräts, was du an Mitgliedern ändern darfst. Neue Mitglieder anlegen kann nur, wer die Stammdaten (Name, Nummer, Daten der Mitgliedschaft) ändern darf. Darf deine Rolle Kontaktdaten (E-Mail, Telefon, Adresse) oder Bankdaten nicht ändern, lass diese Felder beim Anlegen leer; sonst lehnt Open ClubManager das Speichern ab und legt nichts an.
 
@@ -68,7 +73,7 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 Mit dem Import übernimmst du vorhandene Mitgliederlisten. Ausführlich beschrieben unter [Von Excel umsteigen](../migration/von-excel.md).
 
 1. **Excel-Datei auswählen** (`.xlsx`).
-2. **Spalten zuordnen:** Ordne jeder Spalte deiner Datei ein Feld in Open ClubManager zu oder wähle „Ignorieren“. Lege fest, ob bestehende Mitglieder über **E-Mail** oder **Mitgliedsnummer** erkannt und aktualisiert werden. Das Geschlecht darf als `w`/`m`/`d` (oder englisch `f`/`m`/`d`) in der Datei stehen; unbekannte Werte meldet der Import als Fehler der Zeile.
+2. **Spalten zuordnen:** Ordne jeder Spalte deiner Datei ein Feld in Open ClubManager zu oder wähle „Ignorieren“. Lege fest, ob bestehende Mitglieder über **E-Mail** oder **Mitgliedsnummer** erkannt und aktualisiert werden. Das Geschlecht darf als `w`/`m`/`d` (oder englisch `f`/`m`/`d`) in der Datei stehen; unbekannte Werte meldet der Import als Fehler der Zeile. Sind die Kontaktdaten auf dem Gerät ausgeblendet, kannst du sie nicht zuordnen, und der Import erkennt bestehende Mitglieder nur an der **Mitgliedsnummer**.
 3. **Vorschau prüfen:** Doppelte Werte werden markiert. Danach importieren.
 
 ## Excel-Export

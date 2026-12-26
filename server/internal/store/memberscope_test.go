@@ -239,6 +239,51 @@ func TestUpdateMemberKeepBank(t *testing.T) {
 	}
 }
 
+// The same for contact columns, also for a device that may read but not write
+// them.
+func TestUpdateMemberKeepContact(t *testing.T) {
+	stored := MemberContact{Email: ptr("grace@example.org"), City: ptr("Kiel")}
+	allButEmail := []string{"phone", "phone_mobile", "street", "postal_code", "city", "state"}
+	readOnly := []db.Scope{db.ScopeMembersContact}
+	cases := []struct {
+		name     string
+		contact  MemberContact
+		keep     []string
+		readOnly []db.Scope
+		wantErr  error
+		want     MemberContact
+		wantOps  int
+	}{
+		{"all kept", MemberContact{Email: ptr("g@example.org")}, ContactColumns, nil, nil, stored, 0},
+		{"others kept", MemberContact{Email: ptr("g@example.org")}, allButEmail, nil, nil, MemberContact{Email: ptr("g@example.org"), City: ptr("Kiel")}, 1},
+		{"email cleared", MemberContact{}, allButEmail, nil, nil, MemberContact{City: ptr("Kiel")}, 1},
+		{"nothing kept", MemberContact{}, nil, nil, nil, MemberContact{}, 1},
+		{"all kept, read-only", MemberContact{}, ContactColumns, readOnly, nil, stored, 0},
+		{"unchanged, read-only", MemberContact{Email: ptr("grace@example.org")}, allButEmail, readOnly, nil, stored, 0},
+		{"changed, read-only", MemberContact{Email: ptr("g@example.org")}, allButEmail, readOnly, ErrReadOnlyScope, stored, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, conn := newTestStore(t)
+			m, in := scopedMember(t, s, conn)
+			in.Contact, in.KeepContact = tc.contact, tc.keep
+			if _, err := s.UpdateMember(context.Background(), m.ID, in, tc.readOnly...); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("UpdateMember = %v, want %v", err, tc.wantErr)
+			}
+			got, err := s.GetMember(context.Background(), m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Contact, tc.want) {
+				t.Errorf("contact = %+v, want %+v", got.Contact, tc.want)
+			}
+			if ops := readOutbox(t, conn); len(ops) != tc.wantOps {
+				t.Errorf("ops = %+v, want %d", ops, tc.wantOps)
+			}
+		})
+	}
+}
+
 // A read-only scope of a missing member is still reported as not found.
 func TestUpdateMemberReadOnlyMissing(t *testing.T) {
 	s, _ := newTestStore(t)
