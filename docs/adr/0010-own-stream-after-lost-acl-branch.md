@@ -488,7 +488,10 @@ rule as a dated change of protocol version 1 when it is implemented.
   missing own file (section 5), if they were raised at all. Both values stay in
   the history.
 - #522 shrinks: void segments no longer block snapshots. Waiting for versions
-  above the head and other blocked streams remain.
+  above the head and other blocked streams remain. *(Settled since:)* a stream
+  held only by a segment of a known lost branch no longer stops periodic
+  snapshots, see [ADR 0004](0004-erasure-snapshots-and-compaction.md), section
+  7, addendum #522.
 - #523 has to use the verdicts of section 1 when it reads own segments back.
 - **Compaction (#341)** must not be held up by void segments for good, because
   erased values have to leave the folder. The compacting device may delete them

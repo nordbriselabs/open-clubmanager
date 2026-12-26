@@ -1941,7 +1941,8 @@ prevents duplicates whenever it can see them.
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no
   rebuild pending, no own segment missing after a restore,
-  [§8.4](#84-rollback-protection)), no stream of the scope is `waiting` or `quarantined`,
+  [§8.4](#84-rollback-protection)), no stream of the scope is `waiting` or `quarantined`
+  (with the exception below),
   no file of this device waits for upload (so the segments its own frontier
   names are in the folder) and the outbox holds no change of the scope (the
   local state would otherwise contain changes that are in no segment). The
@@ -1965,6 +1966,44 @@ prevents duplicates whenever it can see them.
   as no join checkpoint names a periodic snapshot, a joining device still
   starts from the oldest valid snapshot per "Choice of snapshot"; periodic
   snapshots do not yet shorten a join.
+- **Streams held by a lost ACL branch.** *(Added with #522, without a new
+  format or protocol version: it changes only when a device writes a snapshot,
+  not what a snapshot may hold or how it is checked.)* A stream that is
+  `waiting` or `quarantined` does not stop a periodic snapshot of its scope,
+  nor the snapshot an approving device writes to pin it, if a segment written
+  on a branch of the ACL that the root key decided against
+  ([§8.3](#83-concurrent-acl-edits)) holds it. That is the case when the file right after the
+  last segment of the stream this device verified, read again for this check,
+  meets all of these:
+  1. it is a segment of this club with the device, scope and `seq` of its name
+     ([§13.2](#132-verification) rules 1 and 2), and its `prev` names the
+     verified segment before it (rule 4);
+  2. this device knows an ACL version outside its chain with exactly the number
+     the segment names, in which the stream's device is listed with `rw` on the
+     scope and the scope has the epoch of the header;
+  3. it is signed with the key that version lists for the device;
+  4. the device is not in the head, or it is active in the head and the named
+     version is above the head.
+
+  Under 4 the selected chain does not judge the segment: a device the head
+  does not list is rejected and its stream quarantined for good, and a version
+  above the head makes the stream wait
+  ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 3). Every
+  other cause stops the snapshot as before: a gap, a file that cannot be read
+  now, a missing key, a newer schema, invalid content, a fork within the
+  stream, a revoked device, an unreached floor, a pending rebuild, and a
+  version above the head that no known lost version with that number explains.
+  The status of the stream and its text are not used for this, and they do not
+  change. The snapshot is the same as any other: its frontier for the stream
+  is the position, the last segment that counts, and its state holds nothing
+  of the segment. If the segment counts later, because the selected chain
+  reaches the named version, it lies after the frontier and is applied as
+  after any snapshot. Compaction ([§15.2](#152-compaction)) does not use this
+  exception. A device knows a version above its head only from a branch it
+  followed itself, so one that never did still writes no snapshot while a
+  stream waits for such a version. Rationale:
+  [ADR 0004](adr/0004-erasure-snapshots-and-compaction.md), section 7,
+  addendum #522.
 - **Replacement after a revocation.** A snapshot becomes invalid when its
   author is revoked ([§17.3](#173-changing-a-role): losing `rw` means
   revocation). The admin action that revokes a snapshot author writes, right
@@ -1998,7 +2037,9 @@ section 8.
 An admin device that may author snapshots of a scope compacts it only if,
 at the time of compaction, it meets the conditions for periodic snapshots
 ([§15.1](#151-snapshots)) and all of these hold. At the first failed check
-it stops and deletes nothing.
+it stops and deletes nothing. The exception for streams held by a lost ACL
+branch does not apply here: no stream of the scope may be `waiting` or
+`quarantined`, whatever holds it.
 
 1. **Base C:** the newest valid snapshot of the scope that is at least 90
    days old (the retention period, not configurable in this version), read

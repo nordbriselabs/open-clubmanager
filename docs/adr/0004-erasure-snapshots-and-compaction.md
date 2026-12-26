@@ -475,6 +475,70 @@ explains why it is not erased (`docs/sync-protocol.md` §15.3).
   scope incomplete and shows "Snapshot eines Admins nötig" (translated with
   the UI) until an admin writes one. It discards nothing while waiting.
 
+**Addendum (#522): streams held by a lost ACL branch.** The rule under "Who"
+that no stream may be `waiting` or `quarantined` has one exception. After an
+ACL fork was decided (§8.3), two kinds of segments written on the losing branch
+stop a stream although the folder is complete, and they are not void
+([ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 1), so nothing
+passes them over:
+
+- segments of a device that only the losing branch admitted: the selected chain
+  does not list it, so the segment is rejected and the stream quarantined, and
+  there is no revocation with a cutoff that could end that;
+- segments that name a version above the head, which only the losing branch
+  has: the stream waits until the selected chain reaches that number
+  (ADR 0010, section 3).
+
+If every admin device sees such a stream, none writes a snapshot, and a device
+that needs a base (last item above) waits for ever. Therefore such a stream
+does not stop the periodic snapshot of its scope, nor the snapshot an approving
+device writes to pin it (ADR 0010, section 4). All other conditions stay.
+
+*When a stream counts as held by a lost branch.* The device reads the file
+right after the last segment of the stream it verified once more; neither the
+status nor its text decides. All of this must hold:
+
+1. The file is a segment of this club with the device, scope and `seq` of its
+   name, and its `prev` names the verified segment before it.
+2. The device knows a version outside its chain with exactly the number the
+   segment names, in which the stream's device is listed, has `rw` on the scope
+   and the scope has the epoch of the header.
+3. The segment is signed with the key that version lists for the device.
+4. The selected chain does not judge the segment: the device is not in the
+   head, or it is active there and the named version is above the head.
+
+Anything else stops the snapshot as before: a gap or a file that cannot be read
+now, a missing key, a newer schema, invalid content, a fork within the stream, a
+revoked device, a floor not reached, a rebuild that is pending, a file by
+somebody without the device's key, and a version above the head that no known
+lost version explains (it may be one of the selected chain that has not arrived).
+
+*Why this is safe.*
+
+- **Nothing of the segment gets into the snapshot.** A stream's position is its
+  last segment that counts, and the snapshot's frontier is that position. The
+  state holds exactly what the frontiers name. A device starting from the
+  snapshot reads every stream on from there and meets the same segment with the
+  same verdict.
+- **No valid segment is left out.** If the selected chain later reaches the
+  named version and the segment counts there, it lies after the frontier and is
+  applied by everybody, as after any snapshot. The exception never moves a
+  position.
+- **No right is derived from the lost branch.** Its versions only tell that a
+  file which does not count is no sign of an incomplete folder. Without the
+  signature of a device a lost version lists, there is no exception: somebody
+  who can only write to the folder cannot produce one.
+- **Compaction (section 8) does not use the exception.** It runs only while no
+  stream is `waiting` or `quarantined`, whatever holds it.
+
+**Limit:** a device knows versions above its head only from a branch it had
+followed itself; of a fork that was already decided when it first saw it, it
+keeps one version per number of its own chain (§8.3). An admin device that never
+followed the losing branch therefore still writes no snapshot while a stream
+waits for a version above the head. Another admin device that did follow it
+writes one, and the recovery kit ends the wait for all by extending the
+selected chain (ADR 0010, section 3).
+
 ### 8. Compaction
 
 Compaction deletes files from the folder; it is the only way erased values
@@ -482,8 +546,8 @@ leave it. An admin device compacts a scope only if all of these hold; at the
 first check that fails it stops and deletes nothing:
 
 1. The device may author snapshots of the scope (section 6) and meets the
-   conditions of section 7 (no stream `waiting` or `quarantined`, no restore
-   block, unambiguous ACL).
+   conditions of section 7 (no stream `waiting` or `quarantined`, without the
+   exception of the addendum there, no restore block, unambiguous ACL).
 2. **Compaction base C:** the newest valid snapshot of the scope that is at
    least 90 days old, read back from the folder (not taken from local state)
    and **fully verified**: all checks of §15.1, and a replay check. The age

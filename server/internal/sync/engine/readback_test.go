@@ -425,8 +425,7 @@ func TestReadBackAfterBranchLeft(t *testing.T) {
 	if rep.ReadBack != 0 || a.hasMember(2) || !slices.Contains(rep.Incomplete, core) {
 		t.Errorf("read back %d, incomplete %v", rep.ReadBack, rep.Incomplete)
 	}
-	chain := a.club.Chain()
-	if key, err := a.eng.snapshotKey(ctx, chain[len(chain)-1], core, false); err != nil || key != nil {
+	if key, err := a.eng.snapshotKey(ctx, a.club.Chain(), core, false); err != nil || key != nil {
 		t.Errorf("may write a snapshot: %v", err)
 	}
 	if rep := a.sync(); rep.ReadBack != 2 || len(rep.Incomplete) != 0 || len(a.missing()) != 0 {
