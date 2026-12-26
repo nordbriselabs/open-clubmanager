@@ -52,7 +52,8 @@ func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
 // one. An epoch also counts as occupied without any file if a lost version
 // commits to the key this device drafted for it (lostDraft). If a lost version
 // commits to the key of a skipped epoch, only root and devices that could read
-// s there get it (mayHaveSkipped).
+// s there get it (mayHaveSkipped). If no known version does, but this device had
+// the key before, only root and those it wrote it for already do (givenKey).
 //
 // The only occupied epoch used again is one holding nothing but this device's
 // own files of an aborted attempt for readers that all remain. Nobody can tell
@@ -122,14 +123,21 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if e-head.Epochs[s] > maxSkippedEpochs {
 			return jobs, inFolder(free.tooManyEpochs(s))
 		}
-		k, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
+		k, unknown, err := c.skippedKey(ctx, tx, s, e, local, lost, readable)
 		if err != nil {
 			return jobs, err
 		}
 		check := keys.Check(s, e, k)
 		checks = append(checks, check)
+		var given []string
+		if unknown {
+			if given, err = givenKey(ctx, tx, s, check); err != nil {
+				clear(k)
+				return jobs, err
+			}
+		}
 		for _, id := range ids {
-			if id != layout.RootRecipient && !mayHaveSkipped(lost, s, e, check, id) {
+			if id != layout.RootRecipient && (!mayHaveSkipped(lost, s, e, check, id) || unknown && !slices.Contains(given, id)) {
 				continue
 			}
 			jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: recipients[id], key: slices.Clone(k), skipped: true})
@@ -264,8 +272,10 @@ func (c *Club) lostDraft(lost []*acl.Version, s db.Scope, e uint64, draft []byte
 }
 
 // ownAttempt reports whether the files of epoch e are nothing but this
-// device's own of an attempt that never became an ACL version, for
-// recipients that all still get the key. texts are the stored ones.
+// device's own of an attempt of which it knows no ACL version, for recipients
+// that all still get the key. texts are the stored ones. Known limit: that
+// version may have been published right before a crash and be gone from the
+// folder. Then a reader it removed gets its key too (ADR 0009, section 5).
 func (c *Club) ownAttempt(ctx context.Context, s db.Scope, e uint64, files []string, recipients map[string]string, draft []byte, texts map[string][]byte, lost []*acl.Version) (bool, error) {
 	if draft == nil || len(texts) == 0 {
 		return false, nil
@@ -312,7 +322,11 @@ func (c *Club) sameFile(ctx context.Context, path string, data []byte) (bool, er
 // a new one, stored as a draft. Nothing that counts on this chain is ever
 // encrypted with it, but others may have written on the lost branch with the
 // key of that branch (mayHaveSkipped).
-func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version, readable bool) ([]byte, error) {
+//
+// unknown is set if this device had the key before and no known version commits
+// to it. The attempt it seems to be of may have been published right before a
+// crash, and its version be gone from the folder: then others wrote with it too.
+func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version, readable bool) (key []byte, unknown bool, err error) {
 	var other []byte
 	for _, w := range [][]byte{local.draft, local.cached} {
 		if w == nil {
@@ -323,7 +337,7 @@ func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64,
 		case err != nil:
 		case committed(lost, s, e, k):
 			clear(other)
-			return k, nil
+			return k, false, nil
 		case other == nil:
 			other = k
 		default:
@@ -331,9 +345,10 @@ func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64,
 		}
 	}
 	if other != nil {
-		return other, nil
+		return other, true, nil
 	}
-	return c.newDraft(ctx, tx, s, e, readable)
+	key, err = c.newDraft(ctx, tx, s, e, readable)
+	return key, false, err
 }
 
 // mayHaveSkipped reports whether device id may be given the key with the given
