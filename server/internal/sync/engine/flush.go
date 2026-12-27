@@ -52,15 +52,20 @@ type batch struct {
 // version with its clock epoch in which this device may write it (normally the
 // head, versionToSend). In the scopes held nothing is written (settleOwn), nor
 // is a change that has to get another clock epoch first (settleEpochs).
+//
+// Keys can only be fetched outside the transaction (key), and until it starts a
+// member may be erased for good, which takes values out of the outbox
+// (docs/sync-protocol.md §15.3 rule 5). The first look at the outbox therefore
+// only tells which keys are needed; what is sent is read in the transaction. A
+// change made in between is sent as well if its key is at hand, and otherwise
+// waits for the next flush.
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
-	self := e.self()
-	entries, err := readOutbox(ctx, e.DB)
+	entries, err := readUnsent(ctx, e.DB)
 	if err != nil {
 		return err
 	}
-	entries = slices.DeleteFunc(entries, func(en outboxEntry) bool { return en.taken == replica.OutboxEmpty })
 	if len(entries) == 0 {
 		return nil
 	}
@@ -68,50 +73,29 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 		rep.Outdated, rep.Unwritten = true, len(entries)
 		return nil
 	}
-
-	var batches []*batch
-	byKey := map[string]*batch{}
-	for _, en := range entries {
-		// Every other device would refuse a segment with such a value and
-		// stop this device's stream for good. The store cannot write one (the
-		// table refuses it too); should there be one, it stays in the outbox.
-		if replica.CheckValues(segment.SchemaVersion, en.op.T, en.op.Set) != nil {
-			rep.Unwritten++
-			continue
+	planned, _ := e.planBatches(chain, held, entries)
+	for _, b := range planned {
+		if _, err := e.key(ctx, b.scope, b.version.Epochs[b.scope]); err != nil {
+			return err
 		}
-		if slices.Contains(held, en.scope) || outboxEpoch(chain, self, en) != en.clockEpoch {
-			rep.Unwritten++
-			continue
-		}
-		v := versionToSend(chain, self, en)
-		if v == nil {
-			rep.Unwritten++
-			continue
-		}
-		k := fmt.Sprintf("%s/%d", en.scope, v.ACL.Version)
-		b := byKey[k]
-		if b == nil {
-			key, err := e.key(ctx, en.scope, v.Epochs[en.scope])
-			if err != nil {
-				return err
-			}
-			b = &batch{scope: en.scope, version: v, key: key}
-			byKey[k] = b
-			batches = append(batches, b)
-		}
-		b.entries = append(b.entries, en)
 	}
 
-	written := 0
+	written, unwritten := 0, 0
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
-		written = 0
+		entries, err := readUnsent(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var batches []*batch
+		batches, unwritten = e.planBatches(chain, held, entries)
 		for _, s := range db.Scopes {
 			for _, b := range batches {
 				if b.scope != s {
 					continue
 				}
-				if b.key == nil {
-					rep.Unwritten += len(b.entries)
+				// nil if this device lacks the key, or it was not fetched above.
+				if b.key = e.keys[keyRef{s, b.version.Epochs[s]}]; b.key == nil {
+					unwritten += len(b.entries)
 					continue
 				}
 				n, err := e.writeBatch(ctx, tx, b)
@@ -123,8 +107,55 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 	rep.Written += written
-	return err
+	rep.Unwritten = unwritten
+	return nil
+}
+
+// readUnsent returns the entries of the outbox that hold a change to send.
+func readUnsent(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
+	entries, err := readOutbox(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(entries, func(en outboxEntry) bool { return en.taken == replica.OutboxEmpty }), nil
+}
+
+// planBatches groups the entries that may be sent now into batches, without
+// their keys, and returns the number of the others.
+func (e *Engine) planBatches(chain []*acl.Version, held []db.Scope, entries []outboxEntry) (batches []*batch, unwritten int) {
+	self := e.self()
+	byKey := map[string]*batch{}
+	for _, en := range entries {
+		// Every other device would refuse a segment with such a value and
+		// stop this device's stream for good. The store cannot write one (the
+		// table refuses it too); should there be one, it stays in the outbox.
+		if replica.CheckValues(segment.SchemaVersion, en.op.T, en.op.Set) != nil {
+			unwritten++
+			continue
+		}
+		if slices.Contains(held, en.scope) || outboxEpoch(chain, self, en) != en.clockEpoch {
+			unwritten++
+			continue
+		}
+		v := versionToSend(chain, self, en)
+		if v == nil {
+			unwritten++
+			continue
+		}
+		k := fmt.Sprintf("%s/%d", en.scope, v.ACL.Version)
+		b := byKey[k]
+		if b == nil {
+			b = &batch{scope: en.scope, version: v}
+			byKey[k] = b
+			batches = append(batches, b)
+		}
+		b.entries = append(b.entries, en)
+	}
+	return batches, unwritten
 }
 
 // writableVersion returns the newest version of the chain in which self may

@@ -1358,6 +1358,10 @@ Header:
   - after a few seconds without new changes, or
   - when the outbox exceeds 1 MiB, or
   - when the app closes.
+- What goes into a segment MUST be read from the outbox in the transaction that
+  writes the segment. A purge applied before that has already taken its values
+  out of the outbox ([§15.3](#153-erasure-gdpr) rule 5), so no new segment
+  holds them.
 - A segment MUST contain at least one op.
 - `seq` MUST be strictly increasing by 1 per stream, without gaps. A device
   MUST persist the next `seq` before uploading. After a crash it MUST NOT reuse
