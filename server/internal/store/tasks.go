@@ -311,7 +311,8 @@ func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 // UpdateTask replaces the fields of a live task. Finishing a recurring task
 // that has a due date creates the next occurrence. Only changed fields are
 // written, so concurrent edits of different fields (or a status change next
-// to an edit of the title) merge in sync.
+// to an edit of the title) merge in sync. No due date keeps one that cannot be
+// read (keepUnreadableDates).
 func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		var prev string
@@ -330,7 +331,11 @@ func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, 
 		if err := requireRefs(ctx, w, in, prevEvent.String, prevItem.String); err != nil {
 			return err
 		}
-		if err := affected(w.update("tasks", `id = ? AND deleted_at IS NULL`, []any{id}, taskColumns(in))); err != nil {
+		set := taskColumns(in)
+		if err := keepStoredDates(w, "tasks", "id", id, set, "due_date"); err != nil {
+			return err
+		}
+		if err := affected(w.update("tasks", `id = ? AND deleted_at IS NULL`, []any{id}, set)); err != nil {
 			return err
 		}
 		if next := nextOccurrence(in, prev); next != nil {
@@ -347,7 +352,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, 
 }
 
 // nextOccurrence returns the follow-up of a recurring task that has just been
-// finished, or nil.
+// finished, or nil, also when its due date would be after the year 9999.
 func nextOccurrence(in TaskInput, prevStatus string) *TaskInput {
 	if in.Status != TaskDone || prevStatus == TaskDone || in.DueDate == nil {
 		return nil
@@ -361,6 +366,9 @@ func nextOccurrence(in TaskInput, prevStatus string) *TaskInput {
 	case RecurYearly:
 		due = addMonthClamped(*in.DueDate, 12)
 	default:
+		return nil
+	}
+	if !readableYear(due) {
 		return nil
 	}
 	next := in

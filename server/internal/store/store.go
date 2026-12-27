@@ -121,10 +121,15 @@ func centsArg(v *float64) any {
 // unreadable, so that one row does not make a whole answer of the API fail.
 func readTime(s string) (time.Time, bool) {
 	t, ok := db.ParseTime(s)
-	if !ok || t.Year() < 0 || t.Year() > 9999 {
+	if !ok || !readableYear(t) {
 		return time.Time{}, false
 	}
 	return t, true
+}
+
+// readableYear reports whether t, in UTC, is in a year readTime accepts.
+func readableYear(t time.Time) bool {
+	return t.Year() >= 0 && t.Year() <= 9999
 }
 
 func parseTime(s string) time.Time {

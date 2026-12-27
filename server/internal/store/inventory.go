@@ -102,6 +102,9 @@ func (s *Store) GetItem(ctx context.Context, id string) (Item, error) {
 
 // CreateItem inserts an item.
 func (s *Store) CreateItem(ctx context.Context, in ItemInput) (Item, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Item{}, err
+	}
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		values := itemColumns(in)
@@ -114,15 +117,27 @@ func (s *Store) CreateItem(ctx context.Context, in ItemInput) (Item, error) {
 	return s.GetItem(ctx, id)
 }
 
-// UpdateItem replaces the writable fields of a live item.
+// UpdateItem replaces the writable fields of a live item. No purchase date
+// keeps one that cannot be read (keepUnreadableDates).
 func (s *Store) UpdateItem(ctx context.Context, id string, in ItemInput) (Item, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Item{}, err
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		return affected(w.update("inventory_items", `id = ? AND deleted_at IS NULL`, []any{id}, itemColumns(in)))
+		set := itemColumns(in)
+		if err := keepStoredDates(w, "inventory_items", "id", id, set, "purchase_date"); err != nil {
+			return err
+		}
+		return affected(w.update("inventory_items", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Item{}, err
 	}
 	return s.GetItem(ctx, id)
+}
+
+func (in ItemInput) dates() []dateInput {
+	return []dateInput{{"purchaseDate", in.PurchaseDate}}
 }
 
 func itemColumns(in ItemInput) row {
@@ -189,6 +204,9 @@ func (s *Store) GetLoan(ctx context.Context, id string) (Loan, error) {
 
 // CreateLoan inserts a loan of a live, ready item to a live member.
 func (s *Store) CreateLoan(ctx context.Context, in LoanInput) (Loan, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Loan{}, err
+	}
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveLoanRefs(ctx, w.Tx, in); err != nil {
@@ -209,7 +227,12 @@ func (s *Store) CreateLoan(ctx context.Context, in LoanInput) (Loan, error) {
 
 // UpdateLoan replaces the writable fields of a live loan. An open loan can
 // only be moved to an item that is ready; returning a damaged item works.
+// The year 1 as loan date keeps the stored one (dropStandIn), no due or return
+// date keeps one that cannot be read (keepUnreadableDates).
 func (s *Store) UpdateLoan(ctx context.Context, id string, in LoanInput) (Loan, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Loan{}, err
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveLoanRefs(ctx, w.Tx, in); err != nil {
 			return err
@@ -224,12 +247,21 @@ func (s *Store) UpdateLoan(ctx context.Context, id string, in LoanInput) (Loan, 
 				return err
 			}
 		}
-		return affected(w.update("inventory_loans", `id = ? AND deleted_at IS NULL`, []any{id}, loanColumns(in)))
+		set := loanColumns(in)
+		dropStandIn(set, "loaned_at", in.LoanedAt)
+		if err := keepStoredDates(w, "inventory_loans", "id", id, set, "due_date", "returned_at"); err != nil {
+			return err
+		}
+		return affected(w.update("inventory_loans", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Loan{}, err
 	}
 	return s.GetLoan(ctx, id)
+}
+
+func (in LoanInput) dates() []dateInput {
+	return []dateInput{{"loanedAt", &in.LoanedAt}, {"dueDate", in.DueDate}, {"returnedAt", in.ReturnedAt}}
 }
 
 func loanColumns(in LoanInput) row {

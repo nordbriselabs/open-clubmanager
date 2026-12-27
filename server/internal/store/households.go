@@ -516,6 +516,16 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 // liveColumns reads the given columns of the live row of a member in members or
 // in a member_id keyed table; all values are nil when there is no live row.
 func liveColumns(w *writer, table, memberID string, cols ...string) (row, error) {
+	key := `member_id`
+	if table == "members" {
+		key = `id`
+	}
+	return liveRow(w, table, key, memberID, cols...)
+}
+
+// liveRow reads the given columns of the live row of table whose column key
+// equals id; all values are nil when there is no live row.
+func liveRow(w *writer, table, key, id string, cols ...string) (row, error) {
 	dest := make([]sql.NullString, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range dest {
@@ -528,11 +538,7 @@ func liveColumns(w *writer, table, memberID string, cols ...string) (row, error)
 		}
 		query += c
 	}
-	key := `member_id`
-	if table == "members" {
-		key = `id`
-	}
-	err := w.QueryRowContext(w.ctx, query+` FROM `+table+` WHERE `+key+` = ? AND deleted_at IS NULL`, memberID).Scan(ptrs...)
+	err := w.QueryRowContext(w.ctx, query+` FROM `+table+` WHERE `+key+` = ? AND deleted_at IS NULL`, id).Scan(ptrs...)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
