@@ -659,6 +659,39 @@ func TestAnEmptyFileAtTheSavedPathIsMissingToo(t *testing.T) {
 	})
 }
 
+// Once confirmed, a database is created or a backup restored in place of the
+// empty file.
+func TestAnEmptyFileAtTheSavedPathIsReplacedOnceConfirmed(t *testing.T) {
+	empty := func(t *testing.T, e *missingEnv) {
+		t.Helper()
+		if err := os.WriteFile(e.dbPath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("save", func(t *testing.T) {
+		eachMissing(t, func(t *testing.T, e *missingEnv) {
+			empty(t, e)
+			if rec := e.save(saveEndpoints[0], e.saved, true); rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if rec := serve(e.router, http.MethodGet, "/api/v2/members", "", e.token); rec.Code != http.StatusOK {
+				t.Errorf("members: status %d: %s", rec.Code, rec.Body)
+			}
+		})
+	})
+	t.Run("restore", func(t *testing.T) {
+		eachMissing(t, func(t *testing.T, e *missingEnv) {
+			empty(t, e)
+			if rec := e.restoreWith(t, "confirmMissing=true"); rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if got := e.markers(t); !slices.Equal(got, []string{"restored@example.org"}) {
+				t.Errorf("users %v after the restore", got)
+			}
+		})
+	})
+}
+
 // With an open database nothing is missing, whatever the request says.
 func TestRestoreWithAnOpenDatabaseDoesNotAsk(t *testing.T) {
 	for _, query := range []string{"", "confirmMissing=false"} {

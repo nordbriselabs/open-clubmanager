@@ -754,7 +754,7 @@ func recoverAt(dbPath string, now time.Time) error {
 // is none: it holds no data, and a restore never puts one there. Earlier
 // versions created one when they checked the path (validateSQLitePath). With
 // a journal next to it, it cannot be told whose journal that is, and the
-// result is an error.
+// result is an ErrEmptyWithJournal.
 func databaseExists(dbPath string) (bool, error) {
 	info, err := os.Stat(dbPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -770,7 +770,7 @@ func databaseExists(dbPath string) (bool, error) {
 		if there, err := fileExists(dbPath + suffix); err != nil {
 			return false, err
 		} else if there {
-			return false, fmt.Errorf("the file is empty, but %s exists", filepath.Base(dbPath+suffix))
+			return false, fmt.Errorf("%w: %s", ErrEmptyWithJournal, filepath.Base(dbPath+suffix))
 		}
 	}
 	return false, nil
