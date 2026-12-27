@@ -219,6 +219,13 @@ is still an admin. Otherwise it is not applied in the rebuild and never sent
 later by itself, since erasing needs a confirmed action (ADR 0004). An admin
 device that had applied a purge of the lost branch, its own or not, lists table
 and row id with the note to repeat the deletion, never values.
+*(Refined during implementation, #738:)* also an admin device sends an own purge
+again only if its history holds it. One it knows only from the file of the void
+segment (after a restore, or if the sync stopped before a segment was read back)
+is not sent and not applied, only listed. It may be one the device had listed
+before, and whoever can write to the folder can bring that about by holding a
+file back. The price: after a restore, a purge that was confirmed and never
+listed has to be repeated too.
 *(Refined during implementation:)* a device that is no admin any more lists its
 own purges it left out in the same way, since its user confirmed them. A row is
 listed until it is erased again, but only where the row exists and the device may
