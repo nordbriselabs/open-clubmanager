@@ -12,6 +12,24 @@ import (
 // lateFolder is a folder that can be swapped for another state of it.
 type lateFolder struct{ transport.Transport }
 
+// copyFiles copies the files that to lacks, and those replace selects.
+func copyFiles(t *testing.T, from, to *transport.Memory, replace func(path string) bool) {
+	t.Helper()
+	files, err := from.List(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		raw, err := from.Get(ctx, f.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := to.Get(ctx, f.Path); err != nil || replace(f.Path) {
+			to.Put(f.Path, raw)
+		}
+	}
+}
+
 // Two admins revoke the same device before they see each other's files and
 // write data under the same new epoch with different keys (§9, ADR 0009,
 // section 5). The cloud client keeps the key files of the branch that loses.
@@ -29,23 +47,7 @@ func TestSyncAfterSameEpochOnBothBranches(t *testing.T) {
 	a.member(1, "Before", "Fork")
 	syncAll(a, b, c, d)
 
-	copyFiles := func(from, to *transport.Memory, replace func(path string) bool) {
-		t.Helper()
-		files, err := from.List(ctx, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, f := range files {
-			raw, err := from.Get(ctx, f.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := to.Get(ctx, f.Path); err != nil || replace(f.Path) {
-				to.Put(f.Path, raw)
-			}
-		}
-	}
-	copyFiles(mem, late, func(string) bool { return true })
+	copyFiles(t, mem, late, func(string) bool { return true })
 	bFolder.Transport, dFolder.Transport = late, late
 	revoke := func(n *node) {
 		t.Helper()
@@ -63,7 +65,7 @@ func TestSyncAfterSameEpochOnBothBranches(t *testing.T) {
 		t.Fatal("setup: d does not follow b")
 	}
 
-	copyFiles(late, mem, func(p string) bool { return strings.HasPrefix(p, layout.KeysDir) })
+	copyFiles(t, late, mem, func(p string) bool { return strings.HasPrefix(p, layout.KeysDir) })
 	bFolder.Transport, dFolder.Transport = mem, mem
 	for _, n := range []*node{a, b, d} {
 		if n.refresh(); n.club.Fork() == nil {

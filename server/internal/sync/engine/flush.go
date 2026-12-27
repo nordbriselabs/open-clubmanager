@@ -59,6 +59,10 @@ type batch struct {
 // only tells which keys are needed; what is sent is read in the transaction. A
 // change made in between is sent as well if its key is at hand, and otherwise
 // waits for the next flush.
+//
+// The accepted ACL may change meanwhile, too. If the head of chain is no longer
+// the accepted version, nothing is written, whatever changed: a device removed
+// since has the key of the old version. The next sync sends with the new chain.
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
@@ -82,9 +86,17 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 
 	written, unwritten := 0, 0
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
+		current, err := onHead(ctx, tx, head.Hash())
+		if err != nil {
+			return err
+		}
 		entries, err := readUnsent(ctx, tx)
 		if err != nil {
 			return err
+		}
+		if !current {
+			unwritten = len(entries)
+			return nil
 		}
 		var batches []*batch
 		batches, unwritten = e.planBatches(chain, held, entries)
@@ -94,7 +106,7 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 					continue
 				}
 				// nil if this device lacks the key, or it was not fetched above.
-				if b.key = e.keys[keyRef{s, b.version.Epochs[s]}]; b.key == nil {
+				if b.key = e.keys[keyRef{s, b.version.Epochs[s]}]; !isKeyOf(b.version, s, b.key) {
 					unwritten += len(b.entries)
 					continue
 				}
