@@ -1,6 +1,11 @@
 import { BACKEND_V2_URL } from './baseUrl';
 import { serverFetch } from './ownServer';
-import { DATABASE_SWITCH_SYNC_UNSAFE, DATABASE_TOO_NEW, resetDatabaseTooNew } from './api';
+import {
+    DATABASE_EMPTY_WITH_JOURNAL,
+    DATABASE_SWITCH_SYNC_UNSAFE,
+    DATABASE_TOO_NEW,
+    resetDatabaseTooNew,
+} from './api';
 
 const SETUP_URL = `${BACKEND_V2_URL}/setup`;
 
@@ -32,6 +37,7 @@ export async function configureDatabase(databaseUrl?: string): Promise<void> {
         const data = await res.json().catch(() => ({}));
         if (data.code === DATABASE_TOO_NEW) throw new DatabaseTooNewError();
         if (data.code === DATABASE_SWITCH_SYNC_UNSAFE) throw new DatabaseSwitchUnsafeError();
+        if (data.code === DATABASE_EMPTY_WITH_JOURNAL) throw new DatabaseEmptyWithJournalError();
         throw new Error(data.error || 'Database configuration failed');
     }
     resetDatabaseTooNew();
@@ -50,6 +56,14 @@ export class DatabaseSwitchUnsafeError extends Error {
     constructor() {
         super(DATABASE_SWITCH_SYNC_UNSAFE);
         this.name = 'DatabaseSwitchUnsafeError';
+    }
+}
+
+/** A journal file lies at the chosen path without a database (DATABASE_EMPTY_WITH_JOURNAL). */
+export class DatabaseEmptyWithJournalError extends Error {
+    constructor() {
+        super(DATABASE_EMPTY_WITH_JOURNAL);
+        this.name = 'DatabaseEmptyWithJournalError';
     }
 }
 

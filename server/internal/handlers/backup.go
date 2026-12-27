@@ -148,8 +148,10 @@ func backupTooLarge() *restoreFailure {
 // changes nothing (keepUnstampedJournals).
 // If the setup is done, no database is open and the file at the saved path is
 // missing, it answers 409 DATABASE_FILE_MISSING and writes nothing, unless the
-// query has confirmMissing=true (missing.go). It reads the upload to its end
-// first, without keeping it, so that the answer reaches the client.
+// query has confirmMissing=true (missing.go). If there is a journal file without
+// a database, it answers 409 DATABASE_EMPTY_WITH_JOURNAL and writes nothing,
+// confirmed or not (journalWithoutDatabase). In both cases it reads the upload to
+// its end first, without keeping it, so that the answer reaches the client.
 // Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
@@ -172,7 +174,8 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	// nothing where the database file is missing, also no part of the backup.
 	// The same if the previous database may be aside next to the link, which
 	// recoverMissing refuses below, confirmed or not: the upload would be in the
-	// folder of the target by then.
+	// folder of the target by then. And the same if there is a journal without a
+	// database (journalWithoutDatabase).
 	confirmMissing := r.URL.Query().Get(confirmMissingParam) == "true"
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	a.dbMu.RLock()
@@ -180,11 +183,14 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	a.dbMu.RUnlock()
 	if closed {
 		refused := previousBesideLink(loc)
+		if refused == nil {
+			refused = journalWithoutDatabase(configured)
+		}
 		if refused != nil || (!confirmMissing && a.savedDatabaseMissing()) {
 			if failure := discardUpload(r); failure != nil {
 				failure.write(w)
 			} else if refused != nil {
-				nothingChanged(refused, configured).write(w)
+				refuseRestore(w, refused, configured)
 			} else {
 				refuseMissing(w, "restore")
 			}
@@ -262,6 +268,10 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		// Again, now that nothing else changes the files: the database may
 		// have gone missing while the upload was checked. The deferred cleanup
 		// removes the staging files.
+		if err := journalWithoutDatabase(configured); err != nil {
+			refuseRestore(w, err, configured)
+			return
+		}
 		if !confirmMissing && a.savedDatabaseMissing() {
 			refuseMissing(w, "restore")
 			return
@@ -361,6 +371,18 @@ func discardUpload(r *http.Request) *restoreFailure {
 func nothingChanged(err error, dbPaths ...string) *restoreFailure {
 	log.Printf("restore: nothing was changed: %v", LogErr(err, dbPaths...))
 	return &restoreFailure{http.StatusInternalServerError, "RESTORE_FAILED", "nothing was changed: " + err.Error()}
+}
+
+// refuseRestore answers a restore that is refused because of what is at the
+// configured path, before anything was changed: 409 DATABASE_EMPTY_WITH_JOURNAL
+// for a journal without a database, otherwise nothingChanged.
+func refuseRestore(w http.ResponseWriter, err error, configured string) {
+	failure := nothingChanged(err, configured)
+	if isJournalWithoutDatabase(err) && !errors.Is(err, ErrPreviousDatabaseAside) {
+		writeJournalWithoutDatabase(w, err)
+		return
+	}
+	failure.write(w)
 }
 
 func databaseSwitched() *restoreFailure {
@@ -699,7 +721,9 @@ var ErrPreviousDatabaseAside = errors.New("the previous database could not be mo
 // ErrPreviousDatabaseAside.
 //
 // If only journal files are aside, an earlier version was cut off while it
-// moved the previous database back: recoverJournalAfterRollback.
+// moved the previous database back: recoverJournalAfterRollback. Next to an
+// empty file at dbPath they stay where they are, and nothing may be created
+// there (journalWithoutDatabase).
 //
 // If a database exists at dbPath too, the switch was finished, and it is never
 // undone: the restored database got the sync state of the previous one before
@@ -727,7 +751,12 @@ func recoverAt(dbPath string, now time.Time) error {
 		return fmt.Errorf("look for %s: %w", filepath.Base(aside), unwrapPathError(err))
 	}
 	if !asideThere {
-		dbThere, err := fileExists(dbPath)
+		// Not next to an empty file: the journal would be taken for that of
+		// the empty file, or get a time stamp and expire.
+		dbThere, err := databaseExists(dbPath)
+		if errors.Is(err, ErrEmptyWithJournal) {
+			return nil // the caller looks for that itself
+		}
 		if err != nil {
 			return fmt.Errorf("look for %s: %w", filepath.Base(dbPath), unwrapPathError(err))
 		}

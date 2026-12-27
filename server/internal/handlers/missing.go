@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -43,6 +44,93 @@ var namesFoldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 // file is next to it. Whose journal that is cannot be told, and SQLite would
 // delete it, so no database may be opened there.
 var ErrEmptyWithJournal = errors.New("the database file is empty, but there is a journal file next to it")
+
+// errMissingWithJournal: there is no file at the database path, or at the
+// target of the link there, but a journal file that may hold changes is next to
+// it or to the link.
+var errMissingWithJournal = errors.New("there is no database file, but there is a journal file next to its path")
+
+// codeEmptyWithJournal tells the client that no database may be created or
+// restored at a path, confirmed or not (409): there is none, but a journal file
+// next to it (journalWithoutDatabase).
+const codeEmptyWithJournal = "DATABASE_EMPTY_WITH_JOURNAL"
+
+// journalWithoutDatabase returns an error if there is no database at the
+// configured path, or at its target if it is a link, but a journal file that
+// may be the last trace of one (#793). Nothing may be created or restored there
+// then, whatever the request confirms: SQLite deletes a journal next to an
+// empty or missing database file, and a restore would replace both. Whose
+// journal it is cannot be told, and put aside it would expire. The error is an
+//
+//   - ErrEmptyWithJournal for an empty file with any journal file, also an
+//     empty one, like on start (databaseExists), or with a -wal or -journal
+//     that a cut-off restore left aside without its main file;
+//   - errMissingWithJournal for a -wal or -journal with content next to a
+//     missing file, or next to a link whose target is empty or missing.
+//
+// If it cannot be told, the error is that of the file. It is nil while a
+// previous database is aside, which is moved back or has an error of its own
+// (recoverMissing), and if the link cannot be followed. It changes nothing, and
+// its errors name files without their directory.
+func journalWithoutDatabase(configured string) error {
+	loc, err := dbpkg.Locate(configured)
+	if err != nil {
+		return nil // whoever opens or replaces the database reports it
+	}
+	if there, err := nameExists(loc.Path + asideSuffix); err == nil && there {
+		return nil
+	}
+	there, err := databaseExists(loc.Path)
+	if errors.Is(err, ErrEmptyWithJournal) || (err == nil && there) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("look for %s: %w", filepath.Base(loc.Path), unwrapPathError(err))
+	}
+	empty, err := fileExists(loc.Path)
+	if err != nil {
+		return fmt.Errorf("look for %s: %w", filepath.Base(loc.Path), unwrapPathError(err))
+	}
+	reason, places := errMissingWithJournal, append([]string{loc.Path}, loc.Links...)
+	if empty {
+		reason, places = ErrEmptyWithJournal, append(places, loc.Path+asideSuffix)
+	}
+	for _, place := range places {
+		for _, suffix := range []string{"-wal", "-journal"} {
+			if holds, err := holdsContent(place + suffix); err != nil {
+				return fmt.Errorf("look for %s: %w", filepath.Base(place+suffix), unwrapPathError(err))
+			} else if holds {
+				return fmt.Errorf("%w: %s", reason, filepath.Base(place+suffix))
+			}
+		}
+	}
+	return nil
+}
+
+// isJournalWithoutDatabase reports whether err says that a journal file is
+// there without a database.
+func isJournalWithoutDatabase(err error) bool {
+	return errors.Is(err, ErrEmptyWithJournal) || errors.Is(err, errMissingWithJournal)
+}
+
+// holdsContent reports whether there is a regular file with content at path, or
+// at its target if it is a link.
+func holdsContent(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
+}
+
+// writeJournalWithoutDatabase answers a switch or a restore that was refused
+// for the journal file err is about. Nothing was changed. The answer names the
+// file, but no folder.
+func writeJournalWithoutDatabase(w http.ResponseWriter, err error) {
+	code := codeEmptyWithJournal
+	writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code,
+		Error: err.Error() + "; it may hold data, so nothing was changed. Quit the app, copy all files of the folder, and then move the journal files, together with the empty database file if there is one, to another folder"})
+}
 
 // DatabaseExists reports whether there is a database at the configured path, or
 // at its target if it is a link. An empty file is none (databaseExists). The

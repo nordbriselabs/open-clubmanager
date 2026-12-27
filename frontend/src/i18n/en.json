@@ -100,6 +100,10 @@
             "restoreButton": "Restore here anyway"
         }
     },
+    "databaseEmptyWithJournal": {
+        "save": "At this database path the file is empty or missing, but there is a journal file next to it (ending in -wal, -shm or -journal). It can hold club data. So Open ClubManager has not created a database here and has changed nothing. Do not delete any of these files. The user guide says what you can do now, under “Settings & backup”, section “Empty database file with a journal”.",
+        "restore": "At the database path in the settings the file is empty or missing, but there is a journal file next to it (ending in -wal, -shm or -journal). It can hold club data. So Open ClubManager has not restored the backup and has changed nothing. Do not delete any of these files. The user guide says what you can do now, under “Settings & backup”, section “Empty database file with a journal”."
+    },
     "keptJournals": {
         "aside": {
             "title": "Your last changes may be missing",
