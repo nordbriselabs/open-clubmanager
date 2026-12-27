@@ -24,6 +24,7 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
 import {
     DATABASE_SWITCH_SYNC_UNSAFE,
+    isDatabaseEmptyWithJournal,
     isDatabaseFileMissing,
     isDatabaseTooNew,
     onDatabaseFileMissing,
@@ -53,6 +54,7 @@ const DATABASE_SWITCH_SYNC_BUSY = 'DATABASE_SWITCH_SYNC_BUSY';
 /** The message for a failed save of the database settings. */
 function saveErrorKey(error: unknown): string {
     if (isDatabaseTooNew(error)) return "databaseTooNew.switch";
+    if (isDatabaseEmptyWithJournal(error)) return "databaseEmptyWithJournal.save";
     const code = isAxiosError(error) ? error.response?.data?.code : undefined;
     if (code === DATABASE_SWITCH_SYNC_BUSY) return "settings.labels.saveSyncBusy";
     if (code === DATABASE_SWITCH_SYNC_UNSAFE) return "settings.labels.saveSyncUnsafe";
@@ -68,10 +70,12 @@ export function Settings() {
     // The saved language is applied at app start (i18n/index.ts).
     const [language, setLanguage] = useState<string>(i18n.language);
     const [validationMessage, setValidationMessage] = useState<string>("");
-    const [snackBarState, setSnackBarState] = useState<{ open: boolean, message: string }>({
+    // stays: the message is long and must not disappear by itself.
+    const [snackBarState, setSnackBarState] = useState<{ open: boolean, message: string, stays?: boolean }>({
         open: false,
         message: ""
     });
+    const closeSnackBar = () => setSnackBarState((prev) => ({...prev, open: false}));
 
     // Backup / restore state
     const [backupLoading, setBackupLoading] = useState(false);
@@ -126,7 +130,8 @@ export function Settings() {
             }
             setSnackBarState({
                 open: true,
-                message: t(saveErrorKey(error))
+                message: t(saveErrorKey(error)),
+                stays: isDatabaseEmptyWithJournal(error)
             })
         });
 
@@ -180,6 +185,10 @@ export function Settings() {
                 asking = true;
                 setMissingConfirmKind('restore');
                 setMissingConfirmOpen(true);
+                return;
+            }
+            if (isDatabaseEmptyWithJournal(e)) {
+                setSnackBarState({ open: true, message: t("databaseEmptyWithJournal.restore"), stays: true });
                 return;
             }
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
@@ -374,9 +383,18 @@ export function Settings() {
             <Snackbar
                 open={snackBarState.open}
                 message={snackBarState.message}
-                autoHideDuration={3000}
+                autoHideDuration={snackBarState.stays ? null : 3000}
                 slots={{transition: Fade}}
-                onClose={() => setSnackBarState((prev) => ({...prev, open: false}))}
+                onClose={(_, reason) => {
+                    // A click elsewhere must not take away a message that stays.
+                    if (snackBarState.stays && reason === 'clickaway') return;
+                    closeSnackBar();
+                }}
+                action={snackBarState.stays && (
+                    <Button color="inherit" size="small" onClick={closeSnackBar}>
+                        {t("buttons.close")}
+                    </Button>
+                )}
             />
 
             {/* ── Restore confirmation dialog ──────────────────────────────── */}

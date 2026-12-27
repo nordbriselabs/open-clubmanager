@@ -303,7 +303,9 @@ const defaultDatabasePath = "./clubmanager.db"
 //
 // After the setup, a database is created at the saved path, whose file is
 // missing, only with confirmMissing; without it the answer is 409
-// DATABASE_FILE_MISSING and nothing was created (missing.go).
+// DATABASE_FILE_MISSING and nothing was created (missing.go). If a journal file
+// lies at any chosen path without a database, the answer is 409
+// DATABASE_EMPTY_WITH_JOURNAL, confirmed or not (journalWithoutDatabase).
 func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string, confirmMissing bool) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
@@ -328,6 +330,8 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 	// usually holds the user's name.
 	log.Printf("switch database to %s: %v", logsafe.Path(dbpkg.CleanPath(path)), LogErr(err, path, a.databasePath()))
 	switch {
+	case isJournalWithoutDatabase(err) && !errors.Is(err, ErrPreviousDatabaseAside):
+		writeJournalWithoutDatabase(w, err)
 	case errors.Is(err, dbpkg.ErrSchemaTooNew):
 		writeDatabaseTooNew(w, http.StatusConflict)
 	case errors.Is(err, errSwitchBusy):

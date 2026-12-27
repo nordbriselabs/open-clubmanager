@@ -729,6 +729,16 @@ start opens no database; the setup, a switch to that path and a restore try agai
 and otherwise fail without opening or creating a database there; and the path
 check (`validateSQLitePath`) never leaves a file at the path.
 
+A journal without a database may be the last trace of one too, and SQLite deletes
+it when it creates a database there. So a start leaves an empty file with any
+journal file closed (`ErrEmptyWithJournal`), and the setup, a switch to any path
+and a restore answer `DATABASE_EMPTY_WITH_JOURNAL` and change nothing, whatever
+the request confirms (`journalWithoutDatabase`). They do the same for a `-wal` or
+`-journal` with content next to a missing file, next to a link without a database
+at its target, or aside as `club.db.restore-old-wal` next to an empty file; a start
+does not move the latter back. The files are not put aside, since they would
+expire.
+
 ### If the database path is a symbolic link
 
 The path in `config.json` stays the one the user chose. `db.Locate` follows it,

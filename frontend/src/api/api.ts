@@ -138,6 +138,19 @@ export const resetDatabaseTooNew = () => setDatabaseTooNew(false);
  */
 export const DATABASE_FILE_MISSING = 'DATABASE_FILE_MISSING';
 
+/**
+ * Error code of the server (409) when there is no database at the chosen path,
+ * or at the saved one for a restore, but a journal file that may hold club
+ * data. Nothing was changed, and `confirmMissing` does not change that.
+ */
+export const DATABASE_EMPTY_WITH_JOURNAL = 'DATABASE_EMPTY_WITH_JOURNAL';
+
+/** Reports whether an API error carries the code DATABASE_EMPTY_WITH_JOURNAL. */
+export const isDatabaseEmptyWithJournal = (error: unknown): boolean => {
+    const data = (error as AxiosError<{ code?: string }> | undefined)?.response?.data;
+    return typeof data === 'object' && data !== null && data.code === DATABASE_EMPTY_WITH_JOURNAL;
+};
+
 /** Reports whether an API error carries the code DATABASE_FILE_MISSING. */
 export const isDatabaseFileMissing = (error: unknown): boolean => {
     const data = (error as AxiosError<{ code?: string }> | undefined)?.response?.data;
