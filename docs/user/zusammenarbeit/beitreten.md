@@ -63,4 +63,15 @@ Falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – 
 | „Warte auf das Admin-Gerät“ bleibt lange stehen | Das Sync-Programm muss auf beiden Geräten laufen. Die einladende Person öffnet *Zusammenarbeit* oder klickt auf „Jetzt synchronisieren“ |
 | „Diese Beitrittsanfrage stammt von einer älteren App-Version …“ | Die Anfrage wurde vor einem Update oder vor der Wiederherstellung einer Sicherung gestellt. Beitritt abbrechen und mit einer neuen Einladung neu beitreten |
 | „Sicherheitswarnung: Im gemeinsamen Ordner liegt eine fremde Datei …“ | Jemand anderes hat im Ordner eine Datei zu deinem Beitritt abgelegt. Code besonders sorgfältig vergleichen; stimmt er nicht, abbrechen und eine neue Einladung anfordern. Dem Vorstand Bescheid geben |
-| „Die Vereinsdaten auf diesem Gerät sind bereits geleert, aber ein Schritt danach ist gescheitert …“ | Deine früheren Daten sind nicht verloren: Sie liegen in der Sicherung, deren Namen die Meldung nennt, im Ordner der Datenbank. Prüfen, ob der gemeinsame Ordner erreichbar ist, und noch einmal beitreten. Willst du doch nicht beitreten, [spiele die Sicherung ein](../funktionen/einstellungen.md#sicherung-einspielen) |
+| „Die Vereinsdaten auf diesem Gerät sind bereits geleert, aber ein Schritt danach ist gescheitert …“ | Deine früheren Daten sind nicht verloren: Sie liegen in der Sicherung, deren Namen die Meldung nennt, im Ordner der Datenbank. Prüfen, ob der gemeinsame Ordner erreichbar ist, und noch einmal beitreten. Willst du doch nicht beitreten, hole die Daten aus der Sicherung zurück: siehe [Frühere Daten zurückholen](#fruhere-daten-zuruckholen) |
+
+## Frühere Daten zurückholen
+
+Hat der Beitritt die Vereinsdaten auf diesem Gerät schon ersetzt oder geleert, liegen deine früheren Daten in der Sicherung `…-vor-beitritt-….db` im Ordner der Datenbank. **Direkt einspielen lässt sie sich nicht:** [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) nimmt nur `.zip`-Dateien an. So machst du aus der Sicherung eine solche Datei:
+
+1. Öffne den Ordner der Datenbank. Wo er liegt, steht in den Einstellungen unter [Datenbankpfad](../funktionen/einstellungen.md#datenbankpfad).
+2. **Kopiere** die Sicherung in einen anderen Ordner. Die Sicherung selbst bleibt unverändert liegen.
+3. Benenne die Kopie in `clubmanager.db` um.
+4. Packe `clubmanager.db` in eine `.zip`-Datei, im Dateimanager meist per Rechtsklick. Die Datei muss direkt in der `.zip`-Datei liegen, nicht in einem Unterordner.
+5. Spiele die `.zip`-Datei in den Einstellungen ein, wie unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) beschrieben, und starte Open ClubManager neu. Dort steht auch, was das Einspielen ersetzt und was dabei für die Zusammenarbeit gilt.
+6. Stimmen deine Daten, lösche die Kopie und die `.zip`-Datei. Beide sind **nicht verschlüsselt** und enthalten alle Mitglieder- und Bankdaten.

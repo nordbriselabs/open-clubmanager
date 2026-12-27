@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { CollaborationError, undoCreateClub } from '../../api/collaboration';
+import { CollaborationError, undoCopyOf, undoCreateClub } from '../../api/collaboration';
 import { useCollaboration } from '../../context/CollaborationContext';
 import { useIsAdminAccount } from '../../hooks/useCollaborationAccess';
 import { useErrorText } from './common';
+
+/** Names the unencrypted copy that stays because it is not known whether undoing the club worked. */
+export function UndoCopyAlert({ copy }: { copy: string }) {
+    const { t } = useTranslation();
+    if (!copy) return null;
+    return (
+        <Alert id="collab-undo-copy" severity="warning" sx={{ wordBreak: 'break-word' }}>
+            {t('collaboration.creating.copyKept', { copy })}
+        </Alert>
+    );
+}
 
 /**
  * A new club was not confirmed, whether its emergency key was shown or not:
@@ -14,8 +25,12 @@ import { useErrorText } from './common';
  * club, the old key and the folder may still be needed, so the advice to destroy
  * them is replaced. Other accounts than administrators only read that one has to
  * go on.
+ *
+ * If undoing fails in a way that leaves it open whether it worked, the copy
+ * written before stays. `onCopyKept` gets its file name, for `UndoCopyAlert`:
+ * the page shows it, since this component is gone once the club is.
  */
-export default function CreationPending({ onUndone }: { onUndone?: () => void }) {
+export default function CreationPending({ onUndone, onCopyKept }: { onUndone?: () => void; onCopyKept?: (copy: string) => void }) {
     const { t } = useTranslation();
     const errorText = useErrorText();
     const { status, refresh } = useCollaboration();
@@ -44,6 +59,7 @@ export default function CreationPending({ onUndone }: { onUndone?: () => void })
             if (code === 'UNFINISHED_CLUB_IN_USE') setUnchecked(false);
             setInUse(code === 'UNFINISHED_CLUB_IN_USE');
             if (code !== 'UNFINISHED_FOLDER_UNCHECKED') setError(errorText(e));
+            if (undoCopyOf(e)) onCopyKept?.(undoCopyOf(e));
             await refresh();
         } finally {
             setBusy(false);

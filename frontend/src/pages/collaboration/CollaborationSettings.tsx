@@ -15,7 +15,7 @@ import {
 import PageHeader from '../../components/common/PageHeader';
 import AclForkAlert, { AclBranchLeftAlert } from '../../components/collaboration/AclForkAlert';
 import ApproveRequestDialog from '../../components/collaboration/ApproveRequestDialog';
-import CreationPending from '../../components/collaboration/CreationPending';
+import CreationPending, { UndoCopyAlert } from '../../components/collaboration/CreationPending';
 import InviteWizard from '../../components/collaboration/InviteWizard';
 import KeyWarningAlert from '../../components/collaboration/KeyWarningAlert';
 import RevokeLossWarning, { coveringRoles } from '../../components/collaboration/RevokeLossWarning';
@@ -616,6 +616,8 @@ export default function CollaborationSettings() {
     const lockedText = useLockedText();
     const [params, setParams] = useSearchParams();
     const [roles, setRoles] = useState<ClubRole[]>([]);
+    // The copy that stays after an undo that may have failed. Shown also once the club is gone.
+    const [undoCopy, setUndoCopy] = useState('');
 
     const tab = (params.get('tab') as TabId) || 'overview';
     const setTab = (v: TabId) => setParams({ tab: v }, { replace: true });
@@ -629,7 +631,7 @@ export default function CollaborationSettings() {
     } else if (status.mode === 'local') {
         body = <LocalMode />;
     } else if (status.mode === 'creating') {
-        body = <CreationPending onUndone={() => navigate('/collaboration/create')} />;
+        body = <CreationPending onCopyKept={setUndoCopy} onUndone={() => navigate('/collaboration/create')} />;
     } else if (status.locked) {
         body = <Alert severity="warning">{lockedText}</Alert>;
     } else if (status.mode === 'joining') {
@@ -693,6 +695,7 @@ export default function CollaborationSettings() {
                 <Box sx={{ mb: 2 }}><AclForkAlert fork={status.aclFork} onResolve={() => navigate('/collaboration/recover')} /></Box>
             )}
             {status?.keyWarning && <Box sx={{ mb: 2 }}><KeyWarningAlert warning={status.keyWarning} fork={!!status.aclFork} /></Box>}
+            {undoCopy && <Box sx={{ mb: 2 }}><UndoCopyAlert copy={undoCopy} /></Box>}
             {body}
         </Box>
     );

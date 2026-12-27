@@ -248,6 +248,7 @@ interface ErrorBody {
     folderEntry?: string;
     keyHolders?: KeyHolder[];
     localDataCopy?: string;
+    undoCopy?: string;
     lostScopes?: string[];
     unknownScopes?: string[];
     unreadableScopes?: string[];
@@ -275,11 +276,14 @@ export class CollaborationError extends Error {
      * `folderEntry`: with KEY_ENTRY_BLOCKED and KEY_ENTRY_DENIED, the entry in the club folder.
      * `keyHolders`: with any code, devices that may have got keys by the failed change.
      * `localDataCopy`: with any code, the file name of the unencrypted copy next to the database, if joining or
-     * recovering failed after the local data was cleared.
+     * recovering failed after the local data was cleared, or may have been.
+     * `undoCopy`: with any code, the file name of the unencrypted copy that stays next to the database, if it is
+     * not known whether an unfinished club was undone.
      */
     constructor(
         public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss,
         public folderEntry?: string, public keyHolders?: KeyHolder[], public localDataCopy?: string,
+        public undoCopy?: string,
     ) {
         super(message);
     }
@@ -288,13 +292,16 @@ export class CollaborationError extends Error {
 /** The copy that holds the local data cleared before the failure `e`, or '' if nothing was cleared. */
 export const localDataCopyOf = (e: unknown): string => (e instanceof CollaborationError ? e.localDataCopy ?? '' : '');
 
+/** The copy that stays after the failure `e` left it open whether an unfinished club was undone, or ''. */
+export const undoCopyOf = (e: unknown): string => (e instanceof CollaborationError ? e.undoCopy ?? '' : '');
+
 async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     try {
         return (await fn()).data;
     } catch (e) {
         if (axios.isAxiosError(e)) {
             const data = e.response?.data as ErrorBody | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders, data?.localDataCopy);
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders, data?.localDataCopy, data?.undoCopy);
         }
         throw e;
     }

@@ -57,6 +57,8 @@ Lösche den Ordner und vernichte den alten Schlüssel **nicht**, wenn die App de
 
 Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt. Sonst löscht Open ClubManager sie beim ersten Start nach 30 Tagen ([mehr dazu](../funktionen/einstellungen.md#automatisch-angelegte-kopien)).
 
+Meldet die App beim Zurücknehmen einen Fehler und nennt dabei eine Sicherung, ist nicht sicher, ob das Zurücknehmen geklappt hat. Deine Daten sind weiter auf dem Gerät. Die Sicherung bleibt dann ebenfalls liegen, und für sie gilt dasselbe wie oben. Zeigt die App noch „Das Einrichten des Vereins ist nicht fertig geworden“, nimm es noch einmal zurück.
+
 Meldet die App, dass in dem angefangenen Ordner Dateien liegen, die nicht von diesem Gerät stammen, nimmt sie nichts zurück. Prüfe dann, wer Zugriff auf den Ordner hat. Vielleicht hat jemand den alten Notfallschlüssel schon auf einem anderen Gerät verwendet.
 
 Bist du sicher, dass das niemand getan hat, und stammt die Datei von dir oder von deinem Sync-Programm, etwa eine Konfliktkopie? Dann benenne den angefangenen Ordner um oder trenne das Laufwerk. Lösche darin nichts. Die App kann den Ordner danach nicht mehr prüfen und bietet **Ohne Prüfung zurücknehmen** an (siehe unten).

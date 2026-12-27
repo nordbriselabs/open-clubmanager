@@ -47,7 +47,28 @@ func TestCollabErrorAfterClearing(t *testing.T) {
 	// No copy without clearing.
 	rec := httptest.NewRecorder()
 	collabError(rec, system)
-	if strings.Contains(rec.Body.String(), "localDataCopy") {
+	if strings.Contains(rec.Body.String(), "localDataCopy") || strings.Contains(rec.Body.String(), "undoCopy") {
+		t.Errorf("answer %s", rec.Body)
+	}
+}
+
+// If it is not known whether an unfinished club was undone, the answer names the
+// copy that stays, in a field of its own: no data was cleared (issue #603).
+func TestCollabErrorAfterUnclearUndo(t *testing.T) {
+	const copy = "/home/anna/daten/clubmanager-vor-neuanlegen-20261227-101500.db"
+	rec := httptest.NewRecorder()
+	collabError(rec, &collab.UndoCopyKeptError{Copy: copy, Err: errors.New("commit: disk I/O error")})
+	var e openapi.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusInternalServerError || e.Code == nil || *e.Code != "INTERNAL_ERROR" {
+		t.Errorf("answer %d %s", rec.Code, rec.Body)
+	}
+	if e.UndoCopy == nil || *e.UndoCopy != "clubmanager-vor-neuanlegen-20261227-101500.db" {
+		t.Errorf("copy %v in %s", e.UndoCopy, rec.Body)
+	}
+	if e.LocalDataCopy != nil || strings.Contains(rec.Body.String(), "anna") {
 		t.Errorf("answer %s", rec.Body)
 	}
 }

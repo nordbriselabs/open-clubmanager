@@ -2064,7 +2064,8 @@
             "folder": "Le dossier inachevé reste en place : {{path}}. Le nouveau club reçoit son propre dossier. Supprimez l'ancien dossier à la main dès que le nouveau club est prêt.",
             "folderKept": "Le dossier inachevé reste en place : {{path}}. Le nouveau club reçoit son propre dossier.",
             "folderUnknown": "À l'emplacement que vous aviez choisi, un dossier inachevé « Open ClubManager – {{name}} » peut rester en place. Le nouveau club reçoit son propre dossier.",
-            "undo": "Annuler et recréer"
+            "undo": "Annuler et recréer",
+            "copyKept": "Il n'est pas certain que l'annulation ait réussi. Vos données sont toujours sur cet appareil. La sauvegarde « {{copy}} », que l'application a créée auparavant, reste donc à côté de la base de données. Elle n'est pas chiffrée. Supprimez-la quand tout est en ordre ; sinon, l'application la supprime au plus tôt après 30 jours."
         },
         "folder": {
             "numbered": "Un dossier d'une création interrompue se trouve encore ici. Si le nom est déjà pris, le nouveau sous-dossier reçoit un numéro, par exemple « (2) ».",
@@ -2112,7 +2113,7 @@
             "localDataTitle": "Il y a déjà des données d'un club sur cet appareil.",
             "localDataText": "Lors de l'adhésion, elles sont remplacées par les données du club. Une sauvegarde est d'abord enregistrée à côté de la base de données. Elle n'est pas chiffrée, et l'application la supprime au plus tôt après 30 jours. Si vous en avez besoin plus longtemps, copiez-la avant dans un endroit sûr.",
             "localDataConfirm": "Je suis d'accord : enregistrer une sauvegarde et remplacer les données locales.",
-            "localDataCleared": "Les données du club sur cet appareil ont déjà été effacées, mais une étape suivante a échoué. Vos données précédentes se trouvent dans la sauvegarde « {{copy}} » à côté de la base de données. Elle n'est pas chiffrée. Réessayez, ou restaurez la sauvegarde dans les paramètres pour récupérer les données précédentes.",
+            "localDataCleared": "Les données du club sur cet appareil ont déjà été effacées, mais une étape suivante a échoué. Vos données précédentes se trouvent dans la sauvegarde « {{copy}} » à côté de la base de données. Elle n'est pas chiffrée. Réessayez. Si vous préférez récupérer les données précédentes : la sauvegarde ne peut pas être restaurée telle quelle. La marche à suivre se trouve dans le guide d'utilisation (en anglais), sous « Joining a club », section « Getting your earlier data back ».",
             "waitingForAdmin": "En attente de l'appareil administrateur … Dès qu'il aura vu votre demande, le code de sécurité s'affichera ici. Vous pouvez fermer l'application en attendant.",
             "outdatedRequest": "Cette demande d'adhésion provient d'une ancienne version de l'application ou n'est plus valable après la restauration d'une sauvegarde. Annulez l'adhésion et recommencez avec une nouvelle invitation.",
             "foreignFile": "Avertissement de sécurité : un fichier étranger concernant votre adhésion se trouve dans le dossier partagé. Comparez le code de sécurité avec une attention particulière. S'il ne correspond pas, annulez et demandez une nouvelle invitation.",

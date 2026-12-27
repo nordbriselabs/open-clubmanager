@@ -57,6 +57,8 @@ Do **not** delete the folder or destroy the old key if the app could not check t
 
 The backup is not encrypted. Delete it once everything is right. Otherwise Open ClubManager deletes it on the first start after 30 days ([more about this](../funktionen/einstellungen.md#copies-made-automatically)).
 
+If the app reports an error while undoing and names a backup, it is not certain whether undoing worked. Your data is still on the device. The backup then stays as well, and the same applies to it as above. If the app still shows "Setting up the club was not finished", undo it once more.
+
 If the app says that the unfinished folder holds files that do not come from this device, it undoes nothing. Then check who has access to the folder. Maybe somebody already used the old emergency key on another device.
 
 Are you sure that nobody did, and does the file come from you or from your sync client, such as a conflict copy? Then rename the unfinished folder or disconnect the drive. Delete nothing in it. The app can then no longer check the folder and offers **Undo without the check** (see below).

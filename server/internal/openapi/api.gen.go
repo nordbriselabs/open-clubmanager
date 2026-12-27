@@ -1082,11 +1082,13 @@ type ErrorResponse struct {
 	KeyHolders *[]KeyHolder `json:"keyHolders,omitempty"`
 
 	// LocalDataCopy With any code, if joining a club or using the recovery kit failed
-	// after the local data of this device was cleared (`replaceLocalData`):
-	// the file name of the unencrypted copy made before, which lies next
-	// to the database. The data is on this device only in that copy.
-	// Trying again goes on without it; restoring the copy as a backup
-	// brings the data back.
+	// after the local data of this device was cleared (`replaceLocalData`),
+	// or may have been cleared and that cannot be read: the file name of
+	// the unencrypted copy made before, which lies next to the database.
+	// The data is then on this device only in that copy. Trying again
+	// goes on without it. Restoring a backup does not take the copy as it
+	// is, only a `.zip` that holds a copy of it under the name
+	// `clubmanager.db`; the user guide describes the steps.
 	LocalDataCopy *string `json:"localDataCopy,omitempty"`
 
 	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
@@ -1099,6 +1101,13 @@ type ErrorResponse struct {
 	// verified several times or contradict each other. Syncing here does
 	// not help either.
 	StoppedScopes *[]string `json:"stoppedScopes,omitempty"`
+
+	// UndoCopy With any code, in `POST /collaboration/club/undo`: the request that
+	// removes the unfinished club reported an error, so it is not known
+	// whether the club was undone. No data was cleared. The file name of
+	// the unencrypted copy made before, which stays next to the database
+	// until the app deletes it, after 30 days at the earliest.
+	UndoCopy *string `json:"undoCopy,omitempty"`
 
 	// UnknownScopes With `REVOKE_LOSES_CHANGES`: the data areas in which removing the
 	// device could discard changes, since this computer has not read all

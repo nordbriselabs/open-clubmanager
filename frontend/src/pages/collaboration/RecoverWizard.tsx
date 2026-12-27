@@ -155,7 +155,12 @@ export default function RecoverWizard() {
             setDone(true);
         } catch (e) {
             // Whatever the error is, also one that only asks to choose a branch.
-            if (localDataCopyOf(e)) setClearedCopy(localDataCopyOf(e));
+            if (localDataCopyOf(e)) {
+                setClearedCopy(localDataCopyOf(e));
+                // There is no longer data to replace, so do not ask for it again.
+                // Read it: after a commit that reported an error it may still be there.
+                await getLocalData().then((r) => setHasLocalData(r.hasLocalData), () => {});
+            }
             await showError(e);
         } finally {
             refresh();

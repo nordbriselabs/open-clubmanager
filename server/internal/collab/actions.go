@@ -272,11 +272,13 @@ func (s *Service) UndoCreate(ctx context.Context, acceptUnchecked bool) error {
 		return err
 	}
 	if err := undoCreate(ctx, conn); err != nil {
-		// If the commit itself failed, the club may be gone: the copy stays.
 		if errors.Is(err, club.ErrNotUndone) {
 			db.RemoveClubCopy(backup)
+			return err
 		}
-		return err
+		// The commit itself failed, so the club may be gone: the copy stays.
+		// It is unencrypted, so the error names it.
+		return &UndoCopyKeptError{Copy: backup, Err: err}
 	}
 	s.dropClubLocked()
 	return nil
@@ -641,8 +643,9 @@ func clubDir(folder string) (string, error) {
 // cleared or may have cleared the data, whatever a later call reports.
 //
 // done gets the error the caller ends with and returns what it has to return
-// instead: a *LocalDataClearedError around it if the data is cleared. recovery is
-// as in backupLocalData.
+// instead: a *LocalDataClearedError around it if the data is cleared, or if the
+// commit reported an error and it cannot be read whether it is. recovery is as in
+// backupLocalData.
 func (s *Service) backupToMakeRoom(ctx context.Context, recovery bool) (room func(context.Context) error, done func(error) error, err error) {
 	backup, mark, err := s.backupLocalData(ctx, recovery)
 	if err != nil {
@@ -673,10 +676,11 @@ func (s *Service) backupToMakeRoom(ctx context.Context, recovery bool) (room fun
 			return nil
 		}
 		if !cleared {
-			// The commit reported an error. Only say that the data is cleared
-			// if it is.
+			// The commit reported an error. Leave the note out only if the data
+			// is known to be still there. If that cannot be read, the data may
+			// be only in the copy, and nobody would know of it otherwise.
 			empty, emptyErr := s.syncedTablesEmpty(context.WithoutCancel(ctx))
-			if emptyErr != nil || !empty {
+			if emptyErr == nil && !empty {
 				return err
 			}
 		}
@@ -692,9 +696,11 @@ var (
 )
 
 // LocalDataClearedError is the error of Join and Recover if a step failed after
-// the local data was cleared to make room for the club. The data is then only in
-// Copy, the unencrypted copy next to the database; trying again or restoring the
-// copy brings the device on. Err is what failed.
+// the local data was cleared to make room for the club, or may have been and that
+// cannot be read. The data is then only in Copy, the unencrypted copy next to the
+// database; trying again brings the device on, and the data comes back from the
+// copy once it is packed as a backup (a restore takes a .zip only). Err is what
+// failed.
 type LocalDataClearedError struct {
 	Copy string
 	Err  error
@@ -706,6 +712,22 @@ func (e *LocalDataClearedError) Error() string {
 }
 
 func (e *LocalDataClearedError) Unwrap() error { return e.Err }
+
+// UndoCopyKeptError is the error of UndoCreate if the commit that removes the
+// unfinished club reported an error: it is not known whether the club is gone.
+// No data was cleared, but Copy, the unencrypted copy written before, stays next
+// to the database until its deadline. Err is what failed.
+type UndoCopyKeptError struct {
+	Copy string
+	Err  error
+}
+
+// Error does not name the copy: its path holds the user's name.
+func (e *UndoCopyKeptError) Error() string {
+	return "collab: undoing the unfinished club may have failed: " + e.Err.Error()
+}
+
+func (e *UndoCopyKeptError) Unwrap() error { return e.Err }
 
 // backupLocalData writes a copy of the database next to it, for
 // club.ClearSyncedData with mark. It returns "" if there is nothing to back
@@ -757,9 +779,15 @@ func (s *Service) copyDatabase(ctx context.Context, kind db.ClubCopyKind, deadli
 }
 
 func (s *Service) syncedTablesEmpty(ctx context.Context) (bool, error) {
+	return tablesEmpty(ctx, s.conn)
+}
+
+// tablesEmpty reports whether no synced table holds a row; a variable so tests
+// can make it fail.
+var tablesEmpty = func(ctx context.Context, conn *sql.DB) (bool, error) {
 	for _, t := range db.SyncedTables {
 		var n int
-		if err := s.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.Name).Scan(&n); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.Name).Scan(&n); err != nil {
 			return false, err
 		}
 		if n > 0 {

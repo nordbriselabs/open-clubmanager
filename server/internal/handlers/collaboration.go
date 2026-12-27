@@ -56,7 +56,8 @@ func collabError(w http.ResponseWriter, err error) {
 // collabFailure is the response of collabError. Whatever failed, it names the
 // devices that may have got a key by it. Only an administrator can send the
 // requests that change the access list, so nobody else gets their names. It also
-// names the copy of the local data if that was cleared before the failure.
+// names the copy of the local data if that was cleared before the failure, and
+// the copy that stays if it is not known whether an unfinished club was undone.
 func collabFailure(err error) (int, openapi.ErrorResponse) {
 	status, out := codedFailure(err)
 	var held *club.HeldKeysError
@@ -68,6 +69,10 @@ func collabFailure(err error) (int, openapi.ErrorResponse) {
 	if errors.As(err, &cleared) {
 		// The name only: the app shows where the database is.
 		out.LocalDataCopy = strPtr(filepath.Base(cleared.Copy))
+	}
+	var kept *collab.UndoCopyKeptError
+	if errors.As(err, &kept) {
+		out.UndoCopy = strPtr(filepath.Base(kept.Copy))
 	}
 	return status, out
 }

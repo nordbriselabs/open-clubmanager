@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,6 +134,37 @@ func TestCommitErrorAfterClearingNamesTheCopy(t *testing.T) {
 	})
 }
 
+// If the commit reported an error and the tables cannot be read afterwards, it is
+// not known whether the data is still there: the copy is named all the same.
+func TestCommitErrorNamesTheCopyIfTablesCannotBeRead(t *testing.T) {
+	errCommit, errRead := errors.New("commit failed"), errors.New("cannot read")
+	clear, empty := clearSyncedData, tablesEmpty
+	unreadable := false
+	clearSyncedData = func(ctx context.Context, conn *sql.DB, mark int64) error {
+		if err := clear(ctx, conn, mark); err != nil {
+			return err
+		}
+		unreadable = true
+		return errCommit
+	}
+	tablesEmpty = func(ctx context.Context, conn *sql.DB) (bool, error) {
+		if unreadable {
+			return false, errRead
+		}
+		return empty(ctx, conn)
+	}
+	t.Cleanup(func() { clearSyncedData, tablesEmpty = clear, empty })
+	eachWayToMakeRoom(t, func(t *testing.T, n *node, run func() error) {
+		unreadable = false
+		err := run()
+		unreadable = false
+		if !errors.Is(err, errCommit) {
+			t.Fatalf("error %v", err)
+		}
+		n.mustNameCopy(t, err)
+	})
+}
+
 // Once the data is cleared, or may be, the copy stays, whatever a later call
 // reports.
 func TestCopyStaysOnceCleared(t *testing.T) {
@@ -172,10 +204,44 @@ func TestCopyStaysIfUndoingMayHaveWorked(t *testing.T) {
 		return errCommit
 	}
 	t.Cleanup(func() { undoCreate = undo })
-	if err := n.svc.UndoCreate(context.Background(), false); !errors.Is(err, errCommit) {
+	err := n.svc.UndoCreate(context.Background(), false)
+	if !errors.Is(err, errCommit) {
 		t.Fatalf("error %v", err)
 	}
-	if got := n.undoBackups(t); len(got) != 1 {
-		t.Errorf("copies %q", n.copies(t))
+	got := n.undoBackups(t)
+	if len(got) != 1 {
+		t.Fatalf("copies %q", n.copies(t))
+	}
+	// The copy is unencrypted, so the error names it: nobody would know of it.
+	var kept *UndoCopyKeptError
+	if !errors.As(err, &kept) {
+		t.Fatalf("error %v does not name the copy", err)
+	}
+	if kept.Copy != got[0] {
+		t.Errorf("copy %q, want %q", kept.Copy, got[0])
+	}
+	if strings.Contains(err.Error(), filepath.Dir(n.path)) {
+		t.Errorf("the text names the folder: %v", err)
+	}
+	// It does not say that data was cleared: undoing clears none.
+	var cleared *LocalDataClearedError
+	if errors.As(err, &cleared) {
+		t.Errorf("error %v says that data was cleared", err)
+	}
+}
+
+// If certainly nothing was undone, the copy is gone, and the error names none.
+func TestUndoThatChangedNothingNamesNoCopy(t *testing.T) {
+	n, _ := halfCreated(t, t.TempDir(), creations[0], false)
+	undo := undoCreate
+	undoCreate = func(context.Context, *sql.DB) error { return fmt.Errorf("%w: stopped", club.ErrNotUndone) }
+	t.Cleanup(func() { undoCreate = undo })
+	err := n.svc.UndoCreate(context.Background(), false)
+	var kept *UndoCopyKeptError
+	if !errors.Is(err, club.ErrNotUndone) || errors.As(err, &kept) {
+		t.Fatalf("error %v", err)
+	}
+	if got := n.undoBackups(t); len(got) != 0 {
+		t.Errorf("copies %q", got)
 	}
 }

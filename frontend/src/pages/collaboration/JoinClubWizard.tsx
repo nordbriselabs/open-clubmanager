@@ -125,7 +125,12 @@ export default function JoinClubWizard() {
             refresh();
         } catch (e) {
             setError(errorText(e));
-            if (localDataCopyOf(e)) setClearedCopy(localDataCopyOf(e));
+            if (localDataCopyOf(e)) {
+                setClearedCopy(localDataCopyOf(e));
+                // There is no longer data to replace, so do not ask for it again.
+                // Read it: after a commit that reported an error it may still be there.
+                await getLocalData().then((r) => setHasLocalData(r.hasLocalData), () => {});
+            }
         } finally {
             setBusy(false);
         }

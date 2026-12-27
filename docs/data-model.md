@@ -584,12 +584,18 @@ was cleared for certain: the clearing was not reached, or it failed before its
 commit (`club.ErrNotCleared`). If the commit itself reports an error, the copy
 stays (`collab.backupToMakeRoom`), and once the data was cleared or may have been,
 it stays whatever happens later. The same holds for the `-vor-neuanlegen-` copy
-and `club.UndoCreate` (`club.ErrNotUndone`).
+and `club.UndoCreate` (`club.ErrNotUndone`): if its commit reports an error, the
+copy stays, and the error is a `collab.UndoCopyKeptError`, so that the response
+names the copy by its file name (`undoCopy` in `openapi.yaml`). No data was
+cleared then, so it is a field of its own.
 
 If a step fails after the data was cleared, the error is a
 `collab.LocalDataClearedError`, and the response names the copy by its file name
 (`localDataCopy` in `openapi.yaml`), with whatever code the failure has. After a
-commit that reported an error, it does so only if the synced tables are empty.
+commit that reported an error, it does so unless the synced tables are known to
+hold data: if they are empty, or if they cannot be read. The copy is a plain
+database file. A restore takes only a `.zip` with the entry `clubmanager.db`, so
+the user guide tells how to pack a copy of it.
 
 Whatever the state, it takes the access of group and others from these copies:
 earlier versions created them with the default mode. Windows has no such modes.
