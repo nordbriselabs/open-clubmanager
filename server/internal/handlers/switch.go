@@ -141,8 +141,19 @@ func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool
 		return err
 	}
 	// After recoverMissing: a previous database that was aside is back now.
-	if held == nil && !confirmMissing && a.leadsToSavedDatabase(path) && a.savedDatabaseMissing() {
-		return errDatabaseFileMissing
+	if held == nil && a.leadsToSavedDatabase(path) {
+		// recoverMissing looked next to the links on the way of path. If path is
+		// the target of the saved link, or another name of it, what an earlier
+		// version left next to that link was not seen: a database created at the
+		// target would hide that the previous one may be there, confirmed or not.
+		if loc, err := dbpkg.Locate(a.databasePath()); err == nil {
+			if err := previousBesideLink(loc); err != nil {
+				return err
+			}
+		}
+		if !confirmMissing && a.savedDatabaseMissing() {
+			return errDatabaseFileMissing
+		}
 	}
 	conn, err := dbpkg.Open(ctx, path)
 	if err != nil {

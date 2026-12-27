@@ -179,14 +179,15 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	closed := a.conn == nil
 	a.dbMu.RUnlock()
 	if closed {
-		if err := previousBesideLink(loc); err != nil {
-			discardUpload(r)
-			nothingChanged(err, configured).write(w)
-			return
-		}
-		if !confirmMissing && a.savedDatabaseMissing() {
-			discardUpload(r)
-			refuseMissing(w, "restore")
+		refused := previousBesideLink(loc)
+		if refused != nil || (!confirmMissing && a.savedDatabaseMissing()) {
+			if failure := discardUpload(r); failure != nil {
+				failure.write(w)
+			} else if refused != nil {
+				nothingChanged(refused, configured).write(w)
+			} else {
+				refuseMissing(w, "restore")
+			}
 			return
 		}
 	}
@@ -345,9 +346,13 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 // received, up to the limit of r.Body, and writes it nowhere. A server that
 // answers and closes the connection while the client still sends makes some
 // clients, WebKit among them, report a network error in place of the answer,
-// and the user would not be asked.
-func discardUpload(r *http.Request) {
-	_, _ = io.Copy(io.Discard, r.Body)
+// and the user would not be asked. An upload above the limit is not read to its
+// end; the result is the answer for it then, as if it had been received.
+func discardUpload(r *http.Request) *restoreFailure {
+	if _, err := io.Copy(io.Discard, r.Body); isTooBig(err) {
+		return backupTooLarge()
+	}
+	return nil
 }
 
 // nothingChanged is a restore that stopped before it changed anything. The
@@ -1386,7 +1391,8 @@ var switchPauseTimeout = 30 * time.Second
 
 // beforeRestorePause is called by RestoreDatabase after the upload was
 // checked, right before it pauses the collaboration service; tests use it to
-// switch the database in that window. nil outside tests.
+// switch the database in that window, and as the sign that the upload was
+// received and not refused before. nil outside tests.
 var beforeRestorePause func()
 
 // beforeSwap is called by RestoreDatabase right before the switch, after the

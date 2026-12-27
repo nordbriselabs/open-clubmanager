@@ -82,16 +82,21 @@ func (a *API) savedDatabaseMissing() bool {
 // copy, and nothing may be created or written at the target, confirmed or not.
 // It is the state recoverBesideLinks refuses, told without moving anything, so
 // that a restore can refuse before it receives the upload. nil if a previous
-// database aside at the target comes back first (recoverMissing).
+// database aside at the target comes back first (recoverMissing). If it cannot
+// be told whether one is aside there, while no database is at the target, the
+// error is an ErrPreviousDatabaseAside too: recoverMissing refuses then as
+// well, after the upload.
 func previousBesideLink(loc dbpkg.Location) error {
 	if len(loc.Links) == 0 {
 		return nil
 	}
-	if there, err := nameExists(loc.Path + asideSuffix); err != nil || there {
-		return nil
-	}
 	there, err := databaseExists(loc.Path)
 	if err == nil && there {
+		return nil
+	}
+	if aside, asideErr := nameExists(loc.Path + asideSuffix); asideErr != nil {
+		return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(loc.Path+asideSuffix), unwrapPathError(asideErr))
+	} else if aside {
 		return nil
 	}
 	for _, link := range loc.Links {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -421,7 +423,8 @@ func TestRestoreRefusalReachesTheClientAfterALargeUpload(t *testing.T) {
 	})
 }
 
-// An upload above the limit is not taken to its end.
+// An upload above the limit is not taken to its end, and the answer is the one
+// for a backup that is too large: confirming would not make it fit.
 func TestRestoreRefusalReadsNoMoreThanTheUploadLimit(t *testing.T) {
 	old := maxUploadBytes
 	maxUploadBytes = 64 << 10
@@ -432,7 +435,7 @@ func TestRestoreRefusalReadsNoMoreThanTheUploadLimit(t *testing.T) {
 	req.Body = countedBody{req.Body, &read}
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
-	wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+	wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusRequestEntityTooLarge, "BACKUP_TOO_LARGE")
 	if got := read.Load(); got == 0 || got > 2*maxUploadBytes {
 		t.Errorf("the server read %d bytes, with a limit of %d", got, maxUploadBytes)
 	}
@@ -573,6 +576,64 @@ func TestRestoreWritesNothingAtTheTargetIfAPreviousDatabaseIsBesideTheLink(t *te
 				e.assertNothingCreated(t)
 			})
 		}
+	}
+}
+
+// The same if the target of the saved link is chosen in place of the link: the
+// chosen path is no link, so nothing beside one is seen on its way, and a
+// database created at the target would hide that the previous one may be next
+// to the link. Confirmed or not, nothing is created and the saved path stays.
+func TestSavingTheTargetCreatesNothingIfAPreviousDatabaseIsBesideTheLink(t *testing.T) {
+	for name, suffixes := range map[string][]string{"database": {"", "-wal"}, "journal": {"-wal"}} {
+		for _, endpoint := range saveEndpoints {
+			for _, confirm := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s confirmed=%t", name, filepath.Base(endpoint), confirm), func(t *testing.T) {
+					e := newMissingEnv(t, true, "$2a$10$configured")
+					e.leftBeside(t, e.saved, suffixes...)
+
+					for _, path := range []string{e.dbPath, filepath.Join(filepath.Dir(e.dbPath), ".", "club.db")} {
+						rec := e.save(endpoint, path, confirm)
+						if rec.Code != http.StatusInternalServerError {
+							t.Errorf("status %d, want 500: %s", rec.Code, rec.Body)
+						}
+						if resp := decodeError(t, rec.Body.Bytes()); resp.Code != nil && *resp.Code == codeMissing {
+							t.Errorf("code %s: the user would be asked to confirm a database that hides the previous one", codeMissing)
+						}
+						e.assertNothingCreated(t)
+					}
+				})
+			}
+		}
+	}
+}
+
+// If it cannot be told whether a previous database is aside at the target, a
+// restore is refused before it receives the upload, like recoverMissing
+// refuses it afterwards. Here the name of the file aside is too long for the
+// file system, while that of the database is not.
+func TestPreviousBesideLinkRefusesIfTheNameAsideCannotBeLookedAt(t *testing.T) {
+	target := filepath.Join(t.TempDir(), strings.Repeat("d", 247)+".db")
+	if _, err := os.Lstat(target + asideSuffix); err == nil || os.IsNotExist(err) {
+		t.Logf("this file system takes the long name (%v), so the error cannot be made here", err)
+		return
+	}
+	loc, err := dbpkg.Locate(makeLink(t, "absolute", target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc.Path != target || len(loc.Links) == 0 {
+		t.Fatalf("located %+v, want a link to %s", loc, target)
+	}
+	if err := previousBesideLink(loc); !errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want ErrPreviousDatabaseAside", err)
+	}
+
+	// With a database at the target, nothing is missing and nothing is refused.
+	if err := os.WriteFile(target, []byte("database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := previousBesideLink(loc); err != nil {
+		t.Errorf("error %v with a database at the target", err)
 	}
 }
 
