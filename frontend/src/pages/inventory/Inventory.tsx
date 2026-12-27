@@ -39,6 +39,7 @@ import {
 import { CONDITION_COLOR, fetchMaintenanceStates, MaintenanceState } from '../../api/maintenance';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
+import { calendarDate } from '../../lib/calendarDate';
 import MaintenanceDialog from './MaintenanceDialog';
 
 type ItemDialogProps = {
@@ -71,7 +72,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
                         label={t('inventory.fields.purchaseDate')}
                         type="date"
                         value={form.purchaseDate ? form.purchaseDate.slice(0, 10) : ''}
-                        onChange={(e) => setField('purchaseDate', e.target.value || null)}
+                        onChange={(e) => setField('purchaseDate', calendarDate(e.target.value))}
                         slotProps={{ inputLabel: { shrink: true } }}
                         fullWidth
                     />
@@ -159,7 +160,7 @@ function LoanDialog({ items, states, members, onClose, onSave }: LoanDialogProps
                         label={t('inventory.fields.dueDate')}
                         type="date"
                         value={form.dueDate ? form.dueDate.slice(0, 10) : ''}
-                        onChange={(e) => setField('dueDate', e.target.value || null)}
+                        onChange={(e) => setField('dueDate', calendarDate(e.target.value))}
                         slotProps={{ inputLabel: { shrink: true } }}
                         fullWidth
                     />

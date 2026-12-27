@@ -706,6 +706,7 @@
     },
     "finance": {
         "title": "Finanzen",
+        "saveFailed": "Speichern fehlgeschlagen. Deine Eingaben sind noch da.",
         "ledgerReset": {
             "button": "Kassenbuch komplett löschen",
             "title": "Kassenbuch komplett löschen",
