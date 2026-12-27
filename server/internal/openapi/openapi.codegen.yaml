@@ -222,6 +222,11 @@ components:
           $ref: '#/components/schemas/DatabaseMode'
         databaseUrl:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required:
       - mode
       additionalProperties: false
@@ -243,6 +248,11 @@ components:
           $ref: '#/components/schemas/DatabaseMode'
         databaseUrl:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required:
       - mode
       - databaseUrl
@@ -797,6 +807,11 @@ components:
       properties:
         dbPath:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required:
       - dbPath
       additionalProperties: false

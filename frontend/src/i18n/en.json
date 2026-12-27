@@ -85,6 +85,21 @@
         "settingsHint": "The club data comes from a newer version of Open ClubManager and stays unchanged. Update Open ClubManager, or choose another database or restore a backup here.",
         "switch": "This database comes from a newer version of Open ClubManager. Please update Open ClubManager to open it. Nothing was changed."
     },
+    "databaseFileMissing": {
+        "title": "Database not found",
+        "message": "There is no database at the database path in the settings. Is the drive it is on connected, for example an encrypted drive, a USB stick or a network drive? Connect it and restart Open ClubManager. Open ClubManager has created nothing and changed nothing.",
+        "otherwise": "If the file is really lost, you can restore a backup in the settings. Before Open ClubManager creates anything at the path in the settings, it asks.",
+        "openSettings": "Go to settings",
+        "settingsHint": "There is no database at the database path in the settings. If it is on a drive that is not connected right now, connect it and restart Open ClubManager instead of saving or restoring a backup here.",
+        "confirm": {
+            "title": "Database not found: continue anyway?",
+            "safe": "There is no database at the database path in the settings. Is it on a drive that is not connected right now, for example an encrypted drive, a USB stick or a network drive? Then click Abort, connect the drive and restart Open ClubManager. Nothing has been created so far.",
+            "saveRisk": "If you continue, Open ClubManager creates a new, empty database at this path. If the folder belongs to a drive that is not connected, the database is then on another disk, possibly unencrypted. As soon as the drive is connected again, it hides this file: you see the old database again, and everything you entered in the meantime seems to be gone.",
+            "restoreRisk": "If you continue, Open ClubManager restores the backup at this path. If the folder belongs to a drive that is not connected, the member and bank data is then on another disk, possibly unencrypted. As soon as the drive is connected again, it hides this file: you see the old database again, and everything you entered in the meantime seems to be gone.",
+            "saveButton": "Create a new database anyway",
+            "restoreButton": "Restore here anyway"
+        }
+    },
     "keptJournals": {
         "aside": {
             "title": "Your last changes may be missing",

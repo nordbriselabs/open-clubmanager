@@ -1,4 +1,4 @@
-import api, { resetDatabaseTooNew } from './api';
+import api, { resetDatabaseFileMissing, resetDatabaseTooNew } from './api';
 import { BACKEND_URL } from './baseUrl';
 
 const SYSTEM_URL = `${BACKEND_URL}/system`;
@@ -77,15 +77,23 @@ export async function fetchKeptJournals(): Promise<KeptJournalNotice[]> {
 
 /**
  * Uploads a ZIP backup file to the server and restores the database from it.
+ * If the file at the saved database path is missing, the server restores there
+ * only with `confirmMissing`, which the user has to give; without it the
+ * request fails with DATABASE_FILE_MISSING before anything is written.
  */
-export async function restoreBackup(file: File): Promise<RestoreResult> {
+export async function restoreBackup(
+    file: File,
+    options: { confirmMissing?: boolean } = {},
+): Promise<RestoreResult> {
     const formData = new FormData();
     formData.append('backup', file);
 
     const response = await api.post<RestoreResult>(`${SYSTEM_URL}/restore`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        params: options.confirmMissing ? { confirmMissing: true } : undefined,
     });
     // The restored database is open now.
     resetDatabaseTooNew();
+    resetDatabaseFileMissing();
     return response.data ?? {};
 }

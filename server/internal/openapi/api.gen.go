@@ -959,8 +959,10 @@ type CollaborationStatusSyncBlocked string
 
 // ConfigureDatabaseRequest defines model for ConfigureDatabaseRequest.
 type ConfigureDatabaseRequest struct {
-	DatabaseUrl *string      `json:"databaseUrl,omitempty"`
-	Mode        DatabaseMode `json:"mode"`
+	// ConfirmMissing Confirms creating a database at the saved path although the file that was there is missing. See `DATABASE_FILE_MISSING`.
+	ConfirmMissing *bool        `json:"confirmMissing,omitempty"`
+	DatabaseUrl    *string      `json:"databaseUrl,omitempty"`
+	Mode           DatabaseMode `json:"mode"`
 }
 
 // ConfigureDatabaseResponse defines model for ConfigureDatabaseResponse.
@@ -1023,8 +1025,10 @@ type DatabaseSettings struct {
 
 // DatabaseSettingsRequest defines model for DatabaseSettingsRequest.
 type DatabaseSettingsRequest struct {
-	DatabaseUrl string       `json:"databaseUrl"`
-	Mode        DatabaseMode `json:"mode"`
+	// ConfirmMissing Confirms creating a database at the saved path although the file that was there is missing. See `DATABASE_FILE_MISSING`.
+	ConfirmMissing *bool        `json:"confirmMissing,omitempty"`
+	DatabaseUrl    string       `json:"databaseUrl"`
+	Mode           DatabaseMode `json:"mode"`
 }
 
 // DbPathResponse defines model for DbPathResponse.
@@ -1875,7 +1879,9 @@ type SafetyCodeResponseState string
 
 // SetDbPathRequest defines model for SetDbPathRequest.
 type SetDbPathRequest struct {
-	DbPath string `json:"dbPath"`
+	// ConfirmMissing Confirms creating a database at the saved path although the file that was there is missing. See `DATABASE_FILE_MISSING`.
+	ConfirmMissing *bool  `json:"confirmMissing,omitempty"`
+	DbPath         string `json:"dbPath"`
 }
 
 // SetDbPathResponse defines model for SetDbPathResponse.

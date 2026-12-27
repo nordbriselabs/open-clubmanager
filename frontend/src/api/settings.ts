@@ -1,4 +1,4 @@
-import api, {resetDatabaseTooNew} from "./api";
+import api, {resetDatabaseFileMissing, resetDatabaseTooNew} from "./api";
 
 // Only local SQLite databases are supported.
 export type DatabaseMode = 'sqlite-local';
@@ -8,10 +8,19 @@ export interface DatabaseSettings {
     databaseUrl: string;
 }
 
-export async function saveDatabaseSettings(settings: DatabaseSettings): Promise<void> {
-    await api.post('/settings/database', settings);
+/**
+ * Saves the database path. If the file at the saved path is missing, the
+ * server creates a database there only with `confirmMissing`, which the user
+ * has to give; without it the request fails with DATABASE_FILE_MISSING.
+ */
+export async function saveDatabaseSettings(
+    settings: DatabaseSettings,
+    options: { confirmMissing?: boolean } = {},
+): Promise<void> {
+    await api.post('/settings/database', options.confirmMissing ? {...settings, confirmMissing: true} : settings);
     // The server now has the chosen database open.
     resetDatabaseTooNew();
+    resetDatabaseFileMissing();
 }
 
 export async function getDatabaseSettings(): Promise<DatabaseSettings> {

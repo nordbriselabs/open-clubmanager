@@ -85,6 +85,21 @@
         "settingsHint": "Die Vereinsdaten stammen aus einer neueren Version von Open ClubManager und bleiben unverändert. Aktualisiere Open ClubManager, oder wähle hier eine andere Datenbank oder stelle eine Sicherung wieder her.",
         "switch": "Diese Datenbank stammt aus einer neueren Version von Open ClubManager. Bitte aktualisiere Open ClubManager, um sie zu öffnen. Es wurde nichts verändert."
     },
+    "databaseFileMissing": {
+        "title": "Datenbank nicht gefunden",
+        "message": "Am eingestellten Datenbankpfad liegt keine Datenbank. Ist das Laufwerk verbunden, auf dem sie liegt, zum Beispiel ein verschlüsseltes Laufwerk, ein USB-Stick oder ein Netzlaufwerk? Verbinde es und starte Open ClubManager neu. Open ClubManager hat nichts angelegt und nichts verändert.",
+        "otherwise": "Ist die Datei wirklich verloren, kannst du in den Einstellungen eine Sicherung einspielen. Bevor Open ClubManager am eingestellten Pfad etwas anlegt, fragt es nach.",
+        "openSettings": "Zu den Einstellungen",
+        "settingsHint": "Am eingestellten Datenbankpfad liegt keine Datenbank. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist, verbinde es und starte Open ClubManager neu, statt hier zu speichern oder eine Sicherung einzuspielen.",
+        "confirm": {
+            "title": "Datenbank nicht gefunden: trotzdem fortfahren?",
+            "safe": "Am eingestellten Datenbankpfad liegt keine Datenbank. Liegt sie auf einem Laufwerk, das gerade nicht verbunden ist, zum Beispiel auf einem verschlüsselten Laufwerk, einem USB-Stick oder einem Netzlaufwerk? Dann brich ab, verbinde das Laufwerk und starte Open ClubManager neu. Bisher wurde nichts angelegt.",
+            "saveRisk": "Fährst du fort, legt Open ClubManager an diesem Pfad eine neue, leere Datenbank an. Gehört der Ordner zu einem Laufwerk, das nicht verbunden ist, liegt sie dann auf einem anderen Datenträger, womöglich unverschlüsselt. Sobald das Laufwerk wieder verbunden ist, verdeckt es diese Datei: Du siehst wieder die alte Datenbank, und alles, was du inzwischen eingegeben hast, scheint weg zu sein.",
+            "restoreRisk": "Fährst du fort, spielt Open ClubManager die Sicherung an diesem Pfad ein. Gehört der Ordner zu einem Laufwerk, das nicht verbunden ist, liegen die Mitglieder- und Bankdaten dann auf einem anderen Datenträger, womöglich unverschlüsselt. Sobald das Laufwerk wieder verbunden ist, verdeckt es diese Datei: Du siehst wieder die alte Datenbank, und alles, was du inzwischen eingegeben hast, scheint weg zu sein.",
+            "saveButton": "Trotzdem neue Datenbank anlegen",
+            "restoreButton": "Trotzdem hier einspielen"
+        }
+    },
     "keptJournals": {
         "aside": {
             "title": "Möglicherweise fehlen deine letzten Änderungen",
