@@ -107,7 +107,9 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		// folder lists no file, since a directory in the place of a key file
 		// is not listed. So it is if a lost version commits to the draft, also
 		// after its files were deleted: newDraft may have no room for that key.
-		if len(occupied[e]) == 0 && (local.draft == nil || len(texts) > 0 && !c.lostDraft(lost, s, e, local.draft)) {
+		// The same goes for a key a restore kept as a spare one.
+		spareLost := slices.ContainsFunc(local.spares, func(w []byte) bool { return c.lostDraft(lost, s, e, w) })
+		if len(occupied[e]) == 0 && !spareLost && (local.draft == nil || len(texts) > 0 && !c.lostDraft(lost, s, e, local.draft)) {
 			break
 		}
 		if !gained && madeUnder != "" && madeUnder == base {
@@ -246,8 +248,11 @@ func blockedError(s db.Scope, name string) error {
 	return inFolder(fmt.Errorf("%w: %w", ErrKeyConflict, &transport.EntryError{Kind: transport.ErrBlocked, Path: scopeDir(s) + "/" + name}))
 }
 
-// localKey holds this device's copies of one scope key, unwrapped.
-type localKey struct{ draft, cached []byte }
+// localKey holds the keys of one epoch this device has, wrapped.
+type localKey struct {
+	draft, cached []byte
+	spares        [][]byte
+}
 
 // localKeys reads the wrapped copies of K(s,e) this device holds.
 func localKeys(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64) (localKey, error) {
@@ -260,7 +265,13 @@ func localKeys(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64) (localKey,
 			return l, err
 		}
 	}
-	return l, nil
+	err := scanAll(ctx, tx, `SELECT wrapped FROM sync_spare_keys WHERE scope = ? AND epoch = ? ORDER BY wrapped`, func(r scanner) error {
+		var w []byte
+		err := r.Scan(&w)
+		l.spares = append(l.spares, w)
+		return err
+	}, s, e)
+	return l, err
 }
 
 // committed reports whether one of versions commits to key as K(s,e).
@@ -338,7 +349,7 @@ func (c *Club) sameFile(ctx context.Context, path string, data []byte) (bool, er
 // crash, and its version be gone from the folder: then others wrote with it too.
 func (c *Club) skippedKey(ctx context.Context, tx *sql.Tx, s db.Scope, e uint64, local localKey, lost []*acl.Version, readable bool) (key []byte, unknown bool, err error) {
 	var other []byte
-	for _, w := range [][]byte{local.draft, local.cached} {
+	for _, w := range append([][]byte{local.draft, local.cached}, local.spares...) {
 		if w == nil {
 			continue
 		}
@@ -607,38 +618,51 @@ func (c *Club) settleDrafts(ctx context.Context, head *acl.Version, lost []*acl.
 		return err
 	}
 	for _, d := range all {
-		if d.e > head.Epochs[d.s] || c.verifyWrapped(d.w, d.s, d.e, head.KeyChecks[d.s][d.e-1]) != nil {
-			if c.notForUs(d.s, d.e, d.w, head, lost) {
-				if err := c.dropDraft(ctx, d.s, d.e); err != nil {
-					return err
-				}
+		if c.mustDrop(d.s, d.e, d.w, head, lost) {
+			if err := c.dropDraft(ctx, d.s, d.e); err != nil {
+				return err
 			}
+			continue
+		}
+		if !c.accepted(d.s, d.e, d.w, head) {
 			continue
 		}
 		cached, err := c.cachedKey(ctx, d.s, d.e)
 		if err != nil {
 			return err
 		}
-		check := head.KeyChecks[d.s][d.e-1]
-		same := cached != nil && c.verifyWrapped(cached, d.s, d.e, check) == nil
-		readable := head.Perm(c.dev.ID, d.s).CanRead()
-		if !same && !readable && SkippedEpoch(c.chain, d.s, d.e) && slices.ContainsFunc(lost, func(v *acl.Version) bool {
-			return d.e <= v.Epochs[d.s] && v.KeyChecks[d.s][d.e-1] == check && v.Perm(c.dev.ID, d.s).CanRead()
-		}) {
-			continue
+		switch {
+		case cached != nil && c.accepted(d.s, d.e, cached, head):
+			// The same key is in sync_keys already.
+			err = c.dropDraft(ctx, d.s, d.e)
+		case head.Perm(c.dev.ID, d.s).CanRead():
+			err = c.storeKey(ctx, d.s, d.e, d.w, true)
 		}
-		if same || !readable {
-			// Not for this device, or the same key is in sync_keys already.
-			if err := c.dropDraft(ctx, d.s, d.e); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := c.storeKey(ctx, d.s, d.e, d.w, true); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// accepted reports whether head commits to the wrapped key as K(s,e).
+func (c *Club) accepted(s db.Scope, e uint64, wrapped []byte, head *acl.Version) bool {
+	return e <= head.Epochs[s] && c.verifyWrapped(wrapped, s, e, head.KeyChecks[s][e-1]) == nil
+}
+
+// mustDrop reports whether this device may not keep the drafted key of epoch e,
+// as settleDrafts says.
+func (c *Club) mustDrop(s db.Scope, e uint64, wrapped []byte, head *acl.Version, lost []*acl.Version) bool {
+	if !c.accepted(s, e, wrapped, head) {
+		return c.notForUs(s, e, wrapped, head, lost)
+	}
+	if head.Perm(c.dev.ID, s).CanRead() {
+		return false
+	}
+	check := head.KeyChecks[s][e-1]
+	return !SkippedEpoch(c.chain, s, e) || !slices.ContainsFunc(lost, func(v *acl.Version) bool {
+		return e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check && v.Perm(c.dev.ID, s).CanRead()
+	})
 }
 
 // notForUs reports whether the drafted key of epoch e belongs to a version of

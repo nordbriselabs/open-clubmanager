@@ -187,7 +187,8 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 func (c *Club) LostKey(ctx context.Context, s db.Scope, e uint64, check string) ([]byte, error) {
 	var have [][]byte
 	if err := scanAll(ctx, c.db, `SELECT wrapped FROM sync_keys WHERE scope = ?1 AND epoch = ?2
-		UNION ALL SELECT wrapped FROM sync_key_drafts WHERE scope = ?1 AND epoch = ?2`, func(r scanner) error {
+		UNION ALL SELECT wrapped FROM sync_key_drafts WHERE scope = ?1 AND epoch = ?2
+		UNION ALL SELECT wrapped FROM sync_spare_keys WHERE scope = ?1 AND epoch = ?2`, func(r scanner) error {
 		var w []byte
 		if err := r.Scan(&w); err != nil {
 			return err

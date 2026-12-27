@@ -48,18 +48,21 @@ const (
 // this device's stream positions and the files still to upload, invites, scope
 // keys and key drafts, clock epochs.
 type RestoreMarks struct {
-	ClubID      string            `json:"club_id"`
-	RootSignPub string            `json:"root_sign_pub"`
-	DeviceID    string            `json:"device_id"`
-	Status      string            `json:"status"`
-	ACLVersion  uint64            `json:"acl_version"`
-	ACLHash     string            `json:"acl_hash,omitempty"`
-	ACL         []markACL         `json:"acl"`
-	Streams     []markStream      `json:"streams"`
-	Uploads     []markUpload      `json:"uploads"`
-	Invites     []markInvite      `json:"invites"`
-	Keys        []markKey         `json:"keys"`
-	KeyDrafts   []markKey         `json:"key_drafts"`
+	ClubID      string       `json:"club_id"`
+	RootSignPub string       `json:"root_sign_pub"`
+	DeviceID    string       `json:"device_id"`
+	Status      string       `json:"status"`
+	ACLVersion  uint64       `json:"acl_version"`
+	ACLHash     string       `json:"acl_hash,omitempty"`
+	ACL         []markACL    `json:"acl"`
+	Streams     []markStream `json:"streams"`
+	Uploads     []markUpload `json:"uploads"`
+	Invites     []markInvite `json:"invites"`
+	Keys        []markKey    `json:"keys"`
+	KeyDrafts   []markKey    `json:"key_drafts"`
+	// SpareKeys are the keys an earlier restore found no room for
+	// (sync_spare_keys); absent in marks of older app versions.
+	SpareKeys   []markKey         `json:"spare_keys,omitempty"`
 	ClockEpochs map[string]uint64 `json:"clock_epochs"`
 	// KeyRecipients are the devices this one stored as maybe having a key
 	// (sync_key_recipients; ADR 0012, section 4). A restore never forgets one.
@@ -243,6 +246,8 @@ type markKey struct {
 	Scope   string `json:"scope"`
 	Epoch   uint64 `json:"epoch"`
 	Wrapped []byte `json:"wrapped"`
+	// Draft is set for a spare key that was a draft (sync_spare_keys.draft).
+	Draft bool `json:"draft,omitempty"`
 }
 
 // markRecipient is a row of sync_key_recipients.
@@ -443,6 +448,9 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 			return nil, "", fmt.Errorf("club: read %s: %w", t.table, err)
 		}
+	}
+	if m.SpareKeys, err = readSpares(ctx, q); err != nil {
+		return nil, "", fmt.Errorf("club: read spare keys: %w", err)
 	}
 	if err := scanAll(ctx, q, `SELECT scope, key_check, recipient, found FROM sync_key_recipients ORDER BY scope, key_check, recipient`, func(r scanner) error {
 		var k markRecipient
@@ -891,25 +899,14 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		return err
 	}
 
-	// Scope keys and drafts: the replaced database's keys win; keys of a
-	// newer epoch are never dropped. Refresh verifies every key against the
-	// ACL's key checks. The texts of the backup's key files may belong to
-	// another draft; without them the next rotation skips the epoch.
+	// Scope keys and drafts of both databases are kept. Refresh verifies every
+	// key against the ACL's key checks. The texts of the backup's key files may
+	// belong to another draft; without them the next rotation skips the epoch.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_key_files`); err != nil {
 		return err
 	}
-	for _, t := range []struct {
-		table string
-		keys  []markKey
-	}{{"sync_keys", trusted.Keys}, {"sync_key_drafts", trusted.KeyDrafts}} {
-		for _, k := range t.keys {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO `+t.table+` (scope, epoch, wrapped) VALUES (?, ?, ?)
-				 ON CONFLICT (scope, epoch) DO UPDATE SET wrapped = excluded.wrapped`,
-				k.Scope, k.Epoch, k.Wrapped); err != nil {
-				return err
-			}
-		}
+	if err := applyKeys(ctx, tx, trusted); err != nil {
+		return err
 	}
 	for _, k := range trusted.KeyRecipients {
 		if _, err := tx.ExecContext(ctx,

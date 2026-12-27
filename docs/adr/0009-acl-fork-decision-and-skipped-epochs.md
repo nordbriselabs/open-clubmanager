@@ -206,6 +206,20 @@ wrong branch for good. They wait closed, and only joining again helped.
   overwrite a third one. Now it writes the one it gives up as its own copy
   first. If that fails, for example because somebody took the name, it changes
   nothing and reports a wrong key for this epoch only; everything else goes on.
+- **Other keys in a backup (addendum, #771).** A restore let the keys and drafts
+  of the replaced database overwrite those of the backup. A test showed the loss:
+  the database file is replaced by an older copy from outside the app and follows
+  one branch, then a backup from the other branch is restored. The key of the
+  backup was gone, and with it the device's own changes written there, if the
+  folder kept the file of the other branch.
+  - Now the key that has to make room goes to a local table, `sync_spare_keys`.
+    A copy in the folder as for a third key is not possible there: its name needs
+    the key check, so the device's private key, and a restore must work without
+    the folder.
+  - The next refresh takes the key the accepted version commits to from there.
+    The others stay, since moving them to the folder later would only add a step
+    that can fail. Former drafts follow the rule for drafts without read access.
+  - No file, signed format or other device is affected.
 - **A drafted key of a lost version is never replaced.** If a known version
   outside the chain commits to the key a device drafted for an epoch, that epoch
   counts as used, even if somebody deleted its files from the folder. The next
@@ -304,7 +318,7 @@ wrong branch for good. They wait closed, and only joining again helped.
 | Read the conflict copies of the cloud client (section 5) | Their names differ by client, and some never upload them. |
 | Start another epoch when the kit decides (section 5) | Changes already written under the chosen branch's epoch would stay unreadable. |
 | Copies for every reader of the accepted version, or for them once the fork is closed (section 5) | A revoked or limited admin can sign such a version and get keys it must not have. |
-| Store a third key in a new local table (section 5) | More state for a rare case; the copy file has a place for it already. |
+| Store a third key in a new local table (section 5) | More state for a rare case; the copy file has a place for it already. Only a restore, which can write no copy, uses one (#771). |
 | Always leave a fork open when the kit was used twice, whatever the numbers | Then no further use of the kit could ever decide it. |
 | Let the first or the smallest hash decide a tie | An arbitrary winner may drop a revocation unnoticed (§8.3). |
 
