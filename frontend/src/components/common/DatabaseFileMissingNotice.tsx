@@ -31,7 +31,7 @@ export default function DatabaseFileMissingNotice() {
                 <DialogContentText sx={{ mt: 2 }}>{t("databaseFileMissing.otherwise")}</DialogContentText>
             </DialogContent>
             <DialogActions>
-                <Button onClick={() => navigate(SETTINGS_PATH)}>
+                <Button variant="contained" onClick={() => navigate(SETTINGS_PATH)}>
                     {t("databaseFileMissing.openSettings")}
                 </Button>
             </DialogActions>

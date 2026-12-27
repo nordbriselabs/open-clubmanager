@@ -2,8 +2,12 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
@@ -31,6 +35,10 @@ const confirmMissingParam = "confirmMissing"
 // the request did not confirm creating one there.
 var errDatabaseFileMissing = errors.New("there is no database file at the saved path")
 
+// namesFoldCase reports whether file names that differ only in case usually
+// name the same file here; a variable so tests can set it.
+var namesFoldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
 // savedDatabaseMissing reports whether the setup is done and there is no
 // database at the saved path, which may be a link to it. It is not missing
 // while a cut-off restore has the previous one aside, which is moved back
@@ -52,12 +60,15 @@ func (a *API) savedDatabaseMissing() bool {
 	if there, err := databaseExists(loc.Path); err != nil || there {
 		return false
 	}
+	// Only the main file aside comes back, or the link itself that an earlier
+	// version moved aside (recoverThroughLink). Journal files aside alone bring
+	// no database back.
 	if there, err := nameExists(loc.Path + asideSuffix); err != nil || there {
 		return false
 	}
-	// What an earlier version left next to a link, or the link itself that it
-	// moved aside (recoverThroughLink).
-	for _, link := range append([]string{dbpkg.CleanPath(saved)}, loc.Links...) {
+	// What an earlier version left next to a link has an error of its own
+	// (previousBesideLink).
+	for _, link := range loc.Links {
 		if anyDBFileExists(link + asideSuffix) {
 			return false
 		}
@@ -65,11 +76,43 @@ func (a *API) savedDatabaseMissing() bool {
 	return true
 }
 
+// previousBesideLink reports, as an ErrPreviousDatabaseAside, that there is no
+// database at the target of the saved link while an earlier version left the
+// previous one, or its journal, aside next to a link. That may be the only
+// copy, and nothing may be created or written at the target, confirmed or not.
+// It is the state recoverBesideLinks refuses, told without moving anything, so
+// that a restore can refuse before it receives the upload. nil if a previous
+// database aside at the target comes back first (recoverMissing).
+func previousBesideLink(loc dbpkg.Location) error {
+	if len(loc.Links) == 0 {
+		return nil
+	}
+	if there, err := nameExists(loc.Path + asideSuffix); err != nil || there {
+		return nil
+	}
+	there, err := databaseExists(loc.Path)
+	if err == nil && there {
+		return nil
+	}
+	for _, link := range loc.Links {
+		aside := link + asideSuffix
+		if !anyDBFileExists(aside) || dbpkg.SameFile(aside, loc.Path) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%w: look for %s: %w", ErrPreviousDatabaseAside, filepath.Base(loc.Path), unwrapPathError(err))
+		}
+		return fmt.Errorf("%w: there is no database at the target of the link, but files at %s", ErrPreviousDatabaseAside, filepath.Base(aside))
+	}
+	return nil
+}
+
 // leadsToSavedDatabase reports whether path names the database of the saved
-// path: the same name, or a link to it, or the target of the saved link.
+// path: the same name, or a link to it, or the target of the saved link, also
+// if its folder is reached under another name (sameDatabaseFile).
 func (a *API) leadsToSavedDatabase(path string) bool {
 	saved := a.databasePath()
-	if samePath(path, saved) {
+	if sameDatabaseFile(path, saved) {
 		return true
 	}
 	chosen, err := dbpkg.Locate(path)
@@ -77,7 +120,29 @@ func (a *API) leadsToSavedDatabase(path string) bool {
 		return false
 	}
 	current, err := dbpkg.Locate(saved)
-	return err == nil && samePath(chosen.Path, current.Path)
+	return err == nil && sameDatabaseFile(chosen.Path, current.Path)
+}
+
+// sameDatabaseFile reports whether two database paths name the same file,
+// which need not exist: the same name (samePath), or the same file name in
+// folders that are the same existing one for the system. So the empty folder
+// of a drive that is not connected is known again through a link or a junction
+// to it, in another spelling, under its short name on Windows or as a UNC
+// path. File names that differ only in case count as the same on Windows and
+// macOS; on a volume there that tells them apart, this asks once too often.
+func sameDatabaseFile(a, b string) bool {
+	if samePath(a, b) {
+		return true
+	}
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = dbpkg.CleanPath(a), dbpkg.CleanPath(b)
+	nameA, nameB := filepath.Base(a), filepath.Base(b)
+	if nameA != nameB && !(namesFoldCase && strings.EqualFold(nameA, nameB)) {
+		return false
+	}
+	return dbpkg.SameFile(filepath.Dir(a), filepath.Dir(b))
 }
 
 // writeDatabaseFileMissing answers with the given status and

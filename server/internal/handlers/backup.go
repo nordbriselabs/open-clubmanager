@@ -147,8 +147,9 @@ func backupTooLarge() *restoreFailure {
 // database, and this fails again, it answers 500 RESTORE_JOURNAL_NOT_KEPT and
 // changes nothing (keepUnstampedJournals).
 // If the setup is done, no database is open and the file at the saved path is
-// missing, it answers 409 DATABASE_FILE_MISSING before it receives the upload
-// and writes nothing, unless the query has confirmMissing=true (missing.go).
+// missing, it answers 409 DATABASE_FILE_MISSING and writes nothing, unless the
+// query has confirmMissing=true (missing.go). It reads the upload to its end
+// first, without keeping it, so that the answer reaches the client.
 // Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
@@ -167,18 +168,29 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	dbPath := loc.Path
 
-	// Before the upload is received: a restore that is not confirmed writes
+	// Before the upload is written: a restore that is not confirmed writes
 	// nothing where the database file is missing, also no part of the backup.
+	// The same if the previous database may be aside next to the link, which
+	// recoverMissing refuses below, confirmed or not: the upload would be in the
+	// folder of the target by then.
 	confirmMissing := r.URL.Query().Get(confirmMissingParam) == "true"
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	a.dbMu.RLock()
 	closed := a.conn == nil
 	a.dbMu.RUnlock()
-	if closed && !confirmMissing && a.savedDatabaseMissing() {
-		refuseMissing(w, "restore")
-		return
+	if closed {
+		if err := previousBesideLink(loc); err != nil {
+			discardUpload(r)
+			nothingChanged(err, configured).write(w)
+			return
+		}
+		if !confirmMissing && a.savedDatabaseMissing() {
+			discardUpload(r)
+			refuseMissing(w, "restore")
+			return
+		}
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	archive, failure := receiveUpload(r, dbPath)
 	if failure != nil {
 		failure.write(w)
@@ -327,6 +339,15 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		log.Printf("restore: database restored, there was no previous database to keep")
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// discardUpload reads the upload of a restore that is refused before it is
+// received, up to the limit of r.Body, and writes it nowhere. A server that
+// answers and closes the connection while the client still sends makes some
+// clients, WebKit among them, report a network error in place of the answer,
+// and the user would not be asked.
+func discardUpload(r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
 }
 
 // nothingChanged is a restore that stopped before it changed anything. The

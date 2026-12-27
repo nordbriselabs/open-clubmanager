@@ -1,13 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -315,11 +319,10 @@ func TestSavingTheSamePathOpensTheDatabaseThatIsBack(t *testing.T) {
 // database is open.
 func TestConfirmedCreationThatFailsChangesNothing(t *testing.T) {
 	eachMissing(t, func(t *testing.T, e *missingEnv) {
-		// A folder in the place of the database file cannot be opened as one.
+		// SQLite cannot open a database whose journal name is taken by a folder.
 		if err := os.Mkdir(e.dbPath+"-wal", 0o700); err != nil {
 			t.Fatal(err)
 		}
-		e.api.cfgFilePath = filepath.Join(t.TempDir(), "missing-folder", "config.json")
 		rec := e.save(saveEndpoints[0], e.saved, true)
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status %d: %s", rec.Code, rec.Body)
@@ -331,4 +334,285 @@ func TestConfirmedCreationThatFailsChangesNothing(t *testing.T) {
 			t.Errorf("saved path %q, want %q", got, e.saved)
 		}
 	})
+}
+
+// The confirmed database was created, but the path cannot be saved: the
+// database is closed again and not in use.
+func TestConfirmedCreationWhosePathIsNotSavedOpensNothing(t *testing.T) {
+	eachMissing(t, func(t *testing.T, e *missingEnv) {
+		// A regular file as parent folder makes saving the config fail.
+		blocker := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.api.cfgFilePath = filepath.Join(blocker, "config.json")
+		rec := e.save(saveEndpoints[0], e.saved, true)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		if _, err := os.Stat(e.dbPath); err != nil {
+			t.Errorf("the confirmed database was not created, so saving the path was not reached: %v", err)
+		}
+		if e.api.store() != nil {
+			t.Error("a database was opened")
+		}
+		if got := e.api.databasePath(); got != e.saved {
+			t.Errorf("saved path %q, want %q", got, e.saved)
+		}
+		if rec := serve(e.router, http.MethodGet, "/api/v2/members", "", e.token); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("members: status %d, want 503", rec.Code)
+		}
+	})
+}
+
+// countedBody counts what the handler reads of a request body.
+type countedBody struct {
+	io.ReadCloser
+	read *atomic.Int64
+}
+
+func (b countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read.Add(int64(n))
+	return n, err
+}
+
+// Over a real connection: the server takes the whole upload before it refuses.
+// Otherwise it closes the connection while the client still sends, and the
+// client can see a network error in place of the answer. Nothing of the upload
+// is written.
+func TestRestoreRefusalReachesTheClientAfterALargeUpload(t *testing.T) {
+	eachMissing(t, func(t *testing.T, e *missingEnv) {
+		big := make([]byte, 2<<20)
+		if _, err := rand.Read(big); err != nil {
+			t.Fatal(err)
+		}
+		template := e.restoreRequest(t, big)
+		body, err := io.ReadAll(template.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = countedBody{r.Body, &read}
+			e.router.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/restore", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header = template.Header.Clone()
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("the client got no answer: %v", err)
+		}
+		defer resp.Body.Close()
+		answer, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCode(t, resp.StatusCode, decodeError(t, answer), http.StatusConflict, codeMissing)
+		if got := read.Load(); got != int64(len(body)) {
+			t.Errorf("the server read %d of %d bytes of the upload before it answered", got, len(body))
+		}
+		e.assertNothingCreated(t)
+	})
+}
+
+// An upload above the limit is not taken to its end.
+func TestRestoreRefusalReadsNoMoreThanTheUploadLimit(t *testing.T) {
+	old := maxUploadBytes
+	maxUploadBytes = 64 << 10
+	t.Cleanup(func() { maxUploadBytes = old })
+	e := newMissingEnv(t, false, "$2a$10$configured")
+	req := e.restoreRequest(t, make([]byte, 1<<20))
+	var read atomic.Int64
+	req.Body = countedBody{req.Body, &read}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+	if got := read.Load(); got == 0 || got > 2*maxUploadBytes {
+		t.Errorf("the server read %d bytes, with a limit of %d", got, maxUploadBytes)
+	}
+	e.assertNothingCreated(t)
+}
+
+// createDatabase puts a database with a marker where the missing one would be.
+func (e *missingEnv) createDatabase(t *testing.T, marker string) {
+	t.Helper()
+	conn, err := dbpkg.Open(context.Background(), e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertMarker(t, conn, marker)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The file is there when the upload begins and gone when the restore has the
+// locks: the second check refuses, and the staging files are removed.
+func TestRestoreAsksIfTheDatabaseGoesMissingDuringTheUpload(t *testing.T) {
+	eachMissing(t, func(t *testing.T, e *missingEnv) {
+		e.createDatabase(t, "current@example.org")
+		called := false
+		beforeRestorePause = func() {
+			called = true
+			for _, suffix := range dbFileSuffixes {
+				if err := os.Remove(e.dbPath + suffix); err != nil && !os.IsNotExist(err) {
+					t.Error(err)
+				}
+			}
+		}
+		t.Cleanup(func() { beforeRestorePause = nil })
+
+		rec := e.restoreWith(t, "")
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+		if !called {
+			t.Fatal("the restore was refused before the upload, so the second check was not reached")
+		}
+		e.assertNoStaging(t)
+		e.assertNothingCreated(t)
+	})
+}
+
+// The same folder under another name is the same missing file: through a link
+// to the folder, and in another case where the system does not tell names
+// apart by it.
+func TestSameFolderUnderAnotherNameAsksToo(t *testing.T) {
+	t.Run("folder link", func(t *testing.T) {
+		eachMissing(t, func(t *testing.T, e *missingEnv) {
+			for _, path := range []string{e.dbPath, e.saved} {
+				alias := filepath.Join(t.TempDir(), "alias")
+				symlink(t, filepath.Dir(path), alias)
+				for _, endpoint := range saveEndpoints {
+					rec := e.save(endpoint, filepath.Join(alias, filepath.Base(path)), false)
+					wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+					e.assertNothingCreated(t)
+				}
+			}
+		})
+	})
+	t.Run("other case", func(t *testing.T) {
+		old := namesFoldCase
+		namesFoldCase = true
+		t.Cleanup(func() { namesFoldCase = old })
+		eachMissing(t, func(t *testing.T, e *missingEnv) {
+			rec := e.save(saveEndpoints[0], filepath.Join(filepath.Dir(e.dbPath), "CLUB.db"), false)
+			wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+			e.assertNothingCreated(t)
+		})
+	})
+}
+
+// Where the system tells names apart by case, another case is another file.
+func TestAnotherCaseIsAnotherPathWhereNamesDoNotFold(t *testing.T) {
+	old := namesFoldCase
+	namesFoldCase = false
+	t.Cleanup(func() { namesFoldCase = old })
+	e := newMissingEnv(t, false, "$2a$10$configured")
+	other := filepath.Join(filepath.Dir(e.dbPath), "CLUB.db")
+	if rec := e.save(saveEndpoints[0], other, false); rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// leftBeside writes files with the given suffixes aside next to path, as a
+// cut-off restore leaves them, and takes them into the expected folders.
+func (e *missingEnv) leftBeside(t *testing.T, path string, suffixes ...string) {
+	t.Helper()
+	for _, suffix := range suffixes {
+		if err := os.WriteFile(path+asideSuffix+suffix, []byte("left"+suffix), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.folders[filepath.Dir(path)] = folderState(t, filepath.Dir(path))
+}
+
+// Journal files aside without their main file bring no database back, so the
+// file is missing all the same.
+func TestJournalFilesAsideAloneDoNotCountAsTheDatabase(t *testing.T) {
+	eachMissing(t, func(t *testing.T, e *missingEnv) {
+		e.leftBeside(t, e.dbPath, "-wal", "-shm", "-journal")
+
+		rec := serve(e.router, http.MethodGet, "/api/v2/members", "", e.token)
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusServiceUnavailable, codeMissing)
+		rec = e.save(saveEndpoints[0], e.saved, false)
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+		e.assertNothingCreated(t)
+
+		beforeRestorePause = func() { t.Error("the upload was received") }
+		t.Cleanup(func() { beforeRestorePause = nil })
+		rec = e.restoreWith(t, "")
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+		e.assertNothingCreated(t)
+	})
+}
+
+// What an earlier version left aside next to the link may be the only copy of
+// the database. A restore is refused then, confirmed or not, and before it
+// writes the upload into the folder of the target, which may be the empty
+// folder of a drive that is not connected.
+func TestRestoreWritesNothingAtTheTargetIfAPreviousDatabaseIsBesideTheLink(t *testing.T) {
+	for name, suffixes := range map[string][]string{"database": {"", "-wal"}, "journal": {"-wal"}} {
+		for _, query := range []string{"", "confirmMissing=true"} {
+			t.Run(name+" "+query, func(t *testing.T) {
+				e := newMissingEnv(t, true, "$2a$10$configured")
+				e.leftBeside(t, e.saved, suffixes...)
+				received := false
+				beforeRestorePause = func() { received = true }
+				t.Cleanup(func() { beforeRestorePause = nil })
+
+				rec := e.restoreWith(t, query)
+				wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusInternalServerError, "RESTORE_FAILED")
+				if received {
+					t.Error("the upload was written into the folder of the target before the restore was refused")
+				}
+				e.assertNothingCreated(t)
+			})
+		}
+	}
+}
+
+// An empty file holds no database; earlier versions left one when they checked
+// the path. It is not filled without a question.
+func TestAnEmptyFileAtTheSavedPathIsMissingToo(t *testing.T) {
+	eachMissing(t, func(t *testing.T, e *missingEnv) {
+		if err := os.WriteFile(e.dbPath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.folders[filepath.Dir(e.dbPath)] = folderState(t, filepath.Dir(e.dbPath))
+
+		rec := serve(e.router, http.MethodGet, "/api/v2/members", "", e.token)
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusServiceUnavailable, codeMissing)
+		rec = e.save(saveEndpoints[0], e.saved, false)
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+		rec = e.restoreWith(t, "")
+		wantCode(t, rec.Code, decodeError(t, rec.Body.Bytes()), http.StatusConflict, codeMissing)
+		e.assertNothingCreated(t)
+		if info, err := os.Stat(e.dbPath); err != nil || info.Size() != 0 {
+			t.Errorf("the empty file was changed: %v, %v", info, err)
+		}
+	})
+}
+
+// With an open database nothing is missing, whatever the request says.
+func TestRestoreWithAnOpenDatabaseDoesNotAsk(t *testing.T) {
+	for _, query := range []string{"", "confirmMissing=false"} {
+		t.Run(query, func(t *testing.T) {
+			eachMissing(t, func(t *testing.T, e *missingEnv) {
+				if rec := e.save(saveEndpoints[0], e.saved, true); rec.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", rec.Code, rec.Body)
+				}
+				if rec := e.restoreWith(t, query); rec.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", rec.Code, rec.Body)
+				}
+				if got := e.markers(t); !slices.Equal(got, []string{"restored@example.org"}) {
+					t.Errorf("users %v after the restore", got)
+				}
+			})
+		})
+	}
 }

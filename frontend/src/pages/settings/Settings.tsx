@@ -196,6 +196,13 @@ export function Settings() {
     const handleRestoreConfirm = () => {
         if (!pendingRestoreFile) return;
         setConfirmOpen(false);
+        if (databaseFileMissing) {
+            // The server already told that the file is missing: ask before the
+            // backup is uploaded at all. The chosen file stays for the answer.
+            setMissingConfirmKind('restore');
+            setMissingConfirmOpen(true);
+            return;
+        }
         void runRestore(pendingRestoreFile, false);
     };
 
