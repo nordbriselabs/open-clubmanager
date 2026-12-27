@@ -62,7 +62,12 @@ var (
 //
 // If path is a link, this happens at its target, and path itself is saved. A
 // link that cannot be followed is refused.
-func (a *API) openDatabase(ctx context.Context, path string) error {
+//
+// If the setup is done, no database is open and none is at the saved path, also
+// none aside, a database is created there only with confirmMissing; without it
+// the error is errDatabaseFileMissing and nothing was created (missing.go).
+// Another path and the first setup need no confirmation.
+func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool) error {
 	// Only a holder of the pause replaces a.conn, so it stays the same here.
 	a.dbMu.RLock()
 	old := a.conn
@@ -134,6 +139,10 @@ func (a *API) openDatabase(ctx context.Context, path string) error {
 		}
 	} else if err := recoverMissing(path); err != nil {
 		return err
+	}
+	// After recoverMissing: a previous database that was aside is back now.
+	if held == nil && !confirmMissing && a.leadsToSavedDatabase(path) && a.savedDatabaseMissing() {
+		return errDatabaseFileMissing
 	}
 	conn, err := dbpkg.Open(ctx, path)
 	if err != nil {

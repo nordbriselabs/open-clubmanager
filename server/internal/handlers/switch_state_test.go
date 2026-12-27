@@ -43,7 +43,7 @@ func changeDB(t *testing.T, path string, change func(*sql.DB)) {
 func (e *restoreEnv) switchTo(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/api/v2/settings/set-db-path", nil), path)
+	e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/api/v2/settings/set-db-path", nil), path, false)
 	return rec
 }
 
@@ -355,7 +355,7 @@ func TestSwitchWaitsForRunningRequests(t *testing.T) {
 	done := make(chan int, 1)
 	go func() {
 		rec := httptest.NewRecorder()
-		e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/", nil), e.older)
+		e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/", nil), e.older, false)
 		done <- rec.Code
 	}()
 	select {

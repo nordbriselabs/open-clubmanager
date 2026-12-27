@@ -85,6 +85,21 @@
         "settingsHint": "Les données de l'association proviennent d'une version plus récente d'Open ClubManager et restent inchangées. Mettez à jour Open ClubManager, ou choisissez ici une autre base de données ou restaurez une sauvegarde.",
         "switch": "Cette base de données provient d'une version plus récente d'Open ClubManager. Veuillez mettre à jour Open ClubManager pour l'ouvrir. Rien n'a été modifié."
     },
+    "databaseFileMissing": {
+        "title": "Base de données introuvable",
+        "message": "Il n'y a pas de base de données au chemin indiqué dans les paramètres. Le lecteur sur lequel elle se trouve est-il connecté, par exemple un lecteur chiffré, une clé USB ou un lecteur réseau ? Connectez-le et redémarrez Open ClubManager. Open ClubManager n'a rien créé et rien modifié.",
+        "otherwise": "Si le fichier est vraiment perdu, vous pouvez restaurer une sauvegarde dans les paramètres. Avant de créer quoi que ce soit au chemin indiqué dans les paramètres, Open ClubManager vous demande confirmation.",
+        "openSettings": "Aller aux paramètres",
+        "settingsHint": "Il n'y a pas de base de données au chemin indiqué dans les paramètres. Si elle se trouve sur un lecteur qui n'est pas connecté en ce moment, connectez-le et redémarrez Open ClubManager au lieu d'enregistrer ou de restaurer une sauvegarde ici.",
+        "confirm": {
+            "title": "Base de données introuvable : continuer quand même ?",
+            "safe": "Il n'y a pas de base de données au chemin indiqué dans les paramètres. Se trouve-t-elle sur un lecteur qui n'est pas connecté en ce moment, par exemple un lecteur chiffré, une clé USB ou un lecteur réseau ? Dans ce cas, annulez, connectez le lecteur et redémarrez Open ClubManager. Rien n'a été créé jusqu'ici.",
+            "saveRisk": "Si vous continuez, Open ClubManager crée une nouvelle base de données vide à ce chemin. Si le dossier appartient à un lecteur qui n'est pas connecté, elle se trouve alors sur un autre disque, peut-être non chiffré. Dès que le lecteur est de nouveau connecté, il masque ce fichier : vous revoyez l'ancienne base de données, et tout ce que vous avez saisi entre-temps semble avoir disparu.",
+            "restoreRisk": "Si vous continuez, Open ClubManager restaure la sauvegarde à ce chemin. Si le dossier appartient à un lecteur qui n'est pas connecté, les données des membres et les données bancaires se trouvent alors sur un autre disque, peut-être non chiffré. Dès que le lecteur est de nouveau connecté, il masque ce fichier : vous revoyez l'ancienne base de données, et tout ce que vous avez saisi entre-temps semble avoir disparu.",
+            "saveButton": "Créer quand même une nouvelle base de données",
+            "restoreButton": "Restaurer ici quand même"
+        }
+    },
     "keptJournals": {
         "aside": {
             "title": "Vos dernières modifications manquent peut-être",

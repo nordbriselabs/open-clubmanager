@@ -130,6 +130,49 @@ export const onDatabaseTooNew = (listener: DatabaseTooNewListener): (() => void)
  */
 export const resetDatabaseTooNew = () => setDatabaseTooNew(false);
 
+/**
+ * Error code of the server when the setup is done, but there is no database
+ * file at the saved path, for example because its drive is not connected. 503
+ * on data requests; 409 when the same path is saved again or a backup is
+ * restored without `confirmMissing`, and nothing was created then.
+ */
+export const DATABASE_FILE_MISSING = 'DATABASE_FILE_MISSING';
+
+/** Reports whether an API error carries the code DATABASE_FILE_MISSING. */
+export const isDatabaseFileMissing = (error: unknown): boolean => {
+    const data = (error as AxiosError<{ code?: string }> | undefined)?.response?.data;
+    return typeof data === 'object' && data !== null && data.code === DATABASE_FILE_MISSING;
+};
+
+type DatabaseFileMissingListener = (missing: boolean) => void;
+const databaseFileMissingListeners = new Set<DatabaseFileMissingListener>();
+let databaseFileMissingSeen = false;
+
+const setDatabaseFileMissing = (missing: boolean) => {
+    if (databaseFileMissingSeen === missing) return;
+    databaseFileMissingSeen = missing;
+    databaseFileMissingListeners.forEach((listener) => listener(missing));
+};
+
+/**
+ * Subscribes to whether the server reports that the database file is missing
+ * at the saved path. The listener is called at once with the current state
+ * and again whenever it changes.
+ */
+export const onDatabaseFileMissing = (listener: DatabaseFileMissingListener): (() => void) => {
+    databaseFileMissingListeners.add(listener);
+    listener(databaseFileMissingSeen);
+    return () => {
+        databaseFileMissingListeners.delete(listener);
+    };
+};
+
+/**
+ * Clears the DATABASE_FILE_MISSING state once a database is open: after
+ * choosing a database in the settings or restoring a backup.
+ */
+export const resetDatabaseFileMissing = () => setDatabaseFileMissing(false);
+
 api.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
@@ -139,6 +182,11 @@ api.interceptors.response.use(
         // refuses switching to another database and is shown where it occurs.
         if (error.response?.status === 503 && isDatabaseTooNew(error)) {
             setDatabaseTooNew(true);
+        }
+        // The same for a missing database file: a 409 only refuses creating
+        // one unasked and is answered by a question where it occurs.
+        if (error.response?.status === 503 && isDatabaseFileMissing(error)) {
+            setDatabaseFileMissing(true);
         }
 
         const originalRequest = error.config as RetryAxiosRequestConfig | undefined;

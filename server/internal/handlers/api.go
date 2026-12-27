@@ -128,7 +128,9 @@ func writeDatabaseTooNew(w http.ResponseWriter, status int) {
 
 // requireStore returns the active store, or writes a 503 error and returns
 // false when no database is open. If the database is from a newer app
-// version, the error carries the code DATABASE_TOO_NEW.
+// version, the error carries the code DATABASE_TOO_NEW. If the setup is done
+// and the file at the saved path is missing, without another known cause, it
+// carries DATABASE_FILE_MISSING (missing.go).
 func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
 	a.dbMu.RLock()
 	st, openErr := a.st, a.openErr
@@ -136,6 +138,11 @@ func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
 	if st == nil {
 		if errors.Is(openErr, dbpkg.ErrSchemaTooNew) {
 			writeDatabaseTooNew(w, http.StatusServiceUnavailable)
+			return nil, false
+		}
+		if openErr == nil && a.savedDatabaseMissing() {
+			writeDatabaseFileMissing(w, http.StatusServiceUnavailable,
+				"database file not found at the saved path; is the drive it is on connected?")
 			return nil, false
 		}
 		writeJSON(w, http.StatusServiceUnavailable, openapi.ErrorResponse{Error: "database not configured yet"})
@@ -250,7 +257,7 @@ func (a *API) ConfigureSetupDatabase(w http.ResponseWriter, r *http.Request) {
 	if req.DatabaseUrl != nil && *req.DatabaseUrl != "" {
 		path = *req.DatabaseUrl
 	}
-	if !a.switchDatabase(w, r, path) {
+	if !a.switchDatabase(w, r, path, req.ConfirmMissing != nil && *req.ConfirmMissing) {
 		return
 	}
 
@@ -293,7 +300,11 @@ const defaultDatabasePath = "./clubmanager.db"
 // databases do not fit together (club.ErrSwitchUnsafe), it answers 409
 // DATABASE_SWITCH_SYNC_UNSAFE and changes nothing either. The pause ends when
 // the switch is done, whether it succeeded or not.
-func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string) bool {
+//
+// After the setup, a database is created at the saved path, whose file is
+// missing, only with confirmMissing; without it the answer is 409
+// DATABASE_FILE_MISSING and nothing was created (missing.go).
+func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string, confirmMissing bool) bool {
 	a.passwordMu.Lock()
 	defer a.passwordMu.Unlock()
 	pauseCtx, cancel := context.WithTimeout(r.Context(), switchPauseTimeout)
@@ -305,9 +316,13 @@ func (a *API) switchDatabase(w http.ResponseWriter, r *http.Request, path string
 		return false
 	}
 	defer resume()
-	err = a.openDatabase(r.Context(), path)
+	err = a.openDatabase(r.Context(), path, confirmMissing)
 	if err == nil {
 		return true
+	}
+	if errors.Is(err, errDatabaseFileMissing) {
+		refuseMissing(w, "switch database")
+		return false
 	}
 	// The answer below names the path, the log only the file: the directory
 	// usually holds the user's name.
@@ -505,7 +520,7 @@ func (a *API) UpdateDatabaseSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "a database path is required"})
 		return
 	}
-	if !a.switchDatabase(w, r, req.DatabaseUrl) {
+	if !a.switchDatabase(w, r, req.DatabaseUrl, req.ConfirmMissing != nil && *req.ConfirmMissing) {
 		return
 	}
 	writeJSON(w, http.StatusOK, openapi.ConfigureDatabaseResponse{
@@ -524,7 +539,7 @@ func (a *API) SetDbPath(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
 	}
-	if !a.switchDatabase(w, r, req.DbPath) {
+	if !a.switchDatabase(w, r, req.DbPath, req.ConfirmMissing != nil && *req.ConfirmMissing) {
 		return
 	}
 	dbPath := req.DbPath

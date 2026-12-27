@@ -22,7 +22,13 @@ import {isAxiosError} from 'axios';
 import {apppreference, userpreference} from "../../lib/preferences";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {getDatabaseSettings, saveDatabaseSettings} from "../../api/settings";
-import {DATABASE_SWITCH_SYNC_UNSAFE, isDatabaseTooNew, onDatabaseTooNew} from "../../api/api";
+import {
+    DATABASE_SWITCH_SYNC_UNSAFE,
+    isDatabaseFileMissing,
+    isDatabaseTooNew,
+    onDatabaseFileMissing,
+    onDatabaseTooNew,
+} from "../../api/api";
 import {validatePath} from "../../api/validation";
 import {createBackup, restoreBackup, type PreRestoreCopy} from "../../api/backup";
 import PageHeader from "../../components/common/PageHeader";
@@ -85,6 +91,14 @@ export function Settings() {
     const [databaseTooNew, setDatabaseTooNew] = useState(false);
     useEffect(() => onDatabaseTooNew(setDatabaseTooNew), []);
 
+    // There is no database file at the saved path (DATABASE_FILE_MISSING).
+    const [databaseFileMissing, setDatabaseFileMissing] = useState(false);
+    useEffect(() => onDatabaseFileMissing(setDatabaseFileMissing), []);
+    // The server refused to create a database there unasked. The dialog asks
+    // for what was refused; the kind stays while the dialog closes.
+    const [missingConfirmOpen, setMissingConfirmOpen] = useState(false);
+    const [missingConfirmKind, setMissingConfirmKind] = useState<'save' | 'restore'>('save');
+
     const languageCodes = Object.keys(i18n.services.resourceStore.data);
 
     useEffect(() => {
@@ -94,16 +108,22 @@ export function Settings() {
 
     }, []);
 
-    const saveSettings = () => {
+    const saveSettings = (confirmMissing = false) => {
         userpreference?.set('1', 'language', language); // TODO: use userID as soon as we have auth
         i18n.changeLanguage(language);
         apppreference.set('DATABASE_URL', dbPath);
-        saveDatabaseSettings({ mode: 'sqlite-local', databaseUrl: dbPath }).then(() => {
+        saveDatabaseSettings({ mode: 'sqlite-local', databaseUrl: dbPath }, { confirmMissing }).then(() => {
             setSnackBarState({
                 open: true,
                 message: t("settings.labels.saveSuccess")
             });
         }, (error: unknown) => {
+            if (isDatabaseFileMissing(error)) {
+                // Nothing was created. Ask before trying again.
+                setMissingConfirmKind('save');
+                setMissingConfirmOpen(true);
+                return;
+            }
             setSnackBarState({
                 open: true,
                 message: t(saveErrorKey(error))
@@ -144,17 +164,24 @@ export function Settings() {
         }
     };
 
-    const handleRestoreConfirm = async () => {
-        if (!pendingRestoreFile) return;
-        setConfirmOpen(false);
+    const runRestore = async (file: File, confirmMissing: boolean) => {
         setRestoreLoading(true);
         setPreRestoreCopy(null);
+        // The chosen file is kept while the user is asked about a missing database.
+        let asking = false;
         try {
-            const result = await restoreBackup(pendingRestoreFile);
+            const result = await restoreBackup(file, { confirmMissing });
             setPreRestoreCopy(result.preRestoreCopy ?? null);
             setSnackBarState({ open: true, message: t("settings.backup.restoreSuccess") });
             void refreshCollab();
         } catch (e) {
+            if (isDatabaseFileMissing(e)) {
+                // Nothing was written. Ask before trying again.
+                asking = true;
+                setMissingConfirmKind('restore');
+                setMissingConfirmOpen(true);
+                return;
+            }
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
             const message = code && RESTORE_ERROR_CODES.includes(code)
                 ? t(`settings.backup.restoreErrors.${code}`)
@@ -162,7 +189,27 @@ export function Settings() {
             setSnackBarState({ open: true, message });
         } finally {
             setRestoreLoading(false);
-            setPendingRestoreFile(null);
+            if (!asking) setPendingRestoreFile(null);
+        }
+    };
+
+    const handleRestoreConfirm = () => {
+        if (!pendingRestoreFile) return;
+        setConfirmOpen(false);
+        void runRestore(pendingRestoreFile, false);
+    };
+
+    const cancelMissingConfirm = () => {
+        setMissingConfirmOpen(false);
+        setPendingRestoreFile(null);
+    };
+
+    const handleMissingConfirm = () => {
+        setMissingConfirmOpen(false);
+        if (missingConfirmKind === 'save') {
+            saveSettings(true);
+        } else if (pendingRestoreFile) {
+            void runRestore(pendingRestoreFile, true);
         }
     };
 
@@ -179,6 +226,9 @@ export function Settings() {
 
             {databaseTooNew && (
                 <Alert severity="warning" sx={{mb: 2}}>{t("databaseTooNew.settingsHint")}</Alert>
+            )}
+            {databaseFileMissing && (
+                <Alert severity="warning" sx={{mb: 2}}>{t("databaseFileMissing.settingsHint")}</Alert>
             )}
 
             <Paper sx={{
@@ -226,7 +276,7 @@ export function Settings() {
                 </TextField>
             </Paper>
 
-            <Button variant="contained" onClick={saveSettings} sx={{mt: 2}}>
+            <Button variant="contained" onClick={() => saveSettings()} sx={{mt: 2}}>
                 {t("buttons.save")}
             </Button>
 
@@ -341,6 +391,37 @@ export function Settings() {
                     </Button>
                     <Button onClick={handleRestoreConfirm} color="error" variant="contained">
                         {t("settings.backup.confirmButton")}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* ── No database file at the saved path: ask before creating one ── */}
+            <Dialog
+                open={missingConfirmOpen}
+                onClose={cancelMissingConfirm}
+                aria-labelledby="database-file-missing-confirm-title"
+            >
+                <DialogTitle id="database-file-missing-confirm-title">
+                    {t("databaseFileMissing.confirm.title")}
+                </DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        {t("databaseFileMissing.confirm.safe")}
+                    </DialogContentText>
+                    <DialogContentText sx={{mt: 2}}>
+                        {missingConfirmKind === 'save'
+                            ? t("databaseFileMissing.confirm.saveRisk")
+                            : t("databaseFileMissing.confirm.restoreRisk")}
+                    </DialogContentText>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={cancelMissingConfirm} variant="contained" autoFocus>
+                        {t("buttons.abort")}
+                    </Button>
+                    <Button onClick={handleMissingConfirm} color="error">
+                        {missingConfirmKind === 'save'
+                            ? t("databaseFileMissing.confirm.saveButton")
+                            : t("databaseFileMissing.confirm.restoreButton")}
                     </Button>
                 </DialogActions>
             </Dialog>

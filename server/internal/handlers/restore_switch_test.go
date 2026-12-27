@@ -57,7 +57,7 @@ func TestRestoreRefusesWhenDatabaseWasSwitched(t *testing.T) {
 	beforeRestorePause = func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v2/settings/set-db-path", nil)
-		if !e.api.switchDatabase(rec, req, other) {
+		if !e.api.switchDatabase(rec, req, other, false) {
 			t.Errorf("switch in the restore window: %d %s", rec.Code, rec.Body)
 		}
 		oldBytes = readFile(t, e.dbPath)

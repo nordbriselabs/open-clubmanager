@@ -142,7 +142,7 @@ func TestSwitchDatabaseLogsNoDirectory(t *testing.T) {
 			logs := captureLog(t)
 
 			rec := httptest.NewRecorder()
-			if e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/api/v2/settings/set-db-path", nil), path) {
+			if e.api.switchDatabase(rec, httptest.NewRequest(http.MethodPost, "/api/v2/settings/set-db-path", nil), path, false) {
 				t.Fatal("switched to a file that is no database")
 			}
 			if rec.Code != http.StatusInternalServerError {

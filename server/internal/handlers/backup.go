@@ -146,6 +146,9 @@ func backupTooLarge() *restoreFailure {
 // If journal files are aside that no start could keep with a copy of the
 // database, and this fails again, it answers 500 RESTORE_JOURNAL_NOT_KEPT and
 // changes nothing (keepUnstampedJournals).
+// If the setup is done, no database is open and the file at the saved path is
+// missing, it answers 409 DATABASE_FILE_MISSING before it receives the upload
+// and writes nothing, unless the query has confirmMissing=true (missing.go).
 // Backups taken before the UUID schema are migrated on open.
 func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
@@ -163,6 +166,17 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dbPath := loc.Path
+
+	// Before the upload is received: a restore that is not confirmed writes
+	// nothing where the database file is missing, also no part of the backup.
+	confirmMissing := r.URL.Query().Get(confirmMissingParam) == "true"
+	a.dbMu.RLock()
+	closed := a.conn == nil
+	a.dbMu.RUnlock()
+	if closed && !confirmMissing && a.savedDatabaseMissing() {
+		refuseMissing(w, "restore")
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	archive, failure := receiveUpload(r, dbPath)
@@ -230,6 +244,13 @@ func (a *API) RestoreDatabase(w http.ResponseWriter, r *http.Request) {
 	if a.conn == nil {
 		if err := recoverMissing(configured); err != nil {
 			nothingChanged(err, configured).write(w)
+			return
+		}
+		// Again, now that nothing else changes the files: the database may
+		// have gone missing while the upload was checked. The deferred cleanup
+		// removes the staging files.
+		if !confirmMissing && a.savedDatabaseMissing() {
+			refuseMissing(w, "restore")
 			return
 		}
 	}
