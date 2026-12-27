@@ -67,11 +67,18 @@ Falscher Ordner? Mit **Beitritt abbrechen** ziehst du deine Anfrage zurück – 
 
 ## Frühere Daten zurückholen
 
-Hat der Beitritt die Vereinsdaten auf diesem Gerät schon ersetzt oder geleert, liegen deine früheren Daten in der Sicherung `…-vor-beitritt-….db` im Ordner der Datenbank. **Direkt einspielen lässt sie sich nicht:** [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) nimmt nur `.zip`-Dateien an. So machst du aus der Sicherung eine solche Datei:
+Hat der Beitritt die Vereinsdaten auf diesem Gerät schon ersetzt oder geleert, liegen deine früheren Daten in der Sicherung `…-vor-beitritt-….db` im Ordner der Datenbank. **Direkt einspielen lässt sie sich nicht:** [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) nimmt nur `.zip`-Dateien an.
+
+**Nach dem Einspielen ist dieses Gerät nicht mehr im Verein:** Die Sicherung stammt von vor dem Beitritt und enthält keinen Verein. Der Verein erfährt davon nichts. Kläre deshalb vorher:
+
+- **Die Beitrittsanfrage ist noch offen:** Wähle zuerst **Beitritt abbrechen**. Nach dem Einspielen geht das auf diesem Gerät nicht mehr, und die Anfrage bliebe im gemeinsamen Ordner liegen.
+- **Der Beitritt wurde schon bestätigt:** Das Gerät steht weiter in der Geräteliste des Vereins und bekommt weiter Schlüssel, bis ein Administrator es unter [Personen & Geräte](personen-geraete.md#gerat-entfernen) entfernt. Bitte den Vorstand darum.
+
+So machst du aus der Sicherung eine Datei, die sich einspielen lässt:
 
 1. Öffne den Ordner der Datenbank. Wo er liegt, steht in den Einstellungen unter [Datenbankpfad](../funktionen/einstellungen.md#datenbankpfad).
-2. **Kopiere** die Sicherung in einen anderen Ordner. Die Sicherung selbst bleibt unverändert liegen.
+2. **Kopiere** die Sicherung in einen anderen Ordner: **nicht** in den gemeinsamen Ordner und nicht in einen Cloud-Ordner, am besten auf ein verschlüsseltes Laufwerk. Die Kopie ist **nicht verschlüsselt**, ebenso die `.zip`-Datei aus Schritt 4. Die Sicherung selbst bleibt unverändert liegen.
 3. Benenne die Kopie in `clubmanager.db` um.
 4. Packe `clubmanager.db` in eine `.zip`-Datei, im Dateimanager meist per Rechtsklick. Die Datei muss direkt in der `.zip`-Datei liegen, nicht in einem Unterordner.
-5. Spiele die `.zip`-Datei in den Einstellungen ein, wie unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) beschrieben, und starte Open ClubManager neu. Dort steht auch, was das Einspielen ersetzt und was dabei für die Zusammenarbeit gilt.
-6. Stimmen deine Daten, lösche die Kopie und die `.zip`-Datei. Beide sind **nicht verschlüsselt** und enthalten alle Mitglieder- und Bankdaten.
+5. Spiele die `.zip`-Datei in den Einstellungen ein, wie unter [Sicherung einspielen](../funktionen/einstellungen.md#sicherung-einspielen) beschrieben, und starte Open ClubManager neu. Dort steht auch, was das Einspielen ersetzt und was dabei für die Zusammenarbeit gilt. Das Gerät ist danach nicht mehr im Verein (siehe oben).
+6. Stimmen deine Daten, lösche die Kopie und die `.zip`-Datei und leere den Papierkorb. Beide sind **nicht verschlüsselt** und enthalten alle Mitglieder- und Bankdaten.

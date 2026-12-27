@@ -67,11 +67,18 @@ Wrong folder? **Cancel joining** withdraws your request – on this screen or un
 
 ## Getting your earlier data back
 
-If joining has already replaced or cleared the club data on this device, your earlier data is in the backup `…-vor-beitritt-….db` in the folder of the database. **It cannot be restored as it is:** [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup) accepts `.zip` files only. This is how you turn the backup into such a file:
+If joining has already replaced or cleared the club data on this device, your earlier data is in the backup `…-vor-beitritt-….db` in the folder of the database. **It cannot be restored as it is:** [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup) accepts `.zip` files only.
+
+**After the restore this device is no longer in the club:** the backup is from before joining and holds no club. The club does not learn about this. So settle this first:
+
+- **The join request is still open:** choose **Cancel joining** first. After the restore this is no longer possible on this device, and the request would stay in the shared folder.
+- **Joining was already confirmed:** the device stays in the club's device list and keeps getting keys until an administrator removes it under [People & devices](personen-geraete.md#removing-a-device). Ask the board to do so.
+
+This is how you turn the backup into a file that can be restored:
 
 1. Open the folder of the database. The settings show where it is, under [Database path](../funktionen/einstellungen.md#database-path).
-2. **Copy** the backup to another folder. The backup itself stays where it is, unchanged.
+2. **Copy** the backup to another folder: **not** to the shared folder and not to a cloud folder, best to an encrypted drive. The copy is **not encrypted**, and neither is the `.zip` file from step 4. The backup itself stays where it is, unchanged.
 3. Rename the copy to `clubmanager.db`.
 4. Pack `clubmanager.db` into a `.zip` file, in most file managers with a right click. The file must be directly in the `.zip` file, not in a subfolder.
-5. Restore the `.zip` file in the settings as described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup), and restart Open ClubManager. That section also says what restoring replaces and what applies to collaboration.
-6. Once your data is right, delete the copy and the `.zip` file. Both are **not encrypted** and contain all member and bank data.
+5. Restore the `.zip` file in the settings as described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup), and restart Open ClubManager. That section also says what restoring replaces and what applies to collaboration. The device is no longer in the club afterwards (see above).
+6. Once your data is right, delete the copy and the `.zip` file and empty the trash. Both are **not encrypted** and contain all member and bank data.
