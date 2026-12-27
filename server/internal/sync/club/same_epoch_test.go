@@ -82,13 +82,17 @@ func (s *forkSetup) unchanged(before map[string]string) {
 }
 
 // sameEpoch lets a revoke b while c, which with d sees another state of the
-// folder, revokes e: both versions start epoch 2. It returns them.
-func sameEpoch(t *testing.T, theirs func(path string) bool) (s *forkSetup, d, e *node, x, y *acl.Version) {
+// folder, revokes e: both versions start epoch 2. It returns them. before is
+// called with d while all are still at the same version.
+func sameEpoch(t *testing.T, theirs func(path string) bool, before ...func(d *node)) (s *forkSetup, d, e *node, x, y *acl.Version) {
 	t.Helper()
 	s = newForkSetup(t)
 	d, e = s.joins(s.a, "d"), s.joins(s.a, "e")
 	for _, n := range []*node{s.a, s.b, s.c, d, e} {
 		n.refresh()
+	}
+	for _, fn := range before {
+		fn(d)
 	}
 	other := s.split(s.c, d)
 	var err error

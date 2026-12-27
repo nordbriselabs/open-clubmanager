@@ -806,6 +806,9 @@ func (c *Club) syncKeys(ctx context.Context, head *acl.Version, lost []*acl.Vers
 	if err := c.settleDrafts(ctx, head, lost); err != nil {
 		return err
 	}
+	if err := c.settleSpares(ctx, head, lost); err != nil {
+		return err
+	}
 	for _, s := range db.Scopes {
 		readable := head.Perm(c.dev.ID, s).CanRead()
 		for e := uint64(1); e <= head.Epochs[s]; e++ {

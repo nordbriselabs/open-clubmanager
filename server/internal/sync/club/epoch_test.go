@@ -438,7 +438,7 @@ func (s *forkSetup) withoutFinance(n *node) {
 func (n *node) financeKeys() int {
 	n.t.Helper()
 	sum := 0
-	for _, table := range []string{"sync_keys", "sync_key_drafts", "sync_key_files"} {
+	for _, table := range []string{"sync_keys", "sync_key_drafts", "sync_key_files", "sync_spare_keys"} {
 		sum += queryInt(n.t, n.conn, `SELECT COUNT(*) FROM `+table+` WHERE scope = 'finance'`)
 	}
 	return sum

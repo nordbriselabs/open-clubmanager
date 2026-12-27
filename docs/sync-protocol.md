@@ -676,7 +676,7 @@ In detail (issue #497):
   - **Reading own segments.** The device opens an own segment with the key of the
     selected chain. If that does not open it, or the device lacks it, it uses a
     key that `key_checks` of a version in `sync_acl_branches` commits to: from
-    `sync_keys` or `sync_key_drafts`, or from its own files under
+    `sync_keys`, `sync_key_drafts` or `sync_spare_keys`, or from its own files under
     `keys/<scope>/<epoch>/`. Such a key MUST NOT be used for segments of other
     devices or for writing, and it changes no verdict: whether a segment counts
     follows from the selected chain alone.
@@ -983,6 +983,27 @@ challenge and reveal as when cancelling
 or fixed challenge
 ([ADR 0006](adr/0006-safety-code-commitment.md), section 7). This is local
 behaviour only; files and formats do not change.
+
+**Keys of the same epoch after a restore** (issue #771). After a fork both
+databases can hold different keys of one epoch
+([§9](#9-scope-keys-and-epochs)). A restore MUST NOT overwrite either: the key
+the backup has may be the only copy, and the device's own segments may need it.
+
+- The key of the replaced database takes the place in `sync_keys`, and its draft
+  the one in `sync_key_drafts`. A different one of the backup moves from there to
+  `sync_spare_keys`, still encrypted for this device. Spare keys of both
+  databases are kept, however many there are. This is part of the carry-over: if
+  it fails, nothing changes.
+- On the next refresh the device checks the spare keys against the accepted ACL.
+  The one it commits to changes places with the one in `sync_keys`, so that the
+  key of whichever branch the root key selects is there without a file in the
+  folder. A key stored twice is deleted once.
+- A spare key that was a draft is deleted by the same rule as any draft if the
+  device may not read the scope ([§9](#9-scope-keys-and-epochs)).
+- All others stay until the device leaves the club. They serve only to read own
+  segments of a lost branch ([§8.3](#83-concurrent-acl-edits)).
+- When a new epoch starts, one for which a known version outside the accepted
+  chain commits to a spare key counts as used, as for a drafted key.
 
 **Reading own segments back** (issue #523). After a restore the positions of the
 device's own streams are those of the replaced database, but the restored data
@@ -1308,7 +1329,9 @@ the current database is then refused, and an older copy raised to them can use a
   and a wrong key for this epoch, and goes on with everything else. An epoch
   counts as used if a known version outside the accepted chain commits to the
   key the device drafted for it, even if the folder has no file there any more:
-  the device skips it and MUST NOT replace that draft with a new key.
+  the device skips it and MUST NOT replace that draft with a new key. A restore,
+  which has no folder at hand, keeps further keys on the device instead
+  ([§8.4](#84-rollback-protection)).
 - Writers MUST encrypt new segments with the current epoch from the newest
   ACL they know.
 - A segment encrypted with an older epoch is still accepted if its author was
@@ -3377,6 +3400,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
 | `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
+| `sync_spare_keys` | Wrapped scope keys a restore found no room for, because the replaced database holds another key of the same epoch, and whether each was a draft ([§8.4](#84-rollback-protection)) |
 | `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, the device itself where it kept the key of a skipped epoch back without such a record, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)) |
