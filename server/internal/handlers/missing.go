@@ -39,6 +39,23 @@ var errDatabaseFileMissing = errors.New("there is no database file at the saved 
 // name the same file here; a variable so tests can set it.
 var namesFoldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
+// ErrEmptyWithJournal: the file at the database path is empty, but a journal
+// file is next to it. Whose journal that is cannot be told, and SQLite would
+// delete it, so no database may be opened there.
+var ErrEmptyWithJournal = errors.New("the database file is empty, but there is a journal file next to it")
+
+// DatabaseExists reports whether there is a database at the configured path, or
+// at its target if it is a link. An empty file is none (databaseExists). The
+// start and the requests share this check, so that neither makes a database of
+// a file the other calls missing (#785). It changes nothing.
+func DatabaseExists(configured string) (bool, error) {
+	loc, err := dbpkg.Locate(configured)
+	if err != nil {
+		return false, err
+	}
+	return databaseExists(loc.Path)
+}
+
 // savedDatabaseMissing reports whether the setup is done and there is no
 // database at the saved path, which may be a link to it. It is not missing
 // while a cut-off restore has the previous one aside, which is moved back

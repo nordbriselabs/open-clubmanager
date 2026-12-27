@@ -220,8 +220,8 @@ func (a *API) GetSystemMeta(w http.ResponseWriter, _ *http.Request) {
 func (a *API) GetSetupStatus(w http.ResponseWriter, _ *http.Request) {
 	databaseConfigured := false
 	if path := a.databasePath(); path != "" {
-		_, err := os.Stat(dbpkg.CleanPath(path))
-		databaseConfigured = err == nil
+		there, err := DatabaseExists(path)
+		databaseConfigured = err == nil && there
 	}
 
 	// Setup is done once the admin exists. A missing database is then fixed by

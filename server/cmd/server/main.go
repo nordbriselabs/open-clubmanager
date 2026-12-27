@@ -82,8 +82,9 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 	defer listener.release()
 
 	// Open the database if already configured (e.g. on subsequent launches).
-	// A missing file is not created here so that the first-run setup decides
-	// where the database lives.
+	// A missing file is not created here, and an empty one not filled, so that
+	// the first-run setup decides where the database lives, and later the user
+	// (handlers.DatabaseExists).
 	var conn *sql.DB
 	var openErr error
 	if cfg.DatabasePath != "" {
@@ -106,10 +107,16 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 			// The database is there, under the name an earlier version used.
 			log.Printf("warning: the database stays closed: %v", misplaced)
 			openErr = misplaced
-		} else if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
+		} else if there, existsErr := handlers.DatabaseExists(sqlitePath); errors.Is(existsErr, handlers.ErrEmptyWithJournal) {
+			// Not a missing file: the journal may hold changes, and opening
+			// the database would delete it.
+			log.Printf("warning: sqlite database %s stays closed: %v", logsafe.Path(sqlitePath), handlers.LogErr(existsErr, sqlitePath))
+			openErr = existsErr
+		} else if existsErr != nil {
+			log.Printf("warning: failed to stat sqlite database %s: %v", logsafe.Path(sqlitePath), logsafe.ErrWithoutFiles(existsErr, sqlitePath))
+		} else if !there {
+			// Nothing there, or only an empty file, which stays as it is.
 			log.Printf("warning: sqlite database %s is missing; skipping auto-open to force setup", logsafe.Path(sqlitePath))
-		} else if statErr != nil {
-			log.Printf("warning: failed to stat sqlite database %s: %v", logsafe.Path(sqlitePath), logsafe.ErrWithoutFiles(statErr, sqlitePath))
 		} else if opened, dbErr := dbpkg.Open(context.Background(), sqlitePath); dbErr != nil {
 			// A database from a newer app version stays closed and unchanged;
 			// the API then answers DATABASE_TOO_NEW.
