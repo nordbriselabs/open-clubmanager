@@ -99,7 +99,9 @@ func TestCopyGoesIfClearingIsCancelled(t *testing.T) {
 	if err := room(ctx); !errors.Is(err, context.Canceled) || !errors.Is(err, club.ErrNotCleared) {
 		t.Fatalf("error %v", err)
 	}
-	done()
+	if err := done(context.Canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v", err)
+	}
 	if got := n.count(t, `SELECT COUNT(*) FROM members`); got != 1 {
 		t.Errorf("%d members", got)
 	}
