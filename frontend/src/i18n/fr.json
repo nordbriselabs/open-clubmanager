@@ -75,7 +75,8 @@
             "cause": "Le serveur d'Open ClubManager sur cet ordinateur (port {{port}}) ne répond pas. Il est peut-être encore en train de démarrer, ou il s'est arrêté.",
             "next": "Patientez un instant. Si le message reste affiché, fermez Open ClubManager et relancez-le. Si cela ne suffit pas, redémarrez l'ordinateur."
         },
-        "retry": "Open ClubManager continue de vérifier. Dès que son propre serveur répond, ce message disparaît de lui-même."
+        "retry": "Open ClubManager continue de vérifier. Dès que son propre serveur répond, ce message disparaît de lui-même.",
+        "notSent": "Open ClubManager n'a pas pu joindre son serveur sur cet ordinateur. Rien n'a été envoyé. Veuillez réessayer."
     },
     "databaseTooNew": {
         "title": "Veuillez mettre à jour Open ClubManager",

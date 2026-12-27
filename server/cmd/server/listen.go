@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// shutdownTimeout is how long running requests may take to finish after
-	// the app was asked to end.
+	// shutdownTimeout is how long running requests and the background sync
+	// may take together to finish after the app was asked to end.
 	shutdownTimeout = 15 * time.Second
 
 	// portWait is how long a start waits for a port in use: after a quick

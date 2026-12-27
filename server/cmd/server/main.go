@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -38,9 +39,38 @@ func main() {
 	}
 }
 
+// backgroundFunc is work that runs next to the requests until ctx ends.
+type backgroundFunc func(ctx context.Context, api *handlers.API)
+
+// backgroundSync refreshes the collaboration club (spec §18.2).
+func backgroundSync(ctx context.Context, api *handlers.API) {
+	api.Collab().Run(ctx)
+}
+
+// waitForBackground returns once the background work has ended, which done
+// reports, or with an error when ctx ends first.
+func waitForBackground(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("the background sync did not end in time: %w", ctx.Err())
+	}
+}
+
 // run starts the server and returns after a shutdown signal on stop, or with
 // an error if the port stays in use for wait or load fails.
 func run(load func() (config.Config, error), wait time.Duration, stop chan os.Signal) error {
+	return serve(load, wait, stop, backgroundSync)
+}
+
+// serve is run with the background work to start; tests replace it.
+func serve(load func() (config.Config, error), wait time.Duration, stop chan os.Signal, background backgroundFunc) error {
 	// Take the port before touching any database file and give it back last:
 	// a second instance started by accident ends here, so it cannot undo or
 	// clean up a restore the first one is working on. Requests that arrive
@@ -272,9 +302,13 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 	router.Get("/api/v2/statistics/charts", bearerAuthRequired(jwtAuth, api.GetStatisticsCharts))
 
 	// Refresh the collaboration club in the background (spec §18.2).
-	collabCtx, stopCollab := context.WithCancel(context.Background())
-	defer stopCollab()
-	go api.Collab().Run(collabCtx)
+	backgroundCtx, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
+	backgroundDone := make(chan struct{})
+	go func() {
+		defer close(backgroundDone)
+		background(backgroundCtx, api)
+	}()
 
 	srv := &http.Server{
 		Handler:           router,
@@ -291,12 +325,23 @@ func run(load func() (config.Config, error), wait time.Duration, stop chan os.Si
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
+	// Requests and the background sync share one time limit, so a start that
+	// waits for the port (portWait) still outlasts the shutdown.
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
+	// The sync is asked to end first, so it winds down while requests finish.
+	stopBackground()
 	if err := srv.Shutdown(ctx); err != nil {
 		// Ends the process at once: a request may still be changing files, so
 		// the port must not become free before that.
+		log.Fatalf("graceful shutdown failed: %v", err)
+	}
+	// Only now the database is closed and the port given back (the deferred
+	// calls above): until here the sync may still read and write.
+	if err := waitForBackground(ctx, backgroundDone); err != nil {
+		// As above: the sync may still be changing files, so the process ends
+		// at once instead of closing the database under it.
 		log.Fatalf("graceful shutdown failed: %v", err)
 	}
 	return nil

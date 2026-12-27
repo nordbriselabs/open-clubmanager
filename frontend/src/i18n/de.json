@@ -75,7 +75,8 @@
             "cause": "Der Server von Open ClubManager auf diesem Computer (Port {{port}}) antwortet nicht. Vielleicht startet er noch, oder er wurde beendet.",
             "next": "Warte einen Moment. Bleibt die Meldung, beende Open ClubManager und starte es neu. Hilft das nicht, starte den Computer neu."
         },
-        "retry": "Open ClubManager prüft weiter. Sobald der eigene Server antwortet, verschwindet diese Meldung von selbst."
+        "retry": "Open ClubManager prüft weiter. Sobald der eigene Server antwortet, verschwindet diese Meldung von selbst.",
+        "notSent": "Open ClubManager hat seinen Server auf diesem Computer nicht erreicht. Es wurde nichts gesendet. Bitte versuch es noch einmal."
     },
     "databaseTooNew": {
         "title": "Bitte aktualisiere Open ClubManager",

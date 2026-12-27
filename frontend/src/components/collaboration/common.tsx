@@ -14,6 +14,7 @@ import { isAxiosError } from 'axios';
 import RadioButtonCheckedIcon from '@mui/icons-material/RadioButtonChecked';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { AREAS, AreaPermission, AreaPermissions, ClubRole, CollaborationError, KeyHolder, SCOPE_AREAS } from '../../api/collaboration';
+import { NotOwnServerError } from '../../api/ownServer';
 import { useLockedText } from '../../hooks/useCollaborationAccess';
 
 /** Names of data areas as the API lists them; one this app does not know shows its id. */
@@ -77,6 +78,8 @@ export function useErrorText(): (e: unknown) => string {
         return t('collaboration.errors.default', { message: e.message });
     };
     return (e: unknown) => {
+        // The request was not sent; the message of the error itself is English only.
+        if (e instanceof NotOwnServerError) return t('ownServer.notSent');
         if (e instanceof CollaborationError) {
             if (e.code === 'LOCKED') return lockedText;
             // Another computer may not know that the failed change left keys behind, so the person has to.
