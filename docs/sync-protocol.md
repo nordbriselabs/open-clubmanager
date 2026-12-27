@@ -755,10 +755,13 @@ In detail (issue #497):
     Limits: what the change set in these columns is lost, unless a void segment
     still holds it (next but one point). If nobody has another value, the row
     exists with the erased one, also if the purge does not count, until somebody
-    enters it anew. The erased value overwrites an older one if the device does not
-    know of it when it sends: the change was not read in yet, or the row came with
-    a snapshot and the clocks of its author were replaced by this change or by the
-    purge. That only shows if the purge does not count. As long as the device may
+    enters it anew. The erased value overwrites an older one if the device cannot
+    tell when it sends that the older one counts: the change was not read in yet, or
+    the row came with a snapshot and its author is revoked, or the author's clocks
+    were replaced by this change or by the purge. That only shows if the purge does
+    not count. If the sending device has the row itself, it MUST apply the change to
+    it with the erased values when it sends them, by the normal field rules, so that
+    it ends up with the same value as the others. As long as the device may
     not write, or is never used again, the row stays missing on the others and a
     purge that counts waits there; a row somebody makes anew with that key is then
     erased at once.

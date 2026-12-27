@@ -288,7 +288,8 @@ func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op, foreign bool) boo
 //
 // Without a proof the erased value can still overwrite an older one: of a change
 // that was not read in yet, or of a snapshot row whose clocks tell nothing any more
-// (replaced by this op or by the purge).
+// (replaced by this op or by the purge, or of a revoked device). The caller has to
+// apply the completed o here too, or this device would keep that older value.
 func CompleteInsert(ctx context.Context, tx *sql.Tx, o *op.Op, revoked map[string]uint64) (bool, error) {
 	if _, ok := db.SyncedTable(o.T); !ok || o.Purge != nil {
 		return false, nil

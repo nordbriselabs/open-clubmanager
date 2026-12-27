@@ -288,8 +288,10 @@ or from one whose changes do not count any more, and the purge would then wait f
 the row everywhere else for good. It is decided when the row is sent, since which
 changes count can change until then; if the other change stops counting later, the
 row is sent once more with the erased values and the same HLC. What remains: if the
-other change is not known yet or cannot be told from the clocks of a snapshot row,
-an older value is still overwritten if the purge does not count; and a row nobody
+other change is not known yet or cannot be told from the clocks of a snapshot row
+(also because its author is revoked: a clock does not name the segment, so it does
+not tell whether the change counts), an older value is still overwritten if the purge
+does not count, on the sending device too, which applies what it sends; and a row nobody
 else has a value of exists with the empty one. While the device may not send it, a
 purge that counts waits on the others, and erases a row made anew at once. After an
 own purge the erased values stay as described above.

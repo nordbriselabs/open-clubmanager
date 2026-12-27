@@ -145,13 +145,18 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 // that a purge took, unless a change of another device makes the row
 // (replica.CompleteInsert). It is decided only now: which changes count may have
 // changed since the purge was applied. A change of a device revoked in head counts
-// only up to its cutoff, also if the rebuild for that is still due. The copy of the
-// change that waits here for its row gets the columns too, for the next retry.
+// only up to its cutoff, also if the rebuild for that is still due.
+//
+// This device has to end up with what the others get. The copy of the change that
+// waits here for its row gets the columns too, for the next retry. A row that exists,
+// though nothing proves it, takes the erased values at once by the usual rules: only
+// where the change is newer, and not where a purge counts.
 func (e *Engine) completeInserts(ctx context.Context, tx *sql.Tx, head *acl.Version, b *batch) error {
 	revoked, err := revokedUpTo(ctx, tx, head, b.scope)
 	if err != nil {
 		return err
 	}
+	a := replica.NewApplier(ctx, tx)
 	for i := range b.entries {
 		en := &b.entries[i]
 		done, err := replica.CompleteInsert(ctx, tx, &en.op, revoked)
@@ -169,8 +174,18 @@ func (e *Engine) completeInserts(ctx context.Context, tx *sql.Tx, head *acl.Vers
 		if err := replica.ReducePending(ctx, tx, b.scope, e.self(), en.op); err != nil {
 			return err
 		}
+		exists, err := replica.HasRow(ctx, tx, en.op.T, op.EncodePK(en.op.PK))
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := applyOwn(ctx, tx, a, b.scope, replica.FromOp(en.op, en.clockEpoch, e.self())); err != nil {
+			return err
+		}
 	}
-	return nil
+	return a.Finish()
 }
 
 // requeueInserts puts new rows back into the outbox that were sent without the

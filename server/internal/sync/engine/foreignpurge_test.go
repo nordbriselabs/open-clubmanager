@@ -267,6 +267,60 @@ func TestForeignPurgeOfRowOfRevokedDevice(t *testing.T) {
 	}
 }
 
+// d knows c's row only from a snapshot, and c is revoked meanwhile: its clocks do not
+// tell that the row counts, so d sends an empty value. d has the row all the same,
+// and must take that value itself, or it would keep c's while all others lose it. If
+// the erasure counts, it has replaced the clocks, and d's change must not undo it.
+func TestForeignPurgeOfSnapshotRow(t *testing.T) {
+	for name, counts := range map[string]bool{"erasure on a lost branch": false, "erasure counts": true} {
+		t.Run(name, func(t *testing.T) {
+			openPurgeGate(t)
+			s := newBranchClub(t, acl.RoleSecretary)
+			member := s.a.former(2, "Musterfrau")
+			syncAll(s.a, s.b, s.c, s.d)
+			s.c.adjust(member, 5)
+			syncAll(s.c, s.a, s.b)
+			// As after a snapshot: the row and its clocks, but not the change.
+			forget := func() { s.d.exec(`DELETE FROM sync_history WHERE device_id = ?`, s.c.dev.ID) }
+			s.d.adjust(member, 7)
+			lose := s.erasedByOther(member, false, acl.RoleTreasurer)
+			forget()
+			deleted := 1
+			if !counts {
+				deleted = 0
+				lose()
+				s.a.lowerRole(s.d, acl.RoleCoach) // it may not send its change yet
+				syncAll(s.d, s.a, s.b)
+				forget()
+				if _, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
+					t.Fatal(err)
+				}
+				syncAll(s.d, s.a, s.b)
+				wantCount(t, 1, []*node{s.a, s.b, s.d}, hasYears, member, 5)
+				s.role(s.d, acl.RoleSecretary)
+			}
+			for range 2 {
+				syncAll(s.d, s.a, s.b)
+			}
+
+			wantCount(t, 1, []*node{s.a, s.b, s.d}, hasYears, member, 0)
+			nodes := []*node{s.a, s.d} // b keeps its deletion, which it may not send
+			wantCount(t, deleted, nodes, `SELECT COUNT(*) FROM member_membership WHERE member_id = ? AND deleted_at IS NOT NULL`, member)
+			wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
+			wantCount(t, 0, []*node{s.d}, `SELECT COUNT(*) FROM sync_outbox`)
+			converged(t, nil, nodes...)
+			if counts {
+				return
+			}
+
+			s.a.adjust(member, 9)
+			syncAll(s.a, s.b, s.d)
+			wantCount(t, 1, nodes, hasYears, member, 9)
+			converged(t, nil, nodes...)
+		})
+	}
+}
+
 // The limit of ADR 0010, section 2: b and d made the row only on the branch that
 // lost, and the erasure does not count. Nobody has a value of it, so d makes it with
 // the empty one: nothing waits for good, and a new entry replaces it.
