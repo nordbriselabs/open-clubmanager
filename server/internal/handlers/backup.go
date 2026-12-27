@@ -661,10 +661,8 @@ func removeRestoreStagingAt(dbPath string, keep func(path string) bool) {
 	if err != nil {
 		return
 	}
-	prefix := base + ".restore-"
 	for _, e := range entries {
-		rest, ok := strings.CutPrefix(e.Name(), prefix)
-		staging := ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' && !e.IsDir()
+		staging := !e.IsDir() && isStagingName(base, e.Name())
 		if !staging && !(e.Type().IsRegular() && isUnfinishedRestoredBackup(dbPath, e.Name())) {
 			continue
 		}
@@ -678,6 +676,25 @@ func removeRestoreStagingAt(dbPath string, keep func(path string) bool) {
 		}
 		log.Printf("restore: removed leftover staging file %s", e.Name())
 	}
+}
+
+// isStagingName reports whether name is exactly that of a staging file of the
+// database named base (os.CreateTemp with ".restore-*"), or of one of its journal
+// files. A name that goes on after the digits belongs to something else: a link
+// may be called "club.db.restore-7", and "club.db.restore-7.restore-old" is then a
+// previous database set aside next to it.
+func isStagingName(base, name string) bool {
+	digits, ok := strings.CutPrefix(name, base+".restore-")
+	if !ok {
+		return false
+	}
+	for _, suffix := range dbFileSuffixes[1:] {
+		if main, ok := strings.CutSuffix(digits, suffix); ok {
+			digits = main
+			break
+		}
+	}
+	return digits != "" && strings.Trim(digits, "0123456789") == ""
 }
 
 // isUnfinishedRestoredBackup reports whether name is the temporary copy of a
