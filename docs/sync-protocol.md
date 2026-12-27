@@ -727,8 +727,8 @@ In detail (issue #497):
     applied, the scope is rebuilt without it as above. The other changes of the
     segment are sent, an ordinary deletion of the row among them. If a value the
     purge erased from the history cannot be read back from an own segment, nothing
-    changes and the scope waits. A change of the row sent before the purge is sent again in full. One that still waited
-    then has lost its purged columns ([§15.3](#153-erasure-gdpr) rule 5), so it
+    changes and the scope waits. A change of the row sent before the purge is sent
+    again in full. One that still waited then has lost its purged columns ([§15.3](#153-erasure-gdpr) rule 5), so it
     overwrites nothing with erased values, but what it set there is lost, also a
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
