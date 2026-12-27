@@ -278,15 +278,21 @@ the purge counts. If it is sent then, these values stay, also if the purge stops
 counting. If somebody
 else made a row with the same key on the selected branch (attendance, SEPA
 mandate, membership years), an older value there is overwritten.
-*(Refined during implementation, #747:)* not so after a purge by **another**
-device. That one had the row, so the others get it without this change, and in
-these tables the new row goes out without the purged columns, also if the purge
-counts. Nothing is overwritten then, and a change taken back from a void segment
-arrives in full once the purge stops counting. The price: if the row was made only
-on the lost branch, no value is left of it, and the rest of the change (keys and
-`created_at`) waits on every device until somebody makes the row anew. After an
-own purge the erased values stay, since there may be no other change that makes
-the row, and its tombstone would wait for good.
+*(Refined during implementation, #747:)* after a purge by **another** device a new
+row in these tables waits without these columns. It goes out without them only if a
+change of another device that counts is known to make the row. Nothing is
+overwritten then, and a change taken back from a void segment arrives in full once
+the purge stops counting. Otherwise it goes out with the erased values. That the
+author of the purge had the row is no proof: it may know it only from this device,
+or from one whose changes do not count any more, and the purge would then wait for
+the row everywhere else for good. It is decided when the row is sent, since which
+changes count can change until then; if the other change stops counting later, the
+row is sent once more with the erased values and the same HLC. What remains: if the
+other change is not known yet or cannot be told from the clocks of a snapshot row,
+an older value is still overwritten if the purge does not count; and a row nobody
+else has a value of exists with the empty one. While the device may not send it, a
+purge that counts waits on the others, and erases a row made anew at once. After an
+own purge the erased values stay as described above.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

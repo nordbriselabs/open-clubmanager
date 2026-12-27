@@ -481,6 +481,65 @@ func TestDropPurgedWithWaitingPurge(t *testing.T) {
 	}
 }
 
+// A new row gets the column a purge took back with the erased value, unless a change
+// of another device that counts is known to make the row.
+func TestCompleteInsert(t *testing.T) {
+	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
+	history := func(device, set string) string {
+		return `INSERT INTO sync_history (scope, device_id, seq, tbl, pk, clock_epoch, hlc, op) VALUES ('members.core', '` + device + `', 5,
+			'member_membership', '{"member_id":"m"}', 1, '1', '{"t":"member_membership","pk":{"member_id":"m"},"hlc":"1","set":` + set + `}')`
+	}
+	clock := func(device string, purged string) string {
+		return `INSERT INTO sync_field_clock (tbl, pk, col, hlc, device_id, clock_epoch, purged)
+			VALUES ('member_membership', '{"member_id":"m"}', 'years_adjust', '1', ` + device + `, 1, ` + purged + `)`
+	}
+	row, years := map[string]any{"member_id": "m", "created_at": "x"}, `{"member_id":"m","years_adjust":3}`
+	for name, c := range map[string]struct {
+		known   string // what the database holds
+		set     map[string]any
+		revoked map[string]uint64
+		want    bool
+	}{
+		"nothing known":             {set: row, want: true},
+		"other device":              {known: history(devB, years), set: row},
+		"other device, no value":    {known: history(devB, `{"member_id":"m"}`), set: row, want: true},
+		"own change":                {known: history(devA, years), set: row, want: true},
+		"revoked, up to the cutoff": {known: history(devB, years), set: row, revoked: map[string]uint64{devB: 5}},
+		"revoked, after the cutoff": {known: history(devB, years), set: row, revoked: map[string]uint64{devB: 4}, want: true},
+		"clock":                     {known: clock(`'`+devB+`'`, "0"), set: row},
+		"clock of a revoked device": {known: clock(`'`+devB+`'`, "0"), set: row, revoked: map[string]uint64{devB: 5}, want: true},
+		"clock of a purge":          {known: clock(`'`+devB+`'`, "1"), set: row, want: true},
+		"own clock":                 {known: clock(`'`+devA+`'`, "0"), set: row, want: true},
+		"clock from before sync":    {known: clock(`NULL`, "0"), set: row, want: true},
+		"no new row":                {set: map[string]any{"created_at": "x"}},
+		"complete":                  {set: map[string]any{"member_id": "m", "years_adjust": int64(7)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if c.known != "" {
+				if _, err := tx.Exec(c.known); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o := op.Op{T: "member_membership", PK: map[string]any{"member_id": "m"}, HLC: "2", Set: maps.Clone(c.set)}
+			want := maps.Clone(c.set)
+			if c.want {
+				want["years_adjust"] = int64(0)
+			}
+			if done, err := CompleteInsert(ctx, tx, &o, c.revoked); err != nil || done != c.want || !maps.Equal(o.Set, want) {
+				t.Errorf("%v, completed %v, %v", o.Set, done, err)
+			}
+		})
+	}
+}
+
 // A stored entry of the purged row that cannot be decoded fails the purge:
 // its values could not be erased, so nothing of the purge is written.
 func TestPurgeFailsOnUndecodableTraceOfItsRow(t *testing.T) {

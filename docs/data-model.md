@@ -283,7 +283,13 @@ A new row keeps the `NOT NULL` columns without a default, with the erased value,
 then has columns left. After a final erasure by another device it loses them too if
 the key of its table names other rows (`event_attendance`, `member_sepa_mandates`,
 `member_membership`): two devices can make the same row there, and an empty value
-would overwrite that of the other one. Keys and `created_at` are left and are sent.
+would overwrite that of the other one. Keys and `created_at` are left. When it is
+sent, it gets the columns back with the erased value, unless a change of another
+device that counts is known to make the row (`sync_history`, or the field clocks of
+a row from a snapshot). Without them the row would be missing on every other device
+and the erasure would wait for it. If that change stops counting after the row was
+sent without the columns, a new entry (0) sends it once more with the same HLC; it is
+told by the own change that waits for its row in `sync_pending`.
 
 While a purge waits for its row it counts as well. An own segment is read with the
 key of the chain, or else with one a lost branch commits to. No key will open it

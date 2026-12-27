@@ -144,9 +144,132 @@ func TestForeignPurgeOfUnsentRow(t *testing.T) {
 	}
 }
 
-// The limit of ADR 0010, section 2: b made the row only on the branch that lost, so
-// nobody has another value of it. What is left of d's change waits like one of any
-// missing row, and nobody gets an empty value. A new entry ends that.
+// The row exists only on the branch that lost: d made it, or c did too, which may
+// not write on the selected one. b is still an admin there and sends its erasure
+// again, which counts then. d has to make the row for everybody, or the erasure
+// waits for it on every other device for good. The value itself is lost.
+func TestForeignPurgeOfRowOnLostBranchOnly(t *testing.T) {
+	for name, by := range map[string]struct{ third, sent, later bool }{
+		"d alone":                         {},
+		"d alone, may write later":        {later: true},
+		"third device":                    {third: true},
+		"third device, d may write later": {third: true, later: true},
+		// d leaves the years out, as c's row counts there, and that segment goes on
+		// counting when c's does not.
+		"third device, sent on the branch": {third: true, sent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			openPurgeGate(t)
+			s := newBranchClub(t, acl.RoleSecretary)
+			member := s.b.former(2, "Musterfrau")
+			syncAll(s.b, s.a, s.d)
+			v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.follow(s.b, s.c, s.d)
+			s.d.adjust(member, 7)
+			if by.third {
+				s.c.adjust(member, 5)
+				syncAll(s.c, s.b)
+			} else {
+				syncAll(s.d, s.b)
+			}
+			s.b.erase(member, "Musterfrau")
+			s.b.sync()
+			if by.third {
+				s.d.receive()
+			}
+			if by.sent {
+				s.d.sync()
+				wantCount(t, 0, []*node{s.d}, `SELECT COUNT(*) FROM sync_outbox`)
+			}
+			s.choose([]*acl.Version{v}, func() (*acl.Version, error) {
+				// The first version is the one the segments of the lost branch name.
+				if by.third {
+					s.a.lowerRole(s.c, acl.RoleCoach)
+				}
+				if by.later {
+					s.a.lowerRole(s.d, acl.RoleCoach)
+				}
+				return s.unchanged()
+			})
+			if by.later {
+				syncAll(s.d, s.a, s.b)
+				s.d.sync()
+				if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE json_type(op, '$.set.years_adjust') IS NULL`); n != 1 {
+					t.Fatalf("outbox: %s", s.d.takenBack())
+				}
+				s.role(s.d, acl.RoleSecretary)
+			}
+			syncAll(s.d, s.a, s.b)
+
+			nodes := []*node{s.a, s.b, s.d}
+			wantCount(t, 1, nodes, `SELECT COUNT(*) FROM member_membership WHERE member_id = ? AND deleted_at IS NOT NULL`, member)
+			wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
+			wantCount(t, 0, []*node{s.d}, `SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 3`)
+			converged(t, nil, nodes...)
+		})
+	}
+}
+
+// d sent its row without the years, as c's row made it and b's erasure counts. Then
+// a revokes c, whose row does not count any more. d sends its own once more, with an
+// empty value, or b's erasure would wait for the row on every device. With taken set
+// a void segment holds the complete change, and an entry of the outbox names it.
+func TestForeignPurgeOfRowOfRevokedDevice(t *testing.T) {
+	for name, taken := range map[string]bool{"sent once": false, "taken back before": true} {
+		t.Run(name, func(t *testing.T) {
+			openPurgeGate(t)
+			s := newBranchClub(t, acl.RoleSecretary)
+			member := s.b.former(2, "Musterfrau")
+			syncAll(s.b, s.a, s.c, s.d)
+			if taken {
+				v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.follow(s.b, s.d)
+				s.d.adjust(member, 7)
+				s.d.sync()
+				s.choose([]*acl.Version{v}, func() (*acl.Version, error) { return s.a.lowerRole(s.d, acl.RoleCoach), nil })
+				syncAll(s.d, s.a, s.b)
+			} else {
+				s.d.adjust(member, 7)
+			}
+			s.c.adjust(member, 3)
+			syncAll(s.c, s.b)
+			s.b.erase(member, "Musterfrau")
+			s.b.sync()
+			s.d.receive()
+			if taken {
+				s.role(s.d, acl.RoleSecretary)
+			}
+			if rep := s.d.sync(); rep.Written != 1 || s.d.count(`SELECT COUNT(*) FROM sync_history WHERE device_id = ? AND tbl = 'member_membership' AND json_type(op, '$.set.years_adjust') IS NULL`, s.d.dev.ID) != 1 {
+				t.Fatalf("%d segments written, %s", rep.Written, s.d.rows(`SELECT op FROM sync_history`))
+			}
+			if _, err := s.a.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				syncAll(s.d, s.a, s.b)
+			}
+
+			nodes := []*node{s.a, s.b, s.d}
+			wantCount(t, 1, nodes, `SELECT COUNT(*) FROM member_membership WHERE member_id = ? AND deleted_at IS NOT NULL`, member)
+			wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
+			wantCount(t, 0, []*node{s.d}, `SELECT COUNT(*) FROM sync_outbox WHERE taken_back != 3`)
+			converged(t, nil, nodes...)
+			if rep := s.d.sync(); rep.Written != 0 {
+				t.Errorf("%d segments written again", rep.Written)
+			}
+		})
+	}
+}
+
+// The limit of ADR 0010, section 2: b and d made the row only on the branch that
+// lost, and the erasure does not count. Nobody has a value of it, so d makes it with
+// the empty one: nothing waits for good, and a new entry replaces it.
 func TestForeignPurgeOfRowNobodyElseHas(t *testing.T) {
 	openPurgeGate(t)
 	s := newBranchClub(t, acl.RoleCoach)
@@ -157,14 +280,13 @@ func TestForeignPurgeOfRowNobodyElseHas(t *testing.T) {
 	s.erasedByOther(member, false, acl.RoleTreasurer)()
 	syncAll(s.d, s.a, s.b)
 	nodes := []*node{s.a, s.d}
-	wantCount(t, 0, nodes, `SELECT COUNT(*) FROM member_membership`)
-	wantCount(t, 1, nodes, `SELECT COUNT(*) FROM sync_pending`)
+	wantCount(t, 1, nodes, hasYears, member, 0)
+	wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
 	converged(t, nil, nodes...)
 
 	s.a.adjust(member, 9)
 	syncAll(s.a, s.d)
 	wantCount(t, 1, nodes, hasYears, member, 9)
-	wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
 	converged(t, nil, nodes...)
 }
 

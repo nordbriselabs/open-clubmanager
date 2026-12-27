@@ -252,10 +252,12 @@ func purgedByOther(ctx context.Context, tx *sql.Tx, table, pkText string) (bool,
 //
 // An op that inserts its row keeps the columns the row cannot exist without
 // (Apply), with the erased value: otherwise it and every later change of the row
-// would wait on every device for good. Not so if another device made the purge
-// (foreign) of a row that others can make too (sharedKey): that device had the row,
-// so the others get it without this op, and there may be a value of theirs to
-// overwrite.
+// would wait on every device for good. If another device made the purge (foreign) of
+// a row that others can make too (sharedKey), there may be a value of theirs to
+// overwrite. The op loses these columns too then, which marks it for
+// CompleteInsert: whether the others get the row without it shows only when it is
+// sent. That the author of the purge had the row does not tell, as it may have had
+// it from this very op.
 func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op, foreign bool) bool {
 	insert := m.inserts(o) && !(foreign && m.sharedKey())
 	changed := false
@@ -274,6 +276,68 @@ func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op, foreign bool) boo
 		}
 	}
 	return changed
+}
+
+// CompleteInsert gives o, a change about to be sent, the columns back that its row
+// cannot exist without and that dropPurged took, with the erased value, and reports
+// whether it did. An insert lacks them for no other reason. It stays without them if
+// the row is proven to be made by a change of another device: an op in sync_history
+// that sets all these columns, or their field clocks, which may be all that is known
+// of a row from a snapshot. revoked maps each revoked device to its last segment that
+// counts; the clocks do not name the segment, so such a device's are no proof.
+//
+// Without a proof the erased value can still overwrite an older one: of a change
+// that was not read in yet, or of a snapshot row whose clocks tell nothing any more
+// (replaced by this op or by the purge).
+func CompleteInsert(ctx context.Context, tx *sql.Tx, o *op.Op, revoked map[string]uint64) (bool, error) {
+	if _, ok := db.SyncedTable(o.T); !ok || o.Purge != nil {
+		return false, nil
+	}
+	m, err := meta(ctx, tx, o.T)
+	if err != nil {
+		return false, err
+	}
+	if !m.inserts(o) {
+		return false, nil
+	}
+	var lacks []string
+	for _, c := range m.purgeable() {
+		if _, ok := o.Set[c]; !ok && m.columns[c].notNull && !m.columns[c].hasDefault {
+			lacks = append(lacks, c)
+		}
+	}
+	if len(lacks) == 0 {
+		return false, nil
+	}
+	cols, err := json.Marshal(lacks)
+	if err != nil {
+		return false, err
+	}
+	upTo, err := json.Marshal(revoked)
+	if err != nil {
+		return false, err
+	}
+	var made bool
+	err = tx.QueryRowContext(ctx,
+		`WITH self AS (SELECT COALESCE((SELECT device_id FROM sync_device WHERE id = 1), '') AS id),
+		      cols AS (SELECT value AS col FROM json_each(?3)),
+		      revoked AS (SELECT key AS id, value AS seq FROM json_each(?4) WHERE key IS NOT NULL)
+		 SELECT EXISTS (SELECT 1 FROM sync_history h, self
+		     WHERE h.tbl = ?1 AND h.pk = ?2 AND h.device_id != self.id
+		       AND NOT EXISTS (SELECT 1 FROM revoked r WHERE r.id = h.device_id AND h.seq > r.seq)
+		       AND NOT EXISTS (SELECT 1 FROM cols WHERE json_extract(h.op, '$.set.' || cols.col) IS NULL))
+		   OR NOT EXISTS (SELECT 1 FROM cols WHERE NOT EXISTS (SELECT 1 FROM sync_field_clock c, self
+		     WHERE c.tbl = ?1 AND c.pk = ?2 AND c.col = cols.col AND c.purged = 0
+		       AND COALESCE(c.device_id, '') NOT IN ('', self.id) AND c.device_id NOT IN (SELECT id FROM revoked)))`,
+		o.T, op.EncodePK(o.PK), string(cols), string(upTo)).Scan(&made)
+	if err != nil || made {
+		return false, err
+	}
+	o.Set = maps.Clone(o.Set)
+	for _, c := range lacks {
+		o.Set[c] = m.columns[c].erased()
+	}
+	return true, nil
 }
 
 // inserts reports whether o was written as an insert: only those set the primary
