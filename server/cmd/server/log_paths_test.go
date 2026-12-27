@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -53,9 +52,6 @@ func TestStartLogsNoDirectory(t *testing.T) {
 			return "file:" + filepath.Join(dir, "club.db"), []string{dir}
 		}, "failed to open database: open sqlite club.db: "},
 		"not readable behind a link": {func(t *testing.T) (string, []string) {
-			if runtime.GOOS == "windows" {
-				t.Skip("links need a privilege there")
-			}
 			dir, target := t.TempDir(), t.TempDir()
 			writeFiles(t, target, map[string]string{"data.db": notADatabase})
 			link := filepath.Join(dir, "club.db")

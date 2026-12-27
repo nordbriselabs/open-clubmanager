@@ -160,7 +160,7 @@ func TestLogErrFollowsLink(t *testing.T) {
 	dir, target := t.TempDir(), t.TempDir()
 	link := filepath.Join(dir, "club.db")
 	if err := os.Symlink(filepath.Join(target, "data.db"), link); err != nil {
-		t.Skipf("no links here: %v", err)
+		t.Fatal(err)
 	}
 	err := fmt.Errorf("backup to %s failed for %s", filepath.Join(target, "data.pre-uuid-1.db"), link)
 	if got, want := LogErr(err, "file:"+link, ""), "backup to data.pre-uuid-1.db failed for club.db"; got != want {
