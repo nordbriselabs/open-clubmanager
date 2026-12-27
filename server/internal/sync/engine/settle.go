@@ -31,7 +31,9 @@ import (
 // history or still waiting in the outbox, get the right one in the transaction
 // that rebuilds their scope (settleEpochs). So does a scope with a final erasure
 // in a void segment, if this device is no admin any more or its history lacks the
-// erasure: it is undone and never sent (undonepurge.go).
+// erasure: it is undone and never sent (undonepurge.go). The same goes for one that
+// waits in the outbox, if this device was no admin at some time since it was
+// confirmed (unsentpurge.go).
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
@@ -116,7 +118,7 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held, epo
 	if err != nil {
 		return nil, nil, false, err
 	}
-	outbox, err := readOutbox(ctx, e.DB)
+	outbox, err := readMarkedOutbox(ctx, e.DB, chain, e.self())
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -140,7 +142,7 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held, epo
 			}
 		}
 		if other || slices.ContainsFunc(outbox, func(en outboxEntry) bool {
-			return en.scope == s && en.taken != replica.OutboxEmpty && outboxEpoch(chain, e.self(), en) != en.clockEpoch
+			return en.scope == s && en.taken != replica.OutboxEmpty && (en.spent || outboxEpoch(chain, e.self(), en) != en.clockEpoch)
 		}) {
 			epochs = append(epochs, s)
 		}
@@ -166,7 +168,8 @@ var errNothingSettled = errors.New("engine: nothing settled")
 // segments on their way back into the outbox, and those that wait there. The
 // field clocks still hold the one of the lost branch, with which an old change
 // may have beaten a later one of somebody else. It also undoes this device's
-// final erasures that do not count and that it may not send again: the values
+// final erasures that do not count and that it may not send again, and those it
+// never sent and must not send any more (unsentpurge.go): the values
 // they erased are back only after a rebuild. The scopes are therefore
 // rebuilt in the same transaction, all readable ones together if members.core
 // is among them, and each one on its own otherwise. It reports whether it
@@ -198,6 +201,11 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 // settleTogether does the work of settleEpochs for scopes in one transaction. It
 // returns those whose changes have the right clock epochs now; if there are
 // none, nothing has changed.
+//
+// It also undoes the erasures that must not be sent any more (undoSpent), in the
+// scopes where the values they took from the history can be read back. In the
+// others everything else is done, the erasure stays applied as before, and the
+// scope is reported incomplete.
 func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) ([]db.Scope, error) {
 	head := chain[len(chain)-1]
 	all := scopes
@@ -257,7 +265,22 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 			own[s] = nil
 		}
 	}
-	var done []db.Scope
+	outbox, err := readMarkedOutbox(ctx, e.DB, chain, e.self())
+	if err != nil {
+		return nil, err
+	}
+	undoable := map[db.Scope]bool{}
+	for _, s := range scopes {
+		if !hasSpent(outbox, s) {
+			continue
+		}
+		missing, err := e.ownErasedMissing(ctx, s, bases[s].own)
+		if err != nil {
+			return nil, err
+		}
+		undoable[s] = !missing
+	}
+	var done, left []db.Scope
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil {
 			return err
@@ -282,6 +305,20 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 				return err
 			}
 			changed = changed || moved
+			outbox, err := readMarkedOutbox(ctx, tx, chain, e.self())
+			if err != nil {
+				return err
+			}
+			switch {
+			case !hasSpent(outbox, s):
+			case undoable[s]:
+				if err := undoSpent(ctx, tx, outbox, s); err != nil {
+					return err
+				}
+				changed = true
+			default:
+				left = append(left, s)
+			}
 			done = append(done, s)
 		}
 		if !changed {
@@ -302,6 +339,9 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 	for _, s := range all {
 		rep.Rebuilt = addScope(rep.Rebuilt, s)
 	}
+	for _, s := range left {
+		rep.Incomplete = addScope(rep.Incomplete, s)
+	}
 	rep.Starts = append(rep.Starts, starts...)
 	return done, nil
 }
@@ -309,7 +349,7 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 // moveOutbox gives the changes of scope s in the outbox the clock epoch
 // outboxEpoch says, and reports whether one of them had another.
 func (e *Engine) moveOutbox(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope) (bool, error) {
-	entries, err := readOutbox(ctx, tx)
+	entries, err := readMarkedOutbox(ctx, tx, chain, e.self())
 	if err != nil {
 		return false, err
 	}
@@ -801,13 +841,17 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
+		var confirmed any
+		if ch.op.Purge != nil {
+			confirmed = head.Hash()
+		}
 		if old, ok := empty[ch.op.HLC]; ok {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, old.id); err != nil {
 				return false, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0))`,
-			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from, purge_acl) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
+			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from, confirmed); err != nil {
 			return false, err
 		}
 	}
@@ -889,11 +933,11 @@ func sendEpoch(chain []*acl.Version, self string, s db.Scope, c uint64, purge bo
 // before this device left a branch keeps it only as far as sendEpoch says, so
 // that it is not encrypted with an old key. Without the right to write only a
 // clock epoch above that of the head is replaced: the change is not sent now. A
-// final erasure this device may not send stays as it is.
+// final erasure this device may not send, or not any more, stays as it is.
 func outboxEpoch(chain []*acl.Version, self string, en outboxEntry) uint64 {
 	head, s, purge := chain[len(chain)-1], en.scope, en.op.Purge != nil
 	switch {
-	case purge && !head.IsAdmin(self):
+	case purge && (en.spent || !head.IsAdmin(self)):
 		return en.clockEpoch
 	case !head.Perm(self, s).CanWrite():
 		if en.clockEpoch <= head.ClockEpochs[s] {

@@ -290,7 +290,8 @@ func erasureRowsOf(w *writer, id string) ([]erasureRow, error) {
 
 // recordPurge writes the ["*"] purge op of one row: purge applies it to the
 // row and the local copies, and the op goes to the outbox like every local
-// write (docs/sync-protocol.md §15.3).
+// write (docs/sync-protocol.md §15.3), together with the access list it was
+// confirmed under: it is not sent once this device was no admin since (§8.3).
 func (w *writer) recordPurge(r erasureRow, device string, purge RowPurger) error {
 	ts := w.clock.Now()
 	w.ticked = true
@@ -309,6 +310,7 @@ func (w *writer) recordPurge(r erasureRow, device string, purge RowPurger) error
 		return err
 	}
 	_, err = w.ExecContext(w.ctx,
-		`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES (?, ?, ?, ?)`, string(r.t.Scope), ts.String(), string(data), epoch)
+		`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, purge_acl) VALUES (?, ?, ?, ?, (SELECT acl_hash FROM sync_club WHERE id = 1))`,
+		string(r.t.Scope), ts.String(), string(data), epoch)
 	return err
 }

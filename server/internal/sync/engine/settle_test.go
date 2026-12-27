@@ -314,8 +314,8 @@ func TestSettleSendsValuesOfUndonePurge(t *testing.T) {
 }
 
 // A final erasure needs the right to administer. Without it the device does
-// not write one, which would make the whole segment void for the others; its
-// other changes are sent.
+// not write one, which would make the whole segment void for the others, and takes
+// it out of the outbox (unsentpurge.go); its other changes are sent.
 func TestFlushHoldsPurgeWithoutAdmin(t *testing.T) {
 	c := newVoidClub(t, acl.RoleBoard)
 	m := c.w.member(1, "Still", "There").ID
@@ -329,9 +329,10 @@ func TestFlushHoldsPurgeWithoutAdmin(t *testing.T) {
 	}
 	c.w.exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, ?, ?)`, core, hlcAt(time.Now(), 1), string(raw))
 	other := c.w.member(2, "Other", "Change").ID
-	if rep := c.w.sync(); rep.Unwritten != 1 || rep.Written != 1 || c.w.unsent() != 1 {
-		t.Errorf("not written %d, written %d, %d unsent", rep.Unwritten, rep.Written, c.w.unsent())
+	if rep := c.w.sync(); rep.Unwritten != 0 || rep.Written != 1 || c.w.unsent() != 0 || c.w.purgeOps() != 0 {
+		t.Errorf("not written %d, written %d, %d unsent, %d erasures", rep.Unwritten, rep.Written, c.w.unsent(), c.w.purgeOps())
 	}
+	c.w.wantUndone(undoneMember(m, true))
 	c.a.sync()
 	if !c.a.has(other) || c.a.voids(c.w, core) != "" {
 		t.Errorf("a: other change %v, void %q", c.a.has(other), c.a.voids(c.w, core))

@@ -226,6 +226,19 @@ is not sent and not applied, only listed. It may be one the device had listed
 before, and whoever can write to the folder can bring that about by holding a
 file back. The price: after a restore, a purge that was confirmed and never
 listed has to be repeated too.
+*(Refined during implementation, #746:)* the same goes for an own purge that was
+never sent. Once the device was no admin at any time since it was confirmed, that
+confirmation is spent: the purge is taken out of the outbox, undone by a rebuild
+and listed. Whether that is so follows from the ACL version of the confirmation,
+kept with the outbox entry, and the versions accepted since, not from a mark set at
+the time. So it also holds for a backup from before the loss. Issue #746 first
+wanted the purge to stay applied on the device. That is not safe: the device's
+snapshots would carry it to everybody once it is an admin again, every rebuild
+would drop it, and the deletion could not be repeated there. The values of changes
+that were not sent before the purge are lost either way. A change of the row that
+was sent only on a lost branch does not get its purged values back either, unlike
+after a purge in a void segment: nobody else has them under the selected chain, and
+its user wanted them erased.
 *(Refined during implementation:)* a device that is no admin any more lists its
 own purges it left out in the same way, since its user confirmed them. A row is
 listed until it is erased again, but only where the row exists and the device may

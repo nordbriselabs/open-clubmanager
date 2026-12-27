@@ -66,21 +66,22 @@ const (
 	hasYears = `SELECT COUNT(*) FROM member_membership WHERE member_id = ? AND years_adjust = ?`
 )
 
-// The erasure was made offline after the edit was sent. It stays in the outbox,
-// as d is no admin any more, and counts here. The edit must not reach the others
-// with the values it erased.
+// The erasure was made offline after the edit was sent. As d is no admin any more,
+// it is undone and only named (unsentpurge.go). The edit must not reach the others
+// with the values it erased, also not once the erasure is gone.
 func TestSettleSentEditWithWaitingOwnPurge(t *testing.T) {
 	for name, clock := range map[string]bool{"same clock epoch": false, "other clock epoch": true} {
 		t.Run(name, func(t *testing.T) {
 			s, member := sentEdit(t, clock, func(s *branchClub, member string) { s.d.erase(member, "Musterfrau") })
 			s.role(s.d, acl.RoleSecretary)
 			syncAll(s.d, s.a, s.b, s.d)
-			others := []*node{s.a, s.b}
-			wantCount(t, 1, others, hasName, member, "Erika")
-			wantCount(t, 1, others, hasYears, member, 5)
-			if !s.d.settled() || s.d.named("Musterfrau") != 0 || s.d.purgeOps() == 0 {
-				t.Errorf("settled %v, %d named, %d erasures", s.d.settled(), s.d.named("Musterfrau"), s.d.purgeOps())
+			nodes := []*node{s.a, s.b, s.d}
+			wantCount(t, 1, nodes, hasName, member, "Erika")
+			wantCount(t, 1, nodes, hasYears, member, 5)
+			if !s.d.settled() || s.d.purgeOps() != 0 || s.d.unsent() != 0 || !slices.Contains(s.d.undone(), undoneMember(member, true)) {
+				t.Errorf("settled %v, %d erasures, %d unsent, undone %+v", s.d.settled(), s.d.purgeOps(), s.d.unsent(), s.d.undone())
 			}
+			converged(t, nil, nodes...)
 			// Nothing of the edit keeps the erased values here.
 			if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE op LIKE '%Edited%'`); n != 0 {
 				t.Errorf("%d waiting changes hold erased values", n)

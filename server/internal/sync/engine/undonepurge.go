@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 )
 
@@ -16,10 +18,11 @@ import (
 // Erasing needs a confirmed action (ADR 0004), so it is not repeated by itself.
 // sync_undone_purges names the rows instead: on the device that made it, if it is
 // no admin any more or its history lacks the erasure (takeBack), and on the admin
-// devices that had applied it (noteUndone).
+// devices that had applied it (noteUndone). It also names the rows of erasures this
+// device had not sent when it lost the right to (unsentpurge.go).
 
-// UndonePurge is a row whose final erasure did not count: table and key, never
-// a value.
+// UndonePurge is a row whose final erasure did not count, or was not sent and never
+// will be: table and key, never a value.
 type UndonePurge struct {
 	Table string
 	PK    string // op.EncodePK
@@ -29,15 +32,40 @@ type UndonePurge struct {
 }
 
 // UndonePurges returns the rows this device had erased on a lost branch and
-// that are not erased now. Once the deletion was repeated, a row is no longer
-// among them. Left out, but kept in the table, are rows that do not exist here
-// (they may still arrive) and those of a scope device self may not read under
-// head: nobody could repeat the deletion there.
-func UndonePurges(ctx context.Context, conn *sql.DB, head *acl.Version, self string) ([]UndonePurge, error) {
+// that are not erased now, and those with an erasure in the outbox that is never
+// sent, also while it is still applied here. Once the deletion was repeated, a row
+// is no longer among them. Left out, but kept in the table, are rows that do not
+// exist here (they may still arrive) and those of a scope device self may not read
+// under the head of chain: nobody could repeat the deletion there.
+func UndonePurges(ctx context.Context, conn *sql.DB, chain []*acl.Version, self string) ([]UndonePurge, error) {
 	noted, err := notedPurges(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
+	// The status is asked for often, and the outbox may be large.
+	var waiting bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_outbox
+		WHERE CASE WHEN json_valid(op) THEN json_extract(op, '$.purge') IS NOT NULL END)`).Scan(&waiting); err != nil {
+		return nil, err
+	}
+	var outbox []outboxEntry
+	if waiting {
+		if outbox, err = readMarkedOutbox(ctx, conn, chain, self); err != nil {
+			return nil, err
+		}
+	}
+	for _, en := range outbox {
+		if !en.spent {
+			continue
+		}
+		u := UndonePurge{Table: en.op.T, PK: op.EncodePK(en.op.PK), Scope: en.scope, Own: true}
+		noted = slices.DeleteFunc(noted, func(n UndonePurge) bool { return n.Table == u.Table && n.PK == u.PK })
+		noted = append(noted, u)
+	}
+	slices.SortFunc(noted, func(a, b UndonePurge) int {
+		return cmp.Or(cmp.Compare(a.Table, b.Table), cmp.Compare(a.PK, b.PK))
+	})
+	head := chain[len(chain)-1]
 	out := []UndonePurge{}
 	for _, u := range noted {
 		if !head.Perm(self, u.Scope).CanRead() {
