@@ -63,3 +63,22 @@ Wrong folder? **Cancel joining** withdraws your request – on this screen or un
 | "Waiting for the admin device" does not go away | The sync app must run on both devices. The person who invited you opens *Collaboration* or clicks "Sync now" |
 | "This join request comes from an older app version …" | The request was made before an update or before a backup was restored. Cancel the join and join again with a new invite |
 | "Security warning: a foreign file for your join is in the shared folder …" | Someone else put a file for your join into the folder. Compare the code with extra care; if it does not match, cancel and ask for a new invite. Tell the board |
+| "The club data on this device has already been cleared, but a later step failed …" | Your earlier data is not lost: it is in the backup the message names, in the folder of the database. Check that the shared folder can be reached and join again. If you do not want to join after all, get the data back from the backup: see [Getting your earlier data back](#getting-your-earlier-data-back) |
+
+## Getting your earlier data back
+
+If joining has already replaced or cleared the club data on this device, your earlier data is in the backup `…-vor-beitritt-….db` in the folder of the database. **It cannot be restored as it is:** [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup) accepts `.zip` files only.
+
+**After the restore this device is no longer in the club:** the backup is from before joining and holds no club. The club does not learn about this. So settle this first:
+
+- **The join request is still open:** choose **Cancel joining** first. After the restore this is no longer possible on this device, and the request would stay in the shared folder.
+- **Joining was already confirmed:** the device stays in the club's device list and keeps getting keys until an administrator removes it under [People & devices](personen-geraete.md#removing-a-device). Ask the board to do so.
+
+This is how you turn the backup into a file that can be restored:
+
+1. Open the folder of the database. The settings show where it is, under [Database path](../funktionen/einstellungen.md#database-path).
+2. **Copy** the backup to another folder: **not** to the shared folder and not to a cloud folder, best to an encrypted drive. The copy is **not encrypted**, and neither is the `.zip` file from step 4. The backup itself stays where it is, unchanged.
+3. Rename the copy to `clubmanager.db`.
+4. Pack `clubmanager.db` into a `.zip` file, in most file managers with a right click. The file must be directly in the `.zip` file, not in a subfolder.
+5. Restore the `.zip` file in the settings as described under [Restoring a backup](../funktionen/einstellungen.md#restoring-a-backup), and restart Open ClubManager. That section also says what restoring replaces and what applies to collaboration. The device is no longer in the club afterwards (see above).
+6. Once your data is right, delete the copy and the `.zip` file and empty the trash. Both are **not encrypted** and contain all member and bank data.

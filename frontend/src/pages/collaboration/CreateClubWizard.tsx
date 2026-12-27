@@ -3,7 +3,7 @@ import { Alert, Box, Button, LinearProgress, Stack, TextField, Typography } from
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { confirmClub, createClub, FolderInfo } from '../../api/collaboration';
-import CreationPending from '../../components/collaboration/CreationPending';
+import CreationPending, { UndoCopyAlert } from '../../components/collaboration/CreationPending';
 import FolderPicker, { folderUsable } from '../../components/collaboration/FolderPicker';
 import RecoveryKitStep from '../../components/collaboration/RecoveryKitStep';
 import { useErrorText } from '../../components/collaboration/common';
@@ -27,6 +27,8 @@ export default function CreateClubWizard() {
     const [error, setError] = useState('');
     // Only here: the server does not keep the key, and once this page is left the club has to be undone.
     const [created, setCreated] = useState<{ clubId: string; kit: string } | null>(null);
+    // The copy that stays after an undo that may have failed. Shown also once the club is gone.
+    const [undoCopy, setUndoCopy] = useState('');
     useEffect(() => () => setSettingUp(false), [setSettingUp]);
 
     const steps = ['storage', 'club', 'key', 'done'].map((s) => t(`collaboration.create.steps.${s}`));
@@ -57,7 +59,8 @@ export default function CreateClubWizard() {
             <WizardFrame title={t('collaboration.create.title')} steps={steps} active={step}>
                 <Stack spacing={2}>
                     {error && <Alert severity="error">{error}</Alert>}
-                    <CreationPending onUndone={() => {
+                    <UndoCopyAlert copy={undoCopy} />
+                    <CreationPending onCopyKept={setUndoCopy} onUndone={() => {
                         setError('');
                         // The folder list knows the given up club only when it is read again.
                         setFolder(null);
@@ -70,6 +73,7 @@ export default function CreateClubWizard() {
 
     return (
         <WizardFrame title={t('collaboration.create.title')} steps={steps} active={step}>
+            {undoCopy && <Box sx={{ mb: 2 }}><UndoCopyAlert copy={undoCopy} /></Box>}
             {step === 0 && (
                 <Stack spacing={2}>
                     <Typography variant="h6">{t('collaboration.create.storageQuestion')}</Typography>

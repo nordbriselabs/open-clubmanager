@@ -934,7 +934,8 @@
             "folder": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner. Lösche den alten Ordner von Hand, sobald der neue Verein fertig ist.",
             "folderKept": "Der angefangene Ordner bleibt liegen: {{path}}. Der neue Verein bekommt einen eigenen Ordner.",
             "folderUnknown": "An dem Speicherort, den du damals gewählt hast, kann ein angefangener Ordner „Open ClubManager – {{name}}“ liegen bleiben. Der neue Verein bekommt einen eigenen Ordner.",
-            "undo": "Zurücknehmen und neu einrichten"
+            "undo": "Zurücknehmen und neu einrichten",
+            "copyKept": "Es ist nicht sicher, ob das Zurücknehmen geklappt hat. Deine Daten sind weiter auf diesem Gerät. Die Sicherung „{{copy}}“, die die App vorher angelegt hat, liegt deshalb weiter neben der Datenbank. Sie ist nicht verschlüsselt. Lösche sie, wenn alles stimmt; sonst löscht die App sie frühestens nach 30 Tagen."
         },
         "status": {
             "creating": "Das Einrichten des Vereins ist nicht fertig geworden. Deine Daten sind noch da, werden aber erst wieder angezeigt, wenn du es zurücknimmst.",
@@ -1050,6 +1051,7 @@
             "localDataTitle": "Auf diesem Gerät gibt es schon Vereinsdaten.",
             "localDataText": "Beim Beitritt werden sie durch die Daten des Vereins ersetzt. Vorher wird neben der Datenbank eine Sicherung gespeichert. Sie ist nicht verschlüsselt, und die App löscht sie frühestens nach 30 Tagen. Brauchst du sie länger, kopiere sie vorher an einen sicheren Ort.",
             "localDataConfirm": "Ich bin einverstanden: Sicherung speichern und lokale Daten ersetzen.",
+            "localDataCleared": "Die Vereinsdaten auf diesem Gerät sind bereits geleert, aber ein Schritt danach ist gescheitert. Deine früheren Daten liegen in der Sicherung „{{copy}}“ neben der Datenbank. Sie ist nicht verschlüsselt. Versuche es noch einmal. Willst du stattdessen die früheren Daten zurück: Die Sicherung lässt sich nicht direkt einspielen. Wie es geht, steht im Handbuch unter „Einem Verein beitreten“ im Abschnitt „Frühere Daten zurückholen“.",
             "submit": "Beitritt anfragen",
             "safetyTitle": "Fast geschafft!",
             "safetyText": "Nenne der Person, die dich eingeladen hat, diesen Code – am besten am Telefon:",

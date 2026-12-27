@@ -3,7 +3,7 @@ import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Stack
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
-    AccessListFork, CollaborationError, CollaborationStatus, FolderInfo, getLocalData, getStatus, recoverClub, syncNow,
+    AccessListFork, CollaborationError, CollaborationStatus, FolderInfo, getLocalData, getStatus, localDataCopyOf, recoverClub, syncNow,
 } from '../../api/collaboration';
 import AclForkAlert from '../../components/collaboration/AclForkAlert';
 import BranchChoice from '../../components/collaboration/BranchChoice';
@@ -42,6 +42,9 @@ export default function RecoverWizard() {
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    // The copy of the local data an attempt cleared before it failed. It stays
+    // while the person tries again: the data is only there.
+    const [clearedCopy, setClearedCopy] = useState('');
     const [done, setDone] = useState(false);
     const [fork, setFork] = useState<AccessListFork | undefined>(status?.aclFork);
     const [branch, setBranch] = useState('');
@@ -151,6 +154,13 @@ export default function RecoverWizard() {
             setPassword('');
             setDone(true);
         } catch (e) {
+            // Whatever the error is, also one that only asks to choose a branch.
+            if (localDataCopyOf(e)) {
+                setClearedCopy(localDataCopyOf(e));
+                // There is no longer data to replace, so do not ask for it again.
+                // Read it: after a commit that reported an error it may still be there.
+                await getLocalData().then((r) => setHasLocalData(r.hasLocalData), () => {});
+            }
             await showError(e);
         } finally {
             refresh();
@@ -222,6 +232,11 @@ export default function RecoverWizard() {
                     )}
                 </Box>
                 {error && <Alert severity="error">{error}</Alert>}
+                {clearedCopy && (
+                    <Alert id="collab-recover-cleared" severity="warning" sx={{ wordBreak: 'break-word' }}>
+                        {t('collaboration.join.localDataCleared', { copy: clearedCopy })}
+                    </Alert>
+                )}
                 <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                     <Button onClick={() => navigate(-1)} disabled={busy}>{t('buttons.abort')}</Button>
                     <Button type="submit" variant="contained" disabled={busy || !ready}>

@@ -934,7 +934,8 @@
             "folder": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own. Delete the old folder by hand once the new club is ready.",
             "folderKept": "The unfinished folder stays where it is: {{path}}. The new club gets a folder of its own.",
             "folderUnknown": "In the storage location you chose back then, an unfinished folder \"Open ClubManager – {{name}}\" may stay behind. The new club gets a folder of its own.",
-            "undo": "Undo and set up again"
+            "undo": "Undo and set up again",
+            "copyKept": "It is not certain whether undoing worked. Your data is still on this device. So the backup “{{copy}}”, which the app wrote before, is still next to the database. It is not encrypted. Delete it once everything is right; otherwise the app deletes it after 30 days at the earliest."
         },
         "status": {
             "creating": "Setting up the club was not finished. Your data is still there, but it is only shown again once you undo it.",
@@ -1050,6 +1051,7 @@
             "localDataTitle": "There is already club data on this device.",
             "localDataText": "Joining replaces it with the club's data. A backup is saved next to the database first. It is not encrypted, and the app deletes it after 30 days at the earliest. If you need it for longer, copy it to a safe place before that.",
             "localDataConfirm": "I agree: save a backup and replace the local data.",
+            "localDataCleared": "The club data on this device has already been cleared, but a later step failed. Your earlier data is in the backup “{{copy}}” next to the database. It is not encrypted. Try again. If you want the earlier data back instead: the backup cannot be restored as it is. The user guide says how, under “Joining a club”, section “Getting your earlier data back”.",
             "submit": "Request to join",
             "safetyTitle": "Almost done!",
             "safetyText": "Tell the person who invited you this code – ideally by phone:",
