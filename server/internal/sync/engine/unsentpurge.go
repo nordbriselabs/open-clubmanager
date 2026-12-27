@@ -20,9 +20,11 @@ import (
 // rebuilds the scope. It must not just stay applied here: a snapshot of an admin
 // device would carry it to the others, and nobody could repeat it on this one.
 //
-// Whether it is spent follows from the versions of the ACL and
-// sync_outbox.purge_acl, not from a mark set at the time. So it also holds for a
-// backup from before the loss, and while the rebuild has to wait.
+// Whether it is spent follows from the versions of the ACL and what the outbox
+// entry holds about them (purge_acl, purge_left), not from a mark set at the time.
+// So it also holds for a backup from before the loss, and while the rebuild has to
+// wait. Nor does it follow from a comparison of times: the clock of the device may
+// have been changed in between.
 
 // readMarkedOutbox is readOutbox with outboxEntry.spent set.
 func readMarkedOutbox(ctx context.Context, q rowsQuerier, chain []*acl.Version, self string) ([]outboxEntry, error) {
@@ -45,13 +47,13 @@ type leftVersion struct {
 	*acl.ACL // nil if it cannot be read
 	// accepted: this device had accepted it.
 	accepted bool
-	// at is when this device left it, as a Julian day, or nil if not known.
-	at *float64
+	// at is its left_at, or "". Only for telling whether it was left again.
+	at string
 }
 
 // leftVersions returns the versions this device knows outside chain, by hash.
 func leftVersions(ctx context.Context, q rowsQuerier, chain []*acl.Version) (map[string]leftVersion, error) {
-	rows, err := q.QueryContext(ctx, `SELECT hash, body, recheck IS NOT NULL OR left_at IS NOT NULL, julianday(left_at) FROM sync_acl_branches`)
+	rows, err := q.QueryContext(ctx, `SELECT hash, body, recheck IS NOT NULL OR left_at IS NOT NULL, COALESCE(left_at, '') FROM sync_acl_branches`)
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +87,13 @@ func indexOf(chain []*acl.Version, hash string) int {
 //   - a version of the chain from the one of the confirmation on. If that is on a
 //     branch left (left), those after the fork count, and if it is not known, all
 //     that list self.
-//   - a version it had accepted and left after the confirmation, except for those
-//     the one of the confirmation follows.
+//   - a version it had accepted and left, except for those it had left by the time of
+//     the confirmation (en.left) and those the one of the confirmation follows. One
+//     left again since has another left_at and counts.
 //
-// If it cannot tell, it says yes: at worst the erasure is confirmed once more.
+// If it cannot tell, it says yes: at worst the erasure is confirmed once more. One
+// limit remains: a version left before the confirmation, accepted again and left
+// once more at the same millisecond of a clock set back looks as if left only before.
 func confirmationSpent(chain []*acl.Version, left map[string]leftVersion, self string, en outboxEntry) bool {
 	if !chain[len(chain)-1].IsAdmin(self) {
 		return true
@@ -122,7 +127,7 @@ func confirmationSpent(chain []*acl.Version, left map[string]leftVersion, self s
 		}
 	}
 	for hash, v := range left {
-		if before[hash] || !v.accepted || (v.at != nil && *v.at < en.created) {
+		if at, ok := en.left[hash]; before[hash] || !v.accepted || (ok && at == v.at) {
 			continue
 		}
 		if v.ACL == nil || lacks(v.ACL) {

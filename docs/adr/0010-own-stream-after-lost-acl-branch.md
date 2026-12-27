@@ -231,7 +231,14 @@ never sent. Once the device was no admin at any time since it was confirmed, tha
 confirmation is spent: the purge is taken out of the outbox, undone by a rebuild
 and listed. Whether that is so follows from the ACL version of the confirmation,
 kept with the outbox entry, and the versions accepted since, not from a mark set at
-the time. So it also holds for a backup from before the loss. Issue #746 first
+the time. So it also holds for a backup from before the loss. Which versions the
+device had left before the confirmation is kept with the entry too, not derived
+from the device's clock: had that run ahead at the confirmation and been corrected
+later, a loss on a branch left since would be missed and the purge sent. **Limit:**
+a version left before the confirmation, accepted again and left once more at the
+very same millisecond of a clock set back counts as left only before. A purge that
+waited before an update to this version has no such record and is confirmed once
+more if the device was no admin in any version it had left. Issue #746 first
 wanted the purge to stay applied on the device. That is not safe: the device's
 snapshots would carry it to everybody once it is an admin again, every rebuild
 would drop it, and the deletion could not be repeated there. The values of changes

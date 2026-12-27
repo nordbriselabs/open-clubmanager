@@ -310,7 +310,7 @@ func (w *writer) recordPurge(r erasureRow, device string, purge RowPurger) error
 		return err
 	}
 	_, err = w.ExecContext(w.ctx,
-		`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, purge_acl) VALUES (?, ?, ?, ?, (SELECT acl_hash FROM sync_club WHERE id = 1))`,
+		`INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, purge_acl, purge_left) VALUES (?, ?, ?, ?, (SELECT acl_hash FROM sync_club WHERE id = 1), `+db.LeftVersions+`)`,
 		string(r.t.Scope), ts.String(), string(data), epoch)
 	return err
 }

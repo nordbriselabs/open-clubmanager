@@ -736,11 +736,16 @@ In detail (issue #497):
   - **Final erasures never sent.** The confirmation of an own purge that waits in
     the outbox is spent once the device is no admin any more. From then on the
     device MUST NOT send it, also not once it is an admin again. The outbox entry
-    holds the ACL version of the confirmation (`sync_outbox`, `purge_acl`). The
+    holds the ACL version of the confirmation (`sync_outbox`, `purge_acl`) and
+    the versions the device had accepted and left by then (`purge_left`). The
     confirmation is spent if the device is no admin in a version of the selected
-    chain from that one on, or in a version it had accepted and left since. If
-    that version is on a branch left, the versions after the fork count; if it is
-    not known, all that list the device. So the rule also holds if the device
+    chain from that one on, or in a version it had accepted and left since, which
+    is one not in that list, or there with another `left_at`. If the version of
+    the confirmation is on a branch left, the versions after the fork count; if it
+    is not known, all that list the device. No times are compared for order, since
+    the clock of the device may have been changed in between. Limit: a version
+    left before the confirmation, accepted again and left once more at the very
+    same millisecond of a clock set back counts as left only before. So the rule also holds if the device
     lost the right and got it back between two syncs, only on a branch that lost,
     or before it restored a backup in which the purge still waits. Such a purge is
     undone as above: it is removed from the outbox, its row is noted, and the scope
@@ -3342,7 +3347,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
-| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under |
+| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under and the versions left by then |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |

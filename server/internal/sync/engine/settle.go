@@ -850,7 +850,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				return false, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from, purge_acl) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from, purge_acl, purge_left)
+			VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?7, CASE WHEN ?7 IS NOT NULL THEN `+db.LeftVersions+` END)`,
 			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from, confirmed); err != nil {
 			return false, err
 		}

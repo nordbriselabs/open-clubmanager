@@ -894,8 +894,8 @@ type CollaborationStatus struct {
 	// (docs/sync-protocol.md §8.3). The erasure does not count, the
 	// values are back as soon as possible except those of changes not
 	// sent before it, and it is not repeated by itself: an admin device
-	// has to repeat the deletion. The row leaves the list then. Only rows that exist
-	// on this device, in areas it may read.
+	// has to repeat the deletion. The row leaves the list then. Only
+	// rows that exist on this device, in areas it may read.
 	UndonePurges []UndonePurge `json:"undonePurges"`
 
 	// UnsentAreas Areas this device may no longer change, but in which it holds

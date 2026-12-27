@@ -31,10 +31,10 @@ type outboxEntry struct {
 	from uint64
 	// beforeLeft: it was made before this device last left a branch of the ACL.
 	beforeLeft bool
-	// created is when it was put into the outbox, as a Julian day.
-	created float64
-	// confirmed, of a final erasure: sync_outbox.purge_acl, or "".
+	// confirmed and left, of a final erasure: sync_outbox.purge_acl, or "", and
+	// purge_left, or nil.
 	confirmed string
+	left      map[string]string
 	// spent: a final erasure that is never sent (confirmationSpent). Only
 	// readMarkedOutbox sets it.
 	spent bool
@@ -212,7 +212,7 @@ func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
 func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back, COALESCE(taken_from, 0),
 		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0),
-		COALESCE(julianday(created_at), 0), COALESCE(purge_acl, '') FROM sync_outbox ORDER BY seq`)
+		COALESCE(purge_acl, ''), COALESCE(purge_left, '{}') FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,8 +220,12 @@ func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft, &en.created, &en.confirmed); err != nil {
+		var left string
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft, &en.confirmed, &left); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(left), &en.left); err != nil {
+			return nil, fmt.Errorf("outbox entry %d: versions left: %w", en.id, err)
 		}
 		o, err := decodeOp(en.raw)
 		if err != nil {

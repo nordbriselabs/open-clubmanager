@@ -127,20 +127,53 @@ func TestUnsentPurgeAfterAdminLoss(t *testing.T) {
 }
 
 // As before, but only on a branch of the ACL that lost: in the selected chain d
-// is an admin all the time.
+// is an admin all the time. That does not depend on the clock of d, which may have
+// run ahead when the erasure was confirmed.
 func TestUnsentPurgeAdminLossOnLostBranch(t *testing.T) {
-	s, erased, other := unsentErasure(t)
-	v := s.b.lowerRole(s.d, acl.RoleSecretary)
-	putBack := s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
-	s.d.sync()
-	if s.d.purgeOps() == 0 {
-		t.Fatal("the erasure was undone although a value cannot be read back")
+	for name, clock := range map[string]time.Duration{"clock right": 0, "clock set back": -time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			s, erased, other := unsentErasure(t)
+			s.d.club.Now = func() time.Time { return time.Now().Add(clock) }
+			v := s.b.lowerRole(s.d, acl.RoleSecretary)
+			putBack := s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
+			s.d.sync()
+			if s.d.purgeOps() == 0 {
+				t.Fatal("the erasure was undone although a value cannot be read back")
+			}
+			s.d.wantUndone(undoneRows(erased)...)
+			putBack()
+			s.choose([]*acl.Version{v}, s.unchanged)
+			syncAll(s.d, s.a, s.b, s.d)
+			s.wantNotSent(erased, other)
+		})
 	}
-	s.d.wantUndone(undoneRows(erased)...)
-	putBack()
-	s.choose([]*acl.Version{v}, s.unchanged)
-	syncAll(s.d, s.a, s.b, s.d)
-	s.wantNotSent(erased, other)
+}
+
+// d was no admin on a branch it left before it confirms the erasure. That does not
+// spend the confirmation, also if its clock ran ahead when it left the branch.
+func TestUnsentPurgeConfirmedAfterLostBranch(t *testing.T) {
+	for name, clock := range map[string]time.Duration{"clock right": 0, "clock set back": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			openPurgeGate(t)
+			s := newBranchClub(t, acl.RoleCoach)
+			erased := s.d.former(2, "Musterfrau")
+			syncAll(s.d, s.a, s.b)
+			s.d.club.Now = func() time.Time { return time.Now().Add(clock) }
+			v := s.b.lowerRole(s.d, acl.RoleSecretary)
+			s.d.sync()
+			s.choose([]*acl.Version{v}, s.unchanged)
+			syncAll(s.d, s.a, s.b)
+			if n := s.d.count(`SELECT COUNT(*) FROM sync_acl_branches WHERE left_at IS NOT NULL`); n != 1 {
+				t.Fatalf("d left %d versions", n)
+			}
+			s.d.club.Now = time.Now
+			s.d.erase(erased, "Musterfrau")
+			syncAll(s.d, s.a, s.b)
+			wantCount(t, 0, []*node{s.a, s.b, s.d}, `SELECT COUNT(*) FROM members WHERE last_name = 'Musterfrau'`)
+			s.d.wantUndone()
+			converged(t, nil, s.a, s.b, s.d)
+		})
+	}
 }
 
 // An admin that never lost the right sends the erasure it confirmed, also after a
@@ -341,10 +374,10 @@ func TestConfirmationSpent(t *testing.T) {
 	unreadable := version(admin, raised)
 	type left struct {
 		*acl.Version
-		at any
+		then, at any // left_at at the confirmation ("" if not left yet) and now
 	}
-	const day = "2026-01-02T12:00:00.000Z"
-	const before, after = "2026-01-02T11:00:00Z", "2026-01-02T13:00:00Z"
+	// By a clock set back before the confirmation.
+	const early, late = "2001-01-02T11:00:00.000Z", "2001-01-02T13:00:00.000Z"
 	for name, c := range map[string]struct {
 		chain     []*acl.Version
 		confirmed string
@@ -358,20 +391,26 @@ func TestConfirmationSpent(t *testing.T) {
 		"not known when, always admin":   {[]*acl.Version{none, version(admin, none)}, "", nil, false},
 		"not known when":                 {[]*acl.Version{none, joined, raised}, "", nil, true},
 		"unknown version":                {[]*acl.Version{none, joined, raised}, same.Hash(), nil, true},
-		"on a branch left":               {[]*acl.Version{none, joined, raised, version(admin, raised)}, same.Hash(), []left{{same, after}}, false},
-		"on a branch left, no admin now": {[]*acl.Version{none, joined, raised, lowered, again}, same.Hash(), []left{{same, after}}, true},
-		"loss on a branch left":          {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, after}}, true},
-		"loss on a branch left before":   {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, before}}, false},
+		"on a branch left":               {[]*acl.Version{none, joined, raised, version(admin, raised)}, same.Hash(), []left{{same, "", early}}, false},
+		"on a branch left, no admin now": {[]*acl.Version{none, joined, raised, lowered, again}, same.Hash(), []left{{same, "", early}}, true},
+		"loss on a branch left":          {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, "", early}}, true},
+		"loss on a branch left before":   {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, early, early}}, false},
+		"left before and again":          {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, late, early}}, true},
+		"loss on another branch left":    {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, early, early}, {lowered, "", early}}, true},
 		"loss on a branch, not known when": {
-			[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, nil}}, true},
-		"confirmed on that branch later": {[]*acl.Version{none, joined, raised, same}, branchAdmin.Hash(), []left{{branch, after}, {branchAdmin, after}}, false},
-		"branch that cannot be read":     {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{unreadable, after}}, true},
+			[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, "", nil}}, true},
+		"left before, not known when": {
+			[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{branch, nil, nil}}, false},
+		"left before, but not recorded": {
+			[]*acl.Version{none, version(admin, none)}, "", []left{{branch, early, early}}, true},
+		"confirmed on that branch later": {[]*acl.Version{none, joined, raised, same}, branchAdmin.Hash(), []left{{branch, "", early}, {branchAdmin, "", early}}, false},
+		"branch that cannot be read":     {[]*acl.Version{none, joined, raised, same}, raised.Hash(), []left{{unreadable, "", early}}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n.exec(`DELETE FROM sync_acl_branches`)
 			n.exec(`DELETE FROM sync_outbox`)
 			n.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig) VALUES ('competitor', 9, x'00', x'00')`) // never accepted
-			for _, l := range c.left {
+			leave := func(l left, at any) {
 				body, err := l.Encode()
 				if err != nil {
 					t.Fatal(err)
@@ -379,11 +418,21 @@ func TestConfirmationSpent(t *testing.T) {
 				if l.Version == unreadable {
 					body = []byte("{")
 				}
-				n.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at, recheck) VALUES (?, 3, ?, x'00', ?, 'due')`, l.Hash(), body, l.at)
+				n.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, left_at, recheck) VALUES (?, 3, ?, x'00', ?, 'due')
+					ON CONFLICT (hash) DO UPDATE SET left_at = excluded.left_at`, l.Hash(), body, at)
 			}
-			n.exec(`INSERT INTO sync_outbox (scope, hlc, op, created_at, purge_acl) VALUES
-				(?1, '0000019a1b2c-0001', '{"t":"members","pk":{"id":"m"},"hlc":"0000019a1b2c-0001","set":{"deleted_at":"x"},"purge":["*"]}', ?2, NULLIF(?3, '')),
-				(?1, '0000019a1b2c-0002', '{"t":"members","pk":{"id":"m"},"hlc":"0000019a1b2c-0002","set":{"first_name":"X"}}', ?2, NULL)`, core, day, c.confirmed)
+			for _, l := range c.left {
+				if l.then != "" {
+					leave(l, l.then)
+				}
+			}
+			n.exec(`INSERT INTO sync_outbox (scope, hlc, op, purge_acl, purge_left) VALUES
+				(?1, '0000019a1b2c-0001', '{"t":"members","pk":{"id":"m"},"hlc":"0000019a1b2c-0001","set":{"deleted_at":"x"},"purge":["*"]}', NULLIF(?2, ''),
+				 CASE WHEN ?2 != '' THEN `+db.LeftVersions+` END),
+				(?1, '0000019a1b2c-0002', '{"t":"members","pk":{"id":"m"},"hlc":"0000019a1b2c-0002","set":{"first_name":"X"}}', NULL, NULL)`, core, c.confirmed)
+			for _, l := range c.left {
+				leave(l, l.at)
+			}
 			entries, err := readMarkedOutbox(ctx, n.conn, c.chain, "x")
 			if err != nil || len(entries) != 2 {
 				t.Fatal(entries, err)
