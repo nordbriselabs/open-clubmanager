@@ -30,8 +30,8 @@ import (
 // Changes with a clock epoch the selected chain does not give them, in the
 // history or still waiting in the outbox, get the right one in the transaction
 // that rebuilds their scope (settleEpochs). So does a scope with a final erasure
-// in a void segment, if this device is no admin any more: the erasure is
-// undone and never sent (undonepurge.go).
+// in a void segment, if this device is no admin any more or its history lacks the
+// erasure: it is undone and never sent (undonepurge.go).
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
@@ -364,6 +364,8 @@ type ownStream struct {
 	files  ownFiles
 	// readable: files holds all that takeBack needs.
 	readable bool
+	// erased: fileOnlyApplied.
+	erased bool
 }
 
 // checkOwn checks the own stream of scope s, and returns nil if that is not
@@ -387,9 +389,39 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 	}
 	if o.readable && len(o.files.lacking) > 0 {
 		// Changes are only applied to a scope with a starting state (readBack).
-		o.readable, err = e.hasBase(ctx, s)
+		if o.readable, err = e.hasBase(ctx, s); err != nil {
+			return nil, err
+		}
+		o.erased, err = e.fileOnlyApplied(ctx, s, o.files)
 	}
 	return o, err
+}
+
+// fileOnlyApplied reports whether the local data still has a final erasure
+// applied, or waiting for its row, that only a void segment holds. takeBack does
+// not send it again, so it has to be undone here too. The history can lack it
+// while the data has it: settling removed it there for a copy in a segment that
+// counted then, and that one was not read back before the next change of branch.
+func (e *Engine) fileOnlyApplied(ctx context.Context, s db.Scope, files ownFiles) (bool, error) {
+	for seq, c := range files.lacking {
+		for _, o := range c.ops {
+			if o.Purge == nil || files.sent[o.HLC] {
+				continue
+			}
+			var found bool
+			err := e.DB.QueryRowContext(ctx,
+				`SELECT (EXISTS (SELECT 1 FROM sync_field_clock WHERE tbl = ?1 AND pk = ?2 AND purged = 1 AND hlc = ?3 AND device_id = ?4)
+				     OR EXISTS (SELECT 1 FROM sync_pending WHERE scope = ?5 AND hlc = ?3 AND device_id = ?4))
+				   AND NOT EXISTS (SELECT 1 FROM sync_history WHERE scope = ?5 AND hlc = ?3 AND device_id = ?4)
+				   AND NOT EXISTS (SELECT 1 FROM sync_outbox WHERE scope = ?5 AND hlc = ?3)
+				   AND EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ?4 AND scope = ?5 AND settled_seq < ?6)`,
+				o.T, op.EncodePK(o.PK), o.HLC, e.self(), s, seq).Scan(&found)
+			if err != nil || found {
+				return found, err
+			}
+		}
+	}
+	return false, nil
 }
 
 // needsEpochs reports whether a change of the stream has another clock epoch in
@@ -402,9 +434,9 @@ func (o *ownStream) needsEpochs(chain []*acl.Version, self string, s db.Scope) b
 }
 
 // undoesPurge reports whether a void segment of the stream holds a final erasure
-// that self may not send again.
+// that this device had applied and that self does not send again.
 func (o *ownStream) undoesPurge(head *acl.Version, self string) bool {
-	return !head.IsAdmin(self) && slices.ContainsFunc(o.check.voids, func(v voidSegment) bool { return o.purges[v.seq] })
+	return o.erased || (!head.IsAdmin(self) && slices.ContainsFunc(o.check.voids, func(v voidSegment) bool { return o.purges[v.seq] }))
 }
 
 // needsRebuild reports whether the stream can be settled only together with a
@@ -591,9 +623,13 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // purge reduces later.
 //
 // A final erasure this device may not send any more is removed as well, and
-// recorded (recordUndone). The rebuild the caller does brings the erased values
-// back and completes the changes of the row. Those of a change that was not sent
-// before the erasure are lost.
+// recorded (recordUndone). So is one the history lacks, also on an admin device:
+// it may have been only noted before, and settled_seq is lower again while a
+// segment that counts is not read back (settleIn). Whoever can write to the
+// folder can prolong that, so it is never sent without a new confirmation.
+// Nothing of it is applied here. If it had been (undoesPurge), the rebuild the
+// caller does brings the erased values back and completes the changes of the row.
+// Those of a change that was not sent before the erasure are lost.
 //
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
@@ -621,6 +657,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		state  int  // replica.OutboxTakenBack and so on
 		seq    uint64
 		from   uint64
+		// fileOnly: the history lacks it, only the void segment holds it.
+		fileOnly bool
 	}
 	var back []change
 	for rows.Next() {
@@ -641,7 +679,6 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	absent := map[string]bool{} // HLCs of changes the local data lacks too
 	complete := true
 	for _, seq := range slices.Sorted(maps.Keys(missing)) {
 		if !missing[seq] {
@@ -656,14 +693,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			continue
 		}
 		for _, o := range c.ops {
-			// It would be applied here, which this app version may not do yet.
-			complete = complete && (o.Purge == nil || applyPurges || !head.IsAdmin(self))
-			ch := change{seq: seq, epoch: c.clockEpoch, op: o}
+			ch := change{seq: seq, epoch: c.clockEpoch, op: o, fileOnly: true}
 			if err := tx.QueryRowContext(ctx, `SELECT `+purgeWaits+` FROM (SELECT ? AS scope, ? AS tbl, ? AS pk) h`,
 				s, o.T, op.EncodePK(o.PK)).Scan(&ch.erased); err != nil {
 				return false, err
 			}
-			absent[o.HLC] = true
 			back = append(back, ch)
 		}
 	}
@@ -707,14 +741,14 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 
-	var undone []op.Op // final erasures this device may not send any more
+	var undone []op.Op // final erasures this device does not send
 	send := back[:0]
 	for _, ch := range back {
 		if known[ch.op.HLC] {
 			continue
 		}
 		known[ch.op.HLC] = true
-		if ch.op.Purge != nil && !head.IsAdmin(self) {
+		if ch.op.Purge != nil && (ch.fileOnly || !head.IsAdmin(self)) {
 			undone = append(undone, ch.op)
 			continue
 		}
@@ -777,10 +811,10 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 	}
-	// After all of them are in the outbox: a purge among them reduces them there.
+	// The local data lacks them too. No final erasure is among them.
 	a := replica.NewApplier(ctx, tx)
 	for _, ch := range send {
-		if !absent[ch.op.HLC] || (len(ch.op.Set) == 0 && ch.op.Purge == nil) {
+		if !ch.fileOnly || len(ch.op.Set) == 0 {
 			continue
 		}
 		if err := applyOwn(ctx, tx, a, s, replica.FromOp(ch.op, ch.epoch, self)); err != nil {
@@ -804,14 +838,9 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	return true, nil
 }
 
-// applyOwn applies the change ch of this device, which the local data lacks. A
-// purge is listed first, as on every device that applies one (applyOps).
+// applyOwn applies the change ch of this device, which the local data lacks and
+// which is no purge.
 func applyOwn(ctx context.Context, tx *sql.Tx, a *replica.Applier, s db.Scope, ch replica.Change) error {
-	if ch.Purge != nil {
-		if err := replica.RecordPurgeOp(ctx, tx, s, ch); err != nil {
-			return err
-		}
-	}
 	res, err := a.Apply(ch)
 	if err != nil || res.Pending == "" {
 		return err

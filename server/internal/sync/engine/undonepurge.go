@@ -14,9 +14,9 @@ import (
 // does not count, and the rebuild brings the values back (ADR 0010, section 2),
 // except those of changes that were not sent before the erasure.
 // Erasing needs a confirmed action (ADR 0004), so it is not repeated by itself.
-// sync_undone_purges names the rows instead: on the device that made it and is
-// no admin any more (takeBack), and on the admin devices that had applied it
-// (noteUndone).
+// sync_undone_purges names the rows instead: on the device that made it, if it is
+// no admin any more or its history lacks the erasure (takeBack), and on the admin
+// devices that had applied it (noteUndone).
 
 // UndonePurge is a row whose final erasure did not count: table and key, never
 // a value.

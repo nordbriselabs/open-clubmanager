@@ -316,9 +316,9 @@ func TestSettleLostHistoryWaitsForBase(t *testing.T) {
 	}
 }
 
-// A final erasure in a void segment the history lacks: an admin sends it again,
-// and it applies here too. Anybody else only notes it, and its other changes go
-// out.
+// A final erasure in a void segment the history lacks is only noted, also by an
+// admin, and never applied here. The other changes of the segment go out, also
+// from an app version that does not apply erasures.
 func TestSettleLostHistoryWithPurge(t *testing.T) {
 	for _, role := range []string{acl.RoleBoard, acl.RoleSecretary} {
 		t.Run(role, func(t *testing.T) {
@@ -340,21 +340,19 @@ func TestSettleLostHistoryWithPurge(t *testing.T) {
 			s.role(s.d, role)
 			s.d.mustRestore(backup)
 			if role == acl.RoleBoard {
-				// An app version that does not apply erasures leaves it all waiting.
 				applyPurges = false
-				if rep := s.d.sync(); s.d.settled() || s.d.named("Musterfrau") != 1 || s.d.unsent() != 0 || !slices.Contains(rep.Incomplete, core) {
-					t.Errorf("gate closed: settled %v, %d named, %d unsent, incomplete %v", s.d.settled(), s.d.named("Musterfrau"), s.d.unsent(), rep.Incomplete)
+				if rep := s.d.sync(); !s.d.settled() || s.d.named("Musterfrau") != 1 || s.d.unsent() != 0 || rep.Written != 1 || len(rep.Incomplete) != 0 {
+					t.Errorf("gate closed: settled %v, %d named, %d unsent, written %d, incomplete %v", s.d.settled(), s.d.named("Musterfrau"), s.d.unsent(), rep.Written, rep.Incomplete)
 				}
 				applyPurges = true
 			}
 			syncAll(s.d, s.a, s.b)
-			named, undone := 1, []UndonePurge{undoneMember(erased, true)}
-			if role == acl.RoleBoard {
-				named, undone = 0, nil
+			s.d.wantUndone(undoneMember(erased, true))
+			if n := s.d.purgeOps(); n != 0 {
+				t.Errorf("%d erasures sent without a new confirmation", n)
 			}
-			s.d.wantUndone(undone...)
 			for _, n := range []*node{s.a, s.b, s.d} {
-				if n.named("Musterfrau") != named || !n.has(other) {
+				if n.named("Musterfrau") != 1 || !n.has(other) {
 					t.Errorf("%s: %d named, other member %v", n.name, n.named("Musterfrau"), n.has(other))
 				}
 			}

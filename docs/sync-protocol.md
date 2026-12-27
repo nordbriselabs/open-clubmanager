@@ -715,14 +715,20 @@ In detail (issue #497):
     epoch wait in the outbox too.
   - **Final erasures that do not count** ([§15.3](#153-erasure-gdpr)). An own
     `purge` in a void segment is sent again only if the device is an admin in the
-    head. Otherwise the device leaves it out of the rebuild of the scope, which
-    happens in the same transaction and brings the erased values back, and never
-    sends it: also not once it is an admin again, since erasing needs a confirmed
-    action. The other changes of the segment are sent, an ordinary deletion of
-    the row among them. If a value the purge erased from the history cannot be
-    read back from an own segment, nothing changes and the scope waits. A change
-    of the row sent before the purge is sent again in full. One that still waited
-    then has lost its purged columns ([§15.3](#153-erasure-gdpr) rule 5), so it
+    head and its history holds the purge. Otherwise the device leaves it out of
+    the rebuild of the scope, which happens in the same transaction and brings the
+    erased values back, and never sends it: also not once it is an admin again,
+    since erasing needs a confirmed action. A purge the history lacks is known
+    only from the file. It may be one the device had only noted before, read once
+    more because a segment is still missing
+    ([§8.4](#84-rollback-protection)), and whoever can write to the folder can
+    hold that file back for any time. An admin device therefore does not send it
+    either and only notes it. It is not applied; if the local data still has it
+    applied, the scope is rebuilt without it as above. The other changes of the
+    segment are sent, an ordinary deletion of the row among them. If a value the
+    purge erased from the history cannot be read back from an own segment, nothing
+    changes and the scope waits. A change of the row sent before the purge is sent
+    again in full. One that still waited then has lost its purged columns ([§15.3](#153-erasure-gdpr) rule 5), so it
     overwrites nothing with erased values, but what it set there is lost, also a
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
@@ -981,9 +987,13 @@ reads them back:
   void after the next change of branch, and its changes would then be passed
   over. Once no own segment is missing any more, it is raised to the own
   position, so that a void segment sent again long ago is not read once more: its
-  key may be gone by then, and a purge in it that was only noted would be sent
-  without a new confirmation. Both are local state; other devices see nothing of
-  it.
+  key may be gone by then. This protection holds only once everything is read
+  back. While a file or key of a segment that counts is missing, or if the sync
+  ended before, a void segment is read again after the next change of branch. Its
+  changes are then compared by HLC and not sent twice, and a purge in it that was
+  only noted is not sent for another reason: the history lacks it
+  ([§8.3](#83-concurrent-acl-edits), "Final erasures that do not count"). Both are
+  local state; other devices see nothing of it.
 
 Limits. The incomplete snapshot of an older app version stays in the folder as a
 valid file; nothing in the format marks it. It is no longer the newest one once
