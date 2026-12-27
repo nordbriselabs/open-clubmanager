@@ -571,13 +571,16 @@ from it would be long over on the first start with a right clock. On every start
   a copy can be all that is left of its data. Once the folder shows no other
   database any more, the 30 days begin. **Limit:** if another database was moved
   away with all these files, nothing tells that a copy was one of it. **Limit:**
-  if the own database is exactly `club` (no ending), some names are ambiguous. A
-  pre-migration backup ending in `.123.tmp` (milliseconds) and a copy
-  `club.pre-uuid-<yyyymmdd-hhmmss>.tmp` can be an unfinished one of `club` or a
-  finished one of `club.tmp`; a pre-migration backup whose time stamp is followed
-  by `.123` can be one of `club` with milliseconds or one of `club.123` without.
-  All count as files of `club`. So if such a file is the only trace of the second
-  database, the copies without a deadline get one, also those of that database.
+  if the own database is exactly `club` (no ending), or `club` is a link to it, some
+  names are ambiguous. A pre-migration backup ending in `.tmp`, whatever the form of
+  its time stamp, and a copy `club.pre-uuid-<yyyymmdd-hhmmss>.tmp` can be an
+  unfinished one of `club` or a finished one of `club.tmp`; a pre-migration backup
+  whose time stamp is followed by `.123` can be one of `club` with milliseconds or
+  one of `club.123` without. All count as files of `club`. So if such a file is the
+  only trace of the second database, the copies without a deadline get one, also
+  those of that database. The other way round, if the own database is `club.tmp`,
+  its own backups count as a trace of `club`, and its copies without a deadline
+  stay longer than needed; nothing is lost.
 
 After a join or a recovery that failed, the copy is removed again only if nothing
 was cleared for certain: the clearing was not reached, or it failed before its
@@ -811,6 +814,11 @@ folder `keys` with the device keys stays next to the configured path.
   it taken for staging files of the database at the link (`belongsToTarget`). If
   the name of the link begins with that of the target (`club.db.sicher` leads to
   `club.db`), the staging files named after the link are deleted.
+- A staging file has only digits after `.restore-`, and at most the ending of a
+  journal file after them (`isStagingName`). If the link is called
+  `club.db.restore-7`, the previous database aside next to it
+  (`club.db.restore-7.restore-old`) and the finished copies there are no staging
+  files of `club.db`, and they are kept.
 
 Earlier versions replaced the link by the restored database and left the
 previous one at the target. The app does not delete it, since it cannot tell

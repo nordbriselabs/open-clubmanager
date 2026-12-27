@@ -436,6 +436,36 @@ func TestStagingOfLinkNamedAfterTargetIsRemoved(t *testing.T) {
 	}
 }
 
+// The link itself is named like a staging file of the target in the same folder.
+// What a restore of an earlier version set aside next to the link, maybe the only
+// copy of a previous database, begins like that staging file but is none.
+func TestStagingCleanupSparesDatabaseAsideNextToLink(t *testing.T) {
+	dir := t.TempDir()
+	const linkName = "club.db.restore-7"
+	link, target := filepath.Join(dir, linkName), filepath.Join(dir, "club.db")
+	symlink(t, "club.db", link)
+	writePrevious(t, target, target)
+	stamp := time.Now().UTC().Format(copyStampLayout)
+	kept := []string{
+		linkName + asideSuffix, linkName + asideSuffix + "-wal", linkName + asideSuffix + "-" + stamp,
+		linkName + dbpkg.KeptJournalInfix + stamp + "-wal", linkName + ".discarded-restore-" + stamp,
+		"club.db.restore-2026-copy",
+	}
+	gone := []string{
+		linkName + ".restore-1234", linkName + ".restore-1234-wal",
+		linkName + ".discarded-restore-" + stamp + ".tmp", "club.db.restore-8", "club.db.restore-8-journal",
+	}
+	createFiles(t, dir, append(slices.Clone(kept), gone...)...)
+
+	RemoveRestoreStaging(link)
+
+	assertExist(t, dir, append(kept, linkName, "club.db")...)
+	assertGone(t, dir, gone...)
+	if got := markersIn(t, startApp(t, link, time.Now())); !slices.Equal(got, previousMarkers) {
+		t.Errorf("users %v, want %v", got, previousMarkers)
+	}
+}
+
 // A journal next to the link that cannot be taken over keeps everything
 // closed and unchanged.
 func TestForeignJournalNextToLinkChangesNothing(t *testing.T) {
