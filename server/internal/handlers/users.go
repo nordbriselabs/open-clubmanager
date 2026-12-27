@@ -14,6 +14,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -267,14 +268,14 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	rewrapped, err := rewrap(a.withAccount(r.Context(), email), current, req.NewPassword)
 	if errors.Is(err, collab.ErrKeysPassphraseUnknown) {
 		log.Printf("change password: re-encrypt collaboration keys: %v; the login keeps the old password, "+
-			"but the collaboration keys may now be protected with the new password", err)
+			"but the collaboration keys may now be protected with the new password", logsafe.ErrWithoutFiles(err))
 		code := "KEYS_PASSWORD_MISMATCH"
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
 			Error: "password not changed, but the collaboration keys may now be protected with the new password"})
 		return
 	}
 	if err != nil {
-		log.Printf("change password: re-encrypt collaboration keys: %v", err)
+		log.Printf("change password: re-encrypt collaboration keys: %v", logsafe.ErrWithoutFiles(err))
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to re-encrypt the collaboration keys"})
 		return
 	}
@@ -288,7 +289,7 @@ func (a *API) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := rewrap(context.WithoutCancel(r.Context()), req.NewPassword, current); err != nil {
 			log.Printf("change password: restore collaboration keys: %v; the login keeps the old password, "+
-				"but the collaboration keys are now protected with the new password", err)
+				"but the collaboration keys are now protected with the new password", logsafe.ErrWithoutFiles(err))
 			code := "KEYS_PASSWORD_MISMATCH"
 			writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Code: &code,
 				Error: "password not changed, but the collaboration keys are now protected with the new password"})

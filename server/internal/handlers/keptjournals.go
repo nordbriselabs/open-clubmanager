@@ -146,7 +146,7 @@ func (a *API) KeptJournals(w http.ResponseWriter, r *http.Request) {
 	}
 	notices, err := keptJournalNotices(dbpkg.CleanPath(configured))
 	if err != nil {
-		log.Printf("kept journals: %v", err)
+		log.Printf("kept journals: %v", LogErr(err, configured))
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to look for kept journal files"})
 		return
 	}

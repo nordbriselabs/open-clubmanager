@@ -13,6 +13,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -244,7 +245,7 @@ func (a *API) UpdateAppPreferenceByKey(w http.ResponseWriter, r *http.Request, k
 		a.adminMu.Lock()
 		a.cfg.AppPreferences = old
 		a.adminMu.Unlock()
-		log.Printf("save app preference %q: %v", key, err)
+		log.Printf("save app preference %q: %v", key, logsafe.Err(err, a.cfgFilePath))
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save the setting"})
 		return
 	}

@@ -20,6 +20,7 @@ import (
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/handlers"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/httpguard"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
@@ -90,8 +91,10 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 		// Before deciding on setup: a restore cut off half-way may have left
 		// the database moved aside.
 		recoverErr := handlers.RecoverInterruptedRestore(sqlitePath, time.Now())
+		// The log names files without their directory, which usually holds the
+		// name of the user (handlers.LogErr).
 		if recoverErr != nil {
-			log.Printf("warning: %v", recoverErr)
+			log.Printf("warning: %v", handlers.LogErr(recoverErr, sqlitePath))
 		}
 		handlers.RemoveRestoreStaging(sqlitePath)
 		if errors.Is(recoverErr, handlers.ErrPreviousDatabaseAside) {
@@ -104,13 +107,13 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 			log.Printf("warning: the database stays closed: %v", misplaced)
 			openErr = misplaced
 		} else if _, statErr := os.Stat(sqlitePath); os.IsNotExist(statErr) {
-			log.Printf("warning: sqlite database missing at %s; skipping auto-open to force setup", sqlitePath)
+			log.Printf("warning: sqlite database %s is missing; skipping auto-open to force setup", logsafe.Path(sqlitePath))
 		} else if statErr != nil {
-			log.Printf("warning: failed to stat sqlite database %s: %v", sqlitePath, statErr)
+			log.Printf("warning: failed to stat sqlite database %s: %v", logsafe.Path(sqlitePath), logsafe.ErrWithoutFiles(statErr, sqlitePath))
 		} else if opened, dbErr := dbpkg.Open(context.Background(), sqlitePath); dbErr != nil {
 			// A database from a newer app version stays closed and unchanged;
 			// the API then answers DATABASE_TOO_NEW.
-			log.Printf("warning: failed to open database: %v", dbErr)
+			log.Printf("warning: failed to open database: %v", handlers.LogErr(dbErr, sqlitePath))
 			openErr = dbErr
 		} else {
 			conn = opened

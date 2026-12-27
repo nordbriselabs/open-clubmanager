@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/atomicfile"
@@ -161,9 +163,24 @@ func TestChangePassphraseVerifyFailure(t *testing.T) {
 				t.Error(err)
 			}
 		}
+		deviceID := n.status(t).DeviceID
 		rewrapped, err := n.svc.ChangePassphrase(ctx, "old-password", "new-password")
 		if rewrapped || !errors.Is(err, ErrKeysPassphraseUnknown) {
 			t.Fatalf("ChangePassphrase = %v, %v; want false, ErrKeysPassphraseUnknown", rewrapped, err)
+		}
+		// The text ends up in the log (#597): it names both causes, but not the
+		// key file, whose path holds the user's name and the device id. Both
+		// are only text here, so the log could not cut them out of a chain.
+		msg := err.Error()
+		if strings.Contains(msg, filepath.Dir(n.path)) || strings.Contains(msg, deviceID) {
+			t.Errorf("error names the key file: %s", msg)
+		}
+		if !strings.Contains(msg, "verify re-encrypted keys: ") || !strings.Contains(msg, "; restore: ") || strings.HasSuffix(msg, "restore: ") {
+			t.Errorf("error lacks the causes of the read-back and the restore: %s", msg)
+		}
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			t.Errorf("error holds the file error %v", pathErr)
 		}
 	})
 }

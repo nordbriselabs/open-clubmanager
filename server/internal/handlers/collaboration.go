@@ -19,6 +19,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
@@ -180,7 +181,9 @@ func codedFailure(err error) (int, openapi.ErrorResponse) {
 			return m.status, out
 		}
 	}
-	log.Printf("collaboration: %v", err)
+	// Without the files of the key folder and the shared folder: their paths
+	// hold the user's name, their names the ids of devices.
+	log.Printf("collaboration: %v", logsafe.ErrWithoutFiles(err))
 	code := "INTERNAL_ERROR"
 	return http.StatusInternalServerError, openapi.ErrorResponse{Code: &code, Error: "collaboration request failed"}
 }
