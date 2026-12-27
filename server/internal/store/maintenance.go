@@ -154,16 +154,21 @@ func sortMaintenanceStates(list []ItemMaintenanceState) {
 	})
 }
 
-// SetItemStatus replaces the condition and schedule of a live item.
+// SetItemStatus replaces the condition and schedule of a live item. No next
+// date keeps one that cannot be read (keepUnreadableDates).
 func (s *Store) SetItemStatus(ctx context.Context, itemID string, in ItemStatus) error {
 	return s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveItem(w, itemID); err != nil {
 			return err
 		}
-		return w.upsert("inventory_item_status", row{"item_id": itemID}, row{
+		set := row{
 			"condition": in.Condition, "interval_months": intArg(in.IntervalMonths),
 			"next_due_date": timeArg(in.NextDue), "deleted_at": nil,
-		})
+		}
+		if err := keepStoredDates(w, "inventory_item_status", "item_id", itemID, set, "next_due_date"); err != nil {
+			return err
+		}
+		return w.upsert("inventory_item_status", row{"item_id": itemID}, set)
 	})
 }
 
@@ -258,7 +263,11 @@ func (s *Store) RecordMaintenance(ctx context.Context, itemID string, in Mainten
 			set["condition"] = condition
 		}
 		if months.Valid {
-			set["next_due_date"] = db.FormatTime(in.Date.AddDate(0, int(months.Int64), 0))
+			next := in.Date.AddDate(0, int(months.Int64), 0)
+			if err := checkDates(dateInput{"date", &next}); err != nil {
+				return err
+			}
+			set["next_due_date"] = db.FormatTime(next)
 		}
 		if len(set) == 1 && err == nil {
 			return nil // nothing to change

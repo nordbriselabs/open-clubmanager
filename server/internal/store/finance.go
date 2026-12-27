@@ -96,6 +96,9 @@ func (s *Store) GetTransaction(ctx context.Context, id string) (Transaction, err
 
 // CreateTransaction inserts a transaction.
 func (s *Store) CreateTransaction(ctx context.Context, in TransactionInput) (Transaction, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Transaction{}, err
+	}
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		values := transactionColumns(in)
@@ -108,15 +111,25 @@ func (s *Store) CreateTransaction(ctx context.Context, in TransactionInput) (Tra
 	return s.GetTransaction(ctx, id)
 }
 
-// UpdateTransaction replaces the writable fields of a live transaction.
+// UpdateTransaction replaces the writable fields of a live transaction. The
+// year 1 as date keeps the stored one (dropStandIn).
 func (s *Store) UpdateTransaction(ctx context.Context, id string, in TransactionInput) (Transaction, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Transaction{}, err
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		return affected(w.update("finance_transactions", `id = ? AND deleted_at IS NULL`, []any{id}, transactionColumns(in)))
+		set := transactionColumns(in)
+		dropStandIn(set, "date", in.Date)
+		return affected(w.update("finance_transactions", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Transaction{}, err
 	}
 	return s.GetTransaction(ctx, id)
+}
+
+func (in TransactionInput) dates() []dateInput {
+	return []dateInput{{"date", &in.Date}}
 }
 
 func transactionColumns(in TransactionInput) row {
@@ -188,6 +201,9 @@ func (s *Store) GetFee(ctx context.Context, id string) (Fee, error) {
 
 // CreateFee inserts a fee for a live member.
 func (s *Store) CreateFee(ctx context.Context, in FeeInput) (Fee, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Fee{}, err
+	}
 	id := db.NewID()
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveMember(ctx, w.Tx, in.MemberID); err != nil {
@@ -203,18 +219,32 @@ func (s *Store) CreateFee(ctx context.Context, in FeeInput) (Fee, error) {
 	return s.GetFee(ctx, id)
 }
 
-// UpdateFee replaces the writable fields of a live fee.
+// UpdateFee replaces the writable fields of a live fee. The year 1 as due date
+// keeps the stored one (dropStandIn), no paid date keeps one that cannot be
+// read (keepUnreadableDates).
 func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, error) {
+	if err := checkDates(in.dates()...); err != nil {
+		return Fee{}, err
+	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveMember(ctx, w.Tx, in.MemberID); err != nil {
 			return err
 		}
-		return affected(w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{id}, feeColumns(in)))
+		set := feeColumns(in)
+		dropStandIn(set, "due_date", in.DueDate)
+		if err := keepStoredDates(w, "member_fees", "id", id, set, "paid_date"); err != nil {
+			return err
+		}
+		return affected(w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Fee{}, err
 	}
 	return s.GetFee(ctx, id)
+}
+
+func (in FeeInput) dates() []dateInput {
+	return []dateInput{{"dueDate", &in.DueDate}, {"paidDate", in.PaidDate}}
 }
 
 func feeColumns(in FeeInput) row {
