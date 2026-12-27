@@ -75,6 +75,7 @@ export function Settings() {
         open: false,
         message: ""
     });
+    const closeSnackBar = () => setSnackBarState((prev) => ({...prev, open: false}));
 
     // Backup / restore state
     const [backupLoading, setBackupLoading] = useState(false);
@@ -384,7 +385,16 @@ export function Settings() {
                 message={snackBarState.message}
                 autoHideDuration={snackBarState.stays ? null : 3000}
                 slots={{transition: Fade}}
-                onClose={() => setSnackBarState((prev) => ({...prev, open: false}))}
+                onClose={(_, reason) => {
+                    // A click elsewhere must not take away a message that stays.
+                    if (snackBarState.stays && reason === 'clickaway') return;
+                    closeSnackBar();
+                }}
+                action={snackBarState.stays && (
+                    <Button color="inherit" size="small" onClick={closeSnackBar}>
+                        {t("buttons.close")}
+                    </Button>
+                )}
             />
 
             {/* ── Restore confirmation dialog ──────────────────────────────── */}
