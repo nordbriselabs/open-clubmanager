@@ -22,7 +22,7 @@ import (
 // holds the name of the user (#597). The answers to the UI keep the path.
 
 // failOpenSwapped makes the restored database fail to open at its final place,
-// with an error that names its path like the errors of dbpkg.Open did.
+// with an error that names the file like the errors of dbpkg.Open do.
 func failOpenSwapped(t *testing.T, before func()) {
 	t.Helper()
 	old := openSwapped
@@ -30,7 +30,7 @@ func failOpenSwapped(t *testing.T, before func()) {
 		if before != nil {
 			before()
 		}
-		return nil, fmt.Errorf("open sqlite %s: %w", path, dbpkg.ErrSchemaTooNew)
+		return nil, fmt.Errorf("open sqlite %s: %w", filepath.Base(path), dbpkg.ErrSchemaTooNew)
 	}
 	t.Cleanup(func() { openSwapped = old })
 }
@@ -41,19 +41,22 @@ func TestFailedRestoreLogsNoDirectory(t *testing.T) {
 		// fail is called when the restored database is opened at its place.
 		fail      func(t *testing.T, e *restoreEnv)
 		wantInLog []string
+		// answerNamesPath: the previous database is not back at its place, so
+		// the answer says where it is.
+		answerNamesPath bool
 	}{
-		{"rolled back", nil, []string{"switching the database failed", "open sqlite club.db"}},
+		{"rolled back", nil, []string{"switching the database failed", "open sqlite club.db"}, false},
 		{"moving back fails", func(t *testing.T, e *restoreEnv) {
 			if err := os.Rename(e.dbPath+asideSuffix, filepath.Join(t.TempDir(), "away.db")); err != nil {
 				t.Error(err)
 			}
-		}, []string{"moving the previous database back failed, it should be at club.db.restore-old"}},
+		}, []string{"moving the previous database back failed, it should be at club.db.restore-old"}, true},
 		{"removing the restored database fails", func(t *testing.T, e *restoreEnv) {
 			// A directory that is not empty cannot be removed.
 			if err := os.MkdirAll(filepath.Join(e.dbPath+"-wal", "sub"), 0o700); err != nil {
 				t.Error(err)
 			}
-		}, []string{"removing it failed, the previous database is at club.db.restore-old", "remove club.db-wal"}},
+		}, []string{"removing it failed, the previous database is at club.db.restore-old", "remove club.db-wal"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,8 +77,8 @@ func TestFailedRestoreLogsNoDirectory(t *testing.T) {
 				}
 			}
 			assertNoDirInLog(t, logs.String(), dir)
-			// The user still learns where the files are.
-			if !strings.Contains(resp.Error, e.dbPath) {
+			// The user still learns where the previous database is.
+			if tt.answerNamesPath && !strings.Contains(resp.Error, e.dbPath+asideSuffix) {
 				t.Errorf("the answer no longer names the path: %s", resp.Error)
 			}
 		})
@@ -216,8 +219,13 @@ func TestChangePasswordLogsNoKeyFile(t *testing.T) {
 	t.Run("re-encrypt, state unknown", func(t *testing.T) {
 		api, h := collabUserTestAPI(t)
 		token := loginToken(t, h, "secretary@example.org", "user-password")
+		// As collab.ChangePassphrase builds it: the causes are only text after
+		// "%v", so nothing in the chain tells the log where the key file is.
+		// The collab package drops its path itself
+		// (TestChangePassphraseVerifyFailure there).
 		api.rewrapKeys = func(context.Context, string, string) (bool, error) {
-			return false, fmt.Errorf("%w: %w", collab.ErrKeysPassphraseUnknown, keyFileError(dir))
+			return false, fmt.Errorf("%w: verify re-encrypted keys: %v; restore: %v",
+				collab.ErrKeysPassphraseUnknown, fs.ErrPermission, fs.ErrPermission)
 		}
 		logs := captureLog(t)
 		if code, ec := changePassword(t, h, token, body); code != http.StatusInternalServerError || ec != "KEYS_PASSWORD_MISMATCH" {

@@ -368,7 +368,9 @@ func (s *Service) ChangePassphrase(ctx context.Context, oldPassphrase, newPassph
 	if err != nil {
 		// Put the old protection back so the keys stay usable.
 		if _, rerr := s.keyStore(oldPassphrase).Save(dev); rerr != nil {
-			return false, fmt.Errorf("%w: verify re-encrypted keys: %v; restore: %v", ErrKeysPassphraseUnknown, err, rerr)
+			// Both causes are only text here, so whoever logs the error cannot
+			// find the path of the key file in its chain: it goes now.
+			return false, fmt.Errorf("%w: verify re-encrypted keys: %v; restore: %v", ErrKeysPassphraseUnknown, withoutPath(err), withoutPath(rerr))
 		}
 		return false, fmt.Errorf("collab: verify re-encrypted keys: %w", err)
 	}
