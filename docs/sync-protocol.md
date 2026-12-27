@@ -2790,7 +2790,16 @@ such a sync. With access to the folder, the removed device can still read:
 - changes that wait in the outbox with an older **clock epoch** than the head's:
   they may go out under an older version, whose key the device can have. The app
   never raises clock epochs itself today. All other waiting changes go out under
-  the new version, also those made before it.
+  the new version, also those made before it;
+- **known gap** (issue #795): what a sync still writes if an undecided ACL fork
+  becomes known while it runs. [§8.3](#83-concurrent-acl-edits) forbids writing
+  during an open fork, but the accepted version stays the same, so the check of
+  [§11.3](#113-writing) does not stop this one sync. The next sync stops before
+  it writes anything. The removed device, also an admin device, can read these
+  segments and snapshots with its old key only if the writing device has not
+  accepted the removal, which is on a branch it does not follow. If it has, it
+  writes with the new key. Causing the fork takes a version validly signed by an
+  admin device; write access to the folder alone is not enough.
 
 **Warning before a loss** (issue #557). A scope in which the device had `rw` in
 any earlier version of the accepted chain, but not directly before the

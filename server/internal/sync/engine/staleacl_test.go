@@ -415,6 +415,15 @@ func TestNothingWrittenWithKeyOfOtherBranch(t *testing.T) {
 	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, other, nil, true); err != nil || wrote || a.sending() != before {
 		t.Errorf("snapshot written: %v, %v", wrote, err)
 	}
+	// Only the key kept it from being written: the same call with the right one
+	// writes it.
+	right, err := a.eng.key(ctx, core, a.club.Head().Epochs[core])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, right, nil, true); err != nil || !wrote {
+		t.Errorf("no snapshot with the right key: %v, %v", wrote, err)
+	}
 }
 
 // Every sync in which another ACL version arrives leaves the changes waiting;
