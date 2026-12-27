@@ -74,6 +74,9 @@ type batch struct {
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
+	if err := e.requeueInserts(ctx, head, held); err != nil {
+		return err
+	}
 	entries, err := readUnsent(ctx, e.DB, chain, e.self())
 	if err != nil {
 		return err
@@ -118,6 +121,9 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 					unwritten += len(b.entries)
 					continue
 				}
+				if err := e.completeInserts(ctx, tx, head, b); err != nil {
+					return err
+				}
 				n, err := e.writeBatch(ctx, tx, b)
 				if err != nil {
 					return err
@@ -133,6 +139,123 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 	rep.Written += written
 	rep.Unwritten = unwritten
 	return nil
+}
+
+// completeInserts gives new rows in b the columns they cannot exist without and
+// that a purge took, unless a change of another device makes the row
+// (replica.CompleteInsert). It is decided only now: which changes count may have
+// changed since the purge was applied. A change of a device revoked in head counts
+// only up to its cutoff, also if the rebuild for that is still due.
+//
+// This device has to end up with what the others get. The copy of the change that
+// waits here for its row gets the columns too, for the next retry. A row that exists,
+// though nothing proves it, takes the erased values at once by the usual rules: only
+// where the change is newer, and not where a purge counts.
+func (e *Engine) completeInserts(ctx context.Context, tx *sql.Tx, head *acl.Version, b *batch) error {
+	revoked, err := revokedUpTo(ctx, tx, head, b.scope)
+	if err != nil {
+		return err
+	}
+	a := replica.NewApplier(ctx, tx)
+	for i := range b.entries {
+		en := &b.entries[i]
+		done, err := replica.CompleteInsert(ctx, tx, &en.op, revoked)
+		if err != nil {
+			return err
+		}
+		if !done {
+			continue
+		}
+		raw, err := json.Marshal(en.op)
+		if err != nil {
+			return err
+		}
+		en.raw = string(raw)
+		if err := replica.ReducePending(ctx, tx, b.scope, e.self(), en.op); err != nil {
+			return err
+		}
+		exists, err := replica.HasRow(ctx, tx, en.op.T, op.EncodePK(en.op.PK))
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := applyOwn(ctx, tx, a, b.scope, replica.FromOp(en.op, en.clockEpoch, e.self())); err != nil {
+			return err
+		}
+	}
+	return a.Finish()
+}
+
+// requeueInserts puts new rows back into the outbox that were sent without the
+// columns a purge took, if the change of another device that made the row does not
+// count any more: a revocation or a change of the ACL branch came later. After the
+// rebuild for that they wait here for their row, as on every other device, and so
+// does a purge that counts. They are sent once more with the same HLC and the erased
+// values (completeInserts), and not again after that: the history then holds a copy
+// with more columns.
+func (e *Engine) requeueInserts(ctx context.Context, head *acl.Version, held []db.Scope) error {
+	self := e.self()
+	return e.inTx(ctx, func(tx *sql.Tx) error {
+		if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx,
+			`SELECT h.scope, h.clock_epoch, h.op FROM sync_pending p JOIN sync_history h
+			   ON h.device_id = p.device_id AND h.scope = p.scope AND h.hlc = p.hlc
+			 WHERE p.device_id = ?1 AND CASE WHEN json_valid(p.op) THEN json_extract(p.op, '$.purge') IS NULL
+			   AND h.tbl = json_extract(p.op, '$.t') AND h.pk = json_extract(p.op, '$.pk') END
+			   AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.scope = h.scope AND o.hlc = h.hlc)
+			   AND NOT EXISTS (SELECT 1 FROM sync_history m WHERE m.device_id = ?1 AND m.scope = h.scope AND m.hlc = h.hlc AND m.id != h.id
+			     AND (SELECT COUNT(*) FROM json_each(m.op, '$.set')) > (SELECT COUNT(*) FROM json_each(h.op, '$.set')))
+			 GROUP BY h.scope, h.hlc ORDER BY h.id`, self)
+		if err != nil {
+			return err
+		}
+		type sent struct {
+			scope db.Scope
+			epoch uint64
+			raw   string
+		}
+		var again []sent
+		for rows.Next() {
+			var x sent
+			if err := rows.Scan(&x.scope, &x.epoch, &x.raw); err != nil {
+				rows.Close()
+				return err
+			}
+			if head.Perm(self, x.scope).CanWrite() && !slices.Contains(held, x.scope) {
+				again = append(again, x)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, x := range again {
+			o, err := decodeOp(x.raw)
+			if err != nil {
+				return fmt.Errorf("own history: %w", err)
+			}
+			revoked, err := revokedUpTo(ctx, tx, head, x.scope)
+			if err != nil {
+				return err
+			}
+			lacks, err := replica.CompleteInsert(ctx, tx, &o, revoked)
+			if err != nil {
+				return err
+			}
+			if !lacks {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch) VALUES (?, ?, ?, ?)`,
+				x.scope, o.HLC, x.raw, x.epoch); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // readUnsent returns the entries of the outbox that hold a change to send.

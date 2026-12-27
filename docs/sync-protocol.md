@@ -733,6 +733,38 @@ In detail (issue #497):
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
     row somebody else made with the same key.
+  - **Purges of other devices that do not count.** A change that still waited when
+    the device applied another device's purge is sent without the purged columns,
+    before and after the purge stops counting, so it does not overwrite a value of
+    the others with an erased one. In a table whose key names other rows
+    (attendance, SEPA mandate, membership years) somebody else may have made the
+    row with another value. There a new row loses the columns it cannot exist
+    without too, and the device decides when it sends the row. It leaves them out
+    only if it knows that a change of another device that counts makes the row: one
+    in its history that sets all of them, up to the cutoff if that device is
+    revoked, or a clock of a device that is not revoked on each of them. Otherwise
+    it MUST send them with the erased value. That the author of the purge had the
+    row proves nothing: it may have had it from this very device, or from one
+    whose changes do not count any more. Without the row a purge that counts would
+    wait for it on every other device for good, and the devices would differ.
+    If the change of the other device stops counting after the row was sent without
+    these columns, the row is missing after the rebuild; the device then sends it
+    once more with the same HLC and the erased values. A new row of any other table
+    always keeps the columns, with the erased value: its id is new, so nobody has
+    an older value.
+    Limits: what the change set in these columns is lost, unless a void segment
+    still holds it (next but one point). If nobody has another value, the row
+    exists with the erased one, also if the purge does not count, until somebody
+    enters it anew. The erased value overwrites an older one if the device cannot
+    tell when it sends that the older one counts: the change was not read in yet, or
+    the row came with a snapshot and its author is revoked, or the author's clocks
+    were replaced by this change or by the purge. That only shows if the purge does
+    not count. If the sending device has the row itself, it MUST apply the change to
+    it with the erased values when it sends them, by the normal field rules, so that
+    it ends up with the same value as the others. As long as the device may
+    not write, or is never used again, the row stays missing on the others and a
+    purge that counts waits there; a row somebody makes anew with that key is then
+    erased at once.
   - **Final erasures never sent.** The confirmation of an own purge that waits in
     the outbox is spent once the device is no admin any more. From then on the
     device MUST NOT send it, also not once it is an admin again. The outbox entry
@@ -775,7 +807,9 @@ In detail (issue #497):
     void too, the rest replaces the empty entry, which goes on naming the first
     segment. Two things do not come back: the
     columns a new row cannot exist without, if they were sent with the erased
-    value, and purged columns of a change whose void segment no key of the
+    value (after another device's purge in a table whose key names other rows only
+    if nobody else was known to make the row, see above), and purged columns of a
+    change whose void segment no key of the
     selected chain opens (the chain does not use its epoch, or has another key
     for it), if the device has no key of a lost branch for it either. Nothing
     waits for that: the change counts as never sent, with what is left of it, and
@@ -2228,7 +2262,10 @@ rationale and the list of tables and columns erased for a member:
    it removes the purged columns, and the op itself if
    nothing is left and no void own segment holds it
    ([§8.3](#83-concurrent-acl-edits)); an insert keeps the `NOT NULL` columns without a default,
-   with the erased value. Erased values in it would overwrite those of the
+   with the erased value. If another device made the purge and the key of the
+   table names other rows, it loses them too, and gets them back with the erased
+   value when it is sent, unless a change of another device that counts is known
+   to make the row. Erased values in it would overwrite those of the
    others if the purge turns out not to count
    ([§8.3](#83-concurrent-acl-edits)). It also sets
    `audit_log.data` to `NULL` for entries of the purged row (named by an

@@ -278,6 +278,23 @@ the purge counts. If it is sent then, these values stay, also if the purge stops
 counting. If somebody
 else made a row with the same key on the selected branch (attendance, SEPA
 mandate, membership years), an older value there is overwritten.
+*(Refined during implementation, #747:)* after a purge by **another** device a new
+row in these tables waits without these columns. It goes out without them only if a
+change of another device that counts is known to make the row. Nothing is
+overwritten then, and a change taken back from a void segment arrives in full once
+the purge stops counting. Otherwise it goes out with the erased values. That the
+author of the purge had the row is no proof: it may know it only from this device,
+or from one whose changes do not count any more, and the purge would then wait for
+the row everywhere else for good. It is decided when the row is sent, since which
+changes count can change until then; if the other change stops counting later, the
+row is sent once more with the erased values and the same HLC. What remains: if the
+other change is not known yet or cannot be told from the clocks of a snapshot row
+(also because its author is revoked: a clock does not name the segment, so it does
+not tell whether the change counts), an older value is still overwritten if the purge
+does not count, on the sending device too, which applies what it sends; and a row nobody
+else has a value of exists with the empty one. While the device may not send it, a
+purge that counts waits on the others, and erases a row made anew at once. After an
+own purge the erased values stay as described above.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

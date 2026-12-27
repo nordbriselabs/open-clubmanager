@@ -399,23 +399,31 @@ func TestPurgeScrubsLocalTraces(t *testing.T) {
 // A change that was not sent yet loses the purged columns, and goes away if it
 // has no other: erased values would overwrite those of the others if the purge
 // does not count (§8.3). An insert, told by its key columns, keeps the columns
-// the row needs, whether it names created_at or not.
+// the row needs, whether it names created_at or not. If another device made the
+// purge, it does so only in a table whose rows no two devices can both make.
 func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
 	apply(t, conn,
 		member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1), "first_name": "Erika", "last_name": "Muster"}),
 		Change{T: "member_membership", PK: map[string]any{"member_id": "m"}, Set: map[string]any{"member_id": "m", "years_adjust": int64(5)},
 			Clock: Clock{Epoch: 1, HLC: "0000019a1b2c-0001", Device: devA}})
 	id, ref := `"pk":{"id":"m"}`, `"pk":{"member_id":"m"}`
-	for _, c := range [][2]string{
-		{`{"t":"members",` + id + `,"hlc":"1","set":{"first_name":"A","comment":null}}`, ``},
-		{`{"t":"members",` + id + `,"hlc":"2","set":{"first_name":"A","deleted_at":"x"}}`, `{"t":"members",` + id + `,"hlc":"2","set":{"deleted_at":"x"}}`},
+	for _, c := range [][3]string{ // the change, what is left of it, and the author of the purge
+		{`{"t":"members",` + id + `,"hlc":"1","set":{"first_name":"A","comment":null}}`, ``, devA},
+		{`{"t":"members",` + id + `,"hlc":"2","set":{"first_name":"A","deleted_at":"x"}}`, `{"t":"members",` + id + `,"hlc":"2","set":{"deleted_at":"x"}}`, devB},
 		{`{"t":"members",` + id + `,"hlc":"3","set":{"id":"m","number":1,"first_name":"A","last_name":"B","comment":"C"}}`,
-			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`},
+			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`, devA},
+		{`{"t":"members",` + id + `,"hlc":"3","set":{"id":"m","number":1,"first_name":"A","last_name":"B","comment":"C"}}`,
+			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`, devB},
 		{`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"years_adjust":7,"created_at":"x"}}`,
-			`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"created_at":"x"}}`},
+			`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"created_at":"x"}}`, devA},
 		{`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":7}}`,
-			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":0}}`},
+			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":0}}`, devA},
+		{`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":7}}`,
+			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m"}}`, devB},
 	} {
 		if _, err := conn.Exec(`DELETE FROM sync_outbox`); err != nil {
 			t.Fatal(err)
@@ -427,7 +435,7 @@ func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		purge := purgeChange("m", "0000019a1b2c-0002", devA, tombstone)
+		purge := purgeChange("m", "0000019a1b2c-0002", c[2], tombstone)
 		if strings.Contains(c[0], "member_membership") {
 			purge.T, purge.PK = "member_membership", map[string]any{"member_id": "m"}
 		}
@@ -442,6 +450,93 @@ func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 			t.Errorf("%s\nbecame %s\nwant   %s", c[0], got.String, c[1])
 		}
 		tx.Rollback()
+	}
+}
+
+// The author of a purge that still waits for its row decides in the same way.
+func TestDropPurgedWithWaitingPurge(t *testing.T) {
+	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
+	pk := map[string]any{"member_id": "m"}
+	for author, want := range map[string]map[string]any{
+		devA: {"member_id": "m", "years_adjust": int64(0)},
+		devB: {"member_id": "m"},
+	} {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		purge := purgeChange("m", "0000019a1b2c-0002", author, tombstone)
+		purge.T, purge.PK = "member_membership", pk
+		if err := AddPending(ctx, tx, db.ScopeMembersCore, purge, "row missing"); err != nil {
+			t.Fatal(err)
+		}
+		o := op.Op{T: "member_membership", PK: pk, HLC: "0000019a1b2c-0001", Set: map[string]any{"member_id": "m", "years_adjust": int64(7)}}
+		if changed, err := DropPurged(ctx, tx, &o, true); err != nil || !changed || !maps.Equal(o.Set, want) {
+			t.Errorf("purge by %s: %v, changed %v, %v", author, o.Set, changed, err)
+		}
+		tx.Rollback()
+	}
+}
+
+// A new row gets the column a purge took back with the erased value, unless a change
+// of another device that counts is known to make the row.
+func TestCompleteInsert(t *testing.T) {
+	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
+	history := func(device, set string) string {
+		return `INSERT INTO sync_history (scope, device_id, seq, tbl, pk, clock_epoch, hlc, op) VALUES ('members.core', '` + device + `', 5,
+			'member_membership', '{"member_id":"m"}', 1, '1', '{"t":"member_membership","pk":{"member_id":"m"},"hlc":"1","set":` + set + `}')`
+	}
+	clock := func(device string, purged string) string {
+		return `INSERT INTO sync_field_clock (tbl, pk, col, hlc, device_id, clock_epoch, purged)
+			VALUES ('member_membership', '{"member_id":"m"}', 'years_adjust', '1', ` + device + `, 1, ` + purged + `)`
+	}
+	row, years := map[string]any{"member_id": "m", "created_at": "x"}, `{"member_id":"m","years_adjust":3}`
+	for name, c := range map[string]struct {
+		known   string // what the database holds
+		set     map[string]any
+		revoked map[string]uint64
+		want    bool
+	}{
+		"nothing known":             {set: row, want: true},
+		"other device":              {known: history(devB, years), set: row},
+		"other device, no value":    {known: history(devB, `{"member_id":"m"}`), set: row, want: true},
+		"own change":                {known: history(devA, years), set: row, want: true},
+		"revoked, up to the cutoff": {known: history(devB, years), set: row, revoked: map[string]uint64{devB: 5}},
+		"revoked, after the cutoff": {known: history(devB, years), set: row, revoked: map[string]uint64{devB: 4}, want: true},
+		"clock":                     {known: clock(`'`+devB+`'`, "0"), set: row},
+		"clock of a revoked device": {known: clock(`'`+devB+`'`, "0"), set: row, revoked: map[string]uint64{devB: 5}, want: true},
+		"clock of a purge":          {known: clock(`'`+devB+`'`, "1"), set: row, want: true},
+		"own clock":                 {known: clock(`'`+devA+`'`, "0"), set: row, want: true},
+		"clock from before sync":    {known: clock(`NULL`, "0"), set: row, want: true},
+		"no new row":                {set: map[string]any{"created_at": "x"}},
+		"complete":                  {set: map[string]any{"member_id": "m", "years_adjust": int64(7)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if c.known != "" {
+				if _, err := tx.Exec(c.known); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o := op.Op{T: "member_membership", PK: map[string]any{"member_id": "m"}, HLC: "2", Set: maps.Clone(c.set)}
+			want := maps.Clone(c.set)
+			if c.want {
+				want["years_adjust"] = int64(0)
+			}
+			if done, err := CompleteInsert(ctx, tx, &o, c.revoked); err != nil || done != c.want || !maps.Equal(o.Set, want) {
+				t.Errorf("%v, completed %v, %v", o.Set, done, err)
+			}
+		})
 	}
 }
 
