@@ -1362,6 +1362,14 @@ Header:
   writes the segment. A purge applied before that has already taken its values
   out of the outbox ([§15.3](#153-erasure-gdpr) rule 5), so no new segment
   holds them.
+- The same transaction MUST first check that the newest version of the ACL chain
+  the sync works with is still the accepted one, and that the key is the one the
+  version named in the segment commits to in `key_checks`. If another version was
+  accepted meanwhile, for example because this device just removed another one, it
+  writes nothing: no segment, no `seq`, no history. The changes stay in the
+  outbox, and this is no error. The next sync reads the chain again and sends
+  them. Each skipped sync takes another validly signed version, so nobody who can
+  only write to the folder can hold changes back this way.
 - A segment MUST contain at least one op.
 - `seq` MUST be strictly increasing by 1 per stream, without gaps. A device
   MUST persist the next `seq` before uploading. After a crash it MUST NOT reuse
@@ -1964,8 +1972,12 @@ prevents duplicates whenever it can see them.
   stream included; a stream of a device the head does not list, or of a
   revoked device beyond its cutoff or at it with another hash, stops the
   snapshot. The header names the head and its epoch; the HLC is a new tick
-  of the device clock. "Newest valid snapshot" is the newest by HLC that
-  passes every check of this section; a scope without one is due as well.
+  of the device clock. As for segments ([§11.3](#113-writing)), the transaction
+  that queues the file MUST first check that this head is still the accepted
+  version and that the key is the one it commits to; otherwise it writes no
+  snapshot, and the next sync run decides anew. "Newest valid snapshot" is the
+  newest by HLC that passes every check of this section; a scope without one is
+  due as well.
   While a newer one is not checkable, a scope is also due until the folder
   holds a usable snapshot of this device that names the current ACL version.
   Then the thresholds apply again, so that two admin devices that cannot check
@@ -2761,6 +2773,33 @@ holds for prepared purges and snapshots. **Limits:**
    not make it a recipient ([§9](#9-scope-keys-and-epochs)). Exception: the
    recovery kit is used on a device that does not know the revocation, or for a
    branch that lists the device as active ([§17.5](#175-recovery)).
+
+**What the removed device can still read** (issue #791). It keeps its old keys. A
+device that has accepted the new version creates no segment and no snapshot from
+the chain before it any more, also not in a sync that was running at that moment
+([§11.3](#113-writing), [§15.1](#151-snapshots)). A revocation does not wait for
+such a sync. With access to the folder, the removed device can still read:
+
+- everything written before, including finished files that still wait for upload:
+  their `seq` and hash are fixed, so they go out unchanged;
+- what the revoking device writes between publishing the new version in the folder
+  and accepting it in its own database, as if written right before the revocation;
+- what a device writes that does not know the new version yet, for example while
+  offline. The others accept that on purpose ([§9](#9-scope-keys-and-epochs),
+  [§13.2](#132-verification));
+- changes that wait in the outbox with an older **clock epoch** than the head's:
+  they may go out under an older version, whose key the device can have. The app
+  never raises clock epochs itself today. All other waiting changes go out under
+  the new version, also those made before it;
+- **known gap** (issue #795): what a sync still writes if an undecided ACL fork
+  becomes known while it runs. [§8.3](#83-concurrent-acl-edits) forbids writing
+  during an open fork, but the accepted version stays the same, so the check of
+  [§11.3](#113-writing) does not stop this one sync. The next sync stops before
+  it writes anything. The removed device, also an admin device, can read these
+  segments and snapshots with its old key only if the writing device has not
+  accepted the removal, which is on a branch it does not follow. If it has, it
+  writes with the new key. Causing the fork takes a version validly signed by an
+  admin device; write access to the folder alone is not enough.
 
 **Warning before a loss** (issue #557). A scope in which the device had `rw` in
 any earlier version of the accepted chain, but not directly before the

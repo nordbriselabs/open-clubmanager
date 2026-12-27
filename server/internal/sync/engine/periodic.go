@@ -442,7 +442,9 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // in the folder: another one would say the same, whatever keeps that one from
 // counting, and the scope would be due again on every sync. settled is the
 // result of settledState: if set, a snapshot over void segments needs no
-// replay, and it is recorded as an own one with its upload.
+// replay, and it is recorded as an own one with its upload. Nothing is written
+// either if the head of chain is no longer the accepted version: a device
+// removed since has its key.
 func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, again bool) (bool, error) {
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
@@ -504,6 +506,9 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	wrote := false
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
+		if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok || !isKeyOf(head, s, key) {
+			return err
+		}
 		streams, state, err := read(tx)
 		if err != nil || state == nil || !sameFrontiers(streams, checked) {
 			return err

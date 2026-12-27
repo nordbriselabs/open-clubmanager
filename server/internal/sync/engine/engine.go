@@ -21,6 +21,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -153,8 +154,9 @@ type Report struct {
 	// the device lacks rw on their scope, the app is below min_schema, an op
 	// holds a value the tables refuse (replica.CheckValues) or is a final
 	// erasure this device may not send, the scope has to be checked first
-	// after a change of branch (unchecked), or the op has to get another clock
-	// epoch first and could not yet (settleEpochs).
+	// after a change of branch (unchecked), the op has to get another clock
+	// epoch first and could not yet (settleEpochs), or the accepted ACL changed
+	// during the sync (flush).
 	Unwritten int
 	// Outdated is true when the ACL's min_schema is above this app's schema
 	// version (§16): the device stops writing until it is updated.
@@ -341,6 +343,15 @@ func (e *Engine) key(ctx context.Context, s db.Scope, epoch uint64) ([]byte, err
 	}
 	e.keys[ref] = k
 	return k, nil
+}
+
+// isKeyOf reports whether key is the current key of scope s in version v. key
+// checks a key against the head at that moment. That may have been one of
+// another branch, even if v is the head again when the key is used: several
+// decisions of the root key can lead away from v and back (acl.Resolve).
+func isKeyOf(v *acl.Version, s db.Scope, key []byte) bool {
+	epoch, checks := v.Epochs[s], v.KeyChecks[s]
+	return epoch >= 1 && epoch <= uint64(len(checks)) && keys.Verify(s, epoch, key, checks[epoch-1]) == nil
 }
 
 func (e *Engine) self() string { return e.Club.Device().ID }
