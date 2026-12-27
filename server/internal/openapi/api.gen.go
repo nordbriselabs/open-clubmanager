@@ -1081,6 +1081,14 @@ type ErrorResponse struct {
 	// computer may not know of it.
 	KeyHolders *[]KeyHolder `json:"keyHolders,omitempty"`
 
+	// LocalDataCopy With any code, if joining a club or using the recovery kit failed
+	// after the local data of this device was cleared (`replaceLocalData`):
+	// the file name of the unencrypted copy made before, which lies next
+	// to the database. The data is on this device only in that copy.
+	// Trying again goes on without it; restoring the copy as a backup
+	// brings the data back.
+	LocalDataCopy *string `json:"localDataCopy,omitempty"`
+
 	// LostScopes With `REVOKE_LOSES_CHANGES`: the data areas (docs/sync-protocol.md
 	// §4.1) in which removing the device would discard all its earlier
 	// changes.

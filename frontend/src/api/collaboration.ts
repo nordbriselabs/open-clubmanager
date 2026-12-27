@@ -247,6 +247,7 @@ interface ErrorBody {
     aclFork?: AccessListFork;
     folderEntry?: string;
     keyHolders?: KeyHolder[];
+    localDataCopy?: string;
     lostScopes?: string[];
     unknownScopes?: string[];
     unreadableScopes?: string[];
@@ -273,14 +274,19 @@ export class CollaborationError extends Error {
      * `aclFork`: with ACL_FORK, the branches to choose from. `loss`: with REVOKE_LOSES_CHANGES, the areas.
      * `folderEntry`: with KEY_ENTRY_BLOCKED and KEY_ENTRY_DENIED, the entry in the club folder.
      * `keyHolders`: with any code, devices that may have got keys by the failed change.
+     * `localDataCopy`: with any code, the file name of the unencrypted copy next to the database, if joining or
+     * recovering failed after the local data was cleared.
      */
     constructor(
         public code: string, message: string, public aclFork?: AccessListFork, public loss?: RevokeLoss,
-        public folderEntry?: string, public keyHolders?: KeyHolder[],
+        public folderEntry?: string, public keyHolders?: KeyHolder[], public localDataCopy?: string,
     ) {
         super(message);
     }
 }
+
+/** The copy that holds the local data cleared before the failure `e`, or '' if nothing was cleared. */
+export const localDataCopyOf = (e: unknown): string => (e instanceof CollaborationError ? e.localDataCopy ?? '' : '');
 
 async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     try {
@@ -288,7 +294,7 @@ async function call<T>(fn: () => Promise<{ data: T }>): Promise<T> {
     } catch (e) {
         if (axios.isAxiosError(e)) {
             const data = e.response?.data as ErrorBody | undefined;
-            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders);
+            throw new CollaborationError(data?.code ?? 'NETWORK', data?.error ?? e.message, data?.aclFork, data, data?.folderEntry, data?.keyHolders, data?.localDataCopy);
         }
         throw e;
     }

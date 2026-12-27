@@ -40,6 +40,8 @@ export default function CreationPending({ onUndone }: { onUndone?: () => void })
         } catch (e) {
             const code = e instanceof CollaborationError ? e.code : '';
             if (code === 'UNFINISHED_FOLDER_UNCHECKED') setUnchecked(true);
+            // The folder was checked after all: undoing without a check is refused too.
+            if (code === 'UNFINISHED_CLUB_IN_USE') setUnchecked(false);
             setInUse(code === 'UNFINISHED_CLUB_IN_USE');
             if (code !== 'UNFINISHED_FOLDER_UNCHECKED') setError(errorText(e));
             await refresh();

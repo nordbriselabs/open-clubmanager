@@ -59,6 +59,8 @@ The backup is not encrypted. Delete it once everything is right. Otherwise Open 
 
 If the app says that the unfinished folder holds files that do not come from this device, it undoes nothing. Then check who has access to the folder. Maybe somebody already used the old emergency key on another device.
 
+Are you sure that nobody did, and does the file come from you or from your sync client, such as a conflict copy? Then rename the unfinished folder or disconnect the drive. Delete nothing in it. The app can then no longer check the folder and offers **Undo without the check** (see below).
+
 !!! warning "The app cannot check the unfinished folder"
     If the drive is not connected or your sync client is not running, the app cannot see whether another device already works with the club. It then undoes nothing at first. Restore the connection and click **Check again and undo**. Choose **Undo without the check** only if the folder is gone and nobody used the emergency key on another device.
 

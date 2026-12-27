@@ -1035,6 +1035,7 @@
             "localDataTitle": "Auf diesem Gerät gibt es schon Vereinsdaten.",
             "localDataText": "Beim Beitritt werden sie durch die Daten des Vereins ersetzt. Vorher wird neben der Datenbank eine Sicherung gespeichert. Sie ist nicht verschlüsselt, und die App löscht sie frühestens nach 30 Tagen. Brauchst du sie länger, kopiere sie vorher an einen sicheren Ort.",
             "localDataConfirm": "Ich bin einverstanden: Sicherung speichern und lokale Daten ersetzen.",
+            "localDataCleared": "Die Vereinsdaten auf diesem Gerät sind bereits geleert, aber ein Schritt danach ist gescheitert. Deine früheren Daten liegen in der Sicherung „{{copy}}“ neben der Datenbank. Sie ist nicht verschlüsselt. Versuche es noch einmal, oder spiele die Sicherung in den Einstellungen wieder ein, um die früheren Daten zurückzubekommen.",
             "submit": "Beitritt anfragen",
             "safetyTitle": "Fast geschafft!",
             "safetyText": "Nenne der Person, die dich eingeladen hat, diesen Code – am besten am Telefon:",

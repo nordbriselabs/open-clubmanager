@@ -59,6 +59,8 @@ Die Sicherung ist nicht verschlüsselt. Lösche sie, wenn alles stimmt. Sonst l�
 
 Meldet die App, dass in dem angefangenen Ordner Dateien liegen, die nicht von diesem Gerät stammen, nimmt sie nichts zurück. Prüfe dann, wer Zugriff auf den Ordner hat. Vielleicht hat jemand den alten Notfallschlüssel schon auf einem anderen Gerät verwendet.
 
+Bist du sicher, dass das niemand getan hat, und stammt die Datei von dir oder von deinem Sync-Programm, etwa eine Konfliktkopie? Dann benenne den angefangenen Ordner um oder trenne das Laufwerk. Lösche darin nichts. Die App kann den Ordner danach nicht mehr prüfen und bietet **Ohne Prüfung zurücknehmen** an (siehe unten).
+
 !!! warning "Die App kann den angefangenen Ordner nicht prüfen"
     Ist das Laufwerk nicht verbunden oder läuft dein Sync-Programm nicht, sieht die App nicht, ob schon ein anderes Gerät mit dem Verein arbeitet. Sie nimmt dann erst einmal nichts zurück. Stelle die Verbindung her und klicke auf **Noch einmal prüfen und zurücknehmen**. Wähle **Ohne Prüfung zurücknehmen** nur, wenn der Ordner nicht mehr da ist und niemand den Notfallschlüssel auf einem anderen Gerät verwendet hat.
 

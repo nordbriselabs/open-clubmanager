@@ -1035,6 +1035,7 @@
             "localDataTitle": "There is already club data on this device.",
             "localDataText": "Joining replaces it with the club's data. A backup is saved next to the database first. It is not encrypted, and the app deletes it after 30 days at the earliest. If you need it for longer, copy it to a safe place before that.",
             "localDataConfirm": "I agree: save a backup and replace the local data.",
+            "localDataCleared": "The club data on this device has already been cleared, but a later step failed. Your earlier data is in the backup “{{copy}}” next to the database. It is not encrypted. Try again, or restore the backup in the settings to get the earlier data back.",
             "submit": "Request to join",
             "safetyTitle": "Almost done!",
             "safetyText": "Tell the person who invited you this code – ideally by phone:",

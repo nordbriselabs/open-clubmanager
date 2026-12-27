@@ -83,6 +83,15 @@ components:
             next such change made on this computer replaces the keys. Another
             computer may not know of it.
           items: { $ref: '#/components/schemas/KeyHolder' }
+        localDataCopy:
+          type: string
+          description: |
+            With any code, if joining a club or using the recovery kit failed
+            after the local data of this device was cleared (`replaceLocalData`):
+            the file name of the unencrypted copy made before, which lies next
+            to the database. The data is on this device only in that copy.
+            Trying again goes on without it; restoring the copy as a backup
+            brings the data back.
         lostScopes:
           type: array
           description: |

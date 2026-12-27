@@ -582,7 +582,14 @@ from it would be long over on the first start with a right clock. On every start
 After a join or a recovery that failed, the copy is removed again only if nothing
 was cleared for certain: the clearing was not reached, or it failed before its
 commit (`club.ErrNotCleared`). If the commit itself reports an error, the copy
-stays (`collab.backupToMakeRoom`).
+stays (`collab.backupToMakeRoom`), and once the data was cleared or may have been,
+it stays whatever happens later. The same holds for the `-vor-neuanlegen-` copy
+and `club.UndoCreate` (`club.ErrNotUndone`).
+
+If a step fails after the data was cleared, the error is a
+`collab.LocalDataClearedError`, and the response names the copy by its file name
+(`localDataCopy` in `openapi.yaml`), with whatever code the failure has. After a
+commit that reported an error, it does so only if the synced tables are empty.
 
 Whatever the state, it takes the access of group and others from these copies:
 earlier versions created them with the default mode. Windows has no such modes.

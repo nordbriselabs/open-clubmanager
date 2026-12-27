@@ -37,6 +37,9 @@ var (
 	// device has used the club: its folder is not known, cannot be read or does
 	// not hold the club any more. Nothing was changed.
 	ErrUnfinishedUnchecked = errors.New("club: the folder of the interrupted creation cannot be checked")
+	// ErrNotUndone is returned by UndoCreate, together with the cause, if it is
+	// certain that nothing was changed.
+	ErrNotUndone = errors.New("club: the interrupted creation was not undone")
 )
 
 // creationPending selects a club that was created but not confirmed. No storage
@@ -246,12 +249,22 @@ var unfinishedTables = append([]string{"sync_scopes", "sync_uploads", "sync_own_
 // one transaction. It deletes no club data and does not touch the folder. The
 // caller has checked the folder (CheckUnfinished) and written a backup. Any
 // other club stays, with ErrAlreadyInClub.
+//
+// Every error before the commit is also an ErrNotUndone. If the commit itself
+// fails, it is not known whether the club is still there, and the error is none.
 func UndoCreate(ctx context.Context, conn *sql.DB) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotUndone, err)
 	}
 	defer tx.Rollback()
+	if err := undoCreate(ctx, tx); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotUndone, err)
+	}
+	return tx.Commit()
+}
+
+func undoCreate(ctx context.Context, tx *sql.Tx) error {
 	var pending bool
 	if err := tx.QueryRowContext(ctx, creationPending).Scan(&pending); err != nil {
 		return err
@@ -269,7 +282,7 @@ func UndoCreate(ctx context.Context, conn *sql.DB) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ForgetUnfinishedInCopy removes an interrupted creation from the copy of this
