@@ -288,17 +288,11 @@ func TestTakenBackChangeMarkedLater(t *testing.T) {
 
 // A new row whose key somebody else used too: d corrected the membership years on
 // the lost branch, and b did on the selected one before it erased the member. The
-// correction waits with 0 in the column the row cannot exist without. It is
-// complete again if the erasure stops counting. The limit of ADR 0010, section 2:
-// if it was sent meanwhile, the 0 stays, on every device.
+// correction waits without the years, not with an empty value (issue #747). It is
+// complete again if the erasure stops counting, also if what was left of it was
+// sent meanwhile.
 func TestTakenBackNewRow(t *testing.T) {
-	for name, c := range map[string]struct {
-		sends bool
-		want  int
-	}{
-		"waited":          {false, 7},
-		"sent in between": {true, 0},
-	} {
+	for name, sends := range map[string]bool{"waited": false, "sent in between": true} {
 		t.Run(name, func(t *testing.T) {
 			openPurgeGate(t)
 			s := newBranchClub(t, acl.RoleCoach)
@@ -316,23 +310,26 @@ func TestTakenBackNewRow(t *testing.T) {
 			s.b.adjust(member, 3)
 			s.b.erase(member, "Musterfrau")
 			syncAll(s.b, s.d)
-			if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back = 2 AND json_extract(op, '$.set.years_adjust') = 0`); n != 1 {
+			if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE taken_back = 2 AND json_type(op, '$.set.years_adjust') IS NULL`); n != 1 {
 				t.Fatalf("outbox: %s", s.d.rows(`SELECT taken_back, op FROM sync_outbox`))
 			}
-			if c.sends {
+			if sends {
 				s.role(s.d, acl.RoleSecretary)
-				s.d.sync()
+				if rep := s.d.sync(); rep.Written != 1 {
+					t.Fatalf("%d segments written", rep.Written)
+				}
 			}
 			if _, err := s.a.club.Revoke(ctx, s.b.dev.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			s.d.sync()
-			if !c.sends {
+			if !sends {
 				s.role(s.d, acl.RoleSecretary)
 			}
 			syncAll(s.d, s.a)
 			nodes := []*node{s.d, s.a}
-			wantCount(t, 1, nodes, hasYears, member, c.want)
+			wantCount(t, 1, nodes, hasYears, member, 7)
+			wantCount(t, 0, nodes, `SELECT COUNT(*) FROM sync_pending`)
 			converged(t, nil, nodes...)
 		})
 	}
