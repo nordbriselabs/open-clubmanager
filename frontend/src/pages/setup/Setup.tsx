@@ -18,6 +18,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
     configureDatabase,
+    DatabaseEmptyWithJournalError,
     DatabaseSwitchUnsafeError,
     DatabaseTooNewError,
     initializeAdmin,
@@ -111,6 +112,8 @@ const Setup: React.FC = () => {
                 setError(t('databaseTooNew.switch'));
             } else if (e instanceof DatabaseSwitchUnsafeError) {
                 setError(t('settings.labels.saveSyncUnsafe'));
+            } else if (e instanceof DatabaseEmptyWithJournalError) {
+                setError(t('databaseEmptyWithJournal.save'));
             } else {
                 setError(e instanceof Error ? e.message : t('setup.error.generic'));
             }

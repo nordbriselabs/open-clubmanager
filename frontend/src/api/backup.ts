@@ -79,7 +79,9 @@ export async function fetchKeptJournals(): Promise<KeptJournalNotice[]> {
  * Uploads a ZIP backup file to the server and restores the database from it.
  * If the file at the saved database path is missing, the server restores there
  * only with `confirmMissing`, which the user has to give; without it the
- * request fails with DATABASE_FILE_MISSING before anything is written.
+ * request fails with DATABASE_FILE_MISSING before anything is written. If a
+ * journal file lies there without a database, it always fails with
+ * DATABASE_EMPTY_WITH_JOURNAL.
  */
 export async function restoreBackup(
     file: File,

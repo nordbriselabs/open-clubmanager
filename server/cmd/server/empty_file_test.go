@@ -201,8 +201,14 @@ func TestStartKeepsAJournalNextToAnEmptyFile(t *testing.T) {
 				if _, answer := request(t, port, http.MethodGet, "/setup/status", "", ""); answer["databaseConfigured"] != false {
 					t.Errorf("setup status %v, want no database", answer)
 				}
+				// Saving the same path does not get around that (#793).
+				for _, confirm := range []bool{false, true} {
+					if status, answer := saveSamePath(t, port, token, saved, confirm); status != http.StatusConflict || answer["code"] != "DATABASE_EMPTY_WITH_JOURNAL" {
+						t.Errorf("same path, confirmed %t: status %d, %v; want 409 DATABASE_EMPTY_WITH_JOURNAL", confirm, status, answer)
+					}
+				}
 				if got := readFiles(t, folder); !maps.Equal(got, files) {
-					t.Errorf("the start changed files: %s", describe(files, got))
+					t.Errorf("the start or the refused switch changed files: %s", describe(files, got))
 				}
 				// The API knows the error of the start and does not look for
 				// the file again.

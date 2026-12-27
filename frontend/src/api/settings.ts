@@ -11,7 +11,9 @@ export interface DatabaseSettings {
 /**
  * Saves the database path. If the file at the saved path is missing, the
  * server creates a database there only with `confirmMissing`, which the user
- * has to give; without it the request fails with DATABASE_FILE_MISSING.
+ * has to give; without it the request fails with DATABASE_FILE_MISSING. If a
+ * journal file lies at the path without a database, it always fails with
+ * DATABASE_EMPTY_WITH_JOURNAL.
  */
 export async function saveDatabaseSettings(
     settings: DatabaseSettings,

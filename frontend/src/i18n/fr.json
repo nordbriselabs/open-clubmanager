@@ -100,6 +100,10 @@
             "restoreButton": "Restaurer ici quand même"
         }
     },
+    "databaseEmptyWithJournal": {
+        "save": "À ce chemin, le fichier de la base de données est vide ou absent, mais un fichier journal se trouve à côté (se terminant par -wal, -shm ou -journal). Il peut contenir des données de l'association. Open ClubManager n'a donc pas créé de base de données ici et n'a rien modifié. Ne supprimez aucun de ces fichiers. Le guide d'utilisation (en allemand et en anglais) indique ce que vous pouvez faire maintenant : page « Settings & backup », section « Empty database file with a journal ».",
+        "restore": "Au chemin indiqué dans les paramètres, le fichier de la base de données est vide ou absent, mais un fichier journal se trouve à côté (se terminant par -wal, -shm ou -journal). Il peut contenir des données de l'association. Open ClubManager n'a donc pas restauré la sauvegarde et n'a rien modifié. Ne supprimez aucun de ces fichiers. Le guide d'utilisation (en allemand et en anglais) indique ce que vous pouvez faire maintenant : page « Settings & backup », section « Empty database file with a journal »."
+    },
     "keptJournals": {
         "aside": {
             "title": "Vos dernières modifications manquent peut-être",

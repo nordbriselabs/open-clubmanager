@@ -67,6 +67,10 @@ var (
 // none aside, a database is created there only with confirmMissing; without it
 // the error is errDatabaseFileMissing and nothing was created (missing.go).
 // Another path and the first setup need no confirmation.
+//
+// If there is no database at path, but a journal file that may be the last
+// trace of one, nothing is created there, confirmed or not, also not at another
+// path or during the first setup (journalWithoutDatabase).
 func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool) error {
 	// Only a holder of the pause replaces a.conn, so it stays the same here.
 	a.dbMu.RLock()
@@ -141,6 +145,13 @@ func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool
 		return err
 	}
 	// After recoverMissing: a previous database that was aside is back now.
+	// For every path, and before the question about a missing file: no
+	// confirmation makes up for a journal that Open would delete.
+	if !same {
+		if err := journalWithoutDatabase(path); err != nil {
+			return err
+		}
+	}
 	if held == nil && a.leadsToSavedDatabase(path) {
 		// recoverMissing looked next to the links on the way of path. If path is
 		// the target of the saved link, or another name of it, what an earlier
@@ -150,6 +161,10 @@ func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool
 			if err := previousBesideLink(loc); err != nil {
 				return err
 			}
+		}
+		// The same for a journal next to the saved link.
+		if err := journalWithoutDatabase(a.databasePath()); err != nil {
+			return err
 		}
 		if !confirmMissing && a.savedDatabaseMissing() {
 			return errDatabaseFileMissing

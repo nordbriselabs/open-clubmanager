@@ -100,6 +100,10 @@
             "restoreButton": "Trotzdem hier einspielen"
         }
     },
+    "databaseEmptyWithJournal": {
+        "save": "An diesem Datenbankpfad ist die Datei leer oder sie fehlt, aber daneben liegt eine Journaldatei (Endung -wal, -shm oder -journal). Sie kann Vereinsdaten enthalten. Deshalb hat Open ClubManager hier keine Datenbank angelegt und nichts verändert. Lösche keine dieser Dateien. Was du jetzt tun kannst, steht im Handbuch unter „Einstellungen & Datensicherung“, Abschnitt „Leere Datenbankdatei mit Journal“.",
+        "restore": "Am eingestellten Datenbankpfad ist die Datei leer oder sie fehlt, aber daneben liegt eine Journaldatei (Endung -wal, -shm oder -journal). Sie kann Vereinsdaten enthalten. Deshalb hat Open ClubManager die Sicherung nicht eingespielt und nichts verändert. Lösche keine dieser Dateien. Was du jetzt tun kannst, steht im Handbuch unter „Einstellungen & Datensicherung“, Abschnitt „Leere Datenbankdatei mit Journal“."
+    },
     "keptJournals": {
         "aside": {
             "title": "Möglicherweise fehlen deine letzten Änderungen",
