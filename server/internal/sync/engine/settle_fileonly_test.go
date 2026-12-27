@@ -154,3 +154,73 @@ func TestFileOnlyPurgeUndoneHere(t *testing.T) {
 	s.b.wantUndone(undoneMember(erased, true))
 	converged(t, nil, s.b, s.c)
 }
+
+// As before, but the row of the erasure is missing on b: c created the member,
+// and the revocation of c in the first two branches leaves out the segment that
+// holds it. So the erasure waits for the row. It must not wait any longer once
+// both copies are void, or b alone would erase the member when it arrives.
+func TestFileOnlyPurgeWaitingHere(t *testing.T) {
+	openPurgeGate(t)
+	s := newBranchClub(t, acl.RoleBoard)
+	const waiting = `SELECT COUNT(*) FROM sync_pending WHERE json_extract(op, '$.purge') IS NOT NULL`
+	const noted = `SELECT COUNT(*) FROM sync_undone_purges WHERE own = 1`
+	start := s.b.club.Head().ACL.Version
+	erased := s.c.former(2, "Musterfrau")
+	syncAll(s.c, s.b)
+	s.b.erase(erased, "Musterfrau")
+	// Neither d nor a has seen the member. c does not see that it is revoked.
+	if _, err := s.d.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	member := s.b.member(3, "Sent", "Twice").ID
+	syncAll(s.b, s.d)
+	if s.b.has(erased) || s.b.count(waiting) != 1 || !s.b.holdsOwn(1) || s.b.holdsOwn(2) {
+		t.Fatalf("member %v, %d erasures wait, segments %v %v", s.b.has(erased), s.b.count(waiting), s.b.holdsOwn(1), s.b.holdsOwn(2))
+	}
+	first := slices.Clone(s.b.club.Chain()[start:])
+	s.choose(first, func() (*acl.Version, error) { return s.a.club.Revoke(ctx, s.c.dev.ID, nil) })
+	second := slices.Clone(s.a.club.Chain()[start:])
+	syncAll(s.b, s.a, s.b)
+	if got := s.a.voids(s.b, core); got != "1-1 wrong_epoch" || !s.b.holdsOwn(2) {
+		t.Fatalf("void %q, sent again %v", got, s.b.holdsOwn(2))
+	}
+	s.outvote(s.d, second)
+	s.b.interrupted()
+	if !s.b.settled() || s.b.holdsOwn(1) || s.b.holdsOwn(2) || s.b.has(erased) || s.b.count(waiting) != 1 {
+		t.Fatalf("settled %v, segments %v %v, member %v, %d erasures wait",
+			s.b.settled(), s.b.holdsOwn(1), s.b.holdsOwn(2), s.b.has(erased), s.b.count(waiting))
+	}
+
+	// In the branch selected last c is not revoked. Its file is late.
+	all := slices.Clone(s.d.club.Chain()[start:])
+	for _, v := range second {
+		if !slices.ContainsFunc(all, func(w *acl.Version) bool { return w.Hash() == v.Hash() }) {
+			all = append(all, v)
+		}
+	}
+	s.selects(s.c, all)
+	arrive := s.remove(layout.SegmentPath(s.c.dev.ID, core, 1))
+	s.b.sync()
+	if !s.b.settled() || s.b.has(erased) {
+		t.Fatalf("settled %v, member %v", s.b.settled(), s.b.has(erased))
+	}
+	if s.b.count(waiting) != 0 || s.b.count(noted) != 1 || s.b.purgeOps() != 0 {
+		t.Errorf("%d erasures wait, %d noted, %d sent or to send", s.b.count(waiting), s.b.count(noted), s.b.purgeOps())
+	}
+
+	arrive()
+	syncAll(s.b, s.c, s.b)
+	if got := s.c.voids(s.b, core); got != "1-2 wrong_epoch" {
+		t.Errorf("void %q", got)
+	}
+	for _, n := range []*node{s.b, s.c} {
+		if n.named("Musterfrau") != 1 || !n.has(member) {
+			t.Errorf("%s: %d named, other member %v", n.name, n.named("Musterfrau"), n.has(member))
+		}
+	}
+	if s.b.purgeOps() != 0 {
+		t.Errorf("%d erasures", s.b.purgeOps())
+	}
+	s.b.wantUndone(undoneMember(erased, true))
+	converged(t, nil, s.b, s.c)
+}
