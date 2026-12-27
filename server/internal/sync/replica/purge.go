@@ -223,7 +223,26 @@ func DropPurged(ctx context.Context, tx *sql.Tx, o *op.Op, erased bool) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return dropPurged(m, marks, o), nil
+	foreign, err := purgedByOther(ctx, tx, o.T, op.EncodePK(o.PK))
+	if err != nil {
+		return false, err
+	}
+	return dropPurged(m, marks, o, foreign), nil
+}
+
+// purgedByOther reports whether the newest purge of a row, or one that waits for
+// it, was made by another device.
+func purgedByOther(ctx context.Context, tx *sql.Tx, table, pkText string) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx,
+		`WITH self AS (SELECT COALESCE((SELECT device_id FROM sync_device WHERE id = 1), '') AS id)
+		 SELECT EXISTS (SELECT 1 FROM sync_field_clock, self
+		     WHERE tbl = ?1 AND pk = ?2 AND col = ?3 AND purged = 1 AND COALESCE(device_id, '') NOT IN ('', self.id))
+		   OR EXISTS (SELECT 1 FROM sync_pending, self
+		     WHERE device_id != self.id AND CASE WHEN json_valid(op) THEN json_extract(op, '$.t') = ?1
+		       AND json_extract(op, '$.pk') = ?2 AND json_extract(op, '$.purge') IS NOT NULL END)`,
+		table, pkText, PurgeAll).Scan(&found)
+	return found, err
 }
 
 // dropPurged removes the purged columns from the set of o, a change that waits to
@@ -233,9 +252,12 @@ func DropPurged(ctx context.Context, tx *sql.Tx, o *op.Op, erased bool) (bool, e
 //
 // An op that inserts its row keeps the columns the row cannot exist without
 // (Apply), with the erased value: otherwise it and every later change of the row
-// would wait on every device for good.
-func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op) bool {
-	insert := m.inserts(o)
+// would wait on every device for good. Not so if another device made the purge
+// (foreign) of a row that others can make too (sharedKey): that device had the row,
+// so the others get it without this op, and there may be a value of theirs to
+// overwrite.
+func dropPurged(m *tableMeta, marks map[string]bool, o *op.Op, foreign bool) bool {
+	insert := m.inserts(o) && !(foreign && m.sharedKey())
 	changed := false
 	for c := range purgedColumns(m, marks) {
 		v, ok := o.Set[c]
@@ -264,6 +286,12 @@ func (m *tableMeta) inserts(o *op.Op) bool {
 		}
 	}
 	return true
+}
+
+// sharedKey reports whether two devices can make the same row: its key names other
+// rows, such as the member, and is no new id. No table refers to such a row.
+func (m *tableMeta) sharedKey() bool {
+	return slices.ContainsFunc(m.fks, func(fk foreignKey) bool { return m.columns[fk.from].pk })
 }
 
 // purgedColumns returns the columns the purge marks of a row cover.
@@ -363,6 +391,10 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 	if entries, err = read(`SELECT seq, op, taken_back FROM sync_outbox`+ofTable, m.Name); err != nil {
 		return err
 	}
+	foreign, err := purgedByOther(a.ctx, a.tx, m.Name, pkText)
+	if err != nil {
+		return err
+	}
 	for _, e := range entries {
 		if !storedRowIs(e.raw, m.Name, pkText) {
 			continue
@@ -371,7 +403,7 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		if err != nil {
 			return fmt.Errorf("replica: erase %s %s in an unsent op: %w", m.Name, pkText, err)
 		}
-		if !dropPurged(m, marks, &o) {
+		if !dropPurged(m, marks, &o, foreign) {
 			continue
 		}
 		if len(o.Set) == 0 && e.taken == OutboxOwn {

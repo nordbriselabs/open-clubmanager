@@ -399,23 +399,31 @@ func TestPurgeScrubsLocalTraces(t *testing.T) {
 // A change that was not sent yet loses the purged columns, and goes away if it
 // has no other: erased values would overwrite those of the others if the purge
 // does not count (§8.3). An insert, told by its key columns, keeps the columns
-// the row needs, whether it names created_at or not.
+// the row needs, whether it names created_at or not. If another device made the
+// purge, it does so only in a table whose rows no two devices can both make.
 func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
 	apply(t, conn,
 		member("m", "0000019a1b2c-0001", devA, 1, map[string]any{"id": "m", "number": int64(1), "first_name": "Erika", "last_name": "Muster"}),
 		Change{T: "member_membership", PK: map[string]any{"member_id": "m"}, Set: map[string]any{"member_id": "m", "years_adjust": int64(5)},
 			Clock: Clock{Epoch: 1, HLC: "0000019a1b2c-0001", Device: devA}})
 	id, ref := `"pk":{"id":"m"}`, `"pk":{"member_id":"m"}`
-	for _, c := range [][2]string{
-		{`{"t":"members",` + id + `,"hlc":"1","set":{"first_name":"A","comment":null}}`, ``},
-		{`{"t":"members",` + id + `,"hlc":"2","set":{"first_name":"A","deleted_at":"x"}}`, `{"t":"members",` + id + `,"hlc":"2","set":{"deleted_at":"x"}}`},
+	for _, c := range [][3]string{ // the change, what is left of it, and the author of the purge
+		{`{"t":"members",` + id + `,"hlc":"1","set":{"first_name":"A","comment":null}}`, ``, devA},
+		{`{"t":"members",` + id + `,"hlc":"2","set":{"first_name":"A","deleted_at":"x"}}`, `{"t":"members",` + id + `,"hlc":"2","set":{"deleted_at":"x"}}`, devB},
 		{`{"t":"members",` + id + `,"hlc":"3","set":{"id":"m","number":1,"first_name":"A","last_name":"B","comment":"C"}}`,
-			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`},
+			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`, devA},
+		{`{"t":"members",` + id + `,"hlc":"3","set":{"id":"m","number":1,"first_name":"A","last_name":"B","comment":"C"}}`,
+			`{"t":"members",` + id + `,"hlc":"3","set":{"first_name":"","id":"m","last_name":"","number":0}}`, devB},
 		{`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"years_adjust":7,"created_at":"x"}}`,
-			`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"created_at":"x"}}`},
+			`{"t":"member_membership",` + ref + `,"hlc":"4","set":{"created_at":"x"}}`, devA},
 		{`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":7}}`,
-			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":0}}`},
+			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":0}}`, devA},
+		{`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m","years_adjust":7}}`,
+			`{"t":"member_membership",` + ref + `,"hlc":"5","set":{"member_id":"m"}}`, devB},
 	} {
 		if _, err := conn.Exec(`DELETE FROM sync_outbox`); err != nil {
 			t.Fatal(err)
@@ -427,7 +435,7 @@ func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		purge := purgeChange("m", "0000019a1b2c-0002", devA, tombstone)
+		purge := purgeChange("m", "0000019a1b2c-0002", c[2], tombstone)
 		if strings.Contains(c[0], "member_membership") {
 			purge.T, purge.PK = "member_membership", map[string]any{"member_id": "m"}
 		}
@@ -440,6 +448,34 @@ func TestPurgeDropsColumnsOfUnsentChanges(t *testing.T) {
 		}
 		if got.String != c[1] {
 			t.Errorf("%s\nbecame %s\nwant   %s", c[0], got.String, c[1])
+		}
+		tx.Rollback()
+	}
+}
+
+// The author of a purge that still waits for its row decides in the same way.
+func TestDropPurgedWithWaitingPurge(t *testing.T) {
+	conn := open(t)
+	if _, err := conn.Exec(`UPDATE sync_device SET device_id = ?`, devA); err != nil {
+		t.Fatal(err)
+	}
+	pk := map[string]any{"member_id": "m"}
+	for author, want := range map[string]map[string]any{
+		devA: {"member_id": "m", "years_adjust": int64(0)},
+		devB: {"member_id": "m"},
+	} {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		purge := purgeChange("m", "0000019a1b2c-0002", author, tombstone)
+		purge.T, purge.PK = "member_membership", pk
+		if err := AddPending(ctx, tx, db.ScopeMembersCore, purge, "row missing"); err != nil {
+			t.Fatal(err)
+		}
+		o := op.Op{T: "member_membership", PK: pk, HLC: "0000019a1b2c-0001", Set: map[string]any{"member_id": "m", "years_adjust": int64(7)}}
+		if changed, err := DropPurged(ctx, tx, &o, true); err != nil || !changed || !maps.Equal(o.Set, want) {
+			t.Errorf("purge by %s: %v, changed %v, %v", author, o.Set, changed, err)
 		}
 		tx.Rollback()
 	}

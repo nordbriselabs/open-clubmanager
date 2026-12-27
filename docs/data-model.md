@@ -269,7 +269,7 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 
 | Event | 0: not sent | 1: complete | 2: reduced | 3: empty |
 | --- | --- | --- | --- | --- |
-| A final erasure of its row is applied | loses the columns; removed if none is left | 2, or 3 if none is left | 2, or 3 if none is left | 3 |
+| A final erasure of its row is applied | loses the columns (new row: below); removed if none is left | 2, or 3 if none is left | 2, or 3 if none is left | 3 |
 | What it holds was sent | removed | removed | 3 | is never sent |
 | The segment it was sent in becomes void | new entry: 1, or 0 if no key will open the segment (below) | the same | the same as for 3 | replaced by what was sent: 2, or 3 if nothing is left, or 1 if it is the whole change and no erasure applies; `taken_from` stays |
 | Rebuild, an erasure of the row counts | as if applied | as if applied | 2 | 3, or 2 with the columns it does not take (sent again, no effect) |
@@ -278,6 +278,12 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 | Rebuild, none counts, its file or a key the chain uses is missing now | 0 | 1 | the rebuild waits, nothing changes | the rebuild waits, nothing changes |
 | Rebuild, none counts, no key will open it | 0 | 1 | 0 with what is left | removed |
 | Restore of a backup | as in the backup, then the stream is settled again: 1 if a void segment holds the change; removed once a segment that counts and holds it is read back | as in the backup; removed once a segment that counts and holds it is read back | as in the backup; 3 once a segment that counts and holds the rest is read back | as in the backup |
+
+A new row keeps the `NOT NULL` columns without a default, with the erased value, and
+then has columns left. After a final erasure by another device it loses them too if
+the key of its table names other rows (`event_attendance`, `member_sepa_mandates`,
+`member_membership`): two devices can make the same row there, and an empty value
+would overwrite that of the other one. Keys and `created_at` are left and are sent.
 
 While a purge waits for its row it counts as well. An own segment is read with the
 key of the chain, or else with one a lost branch commits to. No key will open it

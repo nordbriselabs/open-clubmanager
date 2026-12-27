@@ -278,6 +278,15 @@ the purge counts. If it is sent then, these values stay, also if the purge stops
 counting. If somebody
 else made a row with the same key on the selected branch (attendance, SEPA
 mandate, membership years), an older value there is overwritten.
+*(Refined during implementation, #747:)* not so after a purge by **another**
+device. That one had the row, so the others get it without this change, and in
+these tables the new row goes out without the purged columns, also if the purge
+counts. Nothing is overwritten then, and a change taken back from a void segment
+arrives in full once the purge stops counting. The price: if the row was made only
+on the lost branch, no value is left of it, and the rest of the change (keys and
+`created_at`) waits on every device until somebody makes the row anew. After an
+own purge the erased values stay, since there may be no other change that makes
+the row, and its tombstone would wait for good.
 
 **Files waiting for upload** are uploaded unchanged. The device cannot rule out
 that an earlier attempt already arrived, so their numbers count as used.

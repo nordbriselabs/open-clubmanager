@@ -733,6 +733,19 @@ In detail (issue #497):
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
     row somebody else made with the same key.
+  - **Purges of other devices that do not count.** A change that still waited when
+    the device applied another device's purge is sent without the purged columns,
+    before and after the purge stops counting, so it never overwrites a value of
+    the others with an erased one. In a table whose key names other rows
+    (attendance, SEPA mandate, membership years) that holds for a new row too:
+    whoever purged it had it, so the others get it without this change, and one of
+    them may have made it with another value. Limits: what the change set in these
+    columns is lost, unless a void segment still holds it (next but one point). If
+    no change that counts makes the row, because it was made only on the lost
+    branch, what is left of the change waits for the row on every device until
+    somebody makes it anew; it holds keys and `created_at` only. A new row of any
+    other table keeps the columns it cannot exist without, with the erased value:
+    its id is new, so nobody has an older value.
   - **Final erasures never sent.** The confirmation of an own purge that waits in
     the outbox is spent once the device is no admin any more. From then on the
     device MUST NOT send it, also not once it is an admin again. The outbox entry
@@ -775,7 +788,8 @@ In detail (issue #497):
     void too, the rest replaces the empty entry, which goes on naming the first
     segment. Two things do not come back: the
     columns a new row cannot exist without, if they were sent with the erased
-    value, and purged columns of a change whose void segment no key of the
+    value (not the case after another device's purge in a table whose key names
+    other rows, see above), and purged columns of a change whose void segment no key of the
     selected chain opens (the chain does not use its epoch, or has another key
     for it), if the device has no key of a lost branch for it either. Nothing
     waits for that: the change counts as never sent, with what is left of it, and
@@ -2228,7 +2242,8 @@ rationale and the list of tables and columns erased for a member:
    it removes the purged columns, and the op itself if
    nothing is left and no void own segment holds it
    ([§8.3](#83-concurrent-acl-edits)); an insert keeps the `NOT NULL` columns without a default,
-   with the erased value. Erased values in it would overwrite those of the
+   with the erased value, unless another device made the purge and the key of
+   the table names other rows. Erased values in it would overwrite those of the
    others if the purge turns out not to count
    ([§8.3](#83-concurrent-acl-edits)). It also sets
    `audit_log.data` to `NULL` for entries of the purged row (named by an
