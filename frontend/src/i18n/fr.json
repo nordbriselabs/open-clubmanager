@@ -706,6 +706,7 @@
     },
     "finance": {
         "title": "Finances",
+        "saveFailed": "L'enregistrement a échoué. Votre saisie est conservée.",
         "ledgerReset": {
             "button": "Supprimer tout le livre",
             "title": "Supprimer tout le livre",

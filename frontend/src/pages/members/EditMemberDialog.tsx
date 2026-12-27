@@ -27,6 +27,7 @@ import "dayjs/locale/fr";
 import {DatePicker, LocalizationProvider} from "@mui/x-date-pickers";
 import {AdapterDayjs} from "@mui/x-date-pickers/AdapterDayjs";
 import {deDE, enUS, frFR} from "@mui/x-date-pickers/locales";
+import {calendarDate} from "../../lib/calendarDate";
 import {withoutBankData} from "../../api/memberBank";
 import {withoutContactData} from "../../api/memberContact";
 import {useBankPermission} from "../../hooks/useBankPermission";
@@ -297,10 +298,8 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         });
     };
 
-    // A picked calendar day is sent as UTC midnight of that day. toISOString()
-    // would send local midnight, which is the previous day in UTC for Berlin.
-    const calendarDate = (date: dayjs.Dayjs | null) =>
-        date ? `${date.format("YYYY-MM-DD")}T00:00:00.000Z` : undefined;
+    // The picker's day as it is sent to the API; undefined without a day.
+    const sentDate = (date: dayjs.Dayjs | null) => calendarDate(date?.format("YYYY-MM-DD")) ?? undefined;
     // Reads the calendar day back; parsing the full UTC timestamp would show the previous day west of UTC.
     const pickedDay = (value?: string | Date) =>
         value ? dayjs(typeof value === "string" ? value.slice(0, 10) : value) : null;
@@ -357,7 +356,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                                     <DatePicker sx={{xs: 12, sm: 6}}
                                                 label={t("members.table.header.birthday")}
                                                 value={pickedDay(formData.birthday)}
-                                                onChange={(date) => handleChange("birthday", calendarDate(date))}
+                                                onChange={(date) => handleChange("birthday", sentDate(date))}
                                                 slotProps={{textField: check("birthday")}}
                                                 disabled={coreRO}
                                     />
@@ -456,7 +455,7 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                                     <DatePicker
                                         label={t("members.table.header.sepaMandateDate")}
                                         value={pickedDay(formData.sepaMandateDate)}
-                                        onChange={(date) => handleChange("sepaMandateDate", calendarDate(date))}
+                                        onChange={(date) => handleChange("sepaMandateDate", sentDate(date))}
                                         slotProps={{textField: check("sepaMandateDate")}}
                                     />
                                 </Grid>
@@ -483,13 +482,13 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                                 <DatePicker
                                     label={t("members.table.header.entryDate")}
                                     value={pickedDay(formData.entryDate)}
-                                    onChange={(date) => handleChange("entryDate", calendarDate(date))}
+                                    onChange={(date) => handleChange("entryDate", sentDate(date))}
                                         slotProps={{textField: check("entryDate")}}
                                 />
                                 <DatePicker
                                     label={t("members.table.header.exitDate")}
                                     value={pickedDay(formData.exitDate)}
-                                    onChange={(date) => handleChange("exitDate", calendarDate(date))}
+                                    onChange={(date) => handleChange("exitDate", sentDate(date))}
                                         slotProps={{textField: check("exitDate")}}
                                 />
                             </Grid>

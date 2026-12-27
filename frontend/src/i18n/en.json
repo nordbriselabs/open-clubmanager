@@ -706,6 +706,7 @@
     },
     "finance": {
         "title": "Finance",
+        "saveFailed": "Saving failed. Your entries are still here.",
         "ledgerReset": {
             "button": "Delete full ledger",
             "title": "Delete full ledger",
