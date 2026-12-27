@@ -60,8 +60,10 @@ func TestOutboxEpochPurge(t *testing.T) {
 	}
 }
 
-// A final erasure in the outbox of a device that is no admin waits. Once it is
-// one, under another clock epoch, the erasure is sent with that one and applied.
+// A final erasure in the outbox of a device that is no admin is only noted, and
+// not sent once it is one, under another clock epoch. One confirmed from then on is
+// sent with that clock epoch and applied, also if it still has the old one: the
+// clock epochs are only taken over by the next sync.
 func TestPurgeSentUnderAdminVersion(t *testing.T) {
 	openPurgeGate(t)
 	c := newVoidClub(t, acl.RoleSecretary)
@@ -72,17 +74,22 @@ func TestPurgeSentUnderAdminVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.w.exec(`INSERT INTO sync_outbox (scope, hlc, op) VALUES (?, ?, ?)`, core, clock, string(raw))
-	if rep := c.w.sync(); rep.Written != 0 || rep.Unwritten != 1 {
-		t.Fatalf("no admin: written %d, not written %d", rep.Written, rep.Unwritten)
+	confirm := func() {
+		c.w.exec(`INSERT INTO sync_outbox (scope, hlc, op, purge_acl) VALUES (?, ?, ?, (SELECT acl_hash FROM sync_club))`, core, clock, string(raw))
 	}
+	confirm()
+	if rep := c.w.sync(); rep.Written != 0 || rep.Unwritten != 0 || c.w.unsent() != 0 {
+		t.Fatalf("no admin: written %d, not written %d, %d unsent", rep.Written, rep.Unwritten, c.w.unsent())
+	}
+	c.w.wantUndone(undoneMember(m, true))
 	c.a.raiseClock(c.mem, core)
-	if rep := c.w.sync(); rep.Written != 0 || rep.Unwritten != 1 || c.w.count(`SELECT clock_epoch FROM sync_outbox`) != 1 {
-		t.Fatalf("still no admin: written %d, not written %d", rep.Written, rep.Unwritten)
-	}
 	if _, err := c.a.club.ChangeRole(ctx, c.w.dev.ID, acl.RoleBoard); err != nil {
 		t.Fatal(err)
 	}
+	if rep := c.w.sync(); rep.Written != 0 || c.w.purgeOps() != 0 {
+		t.Fatalf("admin again: written %d, %d erasures", rep.Written, c.w.purgeOps())
+	}
+	confirm()
 	if rep := c.w.sync(); rep.Written != 1 || rep.Unwritten != 0 || c.w.unsent() != 0 {
 		t.Fatalf("admin: written %d, not written %d, %d unsent", rep.Written, rep.Unwritten, c.w.unsent())
 	}

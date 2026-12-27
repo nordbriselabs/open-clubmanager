@@ -31,6 +31,13 @@ type outboxEntry struct {
 	from uint64
 	// beforeLeft: it was made before this device last left a branch of the ACL.
 	beforeLeft bool
+	// confirmed and left, of a final erasure: sync_outbox.purge_acl, or "", and
+	// purge_left, or nil.
+	confirmed string
+	left      map[string]string
+	// spent: a final erasure that is never sent (confirmationSpent). Only
+	// readMarkedOutbox sets it.
+	spent bool
 }
 
 // batch is a group of outbox ops of one scope that goes into segments under
@@ -51,7 +58,8 @@ type batch struct {
 // were stamped with, so each op goes into a segment that names the newest ACL
 // version with its clock epoch in which this device may write it (normally the
 // head, versionToSend). In the scopes held nothing is written (settleOwn), nor
-// is a change that has to get another clock epoch first (settleEpochs).
+// is a change that has to get another clock epoch first (settleEpochs), nor a final
+// erasure confirmed before this device lost the right to send it (unsentpurge.go).
 //
 // Keys can only be fetched outside the transaction (key), and until it starts a
 // member may be erased for good, which takes values out of the outbox
@@ -66,7 +74,7 @@ type batch struct {
 func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
 	rep.Unwritten = 0
 	head := chain[len(chain)-1]
-	entries, err := readUnsent(ctx, e.DB)
+	entries, err := readUnsent(ctx, e.DB, chain, e.self())
 	if err != nil {
 		return err
 	}
@@ -90,7 +98,7 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 		if err != nil {
 			return err
 		}
-		entries, err := readUnsent(ctx, tx)
+		entries, err := readUnsent(ctx, tx, chain, e.self())
 		if err != nil {
 			return err
 		}
@@ -128,8 +136,8 @@ func (e *Engine) flush(ctx context.Context, chain []*acl.Version, held []db.Scop
 }
 
 // readUnsent returns the entries of the outbox that hold a change to send.
-func readUnsent(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
-	entries, err := readOutbox(ctx, q)
+func readUnsent(ctx context.Context, q rowsQuerier, chain []*acl.Version, self string) ([]outboxEntry, error) {
+	entries, err := readMarkedOutbox(ctx, q, chain, self)
 	if err != nil {
 		return nil, err
 	}
@@ -184,10 +192,11 @@ func writableVersion(chain []*acl.Version, self string, s db.Scope, clockEpoch u
 
 // versionToSend returns the version of the chain the change en in the outbox is
 // sent under, or nil if self may not send it. That takes the same right in the
-// head too, so that a final erasure needs a device that is still an admin.
+// head too, and a final erasure needs a device that was an admin ever since it was
+// confirmed.
 func versionToSend(chain []*acl.Version, self string, en outboxEntry) *acl.Version {
 	purge := en.op.Purge != nil
-	if !maySend(chain[len(chain)-1], self, en.scope, purge) {
+	if en.spent || !maySend(chain[len(chain)-1], self, en.scope, purge) {
 		return nil
 	}
 	return writableVersion(chain, self, en.scope, en.clockEpoch, purge)
@@ -202,7 +211,8 @@ func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
 
 func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back, COALESCE(taken_from, 0),
-		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0) FROM sync_outbox ORDER BY seq`)
+		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0),
+		COALESCE(purge_acl, ''), COALESCE(purge_left, '{}') FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +220,12 @@ func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft); err != nil {
+		var left string
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft, &en.confirmed, &left); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(left), &en.left); err != nil {
+			return nil, fmt.Errorf("outbox entry %d: versions left: %w", en.id, err)
 		}
 		o, err := decodeOp(en.raw)
 		if err != nil {

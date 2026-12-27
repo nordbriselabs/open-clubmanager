@@ -733,6 +733,32 @@ In detail (issue #497):
     field cleared on purpose. Only a new row carries erased values (`''` or `0`),
     in the columns it cannot exist without; they win over an older value of a
     row somebody else made with the same key.
+  - **Final erasures never sent.** The confirmation of an own purge that waits in
+    the outbox is spent once the device is no admin any more. From then on the
+    device MUST NOT send it, also not once it is an admin again. The outbox entry
+    holds the ACL version of the confirmation (`sync_outbox`, `purge_acl`) and
+    the versions the device had accepted and left by then (`purge_left`). The
+    confirmation is spent if the device is no admin in a version of the selected
+    chain from that one on, or in a version it had accepted and left since, which
+    is one not in that list, or there with another `left_at`. If the version of
+    the confirmation is on a branch left, the versions after the fork count; if it
+    is not known, all that list the device. No times are compared for order, since
+    the clock of the device may have been changed in between. Limit: a version
+    left before the confirmation, accepted again and left once more at the very
+    same millisecond of a clock set back counts as left only before. So the rule also holds if the device
+    lost the right and got it back between two syncs, only on a branch that lost,
+    or before it restored a backup in which the purge still waits. Such a purge is
+    undone as above: it is removed from the outbox, its row is noted, and the scope
+    is rebuilt without it, in one transaction. Leaving it applied would be no way
+    out: snapshots of an admin device carry its mark to the others, the row would
+    ignore every later change of others on this device alone, and nobody could
+    repeat the deletion there. Other waiting changes of the row are sent without
+    the values the purge took, including those taken back from a void segment:
+    nobody has these under the selected chain, and the user wanted them erased. The
+    values themselves are lost. While the scope cannot be rebuilt, or a value the
+    purge took from the history cannot be read back, the purge stays applied on the
+    device, the scope is incomplete and no snapshot of it is written, but the purge
+    is not sent and holds neither the own stream nor other changes up.
   - **Changes taken back while a purge counts.** A change goes back into the
     outbox without the columns of a purge applied on the device, also of an own
     one that was never sent, and loses them there if the purge comes later. The
@@ -758,7 +784,8 @@ In detail (issue #497):
     own purge it left out, never a value (`sync_undone_purges`). An admin device
     does the same for each row that was erased before the rebuild after it left
     the branch, and is not after it, whoever made the purge. The sync status
-    names these rows (`undonePurges`) until they are erased again. It leaves out
+    names these rows (`undonePurges`) until they are erased again, and the row of
+    a purge that is never sent also while it is still applied here. It leaves out
     a row that does not exist on the device or whose scope it may not read, but
     the entry stays, as the row may still arrive. A restore keeps the entries of
     both databases.
@@ -785,14 +812,12 @@ In detail (issue #497):
     The sync status names the scope and their number (`unsentAreas`).
   - A device MUST NOT write an op with `purge` unless it has `rw` on `admin` in
     the version the segment names, as the whole segment would be void, and in the
-    head. The op stays in the outbox.
+    head. It is never sent then ("Final erasures never sent").
 - **Implementation status.** A stream is not settled if the history lacks the
   changes of a void segment and there is no key for it, if the key the selected
   chain has for a segment written with `rw` and the right epoch is missing (then
   it is not known whether it counts), or if one of its files is missing or names
-  a version above the head. A purge that was never sent still waits in the outbox
-  of a device that is no admin any more, and would be sent if it becomes one
-  again. The user interface does not show `undonePurges` yet. Also not
+  a version above the head. The user interface does not show `undonePurges` yet. Also not
   implemented: raising the chain with the kit (ADR 0010, section 3), the way out
   for a missing own segment (section 5), and the backup and the number of unsent
   changes before a new admission (section 6). In these
@@ -2222,6 +2247,10 @@ rationale and the list of tables and columns erased for a member:
    segments that still contain them, after the retention period.
 7. Purges are carried over to a restored database
    ([§8.4](#84-rollback-protection)).
+8. A purge that still waits in the outbox when its author loses `rw` on `admin` is
+   never sent. The device undoes it and names the row, so that an admin can
+   confirm the deletion again ([§8.3](#83-concurrent-acl-edits), "Final erasures
+   never sent").
 
 **Implementation status: application is gated.** The current version
 checks purge ops and snapshot purge marks as described above (an invalid
@@ -3318,12 +3347,12 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
-| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them |
+| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under and the versions left by then |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
-| `sync_undone_purges` | Per row whose final erasure on a lost branch of the ACL did not count ([§8.3](#83-concurrent-acl-edits)): table, pk, scope, whether this device made it, and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
+| `sync_undone_purges` | Per row whose final erasure on a lost branch of the ACL did not count, or was not sent before the device lost the right to ([§8.3](#83-concurrent-acl-edits)): table, pk, scope, whether this device made it, and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
 | `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; and, apart from the cause, whether the data of the scope is still unchecked under the selected chain, so that nothing is written there; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |
