@@ -183,7 +183,8 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request, token string, viaH
 	reused := stored.ReplacedAt != nil
 	if reused && now.Sub(*stored.ReplacedAt) > refreshReuseGrace {
 		// A replaced token came back: it was copied. End the login.
-		log.Printf("auth: replaced refresh token reused for %s; login revoked", stored.Email)
+		// Without the e-mail address: a log that is passed on names no one.
+		log.Printf("auth: replaced refresh token reused; login revoked")
 		return revoke(auth.ErrSessionRevoked)
 	}
 	claims := &auth.Claims{Email: stored.Email, AppRole: openapi.AppRole(stored.AppRole)}

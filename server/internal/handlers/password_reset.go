@@ -18,6 +18,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/collab"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/logsafe"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
@@ -157,7 +158,7 @@ func (a *API) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	if err := saveConfig(a); err != nil {
 		// Otherwise the new password would be valid until the next start.
 		a.setAdmin(old)
-		log.Printf("password reset: failed to save config: %v", err)
+		log.Printf("password reset: failed to save config: %v", logsafe.Err(err, a.cfgFilePath))
 		writeJSON(w, http.StatusInternalServerError, openapi.ErrorResponse{Error: "failed to save new password"})
 		return
 	}
@@ -200,7 +201,7 @@ func (a *API) resetDeviceKeys(ctx context.Context, userID, password string) stri
 	loss, err := a.collab.KeyLoss(ctx, userID, func(id string) bool { return a.accountEmail(ctx, id) != "" })
 	switch {
 	case err != nil:
-		log.Printf("password reset: check the device keys: %v", err)
+		log.Printf("password reset: check the device keys: %v", logsafe.ErrWithoutFiles(err))
 		return resetKeysUnknown
 	case loss == nil:
 		return ""

@@ -57,6 +57,8 @@ func CleanPath(p string) string {
 // nothing is migrated. A database still using the pre-UUID schema is backed up next to
 // the original file and its data imported into the new schema. A database at a
 // schema version newer than this build knows is refused with ErrSchemaTooNew.
+// Its "open sqlite …" errors name the file without its directory, since they
+// end up in the log and the directory usually holds the user's name.
 // After the migrations succeeded, old pre-migration backups are rotated
 // (rotatePreMigrationBackups).
 //
@@ -186,7 +188,7 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	// written by this one. The check runs before the connection below, whose
 	// pragmas (journal_mode) would already change the file.
 	if err := checkNotTooNew(ctx, path); err != nil {
-		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", filepath.Base(path), err)
 	}
 
 	q := url.Values{}
@@ -226,7 +228,7 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", filepath.Base(path), err)
 	}
 	// The authoritative second gate: never migrate a database from a newer
 	// app version. It covers a file checkNotTooNew could not read at all,
@@ -235,7 +237,7 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 	// in checkNotTooNew and this open.
 	if err := checkSchemaVersion(ctx, db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+		return nil, fmt.Errorf("open sqlite %s: %w", filepath.Base(path), err)
 	}
 	if err := migrate(ctx, db, loc, restored); err != nil {
 		db.Close()
