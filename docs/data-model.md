@@ -595,8 +595,10 @@ database; delete expired copies; answer requests, which wait until then. If the
 port is in use, the app is probably already running, maybe in the middle of a
 restore. The start then tries again for 20 seconds, in case the previous process
 is just ending, and exits without having changed a file. A shutdown by SIGINT or
-SIGTERM keeps the port until the running requests, such as a restore, are done;
-the desktop app kills the server instead, which frees the port with the process.
+SIGTERM keeps the port and the database open until the running requests, such
+as a restore, are done and the background sync has ended. The sync is asked to
+end at once; both together get 15 seconds, after which the process exits. The
+desktop app kills the server instead, which frees the port with the process.
 
 This only separates instances that use the same port and bind address on one
 computer. Two instances with different ones that use the same database, or two

@@ -143,8 +143,11 @@ const Setup: React.FC = () => {
     const handleSubmit = async () => {
         setError(null);
         setSubmitting(true);
+        let adminCreated = false;
+        let setupWarning: string | undefined;
         try {
             await initializeAdmin(email, password);
+            adminCreated = true;
 
             if (usage !== 'local') {
                 const { accessToken } = await login(email, password);
@@ -154,7 +157,6 @@ const Setup: React.FC = () => {
                 return;
             }
 
-            let setupWarning: string | undefined;
             if (importDemoData) {
                 try {
                     const { accessToken } = await login(email, password);
@@ -170,8 +172,17 @@ const Setup: React.FC = () => {
 
             navigate('/login', { replace: true, state: { setupComplete: true, setupWarning, email } });
         } catch (e: unknown) {
-            // RequireOwnServer shows why.
-            if (e instanceof NotOwnServerError) return;
+            if (e instanceof NotOwnServerError) {
+                // RequireOwnServer shows why. The account exists by now, so a
+                // second click here would fail: the login is the next step.
+                // A club that is shared, joined or recovered goes on with its
+                // assistant after the login.
+                if (adminCreated) {
+                    const from = usage !== 'local' ? `/collaboration/${usage}` : undefined;
+                    navigate('/login', { replace: true, state: { setupComplete: true, setupWarning, email, from } });
+                }
+                return;
+            }
             setError(e instanceof Error ? e.message : t('setup.error.generic'));
         } finally {
             setSubmitting(false);

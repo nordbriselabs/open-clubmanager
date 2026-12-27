@@ -21,6 +21,11 @@
 
 Before the login or the setup appears, Open ClubManager checks that its own background service answers on your computer. Only then does it send your password there. If the check fails, you see one of these messages instead of the login. It disappears by itself as soon as the right service answers.
 
+The message can also appear later, when the service no longer answers. What you typed stays in place. Two special cases:
+
+- If it appears during the setup after the admin account was already created, you see the login afterwards. Log in with the new account. If you wanted to share a club, join one or recover it, you continue there after the login.
+- While you create, join or recover a club, the window then says "Open ClubManager could not reach its server on this computer. Nothing was sent." Simply repeat the step.
+
 ??? question "\"Another program is using the port of Open ClubManager\": what should I do?"
     Open ClubManager and its background service talk to each other on your computer through port 3001. If another program already uses it, the service cannot work. Close the other program (often a developer tool) or restart the computer, then start Open ClubManager again. The message also appears if the old version is still running after an update: close it first.
 

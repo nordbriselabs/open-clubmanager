@@ -21,6 +21,11 @@
 
 Bevor die Anmeldung oder Einrichtung erscheint, prüft Open ClubManager, ob auf deinem Computer sein eigener Hintergrunddienst antwortet. Erst dann schickt es ihm dein Passwort. Klappt die Prüfung nicht, siehst du statt der Anmeldung eine dieser Meldungen. Sie verschwindet von selbst, sobald der eigene Dienst antwortet.
 
+Die Meldung kann auch später erscheinen, wenn der Dienst nicht mehr antwortet. Deine Eingaben bleiben dabei stehen. Zwei Besonderheiten:
+
+- Erscheint sie in der Einrichtung, nachdem das Admin-Konto schon angelegt wurde, siehst du danach die Anmeldung. Melde dich mit dem neuen Konto an. Wolltest du einen Verein teilen, einem beitreten oder ihn wiederherstellen, geht es nach der Anmeldung dort weiter.
+- Beim Anlegen, Beitreten oder Wiederherstellen eines Vereins steht danach im Fenster „Open ClubManager hat seinen Server auf diesem Computer nicht erreicht. Es wurde nichts gesendet.“ Wiederhole den Schritt einfach.
+
 ??? question "„Ein anderes Programm belegt den Port von Open ClubManager“ – was tun?"
     Open ClubManager und sein Hintergrunddienst sprechen auf deinem Computer über den Port 3001 miteinander. Nutzt ihn schon ein anderes Programm, kann der Dienst nicht arbeiten. Beende das andere Programm (oft ein Entwicklungswerkzeug) oder starte den Computer neu, und starte dann Open ClubManager neu. Die Meldung erscheint auch, wenn nach einem Update noch die alte Version läuft: Beende sie zuerst.
 
