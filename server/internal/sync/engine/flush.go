@@ -35,7 +35,8 @@ type outboxEntry struct {
 	// purge_left, or nil.
 	confirmed string
 	left      map[string]string
-	// spent: a final erasure that is never sent (confirmationSpent, or noted before).
+	rawLeft   sql.NullString // left as it is stored
+	// spent:a final erasure that is never sent (confirmationSpent, or noted before).
 	// Only readMarkedOutbox sets it.
 	spent bool
 	// erased: it holds values the person erased for good before it was sent
@@ -340,7 +341,7 @@ func maySend(v *acl.Version, self string, s db.Scope, purge bool) bool {
 func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT seq, scope, clock_epoch, op, taken_back, COALESCE(taken_from, 0),
 		COALESCE(julianday(created_at) <= (SELECT MAX(julianday(left_at)) FROM sync_acl_branches), 0),
-		COALESCE(purge_acl, ''), COALESCE(purge_left, '{}') FROM sync_outbox ORDER BY seq`)
+		COALESCE(purge_acl, ''), purge_left FROM sync_outbox ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -348,21 +349,30 @@ func readOutbox(ctx context.Context, q rowsQuerier) ([]outboxEntry, error) {
 	var out []outboxEntry
 	for rows.Next() {
 		var en outboxEntry
-		var left string
-		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft, &en.confirmed, &left); err != nil {
+		if err := rows.Scan(&en.id, &en.scope, &en.clockEpoch, &en.raw, &en.taken, &en.from, &en.beforeLeft, &en.confirmed, &en.rawLeft); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(left), &en.left); err != nil {
-			return nil, fmt.Errorf("outbox entry %d: versions left: %w", en.id, err)
-		}
-		o, err := decodeOp(en.raw)
-		if err != nil {
+		if en.left, err = decodeLeft(en.rawLeft); err != nil {
 			return nil, fmt.Errorf("outbox entry %d: %w", en.id, err)
 		}
-		en.op = o
+		if en.op, err = decodeOp(en.raw); err != nil {
+			return nil, fmt.Errorf("outbox entry %d: %w", en.id, err)
+		}
 		out = append(out, en)
 	}
 	return out, rows.Err()
+}
+
+// decodeLeft parses purge_left of sync_outbox or sync_history, nil if that is not known.
+func decodeLeft(raw sql.NullString) (map[string]string, error) {
+	if !raw.Valid {
+		return nil, nil
+	}
+	var out map[string]string
+	if err := json.Unmarshal([]byte(raw.String), &out); err != nil {
+		return nil, fmt.Errorf("versions left: %w", err)
+	}
+	return out, nil
 }
 
 // decodeOp parses one op as stored in sync_outbox or sync_history.
@@ -439,6 +449,13 @@ func (e *Engine) writeBatch(ctx context.Context, tx *sql.Tx, b *batch) (int, err
 		for _, en := range chunk {
 			if err := addHistory(ctx, tx, b.scope, self, seq, b.version.ClockEpochs[b.scope], en.op); err != nil {
 				return n, err
+			}
+			if en.op.Purge != nil {
+				// Needed should the segment turn out void (confirmations).
+				if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET purge_left = ? WHERE device_id = ? AND scope = ? AND seq = ? AND hlc = ?`,
+					en.rawLeft, self, b.scope, seq, en.op.HLC); err != nil {
+					return n, err
+				}
 			}
 			if err := leaveOutbox(ctx, tx, en); err != nil {
 				return n, err

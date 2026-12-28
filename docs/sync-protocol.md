@@ -746,12 +746,26 @@ In detail (issue #497):
     again. While the own stream cannot be settled, changes that need another clock
     epoch wait in the outbox too.
   - **Final erasures that do not count** ([§15.3](#153-erasure-gdpr)). An own
-    `purge` in a void segment is sent again only if the device is an admin in the
-    head, its history holds the purge and it has not noted it before
-    ("Deletions to repeat"). Otherwise the device leaves it out of
-    the rebuild of the scope, which happens in the same transaction and brings the
-    erased values back, and never sends it: also not once it is an admin again,
-    since erasing needs a confirmed action. A purge the history lacks is known
+    `purge` in a void segment is sent again only if the device was an admin ever
+    since it was confirmed, its history holds the purge and it has not noted it
+    before ("Deletions to repeat"). As the version of the confirmation counts the
+    ACL version the segment names, not the head, and the rule is that of "Final
+    erasures never sent" (issue #799): a loss of the right on the selected chain
+    after the fork, or on a branch the device left, spends the confirmation. For the
+    latter the device keeps with its sent purge which versions it had left when the
+    purge was confirmed (`sync_history`, `purge_left`), since it takes the purge back
+    only after it left the lost branch. If that is not known, as for a purge read
+    back from its file, all versions left count. A header names the version by number
+    only. Which one it is, is clear if exactly one version outside the selected chain
+    with this number has the epoch of the segment and gives the device `rw` on the
+    scope and on `admin`, if the device had accepted it, and if every known version with
+    this number can be read. Otherwise the confirmation counts as spent: at worst the
+    deletion is confirmed once more. A purge that is sent again waits in the outbox
+    with this version and these versions left, so a later loss spends it too.
+    In all other cases the device leaves the purge out of the rebuild of the scope,
+    which happens in the same transaction and brings the erased values back, and
+    never sends it: also not once it is an admin again, since erasing needs a
+    confirmed action. A purge the history lacks is known
     only from the file. It may be one the device had only noted before, read once
     more because a segment is still missing
     ([§8.4](#84-rollback-protection)), and whoever can write to the folder can
@@ -3516,10 +3530,10 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
-| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under and the versions left by then |
+| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under (for one taken back the version its segment names) and the versions left by then |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
-| `sync_history` | Applied ops with author, for the change history and audit view |
+| `sync_history` | Applied ops with author, for the change history and audit view; for a purge this device sent also the ACL versions it had left when that was confirmed ([§8.3](#83-concurrent-acl-edits)) |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_undone_purges` | Per final erasure of a row that did not count on a lost branch of the ACL, or was not sent before the device lost the right to ([§8.3](#83-concurrent-acl-edits)): table, pk, HLC of an own one (empty if not known), scope, whether this device made it, whether one of its segments held it (empty if not known), and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
 | `sync_erased_changes` | Per own final erasure and change of the row made before it: table, pk and the HLCs of both, if the erasure took values from the change before that was sent ([§8.3](#83-concurrent-acl-edits)). While the erasure is noted as never sent, the change goes out only without these values; kept from both databases by a restore; never a value |

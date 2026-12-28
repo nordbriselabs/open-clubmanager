@@ -222,7 +222,7 @@ twice has no effect (§13.3). A new HLC would let old changes beat newer ones.
 **Purges.** Values erased by a purge that counts are scrubbed before anything is
 sent again. Values erased only by a purge of the lost branch are read back from
 the device's own segments (#513). An own purge is sent again only if the device
-is still an admin. Otherwise it is not applied in the rebuild and never sent
+was an admin ever since it was confirmed (refined by #799 below). Otherwise it is not applied in the rebuild and never sent
 later by itself, since erasing needs a confirmed action (ADR 0004). An admin
 device that had applied a purge of the lost branch, its own or not, lists table
 and row id with the note to repeat the deletion, never values.
@@ -260,6 +260,18 @@ that were not sent before the purge are lost either way. A change of the row tha
 was sent only on a lost branch does not get its purged values back either, unlike
 after a purge in a void segment: nobody else has them under the selected chain, and
 its user wanted them erased.
+*(Refined during implementation, #799:)* a purge of a void segment follows the same rule.
+At first it was enough that the device was an admin in the head, and the head counted as
+the version of the confirmation. A loss of the right before the device settled its stream
+was then forgotten, and the purge went out to everybody. Now the version the segment
+names counts. The header holds only its number: if the device does not know exactly one
+version it can have written the segment under, the purge has to be confirmed once more.
+A loss on the lost branch itself, after the segment, counts too. The device takes the
+purge back only after it left that branch, so what it had left at the confirmation is
+kept with the purge when it is sent (`sync_history.purge_left`). Taking all versions
+left into account instead would have needed no new column, but each admin that had once
+been none on a branch left would have had to confirm every such purge again. No file
+format changes.
 *(Refined during implementation, #829:)* that has to outlive another change of branch
 and a restore, where the whole change comes back from a void segment, the history or
 the outbox of a backup. So the device notes whether a listed purge was ever in one of

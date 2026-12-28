@@ -30,11 +30,11 @@ import (
 // Changes with a clock epoch the selected chain does not give them, in the
 // history or still waiting in the outbox, get the right one in the transaction
 // that rebuilds their scope (settleEpochs). So does a scope with a final erasure
-// in a void segment, if this device is no admin any more, its history lacks the
-// erasure or it was noted before: it is undone and never sent (undonepurge.go). The
-// same goes for one that waits in the outbox, if it was noted before or this device
-// was no admin at some time since it was confirmed (unsentpurge.go), and for a change
-// with values such an erasure took.
+// in a void segment, if this device was no admin at some time since it was confirmed,
+// its history lacks the erasure or it was noted before: it is undone and never sent
+// (undonepurge.go). The same goes for one that waits in the outbox, if it was noted
+// before or its confirmation is spent in the same way (unsentpurge.go), and for a
+// change with values such an erasure took.
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
@@ -256,7 +256,7 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		if own[s], err = e.checkOwn(ctx, chain, s); err != nil {
 			return nil, err
 		}
-		if own[s] == nil || !own[s].undoesPurge(head, e.self()) {
+		if own[s] == nil || !own[s].undoesPurge() {
 			continue
 		}
 		// Without the values the erasure took from the history, they would be
@@ -415,6 +415,11 @@ type ownFiles struct {
 	// whole is the last segment up to which the history lacks none that counts, once
 	// purges are read back.
 	whole uint64
+	// named is what the headers of the void segments name, by seq.
+	named map[uint64]segmentNames
+	// confirmed are the confirmations of the final erasures in void segments, by HLC.
+	// checkOwn sets it.
+	confirmed map[string]confirmation
 }
 
 // sentColumns are the columns of changes, by HLC. A segment may hold only the
@@ -494,6 +499,11 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 			o.readable, o.files.purges = false, nil
 		}
 	}
+	if o.readable && slices.ContainsFunc(o.check.voids, func(v voidSegment) bool { return o.purges[v.seq] }) {
+		if o.files.confirmed, err = e.confirmations(ctx, chain, s, o.check.voids, o.files); err != nil {
+			return nil, err
+		}
+	}
 	if o.readable && len(o.files.lacking) > 0 {
 		if o.erased, err = e.fileOnlyApplied(ctx, s, o.files); err != nil {
 			return nil, err
@@ -562,15 +572,20 @@ func (o *ownStream) needsEpochs(chain []*acl.Version, self string, s db.Scope) b
 }
 
 // undoesPurge reports whether a void segment of the stream holds a final erasure
-// that this device had applied and that self does not send again.
-func (o *ownStream) undoesPurge(head *acl.Version, self string) bool {
-	return o.erased || (!head.IsAdmin(self) && slices.ContainsFunc(o.check.voids, func(v voidSegment) bool { return o.purges[v.seq] }))
+// that this device had applied and does not send again (takeBack).
+func (o *ownStream) undoesPurge() bool {
+	for _, c := range o.files.confirmed {
+		if c.spent {
+			return true
+		}
+	}
+	return o.erased
 }
 
 // needsRebuild reports whether the stream can be settled only together with a
 // rebuild of its scope.
 func (o *ownStream) needsRebuild(chain []*acl.Version, self string, s db.Scope) bool {
-	return o.loses || o.needsEpochs(chain, self, s) || o.undoesPurge(chain[len(chain)-1], self)
+	return o.loses || o.needsEpochs(chain, self, s) || o.undoesPurge()
 }
 
 // errLosesColumns: takeBack leaves out columns of a change the local data may
@@ -692,7 +707,7 @@ func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, 
 // purges. It returns false if a file it needs has gone meanwhile.
 func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope, pos position, held map[uint64]uint64, voids bool) (ownFiles, bool, error) {
 	out := ownFiles{written: map[string]writtenOp{}, lacking: map[uint64]ownContent{}, waiting: map[uint64]bool{},
-		sent: sentColumns{}, whole: pos.seq}
+		sent: sentColumns{}, whole: pos.seq, named: map[uint64]segmentNames{}}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
 		ref := segmentRef{e.self(), s, seq, hash}
@@ -729,6 +744,8 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 			if p != nil {
 				out.purges, out.whole = append(out.purges, p), whole
 			}
+		} else {
+			out.named[seq] = own.segmentNames
 		}
 		// Whether a void one that does not open stops the stream depends on what
 		// the history lacks (takeBack).
@@ -777,8 +794,9 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // its key may still come, the entry names it: only it has all of a change that a
 // purge reduces later.
 //
-// A final erasure this device may not send any more is removed as well, and
-// recorded (recordOwnUndone). So is one the history lacks, also on an admin device:
+// A final erasure whose confirmation is spent (confirmations) is removed as well, and
+// recorded (recordOwnUndone). One that is sent again takes its confirmation along into
+// the outbox. Never sent again is also one the history lacks, on an admin device too:
 // it may have been only noted before, and settled_seq is lower again while a
 // segment that counts is not read back (settleIn). Whoever can write to the
 // folder can prolong that, so it is never sent without a new confirmation. Nor is
@@ -797,7 +815,7 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
 func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64, rebuild bool) (bool, error) {
-	self, head := e.self(), chain[len(chain)-1]
+	self := e.self()
 	seqs := make([]uint64, 0, len(voids))
 	missing := map[uint64]bool{}
 	for _, v := range voids {
@@ -988,9 +1006,15 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				continue
 			}
 		}
-		if ch.op.Purge != nil && (ch.fileOnly || !head.IsAdmin(self) || notes.covers(ch.op)) {
-			undone = append(undone, ch.op)
-			continue
+		if ch.op.Purge != nil {
+			confirmed, ok := files.confirmed[ch.op.HLC]
+			if !ok && !ch.fileOnly {
+				return false, nil // the history changed since checkOwn
+			}
+			if ch.fileOnly || confirmed.spent || notes.covers(ch.op) {
+				undone = append(undone, ch.op)
+				continue
+			}
 		}
 		// If no key will open its segment, only the history held it: then it is
 		// like a change that was never sent.
@@ -1052,9 +1076,9 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
-		var confirmed any
+		var confirmed confirmation // not the head: a later loss of the right counts too
 		if ch.op.Purge != nil {
-			confirmed = head.Hash()
+			confirmed = files.confirmed[ch.op.HLC]
 		}
 		if old, ok := waits[ch.op.HLC]; ok {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, old.id); err != nil {
@@ -1062,8 +1086,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_outbox (scope, hlc, op, clock_epoch, taken_back, taken_from, purge_acl, purge_left)
-			VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?7, CASE WHEN ?7 IS NOT NULL THEN `+db.LeftVersions+` END)`,
-			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from, confirmed); err != nil {
+			VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?)`,
+			s, ch.op.HLC, string(raw), ch.epoch, ch.state, ch.from, confirmed.acl, confirmed.left); err != nil {
 			return false, err
 		}
 	}
