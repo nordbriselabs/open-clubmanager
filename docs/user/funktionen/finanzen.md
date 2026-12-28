@@ -203,7 +203,7 @@ Die Chips unter dem Vorschlag zeigen, woran er erkannt wurde (z. B. *Mitgliedsnu
 - **Alle sicheren bestätigen** übernimmt auf einmal alle Vorschläge mit der Trefferqualität *Sicher*.
 - **Zuordnung ändern** (Stift) öffnet eine Liste aller offenen Beiträge mit Suche. Hake die passenden Beiträge an und passe die Beträge an – so korrigierst du einen Vorschlag oder ordnest eine Buchung ohne Vorschlag selbst zu.
 - **Ohne Beitrag abhaken** markiert eine Buchung als geprüft, wenn sie keinen Beitrag bezahlt (z. B. Spende – die bescheinigst du unter [Zuwendungsbestätigungen](#zuwendungsbestatigungen)). Sie verschwindet aus den offenen Buchungen.
-- **Rückgängig** (unter **Erledigt**) nimmt eine Zuordnung zurück. Die Beiträge bekommen den Stand von vorher.
+- **Rückgängig** (unter **Erledigt**) nimmt eine Zuordnung zurück. Die Beiträge bekommen den Stand, den sie ohne diese Zuordnung hätten. Hast du seit der Zuordnung selbst ein Bezahlt-am-Datum eingetragen oder einen [Lastschriftlauf](#lastschrift-sepa) bestätigt, bleibt dieses Datum stehen. Stimmt es nicht mehr, ändere es beim Beitrag.
 
 ### Teilzahlungen und Sammelüberweisungen
 
@@ -216,6 +216,8 @@ Die Chips unter dem Vorschlag zeigen, woran er erkannt wurde (z. B. *Mitgliedsnu
 Eine zurückgegebene Lastschrift (Rücklastschrift) erkennt Open ClubManager beim Import am Bankcode bzw. am Rückgabegrund und zeigt sie rot mit dem Grund an, z. B. *Keine Deckung* oder *Rückgabe durch Zahler*. Der Vorschlag nennt den zuvor bezahlten Beitrag – bei Läufen aus Open ClubManager sicher über die Lastschrift-Referenz, sonst über IBAN, Mitgliedsnummer und Betrag.
 
 Bestätigst du die Rücklastschrift, ist der Beitrag wieder **offen** und kann in einem neuen [Lastschriftlauf](#lastschrift-sepa) erneut eingezogen werden. Rückbuchungsgebühren der Bank bleiben als Rest ohne Beitrag stehen.
+
+Nimmst du die Rücklastschrift mit **Rückgängig** zurück oder löschst du ihre Buchung, ist der Beitrag wieder bezahlt, mit dem Datum von vorher. Das gilt auch, wenn du ihm danach schon eine andere Zahlung zugeordnet hast.
 
 !!! tip "Ausprobieren mit den Beispieldaten"
     Wenn du bei der Einrichtung die Beispieldaten gewählt hast, kannst du den Abgleich mit der Beispieldatei [`testdata/camt053-reconciliation.xml`](https://github.com/nordbriselabs/open-clubmanager/blob/main/testdata/camt053-reconciliation.xml) ausprobieren: Sie enthält sichere, wahrscheinliche und unklare Zahlungen, eine Familienüberweisung, eine Rücklastschrift und eine Sponsoring-Einnahme.

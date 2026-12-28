@@ -203,7 +203,7 @@ The chips below a suggestion show what it was recognised by (e.g. *Member number
 - **Confirm all certain** takes over all suggestions rated *Certain* at once.
 - **Change assignment** (pencil) opens a searchable list of all open fees. Tick the right fees and adjust the amounts; this is how you correct a suggestion or assign a transaction without one yourself.
 - **Mark as reviewed without fee** is for a transaction that pays no fee (e.g. a donation). It disappears from the open transactions.
-- **Undo** (under **Done**) takes an assignment back. The fees return to their previous state.
+- **Undo** (under **Done**) takes an assignment back. The fees return to the state they would have without it. If you have entered a paid date yourself or confirmed a [direct debit run](#direct-debit-sepa) since the assignment, that date stays. If it is no longer right, change it in the fee.
 
 ### Partial payments and collective transfers
 
@@ -216,6 +216,8 @@ The chips below a suggestion show what it was recognised by (e.g. *Member number
 Open ClubManager recognises a returned direct debit on import by its bank code or return reason and shows it in red with the reason, e.g. *Insufficient funds* or *Refund requested by payer*. The suggestion names the fee that had been paid: reliably by the debit reference for runs created in Open ClubManager, otherwise by IBAN, member number and amount.
 
 When you confirm the returned debit, the fee is **open** again and can be collected in a new [direct debit run](#direct-debit-sepa). Bank charges for the return remain as a rest without fee.
+
+If you take the returned debit back with **Undo** or delete its transaction, the fee is paid again, with the date it had before. This also applies if you have already assigned another payment to it since.
 
 !!! tip "Trying it with the demo data"
     If you chose the demo data during setup, you can try the reconciliation with the example file [`testdata/camt053-reconciliation.xml`](https://github.com/nordbriselabs/open-clubmanager/blob/main/testdata/camt053-reconciliation.xml): it contains certain, probable and unclear payments, a family transfer, a returned direct debit and a sponsoring income.

@@ -153,7 +153,7 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 		if _, err := w.ExecContext(ctx, `DELETE FROM finance_import_keys WHERE transaction_id = ?`, id); err != nil {
 			return err
 		}
-		return removePayments(w, `transaction_id = ?`, id)
+		return removePayments(w, id)
 	})
 }
 
