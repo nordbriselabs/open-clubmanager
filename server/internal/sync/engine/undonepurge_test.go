@@ -136,8 +136,9 @@ func TestSettleOwnPurgeWithoutAdmin(t *testing.T) {
 	converged(t, nil, s.a, s.b, s.d)
 }
 
-// An admin sends its own final erasure of a void segment again: it was
-// confirmed, and nothing has to be repeated.
+// An admin sends its own final erasure of a void segment only with a new confirmation if
+// it was no admin in between on the selected branch. See resentpurge_test.go, also for one
+// that was an admin all the time.
 func TestSettleOwnPurgeAsAdmin(t *testing.T) {
 	openPurgeGate(t)
 	s := newBranchClub(t, acl.RoleCoach)
@@ -155,8 +156,16 @@ func TestSettleOwnPurgeAsAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncAll(s.d, s.a, s.b)
-	if got := s.a.voids(s.d, core); got != "2-2 no_write" || s.a.named("Musterfrau") != 0 {
-		t.Errorf("void %q, %d members named on a", got, s.a.named("Musterfrau"))
+	if got := s.a.voids(s.d, core); got != "2-2 no_write" || s.a.named("Musterfrau") != 1 || s.d.purgeOps() != 0 {
+		t.Errorf("void %q, %d members named on a, %d erasures", got, s.a.named("Musterfrau"), s.d.purgeOps())
+	}
+	s.d.wantUndone(undoneMember(erased, true))
+	converged(t, nil, s.a, s.b, s.d)
+
+	s.d.erase(erased, "Musterfrau")
+	syncAll(s.d, s.a, s.b)
+	if s.a.named("Musterfrau") != 0 {
+		t.Error("the confirmed erasure did not reach a")
 	}
 	for _, n := range []*node{s.a, s.b, s.d} {
 		n.wantUndone()
