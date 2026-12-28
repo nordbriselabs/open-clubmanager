@@ -283,6 +283,9 @@ func (e *Engine) send(ctx context.Context, chain []*acl.Version, held []db.Scope
 	if err := e.readBack(ctx, chain, rep); err != nil {
 		return fmt.Errorf("engine: own changes: %w", err)
 	}
+	if err := e.readBackErasures(ctx, chain, held, rep); err != nil {
+		return fmt.Errorf("engine: own erasures: %w", err)
+	}
 	if err := e.flush(ctx, chain, held, rep); err != nil {
 		return fmt.Errorf("engine: flush: %w", err)
 	}
