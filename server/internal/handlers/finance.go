@@ -171,7 +171,11 @@ func (a *API) UpdateMemberFee(w http.ResponseWriter, r *http.Request, id string)
 	if !ok {
 		return
 	}
-	var req openapi.MemberFeeUpdateRequest
+	// null clears the paid date, a missing field keeps it.
+	var req struct {
+		openapi.MemberFeeUpdateRequest
+		PaidDate optional[time.Time] `json:"paidDate"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
@@ -199,14 +203,19 @@ func (a *API) UpdateMemberFee(w http.ResponseWriter, r *http.Request, id string)
 	if req.Year != nil {
 		in.Year = *req.Year
 	}
-	if req.PaidDate != nil {
-		in.PaidDate = req.PaidDate
+	if req.PaidDate.Set {
+		in.PaidDate = req.PaidDate.Value
 	}
 	if req.Description != nil {
 		in.Description = req.Description
 	}
 
 	fee, err := st.UpdateFee(r.Context(), id, in)
+	if errors.Is(err, store.ErrFeeHasPayments) {
+		code := "FEE_HAS_PAYMENTS"
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "payments are assigned to the fee, so its paid date cannot be cleared; nothing was saved"})
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err, "member fee not found", "failed to update member fee")
 		return

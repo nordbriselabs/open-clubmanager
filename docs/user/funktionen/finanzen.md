@@ -53,6 +53,8 @@ Ein Beitrag gilt als bezahlt, sobald du das Bezahlt-am-Datum einträgst, ein [La
 
 Steht bei einem Beitrag **„bezahlt, Datum nicht lesbar“**, hat jemand eine Zahlung eingetragen, aber Open ClubManager kann das gespeicherte Datum nicht lesen. Der Beitrag gilt überall als bezahlt. Kennst du das richtige Datum, bearbeite den Beitrag und trage es unter **Bezahlt am** ein.
 
+Hast du einen Beitrag **versehentlich als bezahlt** eingetragen, bearbeite ihn, leere **Bezahlt am** und speichere. Der Beitrag ist dann wieder offen und kann erneut eingezogen werden. Sind ihm Zahlungen zugeordnet, geht das nicht: Nimm dann zuerst die Zuordnung im [Zahlungsabgleich](#zahlungsabgleich) unter **Erledigt** mit **Rückgängig** zurück. Ein Datum, das nicht lesbar ist, bleibt beim Leeren stehen. Trage in diesem Fall erst ein gültiges Datum ein, speichere, und leere es danach.
+
 Einzelne Beiträge (z. B. eine Aufnahmegebühr) legst du mit **Beitrag hinzufügen** an. Die regelmäßigen Beiträge aller Mitglieder erzeugst du besser auf einmal über [Beitragsmodelle](#beitragsmodelle) und die [Sollstellung](#sollstellung).
 
 ## Offene Posten

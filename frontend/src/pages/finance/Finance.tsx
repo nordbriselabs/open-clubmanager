@@ -55,16 +55,18 @@ const FINANCE_RESET_CONFIRM_TEXT = 'DELETE';
 
 /** Saves a dialog's form. A failed save is reported and keeps the dialog open with everything entered. */
 function useDialogSave<T>(onSave: (form: T) => Promise<void>) {
-    const [saveFailed, setSaveFailed] = useState(false);
+    // Translation key of the message.
+    const [saveError, setSaveError] = useState<string | null>(null);
     const save = async (form: T) => {
-        setSaveFailed(false);
+        setSaveError(null);
         try {
             await onSave(form);
-        } catch {
-            setSaveFailed(true);
+        } catch (err) {
+            const code = isAxiosError(err) ? err.response?.data?.code : undefined;
+            setSaveError(code === 'FEE_HAS_PAYMENTS' ? 'finance.memberfees.hasPayments' : 'finance.saveFailed');
         }
     };
-    return { save, saveFailed };
+    return { save, saveError };
 }
 
 // ─── Transaction Dialog ───────────────────────────────────────────────────────
@@ -79,7 +81,7 @@ type TransactionDialogProps = {
 function TransactionDialog({ transaction, isNew, onClose, onSave }: TransactionDialogProps) {
     const { t } = useTranslation();
     const [form, setForm] = useState<Partial<FinanceTransaction>>(transaction);
-    const { save, saveFailed } = useDialogSave(onSave);
+    const { save, saveError } = useDialogSave(onSave);
 
     const handleChange = (field: keyof FinanceTransaction, value: string | number) => {
         setForm((prev) => ({ ...prev, [field]: value }));
@@ -91,7 +93,7 @@ function TransactionDialog({ transaction, isNew, onClose, onSave }: TransactionD
                 {isNew ? t('finance.transactions.dialog.titleCreate') : t('finance.transactions.dialog.titleEdit')}
             </DialogTitle>
             {/* Above the scrolling content, so that it is always seen. */}
-            {saveFailed && <Alert severity="error" sx={{ mx: 3 }}>{t('finance.saveFailed')}</Alert>}
+            {saveError && <Alert severity="error" sx={{ mx: 3 }}>{t(saveError)}</Alert>}
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField
@@ -169,7 +171,7 @@ type MemberFeeDialogProps = {
 function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDialogProps) {
     const { t } = useTranslation();
     const [form, setForm] = useState<Partial<MemberFee>>(fee);
-    const { save, saveFailed } = useDialogSave(onSave);
+    const { save, saveError } = useDialogSave(onSave);
 
     const handleChange = (field: keyof MemberFee, value: string | number | null) => {
         setForm((prev) => ({ ...prev, [field]: value }));
@@ -180,7 +182,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
             <DialogTitle>
                 {isNew ? t('finance.memberfees.dialog.titleCreate') : t('finance.memberfees.dialog.titleEdit')}
             </DialogTitle>
-            {saveFailed && <Alert severity="error" sx={{ mx: 3 }}>{t('finance.saveFailed')}</Alert>}
+            {saveError && <Alert severity="error" sx={{ mx: 3 }}>{t(saveError)}</Alert>}
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <FormControl fullWidth>

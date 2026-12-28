@@ -53,6 +53,8 @@ A fee counts as paid once you enter the paid date, a [direct debit run](#direct-
 
 If a fee shows **“paid, date not readable”**, someone entered a payment, but Open ClubManager cannot read the stored date. The fee counts as paid everywhere. If you know the right date, edit the fee and enter it under **Paid Date**.
 
+If you marked a fee as paid **by mistake**, edit it, clear **Paid Date** and save. The fee is then open again and can be collected again. This is not possible while payments are assigned to it: first take the assignment back in the [payment reconciliation](#payment-reconciliation) under **Done** with **Undo**. A date that is not readable stays when you clear the field. In that case enter a valid date first, save, and clear it afterwards.
+
 Add single fees (e.g. an admission fee) with **Add Member Fee**. The regular fees of all members are better created at once from [fee models](#fee-models) with a [billing run](#billing-run).
 
 ## Open items

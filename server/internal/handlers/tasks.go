@@ -38,15 +38,15 @@ type taskInventoryJSON struct {
 	Removed bool   `json:"removed"`
 }
 
-// optionalID is a JSON id field that tells "not sent" (Set false) from null
-// or a string (Set true; Value nil for null).
-type optionalID struct {
+// optional is a JSON field that tells "not sent" (Set false) from null or a
+// value (Set true; Value nil for null).
+type optional[T any] struct {
 	Set   bool
-	Value *string
+	Value *T
 }
 
 // UnmarshalJSON is only called for a field that is present, also for null.
-func (o *optionalID) UnmarshalJSON(b []byte) error {
+func (o *optional[T]) UnmarshalJSON(b []byte) error {
 	o.Set = true
 	return json.Unmarshal(b, &o.Value)
 }
@@ -78,7 +78,7 @@ type taskRequest struct {
 	LinkedEventID    *string `json:"linkedEventId"`
 	// LinkedInventoryItemID: a missing field keeps the stored link, so
 	// clients that do not know it do not release a link set elsewhere.
-	LinkedInventoryItemID optionalID `json:"linkedInventoryItemId"`
+	LinkedInventoryItemID optional[string] `json:"linkedInventoryItemId"`
 }
 
 func toTaskJSON(t store.Task, now time.Time) taskJSON {

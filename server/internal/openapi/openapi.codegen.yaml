@@ -3749,6 +3749,12 @@ paths:
       - finance
       summary: Update a member fee
       operationId: updateMemberFee
+      description: >-
+        A missing field keeps its stored value. `paidDate: null` clears the
+        paid date, but not one that cannot be read (`paidDateUnreadable`), and
+        `dueDate: null` keeps the due date. While payments since the last
+        returned debit are assigned to the fee, clearing its paid date answers
+        409 with code `FEE_HAS_PAYMENTS`, and nothing is saved.
       security:
       - bearerAuth: []
       requestBody:
@@ -3892,6 +3898,9 @@ paths:
       - inventory
       summary: Update an inventory item
       operationId: updateInventoryItem
+      description: >-
+        A missing field keeps its stored value. `null` clears `purchaseDate`
+        and `purchasePrice`, but not a stored date that cannot be read.
       security:
       - bearerAuth: []
       requestBody:
@@ -4012,6 +4021,10 @@ paths:
       - inventory
       summary: Update an inventory loan
       operationId: updateInventoryLoan
+      description: >-
+        A missing field keeps its stored value. `null` clears `dueDate` and
+        `returnedAt`, but not a stored date that cannot be read; `loanedAt:
+        null` keeps the loan date.
       security:
       - bearerAuth: []
       requestBody:

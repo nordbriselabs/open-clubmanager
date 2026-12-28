@@ -3,10 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
+
+// ErrFeeHasPayments is returned when the paid date of a fee would be cleared
+// although payments are assigned to it: it could be collected a second time.
+var ErrFeeHasPayments = errors.New("fee has assigned payments")
 
 // Transaction is a cash book entry (scope finance).
 type Transaction struct {
@@ -224,7 +229,8 @@ func (s *Store) CreateFee(ctx context.Context, in FeeInput) (Fee, error) {
 
 // UpdateFee replaces the writable fields of a live fee. The year 1 as due date
 // keeps the stored one (dropStandIn), no paid date keeps one that cannot be
-// read (keepUnreadableDates).
+// read (keepUnreadableDates). Clearing the paid date of a fee with assigned
+// payments returns ErrFeeHasPayments and saves nothing.
 func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, error) {
 	if err := checkDates(in.dates()...); err != nil {
 		return Fee{}, err
@@ -238,12 +244,32 @@ func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, err
 		if err := keepStoredDates(w, "member_fees", "id", id, set, "paid_date"); err != nil {
 			return err
 		}
+		if set["paid_date"] == nil {
+			if err := requireNoPayments(w, id); err != nil {
+				return err
+			}
+		}
 		return affected(w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Fee{}, err
 	}
 	return s.GetFee(ctx, id)
+}
+
+// requireNoPayments returns ErrFeeHasPayments for a live fee with a paid date
+// to which payments since its last returned debit are assigned.
+func requireNoPayments(w *writer, feeID string) error {
+	var paid bool
+	err := w.QueryRowContext(w.ctx, `SELECT f.paid_date IS NOT NULL AND `+paidSinceReturnSQL+` > 0
+		FROM member_fees f WHERE f.id = ? AND f.deleted_at IS NULL`, feeID).Scan(&paid)
+	if err != nil {
+		return mapErr(err)
+	}
+	if paid {
+		return ErrFeeHasPayments
+	}
+	return nil
 }
 
 func (in FeeInput) dates() []dateInput {

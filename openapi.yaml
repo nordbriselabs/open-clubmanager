@@ -125,11 +125,15 @@ components:
             `ACCOUNT_OPENS_DEVICE_KEYS`: an account was not deleted (409),
             since its password may be the only one that opens the device keys
             of the collaboration; `deviceKeys` says what is at stake.
+            `FEE_HAS_PAYMENTS`: the paid date of a fee was not cleared (409),
+            since payments are assigned to the fee. Nothing was saved. The
+            assignment has to be taken back in the payment reconciliation.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
             DATABASE_FILE_MISSING, DATABASE_EMPTY_WITH_JOURNAL,
             DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
             RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED,
-            ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS]
+            ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS,
+            FEE_HAS_PAYMENTS]
         error:
           type: string
         fields:
@@ -4462,6 +4466,12 @@ paths:
       tags: [finance]
       summary: Update a member fee
       operationId: updateMemberFee
+      description: >-
+        A missing field keeps its stored value. `paidDate: null` clears the
+        paid date, but not one that cannot be read (`paidDateUnreadable`), and
+        `dueDate: null` keeps the due date. While payments since the last
+        returned debit are assigned to the fee, clearing its paid date answers
+        409 with code `FEE_HAS_PAYMENTS`, and nothing is saved.
       security:
         - bearerAuth: []
       requestBody:
@@ -4483,6 +4493,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /finance/reset:
     post:
@@ -4604,6 +4616,9 @@ paths:
       - inventory
       summary: Update an inventory item
       operationId: updateInventoryItem
+      description: >-
+        A missing field keeps its stored value. `null` clears `purchaseDate`
+        and `purchasePrice`, but not a stored date that cannot be read.
       security:
       - bearerAuth: []
       requestBody:
@@ -4724,6 +4739,10 @@ paths:
       - inventory
       summary: Update an inventory loan
       operationId: updateInventoryLoan
+      description: >-
+        A missing field keeps its stored value. `null` clears `dueDate` and
+        `returnedAt`, but not a stored date that cannot be read; `loanedAt:
+        null` keeps the loan date.
       security:
       - bearerAuth: []
       requestBody:
