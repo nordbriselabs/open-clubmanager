@@ -88,6 +88,7 @@ func (n *node) wantFrontiers(path, device string) {
 // device without a base waits for: once, also over a restart, and without
 // anything of that stream.
 func TestPeriodicSnapshotDespiteDeviceOfLostBranch(t *testing.T) {
+	t.Parallel()
 	s, x, bad := onlyThere(t)
 	s.remove(s.a.initialSnapshot(core))
 	unsent := s.d.member(3, "Not", "Sent").ID
@@ -135,6 +136,7 @@ func TestPeriodicSnapshotDespiteDeviceOfLostBranch(t *testing.T) {
 // of the selected chain it has not received, and writes none. When the
 // selected chain gets there and the segment counts, everybody applies it.
 func TestPeriodicSnapshotDespiteVersionAboveHead(t *testing.T) {
+	t.Parallel()
 	s, late, top := aboveHead(t)
 	// b rebuilds while the base is there; d comes back when it is gone.
 	if rep := s.b.sync(); !slices.Contains(rep.Rebuilt, core) || s.b.has(late) {
@@ -191,6 +193,7 @@ func TestPeriodicSnapshotDespiteVersionAboveHead(t *testing.T) {
 // follows the same rule: the stream of a device of the lost branch does not
 // stop it, a stream stopped by anything else does.
 func TestSnapshotToPinDespiteDeviceOfLostBranch(t *testing.T) {
+	t.Parallel()
 	s, x, _ := onlyThere(t)
 	for range DefaultMaxAttempts + 1 {
 		s.a.sync()
@@ -231,6 +234,7 @@ func (f *getFails) GetLimited(ctx context.Context, path string, limit int64) ([]
 // lost branch: only a segment this device can read and knows a lost version
 // for is passed over.
 func TestPeriodicSnapshotStillStopped(t *testing.T) {
+	t.Parallel()
 	// due makes members.core due on a and returns how many snapshots a adds.
 	due := func(s *branchClub) int {
 		s.t.Helper()

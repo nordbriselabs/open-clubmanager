@@ -58,6 +58,7 @@ func TestUpcastQuorum(t *testing.T) {
 // gets no quorum. Such a segment that names a quorum column is rejected and
 // nothing of it is applied.
 func TestApplyAssemblySegmentBeforeQuorum(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name       string

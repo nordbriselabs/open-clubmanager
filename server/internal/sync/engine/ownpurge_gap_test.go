@@ -115,6 +115,7 @@ func (w *gapErasure) wantDone() {
 // The erasure takes its values out of the outbox before anything is sent. Other changes
 // go out meanwhile, also after a restart. With the file back nothing is missing.
 func TestOwnErasureActsAboveGap(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct {
 		branch bool
 		gap    uint64
@@ -125,6 +126,7 @@ func TestOwnErasureActsAboveGap(t *testing.T) {
 		"another change, branch left":    {true, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newGapErasure(t, c.branch)
 			rep := w.syncWithout(c.gap)
 			w.wantNoValues("first sync")

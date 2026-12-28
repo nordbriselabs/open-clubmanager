@@ -92,6 +92,7 @@ func epochClub(t *testing.T) (s *branchClub, sent, waiting string) {
 // The changes of a void segment get the clock epoch of the selected chain on
 // their way back into the outbox, and so do those that were never sent.
 func TestSettleVoidWithOtherClockEpoch(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	before := s.b.club.Head().ACL.Version
 	both := s.b.member(5, "Before", "Fork").ID
@@ -135,6 +136,7 @@ func TestSettleVoidWithOtherClockEpoch(t *testing.T) {
 // waits stays in the outbox, the scope is incomplete, and new changes are still
 // sent. Once the base is back, everything is sent.
 func TestSettleClockEpochWaitsForBase(t *testing.T) {
+	t.Parallel()
 	s, sent, waiting := epochClub(t)
 	s.b.refresh()
 	// The check after the change of branch is done; b's data is fine.
@@ -165,6 +167,7 @@ func TestSettleClockEpochWaitsForBase(t *testing.T) {
 // The clock epochs and the rebuild are one transaction. Aborted at any step it
 // changed nothing, and other scopes are still sent.
 func TestSettleClockEpochAborted(t *testing.T) {
+	t.Parallel()
 	for name, trigger := range map[string]string{
 		"history":  `BEFORE UPDATE OF clock_epoch ON sync_history`,
 		"outbox":   `BEFORE UPDATE OF clock_epoch ON sync_outbox`,
@@ -230,6 +233,7 @@ func TestSettleClockEpochOnlyOutbox(t *testing.T) {
 // Without the right to write the changes stay, with the clock epoch of the
 // selected chain, and reach the others once the device has it.
 func TestSettleClockEpochWithoutWriteRight(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v := s.b.raiseClock(s.mem, core)
 	s.follow(s.b, s.d)
@@ -257,6 +261,7 @@ func TestSettleClockEpochWithoutWriteRight(t *testing.T) {
 // change that waits is not touched either: it would lose to the older one of the
 // void segment on this device. Both are sent once the file is back.
 func TestSettleClockEpochWaitsForOwnFile(t *testing.T) {
+	t.Parallel()
 	s, sent, waiting := epochClub(t)
 	s.a.sync()
 	putBack := s.remove(layout.SegmentPath(s.b.dev.ID, core, 2))

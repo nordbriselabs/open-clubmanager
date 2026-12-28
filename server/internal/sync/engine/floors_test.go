@@ -109,6 +109,7 @@ func replacementClub(t *testing.T) (a, j *node, initial string) {
 // floor's seq is gone or has the pinned hash. Another file there (not signed
 // by a) leaves the scope incomplete without a warning until it is right.
 func TestFloorReachedByReplacementBeyond(t *testing.T) {
+	t.Parallel()
 	t.Run("segment in the folder", func(t *testing.T) {
 		a, j, _ := replacementClub(t)
 		r := a.writeSnapshot(db.ScopeMembersCore, 2, nil)
@@ -298,6 +299,7 @@ func (l limitedTransport) GetLimited(ctx context.Context, path string, limit int
 // open without a warning, and the sync of the other scopes goes on. Only a
 // cancelled sync stops.
 func TestFloorRule2FileUnusable(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (a, j *node, path string) {
 		a, j, initial := replacementClub(t)
 		if err := a.tr.Delete(ctx, initial); err != nil {
@@ -344,6 +346,7 @@ func TestFloorRule2FileUnusable(t *testing.T) {
 // A device revoked after the checkpoint at a lower cutoff: its floor is
 // stored lowered to the cutoff and reached by the honest replacement.
 func TestFloorLoweredToCutoffReached(t *testing.T) {
+	t.Parallel()
 	a, x, b, j, c := cutoffClub(t)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 	revokeOnX(t, x, b)
@@ -377,6 +380,7 @@ func TestFloorsWithoutCheckpoint(t *testing.T) {
 // nothing starts; if marking a floor reached fails, the segment is not
 // applied either, and the next sync does both.
 func TestFloorWriteErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("store", func(t *testing.T) {
 		a, j := pinnedClub(t)
 		a.admitPinned(j, acl.RoleBoard, streamsFloor(a, segmentFloor(t, a, 3)))

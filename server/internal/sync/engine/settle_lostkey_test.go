@@ -90,6 +90,7 @@ func lostHistory(t *testing.T, clock bool) (s *branchClub, member string) {
 // The changes come back from the void segment itself, wherever the key of the
 // lost branch is, and reach the others with their original clocks.
 func TestSettleReadsVoidSegmentWithLostKey(t *testing.T) {
+	t.Parallel()
 	const epoch = 2
 	for _, where := range []string{"key file in the folder", "on the device", "draft on the device", "own copy in the folder", "clock epoch raised there"} {
 		t.Run(where, func(t *testing.T) {
@@ -149,6 +150,7 @@ func TestSettleReadsVoidSegmentWithLostKey(t *testing.T) {
 // key, new changes go on, and the key file from the folder's bin ends it. A file
 // with another key does not.
 func TestSettleNamesMissingLostKey(t *testing.T) {
+	t.Parallel()
 	s, member := lostHistory(t, false)
 	putBack := s.dropKey(s.b, 2)
 	later := s.b.member(3, "After", "Restore").ID
@@ -219,6 +221,7 @@ func TestSettleLostKeyUnreadable(t *testing.T) {
 
 // Settling aborted at its last step leaves the restored data as it was.
 func TestSettleLostHistoryAborted(t *testing.T) {
+	t.Parallel()
 	s, member := lostHistory(t, false)
 	s.b.refresh()
 	s.b.exec(`CREATE TRIGGER aborted BEFORE UPDATE OF own_checked ON sync_streams WHEN NEW.own_checked = 1 BEGIN SELECT RAISE(ABORT, 'aborted'); END`)
@@ -241,6 +244,7 @@ func TestSettleLostHistoryAborted(t *testing.T) {
 // they go back from there, and the entry names the segment, as that holds all of
 // the change should a final erasure reduce it.
 func TestSettleWithoutKeyOfUsedEpoch(t *testing.T) {
+	t.Parallel()
 	for name, restored := range map[string]bool{"history holds the change": false, "history lacks it": true} {
 		t.Run(name, func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
@@ -320,9 +324,10 @@ func TestSettleLostHistoryWaitsForBase(t *testing.T) {
 // admin, and never applied here. The other changes of the segment go out, also
 // from an app version that does not apply erasures.
 func TestSettleLostHistoryWithPurge(t *testing.T) {
+	openPurgeGate(t)
 	for _, role := range []string{acl.RoleBoard, acl.RoleSecretary} {
 		t.Run(role, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			erased := s.d.former(2, "Musterfrau")
 			syncAll(s.d, s.a, s.b)

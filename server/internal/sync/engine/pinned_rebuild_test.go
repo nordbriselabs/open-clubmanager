@@ -144,6 +144,7 @@ func TestPinnedRebuildCompacted(t *testing.T) {
 // with a warning; the older initial snapshot is not used either, and the
 // scope keeps its state.
 func TestPinnedRebuildSwapped(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := rebuildClub(t, false)
 	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
 	revoke(t, a, b)
@@ -155,6 +156,7 @@ func TestPinnedRebuildSwapped(t *testing.T) {
 // section 7 allows and reports it; a replacement whose replay differs is
 // refused, and the scope is not reset.
 func TestPinnedRebuildReplacement(t *testing.T) {
+	t.Parallel()
 	t.Run("honest", func(t *testing.T) {
 		a, b, j, c := rebuildClub(t, false)
 		if err := a.tr.Delete(ctx, c.path); err != nil {
@@ -197,6 +199,7 @@ func (f failGet) Get(ctx context.Context, path string) ([]byte, error) {
 // A read error while choosing the pinned base fails the revocation check;
 // nothing is reset and no start is reported.
 func TestPinnedRebuildReadError(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := rebuildClub(t, false)
 	revoke(t, a, b)
 	j.refresh()
@@ -224,6 +227,7 @@ func TestPinnedRebuildReadError(t *testing.T) {
 // Without a checkpoint entry for the scope, and on a device without a pinned
 // checkpoint, the rebuild starts from the oldest valid snapshot as before.
 func TestUnpinnedRebuildFromOldest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		entry bool // keep the checkpoint, without the members.core entry
@@ -315,6 +319,7 @@ func compact(t *testing.T, a *node) {
 // reaches the floor or the position j verified, so the rebuild does not fall
 // back to it. A newer snapshot that reaches them is used.
 func TestPinnedStreamsRebuildCompacted(t *testing.T) {
+	t.Parallel()
 	t.Run("folder writer deleted the segments", func(t *testing.T) {
 		a, b, j := rebuildStreamsClub(t)
 		initial := a.initialSnapshot(db.ScopeMembersCore)
@@ -343,6 +348,7 @@ func TestPinnedStreamsRebuildCompacted(t *testing.T) {
 // they are gone, the pinned snapshot no longer reaches j's position, and only
 // a newer replacement that does may be the base.
 func TestPinnedRebuildBehindPinned(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (a, b, j *node, c *base) {
 		a, b, j, c = rebuildClubWith(t, false, func(a *node) {
 			a.member(6, "After", "Pinning")
@@ -397,6 +403,7 @@ func TestPinnedRebuildBehindPinned(t *testing.T) {
 // Every scope of the rebuild (all of them, members.core is affected) stays
 // incomplete with its rebuild pending.
 func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := rebuildClub(t, false)
 	if err := a.tr.Delete(ctx, c.path); err != nil {
 		t.Fatal(err)
@@ -443,6 +450,7 @@ func TestPinnedRebuildStartsOnlyAfterRebuild(t *testing.T) {
 // survives a rebuild that does not happen and one that does, and is uploaded
 // with the next sync.
 func TestPinnedRebuildKeepsOutbox(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		swap    bool // the pinned snapshot is swapped: no base, no rebuild
@@ -522,6 +530,7 @@ func wantPinningKept(t *testing.T, j, a *node, seq int) {
 // let a base reach the verified positions: nothing is reset, and no verified
 // data is rolled back (the pull would refuse the files only after a reset).
 func TestPinnedRebuildPlaceholderSegments(t *testing.T) {
+	t.Parallel()
 	t.Run("kind snapshot", func(t *testing.T) {
 		a, b, j, c := afterPinning(t)
 		placeholders(a, 4)
@@ -584,6 +593,7 @@ func (v *vanishing) vanish(ctx context.Context) {
 // compaction, or a cloud client) never rolls back verified data: either the
 // rebuild applies the bytes it verified, or nothing is reset.
 func TestPinnedRebuildSegmentVanishes(t *testing.T) {
+	t.Parallel()
 	t.Run("after it was listed", func(t *testing.T) {
 		a, b, j, c := afterPinning(t)
 		revoke(t, a, b)
@@ -621,6 +631,7 @@ func TestPinnedRebuildSegmentVanishes(t *testing.T) {
 // of its target or at it with another hash, so that the transaction is
 // rolled back.
 func TestCloseGapChecksTargets(t *testing.T) {
+	t.Parallel()
 	a, _, j, _ := afterPinning(t)
 	var hash string
 	if err := j.conn.QueryRow(`SELECT hash FROM sync_streams WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore).Scan(&hash); err != nil {
@@ -653,6 +664,7 @@ func TestCloseGapChecksTargets(t *testing.T) {
 // position with another hash than this device verified there is a fork:
 // nothing is reset, with a security warning.
 func TestPinnedRebuildForkAtVerified(t *testing.T) {
+	t.Parallel()
 	t.Run("segments", func(t *testing.T) {
 		a, b, j, c := afterPinning(t)
 		j.exec(`UPDATE sync_streams SET hash = 'forked' WHERE device_id = ? AND scope = ?`, a.dev.ID, db.ScopeMembersCore)
@@ -742,6 +754,7 @@ func wantForkUntouched(t *testing.T, j, b *node) {
 // the cutoff with another hash is a fork (security warning); a missing one
 // leaves the gap open. Nothing is reset either way.
 func TestPinnedRebuildRevokedForkBeforeCutoff(t *testing.T) {
+	t.Parallel()
 	t.Run("forked segment at the cutoff", func(t *testing.T) {
 		_, b, j, c := forkBeforeCutoff(t)
 		own := ownChange(j)
@@ -871,6 +884,7 @@ func TestPinnedRebuildRevokedCutoffHonest(t *testing.T) {
 // snapshot was refused first without a warning (its segments are gone),
 // and the candidate is listed.
 func TestPinnedRebuildForkAfterBehind(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := afterPinning(t)
 	fr := a.frontiers(db.ScopeMembersCore)
 	delete(fr, b.dev.ID)
@@ -890,6 +904,7 @@ func TestPinnedRebuildForkAfterBehind(t *testing.T) {
 // the hash verified there when the segments in between are in the folder;
 // when they are gone the hash there is not known and the base is used.
 func TestPinnedRebuildFrontierBeyondVerified(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (a, j *node, r *base) {
 		a, b, j, _ := rebuildClub(t, false)
 		revoke(t, a, b)

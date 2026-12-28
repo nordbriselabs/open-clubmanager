@@ -58,6 +58,7 @@ const (
 // stays so. While a cannot read its own segment, its scopes wait. The same holds if
 // a knows a lost branch whose data was checked long ago.
 func TestRevokedPurgeGivesOwnValuesBack(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct{ missing, fork bool }{
 		"own segment there":                     {},
 		"own segment missing":                   {missing: true},
@@ -65,7 +66,7 @@ func TestRevokedPurgeGivesOwnValuesBack(t *testing.T) {
 	} {
 		missing := c.missing
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			if c.fork {
 				v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
@@ -136,9 +137,10 @@ func TestRevokedPurgeGivesOwnValuesBack(t *testing.T) {
 // for that leaves the member erased everywhere. It needs no own values then, so it
 // does not wait for the own segment.
 func TestRevokedPurgeThatCounts(t *testing.T) {
+	openPurgeGate(t)
 	for name, missing := range map[string]bool{"own segment there": false, "own segment missing": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			member := s.a.former(2, "Musterfrau")
 			syncAll(s.a, s.b, s.d)

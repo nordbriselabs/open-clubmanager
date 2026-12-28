@@ -50,6 +50,7 @@ func (n *node) breakCheck() {
 // changes back, although it has no own segment so far. The others are settled
 // and sent, on every sync and after a restart.
 func TestSettleOtherScopeWaits(t *testing.T) {
+	t.Parallel()
 	s, member, putBack := brokenArea(t)
 	clock := hlcAt(time.Now(), 5)
 	raw, err := json.Marshal(transactionOp("own", clock, "income"))
@@ -89,6 +90,7 @@ func TestSettleOtherScopeWaits(t *testing.T) {
 // A branch left after the check holds every scope back, and settling notices
 // it in its transaction: the verdict was about another branch.
 func TestSettleBranchLeftMeanwhile(t *testing.T) {
+	t.Parallel()
 	s, _, _ := brokenArea(t)
 	s.d.refresh()
 	defer s.d.eng.withKeys()()
@@ -163,6 +165,7 @@ func TestSettleUploadsBeforeTheCheck(t *testing.T) {
 // The changes were sent again on a branch that is lost as well: they are sent
 // once more, and the history holds them once.
 func TestSettleTwice(t *testing.T) {
+	t.Parallel()
 	s, member := ownVoid(t)
 	s.b.refresh()
 	before := s.b.club.Head().ACL.Version

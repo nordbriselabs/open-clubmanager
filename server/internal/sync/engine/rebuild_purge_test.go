@@ -86,6 +86,7 @@ func TestRebuildKeepsWaitingPurgeErased(t *testing.T) {
 // device's own deletion of it counts as soon as the rebuild is done, also if
 // the sync ends right after it.
 func TestRebuildAppliesOwnDeletionAtOnce(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	var m string
 	if err := s.d.conn.QueryRow(`SELECT id FROM members WHERE number = 1`).Scan(&m); err != nil {

@@ -65,6 +65,7 @@ func (n *node) join(m *node, role string) {
 // exactly one more, although positions and ACL version are the same, and a new
 // device starts with all the data.
 func TestReadBackReplacesAnIncompleteSnapshot(t *testing.T) {
+	t.Parallel()
 	mem, a, b, _ := restored(t)
 	a.staleSnapshot()
 	before := snapshotCount(t, mem)
@@ -393,6 +394,7 @@ func TestApprovalWaitsForTheQueuedOwedSnapshot(t *testing.T) {
 // it: the next approval does not fall back to the incomplete one, and the new
 // device starts from the corrected one.
 func TestSecondApprovalAfterFailedUploadOfTheOwedSnapshot(t *testing.T) {
+	t.Parallel()
 	mem, a, b, _ := restored(t)
 	a.staleSnapshot()
 	stale := a.snapshotsBy(core, a.dev.ID)

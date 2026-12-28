@@ -40,13 +40,10 @@ type unknownClub struct {
 
 func newUnknownClub(t *testing.T) *unknownClub {
 	t.Helper()
-	mem := transport.NewMemory()
-	c := &unknownClub{t: t, mem: mem, a: newNode(t, "a", mem), r: newNode(t, "r", mem), w: newNode(t, "w", mem)}
+	v := newVoidClub(t, acl.RoleTreasurer)
+	mem := v.mem
+	c := &unknownClub{t: t, mem: mem, a: v.a, r: v.r, w: v.w}
 	c.x = newNode(t, "x", &blockedTransport{mem, &c.blocked})
-	c.a.create()
-	c.a.admit(c.r, acl.RoleBoard)
-	c.a.admit(c.w, acl.RoleTreasurer)
-	syncAll(c.a, c.r, c.w)
 	for i := range 2 {
 		cr := craft{scope: fin, seq: uint64(i + 1), ops: []op.Op{transactionOp(fmt.Sprintf("t%d", i+1), fmt.Sprintf("0000019a1b2c-%04x", i+1), "income")}}
 		if i > 0 {
@@ -370,6 +367,7 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 // The safe way: after a sync nobody has to agree to anything, and the others
 // keep the changes.
 func TestRevokeAfterSyncKeepsChanges(t *testing.T) {
+	t.Parallel()
 	for before, setup := range map[string]func(c *unknownClub){
 		"recovered":       (*unknownClub).recover,
 		"backup restored": (*unknownClub).restoreOld,
@@ -418,6 +416,7 @@ func TestRestoreOfSingleDeviceClub(t *testing.T) {
 // Consent covers what the person saw. A larger role of w since then adds
 // scopes, and a rebuild that has become due as well.
 func TestRevokeRefusesStaleUnknownConsent(t *testing.T) {
+	t.Parallel()
 	for name, revoke := range revokeWays {
 		t.Run(name, func(t *testing.T) {
 			c := newUnknownClub(t)
@@ -441,6 +440,7 @@ func TestRevokeRefusesStaleUnknownConsent(t *testing.T) {
 // Together with former rights (issue #557) one refusal names both, and each
 // needs its own consent.
 func TestRevokeUnknownAndFormerRights(t *testing.T) {
+	t.Parallel()
 	for name, revoke := range revokeWays {
 		t.Run(name, func(t *testing.T) {
 			c := newUnknownClub(t)

@@ -93,6 +93,7 @@ func (s *branchClub) erasedByOther(member string, sent bool, role string) (lose 
 // to send its row then or had done so on the branch. If the branch wins, the
 // erasure counts on every device, and nothing waits for the row.
 func TestForeignPurgeOfUnsentRow(t *testing.T) {
+	openPurgeGate(t)
 	for table, c := range sharedKeyTables {
 		for name, when := range map[string]struct{ sent, counts bool }{
 			"waiting":            {},
@@ -100,7 +101,7 @@ func TestForeignPurgeOfUnsentRow(t *testing.T) {
 			"erasure counts":     {sent: true, counts: true},
 		} {
 			t.Run(table+"/"+name, func(t *testing.T) {
-				openPurgeGate(t)
+				t.Parallel()
 				s := newBranchClub(t, acl.RoleCoach)
 				member, event := s.a.former(2, "Musterfrau"), s.a.newEvent()
 				syncAll(s.a, s.b, s.d)
@@ -149,6 +150,7 @@ func TestForeignPurgeOfUnsentRow(t *testing.T) {
 // again, which counts then. d has to make the row for everybody, or the erasure
 // waits for it on every other device for good. The value itself is lost.
 func TestForeignPurgeOfRowOnLostBranchOnly(t *testing.T) {
+	openPurgeGate(t)
 	for name, by := range map[string]struct{ third, sent, later bool }{
 		"d alone":                         {},
 		"d alone, may write later":        {later: true},
@@ -159,7 +161,7 @@ func TestForeignPurgeOfRowOnLostBranchOnly(t *testing.T) {
 		"third device, sent on the branch": {third: true, sent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleSecretary)
 			member := s.b.former(2, "Musterfrau")
 			syncAll(s.b, s.a, s.d)
@@ -218,9 +220,10 @@ func TestForeignPurgeOfRowOnLostBranchOnly(t *testing.T) {
 // empty value, or b's erasure would wait for the row on every device. With taken set
 // a void segment holds the complete change, and an entry of the outbox names it.
 func TestForeignPurgeOfRowOfRevokedDevice(t *testing.T) {
+	openPurgeGate(t)
 	for name, taken := range map[string]bool{"sent once": false, "taken back before": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleSecretary)
 			member := s.b.former(2, "Musterfrau")
 			syncAll(s.b, s.a, s.c, s.d)
@@ -272,9 +275,10 @@ func TestForeignPurgeOfRowOfRevokedDevice(t *testing.T) {
 // and must take that value itself, or it would keep c's while all others lose it. If
 // the erasure counts, it has replaced the clocks, and d's change must not undo it.
 func TestForeignPurgeOfSnapshotRow(t *testing.T) {
+	openPurgeGate(t)
 	for name, counts := range map[string]bool{"erasure on a lost branch": false, "erasure counts": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleSecretary)
 			member := s.a.former(2, "Musterfrau")
 			syncAll(s.a, s.b, s.c, s.d)
@@ -347,9 +351,10 @@ func TestForeignPurgeOfRowNobodyElseHas(t *testing.T) {
 // An edit of a row everybody has goes out without the columns the erasure took, and
 // the others keep their values.
 func TestForeignPurgeOfUnsentEdit(t *testing.T) {
+	openPurgeGate(t)
 	for name, sent := range map[string]bool{"waiting": false, "sent on the branch": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			member := s.a.former(2, "Musterfrau")
 			s.a.edit(member, 2, "Musterfrau", "Erika", ptrTo("Old"))

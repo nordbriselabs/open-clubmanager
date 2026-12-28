@@ -97,6 +97,7 @@ func (s *branchClub) wantNotSent(erased, other string) {
 // d loses the right to administer before it sends the erasure, and gets it back.
 // Whether it synced in between or not, the erasure needs a new confirmation.
 func TestUnsentPurgeAfterAdminLoss(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct {
 		role   string
 		synced bool
@@ -106,6 +107,7 @@ func TestUnsentPurgeAfterAdminLoss(t *testing.T) {
 		"loss seen afterwards": {acl.RoleSecretary, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, erased, other := unsentErasure(t)
 			s.a.lowerRole(s.d, c.role)
 			if c.synced {
@@ -130,8 +132,10 @@ func TestUnsentPurgeAfterAdminLoss(t *testing.T) {
 // is an admin all the time. That does not depend on the clock of d, which may have
 // run ahead when the erasure was confirmed.
 func TestUnsentPurgeAdminLossOnLostBranch(t *testing.T) {
+	openPurgeGate(t)
 	for name, clock := range map[string]time.Duration{"clock right": 0, "clock set back": -time.Hour} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, erased, other := unsentErasure(t)
 			s.d.club.Now = func() time.Time { return time.Now().Add(clock) }
 			v := s.b.lowerRole(s.d, acl.RoleSecretary)
@@ -152,9 +156,10 @@ func TestUnsentPurgeAdminLossOnLostBranch(t *testing.T) {
 // d was no admin on a branch it left before it confirms the erasure. That does not
 // spend the confirmation, also if its clock ran ahead when it left the branch.
 func TestUnsentPurgeConfirmedAfterLostBranch(t *testing.T) {
+	openPurgeGate(t)
 	for name, clock := range map[string]time.Duration{"clock right": 0, "clock set back": time.Hour} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			erased := s.d.former(2, "Musterfrau")
 			syncAll(s.d, s.a, s.b)
@@ -179,6 +184,7 @@ func TestUnsentPurgeConfirmedAfterLostBranch(t *testing.T) {
 // An admin that never lost the right sends the erasure it confirmed, also after a
 // change of branch and after a restore.
 func TestUnsentPurgeOfAdminIsSent(t *testing.T) {
+	openPurgeGate(t)
 	for name, between := range map[string]func(s *branchClub){
 		"rights unchanged": func(s *branchClub) {
 			if _, err := s.unchanged(); err != nil {
@@ -193,6 +199,7 @@ func TestUnsentPurgeOfAdminIsSent(t *testing.T) {
 		"restored": func(s *branchClub) { s.d.mustRestore(s.d.backupOf()) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, _, other := unsentErasure(t)
 			between(s)
 			syncAll(s.d, s.a, s.b)
@@ -210,6 +217,7 @@ func TestUnsentPurgeOfAdminIsSent(t *testing.T) {
 // A backup made while the erasure waited is restored later. It holds the erasure
 // in its outbox once more.
 func TestUnsentPurgeFromBackup(t *testing.T) {
+	openPurgeGate(t)
 	for name, history := range map[string]func(s *branchClub, restore func()){
 		"admin again before the restore": func(s *branchClub, restore func()) {
 			s.a.lowerRole(s.d, acl.RoleSecretary)
@@ -241,6 +249,7 @@ func TestUnsentPurgeFromBackup(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, erased, other := unsentErasure(t)
 			backup := s.d.backupOf()
 			history(s, func() { s.d.mustRestore(backup) })
@@ -254,8 +263,10 @@ func TestUnsentPurgeFromBackup(t *testing.T) {
 // for everybody, also after d lost the right and restored the backup: d reads it
 // back from its own segment, and nothing has to be repeated.
 func TestSentPurgeFromBackupCounts(t *testing.T) {
+	openPurgeGate(t)
 	for name, back := range map[string]bool{"no admin any more": false, "admin again": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, _, other := unsentErasure(t)
 			backup := s.d.backupOf()
 			syncAll(s.d, s.a, s.b)

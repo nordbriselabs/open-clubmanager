@@ -54,6 +54,7 @@ func TestUpcastVotingMinAge(t *testing.T) {
 // gets the default minimum age 16. Such a segment that names the column is
 // rejected and nothing of it is applied.
 func TestApplyAssemblySegmentBeforeVotingMinAge(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name       string

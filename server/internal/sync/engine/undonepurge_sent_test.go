@@ -70,8 +70,10 @@ const (
 // it is undone and only named (unsentpurge.go). The edit must not reach the others
 // with the values it erased, also not once the erasure is gone.
 func TestSettleSentEditWithWaitingOwnPurge(t *testing.T) {
+	openPurgeGate(t)
 	for name, clock := range map[string]bool{"same clock epoch": false, "other clock epoch": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member := sentEdit(t, clock, func(s *branchClub, member string) { s.d.erase(member, "Musterfrau") })
 			s.role(s.d, acl.RoleSecretary)
 			syncAll(s.d, s.a, s.b, s.d)
@@ -94,6 +96,7 @@ func TestSettleSentEditWithWaitingOwnPurge(t *testing.T) {
 // final erasure of another admin takes its values. If that one stops counting
 // later, the change is complete again: nothing of it is lost.
 func TestTakenBackChangeSurvivesUndonePurge(t *testing.T) {
+	openPurgeGate(t)
 	// erased lets b erase the member, which d applies and a does not see, and
 	// returns what makes a decide against it.
 	revoked := func(s *branchClub, member string) func() {
@@ -128,6 +131,7 @@ func TestTakenBackChangeSurvivesUndonePurge(t *testing.T) {
 		"author revoked, sent before": {revoked, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member := sentEdit(t, false, nil)
 			syncAll(s.d, s.a, s.b)
 			if !s.d.settled() || s.d.unsent() == 0 || s.d.first(member) != "Edited" {
@@ -292,9 +296,10 @@ func TestTakenBackChangeMarkedLater(t *testing.T) {
 // complete again if the erasure stops counting, also if what was left of it was
 // sent meanwhile.
 func TestTakenBackNewRow(t *testing.T) {
+	openPurgeGate(t)
 	for name, sends := range map[string]bool{"waited": false, "sent in between": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			member := s.b.former(2, "Musterfrau")
 			syncAll(s.b, s.a, s.d)
@@ -340,6 +345,7 @@ func TestTakenBackNewRow(t *testing.T) {
 // back unmarked: no rebuild waits for a file that cannot help. With the key the
 // entry names the segment.
 func TestTakenBackChangeOfUnreadableSegment(t *testing.T) {
+	t.Parallel()
 	for name, key := range map[string]bool{"no key": false, "key of the lost branch": true} {
 		t.Run(name, func(t *testing.T) { testUnreadableSegment(t, key) })
 	}

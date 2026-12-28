@@ -50,6 +50,7 @@ func (n *node) wantFinanceHeld(next int) {
 // area back, once the result of the check is known. The error is still
 // reported.
 func TestSettleOtherScopeSentDespiteError(t *testing.T) {
+	t.Parallel()
 	s, member, putBack := brokenArea(t)
 	putBack()
 	s.d.exec(`CREATE TRIGGER broken BEFORE DELETE ON sync_scopes WHEN OLD.scope = 'finance' BEGIN SELECT RAISE(ABORT, 'broken'); END`)
@@ -85,6 +86,7 @@ func TestSettleOtherScopeSentDespiteError(t *testing.T) {
 // the rebuild fails and even that could not be recorded: a purge that does not
 // count may have erased values there.
 func TestSettleNotAfterFailedRevocationRebuild(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	beyond := s.b.member(2, "Beyond", "Cutoff").ID
 	s.b.sync()
@@ -159,6 +161,7 @@ func financeOnBranch(t *testing.T, revoked bool) (s *branchClub, putBack func())
 // back also when the scope waits because of a revocation too, whichever came
 // first. The cause stays the revocation, and the rebuild ends both.
 func TestSettleUncheckedAndRevoked(t *testing.T) {
+	t.Parallel()
 	regain := func(s *branchClub) {
 		s.t.Helper()
 		if _, err := s.a.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard); err != nil {
@@ -245,6 +248,7 @@ func (s *branchClub) outvote(n *node, others []*acl.Version) {
 // open: the stream is settled there, as nothing of that branch is in doubt any
 // more. Leaving it once more holds every scope back again.
 func TestSettleBackOnBranchLeftBefore(t *testing.T) {
+	t.Parallel()
 	s, member, putBack := brokenArea(t)
 	fork := s.b.club.Head().ACL.Version - 1
 	s.d.sync()

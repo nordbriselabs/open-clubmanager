@@ -60,13 +60,16 @@ type voidClub struct {
 
 func newVoidClub(t *testing.T, role string) *voidClub {
 	t.Helper()
-	mem := transport.NewMemory()
-	c := &voidClub{t: t, mem: mem, a: newNode(t, "a", mem), r: newNode(t, "r", mem), w: newNode(t, "w", mem)}
-	c.a.create()
-	c.a.admit(c.r, acl.RoleBoard)
-	c.a.admit(c.w, role)
-	syncAll(c.a, c.r, c.w)
-	return c
+	mem, n := copiedClub(t, "voidClub "+role, func() (*transport.Memory, []*node) {
+		mem := transport.NewMemory()
+		a, r, w := newNode(t, "a", mem), newNode(t, "r", mem), newNode(t, "w", mem)
+		a.create()
+		a.admit(r, acl.RoleBoard)
+		a.admit(w, role)
+		syncAll(a, r, w)
+		return mem, []*node{a, r, w}
+	})
+	return &voidClub{t: t, mem: mem, a: n[0], r: n[1], w: n[2]}
 }
 
 func (c *voidClub) path(seq int) string {
@@ -184,6 +187,7 @@ func TestVoidCausesBounded(t *testing.T) {
 // admits the device: it waits for longer than a quarantine takes, and is
 // applied once the version is there.
 func TestFirstSegmentBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, r, w := newNode(t, "a", mem), newNode(t, "r", mem), newNode(t, "w", mem)
 	a.create()
@@ -282,6 +286,7 @@ func TestVoidNoCutoffSegmentCounts(t *testing.T) {
 // Files that prove no right to write do not stop the stream of a revoked
 // device without a cutoff: it ends at 0, and the scope still gets snapshots.
 func TestVoidNoCutoffOtherFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		put    func(c *voidClub, next []byte) []byte
@@ -354,6 +359,7 @@ func TestVoidNoCutoffInvalidContent(t *testing.T) {
 // A cutoff of another device may name a void segment: the stream ends at the
 // last segment that counts before it, whatever was recorded beyond it.
 func TestVoidCutoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		cutoff int
@@ -396,6 +402,7 @@ func TestVoidCutoff(t *testing.T) {
 // A rebuild for another reason keeps position and records of a stream with
 // void segments, also when the files of the last run are gone.
 func TestVoidRebuild(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	x := newNode(t, "x", c.mem)
 	c.a.admit(x, acl.RoleBoard)
@@ -494,6 +501,7 @@ func (c *voidClub) at(seq int) map[string]segment.Frontier {
 // covers a void segment is used only if a replay yields its state, whoever
 // wrote it.
 func TestVoidSnapshots(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cvcv")
 	c.r.sync()
@@ -599,6 +607,7 @@ func TestVoidPeriodicSnapshot(t *testing.T) {
 // On joining, a covered segment that does not verify holds the scope, also
 // behind a void one.
 func TestVoidPinnedReplayInvalid(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cvcc")
 	c.r.sync()
@@ -612,6 +621,7 @@ func TestVoidPinnedReplayInvalid(t *testing.T) {
 // A fork proven by the stream's own device is no reason to check its
 // quarantine again after a restore or a change of branch.
 func TestQuarantineOfProvenForkStays(t *testing.T) {
+	t.Parallel()
 	fork := func(n *node, device, column string) {
 		n.exec(`INSERT INTO sync_streams (device_id, scope, seq, status, failures) VALUES (?, ?, 0, 'quarantined', 0)
 			ON CONFLICT (device_id, scope) DO UPDATE SET status = 'quarantined'`, device, core)
@@ -652,6 +662,7 @@ func TestQuarantineOfProvenForkStays(t *testing.T) {
 // behind a void segment if it cannot vouch for that state itself: here only
 // another device did when it joined. It writes one once the file is back.
 func TestVoidPeriodicSnapshotUnproven(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cvc")
 	c.r.sync()
@@ -732,6 +743,7 @@ func TestVoidRestore(t *testing.T) {
 // A void segment is explained by the version of the lost branch it names; a
 // device that does not know that version warns.
 func TestVoidExplainedByLostBranch(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	syncAll(s.a, s.d)
 	for _, n := range []*node{s.a, s.d} {
@@ -810,6 +822,7 @@ func voidThenCounts(t *testing.T) (s *branchClub, member string) {
 // After a change of branch the recorded void segments are checked as well:
 // one that counts now is applied.
 func TestBranchLeftVoidCounts(t *testing.T) {
+	t.Parallel()
 	t.Run("file there", func(t *testing.T) {
 		s, member := voidThenCounts(t)
 		syncAll(s.d, s.a, s.b)
@@ -914,6 +927,7 @@ func TestBranchLeftVoidAheadOfRestored(t *testing.T) {
 // While another scope keeps the check open, a scope found fine goes on: it
 // does not pass over a run ahead of its position either.
 func TestBranchLeftVoidAheadWhilePending(t *testing.T) {
+	t.Parallel()
 	s, _ := voidThenCounts(t)
 	s.d.refresh()
 	s.d.exec(`UPDATE sync_void_runs SET first_seq = 5, last_seq = 5, prev_hash = 'other'`)
@@ -929,6 +943,7 @@ func TestBranchLeftVoidAheadWhilePending(t *testing.T) {
 // Leaving a branch checks a quarantine once more: the segment that stopped
 // the stream may count on the selected one.
 func TestBranchLeftQuarantineCheckedAgain(t *testing.T) {
+	t.Parallel()
 	s, member := voidThenCounts(t)
 	s.d.exec(`DELETE FROM sync_void_runs`)
 	s.d.exec(`UPDATE sync_streams SET status = 'quarantined', failures = 3 WHERE device_id = ? AND scope = ?`, s.c.dev.ID, core)
@@ -962,6 +977,7 @@ func ownVoid(t *testing.T) (s *branchClub, member string) {
 // changes, does not become a snapshot. That holds while the changes cannot be
 // sent again: here one is damaged, and the key of its segment is gone.
 func TestVoidOwnStream(t *testing.T) {
+	t.Parallel()
 	s, member := ownVoid(t)
 	s.dropKey(s.b, 2)
 	s.b.exec(`UPDATE sync_history SET op = json_set(op, '$.set.unknown', 1) WHERE seq = 2 AND device_id = ?`, s.b.dev.ID)
@@ -1006,6 +1022,7 @@ func TestVoidOwnStream(t *testing.T) {
 // segment, but if b has no key for it, the scope stays incomplete, while new
 // changes are sent.
 func TestVoidOwnStreamRestored(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"before the void segment", "before it, without the key", "before it was settled", "between settling and writing", "after it"} {
 		t.Run(when, func(t *testing.T) {
 			backup := filepath.Join(t.TempDir(), "backup.db")

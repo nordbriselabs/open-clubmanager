@@ -83,6 +83,7 @@ func TestTwoDevicesFolder(t *testing.T) {
 // Three devices on transport.Memory converge after concurrent edits of the
 // same field (last writer wins), inserts and deletes.
 func TestThreeDevicesMemory(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -181,6 +182,7 @@ func TestDeleteVersusUpdate(t *testing.T) {
 // A duplicate member number created concurrently ends in sync_conflicts on
 // all devices identically (§14.2).
 func TestDuplicateMemberNumber(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -217,6 +219,7 @@ func TestDuplicateMemberNumber(t *testing.T) {
 // A row referencing a row of another stream that has not arrived yet waits
 // in sync_pending and is applied once the referenced row arrives (§13.3).
 func TestOutOfOrderAcrossStreams(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -312,6 +315,7 @@ func TestIdempotentReapply(t *testing.T) {
 // stream, including those of devices that wrote in several scopes; a
 // device with fewer rights only receives what it may read.
 func TestLateJoinerAndReadScopes(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b := newNode(t, "a", mem), newNode(t, "b", mem)
 	a.member(1, "Before", "Club")
