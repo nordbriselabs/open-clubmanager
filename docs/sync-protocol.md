@@ -710,10 +710,16 @@ In detail (issue #497):
     reach along the hash chain from its own position, with or without a branch left
     and also while a rebuild is pending (issue #837). It passes over a segment it
     cannot check now, for example without its key, if the file is there. A purge
-    behind a segment that every other device refuses does not count. The stream does
-    not become settled by this, `settled_seq` stays, and the scope remains incomplete
-    until the missing file is back. In a scope whose data has to be checked first
-    after a change of branch nothing is written, and the purge waits for that check.
+    behind a segment that every other device refuses does not count, as far as the
+    device can check that segment: not if it lies in or below the gap, or its key is
+    missing. The stream does not become settled by this, and `settled_seq` stays. The
+    scope remains incomplete as long as the history lacks own segments. If it lacked
+    only the purge, the scope is not incomplete any more, although the file of an
+    older segment is still missing. After a branch was left the stream then stays
+    unsettled until that file is back, and until then the device writes no snapshot
+    of the scope ([§15.1](#151-snapshots)). In a scope whose data has to be checked
+    first after a change of branch nothing is written, and the purge waits for that
+    check.
     **Limit:** once a purge has taken values from the history, a rebuild after another
     change of branch needs the own segment with these values, as without a restore.
     While its file is missing, the scope is held back then ("Fail closed").

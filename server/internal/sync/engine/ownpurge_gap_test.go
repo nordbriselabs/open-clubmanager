@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -187,6 +188,66 @@ func TestOwnErasureActsAboveGapInHistory(t *testing.T) {
 	if !s.d.settled() || s.d.toSend() != 0 || len(s.d.missing()) != 0 || s.d.count(readEarly) != 0 {
 		t.Errorf("settled %v, %d unsent, missing %v, %d marked", s.d.settled(), s.d.toSend(), s.d.missing(), s.d.count(readEarly))
 	}
+	converged(t, nil, nodes...)
+}
+
+// Only the erasure is missing in the history, and an older segment only in the folder.
+// Once the erasure is read back, the history lacks nothing: the scope is not incomplete
+// any more, though the stream still cannot be settled. No snapshot may come of that.
+func TestOwnErasureAboveGapLeavesNothingMissing(t *testing.T) {
+	openPurgeGate(t)
+	s := newBranchClub(t, acl.RoleCoach)
+	member := s.d.former(2, "Musterfrau")
+	s.d.adjust(member, 7)
+	s.d.sync()
+	s.d.member(3, "Other", "Change")
+	s.d.sync()
+	backup := s.d.backupOf()
+	s.d.erase(member, "Musterfrau")
+	s.d.sync()
+	v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.sync()
+	s.choose([]*acl.Version{v}, s.unchanged)
+	s.d.sync()
+	s.d.mustRestore(backup)
+	if !s.d.holdsOwn(1) || !s.d.holdsOwn(2) || s.d.holdsOwn(3) {
+		t.Fatal("the history lacks something else than the erasure")
+	}
+	s.d.eng.SnapshotSegments = 1
+	before, upTo := len(s.d.snapshotsBy(core, s.d.dev.ID)), s.d.settledSeq()
+	putBack := s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
+	for i := range 3 {
+		if i > 0 {
+			s.d.member(10+i, "Written", "Meanwhile")
+		}
+		rep := s.d.sync()
+		if !s.d.holdsOwn(3) || len(s.d.missing()) != 0 || s.d.toSend() != 0 {
+			t.Fatalf("sync %d: erasure read back %v, missing %v, %d unsent", i, s.d.holdsOwn(3), s.d.missing(), s.d.toSend())
+		}
+		if i > 0 && slices.Contains(rep.Incomplete, core) {
+			t.Errorf("sync %d: incomplete %v", i, rep.Incomplete)
+		}
+		if s.d.settled() || s.d.settledSeq() != upTo {
+			t.Errorf("sync %d: settled %v up to %d", i, s.d.settled(), s.d.settledSeq())
+		}
+		if n := len(s.d.snapshotsBy(core, s.d.dev.ID)); len(rep.Snapshots) != 0 || n != before {
+			t.Errorf("sync %d: snapshots of %v written, %d in the folder, want %d", i, rep.Snapshots, n, before)
+		}
+		if _, err := s.d.startOf(core, s.d.club.Chain()); !errors.Is(err, ErrSnapshotOwed) {
+			t.Errorf("sync %d: start for a new device: %v", i, err)
+		}
+	}
+	putBack()
+	// With the file the stream is settled, and the snapshot d owes is written.
+	if rep := s.d.sync(); !s.d.settled() || !slices.Contains(rep.Snapshots, core) {
+		t.Errorf("settled %v, snapshots of %v written", s.d.settled(), rep.Snapshots)
+	}
+	nodes := []*node{s.a, s.b, s.d}
+	syncAll(s.d, s.a, s.b, s.d)
+	wantCount(t, 0, nodes, `SELECT COUNT(*) FROM members WHERE last_name = 'Musterfrau'`)
 	converged(t, nil, nodes...)
 }
 
