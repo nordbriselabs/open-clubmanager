@@ -281,6 +281,7 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 | It holds more than such an erasure had left (`sync_erased_changes`), as after a restore | 0 with what is left, removed if nothing is left or that was sent; not sent before the rebuild for it | the same | the same | the same |
 | Rebuild, none counts, its file or a key the chain uses is missing now | 0 | 1 | the rebuild waits, nothing changes | the rebuild waits, nothing changes |
 | Rebuild, none counts, no key will open it | 0 | 1 | 0 with what is left | removed |
+| An own segment that counts holds an erasure of the row that the history lacks, as after a restore (issue #789) | read back when the stream is settled or the scope is rebuilt, before a change goes back or is completed; then as if applied | the same | the same | the same |
 | Restore of a backup | as in the backup, then the stream is settled again: 1 if a void segment holds the change; removed once a segment that counts and holds it is read back | as in the backup; removed once a segment that counts and holds it is read back | as in the backup; 3 once a segment that counts and holds the rest is read back | as in the backup |
 
 A new row keeps the `NOT NULL` columns without a default, with the erased value, and

@@ -641,6 +641,9 @@ type ownSent struct {
 	// read are the segments at holds the ops of, or which no key will ever open
 	// (ownContent.final). The others may be readable later.
 	read map[uint64]bool
+	// purges are the segments that count and hold a final erasure, but that the
+	// history lacks (countingPurge). A rebuild reads them back first.
+	purges []*checked
 }
 
 // ownOps returns this device's ops of scope s, as far as its own
@@ -653,6 +656,10 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 	self := e.self()
 	out := ownSent{at: map[ownRef]op.Op{}, read: map[uint64]bool{}}
 	pos, err := e.position(ctx, self, s)
+	if err != nil {
+		return out, err
+	}
+	held, err := e.heldSeqs(ctx, s)
 	if err != nil {
 		return out, err
 	}
@@ -672,6 +679,15 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 		}
 		for _, o := range c.ops {
 			out.at[ownRef{seq, o.HLC}] = o
+		}
+		if !held[seq] {
+			p, err := e.countingPurge(ctx, chain, s, seq, prev, raw, c.ops)
+			if err != nil {
+				return out, err
+			}
+			if p != nil {
+				out.purges = append(out.purges, p)
+			}
 		}
 		if c.final {
 			out.read[seq] = true

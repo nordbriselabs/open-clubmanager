@@ -268,6 +268,14 @@ Such a change is only sent with what the purge had left. The purge is `["*"]`, s
 follows from the change itself, and no column names have to be stored. If the purge was
 in a void segment, the values come back and everything is sent, as before. Holding back
 every change of a listed row would lose changes that have to come back.
+*(Refined during implementation, #789:)* after a restore the history can lack an own
+purge that counts, while a change it covers comes back from a void segment. If only
+that change came back at first, somebody could hold the file of the purge back before
+the device reads it, and the values would be sent. So an own segment that counts and
+holds a purge is read back in the very transaction that settles the stream or rebuilds
+the scope, before the changes. That needs no further state: the history then has the
+purge for every later sync and rebuild. Holding the scope back until the file is there
+is no way out, since whoever can write to the folder could prolong that for any time.
 *(Refined during implementation, #749:)* reading the values back and listing the row
 also happen when a purge stops counting only because its author was revoked with an
 earlier cutoff, without any lost branch (§17.4). There the rebuild waits for an own

@@ -682,9 +682,23 @@ In detail (issue #497):
     exception is narrower: after a restore, if the history lacks the change, or the
     own segment that counts and holds its rest, the same HLC is enough.
     **Limit:** the whole change goes out once more after a restore while a purge that
-    counts is not applied again, for example because somebody withholds its
-    file. It is encrypted as every change, and the purge erases it again on every
-    device that has it. Values a
+    counts is not applied again, because it was made by another device, or because
+    its file, or another one of the own stream, could not be read by then. It is
+    encrypted as every change, and the purge erases it again on every device that
+    has it.
+  - **Own purges the history lacks** (issue #789). After a restore a later own
+    segment that counts may hold a purge that takes values from these changes. The
+    device MUST apply it before such a change goes back into the outbox or into the
+    local data: it reads each own segment that counts, holds a purge and is missing
+    in its history back ([§8.4](#84-rollback-protection)), in the transaction that
+    settles the stream or rebuilds the scope. Otherwise somebody who holds that
+    file back right after could make the device send the erased values. From then
+    on it does not need the file for this any more. The changes stay marked as
+    under "Changes taken back while a purge counts", so nothing of them is lost if
+    the purge stops counting. The device does not hold the scope back while such a
+    segment is missing: whoever can write to the folder could prolong that for any
+    time. A purge in a void segment has no such effect.
+  - **Erased values.** Values a
     purge that counts erased stay erased, also while that purge waits for its row
     after a rebuild; values erased only by a purge of the lost branch come from
     the segment itself. No file is changed and no `seq` skipped or used again.
@@ -1109,8 +1123,13 @@ reads them back:
 - After the device left a branch of the ACL, its own segments may be void. They
   are read back once the own stream is settled
   ([§8.3](#83-concurrent-acl-edits)); until then the scope stays incomplete with
-  the restrictions above. A void segment whose changes were taken back into the
-  outbox is not missing. Up to which `seq` that happened belongs to the restored
+  the restrictions above. One kind is read back earlier, by the same checks: a
+  missing segment that counts and holds a purge, in the transaction that settles
+  the stream or rebuilds the scope, also while segments before it are missing and
+  out of order. So the purge acts before changes of void segments come back
+  ([§8.3](#83-concurrent-acl-edits), "Own purges the history lacks"). The other
+  missing segments follow as usual. A void segment whose changes were taken back
+  into the outbox is not missing. Up to which `seq` that happened belongs to the restored
   data (`sync_streams.settled_seq`) and is not carried over from the replaced
   database. Settling sets it to the last segment before the first one that
   counts and that the history lacks, also if it was higher: such a segment may be
