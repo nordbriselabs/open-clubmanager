@@ -1246,9 +1246,12 @@ the current database is then refused, and an older copy raised to them can use a
   that only receives the key of a skipped epoch, such as one admitted with the
   recovery kit, did not keep it back and gives it to later readers. A device that
   cannot tell whether it drafted the key keeps it back: one that used the kit with
-  an app version from before this rule, and one that skips an epoch with a received
-  key of a version it does not know any more. The reader left out lacks nothing that
-  counts on the chain and does not wait.
+  an app version from before this rule, one that passed the key on, lost the right
+  to read `S` and got it back with the kit, and one that skips an epoch with a
+  received key of a version it does not know any more. The reader left out lacks
+  nothing that counts on the chain and does not wait. A device without a record of
+  the key that did not sign the version that skipped the epoch counts as one that
+  only received the key, even if it drafted it.
   **Limits:** an app version that still needs the keys of skipped epochs has to be
   updated on a device left out. An admin device with an app version from before
   this rule goes on giving the key to every reader, so the rule protects only once

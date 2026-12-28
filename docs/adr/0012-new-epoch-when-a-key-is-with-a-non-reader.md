@@ -82,7 +82,8 @@ A device counts if one of these three sources names it:
    harm, because its entry is never the current one again on that branch. The
    device leaves itself out for the key of a skipped epoch it only receives, a key
    no known version has in use ([ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md),
-   section 5, #770).
+   section 5, #770); if that key file is written but the version is not published,
+   only the file in the folder (source 1) tells that the device has the key.
 3. **Known ACL versions**, in the chain or beside it: one that has the same
    `key_checks` entry for the epoch and lets the device read `S`. This covers
    `ErrLostConcurrent` and forks on every device that knows the lost version.

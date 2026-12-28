@@ -1,6 +1,7 @@
 package club
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 // These tests cover which device counts as the one that kept the key of a
@@ -80,10 +82,15 @@ func TestKitDeviceGivesSkippedKeyToLaterReader(t *testing.T) {
 
 // The device that drafted the key of an unknown version and kept it back goes on
 // doing so when the kit lets it read the scope: also if it only stored for whom
-// it wrote the key, as it does if another device skipped the epoch.
+// it wrote the key, as it does if another device skipped the epoch, and if it
+// skipped the epoch itself but has no rows for the key any more.
 func TestKitOnAuthorKeepsKeyBack(t *testing.T) {
 	const finance = db.ScopeFinance
-	for name, others := range map[string]bool{"stored itself": false, "only the recipients stored": true} {
+	for name, lost := range map[string]string{
+		"stored itself":              "",
+		"only the recipients stored": `DELETE FROM sync_key_recipients WHERE key_check = ?1 AND recipient = ?2`,
+		"nothing stored":             `DELETE FROM sync_key_recipients WHERE key_check = ?1 AND ?2 != ''`,
+	} {
 		t.Run(name, func(t *testing.T) {
 			s, _, x := vanishedRevocation(t)
 			s.withoutFinance(s.a)
@@ -93,8 +100,8 @@ func TestKitOnAuthorKeepsKeyBack(t *testing.T) {
 			if head := s.a.club.Head(); head.Epochs[finance] != 3 || head.KeyChecks[finance][1] != x.KeyChecks[finance][1] {
 				t.Fatalf("setup: epoch %d, or the drafted key is not named", head.Epochs[finance])
 			}
-			if others {
-				if _, err := s.a.conn.Exec(`DELETE FROM sync_key_recipients WHERE recipient = ?`, s.a.dev.ID); err != nil {
+			if lost != "" {
+				if _, err := s.a.conn.Exec(lost, x.KeyChecks[finance][1], s.a.dev.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -107,6 +114,34 @@ func TestKitOnAuthorKeepsKeyBack(t *testing.T) {
 			s.currentKey([]*node{s.a, s.c, e}, s.b)
 		})
 	}
+}
+
+// c only passed the key of the skipped epoch on, to e. Its row for e looks like
+// one of an author, so once c lost the right to read the scope and got it back
+// with the kit, it keeps the key back from the readers it admits then.
+func TestKitOnDeviceThatPassedKeyOn(t *testing.T) {
+	const finance = db.ScopeFinance
+	s := newForkSetup(t)
+	d := s.joins(s.a, "d")
+	s.occupyEpoch2(finance)
+	if err := s.revoked(s.a, d)(); err != nil {
+		t.Fatal(err)
+	}
+	s.c.refresh()
+	e := s.joins(s.c, "e")
+	s.wantSkippedKey(s.c, finance, s.c, e)
+
+	s.a.refresh()
+	s.withoutFinance(s.c)
+	if s.c.club.Head().Perm(s.c.dev.ID, finance).CanRead() {
+		t.Fatal("setup: c may still read finance")
+	}
+	s.c.recover(s.kit, "")
+	f := s.joins(s.c, "f")
+	if _, err := s.mem.Get(ctx, layout.KeyPath(finance, 2, f.dev.ID)); !errors.Is(err, transport.ErrNotExist) {
+		t.Errorf("the file of the skipped key for f: %v, want none", err)
+	}
+	s.currentKey([]*node{s.a, s.c, e, f}, d)
 }
 
 // a got the key of epoch 2 with x, a version of c that lost. While a knows x,

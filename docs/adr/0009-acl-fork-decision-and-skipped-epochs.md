@@ -278,16 +278,25 @@ wrong branch for good. They wait closed, and only joining again helped.
     as well: it stored itself for every key it got that way, and gave no later
     reader the key of a skipped epoch.
     - So a device that gets the key of a skipped epoch no longer stores itself, if
-      it has no record of that key and no known version outside the chain names it.
-      It gives the key to later readers like every other device. With a record it
-      may be the author, so it stores itself and goes on keeping the key back.
-    - **The key stays kept back where nobody can tell.** That is so on a device that
-      used the kit before this rule, since its rows look like those of an author. It
-      is also so if a device skips the epoch with a key it only received from a
-      version it does not know any more. That can only be a version it left before it
-      stored such versions (`sync_acl_branches`): of a stored key alone it cannot
-      tell whether it drafted it. While it knows the version, that one decides, and
-      a device admitted later is no reader there either.
+      it has no record of that key, did not sign the version that skipped the epoch,
+      and no known version outside the chain names the key. It gives the key to later
+      readers like every other device. With a record, or as the one that skipped the
+      epoch, it may be the author, so it stores itself and goes on keeping the key
+      back.
+    - **The key also stays kept back in three cases where the device cannot tell:**
+      - It used the kit before this rule: its rows look like those of an author.
+      - It only passed the key on to a reader, then lost the right to read the scope
+        and got it back with the kit: its record of that reader looks the same.
+      - It skips the epoch with a key it only received from a version it does not
+        know any more. That can only be a version it left before it stored such
+        versions (`sync_acl_branches`): of a stored key alone it cannot tell whether
+        it drafted it. While it knows the version, that one decides, and a device
+        admitted later is no reader there either.
+    - **Exception: the record is missing.** If a device drafted the key but has no
+      record of it any more, only its signature shows that it kept the key back. If
+      `root` signed the version that skipped the epoch, or another device did, there
+      is none. If the device then gets the right to read the scope with the kit, it
+      counts as one that only received the key and gives it to later readers.
     - **The reader left out lacks nothing that counts,** tests show: it does not
       wait, reads everything written on the chain and can admit readers. If an old
       app version needs the key, update the app on that device. A device that

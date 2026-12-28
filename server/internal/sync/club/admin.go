@@ -200,7 +200,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 						continue
 					}
 					if id == c.dev.ID {
-						if noRecord, err = c.onlyReceived(ctx, others, s, e, check); err != nil {
+						if noRecord, err = c.onlyReceived(ctx, line, others, s, e, check); err != nil {
 							return nil, err
 						}
 					}
