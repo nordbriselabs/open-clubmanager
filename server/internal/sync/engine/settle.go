@@ -291,11 +291,15 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		undoable[s] = !missing
 	}
 	var done, left []db.Scope
-	err = e.inTx(ctx, func(tx *sql.Tx) error {
+	purges := 0
+	err = e.inTx(ctx, func(tx *sql.Tx) (err error) {
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil {
 			return err
 		} else if !ok {
 			return errNothingSettled
+		}
+		if purges, err = readBackBasePurges(ctx, tx, all, bases); err != nil {
+			return err
 		}
 		changed := false
 		for _, s := range scopes {
@@ -358,6 +362,12 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		rep.Incomplete = addScope(rep.Incomplete, s)
 	}
 	rep.Starts = append(rep.Starts, starts...)
+	for _, o := range own {
+		if o != nil {
+			purges += o.read
+		}
+	}
+	rep.ReadBack += purges
 	return done, nil
 }
 
@@ -399,7 +409,11 @@ type ownFiles struct {
 	// sent are the ops in segments that count and that the history lacks after
 	// a restore.
 	sent sentColumns
-	// whole is the last segment up to which the history lacks none that counts.
+	// purges are those of these segments that hold a final erasure (countingPurge).
+	// They are read back before takeBack, in the same transaction.
+	purges []*checked
+	// whole is the last segment up to which the history lacks none that counts, once
+	// purges are read back.
 	whole uint64
 }
 
@@ -447,6 +461,8 @@ type ownStream struct {
 	erased bool
 	// loses: takeBack returned errLosesColumns.
 	loses bool
+	// read is the number of segments settleIn read back (ownFiles.purges).
+	read int
 }
 
 // checkOwn checks the own stream of scope s, and returns nil if that is not
@@ -468,11 +484,17 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 	if err != nil {
 		return nil, err
 	}
-	if o.readable && len(o.files.lacking) > 0 {
+	if len(o.files.lacking) > 0 || len(o.files.purges) > 0 {
 		// Changes are only applied to a scope with a starting state (readBack).
-		if o.readable, err = e.hasBase(ctx, s); err != nil {
+		base, err := e.hasBase(ctx, s)
+		if err != nil {
 			return nil, err
 		}
+		if !base {
+			o.readable, o.files.purges = false, nil
+		}
+	}
+	if o.readable && len(o.files.lacking) > 0 {
 		if o.erased, err = e.fileOnlyApplied(ctx, s, o.files); err != nil {
 			return nil, err
 		}
@@ -572,6 +594,7 @@ func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Sco
 	if err != nil {
 		return false, false, err
 	}
+	e.settleRead += o.read
 	return done, !done && o.readable && o.needsRebuild(chain, e.self(), s), nil
 }
 
@@ -600,6 +623,11 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err != nil {
 		return false, err
 	}
+	// Also if the stream cannot be settled yet: the outbox of a backup may hold changes
+	// the erasure takes values from.
+	if o.read, err = readBackPurges(ctx, tx, s, o.files.purges); err != nil {
+		return false, err
+	}
 	settled := o.readable && (rebuild || !o.needsRebuild(chain, self, s))
 	if settled && len(o.check.voids) > 0 {
 		settled, err = e.takeBack(ctx, tx, chain, s, o.check.voids, o.files, before, rebuild)
@@ -624,6 +652,10 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	// the first is read back, raiseSettled raises it.
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 1, settled_seq = ? WHERE device_id = ? AND scope = ?`,
 		o.files.whole, self, s); err != nil {
+		return false, err
+	}
+	// Decided now (takeBack).
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET read_early = 0 WHERE device_id = ? AND scope = ? AND read_early = 1`, self, s); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -656,8 +688,8 @@ func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, 
 
 // ownFiles reads the own segments of scope s that takeBack needs, after
 // checkStream found all of them up to pos readable. held are the seqs the
-// history holds. Without voids there is nothing to take back. It returns false
-// if a file it needs has gone meanwhile.
+// history holds. Without voids there is nothing to take back, and it only looks for
+// purges. It returns false if a file it needs has gone meanwhile.
 func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope, pos position, held map[uint64]uint64, voids bool) (ownFiles, bool, error) {
 	out := ownFiles{written: map[string]writtenOp{}, lacking: map[uint64]ownContent{}, waiting: map[uint64]bool{},
 		sent: sentColumns{}, whole: pos.seq}
@@ -673,10 +705,11 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 		if c.valid && have {
 			continue
 		}
+		whole := out.whole
 		if c.valid {
 			out.whole = seq - 1
 		}
-		if !voids {
+		if !voids && !c.named.purge {
 			continue
 		}
 		// The verdict may be an earlier one (checkSegment), and the file gone.
@@ -687,6 +720,15 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 		own, err := e.openOwn(ctx, chain, s, raw)
 		if err != nil || (c.valid && !own.opened) {
 			return out, false, err
+		}
+		if c.valid {
+			p, err := e.countingPurge(ctx, chain, s, seq, c.prev, raw, own.ops)
+			if err != nil {
+				return out, false, err
+			}
+			if p != nil {
+				out.purges, out.whole = append(out.purges, p), whole
+			}
 		}
 		// Whether a void one that does not open stops the stream depends on what
 		// the history lacks (takeBack).
@@ -723,10 +765,10 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // void segments the copy with the most columns goes back. before is settled_seq.
 //
 // A change goes back as its segment holds it, without the columns of a purge that
-// is applied here (replica.DropPurged): with erased values it would overwrite
-// what the others have if they never get that purge, or if it stops counting. The
-// entry stays also with no column left, so that a rebuild without the purge can
-// complete it (completeOutbox).
+// is applied here (replica.DropPurged), also of an own one the history lacked until
+// now (ownFiles.purges): with erased values it would overwrite what the others have
+// if they never get that purge, or if it stops counting. The entry stays also with no
+// column left, so that a rebuild without the purge can complete it (completeOutbox).
 //
 // If the history lacks the changes of a void segment (after a restore), they are
 // taken from the segment and applied here as well. If that one does not open,
@@ -868,15 +910,18 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	rows, err = tx.QueryContext(ctx,
-		`SELECT op FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))
+		`SELECT read_early, op FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))
 		   AND hlc IN (SELECT value FROM json_each(?4))`, s, self, string(list), string(hlcs))
 	if err != nil {
 		return false, err
 	}
-	inHistory := map[string]bool{} // by HLC: a segment that counts has it, and the history that one
+	// By HLC, the changes in a segment that counts: the history had that one all the
+	// time, or it was read back since a restore (readBackPurges).
+	inHistory, readEarly := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
+		var early bool
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&early, &raw); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -886,7 +931,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 		known.add(o)
-		inHistory[o.HLC] = true
+		if early {
+			readEarly[o.HLC] = true
+		} else {
+			inHistory[o.HLC] = true
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -923,11 +972,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				continue
 			}
 		}
-		// The history lacks the change, or the segment with its rest: after a restore
-		// it may be from before undoSpent let only the rest out.
+		// The history lacks the change, or lacked the segment with its rest: after a
+		// restore it may be from before undoSpent let only the rest out.
 		_, rest := known[ch.op.HLC]
 		_, sent := files.sent[ch.op.HLC]
-		if !only && ((rest && ch.fileOnly) || (sent && !inHistory[ch.op.HLC])) {
+		if !only && ((rest && ch.fileOnly) || ((sent || readEarly[ch.op.HLC]) && !inHistory[ch.op.HLC])) {
 			own, err := undoneOwn(ctx, tx, ch.op)
 			if err != nil {
 				return false, err

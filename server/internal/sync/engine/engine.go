@@ -65,6 +65,8 @@ type Engine struct {
 	lost map[lostKeyRef][]byte
 	// missingKeys collects Report.MissingKeys during one sync (takeBack).
 	missingKeys []club.KeyRef
+	// settleRead is the number of own segments settleScope read back in one sync.
+	settleRead int
 	// scopeKey replaces Club.ScopeKey while the club calls back with its lock
 	// held (scopeStarts); nil otherwise.
 	scopeKey func(ctx context.Context, s db.Scope, epoch uint64) ([]byte, error)
@@ -196,7 +198,7 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	// before the data applied there was checked, which revalidate does, and its
 	// own stream settled then if possible (settle.go). The rest is sent first,
 	// so that no error in between holds it back.
-	e.branches, e.missingKeys = branchCheck{}, nil
+	e.branches, e.missingKeys, e.settleRead = branchCheck{}, nil, 0
 	waiting, err := e.unchecked(ctx, chain)
 	if err != nil {
 		return nil, fmt.Errorf("engine: own streams: %w", err)
@@ -240,6 +242,7 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		}
 	}
 	rep.MissingKeys = e.missingKeys
+	rep.ReadBack += e.settleRead
 	if settled || rebuilt || len(held) < len(waiting) {
 		missing = nil // listed again
 		if err := e.send(ctx, chain, held, rep); err != nil {

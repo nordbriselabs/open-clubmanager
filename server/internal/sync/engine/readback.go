@@ -212,24 +212,92 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 		if err != nil || c.verdict != accept {
 			return false, err
 		}
-		if err := e.inTx(ctx, func(tx *sql.Tx) error {
-			if err := dropSent(ctx, tx, s, c); err != nil {
-				return err
-			}
-			if err := applyOps(ctx, tx, s, c); err != nil {
-				return err
-			}
-			// The state changes and the positions do not: a snapshot this device
-			// wrote at them lacks these changes (owedSnapshot).
-			_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, self, s)
-			return err
-		}); err != nil {
+		if err := e.inTx(ctx, func(tx *sql.Tx) error { return readBackIn(ctx, tx, s, c) }); err != nil {
 			return false, err
 		}
 		rep.ReadBack++
 	}
 	clear(e.ownPrev)
 	return true, nil
+}
+
+// readBackIn applies the own segment c, which counts and which the history lacks,
+// in tx.
+func readBackIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	if err := dropSent(ctx, tx, s, c); err != nil {
+		return err
+	}
+	if err := applyOps(ctx, tx, s, c); err != nil {
+		return err
+	}
+	// The state changes and the positions do not: a snapshot this device
+	// wrote at them lacks these changes (owedSnapshot).
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, c.hdr.DeviceID, s)
+	return err
+}
+
+// Settling a stream and a rebuild bring changes of void segments back that a later own
+// segment may have erased for good. If the history lacks that one, the erasure has to
+// act before the changes wait in the outbox: until readBack gets to the segment,
+// somebody may hold its file back, and flush would send the erased values (issue #789).
+// So an own segment that counts and holds a final erasure is read back as soon as it is
+// seen, in the transaction that brings the changes back, also while others before it
+// are missing. From then on the history has the erasure, and no later sync, restart or
+// rebuild needs the file for it.
+
+// countingPurge returns the own segment raw, checked, if it counts and holds a final
+// erasure, and nil otherwise. ops are those it holds, and prev is the hash it has to
+// name.
+func (e *Engine) countingPurge(ctx context.Context, chain []*acl.Version, s db.Scope, seq uint64, prev string, raw []byte, ops []op.Op) (*checked, error) {
+	if !slices.ContainsFunc(ops, func(o op.Op) bool { return o.Purge != nil }) {
+		return nil, nil
+	}
+	c, err := e.verify(ctx, chain, e.self(), s, seq, prev, raw)
+	if err != nil || c.verdict != accept {
+		return nil, err
+	}
+	return c, nil
+}
+
+// readBackPurges reads those of segs (countingPurge) back in tx that the history still
+// lacks, and returns their number. While the stream is not settled, their entries are
+// marked (sync_history.read_early): settling, which may come much later, has to know that
+// the restored history lacked them (takeBack).
+func readBackPurges(ctx context.Context, tx *sql.Tx, s db.Scope, segs []*checked) (int, error) {
+	n := 0
+	for _, c := range segs {
+		var held bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_history WHERE device_id = ? AND scope = ? AND seq = ?)`,
+			c.hdr.DeviceID, s, c.hdr.Seq).Scan(&held); err != nil {
+			return n, err
+		}
+		if held {
+			continue
+		}
+		if err := readBackIn(ctx, tx, s, c); err != nil {
+			return n, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET read_early = 1 WHERE device_id = ?1 AND scope = ?2 AND seq = ?3
+			AND EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ?1 AND scope = ?2 AND own_checked = 0)`,
+			c.hdr.DeviceID, s, c.hdr.Seq); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// readBackBasePurges does the same before a rebuild of scopes from bases.
+func readBackBasePurges(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base) (int, error) {
+	n := 0
+	for _, s := range scopes {
+		read, err := readBackPurges(ctx, tx, s, bases[s].own.purges)
+		if err != nil {
+			return n, err
+		}
+		n += read
+	}
+	return n, nil
 }
 
 // owedSnapshot reports whether this device owes a snapshot of scope s: it read

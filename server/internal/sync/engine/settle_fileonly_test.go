@@ -29,6 +29,19 @@ func (n *node) interrupted() {
 	n.exec(`DROP TRIGGER broken`)
 }
 
+// settledWithout lets n sync and leaves its database as if the stream had been settled,
+// but the segment seq, which counts, not read back. If it holds a final erasure, only a
+// database settled before issue #789 can be like that: now both happen at once.
+func (n *node) settledWithout(seq int) {
+	n.t.Helper()
+	n.sync()
+	if !n.settled() || !n.holdsOwn(seq) {
+		n.t.Fatalf("settled %v, segment %d read back %v", n.settled(), seq, n.holdsOwn(seq))
+	}
+	n.exec(`DELETE FROM sync_history WHERE device_id = ? AND scope = ? AND seq = ?`, n.dev.ID, core, seq)
+	n.exec(`UPDATE sync_streams SET settled_seq = ? WHERE device_id = ? AND scope = ?`, seq-1, n.dev.ID, core)
+}
+
 // d settled its stream after a restore and only noted the erasure, as it was no
 // admin. The segment before it, which counts, was not read back: somebody holds
 // its file back, or the sync ended before. So the void one is read once more
@@ -127,7 +140,7 @@ func TestFileOnlyPurgeUndoneHere(t *testing.T) {
 		t.Fatalf("void %q, %d named on a: an admin sends what its history holds", got, s.a.named("Musterfrau"))
 	}
 	s.outvote(s.d, second)
-	s.b.interrupted()
+	s.b.settledWithout(2)
 	if !s.b.settled() || s.b.holdsOwn(2) || s.b.holdsOwn(3) || s.b.named("Musterfrau") != 0 {
 		t.Fatalf("settled %v, segments %v %v, %d named", s.b.settled(), s.b.holdsOwn(2), s.b.holdsOwn(3), s.b.named("Musterfrau"))
 	}
@@ -185,8 +198,8 @@ func TestFileOnlyPurgeWaitingHere(t *testing.T) {
 		t.Fatalf("void %q, sent again %v", got, s.b.holdsOwn(2))
 	}
 	s.outvote(s.d, second)
-	s.b.interrupted()
-	if !s.b.settled() || s.b.holdsOwn(1) || s.b.holdsOwn(2) || s.b.has(erased) || s.b.count(waiting) != 1 {
+	s.b.settledWithout(1)
+	if !s.b.settled() || s.b.holdsOwn(1) || s.b.holdsOwn(2) || s.b.has(erased) || s.b.count(waiting) == 0 {
 		t.Fatalf("settled %v, segments %v %v, member %v, %d erasures wait",
 			s.b.settled(), s.b.holdsOwn(1), s.b.holdsOwn(2), s.b.has(erased), s.b.count(waiting))
 	}

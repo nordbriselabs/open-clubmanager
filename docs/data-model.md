@@ -255,7 +255,7 @@ clears its flag.
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from state it derived itself, with `assumed` as in `sync_scopes`; it uses them without a replay (`docs/sync-protocol.md` §15.1). Emptied when the device leaves a branch of the access list and on a restore |
 | `sync_uploads` | Segment and snapshot files written but not yet uploaded; retried with identical bytes |
 | `sync_pending` | Received changes waiting for a row they reference (or for their own row) |
-| `sync_history` | Ops of accepted segments with author, seq and clock, own ones included |
+| `sync_history` | Ops of accepted segments with author, seq and clock, own ones included. `read_early = 1` marks those of an own segment with a final erasure that was read back after a restore while the own stream was not settled; settling clears it. It belongs to the entries: a backup brings its own, and a restore takes none over from the replaced database (`docs/sync-protocol.md` §8.3) |
 | `sync_clock_epochs` | Current clock epoch per scope (from the newest ACL) |
 | `sync_clock_warnings` | Devices whose ops carried an HLC more than an hour ahead |
 | `sync_purge_list` | Every purge applied on this device: source (`op`, or `snapshot` for a purge mark or a purge in the pending part of a snapshot taken over on joining or by a rebuild), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock (`purge_device`; for a snapshot only claimed by its author), the members of the row as ids (known or not) and `suspicious` (admin devices warn; always set for a purge from a snapshot's pending part). For a rebuild, `not_received` (the mark was not among this device's marks before the rebuild) and `clock_vs_verified` (`newer`, `older` or `unknown` against the last verified state). Ids and clocks only, never erased values ([ADR 0004](adr/0004-erasure-snapshots-and-compaction.md) section 2.1) |
@@ -281,6 +281,7 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 | It holds more than such an erasure had left (`sync_erased_changes`), as after a restore | 0 with what is left, removed if nothing is left or that was sent; not sent before the rebuild for it | the same | the same | the same |
 | Rebuild, none counts, its file or a key the chain uses is missing now | 0 | 1 | the rebuild waits, nothing changes | the rebuild waits, nothing changes |
 | Rebuild, none counts, no key will open it | 0 | 1 | 0 with what is left | removed |
+| An own segment that counts holds an erasure of the row that the history lacks, as after a restore (issue #789) | read back when the stream is settled or the scope is rebuilt, before a change goes back or is completed; then as if applied | the same | the same | the same |
 | Restore of a backup | as in the backup, then the stream is settled again: 1 if a void segment holds the change; removed once a segment that counts and holds it is read back | as in the backup; removed once a segment that counts and holds it is read back | as in the backup; 3 once a segment that counts and holds the rest is read back | as in the backup |
 
 A new row keeps the `NOT NULL` columns without a default, with the erased value, and
@@ -302,7 +303,8 @@ as a new entry if none waits. The exception is a change in `sync_erased_changes`
 what the erasure had left goes back, as an entry 0, and a rebuild in the same
 transaction takes the rest from the synced tables too. If the own erasure of a row is
 noted with `sent` `NULL`, the missing columns stay lost in the same way if the history
-lacks the change, or the segment that counts and holds its rest (after a restore). An
+lacks the change, or the segment that counts and holds its rest (after a restore, also
+if that one was read back early: `read_early`). An
 entry 1 that is replaced names the segment with the whole
 change from then on.
 
