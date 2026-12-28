@@ -203,7 +203,7 @@ The chips below a suggestion show what it was recognised by (e.g. *Member number
 - **Confirm all certain** takes over all suggestions rated *Certain* at once.
 - **Change assignment** (pencil) opens a searchable list of all open fees. Tick the right fees and adjust the amounts; this is how you correct a suggestion or assign a transaction without one yourself.
 - **Mark as reviewed without fee** is for a transaction that pays no fee (e.g. a donation). It disappears from the open transactions.
-- **Undo** (under **Done**) takes an assignment back. The fees return to the state they would have without it. If you have entered a paid date yourself or confirmed a [direct debit run](#direct-debit-sepa) since the assignment, that date stays. If it is no longer right, change it in the fee. Exception: if you changed the date of the assigned transaction afterwards, the app cannot always tell where the paid date came from. In that case, check it after undoing.
+- **Undo** (under **Done**) takes an assignment back. The fees return to the state they would have without it. If you have entered a paid date yourself or confirmed a [direct debit run](#direct-debit-sepa) since the assignment, that date stays. If it is no longer right, change it in the fee. Exception: if you changed the amount of the fee or the date of the assigned transaction afterwards, the app cannot always tell where the paid date came from. In that case, check it after undoing.
 
 ### Partial payments and collective transfers
 

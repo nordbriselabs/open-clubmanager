@@ -138,9 +138,12 @@ func (c feeLinks) setElsewhere(i int, paid *string) bool {
 	return true
 }
 
-// fromChangedPayment reports whether paid is the date the payments up to
+// fromChangedPayment reports whether paid can be the date the payments up to
 // assignment i gave the fee, although they give another one or none today
-// because the amount of the fee or a booking date was changed since.
+// because the amount of the fee or a booking date was changed since. The old
+// amount and booking date are not stored, so in rare cases it takes a date
+// from elsewhere for that of the payments (see
+// TestUndoAfterChangedBookingDateLimits and TestUndoAfterChangedAmountLimits).
 func (c feeLinks) fromChangedPayment(i int, paid string) bool {
 	made := c.links[i].made
 	from, to := c.written(i, paid)

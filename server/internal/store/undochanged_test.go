@@ -62,7 +62,8 @@ func wantInAnyOrder(t *testing.T, before string, steps []string, want string) {
 
 // A paid date entered by hand or set by a direct debit run stays when an
 // earlier assignment is taken back, also when the amount of the fee or the
-// booking date of the payment was changed.
+// booking date of the payment was changed. The exceptions are in
+// TestUndoAfterChangedBookingDateLimits and TestUndoAfterChangedAmountLimits.
 func TestUndoKeepsLaterPaidDateAfterChanges(t *testing.T) {
 	const (
 		ret    = "return on 2024-06-01"
@@ -103,7 +104,7 @@ func TestUndoKeepsLaterPaidDateAfterChanges(t *testing.T) {
 	} {
 		wantInAnyOrder(t, tc.before, tc.steps, later)
 	}
-	// Also a date entered for the day of the payment.
+	// Also a date entered for the day of the payment after the amount changed.
 	wantInAnyOrder(t, "", []string{part, "raise amount", "enter paid date on 2024-06-02"}, storedDay("2024-06-02"))
 }
 
@@ -120,11 +121,33 @@ func TestUndoChangedPaymentAndReturn(t *testing.T) {
 	}
 }
 
-// The limits of telling dates apart once the booking date of a payment in full
-// was changed: a date entered by hand before the change goes with the payment.
+// The limits of telling dates apart once the booking date of a payment was
+// changed: a date entered by hand or set by a direct debit run before the
+// change goes with the payment. For a part payment that is so only if the
+// amount of the fee was changed too, because the old amount is not stored.
 // The date of the payment stays if a return was assigned after the change.
 func TestUndoAfterChangedBookingDateLimits(t *testing.T) {
-	const all, book = "pay all on 2024-06-01", "book payment on 2024-06-05"
+	const (
+		all   = "pay all on 2024-06-01"
+		part  = "pay part on 2024-06-01"
+		raise = "raise amount"
+		book  = "book payment on 2024-06-05"
+	)
+	for _, set := range []string{"enter paid date on 2024-07-01", "confirm run on 2024-07-01"} {
+		wantInAnyOrder(t, "", []string{part, set, raise, book}, "")
+		wantInAnyOrder(t, "", []string{part, set, book, raise}, "")
+		wantInAnyOrder(t, "", []string{part, set, book}, storedDay("2024-07-01"))
+	}
 	wantInAnyOrder(t, "", []string{all, "enter paid date on 2024-07-01", book}, "")
 	wantInAnyOrder(t, "", []string{all, book, "return on 2024-07-03"}, storedDay("2024-06-01"))
+}
+
+// The limits of telling dates apart once only the amount of the fee was
+// changed: a date entered by hand for the very day of a part payment goes with
+// the payment if the amount was changed after it, or if the amount was changed
+// before it but a return was assigned after it.
+func TestUndoAfterChangedAmountLimits(t *testing.T) {
+	const part, sameDay = "pay part on 2024-06-01", "enter paid date on 2024-06-01"
+	wantInAnyOrder(t, "", []string{part, sameDay, "raise amount"}, "")
+	wantInAnyOrder(t, "", []string{part, "raise amount", sameDay, "return on 2024-07-03"}, "")
 }
