@@ -670,8 +670,16 @@ In detail (issue #497):
     **counts**, which goes into frontiers and floors, is the one before the
     recorded run.
   - The changes of void segments go from the history back into the outbox, with
-    their original HLC, unless a change with the same HLC is in an own segment
-    that counts or in the outbox already. The next segments carry them. Values a
+    their original HLC, unless all columns of the change are in own segments
+    that count or in the outbox already, with the same HLC. The same HLC alone is
+    not enough, as such a copy may hold only the rest a purge had left: then the
+    whole change goes back, in place of an entry that waits with less of it. Of a
+    change in several void segments the copy with the most columns goes back. The
+    next segments carry the changes; a device ignores the columns it has already.
+    One exception: if only the void file holds the change (after a restore) and the
+    device had erased the row itself, which was undone
+    (`sync_undone_purges`, `own = 1`), the same HLC is enough, since the missing
+    columns may be the ones the person had erased (below). Values a
     purge that counts erased stay erased, also while that purge waits for its row
     after a rebuild; values erased only by a purge of the lost branch come from
     the segment itself. No file is changed and no `seq` skipped or used again.

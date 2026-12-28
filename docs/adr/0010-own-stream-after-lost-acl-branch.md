@@ -181,6 +181,12 @@ is decided for good because of it.
 | names a version above the head | The scope waits (section 3). |
 | file missing | Section 5. |
 
+*(Refined during implementation, #750:)* "with the same HLC" means with all columns
+of the op. The copy that counts may hold only the rest a purge had left, sent before
+that purge stopped counting. Then the whole op goes back. After a restore this does
+not hold for a row whose own purge was undone: the missing columns may be the ones
+the user had erased, and stay lost ("Purges" below).
+
 **Clock epoch of ops to send.** For every op going back, and every entry already
 in the outbox, let `c` be its stored clock epoch. It gets the clock epoch of the
 newest version of the selected chain in which the device has `rw`, whose clock

@@ -381,11 +381,35 @@ type ownFiles struct {
 	// not open now, but maybe later: the key of an epoch the chain uses is
 	// missing.
 	waiting map[uint64]bool
-	// sent are the HLCs of the ops in segments that count and that the history
-	// lacks after a restore.
-	sent map[string]bool
+	// sent are the ops in segments that count and that the history lacks after
+	// a restore.
+	sent sentColumns
 	// whole is the last segment up to which the history lacks none that counts.
 	whole uint64
+}
+
+// sentColumns are the columns of changes, by HLC. A segment may hold only the
+// rest a final erasure had left of a change, so its HLC alone does not tell that
+// the others have all of it.
+type sentColumns map[string]map[string]bool
+
+func (c sentColumns) add(o op.Op) {
+	if c[o.HLC] == nil {
+		c[o.HLC] = map[string]bool{}
+	}
+	for col := range o.Set {
+		c[o.HLC][col] = true
+	}
+}
+
+// holds reports whether c has all columns of o. An op without columns, such as a
+// final erasure, is there if its HLC is.
+func (c sentColumns) holds(o op.Op) bool {
+	cols, ok := c[o.HLC]
+	for col := range o.Set {
+		ok = ok && cols[col]
+	}
+	return ok
 }
 
 // writtenOp is an op as the own segment seq holds it.
@@ -445,7 +469,7 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 func (e *Engine) fileOnlyApplied(ctx context.Context, s db.Scope, files ownFiles) (bool, error) {
 	for seq, c := range files.lacking {
 		for _, o := range c.ops {
-			if o.Purge == nil || files.sent[o.HLC] {
+			if o.Purge == nil || files.sent.holds(o) {
 				continue
 			}
 			var found bool
@@ -589,7 +613,7 @@ func (e *Engine) ownEpochs(ctx context.Context, s db.Scope) (map[uint64]uint64, 
 // if a file it needs has gone meanwhile.
 func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope, pos position, held map[uint64]uint64, voids bool) (ownFiles, bool, error) {
 	out := ownFiles{written: map[string]writtenOp{}, lacking: map[uint64]ownContent{}, waiting: map[uint64]bool{},
-		sent: map[string]bool{}, whole: pos.seq}
+		sent: sentColumns{}, whole: pos.seq}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
 		ref := segmentRef{e.self(), s, seq, hash}
@@ -628,7 +652,7 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 		}
 		for _, o := range own.ops {
 			if c.valid {
-				out.sent[o.HLC] = true
+				out.sent.add(o)
 			} else {
 				// From the last segment to the first.
 				if w, ok := out.written[o.HLC]; !ok || len(o.Set) >= len(w.Set) {
@@ -645,9 +669,11 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // and the clock epoch of sendEpoch: every other device then gives them the same
 // place in the order as this one. If that is another one than before, the
 // caller rebuilds the scope. A change that is in a segment that counts, or waits
-// in the outbox already, is only removed from the history. An entry with nothing
-// left (replica.OutboxEmpty) does not wait: the rest of its change replaces it.
-// before is settled_seq.
+// in the outbox already, is only removed from the history. That takes all of its
+// columns, as such a copy may hold only the rest a purge had left. Otherwise the
+// whole change goes back, in place of an entry that waits with less of it. An entry
+// with nothing left (replica.OutboxEmpty) does not wait. Of a change in several
+// void segments the copy with the most columns goes back. before is settled_seq.
 //
 // A change goes back as its segment holds it, without the columns of a purge that
 // is applied here (replica.DropPurged): with erased values it would overwrite
@@ -745,36 +771,58 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, nil
 	}
 
+	// One copy of each change: the first of those with the most columns.
+	at := map[string]int{}
+	most := back[:0]
+	for _, ch := range back {
+		if i, ok := at[ch.op.HLC]; !ok {
+			at[ch.op.HLC] = len(most)
+			most = append(most, ch)
+		} else if len(ch.op.Set) > len(most[i].op.Set) {
+			most[i] = ch
+		}
+	}
+	back = most
+
 	// An entry with nothing left holds nothing that waits: what a purge left of
 	// the change was sent, and goes back into it if that segment is void too.
 	entries, err := readOutbox(ctx, tx)
 	if err != nil {
 		return false, err
 	}
-	empty := map[string]outboxEntry{}
+	waits := map[string]outboxEntry{}
 	known := files.sent
 	for _, en := range entries {
 		if en.scope != s {
 			continue
 		}
-		if en.taken == replica.OutboxEmpty {
-			empty[en.op.HLC] = en
-		} else {
-			known[en.op.HLC] = true
+		waits[en.op.HLC] = en
+		if en.taken != replica.OutboxEmpty {
+			known.add(en.op)
 		}
 	}
+	hlcs, err := json.Marshal(slices.Collect(maps.Keys(at)))
+	if err != nil {
+		return false, err
+	}
 	rows, err = tx.QueryContext(ctx,
-		`SELECT hlc FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))`, s, self, string(list))
+		`SELECT op FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))
+		   AND hlc IN (SELECT value FROM json_each(?4))`, s, self, string(list), string(hlcs))
 	if err != nil {
 		return false, err
 	}
 	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
 			rows.Close()
 			return false, err
 		}
-		known[h] = true
+		o, err := decodeOp(raw)
+		if err != nil {
+			rows.Close()
+			return false, err
+		}
+		known.add(o)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -784,10 +832,21 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	var undone []op.Op // final erasures this device does not send
 	send := back[:0]
 	for _, ch := range back {
-		if known[ch.op.HLC] {
+		if known.holds(ch.op) {
 			continue
 		}
-		known[ch.op.HLC] = true
+		if _, rest := known[ch.op.HLC]; rest && ch.fileOnly {
+			// This device erased the row itself, and that was undone: the rest may be
+			// all that undoSpent let out, and the history does not tell after a
+			// restore. The values the person had erased stay lost.
+			own, err := undoneOwn(ctx, tx, ch.op)
+			if err != nil {
+				return false, err
+			}
+			if own {
+				continue
+			}
+		}
 		if ch.op.Purge != nil && (ch.fileOnly || !head.IsAdmin(self)) {
 			undone = append(undone, ch.op)
 			continue
@@ -806,8 +865,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
-		if old, ok := empty[ch.op.HLC]; ok {
-			// Only the segment the empty entry names is known to hold all of the
+		if old, ok := waits[ch.op.HLC]; ok && old.taken != replica.OutboxOwn {
+			// Only the segment the entry names is known to hold all of the
 			// change. From another one it is the rest, and a rebuild decides
 			// (completeOutbox).
 			dropped = dropped || !taken || ch.from != old.from
@@ -845,7 +904,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if ch.op.Purge != nil {
 			confirmed = head.Hash()
 		}
-		if old, ok := empty[ch.op.HLC]; ok {
+		if old, ok := waits[ch.op.HLC]; ok {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, old.id); err != nil {
 				return false, err
 			}
