@@ -402,8 +402,8 @@ func (c sentColumns) add(o op.Op) {
 	}
 }
 
-// holds reports whether c has all columns of o. An op without columns, such as a
-// final erasure, is there if its HLC is.
+// holds reports whether c has all columns of o. One without columns is there if
+// its HLC is.
 func (c sentColumns) holds(o op.Op) bool {
 	cols, ok := c[o.HLC]
 	for col := range o.Set {
@@ -430,6 +430,8 @@ type ownStream struct {
 	readable bool
 	// erased: fileOnlyApplied.
 	erased bool
+	// loses: takeBack returned errLosesColumns.
+	loses bool
 }
 
 // checkOwn checks the own stream of scope s, and returns nil if that is not
@@ -506,12 +508,16 @@ func (o *ownStream) undoesPurge(head *acl.Version, self string) bool {
 // needsRebuild reports whether the stream can be settled only together with a
 // rebuild of its scope.
 func (o *ownStream) needsRebuild(chain []*acl.Version, self string, s db.Scope) bool {
-	return o.needsEpochs(chain, self, s) || o.undoesPurge(chain[len(chain)-1], self)
+	return o.loses || o.needsEpochs(chain, self, s) || o.undoesPurge(chain[len(chain)-1], self)
 }
+
+// errLosesColumns: takeBack leaves out columns of a change the local data may
+// still have, so the scope has to be rebuilt with it.
+var errLosesColumns = errors.New("engine: a change loses columns")
 
 // settleScope settles the own stream of scope s, if all of it can be checked
 // and every change of its void segments can be sent as it is. It reports
-// whether it did, or else whether only a clock epoch or an own final erasure is
+// whether it did, or else whether only the missing rebuild of the scope is
 // in the way (settleEpochs). All of it happens in one transaction, so an
 // interruption repeats it from the same files.
 func (e *Engine) settleScope(ctx context.Context, chain []*acl.Version, s db.Scope) (done, epochs bool, err error) {
@@ -556,7 +562,8 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	}
 	settled := o.readable && (rebuild || !o.needsRebuild(chain, self, s))
 	if settled && len(o.check.voids) > 0 {
-		if settled, err = e.takeBack(ctx, tx, chain, s, o.check.voids, o.files, before); err != nil {
+		settled, err = e.takeBack(ctx, tx, chain, s, o.check.voids, o.files, before, rebuild)
+		if o.loses = errors.Is(err, errLosesColumns); err != nil && !o.loses {
 			return false, err
 		}
 	}
@@ -697,9 +704,14 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // caller does brings the erased values back and completes the changes of the row.
 // Those of a change that was not sent before the erasure are lost.
 //
+// After a restore a change is not sent again if this device had erased its row
+// itself and only the rest is known to be sent: the missing columns may be the ones
+// the person had erased (undoSpent). They are lost here too, which takes a rebuild:
+// without rebuild set it changes nothing and returns errLosesColumns.
+//
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
-func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64) (bool, error) {
+func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles, before uint64, rebuild bool) (bool, error) {
 	self, head := e.self(), chain[len(chain)-1]
 	seqs := make([]uint64, 0, len(voids))
 	missing := map[uint64]bool{}
@@ -791,7 +803,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	waits := map[string]outboxEntry{}
-	known := files.sent
+	known := sentColumns{}
 	for _, en := range entries {
 		if en.scope != s {
 			continue
@@ -811,6 +823,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err != nil {
 		return false, err
 	}
+	inHistory := map[string]bool{} // by HLC: a segment that counts has it, and the history that one
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -823,10 +836,17 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 		known.add(o)
+		inHistory[o.HLC] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return false, err
+	}
+	for hlc, cols := range files.sent {
+		if known[hlc] == nil {
+			known[hlc] = map[string]bool{}
+		}
+		maps.Copy(known[hlc], cols)
 	}
 
 	var undone []op.Op // final erasures this device does not send
@@ -835,13 +855,17 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if known.holds(ch.op) {
 			continue
 		}
-		if _, rest := known[ch.op.HLC]; rest && ch.fileOnly {
-			// This device erased the row itself, and that was undone: the rest may be
-			// all that undoSpent let out, and the history does not tell after a
-			// restore. The values the person had erased stay lost.
+		// The history lacks the change, or the segment with its rest: after a restore
+		// it may be from before undoSpent let only the rest out.
+		_, rest := known[ch.op.HLC]
+		_, sent := files.sent[ch.op.HLC]
+		if (rest && ch.fileOnly) || (sent && !inHistory[ch.op.HLC]) {
 			own, err := undoneOwn(ctx, tx, ch.op)
 			if err != nil {
 				return false, err
+			}
+			if own && !rebuild {
+				return false, errLosesColumns
 			}
 			if own {
 				continue
@@ -865,10 +889,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
-		if old, ok := waits[ch.op.HLC]; ok && old.taken != replica.OutboxOwn {
+		if old, ok := waits[ch.op.HLC]; ok && old.taken >= replica.OutboxReduced {
 			// Only the segment the entry names is known to hold all of the
 			// change. From another one it is the rest, and a rebuild decides
-			// (completeOutbox).
+			// (completeOutbox). An OutboxTakenBack entry has all its segment
+			// holds and still lacks columns: the one of this copy holds more.
 			dropped = dropped || !taken || ch.from != old.from
 			taken, ch.from = true, old.from
 		}

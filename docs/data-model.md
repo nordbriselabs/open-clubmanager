@@ -297,8 +297,11 @@ A change of a void segment goes back only if some of its columns are neither in 
 own segment that counts nor in the outbox. The same HLC there is not enough: such a
 copy may hold only the rest an erasure had left. Then the whole change goes back,
 as a new entry if none waits. The exception is a row this device erased itself and
-whose erasure was undone (`sync_undone_purges`, `own = 1`): if only the file of the
-void segment holds the change (after a restore), the missing columns stay lost.
+whose erasure was undone (`sync_undone_purges`, `own = 1`): if the history lacks
+the change, or the segment that counts and holds its rest (after a restore), the
+missing columns stay lost, and a rebuild in the same transaction takes them from the
+synced tables too. An entry 1 that is replaced names the segment with the whole
+change from then on.
 
 While a purge waits for its row it counts as well. An own segment is read with the
 key of the chain, or else with one a lost branch commits to. No key will open it

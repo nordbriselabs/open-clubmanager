@@ -183,9 +183,11 @@ is decided for good because of it.
 
 *(Refined during implementation, #750:)* "with the same HLC" means with all columns
 of the op. The copy that counts may hold only the rest a purge had left, sent before
-that purge stopped counting. Then the whole op goes back. After a restore this does
-not hold for a row whose own purge was undone: the missing columns may be the ones
-the user had erased, and stay lost ("Purges" below).
+that purge stopped counting. Then the whole op goes back. One case is
+different: the device had erased the row itself, that was undone and noted, and after
+a restore its history lacks the op or the segment with the rest. The missing columns
+may then be the ones the user had erased. They are not sent, and a rebuild takes them
+from the device too ("Purges" below). `docs/sync-protocol.md` §8.3 names the limits.
 
 **Clock epoch of ops to send.** For every op going back, and every entry already
 in the outbox, let `c` be its stored clock epoch. It gets the clock epoch of the

@@ -676,10 +676,18 @@ In detail (issue #497):
     whole change goes back, in place of an entry that waits with less of it. Of a
     change in several void segments the copy with the most columns goes back. The
     next segments carry the changes; a device ignores the columns it has already.
-    One exception: if only the void file holds the change (after a restore) and the
-    device had erased the row itself, which was undone
-    (`sync_undone_purges`, `own = 1`), the same HLC is enough, since the missing
-    columns may be the ones the person had erased (below). Values a
+    One exception, after a restore: if the history lacks the change, or the own
+    segment that counts and holds its rest, and the device had erased the row
+    itself, which was undone (`sync_undone_purges`, `own = 1`), the same HLC is
+    enough, since the missing columns may be the ones the person had erased
+    (below). They are lost on the device too: the scope is rebuilt in the same
+    transaction. **Limits:** the exception depends on that note, and on a rest that
+    an own segment that counts, or the outbox, holds. Without them the whole change
+    goes out once more after a restore, and also without a restore if the segment
+    with the rest becomes void too. So it does while a purge that counts is not
+    applied again after the restore, for example because somebody withholds its
+    file. It is encrypted as every change, and the purge erases it again on every
+    device that has it. Values a
     purge that counts erased stay erased, also while that purge waits for its row
     after a rebuild; values erased only by a purge of the lost branch come from
     the segment itself. No file is changed and no `seq` skipped or used again.

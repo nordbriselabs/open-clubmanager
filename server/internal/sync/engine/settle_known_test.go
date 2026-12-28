@@ -136,6 +136,8 @@ func TestTakeBackByColumns(t *testing.T) {
 		full  bool
 		// file: only the file holds segment 3. own: d had erased the row itself.
 		file, own bool
+		// restored: the history lacks segment 2 with the rest, as after a restore.
+		restored bool
 		// want is the entry after it, with the whole change, or nil if what was
 		// there stays.
 		want *outboxEntry
@@ -149,6 +151,9 @@ func TestTakeBackByColumns(t *testing.T) {
 		"only the file, erased by d":   {voids: []uint64{3}, file: true, own: true},
 		"rest waits, erased by d":      {voids: []uint64{3}, file: true, own: true, waits: entry(replica.OutboxOwn, 0)},
 		"history has it, erased by d":  {voids: []uint64{3}, own: true, want: entry(replica.OutboxTakenBack, 3)},
+		"restored":                     {voids: []uint64{3}, restored: true, want: entry(replica.OutboxTakenBack, 3)},
+		"restored, erased by d":        {voids: []uint64{3}, restored: true, own: true},
+		"rest waits taken back":        {voids: []uint64{2, 3}, waits: entry(replica.OutboxTakenBack, 2), want: entry(replica.OutboxTakenBack, 3)},
 		"rest waits, only file has it": {voids: []uint64{3}, file: true, waits: entry(replica.OutboxOwn, 0), want: entry(replica.OutboxTakenBack, 3)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -164,6 +169,12 @@ func TestTakeBackByColumns(t *testing.T) {
 					}
 					files.lacking[3] = ownContent{ops: []op.Op{whole}, opened: true, clockEpoch: 1}
 					files.written[whole.HLC], files.waiting = writtenOp{whole, 3}, nil
+				}
+				if c.restored {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM sync_history WHERE device_id = ? AND seq = 2`, s.d.dev.ID); err != nil {
+						return err
+					}
+					files.sent.add(rest)
 				}
 				if c.own {
 					if err := recordUndone(ctx, tx, UndonePurge{Table: whole.T, PK: op.EncodePK(whole.PK), Scope: core, Own: true}); err != nil {
@@ -184,7 +195,7 @@ func TestTakeBackByColumns(t *testing.T) {
 				for _, seq := range c.voids {
 					voids = append(voids, voidSegment{seq: seq})
 				}
-				if ok, err := s.d.eng.takeBack(ctx, tx, s.d.club.Chain(), core, voids, files, 2); err != nil || !ok {
+				if ok, err := s.d.eng.takeBack(ctx, tx, s.d.club.Chain(), core, voids, files, 2, c.own); err != nil || !ok {
 					t.Errorf("taken back %v, %v", ok, err)
 				}
 				got, err := readOutbox(ctx, tx)
