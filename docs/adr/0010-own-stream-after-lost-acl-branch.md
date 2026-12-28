@@ -288,6 +288,13 @@ holds a purge is read back in the very transaction that settles the stream or re
 the scope, before the changes. That needs no further state: the history then has the
 purge for every later sync and rebuild. Holding the scope back until the file is there
 is no way out, since whoever can write to the folder could prolong that for any time.
+*(Refined during implementation, #837:)* the outbox of a backup can hold such changes
+too, and while the file of an older own segment is missing, neither the stream is
+settled nor anything above that gap read back. So right before it writes segments of a
+scope, the device also reads back each own segment that counts, holds a purge and can
+be reached along the hash chain from its own position. The order does not matter for
+that: the purge is final, and the older segments are applied without the values it
+took. The stream stays unsettled, so no snapshot is written after a branch was left.
 *(Refined during implementation, #749:)* reading the values back and listing the row
 also happen when a purge stops counting only because its author was revoked with an
 earlier cutoff, without any lost branch (§17.4). There the rebuild waits for an own

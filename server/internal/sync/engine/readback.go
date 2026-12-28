@@ -177,20 +177,9 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 	links := map[uint64]link{}
 	hash := pos.hash
 	for seq := pos.seq; seq >= low; seq-- {
-		ref := segmentRef{self, s, seq, hash}
-		prev, ok := e.ownPrev[ref]
-		if !ok {
-			raw, err := e.ownSegment(ctx, ref)
-			if err != nil || raw == nil {
-				return false, err
-			}
-			if prev, ok = prevOf(raw); !ok || (prev == "") != (seq == 1) {
-				return false, nil
-			}
-			if e.ownPrev == nil {
-				e.ownPrev = map[segmentRef]string{}
-			}
-			e.ownPrev[ref] = prev
+		prev, ok, err := e.ownPrevHash(ctx, segmentRef{self, s, seq, hash})
+		if err != nil || !ok {
+			return false, err
 		}
 		if !held[seq] {
 			links[seq] = link{hash, prev}
@@ -221,6 +210,27 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 	return true, nil
 }
 
+// ownPrevHash returns the hash the own segment r names for the one before it, or ""
+// for the first one, and false if its file is not there or does not fit.
+func (e *Engine) ownPrevHash(ctx context.Context, r segmentRef) (string, bool, error) {
+	if prev, ok := e.ownPrev[r]; ok {
+		return prev, true, nil
+	}
+	raw, err := e.ownSegment(ctx, r)
+	if err != nil || raw == nil {
+		return "", false, err
+	}
+	prev, ok := prevOf(raw)
+	if !ok || (prev == "") != (r.seq == 1) {
+		return "", false, nil
+	}
+	if e.ownPrev == nil {
+		e.ownPrev = map[segmentRef]string{}
+	}
+	e.ownPrev[r] = prev
+	return prev, true, nil
+}
+
 // readBackIn applies the own segment c, which counts and which the history lacks,
 // in tx.
 func readBackIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
@@ -244,6 +254,114 @@ func readBackIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
 // seen, in the transaction that brings the changes back, also while others before it
 // are missing. From then on the history has the erasure, and no later sync, restart or
 // rebuild needs the file for it.
+//
+// The outbox of a backup may hold such changes too. While a file is missing further down,
+// neither happens: the stream cannot be settled, and readBackScope applies nothing above
+// the gap. So whatever else waits, readBackErasures does it right before flush (issue #837).
+
+// readBackErasures reads each own segment back that counts and holds a final erasure, if
+// readBack left it out and it can be reached along the hash chain from the own position.
+// A gap further down does not matter, and the scope stays incomplete for it. Of a scope
+// that waits for a rebuild nothing else is read back either, but its changes are sent.
+//
+// It skips the scopes held, where flush writes nothing: the check of a branch left comes
+// first, as a rebuild for it would have to wait for the missing file if the erasure had
+// already taken values from the history (ownErasedMissing).
+func (e *Engine) readBackErasures(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
+	missing, err := MissingOwnScopes(ctx, e.DB)
+	if err != nil {
+		return err
+	}
+	head := chain[len(chain)-1]
+	may := readable(head, e.self())
+	for _, s := range sortedScopes(missing) {
+		if !slices.Contains(may, s) || slices.Contains(held, s) {
+			continue
+		}
+		if base, err := e.hasBase(ctx, s); err != nil {
+			return err
+		} else if !base {
+			continue // changes are only applied to a scope with a starting state
+		}
+		segs, err := e.reachableErasures(ctx, chain, s)
+		if err != nil {
+			return err
+		}
+		if len(segs) == 0 {
+			continue
+		}
+		n := 0
+		if err := e.inTx(ctx, func(tx *sql.Tx) error {
+			// Not if a refresh changed the ACL meanwhile: they may not count any more, and
+			// flush writes nothing then either.
+			ok, err := onHead(ctx, tx, head.Hash())
+			if err == nil && ok {
+				n, err = readBackPurges(ctx, tx, s, segs)
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		rep.ReadBack += n
+	}
+	return nil
+}
+
+// reachableErasures returns the segments readBackErasures reads back in scope s. One that
+// cannot be checked now, such as without its key, is passed over as long as its file shows
+// the one before it. Behind a segment every other device refuses none counts.
+func (e *Engine) reachableErasures(ctx context.Context, chain []*acl.Version, s db.Scope) ([]*checked, error) {
+	self := e.self()
+	pos, err := e.position(ctx, self, s)
+	if err != nil {
+		return nil, err
+	}
+	held, err := e.heldSeqs(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	var out []*checked
+	hash := pos.hash
+	for seq := pos.seq; seq > 0; seq-- {
+		ref := segmentRef{self, s, seq, hash}
+		c, known, err := e.checkSegment(ctx, chain, ref)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !known:
+			prev, ok, err := e.ownPrevHash(ctx, ref)
+			if err != nil || !ok {
+				return out, err
+			}
+			hash = prev
+			continue
+		case !c.valid && !c.void:
+			out = nil
+		case c.valid && c.named.purge && !held[seq]:
+			// The verdict may be an earlier one, and the file gone.
+			raw, err := e.ownSegment(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			if raw == nil {
+				break
+			}
+			seg, err := e.verify(ctx, chain, self, s, seq, c.prev, raw)
+			if err != nil {
+				return nil, err
+			}
+			if seg.verdict == accept {
+				out = append(out, seg)
+			}
+		}
+		if c.prev == "" {
+			break
+		}
+		hash = c.prev
+	}
+	return out, nil
+}
 
 // countingPurge returns the own segment raw, checked, if it counts and holds a final
 // erasure, and nil otherwise. ops are those it holds, and prev is the hash it has to

@@ -685,10 +685,12 @@ In detail (issue #497):
     the history lacks"): its history entries are marked until then
     (`sync_history.read_early`).
     **Limit:** the whole change goes out once more after a restore while a purge that
-    counts is not applied again, because it was made by another device, or because
-    its file, or another one of the own stream, could not be read by then. It is
-    encrypted as every change, and the purge erases it again on every device that
-    has it.
+    counts is not applied again: because it was made by another device, because
+    its file or a later one of the own stream could not be read by then, so that the
+    hash chain does not lead to it, or because the scope has no starting state yet.
+    An older file that is missing does not matter ("Own purges the history lacks").
+    The change is encrypted as every one, and the purge erases it again on every
+    device that has it.
   - **Own purges the history lacks** (issue #789). After a restore a later own
     segment that counts may hold a purge that takes values from these changes. The
     device MUST apply it before such a change goes back into the outbox or into the
@@ -701,6 +703,26 @@ In detail (issue #497):
     the purge stops counting. The device does not hold the scope back while such a
     segment is missing: whoever can write to the folder could prolong that for any
     time. A purge in a void segment has no such effect.
+
+    The outbox of the backup may hold such changes too, and a missing file of an
+    older own segment keeps the stream from being settled. So before each time it
+    writes segments of a scope, the device also reads back every such segment it can
+    reach along the hash chain from its own position, with or without a branch left
+    and also while a rebuild is pending (issue #837). It passes over a segment it
+    cannot check now, for example without its key, if the file is there. A purge
+    behind a segment that every other device refuses does not count, as far as the
+    device can check that segment: not if it lies in or below the gap, or its key is
+    missing. The stream does not become settled by this, and `settled_seq` stays. The
+    scope remains incomplete as long as the history lacks own segments. If it lacked
+    only the purge, the scope is not incomplete any more, although the file of an
+    older segment is still missing. After a branch was left the stream then stays
+    unsettled until that file is back, and until then the device writes no snapshot
+    of the scope ([§15.1](#151-snapshots)). In a scope whose data has to be checked
+    first after a change of branch nothing is written, and the purge waits for that
+    check.
+    **Limit:** once a purge has taken values from the history, a rebuild after another
+    change of branch needs the own segment with these values, as without a restore.
+    While its file is missing, the scope is held back then ("Fail closed").
   - **Erased values.** Values erased by a purge that counts stay erased, also while
     that purge waits for its row after a rebuild. Values erased only by a purge of
     the lost branch come from the segment itself. No file is changed and no `seq`
@@ -1106,7 +1128,8 @@ reads them back:
   is not sent twice. That holds only once the segment is read back: while its
   file or key is missing, the next run sends the change from the outbox again
   under a new `seq`, with its original HLC. The data stays the same on every
-  device; the history then shows the change twice.
+  device; the history then shows the change twice. Values that an own purge has
+  erased since are not sent again, if that purge can be reached (below).
 - Positions are never changed by this.
 - **Snapshot owed.** Reading back changes the state behind positions that stay
   the same. An app version before this rule may have written a snapshot after
@@ -1137,15 +1160,19 @@ reads them back:
   of the scope or admit a device that may read it, because its position would
   claim changes it lacks. New changes are still sent.
 - A scope without a starting state or with a pending rebuild waits for these.
+- **Purges first** (issues #789 and #837). One kind is read back earlier, by the
+  same checks: a missing segment that counts and holds a purge. That happens in the
+  transaction that settles the stream or rebuilds the scope, and otherwise right
+  before the device writes segments of the scope: also with a gap further down, out
+  of order, before the stream is settled and while a rebuild is pending. The hash
+  chain from the own position has to lead to it. So the purge acts before changes of
+  void segments come back and before the outbox of the backup is sent
+  ([§8.3](#83-concurrent-acl-edits), "Own purges the history lacks"). The other
+  missing segments follow as usual, and until then the restrictions above hold.
 - After the device left a branch of the ACL, its own segments may be void. They
   are read back once the own stream is settled
   ([§8.3](#83-concurrent-acl-edits)); until then the scope stays incomplete with
-  the restrictions above. One kind is read back earlier, by the same checks: a
-  missing segment that counts and holds a purge, in the transaction that settles
-  the stream or rebuilds the scope, also while segments before it are missing and
-  out of order. So the purge acts before changes of void segments come back
-  ([§8.3](#83-concurrent-acl-edits), "Own purges the history lacks"). The other
-  missing segments follow as usual. A void segment whose changes were taken back
+  the restrictions above. A void segment whose changes were taken back
   into the outbox is not missing. Up to which `seq` that happened belongs to the restored
   data (`sync_streams.settled_seq`) and is not carried over from the replaced
   database. Settling sets it to the last segment before the first one that
