@@ -109,6 +109,15 @@ func recordUndone(ctx context.Context, tx *sql.Tx, u UndonePurge) error {
 	return err
 }
 
+// undoneOwn reports whether the row of o is noted as one this device erased for
+// good itself, and that erasure was undone.
+func undoneOwn(ctx context.Context, tx *sql.Tx, o op.Op) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_undone_purges WHERE tbl = ? AND pk = ? AND own = 1)`,
+		o.T, op.EncodePK(o.PK)).Scan(&found)
+	return found, err
+}
+
 // erasedRows returns the rows of scopes this device holds as erased for good.
 func erasedRows(ctx context.Context, tx *sql.Tx, scopes []db.Scope) ([]UndonePurge, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT tbl, pk FROM sync_field_clock WHERE col = ? AND purged = 1`, replica.PurgeAll)

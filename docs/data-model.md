@@ -273,6 +273,7 @@ What happens to an entry of `sync_outbox`, by its `taken_back`:
 | A final erasure of its row is applied | loses the columns (new row: below); removed if none is left | 2, or 3 if none is left | 2, or 3 if none is left | 3 |
 | What it holds was sent | removed | removed | 3 | is never sent |
 | The segment it was sent in becomes void | new entry: 1, or 0 if no key will open the segment (below) | the same | the same as for 3 | replaced by what was sent: 2, or 3 if nothing is left, or 1 if it is the whole change and no erasure applies; `taken_from` stays |
+| A void segment holds columns that neither this entry nor a segment that counts has (issue #750) | replaced by the whole change: 1, or 2 or 3 if an erasure applies, or 0 if no key will open the segment | is the whole change | replaced by the whole change: 2, or 3 if nothing is left; `taken_from` stays | as in the row above |
 | Rebuild, an erasure of the row counts | as if applied | as if applied | 2 | 3, or 2 with the columns it does not take (sent again, no effect) |
 | Rebuild, none counts, void segment read | 0 | 1 | 1 | 1 |
 | Rebuild, an own erasure of the row that must not be sent any more is undone | 0 | 1 | 0 with what is left | removed |
@@ -291,6 +292,16 @@ a row from a snapshot). Without them the row would be missing on every other dev
 and the erasure would wait for it. If that change stops counting after the row was
 sent without the columns, a new entry (0) sends it once more with the same HLC; it is
 told by the own change that waits for its row in `sync_pending`.
+
+A change of a void segment goes back only if some of its columns are neither in an
+own segment that counts nor in the outbox. The same HLC there is not enough: such a
+copy may hold only the rest an erasure had left. Then the whole change goes back,
+as a new entry if none waits. The exception is a row this device erased itself and
+whose erasure was undone (`sync_undone_purges`, `own = 1`): if the history lacks
+the change, or the segment that counts and holds its rest (after a restore), the
+missing columns stay lost, and a rebuild in the same transaction takes them from the
+synced tables too. An entry 1 that is replaced names the segment with the whole
+change from then on.
 
 While a purge waits for its row it counts as well. An own segment is read with the
 key of the chain, or else with one a lost branch commits to. No key will open it
