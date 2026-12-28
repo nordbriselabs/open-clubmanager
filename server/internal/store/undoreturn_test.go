@@ -17,6 +17,8 @@ type paidFee struct {
 	conn  *sql.DB
 	r     dateRow
 	links map[string]string // step to transaction
+	// payment is the transaction of the last payment.
+	payment string
 }
 
 // newPaidFee creates a fee whose stored paid date is text, or none for "".
@@ -48,7 +50,9 @@ func (f *paidFee) next(text string) *paidFee {
 }
 
 // do runs one step: "return", "pay part", "pay rest" and "pay all" assign a
-// transaction of the given day, the others change the fee by hand.
+// transaction of the given day, "confirm run" collects the rest by direct
+// debit, "book payment" moves the last payment to another day, the others
+// change the fee by hand.
 func (f *paidFee) do(step string) {
 	f.t.Helper()
 	what, day, _ := strings.Cut(step, " on ")
@@ -58,6 +62,22 @@ func (f *paidFee) do(step string) {
 		id := bankTransaction(f.t, f.s, day, what == "return")
 		assignFee(f.t, f.s, id, f.r.id, cents[what])
 		f.links[step] = id
+		if what != "return" {
+			f.payment = id
+		}
+	case "confirm run":
+		f.confirmRun(day)
+	case "book payment":
+		if _, err := f.s.UpdateTransaction(context.Background(), f.payment,
+			TransactionInput{Date: *date(day), Description: "Fee", Amount: 12, Type: "income"}); err != nil {
+			f.t.Fatal(err)
+		}
+	case "raise amount":
+		f.edit(func(in *FeeInput) { in.Amount = 15 })
+	case "lower amount":
+		f.edit(func(in *FeeInput) { in.Amount = 10 })
+	case "raise amount and enter paid date":
+		f.edit(func(in *FeeInput) { in.Amount, in.PaidDate = 15, date(day) })
 	case "enter paid date":
 		f.edit(func(in *FeeInput) { in.PaidDate = date(day) })
 	case "clear paid date":

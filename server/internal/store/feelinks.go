@@ -25,10 +25,19 @@ type feeLink struct {
 type feeLinks struct {
 	links []feeLink
 	cents int64
-	// valued is the clock of the fee's amount.
-	valued string
+	// remembered are the paid dates before all assignments to the fee, oldest
+	// first, also of those that were taken back.
+	remembered []rememberedDate
+	// valued and settled are the clocks of the fee's amount and paid date.
+	valued, settled string
 	// paid is the stored paid date.
 	paid *string
+}
+
+// rememberedDate is the prior paid date of an assignment, made at the clock
+// made.
+type rememberedDate struct {
+	id, prior, made string
 }
 
 // loadFeeLinks reads the assignments to a live fee, taking those of
@@ -38,17 +47,18 @@ func loadFeeLinks(w *writer, feeID, transactionID string) (feeLinks, error) {
 	var c feeLinks
 	var paid sql.NullString
 	err := w.QueryRowContext(w.ctx, `SELECT f.amount_cents, f.paid_date,
-		`+clock+`member_fees' AND pk = json_object('id', f.id) AND col = 'amount_cents'), '')
-		FROM member_fees f WHERE f.id = ? AND f.deleted_at IS NULL`, feeID).Scan(&c.cents, &paid, &c.valued)
+		`+clock+`member_fees' AND pk = json_object('id', f.id) AND col = 'amount_cents'), ''),
+		`+clock+`member_fees' AND pk = json_object('id', f.id) AND col = 'paid_date'), '')
+		FROM member_fees f WHERE f.id = ? AND f.deleted_at IS NULL`, feeID).Scan(&c.cents, &paid, &c.valued, &c.settled)
 	if err != nil {
 		return c, mapErr(err)
 	}
 	c.paid = nullStr(paid)
-	rows, err := w.QueryContext(w.ctx, `SELECT p.id, p.transaction_id, p.amount_cents, p.prior_paid_date, t.date, t.deleted_at IS NOT NULL,
+	rows, err := w.QueryContext(w.ctx, `SELECT p.id, p.transaction_id, p.amount_cents, p.prior_paid_date, t.date, t.deleted_at IS NOT NULL, p.deleted_at IS NOT NULL,
 		`+clock+`member_fee_payments' AND pk = json_object('id', p.id) AND col = 'fee_id'), ''),
 		`+clock+`finance_transactions' AND pk = json_object('id', t.id) AND col = 'date'), '')
 		FROM member_fee_payments p JOIN finance_transactions t ON t.id = p.transaction_id
-		WHERE p.fee_id = ? AND p.deleted_at IS NULL ORDER BY p.id`, feeID)
+		WHERE p.fee_id = ? ORDER BY p.id`, feeID)
 	if err != nil {
 		return c, err
 	}
@@ -56,8 +66,15 @@ func loadFeeLinks(w *writer, feeID, transactionID string) (feeLinks, error) {
 	for rows.Next() {
 		var l feeLink
 		var prior sql.NullString
-		if err := rows.Scan(&l.id, &l.transaction, &l.cents, &prior, &l.date, &l.gone, &l.made, &l.dated); err != nil {
+		var removed bool
+		if err := rows.Scan(&l.id, &l.transaction, &l.cents, &prior, &l.date, &l.gone, &removed, &l.made, &l.dated); err != nil {
 			return c, err
+		}
+		if prior.Valid {
+			c.remembered = append(c.remembered, rememberedDate{l.id, prior.String, l.made})
+		}
+		if removed {
+			continue
 		}
 		l.prior, l.gone = nullStr(prior), l.gone || l.transaction == transactionID
 		c.links = append(c.links, l)
@@ -76,7 +93,16 @@ func (c feeLinks) paidAfter(i int, prior *string, onlyLeft bool) *string {
 	if prior != nil {
 		return prior
 	}
-	var sum int64
+	sum, date := c.payments(i, onlyLeft)
+	if sum < c.cents || date == "" {
+		return nil
+	}
+	return &date
+}
+
+// payments returns the sum of the payments since the last return and the date
+// of the last payment as a paid date, "" for none, as of assignment i.
+func (c feeLinks) payments(i int, onlyLeft bool) (sum int64, date string) {
 	last := ""
 	for _, l := range c.links[:i+1] {
 		switch {
@@ -87,11 +113,10 @@ func (c feeLinks) paidAfter(i int, prior *string, onlyLeft bool) *string {
 			sum, last = sum+l.cents, max(last, l.date)
 		}
 	}
-	if sum < c.cents || last == "" {
-		return nil
+	if last == "" {
+		return sum, ""
 	}
-	date := db.FormatTime(dateOnly(parseTime(last)))
-	return &date
+	return sum, db.FormatTime(dateOnly(parseTime(last)))
 }
 
 // setElsewhere reports whether paid, the paid date found after assignment i,
@@ -108,26 +133,48 @@ func (c feeLinks) setElsewhere(i int, paid *string) bool {
 		// devices may have assigned them at the same time.
 		return l.prior != nil
 	case l.cents > 0 && l.prior == nil && readableDate(*paid):
-		// A changed amount or transaction date gives another date than the
-		// payment did. It then counts as the one of the payment.
-		return !c.changedSince(i)
+		return !c.fromChangedPayment(i, *paid)
 	}
 	return true
 }
 
-// changedSince reports whether the amount of the fee or the date of a payment
-// up to assignment i was changed after i was made.
-func (c feeLinks) changedSince(i int) bool {
+// fromChangedPayment reports whether paid is the date the payments up to
+// assignment i gave the fee, although they give another one or none today
+// because the amount of the fee or a booking date was changed since.
+func (c feeLinks) fromChangedPayment(i int, paid string) bool {
 	made := c.links[i].made
-	if c.valued > made {
+	from, to := c.written(i, paid)
+	sum, date := c.payments(i, false)
+	valued := c.valued > made
+	// A changed amount does not change the date the payments gave.
+	if valued && c.valued > from && paid == date {
 		return true
 	}
+	// Payments that never reached the amount gave no date.
+	if sum < c.cents && !valued {
+		return false
+	}
+	// The old booking date is not known. Only a paid date written before the
+	// change can be it.
 	for _, l := range c.links[:i+1] {
-		if l.cents > 0 && l.dated > made {
+		if l.cents > 0 && l.dated > made && l.dated > to {
 			return true
 		}
 	}
 	return false
+}
+
+// written returns the earliest and the latest clock at which the paid date
+// paid, found after assignment i, can have been written. That is the clock of
+// the paid date, unless a later assignment remembers paid: then it is older,
+// and taking the assignment back only wrote it again.
+func (c feeLinks) written(i int, paid string) (from, to string) {
+	for _, m := range c.remembered {
+		if m.id > c.links[i].id && m.prior == paid {
+			return c.links[i].made, m.made
+		}
+	}
+	return c.settled, c.settled
 }
 
 // removePayments tombstones the live assignments of a transaction and gives

@@ -203,7 +203,7 @@ Die Chips unter dem Vorschlag zeigen, woran er erkannt wurde (z. B. *Mitgliedsnu
 - **Alle sicheren bestätigen** übernimmt auf einmal alle Vorschläge mit der Trefferqualität *Sicher*.
 - **Zuordnung ändern** (Stift) öffnet eine Liste aller offenen Beiträge mit Suche. Hake die passenden Beiträge an und passe die Beträge an – so korrigierst du einen Vorschlag oder ordnest eine Buchung ohne Vorschlag selbst zu.
 - **Ohne Beitrag abhaken** markiert eine Buchung als geprüft, wenn sie keinen Beitrag bezahlt (z. B. Spende – die bescheinigst du unter [Zuwendungsbestätigungen](#zuwendungsbestatigungen)). Sie verschwindet aus den offenen Buchungen.
-- **Rückgängig** (unter **Erledigt**) nimmt eine Zuordnung zurück. Die Beiträge bekommen den Stand, den sie ohne diese Zuordnung hätten. Hast du seit der Zuordnung selbst ein Bezahlt-am-Datum eingetragen oder einen [Lastschriftlauf](#lastschrift-sepa) bestätigt, bleibt dieses Datum stehen. Stimmt es nicht mehr, ändere es beim Beitrag.
+- **Rückgängig** (unter **Erledigt**) nimmt eine Zuordnung zurück. Die Beiträge bekommen den Stand, den sie ohne diese Zuordnung hätten. Hast du seit der Zuordnung selbst ein Bezahlt-am-Datum eingetragen oder einen [Lastschriftlauf](#lastschrift-sepa) bestätigt, bleibt dieses Datum stehen. Stimmt es nicht mehr, ändere es beim Beitrag. Ausnahme: Hast du das Datum der zugeordneten Buchung nachträglich geändert, lässt sich nicht immer erkennen, woher das Bezahlt-am-Datum stammt. Prüfe es dann nach dem Zurücknehmen.
 
 ### Teilzahlungen und Sammelüberweisungen
 
