@@ -644,10 +644,11 @@ type ownSent struct {
 }
 
 // ownOps returns this device's ops of scope s, as far as its own
-// segments can be read back along the hash chain. A purge accepted on a lost
-// branch erased the values of its row from sync_history and sync_outbox too; the
-// rebuild takes them from here, because every other device still has them or
-// nobody else does.
+// segments can be read back along the hash chain. A purge that does not count any
+// more (accepted on a lost branch, or behind the cutoff of a device revoked since)
+// erased the values of its row from sync_history and sync_outbox too; the rebuild
+// takes them from here, because every other device still has them or nobody else
+// does.
 func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (ownSent, error) {
 	self := e.self()
 	out := ownSent{at: map[ownRef]op.Op{}, read: map[uint64]bool{}}
@@ -694,23 +695,30 @@ const purgeWaits = `EXISTS (SELECT 1 FROM sync_pending p WHERE p.scope = h.scope
 // branch left is checked, the purge may not count, and rebuilding without the op
 // would lose its values.
 func (e *Engine) ownErasedMissing(ctx context.Context, s db.Scope, own ownSent) (bool, error) {
-	rows, err := e.DB.QueryContext(ctx,
+	refs, err := ownErased(ctx, e.DB, e.self(), s, own)
+	return len(refs) > 0, err
+}
+
+// ownErased returns the ops ownErasedMissing looks for.
+func ownErased(ctx context.Context, q rowsQuerier, self string, s db.Scope, own ownSent) (map[ownRef]bool, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT seq, hlc FROM sync_history h WHERE scope = ? AND device_id = ? AND json_extract(op, '$.purge') IS NULL
-		   AND (EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1) OR `+purgeWaits+`)`, s, e.self())
+		   AND (EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = h.tbl AND c.pk = h.pk AND c.purged = 1) OR `+purgeWaits+`)`, s, self)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer rows.Close()
+	out := map[ownRef]bool{}
 	for rows.Next() {
 		var r ownRef
 		if err := rows.Scan(&r.seq, &r.hlc); err != nil {
-			return false, err
+			return nil, err
 		}
 		if _, ok := own.at[r]; !ok {
-			return true, nil
+			out[r] = true
 		}
 	}
-	return false, rows.Err()
+	return out, rows.Err()
 }
 
 // restoreValues puts the values of the written op back into o, its copy from

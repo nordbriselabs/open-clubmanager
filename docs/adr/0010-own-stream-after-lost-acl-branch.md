@@ -246,6 +246,10 @@ that were not sent before the purge are lost either way. A change of the row tha
 was sent only on a lost branch does not get its purged values back either, unlike
 after a purge in a void segment: nobody else has them under the selected chain, and
 its user wanted them erased.
+*(Refined during implementation, #749:)* reading the values back and listing the row
+also happen when a purge stops counting only because its author was revoked with an
+earlier cutoff, without any lost branch (§17.4). There the rebuild waits for an own
+segment only if no purge that counts covers the row afterwards.
 *(Refined during implementation:)* a device that is no admin any more lists its
 own purges it left out in the same way, since its user confirmed them. A row is
 listed until it is erased again, but only where the row exists and the device may

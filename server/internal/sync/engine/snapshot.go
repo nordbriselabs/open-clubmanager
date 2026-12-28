@@ -35,8 +35,8 @@ type base struct {
 	gap  map[string][]*checked
 	// voids are the void segments it covers, as far as its replay met them.
 	voids []*checked
-	// own holds, on a rebuild of a device that knows a lost branch of the
-	// ACL, this device's ops as its segments hold them (ownOps).
+	// own holds, on a rebuild that may bring erased values back, this device's
+	// ops as its segments hold them (ownOps).
 	own ownSent
 	// accepted is what sync_scopes.accepted says once it is loaded, and head
 	// the hash of the ACL version it was checked under.
@@ -281,7 +281,8 @@ func (e *Engine) rebuildNeed(ctx context.Context, head *acl.Version, s db.Scope,
 }
 
 // errGapLost is returned inside the rebuild transaction when a stream does
-// not reach its target after the verified segments of the gap were applied;
+// not reach its target after the verified segments of the gap were applied, or
+// when values of this device would be lost (rebuildScopes, completeOutbox);
 // the transaction is rolled back and nothing is reset.
 type errGapLost struct{ scope db.Scope }
 
@@ -775,22 +776,30 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return err
 	}
-	if lost.from > 0 || reduced {
-		for _, s := range scopes {
-			if bases[s].own, err = e.ownOps(ctx, chain, s); err != nil {
+	for _, s := range scopes {
+		read := lost.from > 0 || reduced
+		if !read {
+			// The purge of a device revoked since may lie behind its cutoff.
+			if read, err = e.ownErasedMissing(ctx, s, ownSent{}); err != nil {
 				return err
 			}
-			if !e.proven {
-				continue
-			}
-			missing, err := e.ownErasedMissing(ctx, s, bases[s].own)
-			if err != nil {
-				return err
-			}
-			if missing {
-				rep.Starts = append(rep.Starts, ScopeStart{Scope: s, Reason: StartRebuildBehind})
-				return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
-			}
+		}
+		if !read {
+			continue
+		}
+		if bases[s].own, err = e.ownOps(ctx, chain, s); err != nil {
+			return err
+		}
+		if !e.proven {
+			continue // rebuildScopes decides once it is known which purges count
+		}
+		missing, err := e.ownErasedMissing(ctx, s, bases[s].own)
+		if err != nil {
+			return err
+		}
+		if missing {
+			rep.Starts = append(rep.Starts, ScopeStart{Scope: s, Reason: StartRebuildBehind})
+			return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
 		}
 	}
 	// What a base covers is not read again below: the verdicts recorded for it
@@ -813,12 +822,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if err := saveJudged(ctx, tx, judged); err != nil {
 			return err
 		}
-		var erased []UndonePurge
-		if e.proven {
-			var err error
-			if erased, err = erasedRows(ctx, tx, scopes); err != nil {
-				return err
-			}
+		erased, err := erasedRows(ctx, tx, scopes)
+		if err != nil {
+			return err
 		}
 		if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
 			return err
@@ -909,8 +915,17 @@ func revokedUpTo(ctx context.Context, tx rowQuerier, head *acl.Version, s db.Sco
 
 // rebuildScopes rebuilds scopes from bases in tx (rebuild), closes the gaps to
 // the positions this device verified, and ends the wait for a rebuild. It
-// returns errGapLost if a stream would end short of them.
+// returns errGapLost if a stream would end short of them, or if a purge that erased
+// values from the own history is gone and they cannot be read back now: they would
+// be empty here, and takeBack could send them like that later.
 func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) error {
+	lacking := map[db.Scope]map[ownRef]bool{}
+	for _, s := range scopes {
+		var err error
+		if lacking[s], err = ownErased(ctx, tx, e.self(), s, bases[s].own); err != nil {
+			return err
+		}
+	}
 	restored, err := e.rebuild(ctx, tx, head, scopes, bases)
 	if err != nil {
 		return err
@@ -928,6 +943,20 @@ func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Versio
 	}
 	if err := a.Finish(); err != nil {
 		return err
+	}
+	for _, s := range scopes {
+		if len(lacking[s]) == 0 {
+			continue
+		}
+		still, err := ownErased(ctx, tx, e.self(), s, bases[s].own)
+		if err != nil {
+			return err
+		}
+		for r := range lacking[s] {
+			if !still[r] {
+				return errGapLost{s}
+			}
+		}
 	}
 	if err := saveRestored(ctx, tx, restored); err != nil {
 		return err

@@ -1546,7 +1546,8 @@ components:
           type: array
           description: |
             Rows erased for good on a branch of the access list that was not
-            chosen, or not sent before this device lost the right to erase
+            chosen, or by a device whose access was removed as of before the
+            erasure, or not sent before this device lost the right to erase
             (docs/sync-protocol.md §8.3). The erasure does not count, the
             values are back as soon as possible except those of changes not
             sent before it, and it is not repeated by itself: an admin device
