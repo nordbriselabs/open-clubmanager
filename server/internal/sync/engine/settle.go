@@ -654,6 +654,10 @@ func (e *Engine) settleIn(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		o.files.whole, self, s); err != nil {
 		return false, err
 	}
+	// Decided now (takeBack).
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET read_early = 0 WHERE device_id = ? AND scope = ? AND read_early = 1`, self, s); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -906,20 +910,18 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	rows, err = tx.QueryContext(ctx,
-		`SELECT seq, op FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))
+		`SELECT read_early, op FROM sync_history WHERE device_id = ?2 AND scope = ?1 AND seq NOT IN (SELECT value FROM json_each(?3))
 		   AND hlc IN (SELECT value FROM json_each(?4))`, s, self, string(list), string(hlcs))
 	if err != nil {
 		return false, err
 	}
-	readNow := map[uint64]bool{}
-	for _, c := range files.purges {
-		readNow[c.hdr.Seq] = true
-	}
-	inHistory := map[string]bool{} // by HLC: a segment that counts has it, and the history had that one before
+	// By HLC, the changes in a segment that counts: the history had that one all the
+	// time, or it was read back since a restore (readBackPurges).
+	inHistory, readEarly := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
-		var seq uint64
+		var early bool
 		var raw string
-		if err := rows.Scan(&seq, &raw); err != nil {
+		if err := rows.Scan(&early, &raw); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -929,7 +931,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			return false, err
 		}
 		known.add(o)
-		inHistory[o.HLC] = inHistory[o.HLC] || !readNow[seq]
+		if early {
+			readEarly[o.HLC] = true
+		} else {
+			inHistory[o.HLC] = true
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -966,11 +972,11 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				continue
 			}
 		}
-		// The history lacks the change, or the segment with its rest: after a restore
-		// it may be from before undoSpent let only the rest out.
+		// The history lacks the change, or lacked the segment with its rest: after a
+		// restore it may be from before undoSpent let only the rest out.
 		_, rest := known[ch.op.HLC]
 		_, sent := files.sent[ch.op.HLC]
-		if !only && ((rest && ch.fileOnly) || (sent && !inHistory[ch.op.HLC])) {
+		if !only && ((rest && ch.fileOnly) || ((sent || readEarly[ch.op.HLC]) && !inHistory[ch.op.HLC])) {
 			own, err := undoneOwn(ctx, tx, ch.op)
 			if err != nil {
 				return false, err

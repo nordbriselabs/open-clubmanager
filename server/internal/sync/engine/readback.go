@@ -260,7 +260,9 @@ func (e *Engine) countingPurge(ctx context.Context, chain []*acl.Version, s db.S
 }
 
 // readBackPurges reads those of segs (countingPurge) back in tx that the history still
-// lacks, and returns their number.
+// lacks, and returns their number. While the stream is not settled, their entries are
+// marked (sync_history.read_early): settling, which may come much later, has to know that
+// the restored history lacked them (takeBack).
 func readBackPurges(ctx context.Context, tx *sql.Tx, s db.Scope, segs []*checked) (int, error) {
 	n := 0
 	for _, c := range segs {
@@ -273,6 +275,11 @@ func readBackPurges(ctx context.Context, tx *sql.Tx, s db.Scope, segs []*checked
 			continue
 		}
 		if err := readBackIn(ctx, tx, s, c); err != nil {
+			return n, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET read_early = 1 WHERE device_id = ?1 AND scope = ?2 AND seq = ?3
+			AND EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ?1 AND scope = ?2 AND own_checked = 0)`,
+			c.hdr.DeviceID, s, c.hdr.Seq); err != nil {
 			return n, err
 		}
 		n++

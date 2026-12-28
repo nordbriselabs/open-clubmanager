@@ -679,8 +679,11 @@ In detail (issue #497):
     One exception: values the person had erased before the change was sent, with a
     purge that was never sent, are not sent again ("Final erasures never sent").
     For a note of such a purge from before the device stored whether it was sent, the
-    exception is narrower: after a restore, if the history lacks the change, or the
-    own segment that counts and holds its rest, the same HLC is enough.
+    exception is narrower: after a restore, if the restored history lacks the change,
+    or the own segment that counts and holds its rest, the same HLC is enough. That
+    stays so if this segment is read back before the stream is settled ("Own purges
+    the history lacks"): its history entries are marked until then
+    (`sync_history.read_early`).
     **Limit:** the whole change goes out once more after a restore while a purge that
     counts is not applied again, because it was made by another device, or because
     its file, or another one of the own stream, could not be read by then. It is
@@ -698,10 +701,10 @@ In detail (issue #497):
     the purge stops counting. The device does not hold the scope back while such a
     segment is missing: whoever can write to the folder could prolong that for any
     time. A purge in a void segment has no such effect.
-  - **Erased values.** Values a
-    purge that counts erased stay erased, also while that purge waits for its row
-    after a rebuild; values erased only by a purge of the lost branch come from
-    the segment itself. No file is changed and no `seq` skipped or used again.
+  - **Erased values.** Values erased by a purge that counts stay erased, also while
+    that purge waits for its row after a rebuild. Values erased only by a purge of
+    the lost branch come from the segment itself. No file is changed and no `seq`
+    skipped or used again.
   - **Reading own segments.** The device opens an own segment with the key of the
     selected chain. If that does not open it, or the device lacks it, it uses a
     key that `key_checks` of a version in `sync_acl_branches` commits to: from
