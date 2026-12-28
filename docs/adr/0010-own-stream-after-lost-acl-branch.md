@@ -234,6 +234,13 @@ is not sent and not applied, only listed. It may be one the device had listed
 before, and whoever can write to the folder can bring that about by holding a
 file back. The price: after a restore, a purge that was confirmed and never
 listed has to be repeated too.
+*(Refined during implementation, #788:)* a backup can bring a listed purge back, in
+its history or in its outbox. So the list holds the HLC of each own purge, and a
+purge on it is never sent, also not by an admin device. Table and key alone would
+hold back a later, newly confirmed purge of the row too. For an entry from before
+the HLC was stored it is not known which purge it was: every own purge of the row
+that comes back from a void segment, or with the outbox of a backup, is only listed
+then. At worst it is confirmed once more.
 *(Refined during implementation, #746:)* the same goes for an own purge that was
 never sent. Once the device was no admin at any time since it was confirmed, that
 confirmation is spent: the purge is taken out of the outbox, undone by a rebuild

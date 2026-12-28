@@ -69,12 +69,16 @@ func TestPurgeSentUnderAdminVersion(t *testing.T) {
 	c := newVoidClub(t, acl.RoleSecretary)
 	m := c.w.member(1, "Erika", "Musterfrau").ID
 	syncAll(c.w, c.a)
-	clock := hlcAt(time.Now(), 9)
-	raw, err := json.Marshal(purgeOp("members", map[string]any{"id": m}, clock))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Each confirmation is an erasure of its own, with its own HLC.
+	counter := 8
 	confirm := func() {
+		t.Helper()
+		counter++
+		clock := hlcAt(time.Now(), counter)
+		raw, err := json.Marshal(purgeOp("members", map[string]any{"id": m}, clock))
+		if err != nil {
+			t.Fatal(err)
+		}
 		c.w.exec(`INSERT INTO sync_outbox (scope, hlc, op, purge_acl) VALUES (?, ?, ?, (SELECT acl_hash FROM sync_club))`, core, clock, string(raw))
 	}
 	confirm()

@@ -35,8 +35,8 @@ type outboxEntry struct {
 	// purge_left, or nil.
 	confirmed string
 	left      map[string]string
-	// spent: a final erasure that is never sent (confirmationSpent). Only
-	// readMarkedOutbox sets it.
+	// spent: a final erasure that is never sent (confirmationSpent, or noted before).
+	// Only readMarkedOutbox sets it.
 	spent bool
 }
 

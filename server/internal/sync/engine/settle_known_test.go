@@ -177,7 +177,7 @@ func TestTakeBackByColumns(t *testing.T) {
 					files.sent.add(rest)
 				}
 				if c.own {
-					if err := recordUndone(ctx, tx, UndonePurge{Table: whole.T, PK: op.EncodePK(whole.PK), Scope: core, Own: true}); err != nil {
+					if err := recordOwnUndone(ctx, tx, core, op.Op{T: whole.T, PK: whole.PK, HLC: "erasure"}); err != nil {
 						return err
 					}
 				}

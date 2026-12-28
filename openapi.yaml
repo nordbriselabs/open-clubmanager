@@ -1810,7 +1810,7 @@ components:
         table: { type: string, description: Table of the row. }
         rowId: { type: string, description: 'Id of the row, or its key as a JSON object if the table has no id. Never a value.' }
         scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
-        own: { type: boolean, description: 'The erasure was made on this device, which is no admin device any more.' }
+        own: { type: boolean, description: 'The erasure was made on this device, whether it is an admin device now or not.' }
       required: [table, rowId, scope, own]
     UnsentArea:
       type: object
