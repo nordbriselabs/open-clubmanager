@@ -38,6 +38,10 @@ type outboxEntry struct {
 	// spent: a final erasure that is never sent (confirmationSpent, or noted before).
 	// Only readMarkedOutbox sets it.
 	spent bool
+	// erased: it holds values the person erased for good before it was sent
+	// (sync_erased_changes), or a rebuild would give it such. It waits until that is
+	// set right (dropErased). Only readMarkedOutbox sets it.
+	erased bool
 }
 
 // batch is a group of outbox ops of one scope that goes into segments under
@@ -59,7 +63,8 @@ type batch struct {
 // version with its clock epoch in which this device may write it (normally the
 // head, versionToSend). In the scopes held nothing is written (settleOwn), nor
 // is a change that has to get another clock epoch first (settleEpochs), nor a final
-// erasure confirmed before this device lost the right to send it (unsentpurge.go).
+// erasure confirmed before this device lost the right to send it, nor a change with the
+// values such an erasure took (unsentpurge.go).
 //
 // Keys can only be fetched outside the transaction (key), and until it starts a
 // member may be erased for good, which takes values out of the outbox
@@ -280,7 +285,7 @@ func (e *Engine) planBatches(chain []*acl.Version, held []db.Scope, entries []ou
 			unwritten++
 			continue
 		}
-		if slices.Contains(held, en.scope) || outboxEpoch(chain, self, en) != en.clockEpoch {
+		if slices.Contains(held, en.scope) || en.erased || outboxEpoch(chain, self, en) != en.clockEpoch {
 			unwritten++
 			continue
 		}

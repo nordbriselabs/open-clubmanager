@@ -230,6 +230,31 @@ func DropPurged(ctx context.Context, tx *sql.Tx, o *op.Op, erased bool) (bool, e
 	return dropPurged(m, marks, o, foreign), nil
 }
 
+// NoteErased notes in sync_erased_changes that this device's own final erasure of the
+// row of o with the HLC erasure took columns from o before o was sent under the
+// selected ACL. While that erasure is noted as never sent, o goes out only without
+// them (DropErased).
+func NoteErased(ctx context.Context, tx *sql.Tx, o op.Op, erasure string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO sync_erased_changes (tbl, pk, purge_hlc, hlc) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		o.T, op.EncodePK(o.PK), erasure, o.HLC)
+	return err
+}
+
+// DropErased leaves of o, a change of this device, what an own final erasure of its row
+// left (dropPurged), although that erasure is not applied any more, and reports whether
+// it changed anything. The set given is not modified.
+func DropErased(ctx context.Context, q Queryer, o *op.Op) (bool, error) {
+	if _, ok := db.SyncedTable(o.T); !ok {
+		return false, nil
+	}
+	m, err := meta(ctx, q, o.T)
+	if err != nil {
+		return false, err
+	}
+	o.Set = maps.Clone(o.Set)
+	return dropPurged(m, map[string]bool{PurgeAll: true}, o, false), nil
+}
+
 // purgedByOther reports whether the newest purge of a row, or one that waits for
 // it, was made by another device.
 func purgedByOther(ctx context.Context, tx *sql.Tx, table, pkText string) (bool, error) {
@@ -392,7 +417,8 @@ func scrubSet(m *tableMeta, marks map[string]bool, set map[string]any) bool {
 // audit_log and sync_conflicts (scrubLocalCopies) (§15.3 rule 5). A change in
 // sync_outbox loses the purged columns (dropPurged), and is removed if it has no
 // other, unless a void segment holds it (OutboxTakenBack); elsewhere the erased
-// values take their place. It runs in
+// values take their place. If the person erases the row now (PurgeOwn), the change is
+// noted as well (NoteErased). It runs in
 // the transaction that applies the purge, for received purges and for the
 // erasure of a member (PurgeOwn) alike; any error fails the whole purge.
 //
@@ -470,6 +496,12 @@ func (a *Applier) scrubTraces(m *tableMeta, pkText string) error {
 		}
 		if !dropPurged(m, marks, &o, foreign) {
 			continue
+		}
+		if a.erasure != "" {
+			// A backup may still have all of it.
+			if err := NoteErased(a.ctx, a.tx, o, a.erasure); err != nil {
+				return err
+			}
 		}
 		if len(o.Set) == 0 && e.taken == OutboxOwn {
 			if _, err := a.tx.ExecContext(a.ctx, `DELETE FROM sync_outbox WHERE seq = ?`, e.id); err != nil {
@@ -662,6 +694,7 @@ func PurgeOwn(ctx context.Context, tx *sql.Tx, o op.Op, clockEpoch int64, device
 		return fmt.Errorf("replica: purge %s: clock epoch %d", o.T, clockEpoch)
 	}
 	a := NewApplier(ctx, tx)
+	a.erasure = o.HLC
 	res, err := a.Apply(FromOp(o, uint64(clockEpoch), device))
 	if err != nil {
 		return err

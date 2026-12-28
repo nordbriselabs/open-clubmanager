@@ -236,6 +236,8 @@ type Applier struct {
 	// databases of a replay comparison use it (replay.go): there no change
 	// waits for a row of another scope.
 	ignoreRefs bool
+	// erasure is the HLC of the final erasure PurgeOwn applies, or "".
+	erasure string
 }
 
 // NewApplier returns an applier on tx. The caller runs the transaction with

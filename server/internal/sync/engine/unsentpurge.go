@@ -7,6 +7,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -30,11 +31,65 @@ import (
 // not spent. If a void segment holds it too, takeBack undoes it, so that the changes
 // sent before it come back in full.
 
-// readMarkedOutbox is readOutbox with outboxEntry.spent set.
+// The values such an erasure took from changes that were not sent before either reach
+// nobody any more. The device alone cannot tell later which changes that were: a void
+// segment or a backup still holds them whole. So sync_erased_changes names them, and
+// from wherever they come, they go out only with what the erasure had left
+// (replica.DropErased), and this device keeps no more of them either. That does not hold
+// for an erasure one of its segments holds, a void one as a rule: then the values come
+// back, and the changes go out in full.
+
+// erasedChanges are the own changes, by table, key and HLC, of which a final erasure
+// that was never sent took values before they were sent.
+type erasedChanges map[[3]string]bool
+
+func readErasedChanges(ctx context.Context, q rowsQuerier) (erasedChanges, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT c.tbl, c.pk, c.hlc FROM sync_erased_changes c JOIN sync_undone_purges u ON u.tbl = c.tbl AND u.pk = c.pk AND u.hlc = c.purge_hlc
+		 WHERE u.own = 1 AND u.sent IS NOT 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := erasedChanges{}
+	for rows.Next() {
+		var k [3]string
+		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+func (c erasedChanges) names(o op.Op) bool {
+	return o.Purge == nil && c[[3]string{o.T, op.EncodePK(o.PK), o.HLC}]
+}
+
+// readMarkedOutbox is readOutbox with outboxEntry.spent and erased set.
 func readMarkedOutbox(ctx context.Context, q rowsQuerier, chain []*acl.Version, self string) ([]outboxEntry, error) {
 	entries, err := readOutbox(ctx, q)
-	if err != nil || !slices.ContainsFunc(entries, func(en outboxEntry) bool { return en.op.Purge != nil }) {
+	if err != nil || len(entries) == 0 {
 		return entries, err
+	}
+	erased, err := readErasedChanges(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		if !erased.names(entries[i].op) {
+			continue
+		}
+		rest := entries[i].op
+		lost, err := replica.DropErased(ctx, q, &rest)
+		if err != nil {
+			return nil, err
+		}
+		// A rebuild would complete a reduced one with them (completeOutbox).
+		entries[i].erased = lost || entries[i].taken >= replica.OutboxReduced
+	}
+	if !slices.ContainsFunc(entries, func(en outboxEntry) bool { return en.op.Purge != nil }) {
+		return entries, nil
 	}
 	left, err := leftVersions(ctx, q, chain)
 	if err != nil {
@@ -155,33 +210,148 @@ func hasSpent(entries []outboxEntry, s db.Scope) bool {
 // outbox in tx and records their rows. entries is the whole outbox. The caller
 // rebuilds the scope in tx, which brings the values back.
 //
-// It does not bring back the purged values of the row's other changes in the
-// outbox, and none of these reaches another device: the person had them erased
-// before anybody else got them under the selected chain. For the changes that were never sent they are
-// gone anyway. One taken back from a void segment would be completed from there
-// (completeOutbox); what the erasure left of it counts as never sent from now on.
-func undoSpent(ctx context.Context, tx *sql.Tx, entries []outboxEntry, s db.Scope) error {
+// If the erasure was never sent, it does not bring back the purged values of the row's
+// changes made before it that wait in the outbox, and none of these reaches another
+// device: the person had them erased before anybody else got them under the selected
+// chain. For the changes that were never sent they are gone anyway, unless a backup has
+// them. One taken back from a void segment would be completed from there
+// (completeOutbox); what the erasure left of it counts as never sent from now on. All
+// of them are noted (sync_erased_changes).
+//
+// If a segment of this device holds the erasure (sentPurge), a backup brought it back
+// or it was taken back itself. Then the other changes stay as they are, and the rebuild
+// completes them.
+func undoSpent(ctx context.Context, tx *sql.Tx, entries []outboxEntry, s db.Scope, own ownSent) error {
+	notes, err := readOwnNotes(ctx, tx)
+	if err != nil {
+		return err
+	}
 	for _, purge := range entries {
 		if purge.scope != s || !purge.spent {
 			continue
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, purge.id); err != nil {
+			return err
+		}
+		sent := sentPurge(notes, purge, own)
+		if err := recordOwnUndone(ctx, tx, s, purge.op, sent); err != nil {
+			return err
+		}
+		if sent {
+			continue
+		}
 		for _, en := range entries {
-			if en.scope != s || !sameRow(en.op, purge.op) || (en.id != purge.id && en.taken < replica.OutboxReduced) {
+			if en.scope != s || en.op.Purge != nil || !sameRow(en.op, purge.op) || en.op.HLC >= purge.op.HLC {
 				continue
 			}
-			var err error
-			if en.id == purge.id || en.taken == replica.OutboxEmpty {
+			if err := replica.NoteErased(ctx, tx, en.op, purge.op.HLC); err != nil {
+				return err
+			}
+			switch {
+			case en.taken == replica.OutboxEmpty:
 				_, err = tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id)
-			} else {
+			case en.taken == replica.OutboxReduced:
 				err = replica.UpdateOutbox(ctx, tx, en.id, en.op, replica.OutboxOwn)
 			}
 			if err != nil {
 				return err
 			}
 		}
-		if err := recordOwnUndone(ctx, tx, s, purge.op); err != nil {
-			return err
-		}
 	}
 	return nil
+}
+
+// sentPurge reports whether a segment of this device holds the final erasure en of the
+// outbox: its note says so, it was taken back from a void one, or it is in own (ownOps).
+func sentPurge(notes ownNotes, en outboxEntry, own ownSent) bool {
+	if sent := notes.sent(en.op); sent.Valid {
+		return sent.Bool
+	}
+	if en.taken != replica.OutboxOwn {
+		return true
+	}
+	for ref, o := range own.at {
+		if ref.hlc == en.op.HLC && o.Purge != nil && sameRow(o, en.op) {
+			return true
+		}
+	}
+	return false
+}
+
+// unreadOwn reports whether own (ownOps) lacks a segment of this device's stream of
+// scope s of which nothing else tells what it holds: the history lacks it, as after a
+// restore, and it was not settled in this database. It may hold a final erasure that
+// waits in the outbox.
+func (e *Engine) unreadOwn(ctx context.Context, s db.Scope, own ownSent) (bool, error) {
+	rows, err := e.DB.QueryContext(ctx,
+		`WITH RECURSIVE seqs(seq, last) AS (
+		   SELECT settled_seq + 1, seq FROM sync_streams WHERE device_id = ?1 AND scope = ?2 AND settled_seq < seq
+		   UNION ALL SELECT seq + 1, last FROM seqs WHERE seq < last)
+		 SELECT seq FROM seqs WHERE NOT EXISTS (SELECT 1 FROM sync_history h WHERE h.device_id = ?1 AND h.scope = ?2 AND h.seq = seqs.seq)`, e.self(), s)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq uint64
+		if err := rows.Scan(&seq); err != nil {
+			return false, err
+		}
+		if !own.read[seq] {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// dropErased leaves of the changes of scope s in the outbox that hold values the person
+// erased (outboxEntry.erased) only the rest, in tx, and reports whether there were any.
+// A backup or a rebuild brought the values back. The caller rebuilds the scope in tx, so
+// that this device does not keep them either. A rest that was sent does not wait again.
+func dropErased(ctx context.Context, tx *sql.Tx, entries []outboxEntry, s db.Scope, self string) (bool, error) {
+	found := false
+	for _, en := range entries {
+		if en.scope != s || !en.erased {
+			continue
+		}
+		found = true
+		if _, err := replica.DropErased(ctx, tx, &en.op); err != nil {
+			return false, err
+		}
+		sent, err := historyHolds(ctx, tx, s, self, en.op)
+		if err != nil {
+			return false, err
+		}
+		if sent || len(en.op.Set) == 0 {
+			_, err = tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, en.id)
+		} else {
+			err = replica.UpdateOutbox(ctx, tx, en.id, en.op, replica.OutboxOwn)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return found, nil
+}
+
+// historyHolds reports whether the history holds all columns of the own change o.
+func historyHolds(ctx context.Context, tx *sql.Tx, s db.Scope, self string, o op.Op) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT op FROM sync_history WHERE device_id = ? AND scope = ? AND hlc = ?`, self, s, o.HLC)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	sent := sentColumns{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		h, err := decodeOp(raw)
+		if err != nil {
+			return false, err
+		}
+		sent.add(h)
+	}
+	return sent.holds(o), rows.Err()
 }

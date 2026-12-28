@@ -184,10 +184,9 @@ is decided for good because of it.
 *(Refined during implementation, #750:)* "with the same HLC" means with all columns
 of the op. The copy that counts may hold only the rest a purge had left, sent before
 that purge stopped counting. Then the whole op goes back. One case is
-different: the device had erased the row itself, that was undone and noted, and after
-a restore its history lacks the op or the segment with the rest. The missing columns
-may then be the ones the user had erased. They are not sent, and a rebuild takes them
-from the device too ("Purges" below). `docs/sync-protocol.md` §8.3 names the limits.
+different: the missing columns are ones the user had erased with a purge that was never
+sent. They are not sent, and a rebuild takes them from the device too ("Purges" below,
+#829). `docs/sync-protocol.md` §8.3 names the limits.
 
 **Clock epoch of ops to send.** For every op going back, and every entry already
 in the outbox, let `c` be its stored clock epoch. It gets the clock epoch of the
@@ -261,6 +260,14 @@ that were not sent before the purge are lost either way. A change of the row tha
 was sent only on a lost branch does not get its purged values back either, unlike
 after a purge in a void segment: nobody else has them under the selected chain, and
 its user wanted them erased.
+*(Refined during implementation, #829:)* that has to outlive another change of branch
+and a restore, where the whole change comes back from a void segment, the history or
+the outbox of a backup. So the device notes whether a listed purge was ever in one of
+its segments, and for one that never was the HLCs of the changes it took values from.
+Such a change is only sent with what the purge had left. The purge is `["*"]`, so that
+follows from the change itself, and no column names have to be stored. If the purge was
+in a void segment, the values come back and everything is sent, as before. Holding back
+every change of a listed row would lose changes that have to come back.
 *(Refined during implementation, #749:)* reading the values back and listing the row
 also happen when a purge stops counting only because its author was revoked with an
 earlier cutoff, without any lost branch (§17.4). There the rebuild waits for an own

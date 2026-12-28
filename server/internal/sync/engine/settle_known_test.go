@@ -109,6 +109,28 @@ func TestSettleKnownOnlyWithAllColumns(t *testing.T) {
 	}
 }
 
+// The segment with the rest was void when d settled its stream and counts again, while
+// its changes are not back in the history yet. No database was restored, and d had once
+// erased the row itself, in a void segment or with an erasure that has nothing to do with
+// this change. The whole change in the void segment is not lost then.
+func TestSettleKnownRestCountsAgain(t *testing.T) {
+	for name, sent := range map[string]int{"erasure in a void segment": 1, "erasure never sent": 0} {
+		t.Run(name, func(t *testing.T) {
+			s, member, _ := restCounts(t)
+			s.d.exec(`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, sent) SELECT tbl, pk, 'earlier', scope, 1, ?
+				FROM sync_history WHERE device_id = ? AND seq = 2 GROUP BY tbl, pk`, sent, s.d.dev.ID)
+			s.d.exec(`DELETE FROM sync_history WHERE device_id = ? AND seq = 2`, s.d.dev.ID)
+			nodes := []*node{s.d, s.a, s.c}
+			syncAll(nodes...)
+			s.role(s.d, acl.RoleSecretary)
+			syncAll(nodes...)
+			syncAll(nodes...)
+			wantCount(t, 1, nodes, hasYears, member, 7)
+			converged(t, nil, nodes...)
+		})
+	}
+}
+
 // What takeBack makes of the whole change in the void segment 3, by what is known
 // of it: the rest in segment 2, void or not, and an entry that waits already. No
 // key opens the void segments now, so the history alone tells what they hold.
@@ -134,27 +156,40 @@ func TestTakeBackByColumns(t *testing.T) {
 		// the whole change.
 		waits *outboxEntry
 		full  bool
-		// file: only the file holds segment 3. own: d had erased the row itself.
+		// file: only the file holds segment 3. own: d had erased the row itself, by a
+		// note from before migration 61.
 		file, own bool
+		// inVoid and unsent: as own, but the note tells that a void segment held the
+		// erasure, or that it was never sent and took the years from this change.
+		inVoid, unsent bool
 		// restored: the history lacks segment 2 with the rest, as after a restore.
 		restored bool
-		// want is the entry after it, with the whole change, or nil if what was
-		// there stays.
+		// want is the entry after it, with the whole change, or, if unsent, the rest. It
+		// is nil if what was there stays.
 		want *outboxEntry
 	}{
-		"rest counts":                  {voids: []uint64{3}, want: entry(replica.OutboxTakenBack, 3)},
-		"rest void too":                {voids: []uint64{2, 3}, want: entry(replica.OutboxTakenBack, 3)},
-		"rest waits unmarked":          {voids: []uint64{2, 3}, waits: entry(replica.OutboxOwn, 0), want: entry(replica.OutboxTakenBack, 3)},
-		"rest waits reduced":           {voids: []uint64{2, 3}, waits: entry(replica.OutboxReduced, 1), want: entry(replica.OutboxReduced, 1)},
-		"whole change waits":           {voids: []uint64{2, 3}, waits: entry(replica.OutboxOwn, 0), full: true},
-		"only the file has it":         {voids: []uint64{3}, file: true, want: entry(replica.OutboxTakenBack, 3)},
-		"only the file, erased by d":   {voids: []uint64{3}, file: true, own: true},
-		"rest waits, erased by d":      {voids: []uint64{3}, file: true, own: true, waits: entry(replica.OutboxOwn, 0)},
-		"history has it, erased by d":  {voids: []uint64{3}, own: true, want: entry(replica.OutboxTakenBack, 3)},
-		"restored":                     {voids: []uint64{3}, restored: true, want: entry(replica.OutboxTakenBack, 3)},
-		"restored, erased by d":        {voids: []uint64{3}, restored: true, own: true},
-		"rest waits taken back":        {voids: []uint64{2, 3}, waits: entry(replica.OutboxTakenBack, 2), want: entry(replica.OutboxTakenBack, 3)},
-		"rest waits, only file has it": {voids: []uint64{3}, file: true, waits: entry(replica.OutboxOwn, 0), want: entry(replica.OutboxTakenBack, 3)},
+		"restored, erasure in a void segment":      {voids: []uint64{3}, restored: true, inVoid: true, want: entry(replica.OutboxTakenBack, 3)},
+		"only the file, erasure in a void segment": {voids: []uint64{3}, file: true, inVoid: true, want: entry(replica.OutboxTakenBack, 3)},
+		"rest counts, erasure unsent":              {voids: []uint64{3}, unsent: true},
+		"restored, erasure unsent":                 {voids: []uint64{3}, restored: true, unsent: true},
+		"only the file, erasure unsent":            {voids: []uint64{3}, file: true, unsent: true},
+		"rest void too, erasure unsent":            {voids: []uint64{2, 3}, unsent: true, want: entry(replica.OutboxOwn, 0)},
+		"only the file, rest void, erasure unsent": {voids: []uint64{2, 3}, file: true, unsent: true, want: entry(replica.OutboxOwn, 0)},
+		"rest waits, erasure unsent":               {voids: []uint64{2, 3}, waits: entry(replica.OutboxOwn, 0), unsent: true},
+		"rest waits reduced, erasure unsent":       {voids: []uint64{2, 3}, waits: entry(replica.OutboxReduced, 1), unsent: true},
+		"rest counts":                              {voids: []uint64{3}, want: entry(replica.OutboxTakenBack, 3)},
+		"rest void too":                            {voids: []uint64{2, 3}, want: entry(replica.OutboxTakenBack, 3)},
+		"rest waits unmarked":                      {voids: []uint64{2, 3}, waits: entry(replica.OutboxOwn, 0), want: entry(replica.OutboxTakenBack, 3)},
+		"rest waits reduced":                       {voids: []uint64{2, 3}, waits: entry(replica.OutboxReduced, 1), want: entry(replica.OutboxReduced, 1)},
+		"whole change waits":                       {voids: []uint64{2, 3}, waits: entry(replica.OutboxOwn, 0), full: true},
+		"only the file has it":                     {voids: []uint64{3}, file: true, want: entry(replica.OutboxTakenBack, 3)},
+		"only the file, erased by d":               {voids: []uint64{3}, file: true, own: true},
+		"rest waits, erased by d":                  {voids: []uint64{3}, file: true, own: true, waits: entry(replica.OutboxOwn, 0)},
+		"history has it, erased by d":              {voids: []uint64{3}, own: true, want: entry(replica.OutboxTakenBack, 3)},
+		"restored":                                 {voids: []uint64{3}, restored: true, want: entry(replica.OutboxTakenBack, 3)},
+		"restored, erased by d":                    {voids: []uint64{3}, restored: true, own: true},
+		"rest waits taken back":                    {voids: []uint64{2, 3}, waits: entry(replica.OutboxTakenBack, 2), want: entry(replica.OutboxTakenBack, 3)},
+		"rest waits, only file has it":             {voids: []uint64{3}, file: true, waits: entry(replica.OutboxOwn, 0), want: entry(replica.OutboxTakenBack, 3)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			waiting := rest
@@ -176,8 +211,19 @@ func TestTakeBackByColumns(t *testing.T) {
 					}
 					files.sent.add(rest)
 				}
+				if c.own || c.inVoid || c.unsent {
+					if err := recordOwnUndone(ctx, tx, core, op.Op{T: whole.T, PK: whole.PK, HLC: "erasure"}, c.inVoid); err != nil {
+						return err
+					}
+					if err := replica.NoteErased(ctx, tx, whole, "erasure"); err != nil {
+						return err
+					}
+				}
 				if c.own {
-					if err := recordOwnUndone(ctx, tx, core, op.Op{T: whole.T, PK: whole.PK, HLC: "erasure"}); err != nil {
+					if _, err := tx.ExecContext(ctx, `UPDATE sync_undone_purges SET sent = NULL`); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `DELETE FROM sync_erased_changes`); err != nil {
 						return err
 					}
 				}
@@ -195,7 +241,7 @@ func TestTakeBackByColumns(t *testing.T) {
 				for _, seq := range c.voids {
 					voids = append(voids, voidSegment{seq: seq})
 				}
-				if ok, err := s.d.eng.takeBack(ctx, tx, s.d.club.Chain(), core, voids, files, 2, c.own); err != nil || !ok {
+				if ok, err := s.d.eng.takeBack(ctx, tx, s.d.club.Chain(), core, voids, files, 2, c.own || c.unsent); err != nil || !ok {
 					t.Errorf("taken back %v, %v", ok, err)
 				}
 				got, err := readOutbox(ctx, tx)
@@ -203,6 +249,9 @@ func TestTakeBackByColumns(t *testing.T) {
 					return err
 				}
 				want, set := c.want, whole.Set
+				if c.unsent {
+					set = rest.Set
+				}
 				if want == nil {
 					want, set = c.waits, waiting.Set
 				}

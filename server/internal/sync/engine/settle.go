@@ -33,7 +33,8 @@ import (
 // in a void segment, if this device is no admin any more, its history lacks the
 // erasure or it was noted before: it is undone and never sent (undonepurge.go). The
 // same goes for one that waits in the outbox, if it was noted before or this device
-// was no admin at some time since it was confirmed (unsentpurge.go).
+// was no admin at some time since it was confirmed (unsentpurge.go), and for a change
+// with values such an erasure took.
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
@@ -142,7 +143,7 @@ func (e *Engine) settleOwn(ctx context.Context, chain []*acl.Version) (held, epo
 			}
 		}
 		if other || slices.ContainsFunc(outbox, func(en outboxEntry) bool {
-			return en.scope == s && en.taken != replica.OutboxEmpty && (en.spent || outboxEpoch(chain, e.self(), en) != en.clockEpoch)
+			return en.scope == s && en.taken != replica.OutboxEmpty && (en.spent || en.erased || outboxEpoch(chain, e.self(), en) != en.clockEpoch)
 		}) {
 			epochs = append(epochs, s)
 		}
@@ -201,6 +202,9 @@ func (e *Engine) settleEpochs(ctx context.Context, chain []*acl.Version, cp *che
 // settleTogether does the work of settleEpochs for scopes in one transaction. It
 // returns those whose changes have the right clock epochs now; if there are
 // none, nothing has changed.
+//
+// It takes the values the person erased out of waiting changes that must not be sent with
+// them (dropErased).
 //
 // It also undoes the erasures that must not be sent any more (undoSpent), in the
 // scopes where the values they took from the history can be read back. In the
@@ -278,6 +282,12 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 		if err != nil {
 			return nil, err
 		}
+		if !missing {
+			// Whether the values come back depends on whether it was sent.
+			if missing, err = e.unreadOwn(ctx, s, bases[s].own); err != nil {
+				return nil, err
+			}
+		}
 		undoable[s] = !missing
 	}
 	var done, left []db.Scope
@@ -309,10 +319,15 @@ func (e *Engine) settleTogether(ctx context.Context, chain []*acl.Version, cp *c
 			if err != nil {
 				return err
 			}
+			dropped, err := dropErased(ctx, tx, outbox, s, e.self())
+			if err != nil {
+				return err
+			}
+			changed = changed || dropped
 			switch {
 			case !hasSpent(outbox, s):
 			case undoable[s]:
-				if err := undoSpent(ctx, tx, outbox, s); err != nil {
+				if err := undoSpent(ctx, tx, outbox, s, bases[s].own); err != nil {
 					return err
 				}
 				changed = true
@@ -730,10 +745,12 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // caller does brings the erased values back and completes the changes of the row.
 // Those of a change that was not sent before the erasure are lost.
 //
-// After a restore a change is not sent again if this device had erased its row
-// itself and only the rest is known to be sent: the missing columns may be the ones
-// the person had erased (undoSpent). They are lost here too, which takes a rebuild:
-// without rebuild set it changes nothing and returns errLosesColumns.
+// Of a change with values the person erased before it was sent (sync_erased_changes)
+// only the rest goes back, whatever holds more of it, and as one that was never sent.
+// If more than the rest was there, the values are lost here too, which takes a rebuild:
+// without rebuild set it changes nothing and returns errLosesColumns. The same holds
+// after a restore for each change of which only the rest is known to be sent, if all
+// that is noted of an own erasure of its row is from before migration 61.
 //
 // It returns false and changes nothing if one of the changes is missing or
 // cannot be sent like that.
@@ -763,6 +780,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		from   uint64
 		// fileOnly: the history lacks it, only the void segment holds it.
 		fileOnly bool
+		// reduced: it lost columns to a purge that is applied or waits here.
+		reduced bool
 	}
 	var back []change
 	for rows.Next() {
@@ -880,17 +899,35 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		maps.Copy(known[hlc], cols)
 	}
 
+	erased, err := readErasedChanges(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+
 	var undone []op.Op // final erasures this device does not send
 	send := back[:0]
 	for _, ch := range back {
 		if known.holds(ch.op) {
 			continue
 		}
+		only := erased.names(ch.op) // only the rest is sent
+		if only {
+			lost, err := replica.DropErased(ctx, tx, &ch.op)
+			if err != nil {
+				return false, err
+			}
+			if lost && !rebuild {
+				return false, errLosesColumns
+			}
+			if len(ch.op.Set) == 0 || known.holds(ch.op) {
+				continue
+			}
+		}
 		// The history lacks the change, or the segment with its rest: after a restore
 		// it may be from before undoSpent let only the rest out.
 		_, rest := known[ch.op.HLC]
 		_, sent := files.sent[ch.op.HLC]
-		if (rest && ch.fileOnly) || (sent && !inHistory[ch.op.HLC]) {
+		if !only && ((rest && ch.fileOnly) || (sent && !inHistory[ch.op.HLC])) {
 			own, err := undoneOwn(ctx, tx, ch.op)
 			if err != nil {
 				return false, err
@@ -908,9 +945,9 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		}
 		// If no key will open its segment, only the history held it: then it is
 		// like a change that was never sent.
-		waiting := files.waiting[ch.seq]
+		waiting := files.waiting[ch.seq] && !only
 		o, taken := files.written[ch.op.HLC]
-		if taken = taken && sameRow(ch.op, o.Op) && (!waiting || len(o.Set) >= len(ch.op.Set)); taken {
+		if taken = taken && !only && sameRow(ch.op, o.Op) && (!waiting || len(o.Set) >= len(ch.op.Set)); taken {
 			ch.op.Set, ch.from = maps.Clone(o.Set), o.seq
 		} else if waiting {
 			taken, ch.from = true, ch.seq
@@ -920,7 +957,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		if err != nil {
 			return false, err
 		}
-		if old, ok := waits[ch.op.HLC]; ok && old.taken >= replica.OutboxReduced {
+		ch.reduced = dropped
+		if old, ok := waits[ch.op.HLC]; ok && old.taken >= replica.OutboxReduced && !only {
 			// Only the segment the entry names is known to hold all of the
 			// change. From another one it is the rest, and a rebuild decides
 			// (completeOutbox). An OutboxTakenBack entry has all its segment
@@ -947,6 +985,15 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			// The rebuild before may have put it there with the erased values.
 			if err := replica.ReducePending(ctx, tx, s, self, ch.op); err != nil {
 				return false, err
+			}
+		}
+		// An own erasure that waits may turn out as never sent. undoSpent does not find
+		// the change then if nothing of it is left and no segment has all of it.
+		for _, en := range entries {
+			if ch.reduced && en.scope == s && en.op.Purge != nil && en.taken == replica.OutboxOwn && sameRow(en.op, ch.op) && ch.op.HLC < en.op.HLC {
+				if err := replica.NoteErased(ctx, tx, ch.op, en.op.HLC); err != nil {
+					return false, err
+				}
 			}
 		}
 		if len(ch.op.Set) == 0 && ch.state == replica.OutboxOwn {
@@ -993,7 +1040,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				return false, err
 			}
 		}
-		if err := recordOwnUndone(ctx, tx, s, u); err != nil {
+		if err := recordOwnUndone(ctx, tx, s, u, true); err != nil {
 			return false, err
 		}
 	}

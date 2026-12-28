@@ -61,4 +61,3 @@ func TestSettleRestoredKeepsOwnErasure(t *testing.T) {
 		})
 	}
 }
-
