@@ -1221,7 +1221,8 @@ the current database is then refused, and an older copy raised to them can use a
   that lost a fork ([§8.3](#83-concurrent-acl-edits)), an aborted attempt or
   somebody else, and MUST NOT be replaced. Only when they are byte for byte the
   device's own of an unpublished attempt, for recipients that all remain, may
-  that epoch be used, and only under the two conditions of the next point.
+  that epoch be used, and only under the conditions of "No attempt that left a
+  reader out" and "No key from before a raise" below.
   `key_checks` commits for every skipped epoch to the key of
   the lost branch if the device has it, else to one it has or creates. At most 64
   epochs are skipped; beyond that the change fails. Nothing that counts on the
@@ -1243,9 +1244,17 @@ the current database is then refused, and an older copy raised to them can use a
   updated on a device left out. An admin device with an app version from before
   this rule goes on giving the key to every reader, so the rule protects only once
   all admin devices are updated. Other devices do not know that an author kept a
-  key back. If the author uses the attempt again instead of skipping its epoch,
-  every reader gets the key
-  ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
+  key back ([ADR 0009](adr/0009-acl-fork-decision-and-skipped-epochs.md), section 5).
+- **No attempt that left a reader out.** For the same reason the author MUST NOT
+  use the files of an unpublished attempt again, but MUST skip its epoch, if they
+  may leave out a device its version removed. With the files the device stores the
+  number and hash of the ACL version the attempt follows. It uses them again only
+  if it knows that version and each device that could read `S` there and has no
+  file of the attempt can read `S` in the version followed now, but not in the new
+  one. From then on they count as an attempt of the version followed now. A device
+  that could not read `S` in the stored version, for example one admitted since, gets
+  the missing file. An attempt without a stored version, from an app version before
+  this rule, is never used again.
 - **Blocked epochs.** Anything but a directory in place of `keys/<S>/<e>`, for
   example a file or a link, makes epoch `e` occupied like a file in it. It is
   skipped, and nothing there is deleted or replaced. Key files of a **skipped**
@@ -3399,7 +3408,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 |---|---|
 | `sync_device` | Own `device_id`, key references, next `seq` per scope, local HLC |
 | `sync_club` | Pinned `club_id`, `root_sign_pub`, enrollment checkpoint with the floors already reached, highest accepted ACL version and hash; while joining: hash of the own join request, the secret nonce `n_N`, the fixed challenge `n_A` and whether the reveal was written ([ADR 0006](adr/0006-safety-code-commitment.md), section 7), the fixed checkpoint file (path, ciphertext hash, plaintext), the time the device first saw itself `active`, the time it fixed the file and the code attempts, after pinning the completion note's exact bytes and whether it was written and read back ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 8). On admin devices: per written checkpoint (table `sync_issued_checkpoints`) the pinned request hash, the device id, checkpoint id, encrypted file, code, time written, receipt mismatches and the time the code was first released (the code until the deadline of ADR 0005 section 3, the record until a valid completion note, or until the device is revoked in the warning cases); per pinned join request the request bytes and hash, `n_A`, the verified `n_N` and the wrong-code count (kept until the invite expires if the request vanished), and in each invite's own record its version and whether a challenge was issued, written atomically with the pinned request (ADR 0006, section 7) |
-| `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
+| `sync_key_files` | The exact wrapped key files of a new epoch this device wrote, per scope, epoch and recipient, until the ACL commits to the key, and the `key_checks` entry of the epoch that was current when the attempt was made, its base, with the number and hash of the ACL version the attempt follows (`base_acl_version`, `base_acl_hash`) ([§9](#9-scope-keys-and-epochs)); dropped by a restore |
 | `sync_spare_keys` | Wrapped scope keys a restore found no room for, because the replaced database holds another key of the same epoch, and whether each was a draft ([§8.4](#84-rollback-protection)) |
 | `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, the device itself where it kept the key of a skipped epoch back without such a record, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |

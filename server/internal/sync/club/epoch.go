@@ -61,12 +61,13 @@ func gainsRights(head *acl.Version, next *acl.ACL, s db.Scope) bool {
 // who knows its key by now, so it is not used if a device gains rights on s in
 // next (gained, see gainsRights), nor if one may have since: only while the
 // epoch the attempt was made under, its base, is the current one of head (ADR
-// 0011 section 2).
+// 0011 section 2). Nor is it used if the attempt may have kept the key from a
+// device on purpose (keptBack).
 //
-// lost are the known versions outside the chain. The keys and the exact
-// texts of the current epoch's files are stored before rotate returns the
-// files to write.
-func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s db.Scope, readers []string, gained bool, lost []*acl.Version) (jobs []keyJob, err error) {
+// versions are the known versions, lost those of them outside the chain. The
+// keys and the exact texts of the current epoch's files are stored before
+// rotate returns the files to write.
+func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s db.Scope, readers []string, gained bool, versions, lost []*acl.Version) (jobs []keyJob, err error) {
 	defer func() {
 		if err != nil {
 			wipeJobs(jobs)
@@ -83,7 +84,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	}
 	ids := append(slices.Clone(readers), layout.RootRecipient)
 	checks := slices.Clone(head.KeyChecks[s])
-	base := checks[head.Epochs[s]-1]
+	base := attemptBase{check: checks[head.Epochs[s]-1], version: head.ACL.Version, hash: head.Hash()}
 
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -98,7 +99,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if err != nil {
 			return jobs, err
 		}
-		texts, madeUnder, err := keyFiles(ctx, tx, s, e)
+		texts, madeOn, err := keyFiles(ctx, tx, s, e)
 		if err != nil {
 			return jobs, err
 		}
@@ -112,7 +113,7 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 		if len(occupied[e]) == 0 && !spareLost && (local.draft == nil || len(texts) > 0 && !c.lostDraft(lost, s, e, local.draft)) {
 			break
 		}
-		if !gained && madeUnder != "" && madeUnder == base {
+		if !gained && madeOn.check == base.check && !keptBack(versions, madeOn, head, s, texts, recipients) {
 			if own, err = c.ownAttempt(ctx, s, e, occupied[e], recipients, local.draft, texts, lost); err != nil {
 				return jobs, err
 			}
@@ -171,13 +172,19 @@ func (c *Club) rotate(ctx context.Context, head *acl.Version, next *acl.ACL, s d
 	if err != nil {
 		return jobs, err
 	}
+	// Files used again are now of an attempt that follows head, also if none
+	// is added. Whom the first attempt left out, head lets read (keptBack).
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_key_files SET base_acl_version = ?, base_acl_hash = ? WHERE scope = ? AND epoch = ?`,
+		base.version, base.hash, s, e); err != nil {
+		return jobs, err
+	}
 	for _, id := range ids {
 		if texts[id] == nil {
 			if texts[id], err = keys.Wrap(k, recipients[id]); err != nil {
 				return jobs, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_key_files (scope, epoch, recipient, wrapped, base) VALUES (?, ?, ?, ?, ?)`,
-				s, e, id, texts[id], base); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_key_files (scope, epoch, recipient, wrapped, base, base_acl_version, base_acl_hash) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				s, e, id, texts[id], base.check, base.version, base.hash); err != nil {
 				return jobs, err
 			}
 		}
@@ -294,9 +301,9 @@ func (c *Club) lostDraft(lost []*acl.Version, s db.Scope, e uint64, draft []byte
 
 // ownAttempt reports whether the files of epoch e are nothing but this
 // device's own of an attempt of which it knows no ACL version, for recipients
-// that all still get the key. texts are the stored ones. Known limit: that
-// version may have been published right before a crash and be gone from the
-// folder. Then a reader it removed gets its key too (ADR 0009, section 5).
+// that all still get the key. texts are the stored ones. That version may have
+// been published right before a crash and be gone from the folder, so rotate
+// also checks whom the attempt left out (keptBack).
 func (c *Club) ownAttempt(ctx context.Context, s db.Scope, e uint64, files []string, recipients map[string]string, draft []byte, texts map[string][]byte, lost []*acl.Version) (bool, error) {
 	if draft == nil || len(texts) == 0 {
 		return false, nil
@@ -427,25 +434,50 @@ func unwrapDraft(ctx context.Context, tx *sql.Tx, c *Club, s db.Scope, e uint64)
 }
 
 // keyFiles returns the stored texts of the key files of epoch e by recipient,
-// and their base: the key_checks entry of the epoch that was the current one
-// when the attempt was made. The base is "" unless every text has the same one;
-// texts from before migration 49 have none.
-func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (texts map[string][]byte, base string, err error) {
+// and what the attempt was made on. The latter is empty unless every text has
+// the same.
+func keyFiles(ctx context.Context, q queryer, s db.Scope, e uint64) (texts map[string][]byte, on attemptBase, err error) {
 	texts = map[string][]byte{}
-	bases := map[string]bool{}
-	err = scanAll(ctx, q, `SELECT recipient, wrapped, COALESCE(base, '') FROM sync_key_files WHERE scope = ? AND epoch = ?`, func(r scanner) error {
+	bases := map[attemptBase]bool{}
+	err = scanAll(ctx, q, `SELECT recipient, wrapped, COALESCE(base, ''), COALESCE(base_acl_version, 0), COALESCE(base_acl_hash, '')
+		FROM sync_key_files WHERE scope = ? AND epoch = ?`, func(r scanner) error {
 		var id string
 		var w []byte
-		if err := r.Scan(&id, &w, &base); err != nil {
+		if err := r.Scan(&id, &w, &on.check, &on.version, &on.hash); err != nil {
 			return err
 		}
-		texts[id], bases[base] = w, true
+		texts[id], bases[on] = w, true
 		return nil
 	}, s, e)
 	if len(bases) != 1 {
-		base = ""
+		on = attemptBase{}
 	}
-	return texts, base, err
+	return texts, on, err
+}
+
+// attemptBase is what an attempt to start an epoch of a scope was made on.
+type attemptBase struct {
+	// check is the key_checks entry of the epoch that was the current one;
+	// texts from before migration 49 have none.
+	check string
+	// version and hash are those of the ACL version the attempt followed last;
+	// texts from before migration 59 have none.
+	version uint64
+	hash    string
+}
+
+// keptBack reports whether the attempt with the stored texts, made on the
+// version on of versions, may have kept its key from a device on purpose: its
+// ACL version, unknown here, may have removed the device (ADR 0009, section 5).
+// That holds for a device without a text that could read s in that version, if
+// it gets the key now. If it is no reader in head either, the key is refused as
+// well: head takes the place of that version (rotate), and nothing would tell
+// later that the device was left out. Without a known version nobody can tell.
+func keptBack(versions []*acl.Version, on attemptBase, head *acl.Version, s db.Scope, texts map[string][]byte, recipients map[string]string) bool {
+	i := slices.IndexFunc(versions, func(v *acl.Version) bool { return v.ACL.Version == on.version && v.Hash() == on.hash })
+	return i < 0 || slices.ContainsFunc(versions[i].Readers(s), func(id string) bool {
+		return texts[id] == nil && (recipients[id] != "" || !head.Perm(id, s).CanRead())
+	})
 }
 
 // writeKeys writes the key files of jobs. A file of a new current epoch must

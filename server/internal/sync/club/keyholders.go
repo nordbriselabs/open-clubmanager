@@ -209,7 +209,7 @@ func (c *Club) startExtra(ctx context.Context, head *acl.Version, next *acl.ACL,
 			return err
 		}
 		x.tries++
-		jobs, err := c.rotate(ctx, head, next, x.scope, next.Readers(x.scope), false, lost)
+		jobs, err := c.rotate(ctx, head, next, x.scope, next.Readers(x.scope), false, versions, lost)
 		if err == nil {
 			wipeJobs(x.jobs)
 			x.jobs = jobs

@@ -240,6 +240,10 @@ func TestRepeatedRevocationAndBase(t *testing.T) {
 		{name: "one text without a base", sql: `UPDATE sync_key_files SET base = NULL WHERE recipient = 'root'`},
 		{name: "one text with another base", sql: `UPDATE sync_key_files SET base = 'sha256:other' WHERE recipient = 'root'`},
 		{name: "another base", sql: `UPDATE sync_key_files SET base = 'sha256:other'`},
+		{name: "no version, from before migration 59", sql: `UPDATE sync_key_files SET base_acl_version = NULL, base_acl_hash = NULL`},
+		{name: "one text without a version", sql: `UPDATE sync_key_files SET base_acl_version = NULL, base_acl_hash = NULL WHERE recipient = 'root'`},
+		{name: "a version nobody knows", sql: `UPDATE sync_key_files SET base_acl_hash = 'sha256:other'`},
+		{name: "another version number", sql: `UPDATE sync_key_files SET base_acl_version = base_acl_version + 1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newForkSetup(t)

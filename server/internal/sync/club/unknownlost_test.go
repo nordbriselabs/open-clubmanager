@@ -10,6 +10,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
 // These tests cover who gets a key this device drafted for a version it does
@@ -147,21 +148,141 @@ func TestDraftOfUnknownVersionWithoutReadRight(t *testing.T) {
 	s.noKeyFor(s.c, x, finance)
 }
 
-// If all recipients of the vanished version remain and its files are still
-// there, the next epoch uses its key as that of an aborted attempt, and c, which
-// it removed, gets it: a known limit (ADR 0009, section 5). a cannot tell c from
-// a device admitted since the attempt.
+// All recipients of the vanished version remain and its files are still there,
+// but c, which it removed, reads too. c could read in the version the attempt
+// was made on and got no file, so the key does not become a current one: the
+// epoch is skipped, and only the recipients of the attempt keep its key.
 func TestDraftOfUnknownVersionUsedAgain(t *testing.T) {
 	s, d, x := vanishedRevocation(t)
 	g := s.joins(s.a, "g")
-	if _, err := s.a.club.Revoke(ctx, g.dev.ID, nil, AcceptUnknown(db.Scopes...)); err != nil {
+	if err := s.revoked(s.a, g)(); err != nil {
+		t.Fatal(err)
+	}
+	head := s.a.club.Head()
+	if head.Epochs[core] != 3 || head.KeyChecks[core][1] != x.KeyChecks[core][1] {
+		t.Errorf("epoch %d, or the drafted key is not named", head.Epochs[core])
+	}
+	e := s.joins(s.a, "e")
+	for _, n := range []*node{s.c, g, e} {
+		s.noKeyFor(n, x, db.Scopes...)
+	}
+	for _, id := range []string{s.a.dev.ID, s.b.dev.ID, d.dev.ID, layout.RootRecipient} {
+		if _, err := s.mem.Get(ctx, layout.KeyPath(core, 2, id)); err != nil {
+			t.Errorf("no file of the drafted key for %s: %v", id, err)
+		}
+	}
+	s.currentKey([]*node{s.a, s.c, d, e}, g) // b follows x
+}
+
+// Repeating the vanished revocation uses its key again, also for a device
+// admitted since, which could not read when the attempt was made (ADR 0011).
+func TestDraftOfUnknownVersionForLaterReader(t *testing.T) {
+	s, d, x := vanishedRevocation(t)
+	e := s.joins(s.a, "e")
+	if err := s.revoked(s.a, s.c)(); err != nil {
 		t.Fatal(err)
 	}
 	head := s.a.club.Head()
 	if head.Epochs[core] != 2 || head.KeyChecks[core][1] != x.KeyChecks[core][1] {
-		t.Error("the documented limit no longer holds, adapt ADR 0009, section 5")
+		t.Fatalf("epoch %d, or not the key of the attempt", head.Epochs[core])
 	}
-	s.currentKey([]*node{s.a, s.c, d}, g) // b follows x
+	s.noKeyFor(s.c, x, db.Scopes...)
+	s.currentKey([]*node{s.a, d, e}, s.c)
+}
+
+// withoutRole returns the change that takes every right from the devices.
+func (s *forkSetup) withoutRole(n *node, from ...*node) func() error {
+	return func() error {
+		n.club.mu.Lock()
+		defer n.club.mu.Unlock()
+		_, err := n.club.mutate(ctx, nil, "", nil, func(next *acl.ACL) error {
+			next.Roles["none"] = acl.Role{}
+			for _, d := range from {
+				next.Device(d.dev.ID).Role = "none"
+			}
+			return nil
+		})
+		return err
+	}
+}
+
+// An attempt that is used again is an attempt of the version it follows then:
+// a device admitted between the two that the second one left out gets no key,
+// though the second one wrote no new file.
+func TestAttemptUsedAgainFollowsLaterVersion(t *testing.T) {
+	s := newForkSetup(t)
+	key := s.aborted(s.a, core, 2, s.revoked(s.a, s.c))
+	e := s.joins(s.a, "e")
+	if again := s.aborted(s.a, core, 2, s.withoutRole(s.a, s.c, e)); !bytes.Equal(key, again) {
+		t.Fatal("setup: the attempt was not used again")
+	}
+	if err := s.revoked(s.a, s.c)(); err != nil {
+		t.Fatal(err)
+	}
+	s.wantEpoch(s.a.club.Head(), core, 3, key, false)
+	s.currentKey([]*node{s.a, s.b, e}, s.c)
+	if s.a.club.Head().KeyChecks[core][1] != keys.Check(core, 2, key) {
+		t.Fatal("setup: the skipped epoch names another key")
+	}
+	if _, err := s.mem.Get(ctx, layout.KeyPath(core, 2, e.dev.ID)); !errors.Is(err, transport.ErrNotExist) {
+		t.Errorf("e got a file of the skipped key: %v", err)
+	}
+}
+
+// The attempt left out e, which only the losing branch admitted. The chosen
+// branch needs a new epoch because e may have the current key (ADR 0012). It
+// does not list e, so with the files used again nothing would tell any more
+// that the key was kept from e: they are not.
+func TestAttemptLeftOutReaderOfLosingBranch(t *testing.T) {
+	s := newForkSetup(t)
+	e := s.joins(s.a, "e")
+	key := s.aborted(s.a, core, 2, s.revoked(s.a, e))
+	rival := s.signed(s.c, s.base, 7, nil)
+	s.publish(rival)
+	s.a.refresh()
+	v := s.a.recover(s.kit, rival.Hash())
+	if v.Device(e.dev.ID) != nil {
+		t.Fatal("setup: e is on the chosen branch")
+	}
+	s.wantEpoch(v, core, 3, key, false)
+	s.currentKey([]*node{s.a, s.b, s.c})
+}
+
+// If the version an attempt is made on cannot be stored, no version is
+// published, neither by the first attempt nor when its files are used again.
+func TestAttemptVersionNotStored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trigger string
+		again   bool
+	}{
+		"first attempt": {trigger: `BEFORE INSERT ON sync_key_files WHEN NEW.base_acl_hash IS NOT NULL`},
+		"used again":    {trigger: `BEFORE UPDATE OF base_acl_hash ON sync_key_files`, again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newForkSetup(t)
+			if tc.again {
+				s.aborted(s.a, core, 2, s.revoked(s.a, s.c))
+			}
+			if _, err := s.a.conn.Exec(`CREATE TRIGGER no_version ` + tc.trigger + ` BEGIN SELECT RAISE(ABORT, 'no version'); END`); err != nil {
+				t.Fatal(err)
+			}
+			files := s.snapshotOf("")
+			if err := s.revoked(s.a, s.c)(); err == nil || !strings.Contains(err.Error(), "no version") {
+				t.Fatalf("revocation: %v", err)
+			}
+			s.unchanged(files)
+			if s.a.refresh(); s.a.club.Head().Sum != s.base.Sum {
+				t.Fatal("a version was published")
+			}
+			if _, err := s.a.conn.Exec(`DROP TRIGGER no_version`); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.revoked(s.a, s.c)(); err != nil {
+				t.Fatal(err)
+			}
+			s.currentKey([]*node{s.a, s.b}, s.c)
+		})
+	}
 }
 
 // A key that is new when its epoch is skipped goes to every reader, also when

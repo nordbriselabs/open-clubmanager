@@ -45,7 +45,7 @@ in it. The stricter section 2 below came out of the review and was not run.
 | 2 | Coach to treasurer is different: the coach cannot read `finance`, has no key, and its prepared segment is void today (`wrong_key`). It counts if another reader gave it the key before. | tested |
 | 3 | **The planned rule misses rights that come from `admin`.** A secretary has `rw` on `members.core` already. When it becomes a board member, that scope would get no new epoch. A purge prepared before then counts (with the purge gate open), and a prepared snapshot of the scope is usable. | tested |
 | 4 | **The planned rule fails after an aborted attempt.** `rotate` uses the files of an own attempt again if all recipients remain. The raised device may have read its key file since that attempt. A segment prepared with it counts, whether the aborted change was the raise or the revocation of somebody else. | tested |
-| 4a | **It is not enough to look at who got a file in that attempt.** `ownAttempt` allows new recipients, and `rotate` then only adds the missing file. So a raised device without a stored file there may know the key all the same: another reader passed it on, or the device made the attempt itself for a scope its role may not read, and now raises itself with the kit. | read |
+| 4a | **It is not enough to look at who got a file in that attempt.** `ownAttempt` allows new recipients, and `rotate` then only adds the missing file. So a raised device without a stored file there may know the key all the same: another reader passed it on, or the device made the attempt itself for a scope its role may not read, and now raises itself with the kit. **Since #765** new recipients are only devices that could not read the scope in the version the attempt was made on (section 2). | read |
 | 4b | **An attempt from before the raise may also be used after it**, by a later revocation, if it lies in a higher epoch than the raise got. `rotate` does not look at when an attempt was made. The epoch number alone does not tell either: after a fork the current epoch may have the same number on both branches and be from a raise only on one. | read |
 | 5 | A segment whose epoch is not the one of the named version is void **before** the key is looked up. The stream goes on, also on a device without any key of that epoch. | tested |
 | 6 | A segment that names the right epoch waits on a device that has no key for it yet. With the key it is void if the key does not open it, and the stream goes on. | tested |
@@ -115,6 +115,16 @@ bound to the epoch it was made under:
   there, else used with a new key.
 - Texts without a base, stored by an app from before this rule, are never used
   again.
+
+**No attempt that left a reader out (addendum, #765).** The version of an attempt
+may have been published right before a crash and be gone from the folder. The base
+does not tell whom it removed. So the device also stores the number and hash of the
+version the attempt follows, and `rotate` MUST NOT use the attempt again if a device
+that could read `S` in that version has no text and is a reader now. Devices
+admitted since the attempt, or that could not read `S` then, still get the missing
+file. Texts without such a version, from before migration 59, are never used again.
+Reasons and details: [ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md),
+section 5.
 
 Why this is enough (read in the code, not run):
 
