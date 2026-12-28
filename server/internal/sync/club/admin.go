@@ -175,7 +175,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 			}
 		}
 		if needed {
-			rotated, err := c.rotate(ctx, head, next, s, after, gained, others)
+			rotated, err := c.rotate(ctx, head, next, s, after, gained, versions, others)
 			if err != nil {
 				return nil, keyEntryError(err)
 			}

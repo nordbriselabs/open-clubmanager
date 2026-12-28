@@ -391,6 +391,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	58: {
 		{table: "sync_spare_keys", set: map[string]any{"scope": "members.core", "epoch": 2, "wrapped": []byte("wrapped"), "draft": 1}},
 	},
+	59: {
+		{table: "sync_key_files", set: map[string]any{"scope": "finance", "epoch": 4, "recipient": "root", "wrapped": []byte("key-file"), "base": "sha256:base", "base_acl_version": 4, "base_acl_hash": "sha256:acl"}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops

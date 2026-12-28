@@ -50,7 +50,8 @@ status.
 - Exception: files that are byte for byte this device's own, of an attempt that
   never became an ACL version, are used again if all their recipients still get
   the key. [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md),
-  section 2, narrows this exception.
+  section 2, narrows this exception, and so does section 5: the attempt must not
+  have left out a device that gets the key now (#765).
 - Every **skipped epoch** gets an entry in `key_checks`: for the key of the lost
   branch if the device has it and a known version of that branch commits to it,
   else for one it has from an aborted attempt or creates. Free paths under the epoch are
@@ -269,11 +270,26 @@ wrong branch for good. They wait closed, and only joining again helped.
     that it otherwise gave the key to a reader it admitted later.
   - **What remains of this:** another device with the key does not know that it
     was kept back and gives it to a reader it admits later; so does the recovery
-    kit. If all recipients of the attempt are still readers and its files are
-    unchanged, the epoch is not skipped but used with that key (section 2), and
-    the device the lost version removed gets it as well; a test shows it. The
-    author cannot tell that device from one admitted since the attempt, for which
+    kit.
+  - **The attempt is not used again either (addendum, #765).** If all its
+    recipients were still readers and its files unchanged, the epoch was not
+    skipped but used with that key (section 2), and the device the lost version had
+    removed got it as well; a test showed it. The author could not tell that device
+    from one admitted since the attempt, for which
     [ADR 0011](0011-new-epoch-when-a-device-gains-write-rights.md) allows this.
+    - So the device stores with the texts of an attempt the number and hash of the
+      ACL version it follows (`sync_key_files.base_acl_version`, `base_acl_hash`).
+      If a reader could already read the scope in that version and has no text,
+      the attempt left it out, and the epoch is skipped as above. A reader that
+      could not is new and gets the key.
+    - An attempt used again counts from then on as one of the version it follows
+      now. A device admitted in between may be the one it leaves out. To forget
+      nobody left out before, it is used again only if each such device can still
+      read the scope in the version followed now. That fails only after a change
+      of branch.
+    - Without a stored version, as in rows from before migration 59, or with one
+      that is not known any more, the attempt is never used again. That costs at
+      most one skipped epoch per attempt. A restore drops the texts of all attempts anyway.
   - **What remains:** a device admitted or removed later on the lost branch also
     counts as no reader there. If its key file is deleted from the folder *and* it
     lost its own copy, nobody writes the file again when an epoch is skipped. The
