@@ -676,16 +676,13 @@ In detail (issue #497):
     whole change goes back, in place of an entry that waits with less of it. Of a
     change in several void segments the copy with the most columns goes back. The
     next segments carry the changes; a device ignores the columns it has already.
-    One exception, after a restore: if the history lacks the change, or the own
-    segment that counts and holds its rest, and the device had erased the row
-    itself, which was undone (`sync_undone_purges`, `own = 1`), the same HLC is
-    enough, since the missing columns may be the ones the person had erased
-    (below). They are lost on the device too: the scope is rebuilt in the same
-    transaction. **Limits:** the exception depends on that note, and on a rest that
-    an own segment that counts, or the outbox, holds. Without them the whole change
-    goes out once more after a restore, and also without a restore if the segment
-    with the rest becomes void too. So it does while a purge that counts is not
-    applied again after the restore, for example because somebody withholds its
+    One exception: values the person had erased before the change was sent, with a
+    purge that was never sent, are not sent again ("Final erasures never sent").
+    For a note of such a purge from before the device stored whether it was sent, the
+    exception is narrower: after a restore, if the history lacks the change, or the
+    own segment that counts and holds its rest, the same HLC is enough.
+    **Limit:** the whole change goes out once more after a restore while a purge that
+    counts is not applied again, for example because somebody withholds its
     file. It is encrypted as every change, and the purge erases it again on every
     device that has it. Values a
     purge that counts erased stay erased, also while that purge waits for its row
@@ -803,12 +800,29 @@ In detail (issue #497):
     is rebuilt without it, in one transaction. Leaving it applied would be no way
     out: snapshots of an admin device carry its mark to the others, the row would
     ignore every later change of others on this device alone, and nobody could
-    repeat the deletion there. Other waiting changes of the row are sent without
-    the values the purge took, including those taken back from a void segment:
-    nobody has these under the selected chain, and the user wanted them erased. The
-    values themselves are lost. While the scope cannot be rebuilt, or a value the
-    purge took from the history cannot be read back, the purge stays applied on the
-    device, the scope is incomplete and no snapshot of it is written, but the purge
+    repeat the deletion there. Other changes of the row made before the purge and
+    still waiting are sent without the values it took, including those taken back from
+    a void segment: nobody has these under the selected chain, and the user wanted
+    them erased. The values themselves are lost. That stays so for good
+    (issue #829): the device notes the HLC of each of these changes
+    (`sync_erased_changes`), already when the purge takes values out of the outbox,
+    and that the purge was never sent (`sync_undone_purges`, `sent = 0`). It MUST NOT
+    send more of a change noted like that than the purge had left, whether the change
+    comes from the history, a void segment or the outbox of a backup; if nothing is
+    left, nothing is sent. If the local data, the history or the outbox holds more,
+    as after a restore, the device removes it with a rebuild in the same transaction,
+    so that all devices end up with the same data. Until that is possible the change
+    waits and the scope is incomplete. An own segment with the whole change that
+    counts again after another change of branch is read as usual. Changes of other
+    rows, and later ones of the same row, are not affected. If the purge itself was in
+    an own segment (`sent = 1`), a void one as a rule, none of this holds: the values
+    come back, and the changes go out in full. That is the case too if a backup brings
+    such a purge back in its outbox. While an own segment that the history lacks cannot
+    be read, it is not known which of the two holds, and the purge waits as below.
+    Limit: a purge that waits is dropped by restoring a backup from before it. If it
+    was not undone and noted by then, the values the backup has are sent. While the
+    scope cannot be rebuilt, or a value the purge took from the history cannot be read
+    back, the purge stays applied on the device, the scope is incomplete and no snapshot of it is written, but the purge
     is not sent and holds neither the own stream nor other changes up.
   - **Changes taken back while a purge counts.** A change goes back into the
     outbox without the columns of a purge applied on the device, also of an own
@@ -980,7 +994,12 @@ blocked. Purges of the replaced database
 a backup never brings erased values back. The other way round, a purge either
 database has noted as not counting stays noted with its HLC, also in marks kept
 from an earlier restore, and is not sent if the backup still holds it
-([§8.3](#83-concurrent-acl-edits), "Deletions to repeat"). If the replaced database's purges
+([§8.3](#83-concurrent-acl-edits), "Deletions to repeat"). With the note go whether
+the purge was ever sent and the HLCs of the changes it took values from before they
+were sent. So values the person erased do not reach anybody through the backup either
+("Final erasures never sent"). Marks of an app version without these details stay
+readable. A switch to a blocked database that stays blocked adds the notes to it and
+to the marks it keeps. If the replaced database's purges
 are readable but applying them fails, the restore is refused. If its state
 is unknown or unreadable, the blocking path below applies and the app warns
 that erased values may be back in the restored data. Own files the backup
@@ -3480,7 +3499,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
 | `sync_history` | Applied ops with author, for the change history and audit view |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
-| `sync_undone_purges` | Per final erasure of a row that did not count on a lost branch of the ACL, or was not sent before the device lost the right to ([§8.3](#83-concurrent-acl-edits)): table, pk, HLC of an own one (empty if not known), scope, whether this device made it, and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
+| `sync_undone_purges` | Per final erasure of a row that did not count on a lost branch of the ACL, or was not sent before the device lost the right to ([§8.3](#83-concurrent-acl-edits)): table, pk, HLC of an own one (empty if not known), scope, whether this device made it, whether one of its segments held it (empty if not known), and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
+| `sync_erased_changes` | Per own final erasure and change of the row made before it: table, pk and the HLCs of both, if the erasure took values from the change before that was sent ([§8.3](#83-concurrent-acl-edits)). While the erasure is noted as never sent, the change goes out only without these values; kept from both databases by a restore; never a value |
 | `sync_rebuild_marks` | Per scope being rebuilt from a snapshot: this device's `["*"]` purge marks (table, pk, clock) and its last verified state, written before the rebuild resets anything and removed after the snapshot's marks were compared with it ([§15.1](#151-snapshots)); ids and clocks only |
 | `sync_rebuild_pending` | Per scope whose rebuild after a revocation is still pending ([§17.4](#174-revoking-a-device)): the revoked device and its cutoff that invalidated it, the reason of the last attempt and whether it carried a security warning; also per scope pending only because the device left a branch of the ACL ([§8.3](#83-concurrent-acl-edits)), with the author of the stream or base concerned; and, apart from the cause, whether the data of the scope is still unchecked under the selected chain, so that nothing is written there; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_checkpoint_floors` | The floors of the pinned enrollment checkpoint that `sync_club` refers to, per scope and stream: floor `seq` and hash as every check uses them, the base's frontier for the stream, whether the floor is reached and whether a fork of the stream's device was seen at it, and whether the segment after the pinned snapshot's frontier forks from its header, with the snapshot author ([§13.1](#131-discovery)); a scope with a floor not reached is incomplete; a restore never marks a floor reached that the replaced database had not, and keeps a fork seen at it and a fork after the pinned snapshot ([§8.4](#84-rollback-protection)) |

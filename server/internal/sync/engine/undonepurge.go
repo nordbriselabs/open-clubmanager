@@ -28,6 +28,10 @@ import (
 // entry from before migration 60 has none. It stands for each own erasure of the row
 // that comes back from a void segment (ownNotes.covers) or with the outbox of a backup
 // (club.CarryOverSyncState), but not for one confirmed later.
+//
+// The note of an own erasure also tells whether one of this device's segments held it.
+// If none did, the values it took from changes that were not sent stay lost, for good
+// (sync_erased_changes, unsentpurge.go).
 
 // UndonePurge is a row whose final erasure did not count, or was not sent and never
 // will be: table and key, never a value.
@@ -118,20 +122,22 @@ func recordUndone(ctx context.Context, tx *sql.Tx, u UndonePurge) error {
 }
 
 // recordOwnUndone notes this device's own final erasure purge of scope s, which is
-// never sent from now on.
-func recordOwnUndone(ctx context.Context, tx *sql.Tx, s db.Scope, purge op.Op) error {
+// never sent from now on. sent tells whether one of its segments holds it. An older note
+// that does not tell keeps that open unless one does.
+func recordOwnUndone(ctx context.Context, tx *sql.Tx, s db.Scope, purge op.Op, sent bool) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own) VALUES (?, ?, ?, ?, 1)
-		 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = 1`, purge.T, op.EncodePK(purge.PK), purge.HLC, s)
+		`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, sent) VALUES (?, ?, ?, ?, 1, ?)
+		 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = 1, sent = CASE excluded.sent WHEN 1 THEN 1 ELSE sent END`,
+		purge.T, op.EncodePK(purge.PK), purge.HLC, s, sent)
 	return err
 }
 
 // ownNotes are the own erasures in sync_undone_purges, by table, key and HLC. That is
-// "" if it is not known which one it was.
-type ownNotes map[[3]string]bool
+// "" if it is not known which one it was. The value is the column sent.
+type ownNotes map[[3]string]sql.NullBool
 
 func readOwnNotes(ctx context.Context, q rowsQuerier) (ownNotes, error) {
-	rows, err := q.QueryContext(ctx, `SELECT tbl, pk, hlc FROM sync_undone_purges WHERE own = 1`)
+	rows, err := q.QueryContext(ctx, `SELECT tbl, pk, hlc, sent FROM sync_undone_purges WHERE own = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -139,30 +145,39 @@ func readOwnNotes(ctx context.Context, q rowsQuerier) (ownNotes, error) {
 	out := ownNotes{}
 	for rows.Next() {
 		var k [3]string
-		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+		var sent sql.NullBool
+		if err := rows.Scan(&k[0], &k[1], &k[2], &sent); err != nil {
 			return nil, err
 		}
-		out[k] = true
+		out[k] = sent
 	}
 	return out, rows.Err()
 }
 
 // names reports whether the final erasure purge itself is noted.
 func (n ownNotes) names(purge op.Op) bool {
+	_, ok := n[[3]string{purge.T, op.EncodePK(purge.PK), purge.HLC}]
+	return ok
+}
+
+// sent returns what the note of purge tells of whether it was in a segment.
+func (n ownNotes) sent(purge op.Op) sql.NullBool {
 	return n[[3]string{purge.T, op.EncodePK(purge.PK), purge.HLC}]
 }
 
 // covers reports whether purge, which was in a void segment, is noted or may be: a
 // note may not tell which erasure of the row it was.
 func (n ownNotes) covers(purge op.Op) bool {
-	return n.names(purge) || n[[3]string{purge.T, op.EncodePK(purge.PK), ""}]
+	_, ok := n[[3]string{purge.T, op.EncodePK(purge.PK), ""}]
+	return ok || n.names(purge)
 }
 
 // undoneOwn reports whether the row of o is noted as one this device erased for
-// good itself, and that erasure was undone.
+// good itself, and that erasure was undone, by a note that does not tell whether it was
+// sent (from before migration 61). With the others sync_erased_changes tells.
 func undoneOwn(ctx context.Context, tx *sql.Tx, o op.Op) (bool, error) {
 	var found bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_undone_purges WHERE tbl = ? AND pk = ? AND own = 1)`,
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_undone_purges WHERE tbl = ? AND pk = ? AND own = 1 AND sent IS NULL)`,
 		o.T, op.EncodePK(o.PK)).Scan(&found)
 	return found, err
 }

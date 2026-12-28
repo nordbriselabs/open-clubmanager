@@ -208,6 +208,12 @@ type markUndone struct {
 	Scope   string `json:"scope"`
 	Own     bool   `json:"own,omitempty"`
 	NotedAt string `json:"noted_at"`
+	// Sent is whether a segment of this device held it, or nil if not known, as in
+	// marks of older app versions.
+	Sent *bool `json:"sent,omitempty"`
+	// Changes are the HLCs of the changes it took values from before they were sent
+	// (sync_erased_changes); absent in marks of older app versions.
+	Changes []string `json:"changes,omitempty"`
 }
 
 type markStream struct {
@@ -388,15 +394,8 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
 	}
-	if err := scanAll(ctx, q, `SELECT tbl, pk, hlc, scope, own, noted_at FROM sync_undone_purges ORDER BY tbl, pk, hlc`, func(r scanner) error {
-		var u markUndone
-		if err := r.Scan(&u.Table, &u.PK, &u.HLC, &u.Scope, &u.Own, &u.NotedAt); err != nil {
-			return err
-		}
-		m.Undone = append(m.Undone, u)
-		return nil
-	}); err != nil {
-		return nil, "", fmt.Errorf("club: read undone erasures: %w", err)
+	if m.Undone, err = readUndone(ctx, q); err != nil {
+		return nil, "", err
 	}
 	if err := scanAll(ctx, q,
 		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed FROM sync_streams WHERE device_id = ? ORDER BY scope`,
@@ -508,6 +507,31 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", fmt.Errorf("club: read issued checkpoints: %w", err)
 	}
 	return m, blocked.String, nil
+}
+
+// readUndone returns the final erasures noted as not counting, with the changes they
+// took values from before they were sent.
+func readUndone(ctx context.Context, q queryer) ([]markUndone, error) {
+	var out []markUndone
+	err := scanAll(ctx, q,
+		`SELECT tbl, pk, hlc, scope, own, noted_at, sent, (SELECT json_group_array(c.hlc) FROM sync_erased_changes c
+		   WHERE c.tbl = u.tbl AND c.pk = u.pk AND c.purge_hlc = u.hlc)
+		 FROM sync_undone_purges u ORDER BY tbl, pk, hlc`, func(r scanner) error {
+			var u markUndone
+			var changes string
+			if err := r.Scan(&u.Table, &u.PK, &u.HLC, &u.Scope, &u.Own, &u.NotedAt, &u.Sent, &changes); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(changes), &u.Changes); err != nil {
+				return err
+			}
+			out = append(out, u)
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("club: read undone erasures: %w", err)
+	}
+	return out, nil
 }
 
 var errMarksUnreadable = errors.New("remembered marks are unreadable")
@@ -751,7 +775,12 @@ func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 
 // applyUndone keeps the final erasures noted as not counting (§8.3) of both
 // databases: a deletion to repeat is named until that is done, and an own erasure
-// noted in one of them is never sent, also if the backup still holds it.
+// noted in one of them is never sent, also if the backup still holds it. So are the
+// changes such an erasure took values from before they were sent: the backup may still
+// have these values.
+//
+// If only one of the two knows whether an erasure was sent, that it was is certain, and
+// else it stays open.
 //
 // An own note that does not tell which erasure it was (migration 60) stands for all of
 // the row that wait in the outbox of the backup. These are noted by their clock here,
@@ -759,10 +788,18 @@ func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 func applyUndone(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 	for _, u := range trusted.Undone {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, noted_at) VALUES (?, ?, ?, ?, ?, ?)
-			 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = MAX(own, excluded.own), noted_at = MIN(noted_at, excluded.noted_at)`,
-			u.Table, u.PK, u.HLC, u.Scope, u.Own, u.NotedAt); err != nil {
+			`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, noted_at, sent) VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = MAX(own, excluded.own), noted_at = MIN(noted_at, excluded.noted_at),
+			   sent = CASE WHEN sent = 1 OR excluded.sent = 1 THEN 1 WHEN sent = 0 AND excluded.sent = 0 THEN 0 END`,
+			u.Table, u.PK, u.HLC, u.Scope, u.Own, u.NotedAt, u.Sent); err != nil {
 			return err
+		}
+		for _, change := range u.Changes {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO sync_erased_changes (tbl, pk, purge_hlc, hlc) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				u.Table, u.PK, u.HLC, change); err != nil {
+				return err
+			}
 		}
 	}
 	_, err := tx.ExecContext(ctx,

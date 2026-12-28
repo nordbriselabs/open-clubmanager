@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -68,6 +69,9 @@ func CarryOverSwitched(ctx context.Context, conn *sql.DB, prev *PreviousSyncStat
 				if err := raiseClock(ctx, tx, prev.HLC); err != nil {
 					return err
 				}
+				if err := keepNotes(ctx, tx, prev.Trusted); err != nil {
+					return err
+				}
 				return markAllUnread(ctx, tx)
 			}
 		}
@@ -106,6 +110,30 @@ func keepsBlock(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) (bool, e
 		return true, nil
 	}
 	return false, fmt.Errorf("%w (remembered marks)", ErrSwitchUnsafe)
+}
+
+// keepNotes takes the final erasures noted in trusted (applyUndone) over into a chosen
+// database that stays blocked, and into the marks it remembers. Which marks are ahead
+// does not show who noted an erasure: noting one moves no position.
+func keepNotes(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	if len(trusted.Undone) == 0 {
+		return nil
+	}
+	kept, err := readRemembered(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := applyUndone(ctx, tx, trusted); err != nil {
+		return err
+	}
+	// If the two tell different things about an erasure, both stay there: applyUndone
+	// puts them together.
+	for _, u := range trusted.Undone {
+		if !slices.ContainsFunc(kept.Undone, func(k markUndone) bool { return reflect.DeepEqual(k, u) }) {
+			kept.Undone = append(kept.Undone, u)
+		}
+	}
+	return remember(ctx, tx, kept)
 }
 
 // raiseRemembered replaces the marks the chosen database remembers by the
