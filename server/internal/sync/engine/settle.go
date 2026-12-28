@@ -30,10 +30,10 @@ import (
 // Changes with a clock epoch the selected chain does not give them, in the
 // history or still waiting in the outbox, get the right one in the transaction
 // that rebuilds their scope (settleEpochs). So does a scope with a final erasure
-// in a void segment, if this device is no admin any more or its history lacks the
-// erasure: it is undone and never sent (undonepurge.go). The same goes for one that
-// waits in the outbox, if this device was no admin at some time since it was
-// confirmed (unsentpurge.go).
+// in a void segment, if this device is no admin any more, its history lacks the
+// erasure or it was noted before: it is undone and never sent (undonepurge.go). The
+// same goes for one that waits in the outbox, if it was noted before or this device
+// was no admin at some time since it was confirmed (unsentpurge.go).
 //
 // Not settled yet, and left exactly as they were (their changes stay in the
 // local data and the history, new changes are sent once the data of the scope
@@ -428,7 +428,7 @@ type ownStream struct {
 	files  ownFiles
 	// readable: files holds all that takeBack needs.
 	readable bool
-	// erased: fileOnlyApplied.
+	// erased: fileOnlyApplied, or notedInHistory.
 	erased bool
 	// loses: takeBack returned errLosesColumns.
 	loses bool
@@ -458,9 +458,31 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 		if o.readable, err = e.hasBase(ctx, s); err != nil {
 			return nil, err
 		}
-		o.erased, err = e.fileOnlyApplied(ctx, s, o.files)
+		if o.erased, err = e.fileOnlyApplied(ctx, s, o.files); err != nil {
+			return nil, err
+		}
+	}
+	if !o.erased {
+		o.erased, err = e.notedInHistory(ctx, s, o.check.voids)
 	}
 	return o, err
+}
+
+// notedInHistory reports whether the history holds a final erasure of a void segment
+// that was noted before: a backup brought it back. takeBack does not send it again,
+// also on an admin device, so it has to be undone here.
+func (e *Engine) notedInHistory(ctx context.Context, s db.Scope, voids []voidSegment) (bool, error) {
+	for _, v := range voids {
+		var found bool
+		err := e.DB.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM sync_history h JOIN sync_undone_purges u ON u.tbl = h.tbl AND u.pk = h.pk AND u.own = 1 AND u.hlc IN ('', h.hlc)
+			 WHERE h.device_id = ? AND h.scope = ? AND h.seq = ? AND CASE WHEN json_valid(h.op) THEN json_extract(h.op, '$.purge') IS NOT NULL END)`,
+			e.self(), s, v.seq).Scan(&found)
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
 }
 
 // fileOnlyApplied reports whether the local data still has a final erasure
@@ -468,6 +490,8 @@ func (e *Engine) checkOwn(ctx context.Context, chain []*acl.Version, s db.Scope)
 // not send it again, so it has to be undone here too. The history can lack it
 // while the data has it: settling removed it there for a copy in a segment that
 // counted then, and that one was not read back before the next change of branch.
+// Or a backup from before it was sent has it in the outbox. That changes nothing
+// if it was noted since, as it must not go out from there either.
 func (e *Engine) fileOnlyApplied(ctx context.Context, s db.Scope, files ownFiles) (bool, error) {
 	for seq, c := range files.lacking {
 		for _, o := range c.ops {
@@ -479,7 +503,8 @@ func (e *Engine) fileOnlyApplied(ctx context.Context, s db.Scope, files ownFiles
 				`SELECT (EXISTS (SELECT 1 FROM sync_field_clock WHERE tbl = ?1 AND pk = ?2 AND purged = 1 AND hlc = ?3 AND device_id = ?4)
 				     OR EXISTS (SELECT 1 FROM sync_pending WHERE scope = ?5 AND hlc = ?3 AND device_id = ?4))
 				   AND NOT EXISTS (SELECT 1 FROM sync_history WHERE scope = ?5 AND hlc = ?3 AND device_id = ?4)
-				   AND NOT EXISTS (SELECT 1 FROM sync_outbox WHERE scope = ?5 AND hlc = ?3)
+				   AND (NOT EXISTS (SELECT 1 FROM sync_outbox WHERE scope = ?5 AND hlc = ?3)
+				     OR EXISTS (SELECT 1 FROM sync_undone_purges WHERE tbl = ?1 AND pk = ?2 AND hlc = ?3 AND own = 1))
 				   AND EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ?4 AND scope = ?5 AND settled_seq < ?6)`,
 				o.T, op.EncodePK(o.PK), o.HLC, e.self(), s, seq).Scan(&found)
 			if err != nil || found {
@@ -696,10 +721,11 @@ func (e *Engine) ownFiles(ctx context.Context, chain []*acl.Version, s db.Scope,
 // purge reduces later.
 //
 // A final erasure this device may not send any more is removed as well, and
-// recorded (recordUndone). So is one the history lacks, also on an admin device:
+// recorded (recordOwnUndone). So is one the history lacks, also on an admin device:
 // it may have been only noted before, and settled_seq is lower again while a
 // segment that counts is not read back (settleIn). Whoever can write to the
-// folder can prolong that, so it is never sent without a new confirmation.
+// folder can prolong that, so it is never sent without a new confirmation. Nor is
+// one that is noted and that a backup brought back, in the history or in the outbox.
 // Nothing of it is applied here. If it had been (undoesPurge), the rebuild the
 // caller does brings the erased values back and completes the changes of the row.
 // Those of a change that was not sent before the erasure are lost.
@@ -802,6 +828,10 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 	if err != nil {
 		return false, err
 	}
+	notes, err := readOwnNotes(ctx, tx)
+	if err != nil {
+		return false, err
+	}
 	waits := map[string]outboxEntry{}
 	known := sentColumns{}
 	for _, en := range entries {
@@ -809,7 +839,8 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 			continue
 		}
 		waits[en.op.HLC] = en
-		if en.taken != replica.OutboxEmpty {
+		// An erasure noted before is not sent from the outbox either.
+		if en.taken != replica.OutboxEmpty && (en.op.Purge == nil || !notes.names(en.op)) {
 			known.add(en.op)
 		}
 	}
@@ -871,7 +902,7 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 				continue
 			}
 		}
-		if ch.op.Purge != nil && (ch.fileOnly || !head.IsAdmin(self)) {
+		if ch.op.Purge != nil && (ch.fileOnly || !head.IsAdmin(self) || notes.covers(ch.op)) {
 			undone = append(undone, ch.op)
 			continue
 		}
@@ -957,7 +988,12 @@ func (e *Engine) takeBack(ctx context.Context, tx *sql.Tx, chain []*acl.Version,
 		return false, err
 	}
 	for _, u := range undone {
-		if err := recordUndone(ctx, tx, UndonePurge{Table: u.T, PK: op.EncodePK(u.PK), Scope: s, Own: true}); err != nil {
+		if old, ok := waits[u.HLC]; ok {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sync_outbox WHERE seq = ?`, old.id); err != nil {
+				return false, err
+			}
+		}
+		if err := recordOwnUndone(ctx, tx, s, u); err != nil {
 			return false, err
 		}
 	}

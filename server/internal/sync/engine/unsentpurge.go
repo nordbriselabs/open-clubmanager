@@ -7,7 +7,6 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
-	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
@@ -25,6 +24,11 @@ import (
 // So it also holds for a backup from before the loss, and while the rebuild has to
 // wait. Nor does it follow from a comparison of times: the clock of the device may
 // have been changed in between.
+//
+// An erasure this device had noted already (undonepurge.go) is never sent either: a
+// backup from before has it in the outbox once more, maybe with a confirmation that is
+// not spent. If a void segment holds it too, takeBack undoes it, so that the changes
+// sent before it come back in full.
 
 // readMarkedOutbox is readOutbox with outboxEntry.spent set.
 func readMarkedOutbox(ctx context.Context, q rowsQuerier, chain []*acl.Version, self string) ([]outboxEntry, error) {
@@ -36,8 +40,12 @@ func readMarkedOutbox(ctx context.Context, q rowsQuerier, chain []*acl.Version, 
 	if err != nil {
 		return nil, err
 	}
+	notes, err := readOwnNotes(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 	for i := range entries {
-		entries[i].spent = entries[i].op.Purge != nil && confirmationSpent(chain, left, self, entries[i])
+		entries[i].spent = entries[i].op.Purge != nil && (notes.names(entries[i].op) || confirmationSpent(chain, left, self, entries[i]))
 	}
 	return entries, nil
 }
@@ -171,7 +179,7 @@ func undoSpent(ctx context.Context, tx *sql.Tx, entries []outboxEntry, s db.Scop
 				return err
 			}
 		}
-		if err := recordUndone(ctx, tx, UndonePurge{Table: purge.op.T, PK: op.EncodePK(purge.op.PK), Scope: s, Own: true}); err != nil {
+		if err := recordOwnUndone(ctx, tx, s, purge.op); err != nil {
 			return err
 		}
 	}

@@ -90,8 +90,7 @@ type RestoreMarks struct {
 	Branches []markBranch `json:"acl_branches,omitempty"`
 	// Voids are the recorded runs of void segments (sync_void_runs, §13.2).
 	Voids []markVoid `json:"void_runs,omitempty"`
-	// Undone are the rows whose final erasure did not count
-	// (sync_undone_purges, §8.3).
+	// Undone are the final erasures that did not count (sync_undone_purges, §8.3).
 	Undone []markUndone `json:"undone_purges,omitempty"`
 
 	// remembered is set for marks read from sync_restore_marks, which hold no
@@ -201,8 +200,11 @@ type markVoid struct {
 
 // markUndone is a row of sync_undone_purges.
 type markUndone struct {
-	Table   string `json:"t"`
-	PK      string `json:"pk"`
+	Table string `json:"t"`
+	PK    string `json:"pk"`
+	// HLC names the erasure, or is "" if that is not known: in marks of older app
+	// versions, and for an erasure of another device.
+	HLC     string `json:"hlc,omitempty"`
 	Scope   string `json:"scope"`
 	Own     bool   `json:"own,omitempty"`
 	NotedAt string `json:"noted_at"`
@@ -386,9 +388,9 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
 	}
-	if err := scanAll(ctx, q, `SELECT tbl, pk, scope, own, noted_at FROM sync_undone_purges ORDER BY tbl, pk`, func(r scanner) error {
+	if err := scanAll(ctx, q, `SELECT tbl, pk, hlc, scope, own, noted_at FROM sync_undone_purges ORDER BY tbl, pk, hlc`, func(r scanner) error {
 		var u markUndone
-		if err := r.Scan(&u.Table, &u.PK, &u.Scope, &u.Own, &u.NotedAt); err != nil {
+		if err := r.Scan(&u.Table, &u.PK, &u.HLC, &u.Scope, &u.Own, &u.NotedAt); err != nil {
 			return err
 		}
 		m.Undone = append(m.Undone, u)
@@ -747,6 +749,32 @@ func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 	return nil
 }
 
+// applyUndone keeps the final erasures noted as not counting (§8.3) of both
+// databases: a deletion to repeat is named until that is done, and an own erasure
+// noted in one of them is never sent, also if the backup still holds it.
+//
+// An own note that does not tell which erasure it was (migration 60) stands for all of
+// the row that wait in the outbox of the backup. These are noted by their clock here,
+// so that they can be told from one the person confirms later.
+func applyUndone(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	for _, u := range trusted.Undone {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, noted_at) VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = MAX(own, excluded.own), noted_at = MIN(noted_at, excluded.noted_at)`,
+			u.Table, u.PK, u.HLC, u.Scope, u.Own, u.NotedAt); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, noted_at)
+		 SELECT u.tbl, u.pk, o.hlc, o.scope, 1, u.noted_at FROM sync_undone_purges u JOIN sync_outbox o
+		   ON CASE WHEN json_valid(o.op) THEN json_extract(o.op, '$.purge') IS NOT NULL
+		     AND json_extract(o.op, '$.t') = u.tbl AND json_extract(o.op, '$.pk') = u.pk END
+		 WHERE u.own = 1 AND u.hlc = ''
+		 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = 1`)
+	return err
+}
+
 // continuesStream reports whether the own stream in the restored marks res
 // provably continues the trusted position t: its segment t.Seq+1 is still
 // waiting for upload and chains to t.Hash. Without that file the backup
@@ -783,14 +811,8 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 	if err := applyVoids(ctx, tx, trusted); err != nil {
 		return err
 	}
-	// A deletion to repeat is named until that is done, whichever database knew.
-	for _, u := range trusted.Undone {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_undone_purges (tbl, pk, scope, own, noted_at) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT (tbl, pk) DO UPDATE SET own = MAX(own, excluded.own), noted_at = MIN(noted_at, excluded.noted_at)`,
-			u.Table, u.PK, u.Scope, u.Own, u.NotedAt); err != nil {
-			return err
-		}
+	if err := applyUndone(ctx, tx, trusted); err != nil {
+		return err
 	}
 	if (trusted.ACLVersion >= res.ACLVersion || hadLeft(trusted, res.ACLHash)) && len(trusted.ACL) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {

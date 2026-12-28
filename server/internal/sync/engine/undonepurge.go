@@ -21,6 +21,13 @@ import (
 // no admin any more or its history lacks the erasure (takeBack), and on the admin
 // devices that had applied it (noteUndone). It also names the rows of erasures this
 // device had not sent when it lost the right to (unsentpurge.go).
+//
+// An own erasure is noted with its HLC. Once noted it is never sent, also on an admin
+// device: a backup may bring it back in the history (takeBack) or in the outbox
+// (readMarkedOutbox). A later erasure of the same row has another HLC and is sent. An
+// entry from before migration 60 has none. It stands for each own erasure of the row
+// that comes back from a void segment (ownNotes.covers) or with the outbox of a backup
+// (club.CarryOverSyncState), but not for one confirmed later.
 
 // UndonePurge is a row whose final erasure did not count, or was not sent and never
 // will be: table and key, never a value.
@@ -81,12 +88,13 @@ func UndonePurges(ctx context.Context, conn *sql.DB, chain []*acl.Version, self 
 	return out, nil
 }
 
-// notedPurges returns the rows of sync_undone_purges that are not erased now.
+// notedPurges returns the rows of sync_undone_purges that are not erased now, each
+// once, however many of its erasures are noted.
 func notedPurges(ctx context.Context, conn *sql.DB) ([]UndonePurge, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT u.tbl, u.pk, u.scope, u.own FROM sync_undone_purges u
+		`SELECT u.tbl, u.pk, MIN(u.scope), MAX(u.own) FROM sync_undone_purges u
 		 WHERE NOT EXISTS (SELECT 1 FROM sync_field_clock c WHERE c.tbl = u.tbl AND c.pk = u.pk AND c.col = ? AND c.purged = 1)
-		 ORDER BY u.tbl, u.pk`, replica.PurgeAll)
+		 GROUP BY u.tbl, u.pk ORDER BY u.tbl, u.pk`, replica.PurgeAll)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +110,52 @@ func notedPurges(ctx context.Context, conn *sql.DB) ([]UndonePurge, error) {
 	return out, rows.Err()
 }
 
+// recordUndone notes the row u of an erasure that does not count and that was not made
+// here as far as is known.
 func recordUndone(ctx context.Context, tx *sql.Tx, u UndonePurge) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_undone_purges (tbl, pk, scope, own) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (tbl, pk) DO UPDATE SET own = MAX(own, excluded.own)`, u.Table, u.PK, u.Scope, u.Own)
+	_, err := tx.ExecContext(ctx, `INSERT INTO sync_undone_purges (tbl, pk, scope) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, u.Table, u.PK, u.Scope)
 	return err
+}
+
+// recordOwnUndone notes this device's own final erasure purge of scope s, which is
+// never sent from now on.
+func recordOwnUndone(ctx context.Context, tx *sql.Tx, s db.Scope, purge op.Op) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own) VALUES (?, ?, ?, ?, 1)
+		 ON CONFLICT (tbl, pk, hlc) DO UPDATE SET own = 1`, purge.T, op.EncodePK(purge.PK), purge.HLC, s)
+	return err
+}
+
+// ownNotes are the own erasures in sync_undone_purges, by table, key and HLC. That is
+// "" if it is not known which one it was.
+type ownNotes map[[3]string]bool
+
+func readOwnNotes(ctx context.Context, q rowsQuerier) (ownNotes, error) {
+	rows, err := q.QueryContext(ctx, `SELECT tbl, pk, hlc FROM sync_undone_purges WHERE own = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := ownNotes{}
+	for rows.Next() {
+		var k [3]string
+		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+// names reports whether the final erasure purge itself is noted.
+func (n ownNotes) names(purge op.Op) bool {
+	return n[[3]string{purge.T, op.EncodePK(purge.PK), purge.HLC}]
+}
+
+// covers reports whether purge, which was in a void segment, is noted or may be: a
+// note may not tell which erasure of the row it was.
+func (n ownNotes) covers(purge op.Op) bool {
+	return n.names(purge) || n[[3]string{purge.T, op.EncodePK(purge.PK), ""}]
 }
 
 // undoneOwn reports whether the row of o is noted as one this device erased for

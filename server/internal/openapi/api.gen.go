@@ -1945,7 +1945,7 @@ type UndoClubRequest struct {
 
 // UndonePurge defines model for UndonePurge.
 type UndonePurge struct {
-	// Own The erasure was made on this device, which is no admin device any more.
+	// Own The erasure was made on this device, whether it is an admin device now or not.
 	Own bool `json:"own"`
 
 	// RowId Id of the row, or its key as a JSON object if the table has no id. Never a value.

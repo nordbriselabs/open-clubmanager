@@ -394,6 +394,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	59: {
 		{table: "sync_key_files", set: map[string]any{"scope": "finance", "epoch": 4, "recipient": "root", "wrapped": []byte("key-file"), "base": "sha256:base", "base_acl_version": 4, "base_acl_hash": "sha256:acl"}},
 	},
+	60: {
+		{table: "sync_undone_purges", set: map[string]any{"tbl": "members", "pk": `{"id":"m"}`, "hlc": "0194a1b2c3d4-0003", "scope": "members.core", "own": 1, "noted_at": tsMar}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
@@ -587,11 +590,35 @@ func (s dbSnapshot) merge(other dbSnapshot) {
 			ts = &tableSnapshot{rows: map[string]map[string]any{}}
 			s[table] = ts
 		}
+		if len(ts.rows) > 0 && !slices.Equal(ts.pk, ots.pk) {
+			ts.rekey(ots)
+		}
 		ts.pk, ts.cols = ots.pk, ots.cols
 		for k, r := range ots.rows {
 			ts.rows[k] = r
 		}
 	}
+}
+
+// rekey gives the rows of ts the keys they have in now, after a migration changed
+// the primary key. One that is not there keeps its old key, so that it is reported as
+// lost.
+func (ts *tableSnapshot) rekey(now *tableSnapshot) {
+	same := func(a, b map[string]any) bool {
+		return !slices.ContainsFunc(ts.pk, func(c string) bool { return valueString(a[c]) != valueString(b[c]) })
+	}
+	rows := map[string]map[string]any{}
+	for old, r := range ts.rows {
+		key := old
+		for k, n := range now.rows {
+			if same(r, n) {
+				key = k
+				break
+			}
+		}
+		rows[key] = r
+	}
+	ts.rows = rows
 }
 
 func rowKey(t *testing.T, table string, pk []string, row map[string]any) string {
