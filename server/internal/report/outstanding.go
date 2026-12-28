@@ -43,7 +43,7 @@ func Outstanding(list []store.ReconcileFee, from, to time.Time) OutstandingRepor
 			continue
 		}
 		paid := f.PaidCents
-		if f.PaidDate != nil {
+		if f.Settled() {
 			paid = f.AmountCents
 		}
 		open := f.AmountCents - paid

@@ -33,15 +33,18 @@ type TransactionInput struct {
 
 // Fee is a membership fee owed by a member (scope finance).
 type Fee struct {
-	ID          string
-	Member      MemberSummary
-	Amount      float64
-	DueDate     time.Time
-	PaidDate    *time.Time
-	Description *string
-	Year        int
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID       string
+	Member   MemberSummary
+	Amount   float64
+	DueDate  time.Time
+	PaidDate *time.Time
+	// PaidDateUnreadable is set when a paid date is stored that cannot be
+	// read: the fee counts as paid, PaidDate is nil.
+	PaidDateUnreadable bool
+	Description        *string
+	Year               int
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // FeeInput holds the writable fields of a fee.
@@ -172,7 +175,7 @@ func scanFee(row scanner) (Fee, error) {
 	}
 	f.Amount = db.FromCents(cents)
 	f.DueDate, f.CreatedAt, f.UpdatedAt = parseTime(dueDate), parseTime(createdAt), parseTime(updatedAt)
-	f.PaidDate, f.Description = nullTime(paidDate), nullStr(description)
+	f.PaidDate, f.PaidDateUnreadable, f.Description = nullTime(paidDate), unreadableDate(paidDate), nullStr(description)
 	return f, nil
 }
 

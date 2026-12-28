@@ -71,6 +71,8 @@ export interface ReconciliationFee {
     amount: number;
     paid: number;
     paidDate?: string;
+    /** Paid, but the stored date cannot be read; paidDate is then missing. */
+    paidDateUnreadable: boolean;
     /** Can take a payment: unpaid, not in a pending direct debit run. */
     open: boolean;
     inCollection: boolean;

@@ -760,6 +760,7 @@
         "memberfees": {
             "create": "Add Member Fee",
             "unpaid": "Unpaid",
+            "paidDateUnreadable": "paid, date not readable",
             "fields": {
                 "member": "Member",
                 "amount": "Amount (€)",

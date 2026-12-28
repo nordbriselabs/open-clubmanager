@@ -93,14 +93,24 @@ type ReconcileFee struct {
 	// debit (partial payments).
 	PaidCents int64
 	PaidDate  *time.Time
+	// PaidDateUnreadable is set when a paid date is stored that cannot be
+	// read: the fee counts as paid, PaidDate is nil.
+	PaidDateUnreadable bool
+	// storedPaidDate is the paid date as stored, readable or not.
+	storedPaidDate *string
 	// InCollection is set while the fee is in a direct debit run that has
 	// not been confirmed.
 	InCollection bool
 }
 
+// Settled reports whether the fee has a paid date, readable or not.
+func (f ReconcileFee) Settled() bool {
+	return f.PaidDate != nil || f.PaidDateUnreadable
+}
+
 // Open reports whether the fee can take a payment.
 func (f ReconcileFee) Open() bool {
-	return f.PaidDate == nil && !f.InCollection && f.AmountCents-f.PaidCents > 0
+	return !f.Settled() && !f.InCollection && f.AmountCents-f.PaidCents > 0
 }
 
 // Allocation assigns part of a transaction to a fee in a confirmation; the
@@ -309,7 +319,8 @@ func reconcileFees(ctx context.Context, q queryer, ids []string) ([]ReconcileFee
 			return nil, err
 		}
 		f.Description, f.DueDate, f.PaidDate = nullStr(desc), parseTime(due), nullTime(paid)
-		if f.PaidDate != nil {
+		f.PaidDateUnreadable, f.storedPaidDate = unreadableDate(paid), nullStr(paid)
+		if f.Settled() {
 			f.PaidCents = f.AmountCents
 		}
 		result = append(result, f)
@@ -422,7 +433,7 @@ func (s *Store) ConfirmReconciliation(ctx context.Context, transactionID string,
 			}
 			if err := w.insert("member_fee_payments", row{
 				"id": db.NewID(), "fee_id": a.FeeID, "transaction_id": transactionID, "amount_cents": amount,
-				"prior_paid_date": timeArg(byID[a.FeeID].PaidDate), "created_at": now,
+				"prior_paid_date": strArg(byID[a.FeeID].storedPaidDate), "created_at": now,
 			}); err != nil {
 				return err
 			}
@@ -434,7 +445,7 @@ func (s *Store) ConfirmReconciliation(ctx context.Context, transactionID string,
 			}
 		}
 		for _, id := range ids {
-			if err := settleFee(w, id); err != nil {
+			if err := settleFee(w, id, setPaidDate); err != nil {
 				return err
 			}
 		}
@@ -490,7 +501,7 @@ func (s *Store) ReopenReconciliation(ctx context.Context, transactionID string) 
 // removePayments tombstones the live assignments matching where and settles
 // their fees: a fee whose removed assignments were its latest gets back the
 // paid date it had before them, otherwise it is settled from the remaining
-// ones. A paid date that cannot be read is not cleared (setPaidDate).
+// ones. A paid date that cannot be read is not cleared (resetPaidDate).
 func removePayments(w *writer, where, arg string) error {
 	rows, err := w.QueryContext(w.ctx, `SELECT id, fee_id, prior_paid_date FROM member_fee_payments
 		WHERE deleted_at IS NULL AND `+where+` ORDER BY id`, arg)
@@ -531,12 +542,12 @@ func removePayments(w *writer, where, arg string) error {
 			return err
 		}
 		if later > 0 {
-			if err := settleFee(w, fee); err != nil {
+			if err := settleFee(w, fee, resetPaidDate); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := setPaidDate(w, fee, strArg(byFee[fee].prior)); err != nil {
+		if err := resetPaidDate(w, fee, strArg(byFee[fee].prior)); err != nil {
 			return err
 		}
 	}
@@ -546,7 +557,9 @@ func removePayments(w *writer, where, arg string) error {
 // settleFee sets the paid date of a fee from its assignments: open after a
 // returned debit, paid (on the date of the last payment) once the payments
 // since then reach the amount. A fee without assignments is left as it is.
-func settleFee(w *writer, feeID string) error {
+// set writes the date: setPaidDate, or resetPaidDate if assignments were
+// removed.
+func settleFee(w *writer, feeID string, set func(w *writer, feeID string, paid any) error) error {
 	var amount, linked int64
 	var paidDate, lastPayment, lastLink sql.NullString
 	err := w.QueryRowContext(w.ctx, `SELECT f.amount_cents, f.paid_date, `+paidSinceReturnSQL+`,
@@ -577,19 +590,30 @@ func settleFee(w *writer, feeID string) error {
 	default:
 		paid = db.Now()
 	}
-	return setPaidDate(w, feeID, paid)
+	return set(w, feeID, paid)
 }
 
-// setPaidDate sets the paid date of a live fee, or clears it with nil. The app
-// shows a fee whose paid date cannot be read as open, so clearing keeps such a
-// date (keepUnreadableDates).
+// setPaidDate sets the paid date of a live fee, or clears it with nil, also
+// one that cannot be read: after a returned debit the fee is open.
 func setPaidDate(w *writer, feeID string, paid any) error {
-	set := row{"paid_date": paid}
-	if err := keepStoredDates(w, "member_fees", "id", feeID, set, "paid_date"); err != nil {
-		return err
-	}
-	_, err := w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{feeID}, set)
+	_, err := w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{feeID}, row{"paid_date": paid})
 	return err
+}
+
+// resetPaidDate is setPaidDate after assignments were removed. It does not
+// clear a paid date that cannot be read: it came from somewhere else than
+// these assignments, or an earlier version did not remember it in them.
+func resetPaidDate(w *writer, feeID string, paid any) error {
+	if paid == nil {
+		stored, err := liveRow(w, "member_fees", "id", feeID, "paid_date")
+		if err != nil {
+			return err
+		}
+		if v := stored["paid_date"]; v != nil && !readableDate(v) {
+			return nil
+		}
+	}
+	return setPaidDate(w, feeID, paid)
 }
 
 func loadEntry(ctx context.Context, q queryer, transactionID string) (ReconciliationEntry, error) {

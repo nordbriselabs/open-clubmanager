@@ -1535,8 +1535,11 @@ type MemberFee struct {
 	Member      MemberSummary `json:"member"`
 	MemberId    string        `json:"memberId"`
 	PaidDate    *time.Time    `json:"paidDate,omitempty"`
-	UpdatedAt   time.Time     `json:"updatedAt"`
-	Year        int           `json:"year"`
+
+	// PaidDateUnreadable The fee is paid, but its paid date cannot be read. `paidDate` is then missing.
+	PaidDateUnreadable bool      `json:"paidDateUnreadable"`
+	UpdatedAt          time.Time `json:"updatedAt"`
+	Year               int       `json:"year"`
 }
 
 // MemberFeeCreateRequest defines model for MemberFeeCreateRequest.

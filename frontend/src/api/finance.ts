@@ -55,6 +55,11 @@ export async function resetFinanceLedger(): Promise<FinanceResetResult> {
 
 // ─── Member Fees ──────────────────────────────────────────────────────────────
 
+/** Whether a fee is paid, also if its paid date cannot be read. */
+export function isFeePaid(fee: MemberFee): boolean {
+    return Boolean(fee.paidDate) || Boolean(fee.paidDateUnreadable);
+}
+
 export async function fetchMemberFees(): Promise<MemberFee[]> {
     const res = await api.get<MemberFee[]>('/finance/memberfees');
     return res.data;

@@ -760,6 +760,7 @@
         "memberfees": {
             "create": "Ajouter une cotisation",
             "unpaid": "Impayé",
+            "paidDateUnreadable": "payé, date illisible",
             "fields": {
                 "member": "Membre",
                 "amount": "Montant (€)",
