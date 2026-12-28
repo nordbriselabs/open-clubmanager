@@ -53,16 +53,18 @@ type reconEntryJSON struct {
 }
 
 type reconFeeJSON struct {
-	FeeID        string          `json:"feeId"`
-	Member       honorMemberJSON `json:"member"`
-	Year         int             `json:"year"`
-	Description  *string         `json:"description,omitempty"`
-	DueDate      string          `json:"dueDate"`
-	Amount       float64         `json:"amount"`
-	Paid         float64         `json:"paid"`
-	PaidDate     *string         `json:"paidDate,omitempty"`
-	Open         bool            `json:"open"`
-	InCollection bool            `json:"inCollection"`
+	FeeID       string          `json:"feeId"`
+	Member      honorMemberJSON `json:"member"`
+	Year        int             `json:"year"`
+	Description *string         `json:"description,omitempty"`
+	DueDate     string          `json:"dueDate"`
+	Amount      float64         `json:"amount"`
+	Paid        float64         `json:"paid"`
+	PaidDate    *string         `json:"paidDate,omitempty"`
+	// PaidDateUnreadable marks a paid fee whose date cannot be read.
+	PaidDateUnreadable bool `json:"paidDateUnreadable"`
+	Open               bool `json:"open"`
+	InCollection       bool `json:"inCollection"`
 }
 
 func entryStatus(e store.ReconciliationEntry) string {
@@ -208,7 +210,8 @@ func (a *API) GetReconciliation(w http.ResponseWriter, r *http.Request) {
 	for _, f := range fees {
 		out.Fees = append(out.Fees, reconFeeJSON{FeeID: f.ID, Member: memberRefJSON(f.Member), Year: f.Year,
 			Description: f.Description, DueDate: f.DueDate.Format(dateLayout), Amount: db.FromCents(f.AmountCents),
-			Paid: db.FromCents(f.PaidCents), PaidDate: formatDate(f.PaidDate), Open: f.Open(), InCollection: f.InCollection})
+			Paid: db.FromCents(f.PaidCents), PaidDate: formatDate(f.PaidDate), PaidDateUnreadable: f.PaidDateUnreadable,
+			Open: f.Open(), InCollection: f.InCollection})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

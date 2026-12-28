@@ -32,6 +32,7 @@ import {
     importCamt053,
     resetFinanceLedger,
     fetchMemberFees,
+    isFeePaid,
     createMemberFee,
     updateMemberFee,
     deleteMemberFee,
@@ -223,6 +224,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
                         type="date"
                         value={form.paidDate ? form.paidDate.slice(0, 10) : ''}
                         onChange={(e) => handleChange('paidDate', calendarDate(e.target.value))}
+                        helperText={form.paidDateUnreadable && !form.paidDate ? t('finance.memberfees.paidDateUnreadable') : undefined}
                         slotProps={{ inputLabel: { shrink: true } }}
                         fullWidth
                     />
@@ -262,7 +264,7 @@ function BalanceSummary({ transactions, fees }: { transactions: FinanceTransacti
     const balance = totalIncome - totalExpense;
 
     const totalFeesDue = fees.reduce((sum, f) => sum + f.amount, 0);
-    const totalFeesPaid = fees.filter((f) => f.paidDate).reduce((sum, f) => sum + f.amount, 0);
+    const totalFeesPaid = fees.filter(isFeePaid).reduce((sum, f) => sum + f.amount, 0);
     const totalFeesOutstanding = totalFeesDue - totalFeesPaid;
 
     const fmt = (n: number) =>
@@ -526,10 +528,13 @@ export function Finance() {
             field: 'paidDate',
             headerName: t('finance.memberfees.fields.paidDate'),
             flex: 1,
-            minWidth: 110,
+            // The note on an unreadable date needs more room than a date.
+            minWidth: fees.some((f) => f.paidDateUnreadable) ? 220 : 110,
             renderCell: (params) =>
                 params.value ? (
                     <Chip size="small" label={new Date(params.value as string).toLocaleDateString()} color="success" />
+                ) : (params.row as MemberFee).paidDateUnreadable ? (
+                    <Chip size="small" label={t('finance.memberfees.paidDateUnreadable')} color="success" />
                 ) : inCollection.has((params.row as MemberFee).id) ? (
                     <Chip size="small" label={t('sepa.inCollection')} color="info" />
                 ) : (

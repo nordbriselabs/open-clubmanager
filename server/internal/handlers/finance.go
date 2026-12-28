@@ -591,7 +591,7 @@ func toAPITransaction(t store.Transaction) openapi.FinanceTransaction {
 func toAPIFee(f store.Fee) openapi.MemberFee {
 	return openapi.MemberFee{
 		Id: f.ID, MemberId: f.Member.ID, Member: toAPIMemberSummary(f.Member), Amount: float32(f.Amount),
-		DueDate: f.DueDate, PaidDate: f.PaidDate, Description: f.Description, Year: f.Year,
+		DueDate: f.DueDate, PaidDate: f.PaidDate, PaidDateUnreadable: f.PaidDateUnreadable, Description: f.Description, Year: f.Year,
 		CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt,
 	}
 }

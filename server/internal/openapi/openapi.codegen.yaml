@@ -1050,6 +1050,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        paidDateUnreadable:
+          type: boolean
+          description: The fee is paid, but its paid date cannot be read. `paidDate`
+            is then missing.
         description:
           type: string
           nullable: true
@@ -1069,6 +1073,7 @@ components:
       - memberId
       - amount
       - dueDate
+      - paidDateUnreadable
       - year
       - createdAt
       - updatedAt

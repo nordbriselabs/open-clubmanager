@@ -760,6 +760,7 @@
         "memberfees": {
             "create": "Beitrag hinzufügen",
             "unpaid": "Ausstehend",
+            "paidDateUnreadable": "bezahlt, Datum nicht lesbar",
             "fields": {
                 "member": "Mitglied",
                 "amount": "Betrag (€)",

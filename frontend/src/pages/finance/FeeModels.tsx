@@ -45,6 +45,7 @@ import {
     toAssignment,
     updateFeeModel,
 } from '../../api/feeModels';
+import { isFeePaid } from '../../api/finance';
 import { MemberFee } from '../../api/types';
 import { useNotification } from '../../context/NotificationContext';
 
@@ -507,7 +508,7 @@ export function OpenItemsTab({ fees }: { fees: MemberFee[] }) {
     const items = useMemo(() => {
         const byMember = new Map<string, OpenItem>();
         for (const f of fees) {
-            if (f.paidDate) continue;
+            if (isFeePaid(f)) continue;
             const key = f.member?.id ?? f.memberId;
             const item = byMember.get(key) ?? {
                 id: key, member: f.member ? memberName(f.member) : key, count: 0, total: 0, oldestDue: f.dueDate, overdue: false, fees: [],
@@ -522,7 +523,7 @@ export function OpenItemsTab({ fees }: { fees: MemberFee[] }) {
         return [...byMember.values()].sort((a, b) => b.total - a.total);
     }, [fees, today]);
     const total = items.reduce((sum, i) => sum + i.total, 0);
-    const overdue = fees.filter((f) => !f.paidDate && f.dueDate.slice(0, 10) < today).reduce((sum, f) => sum + f.amount, 0);
+    const overdue = fees.filter((f) => !isFeePaid(f) && f.dueDate.slice(0, 10) < today).reduce((sum, f) => sum + f.amount, 0);
 
     const columns: GridColDef<OpenItem>[] = [
         { field: 'member', headerName: t('finance.memberfees.fields.member'), flex: 1.5, minWidth: 180 },

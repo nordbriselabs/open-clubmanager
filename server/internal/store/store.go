@@ -148,6 +148,12 @@ func nullTime(ns sql.NullString) *time.Time {
 	return &t
 }
 
+// unreadableDate reports whether an optional date is stored, but nullTime
+// cannot read it.
+func unreadableDate(ns sql.NullString) bool {
+	return ns.Valid && nullTime(ns) == nil
+}
+
 func nullStr(ns sql.NullString) *string {
 	if !ns.Valid {
 		return nil

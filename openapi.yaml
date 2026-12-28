@@ -1147,6 +1147,9 @@ components:
             - string
             - 'null'
           format: date-time
+        paidDateUnreadable:
+          type: boolean
+          description: The fee is paid, but its paid date cannot be read. `paidDate` is then missing.
         description:
           type:
             - string
@@ -1163,7 +1166,7 @@ components:
           anyOf:
             - $ref: '#/components/schemas/MemberSummary'
             - type: 'null'
-      required: [id, memberId, amount, dueDate, year, createdAt, updatedAt, member]
+      required: [id, memberId, amount, dueDate, paidDateUnreadable, year, createdAt, updatedAt, member]
       additionalProperties: false
 
     MemberFeeCreateRequest:

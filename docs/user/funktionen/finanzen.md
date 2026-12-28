@@ -51,6 +51,8 @@ Hier verwaltest du die Beiträge je Mitglied und Jahr: Betrag, Fälligkeitsdatum
 
 Ein Beitrag gilt als bezahlt, sobald du das Bezahlt-am-Datum einträgst, ein [Lastschriftlauf](#lastschrift-sepa) bestätigt wird oder im [Zahlungsabgleich](#zahlungsabgleich) genug Zahlungen zugeordnet sind. Ein **teilweise bezahlter** Beitrag bleibt ausstehend, bis der Rest eingeht.
 
+Steht bei einem Beitrag **„bezahlt, Datum nicht lesbar“**, hat jemand eine Zahlung eingetragen, aber Open ClubManager kann das gespeicherte Datum nicht lesen. Der Beitrag gilt überall als bezahlt. Kennst du das richtige Datum, bearbeite den Beitrag und trage es unter **Bezahlt am** ein.
+
 Einzelne Beiträge (z. B. eine Aufnahmegebühr) legst du mit **Beitrag hinzufügen** an. Die regelmäßigen Beiträge aller Mitglieder erzeugst du besser auf einmal über [Beitragsmodelle](#beitragsmodelle) und die [Sollstellung](#sollstellung).
 
 ## Offene Posten

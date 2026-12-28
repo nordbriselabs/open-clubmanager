@@ -51,6 +51,8 @@ Here you manage the fees per member and year: amount, due date, paid date and de
 
 A fee counts as paid once you enter the paid date, a [direct debit run](#direct-debit-sepa) is confirmed, or enough payments are assigned to it in the [payment reconciliation](#payment-reconciliation). A **partly paid** fee stays unpaid until the rest arrives.
 
+If a fee shows **“paid, date not readable”**, someone entered a payment, but Open ClubManager cannot read the stored date. The fee counts as paid everywhere. If you know the right date, edit the fee and enter it under **Paid Date**.
+
 Add single fees (e.g. an admission fee) with **Add Member Fee**. The regular fees of all members are better created at once from [fee models](#fee-models) with a [billing run](#billing-run).
 
 ## Open items

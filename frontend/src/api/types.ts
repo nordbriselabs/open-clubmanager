@@ -119,6 +119,8 @@ export type MemberFee = {
     amount: number;
     dueDate: string;
     paidDate?: string | null;
+    /** Paid, but the stored date cannot be read; paidDate is then missing. */
+    paidDateUnreadable?: boolean;
     description?: string;
     year: number;
     createdAt?: string;

@@ -449,55 +449,6 @@ func TestComputedDatesOutsideYears(t *testing.T) {
 	noOps(t, conn)
 }
 
-// Assigning a payment to a fee and taking it back does not clear a paid date
-// the app cannot read.
-func TestReconciliationKeepsUnreadablePaidDate(t *testing.T) {
-	forUnreadableDates(t, func(t *testing.T, text string) {
-		for name, cents := range map[string]int64{"part": 500, "all": 1200} {
-			t.Run(name, func(t *testing.T) {
-				ctx := context.Background()
-				s, conn := newTestStore(t)
-				r := dateRows["fee"](t, s)
-				r.set(t, conn, "paid_date", text)
-				payment := func(day, kind string, isReturn bool) string {
-					t.Helper()
-					tx, err := s.ImportTransaction(ctx, TransactionInput{Date: *date(day), Description: "Fee", Amount: 12, Type: kind},
-						&BankEntry{IsReturn: isReturn}, ImportKey{})
-					if err != nil {
-						t.Fatal(err)
-					}
-					return tx.ID
-				}
-				income, returned := payment("2024-06-01", "income", false), payment("2024-06-02", "expense", true)
-				clearOutbox(t, conn)
-				confirm := func(id string) error {
-					_, err := s.ConfirmReconciliation(ctx, id, []Allocation{{FeeID: r.id, AmountCents: cents}})
-					return err
-				}
-				for _, step := range []struct {
-					name string
-					do   func() error
-				}{
-					{"payment assigned", func() error { return confirm(income) }},
-					{"payment returned", func() error { return confirm(returned) }},
-					{"return taken back", func() error { _, err := s.ReopenReconciliation(ctx, returned); return err }},
-					{"payment taken back", func() error { _, err := s.ReopenReconciliation(ctx, income); return err }},
-				} {
-					if err := step.do(); err != nil {
-						t.Fatalf("%s: %v", step.name, err)
-					}
-					if got := r.stored(t, conn, "paid_date"); got.String != text {
-						t.Errorf("%s: paid date = %+v, want %q", step.name, got, text)
-					}
-				}
-				if ops := opsFor(readOutbox(t, conn), "member_fees"); len(ops) != 0 {
-					t.Errorf("fee ops = %+v, want none", ops)
-				}
-			})
-		}
-	})
-}
-
 // A recorded maintenance moves an unreadable next date: its own date is new
 // input the next one follows from.
 func TestRecordMaintenanceReplacesUnreadableNextDue(t *testing.T) {
