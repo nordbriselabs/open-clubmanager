@@ -648,7 +648,9 @@ In detail (issue #497):
   - **Own changes** are applied again from history and outbox. Values that a
     purge accepted only on the lost branch had erased from the history are
     read back from the device's own segments, and the rebuild waits while
-    these are unreadable; in changes not yet sent they cannot be recovered.
+    these are unreadable; in changes not yet sent they cannot be recovered. The
+    same holds for a purge behind the cutoff of a revoked device, also if no lost
+    branch is known ([§17.4](#174-revoking-a-device)).
   - **Scopes no longer readable** under the selected chain cannot be checked.
     They stay pending and are rebuilt if the device may read them again.
   - A device that left a branch with an app version without this check makes up
@@ -816,8 +818,9 @@ In detail (issue #497):
     an empty entry is removed.
   - **Deletions to repeat.** The device stores table and key of the row of each
     own purge it left out, never a value (`sync_undone_purges`). An admin device
-    does the same for each row that was erased before the rebuild after it left
-    the branch, and is not after it, whoever made the purge. The sync status
+    does the same for each row that was erased before a rebuild, after it left the
+    branch or after a revocation ([§17.4](#174-revoking-a-device)), and is not
+    after it, whoever made the purge. The sync status
     names these rows (`undonePurges`) until they are erased again, and the row of
     a purge that is never sent also while it is still applied here. It leaves out
     a row that does not exist on the device or whose scope it may not read, but
@@ -3052,9 +3055,27 @@ of its position; a file that changes or disappears afterwards cannot roll
 back verified data. Without such a snapshot nothing is reset. Rebuild all
 derived scope state, including row values, `sync_streams`, field clocks,
 history, pending ops and conflicts. An incremental apply that leaves effects
-from invalidated segments is forbidden. Until the required prefixes and hash
-commitments are available, the scope MUST be marked incomplete and MUST NOT
-be reported as converged. The client keeps this state per scope
+from invalidated segments is forbidden.
+
+A final erasure ([§15.3](#153-erasure-gdpr)) above the cutoff does not count any
+more either. When a client applied it, it also erased the values of the client's
+**own** changes of that row in `sync_history`, and the snapshot does not hold them
+if it is older than these changes. The client MUST read them back from its own
+segments and put them back into the history in the rebuild's transaction, whether
+or not it knows a lost branch of the ACL; otherwise the row would be empty on this
+device alone, and the empty values could be sent later
+([§8.3](#83-concurrent-acl-edits), changes of void segments). If one of these own
+changes cannot be read back now (file or key missing), nothing is reset: the
+rebuild waits with the reason `rebuild_behind`, as below. It does not wait if the
+row is still erased after the rebuild, or its purge waits for the row, because a
+purge that counts covers it: then the values stay erased. An admin device
+names the rows that are back as deletions to repeat
+([§8.3](#83-concurrent-acl-edits)). The purged values of changes that were not
+sent before the erasure are lost. **Limit:** if the own segment never comes back,
+the scope stays pending, with the way out of a new admission of the device.
+
+Until the required prefixes and hash commitments are available, the scope MUST be
+marked incomplete and MUST NOT be reported as converged. The client keeps this state per scope
 (`sync_rebuild_pending`: the revoked device, its cutoff, the reason of the
 last attempt and whether it carried a security warning) until a rebuild
 succeeds, which removes it in the rebuild's transaction: while it is set, the
