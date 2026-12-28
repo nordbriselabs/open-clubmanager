@@ -62,6 +62,9 @@ type keyJob struct {
 	// noFile is set if the job only stores that the recipient, this device,
 	// has the key (recordRecipients): no file is written for it.
 	noFile bool
+	// noRecord is set if the recipient, this device, only receives the key of a
+	// skipped epoch: that is not stored (onlyReceived).
+	noRecord bool
 }
 
 // mutate creates, signs and publishes the next ACL version. fn edits the
@@ -186,7 +189,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 				continue
 			}
 			for e := uint64(1); e <= head.Epochs[s]; e++ {
-				skipped := SkippedEpoch(line, s, e)
+				skipped, noRecord := SkippedEpoch(line, s, e), false
 				if check := head.KeyChecks[s][e-1]; skipped {
 					if !mayHaveSkipped(others, s, e, check, id) {
 						continue
@@ -195,6 +198,11 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 						return nil, err
 					} else if no {
 						continue
+					}
+					if id == c.dev.ID {
+						if noRecord, err = c.onlyReceived(ctx, others, s, e, check); err != nil {
+							return nil, err
+						}
 					}
 				}
 				k, err := c.scopeKey(ctx, head, s, e, rootAge)
@@ -205,7 +213,7 @@ func (c *Club) mutate(ctx context.Context, root *identity.KeyPair, branch string
 				if err != nil {
 					return nil, keyEntryError(err)
 				}
-				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k, skipped: skipped})
+				jobs = append(jobs, keyJob{scope: s, epoch: e, recipient: id, ageRcpt: next.Device(id).AgeRecipient, key: k, skipped: skipped, noRecord: noRecord})
 			}
 		}
 	}

@@ -135,17 +135,39 @@ func givenKey(ctx context.Context, q queryer, s db.Scope, check string) ([]strin
 // does not know (skippedKey). If one of others commits to the key, that version
 // decides instead (mayHaveSkipped).
 func (c *Club) withheld(ctx context.Context, line, others []*acl.Version, s db.Scope, e uint64, check, id string) (bool, error) {
-	if slices.ContainsFunc(others, func(v *acl.Version) bool { return e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check }) {
+	if anyNames(others, s, e, check) {
 		return false, nil
 	}
 	given, err := givenKey(ctx, c.db, s, check)
 	// A device that is not among them itself only passed the key on: one that
-	// keeps a key back is its own recipient, or stored itself then (rotate).
+	// keeps a key back is its own recipient, or stored itself then (rotate). One
+	// that got the key later did not store that (onlyReceived).
 	if err != nil || slices.Contains(given, id) || !slices.Contains(given, c.dev.ID) {
 		return false, err
 	}
 	first := slices.IndexFunc(line, func(v *acl.Version) bool { return e <= v.Epochs[s] })
 	return first >= 0 && slices.ContainsFunc(line[first].Readers(s), func(r string) bool { return !slices.Contains(given, r) }), nil
+}
+
+// onlyReceived reports whether this device neither drafted the key that the chain
+// names for the skipped epoch e nor kept it back, though it gets the key now, e.g.
+// with the recovery kit. Then it must not store itself for the key: withheld would
+// take it for the device that did. It stores itself as always if it has a record
+// of the key, as it may have drafted it for a version it does not know while
+// another device skipped the epoch, and if one of others commits to the key, whose
+// current one it may be there (ADR 0012).
+func (c *Club) onlyReceived(ctx context.Context, others []*acl.Version, s db.Scope, e uint64, check string) (bool, error) {
+	if anyNames(others, s, e, check) {
+		return false, nil
+	}
+	given, err := givenKey(ctx, c.db, s, check)
+	return err == nil && len(given) == 0, err
+}
+
+// anyNames reports whether one of versions commits to the key with the given
+// check for epoch e of s.
+func anyNames(versions []*acl.Version, s db.Scope, e uint64, check string) bool {
+	return slices.ContainsFunc(versions, func(v *acl.Version) bool { return e <= v.Epochs[s] && v.KeyChecks[s][e-1] == check })
 }
 
 // extraEpoch is a new epoch of a scope that only the devices holders need: they
@@ -266,7 +288,7 @@ func (c *Club) recordRecipients(ctx context.Context, next *acl.ACL, jobs []keyJo
 	}
 	return db.DurableTx(ctx, c.db, func(tx *sql.Tx) error {
 		for _, j := range jobs {
-			if j.recipient == layout.RootRecipient {
+			if j.recipient == layout.RootRecipient || j.noRecord {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx,

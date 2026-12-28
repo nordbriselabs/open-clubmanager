@@ -79,7 +79,10 @@ A device counts if one of these three sources names it:
    `key_checks` entry of the key. If that fails, nothing is written. The entry
    identifies the key; the epoch number may stand for another key on another
    branch. Rows are kept until the device leaves the club. An old one does no
-   harm, because its entry is never the current one again on that branch.
+   harm, because its entry is never the current one again on that branch. The
+   device leaves itself out for the key of a skipped epoch it only receives, a key
+   no known version has in use ([ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md),
+   section 5, #770).
 3. **Known ACL versions**, in the chain or beside it: one that has the same
    `key_checks` entry for the epoch and lets the device read `S`. This covers
    `ErrLostConcurrent` and forks on every device that knows the lost version.

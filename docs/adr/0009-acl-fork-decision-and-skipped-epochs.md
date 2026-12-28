@@ -271,6 +271,28 @@ wrong branch for good. They wait closed, and only joining again helped.
   - **What remains of this:** another device with the key does not know that it
     was kept back and gives it to a reader it admits later; so does the recovery
     kit.
+  - **Which device kept a key back (addendum, #770).** A device takes itself for
+    it if it is a recipient of the key in `sync_key_recipients` and a reader of the
+    version that skipped the epoch is none. A test showed that a device admitted
+    with the recovery kit, or allowed to read the scope with it, was taken for one
+    as well: it stored itself for every key it got that way, and gave no later
+    reader the key of a skipped epoch.
+    - So a device that gets the key of a skipped epoch no longer stores itself, if
+      it has no record of that key and no known version outside the chain names it.
+      It gives the key to later readers like every other device. With a record it
+      may be the author, so it stores itself and goes on keeping the key back.
+    - **The key stays kept back where nobody can tell.** That is so on a device that
+      used the kit before this rule, since its rows look like those of an author. It
+      is also so if a device skips the epoch with a key it only received from a
+      version it does not know any more. That can only be a version it left before it
+      stored such versions (`sync_acl_branches`): of a stored key alone it cannot
+      tell whether it drafted it. While it knows the version, that one decides, and
+      a device admitted later is no reader there either.
+    - **The reader left out lacks nothing that counts,** tests show: it does not
+      wait, reads everything written on the chain and can admit readers. If an old
+      app version needs the key, update the app on that device. A device that
+      did not keep the key back can also hand it out, if it is the one that admits
+      the reader.
   - **The attempt is not used again either (addendum, #765).** If all its
     recipients were still readers and its files unchanged, the epoch was not
     skipped but used with that key (section 2), and the device the lost version had
