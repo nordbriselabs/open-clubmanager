@@ -188,6 +188,185 @@ func TestMovingBackStopsIfForeignJournalStays(t *testing.T) {
 	}
 }
 
+// writeNotInWALMode writes a database with the users previousMarkers to path that
+// is not in WAL mode, and returns its content. It has no journal files.
+func writeNotInWALMode(t *testing.T, path string) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "src.db")
+	writePrevious(t, src, src)
+	conn, err := sql.Open("sqlite", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	execAll(t, conn, `PRAGMA journal_mode=DELETE`)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, src+"-wal", src+"-journal")
+	if wal, err := inWALMode(src); err != nil || wal {
+		t.Fatalf("WAL mode: %v, %v; want none", wal, err)
+	}
+	content := string(readFile(t, src))
+	writeFiles(t, map[string]string{path: content})
+	return content
+}
+
+// cutOffChange returns what a crash in the middle of a change leaves of the
+// database with this content, which is not in WAL mode: the database file, half
+// written and without its users, and the -journal it needs to get them back.
+func cutOffChange(t *testing.T, content string) (database, journal string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "changing.db")
+	writeFiles(t, map[string]string{path: content})
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetMaxOpenConns(1)
+	// The small cache makes SQLite write to the database before the commit.
+	execAll(t, conn, `PRAGMA cache_size=1`, `BEGIN`, `DELETE FROM users`, `CREATE TABLE filler (x)`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 200)
+			INSERT INTO filler SELECT randomblob(2000) FROM n`)
+	database, journal = string(readFile(t, path)), string(readFile(t, path+"-journal"))
+	if database == content || !strings.HasPrefix(journal, hotJournalMagic) || journal[16:20] == "\x00\x00\x00\x00" {
+		t.Fatal("the test needs a changed database and a flushed journal of more than 0 pages")
+	}
+	execAll(t, conn, `ROLLBACK`)
+	return database, journal
+}
+
+// A previous database that is not in WAL mode loses everything to the journal of
+// an empty file, too. So that one does not come back here either.
+func TestMovingBackKeepsJournalOfEmptyFileFromDatabaseNotInWALMode(t *testing.T) {
+	hot := journalOfEmptyFile(t, true)
+	for name, journals := range map[string]map[string]string{
+		"aside":       {asideSuffix + "-journal": hot},
+		"at the path": {"-journal": hot},
+		// The one at the path is of the restored database then, whatever it says.
+		"aside, another at the path": {asideSuffix + "-journal": hot, "-journal": "of the restored database"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			writeNotInWALMode(t, dbPath+asideSuffix)
+			var want []string
+			for suffix, content := range journals {
+				writeFiles(t, map[string]string{dbPath + suffix: content})
+				want = append(want, content)
+			}
+			slices.Sort(want)
+			if got := markersIn(t, startApp(t, dbPath, time.Now())); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users %v, want %v", got, previousMarkers)
+			}
+			assertNoAside(t, dbPath)
+			assertMissing(t, dbPath+"-journal")
+			if got := keptForeignJournals(t, dbPath); !slices.Equal(got, want) {
+				t.Errorf("%d journals kept, want %d with their content", len(got), len(want))
+			}
+		})
+	}
+}
+
+// If moving the journals away is cut off after the first of two, the next start
+// must not take the other one for the journal of the previous database.
+func TestMovingBackCutOffBetweenTwoJournals(t *testing.T) {
+	hot := journalOfEmptyFile(t, true)
+	dbPath := filepath.Join(t.TempDir(), "club.db")
+	writeNotInWALMode(t, dbPath+asideSuffix)
+	writeFiles(t, map[string]string{dbPath + asideSuffix + "-journal": hot, dbPath + "-journal": "of the restored database"})
+	works, moved := renameFile, 0
+	failRename(t, func(from, _ string) bool {
+		moved++
+		return moved > 1
+	})
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); !errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want ErrPreviousDatabaseAside", err)
+	}
+	renameFile = works
+	assertComesBack(t, dbPath)
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, dbPath+"-journal")
+}
+
+// Its own journal is what a database that is not in WAL mode needs after a crash
+// in the middle of a change: with it, the last saved state comes back.
+func TestMovingBackUsesOwnJournalOfDatabaseNotInWALMode(t *testing.T) {
+	for _, suffix := range []string{asideSuffix + "-journal", "-journal"} {
+		t.Run(suffix, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			database, journal := cutOffChange(t, writeNotInWALMode(t, filepath.Join(t.TempDir(), "before.db")))
+			writeFiles(t, map[string]string{dbPath + asideSuffix: database, dbPath + suffix: journal})
+			if got := markersIn(t, startApp(t, dbPath, time.Now())); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users %v, want %v", got, previousMarkers)
+			}
+			if got := keptForeignJournals(t, dbPath); len(got) != 0 {
+				t.Errorf("%d journals kept, want none", len(got))
+			}
+		})
+	}
+}
+
+// If the journal cannot be read, nothing says that it is harmless. The previous
+// database stays aside, and nothing is changed or opened.
+func TestMovingBackStopsIfJournalCannotBeRead(t *testing.T) {
+	for _, suffix := range []string{asideSuffix + "-journal", "-journal"} {
+		t.Run(suffix, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			content := writeNotInWALMode(t, dbPath+asideSuffix)
+			// Reading a folder fails for every user, also for root.
+			if err := os.Mkdir(dbPath+suffix, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecoverInterruptedRestore(dbPath, time.Now()); !errors.Is(err, ErrPreviousDatabaseAside) {
+				t.Errorf("error %v, want ErrPreviousDatabaseAside", err)
+			}
+			assertFiles(t, map[string]string{dbPath + asideSuffix: content})
+			assertMissing(t, dbPath)
+			if info, err := os.Stat(dbPath + suffix); err != nil || !info.IsDir() {
+				t.Errorf("the journal: %v, %v; want it unchanged", info, err)
+			}
+		})
+	}
+}
+
+// The same for a journal an earlier version left aside after it had moved the
+// database back (recoverJournalAfterRollback): the journal of an empty file stays
+// out of the way, the database's own one comes back.
+func TestJournalAsideNextToDatabaseNotInWALMode(t *testing.T) {
+	content := writeNotInWALMode(t, filepath.Join(t.TempDir(), "before.db"))
+	changed, own := cutOffChange(t, content)
+	for name, tc := range map[string]struct {
+		database, journal string
+		kept              bool
+	}{
+		"of an empty file": {content, journalOfEmptyFile(t, true), true},
+		"its own":          {changed, own, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			writeFiles(t, map[string]string{dbPath: tc.database, dbPath + asideSuffix + "-journal": tc.journal})
+			if got := markersIn(t, startApp(t, dbPath, time.Now())); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users %v, want %v", got, previousMarkers)
+			}
+			assertNoAside(t, dbPath)
+			copies, err := listCopies(dbPath, &restoreAsideKind)
+			if err != nil || (len(copies) == 1) != tc.kept {
+				t.Fatalf("kept journals: %+v, %v; want one: %v", copies, err, tc.kept)
+			}
+			if tc.kept {
+				kept := filepath.Join(filepath.Dir(dbPath), copies[0].name)
+				if string(readFile(t, kept)) != content || string(readFile(t, kept+"-journal")) != tc.journal {
+					t.Error("the kept journal or the copy of the database has changed")
+				}
+			}
+		})
+	}
+}
+
 // A previous database that is not in WAL mode may need its -journal, so the two
 // come back together.
 func TestMovingBackKeepsJournalWithDatabaseNotInWALMode(t *testing.T) {
