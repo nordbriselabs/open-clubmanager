@@ -813,9 +813,11 @@ back, not even as the database's own: it only restores the empty file.
 It is the database's own only if creating the database was cut off. The app names
 WAL mode on the first page already, and the next start goes on with that empty
 database. Another program, or a copy with `VACUUM INTO`, can leave an incomplete
-file that is not in WAL mode. That file stays as it is, and every start reports an
-error, instead of emptying it and beginning an empty club without a word. A restore
-keeps it as the `.pre-restore-` copy.
+file that is not in WAL mode. SQLite would empty it, and the app would begin an empty
+club without a word. Without the journal, a file that is cut off or has no first page
+stays as it is, and every start reports an error. One with a gap further back may
+open damaged; that follows from how SQLite works and was not reproduced. A restore
+keeps the file as the `.pre-restore-` copy.
 
 If the journal cannot be read or renamed, or if it is in use, the database stays
 closed (`ErrForeignJournal`), the content of the files stays as it was, and the

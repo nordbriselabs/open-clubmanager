@@ -66,9 +66,11 @@ var foreignJournalMu sync.Mutex
 //
 //   - The app names WAL mode on the first page already, and the next start goes on
 //     with that empty database.
-//   - Another program, or a copy (VACUUM INTO), can leave an incomplete file. It
-//     stays as it is, and opening it reports an error. SQLite would empty it, and
-//     the app would begin an empty club without a word.
+//   - Another program, or a copy (VACUUM INTO), can leave an incomplete file.
+//     SQLite would empty it, and the app would begin an empty club without a word.
+//     Without the journal, a file that is cut off or has no first page stays as it
+//     is, and every start reports an error. One with a gap further back may open
+//     damaged; that follows from how SQLite works and was not reproduced.
 //
 // SQLite deals with every other journal as usual. The one moved gets the name
 // "<file name>.restore-failed-<stamp>-journal" and expires after 30 days
