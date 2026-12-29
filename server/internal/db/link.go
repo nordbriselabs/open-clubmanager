@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // The configured database path can be a symbolic link. The app then works with
@@ -168,8 +169,8 @@ const (
 	CopyStampLayout  = "20060102-150405.000"
 )
 
-// renameJournal renames the journal next to a link; a variable so tests can
-// make it fail.
+// renameJournal renames a journal that is kept, next to a link or next to the
+// database (KeepForeignJournal); a variable so tests can make it fail.
 var renameJournal = os.Rename
 
 // dropEmptyWAL removes the empty -wal of a database; a variable so tests can
@@ -285,7 +286,13 @@ func linksOlderThan(links []string, wal string) error {
 
 func takeOverWAL(ctx context.Context, link, path string) error {
 	source, dest := link+"-wal", path+"-wal"
-	stamp := KeptJournalInfix + now().UTC().Format(CopyStampLayout)
+	// Not with the stamp of a journal that KeepForeignJournal has just kept: it
+	// would empty the copy of the database if that one is opened.
+	at := now()
+	for exists(path + KeptJournalInfix + at.UTC().Format(CopyStampLayout) + "-journal") {
+		at = at.Add(time.Millisecond)
+	}
+	stamp := KeptJournalInfix + at.UTC().Format(CopyStampLayout)
 	kept, keptDatabase := link+stamp, path+stamp
 	if err := ensureMissing(kept + "-wal"); err != nil {
 		return err

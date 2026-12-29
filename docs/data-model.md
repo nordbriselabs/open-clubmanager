@@ -508,7 +508,7 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or a `-journal` that did not come back with the previous one (`keepForeignJournals`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`, or `keepLeftovers` in a restore), or found aside without a main file by a restore while there was no `club.db` to copy (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or a `-journal` that did not come back with the previous one (`keepForeignJournals`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`, or `keepLeftovers` in a restore), or found aside without a main file by a restore while there was no `club.db` to copy (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)). Or `db.Open` and a restore: a `-journal` next to `club.db` that could only empty it (`db.KeepForeignJournal`, [below](#a--journal-that-would-empty-the-database)) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>` | `db.TakeOverLinkJournal`: the database file from before it got that journal | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | `keepJournalsAside`: journal files found aside without a main file and not put back next to `club.db`. Next to a link they are named after the link | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>` | `keepJournalsAside`: the database file as it was when the journal files of that stamp were not put back. Always next to the database itself, never next to a link | 30 days |
@@ -786,6 +786,41 @@ the request confirms (`journalWithoutDatabase`). They do the same for a `-wal` o
 at its target, or aside as `club.db.restore-old-wal` next to an empty file; a start
 does not move the latter back. The files are not put aside, since they would
 expire.
+
+### A `-journal` that would empty the database
+
+While SQLite creates a database in an empty file, it writes a `-journal` that says
+the database had 0 pages before. Next to another database, such a leftover empties
+it as soon as SQLite opens it with write access: SQLite rolls the journal back
+before it looks at the WAL mode, cuts the file to 0 bytes and deletes the `-wal`,
+without an error. So `db.KeepForeignJournal` runs before SQLite opens the database
+for any reason, also before the version check, and before a restore copies a
+database that is not open (`handlers.copyCurrentDatabase`). It renames the journal
+to `club.db.restore-failed-<stamp>-journal`, at the target if the path is a link,
+only if all of this is true:
+
+- The database file has content and its header names WAL mode.
+- The header of the journal is valid and names 0 pages (bytes 16 to 19,
+  `db.JournalEmptiesDatabase`). WAL mode alone is not enough: SQLite switches a
+  database to WAL mode with a rollback journal, and after a crash the header can
+  name WAL mode while that journal is still needed.
+- SQLite itself takes the journal for one nobody is using. It says so over a
+  read-only connection, before it changes anything.
+
+If the journal cannot be read or renamed, or if it is in use, the database stays
+closed (`ErrForeignJournal`), the content of the files stays as it was, and the
+next start tries again. An existing file is never overwritten.
+
+If the database is open and chosen again under another name, such as a link, and
+such a journal lies there, the switch is refused and the journal stays where it is
+(`db.CheckForeignJournal`): on Unix, reading the header of the database file would
+drop the locks of the open connection.
+
+**Limits.** SQLite handles every other `-journal` as usual. One of another database
+that had pages looks like the database's own: SQLite rolls it back and damages the
+database. And a database that is **not** in WAL mode, such as a backup put in place
+by hand, is still emptied by a journal that names 0 pages, because it could be its
+own one from creating it.
 
 ### If the database path is a symbolic link
 

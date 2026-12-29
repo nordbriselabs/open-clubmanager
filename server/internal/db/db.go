@@ -62,6 +62,10 @@ func CleanPath(p string) string {
 // After the migrations succeeded, old pre-migration backups are rotated
 // (rotatePreMigrationBackups).
 //
+// Before anything else, a -journal next to the database that could only empty it
+// is moved out of the way and kept (KeepForeignJournal). If that fails, nothing is
+// opened, and the error is an ErrForeignJournal.
+//
 // If path is a symbolic link, all of this happens at its target (Locate), and
 // changes in a journal next to the link are taken over first
 // (TakeOverLinkJournal). A link that cannot be followed is an ErrLink.
@@ -172,11 +176,16 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 			return nil, err
 		}
 	}
+	path = loc.Path
+	// Before SQLite opens the database for any reason: with such a journal, a
+	// connection that may write empties it, also one that only reads.
+	if err := KeepForeignJournal(ctx, path); err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", filepath.Base(path), err)
+	}
 	// Before anything reads the database, since its last changes may be there.
 	if err := TakeOverLinkJournal(ctx, loc); err != nil {
 		return nil, err
 	}
-	path = loc.Path
 	// Temporary copies a crash left behind hold all data in clear text. They
 	// go first, before anything can fail or a new backup is written, unless
 	// one may be the only backup from before a migration.
@@ -263,7 +272,9 @@ func open(ctx context.Context, path string, restored *restoredTarget) (*sql.DB, 
 // journal left by a crash, which SQLite must roll back before anyone may read
 // the file: SQLITE_READONLY_ROLLBACK), the version is read once more over a
 // read-write connection that sets no pragma that writes: only SQLite's normal
-// crash recovery runs, the journal mode is left as it is. Any other problem
+// crash recovery runs, the journal mode is left as it is. That recovery would
+// also empty the database with the journal of an empty file, so
+// KeepForeignJournal must have run before. Any other problem
 // (no file yet, not readable at all) is left to the regular open, which
 // reports it as before and checks the version once more.
 func checkNotTooNew(ctx context.Context, path string) error {

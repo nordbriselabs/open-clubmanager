@@ -62,14 +62,15 @@ func journalOfEmptyFile(t *testing.T, flushed bool) string {
 
 // What SQLite does with such a journal next to a database in WAL mode: once the
 // journal was flushed, everything is lost, the changes in the -wal too, and
-// without an error. The app then creates a new, empty club in the file. These
-// are observations: if one of them changes with SQLite, movePreviousBack and the
-// user guide (funktionen/einstellungen) can be looked at again.
+// without an error. This is an observation: if it changes with SQLite,
+// movePreviousBack, dbpkg.KeepForeignJournal and the user guide
+// (funktionen/einstellungen) can be looked at again. The app loses nothing: it
+// moves the journal away before it opens the database.
 func TestJournalOfEmptyFileEmptiesAnotherDatabase(t *testing.T) {
 	place := func(t *testing.T, flushed bool) string {
 		dbPath := filepath.Join(t.TempDir(), "club.db")
 		writePrevious(t, dbPath, dbPath)
-		if wal, err := inWALMode(dbPath); err != nil || !wal {
+		if wal, err := dbpkg.InWALMode(dbPath); err != nil || !wal {
 			t.Fatalf("WAL mode: %v, %v", wal, err)
 		}
 		writeFiles(t, map[string]string{dbPath + "-journal": journalOfEmptyFile(t, flushed)})
@@ -90,21 +91,15 @@ func TestJournalOfEmptyFileEmptiesAnotherDatabase(t *testing.T) {
 		}
 		assertMissing(t, dbPath+"-wal", dbPath+"-journal")
 	})
-	for name, tc := range map[string]struct {
-		flushed bool
-		want    []string
-	}{
-		"flushed, app":     {true, nil},
-		"not flushed, app": {false, previousMarkers},
-	} {
+	for name, flushed := range map[string]bool{"flushed, app": true, "not flushed, app": false} {
 		t.Run(name, func(t *testing.T) {
-			conn, err := dbpkg.Open(context.Background(), place(t, tc.flushed))
+			conn, err := dbpkg.Open(context.Background(), place(t, flushed))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if got := markersIn(t, conn); !slices.Equal(got, tc.want) {
-				t.Errorf("users %v, want %v", got, tc.want)
+			if got := markersIn(t, conn); !slices.Equal(got, previousMarkers) {
+				t.Errorf("users %v, want %v", got, previousMarkers)
 			}
 		})
 	}
@@ -205,7 +200,7 @@ func writeNotInWALMode(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	assertMissing(t, src+"-wal", src+"-journal")
-	if wal, err := inWALMode(src); err != nil || wal {
+	if wal, err := dbpkg.InWALMode(src); err != nil || wal {
 		t.Fatalf("WAL mode: %v, %v; want none", wal, err)
 	}
 	content := string(readFile(t, src))
@@ -330,6 +325,25 @@ func TestMovingBackStopsIfJournalCannotBeRead(t *testing.T) {
 				t.Errorf("the journal: %v, %v; want it unchanged", info, err)
 			}
 		})
+	}
+}
+
+// The same if an earlier version left the journal aside after it had moved the
+// database back: without reading it, nothing says whose it is.
+func TestJournalAsideCannotBeRead(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "club.db")
+	content := writeNotInWALMode(t, dbPath)
+	journal := dbPath + asideSuffix + "-journal"
+	if err := os.Mkdir(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecoverInterruptedRestore(dbPath, time.Now()); !errors.Is(err, ErrPreviousDatabaseAside) {
+		t.Errorf("error %v, want ErrPreviousDatabaseAside", err)
+	}
+	assertFiles(t, map[string]string{dbPath: content})
+	assertMissing(t, dbPath+"-journal")
+	if info, err := os.Stat(journal); err != nil || !info.IsDir() {
+		t.Errorf("the journal: %v, %v; want it unchanged", info, err)
 	}
 }
 
