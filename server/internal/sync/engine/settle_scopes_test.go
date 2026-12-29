@@ -160,6 +160,7 @@ func TestSettleClockEpochOtherScopeWithoutBase(t *testing.T) {
 // An error while a scope gets its clock epochs is reported, but the changes of
 // the others still arrive, in every scope.
 func TestSettleClockEpochErrorStillReceives(t *testing.T) {
+	t.Parallel()
 	s, sent, _ := epochClub(t)
 	s.a.sync()
 	s.b.exec(`CREATE TRIGGER broken BEFORE UPDATE OF clock_epoch ON sync_outbox BEGIN SELECT RAISE(ABORT, 'broken'); END`)
@@ -238,6 +239,7 @@ func (h *readHook) GetLimited(ctx context.Context, path string, limit int64) ([]
 // Changes made on this device while settling reads files, up to the last one
 // before its transaction, are in the rebuilt data and are sent.
 func TestSettleClockEpochChangeMadeMeanwhile(t *testing.T) {
+	t.Parallel()
 	s, _, _ := epochClub(t)
 	s.b.refresh()
 	// The check after the change of branch is done; b's data is fine.

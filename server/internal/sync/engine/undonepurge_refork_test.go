@@ -90,12 +90,13 @@ func (n *node) takenBack() string {
 // Otherwise the changes in it count as never sent. The rebuild does not wait for
 // a key that never comes, and d goes on receiving.
 func TestTakenBackChangeWithoutKeyDoesNotWait(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct{ gone, key bool }{
 		"file there": {}, "file missing first": {gone: true}, "key of the lost branch there": {key: true},
 	} {
 		gone := c.gone
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleBoard)
 			member := s.b.former(2, "Musterfrau")
 			s.b.adjust(member, 5)
@@ -301,8 +302,10 @@ func TestOwnOpsWithoutKey(t *testing.T) {
 // segment with the rest gets void too: the rest goes back into the outbox, and
 // the change can still be completed.
 func TestTakenBackRestVoidToo(t *testing.T) {
+	openPurgeGate(t)
 	for name, undone := range map[string]bool{"erasure counts": false, "erasure stops counting": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member := sentEdit(t, false, nil)
 			syncAll(s.d, s.a, s.b)
 			s.b.erase(member, "Musterfrau")

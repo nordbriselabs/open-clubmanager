@@ -60,6 +60,7 @@ func TestUpcastSchema9TaskLinkedInventory(t *testing.T) {
 // A segment written by an app of schema 9 is still applied: its task gets no
 // item link. A schema 9 segment that names the new column is rejected.
 func TestApplySchema9TaskSegment(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name   string

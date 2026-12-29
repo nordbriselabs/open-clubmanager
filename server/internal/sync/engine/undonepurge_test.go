@@ -177,6 +177,7 @@ func TestSettleOwnPurgeAsAdmin(t *testing.T) {
 // took from the history cannot be read back, and after an interruption. A new
 // change is still sent, and the next sync that can do it settles the stream.
 func TestSettleOwnPurgeNotPossible(t *testing.T) {
+	openPurgeGate(t)
 	for name, block := range map[string]func(s *branchClub, erased string) (unblock func()){
 		"own file missing": func(s *branchClub, _ string) func() {
 			return s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
@@ -193,6 +194,7 @@ func TestSettleOwnPurgeNotPossible(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, erased, _ := erasedOnBranch(t)
 			unblock := block(s, erased)
 			own := s.d.rows(`SELECT * FROM sync_history WHERE device_id = ? ORDER BY id`, s.d.dev.ID)

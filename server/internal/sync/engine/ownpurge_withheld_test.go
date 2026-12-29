@@ -172,8 +172,10 @@ func adminAgain(s *branchClub) { s.role(s.d, acl.RoleBoard) }
 // The device settles its stream while it can read all files. Then somebody holds the
 // segment of the erasure back, before it is read back.
 func TestWithheldErasureCountsWhenSettled(t *testing.T) {
+	openPurgeGate(t)
 	for _, backup := range []string{beforeChanges, inTheHistory, inTheOutbox} {
 		t.Run(backup, func(t *testing.T) {
+			t.Parallel()
 			w := newWithheldErasure(t, adminAgain)
 			w.restore(backup)
 			w.d.settleOnly(false)
@@ -245,8 +247,10 @@ func TestWithheldErasureInterrupted(t *testing.T) {
 // Whenever during a sync the segment goes, nothing of the changes gets out. Those of
 // the outbox of a backup do if it was never there: then nothing tells of the erasure.
 func TestWithheldErasureAtAnyTime(t *testing.T) {
+	openPurgeGate(t)
 	for _, backup := range []string{beforeChanges, inTheHistory} {
 		t.Run(backup, func(t *testing.T) {
+			t.Parallel()
 			w := newWithheldErasure(t, adminAgain)
 			for reads := 0; ; reads++ {
 				if reads > 50 {
@@ -279,8 +283,10 @@ func TestWithheldErasureAtAnyTime(t *testing.T) {
 // Nothing is lost for good: if another change of branch makes the erasure void after
 // all, the changes are complete again and reach everybody.
 func TestWithheldErasureThatTurnsVoid(t *testing.T) {
+	openPurgeGate(t)
 	for _, backup := range []string{beforeChanges, inTheHistory, inTheOutbox} {
 		t.Run(backup, func(t *testing.T) {
+			t.Parallel()
 			var v *acl.Version
 			w := newWithheldErasure(t, func(s *branchClub) {
 				syncAll(s.a, s.b)

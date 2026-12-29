@@ -63,6 +63,7 @@ func omitted(t *testing.T) (s *branchClub, paths, members [2]string) {
 // Such a snapshot is no base: no device may lose the changes, whether it
 // followed the lost branch or not.
 func TestBranchLeftSnapshotOmitsSegment(t *testing.T) {
+	t.Parallel()
 	s, paths, members := omitted(t)
 	syncAll(s.a, s.d, s.b)
 	if got := s.d.coreBase(); slices.Contains(paths[:], got) {
@@ -90,6 +91,7 @@ func TestBranchLeftSnapshotOmitsSegment(t *testing.T) {
 // If nothing proves the snapshots wrong, the device waits and keeps its record
 // of the void segment, instead of using one. They do not confirm each other.
 func TestBranchLeftSnapshotOmitsSegmentNoReplay(t *testing.T) {
+	t.Parallel()
 	s, paths, members := omitted(t)
 	putBack := s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
 	for range 2 {
@@ -117,6 +119,7 @@ func TestBranchLeftSnapshotOmitsSegmentNoReplay(t *testing.T) {
 // Nor does one confirm the other as the snapshot the device itself started
 // from, unless a replay had proven that one.
 func TestBranchLeftSnapshotOmitsSegmentOwnBase(t *testing.T) {
+	t.Parallel()
 	for accepted, want := range map[string]snapIssue{baseAccepted: snapUnchecked, baseProven: snapOK} {
 		t.Run(accepted, func(t *testing.T) {
 			s, paths, _ := omitted(t)
@@ -137,6 +140,7 @@ func TestBranchLeftSnapshotOmitsSegmentOwnBase(t *testing.T) {
 // A device that verified a stream knows that its segments count, but not that a
 // snapshot has their changes: without a file it cannot tell.
 func TestBranchLeftSnapshotOmitsSegmentFileGone(t *testing.T) {
+	t.Parallel()
 	s, paths, _ := omitted(t)
 	s.a.sync()
 	putBack := s.remove(layout.SegmentPath(s.c.dev.ID, core, 1))
@@ -153,6 +157,7 @@ func TestBranchLeftSnapshotOmitsSegmentFileGone(t *testing.T) {
 // device vouched, writes none of its own: neither while a replay is impossible,
 // nor when it shows that the changes are missing.
 func TestJoinedWithOmittingSnapshotWritesNone(t *testing.T) {
+	t.Parallel()
 	t.Run("no replay", func(t *testing.T) { joinedWritesNone(t, false) })
 	t.Run("replay differs", func(t *testing.T) { joinedWritesNone(t, true) })
 }
@@ -199,6 +204,7 @@ func joinedWritesNone(t *testing.T, replay bool) {
 // state rests on a base that may lack changes, it needs a replay like any
 // other, and as the device's own base it is no S0.
 func TestOwnSnapshotOmittingBase(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		seq   int // of c's stream, up to which the state rests on its base
@@ -237,6 +243,7 @@ func TestOwnSnapshotOmittingBase(t *testing.T) {
 // A segment that counts on both branches, but with another clock epoch, makes a
 // snapshot over it need the replay too.
 func TestBranchLeftSnapshotOtherClockEpoch(t *testing.T) {
+	t.Parallel()
 	s, _, _ := epochClub(t)
 	syncAll(s.a, s.d)
 	path, _ := s.a.sealSnapshot(core, hlcAt(time.Now(), 5), nil, s.a.frontiers(core))

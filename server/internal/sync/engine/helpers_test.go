@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +27,7 @@ var ctx = context.Background()
 type node struct {
 	t     *testing.T
 	name  string
+	dir   string // holds the database and the key file it started with
 	conn  *sql.DB
 	dev   *identity.Device
 	tr    transport.Transport
@@ -56,43 +56,46 @@ var migratedDB = sync.OnceValues(func() (raw []byte, err error) {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-	path := filepath.Join(dir, "club.db")
-	conn, err := db.Open(ctx, path)
+	conn, err := db.Open(ctx, dbPath(dir))
 	if err != nil {
 		return nil, err
 	}
-	// Closing the only connection writes the WAL into the file.
-	if err := conn.Close(); err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(path + "-wal"); !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("the WAL of the new database is left: %v", err)
-	}
-	return os.ReadFile(path)
+	return closeAndRead(conn, dbPath(dir))
 })
+
+func dbPath(dir string) string { return filepath.Join(dir, "club.db") }
+
+func keyStore(dir, name string) *identity.PassphraseFileStore {
+	return &identity.PassphraseFileStore{Dir: filepath.Join(dir, "keys"), Passphrase: "pw-" + name, WorkFactor: 10}
+}
 
 func newNode(t *testing.T, name string, tr transport.Transport) *node {
 	t.Helper()
-	dir := t.TempDir()
 	raw, err := migratedDB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "club.db")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	n := openNode(t, name, tr, raw)
+	if n.dev, err = identity.Replace(ctx, n.conn, keyStore(n.dir, name)); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := db.Open(ctx, path)
+	return n
+}
+
+// openNode returns a node with the database raw in a folder of its own. It has no
+// device identity yet.
+func openNode(t *testing.T, name string, tr transport.Transport, raw []byte) *node {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(dbPath(dir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Open(ctx, dbPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	ks := &identity.PassphraseFileStore{Dir: filepath.Join(dir, "keys"), Passphrase: "pw-" + name, WorkFactor: 10}
-	dev, err := identity.Replace(ctx, conn, ks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &node{t: t, name: name, conn: conn, dev: dev, tr: tr, store: store.New(conn)}
+	return &node{t: t, name: name, dir: dir, conn: conn, tr: tr, store: store.New(conn)}
 }
 
 func folder(t *testing.T, dir string) transport.Transport {

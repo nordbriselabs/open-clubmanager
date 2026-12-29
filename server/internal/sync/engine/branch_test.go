@@ -31,15 +31,18 @@ type branchClub struct {
 
 func newBranchClub(t *testing.T, roleC string) *branchClub {
 	t.Helper()
-	mem := transport.NewMemory()
-	s := &branchClub{t: t, mem: mem, a: newNode(t, "a", mem), b: newNode(t, "b", mem), c: newNode(t, "c", mem), d: newNode(t, "d", mem)}
-	s.a.create()
-	s.a.admit(s.b, acl.RoleBoard)
-	s.a.admit(s.c, roleC)
-	s.a.admit(s.d, acl.RoleBoard)
-	s.a.member(1, "Before", "Fork")
-	syncAll(s.a, s.b, s.c, s.d)
-	return s
+	mem, n := copiedClub(t, "branchClub "+roleC, func() (*transport.Memory, []*node) {
+		mem := transport.NewMemory()
+		a, b, c, d := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem), newNode(t, "d", mem)
+		a.create()
+		a.admit(b, acl.RoleBoard)
+		a.admit(c, roleC)
+		a.admit(d, acl.RoleBoard)
+		a.member(1, "Before", "Fork")
+		syncAll(a, b, c, d)
+		return mem, []*node{a, b, c, d}
+	})
+	return &branchClub{t: t, mem: mem, a: n[0], b: n[1], c: n[2], d: n[3]}
 }
 
 // follow lets nodes take over the newest ACL version and exchange data.
@@ -138,6 +141,7 @@ func (s *branchClub) remove(path string) (putBack func()) {
 // A device with a lower role on the selected branch: its changes disappear,
 // and this device's own unsent ones stay and reach the others.
 func TestBranchLeftRoleNotGranted(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	unsent := s.d.member(3, "Not", "Sent").ID
 	rep := s.d.sync()
@@ -161,6 +165,7 @@ func TestBranchLeftRoleNotGranted(t *testing.T) {
 
 // A device admitted only on the lost branch.
 func TestBranchLeftDeviceOnlyThere(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	x := newNode(t, "x", s.mem)
 	before := s.b.club.Head().ACL.Version
@@ -183,6 +188,7 @@ func TestBranchLeftDeviceOnlyThere(t *testing.T) {
 // The selected branch revokes a device whose later changes were applied on
 // the lost one.
 func TestBranchLeftRevocationSelected(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleBoard)
 	good := s.c.member(2, "Up", "Tocutoff").ID
 	syncAll(s.c, s.a, s.b, s.d)
@@ -207,6 +213,7 @@ func TestBranchLeftRevocationSelected(t *testing.T) {
 // The selected branch lowers the role of a device: what it wrote before the
 // fork stays, what it wrote on the lost branch goes.
 func TestBranchLeftRoleLowered(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleBoard)
 	good := s.c.member(2, "Before", "Lowered").ID
 	syncAll(s.c, s.a, s.b, s.d)
@@ -243,6 +250,7 @@ func TestBranchLeftRoleLowered(t *testing.T) {
 // device can no longer read refers to. The row waits with its clocks, sync
 // goes on, and the scope is rebuilt once it is readable again.
 func TestBranchLeftUnreadableRowOfRemovedMember(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	x := newNode(t, "x", s.mem)
 	before := s.b.club.Head().ACL.Version
@@ -290,6 +298,7 @@ func TestBranchLeftUnreadableRowOfRemovedMember(t *testing.T) {
 // A rebuilt scope removes a row that a valid row of another, readable scope
 // refers to. That row waits, as on a device that never got the other one.
 func TestBranchLeftRowOfOtherScopeWaits(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	x := newNode(t, "x", s.mem)
 	before := s.b.club.Head().ACL.Version
@@ -336,6 +345,7 @@ func TestBranchLeftRowOfOtherScopeWaits(t *testing.T) {
 // record that the snapshot names a void segment and pins an older one; for
 // one that saw the fork only after it was decided it cannot be checked.
 func TestBranchLeftSnapshotUncheckable(t *testing.T) {
+	t.Parallel()
 	for _, offline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("offline %v", offline), func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
@@ -415,6 +425,7 @@ func TestBranchLeftSnapshotUncheckable(t *testing.T) {
 // A missing segment does not matter for a snapshot this device can compare
 // with what it verified itself.
 func TestBranchLeftSnapshotCoveredByOwnPosition(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
 	if err != nil {
@@ -491,6 +502,7 @@ func TestBranchLostOwnSegmentMissing(t *testing.T) {
 // An admin device whose own segment counts only on the lost branch (there
 // its epoch was raised) writes no snapshot it would not accept itself.
 func TestBranchLeftOwnSegmentInvalid(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	before := s.b.club.Head().ACL.Version
 	if _, err := s.b.club.Revoke(ctx, s.c.dev.ID, nil); err != nil {
@@ -514,6 +526,7 @@ func TestBranchLeftOwnSegmentInvalid(t *testing.T) {
 // A device that left a branch vouches for its own stream once it has checked
 // it, and not for one it could not check.
 func TestBranchLeftOwnStreamChecked(t *testing.T) {
+	t.Parallel()
 	for _, late := range []bool{true, false} {
 		t.Run(fmt.Sprintf("deleted after the check %v", late), func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
@@ -557,6 +570,7 @@ func TestBranchLeftOwnStreamChecked(t *testing.T) {
 
 // A decision that touches nothing applied rebuilds nothing.
 func TestBranchLeftWithoutEffect(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v := s.b.oldRaise(s.c, acl.RoleBoard) // no new epoch, so b's change counts
 	s.b.member(2, "Fine", "Everywhere")
@@ -581,6 +595,7 @@ func TestBranchLeftWithoutEffect(t *testing.T) {
 // changes that do not count. Both lie before the initial snapshot here, so
 // they would be taken first.
 func TestBranchLeftSnapshotNotUsed(t *testing.T) {
+	t.Parallel()
 	for _, author := range []string{"only there", "on both"} {
 		t.Run(author, func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)
@@ -617,6 +632,7 @@ func TestBranchLeftSnapshotNotUsed(t *testing.T) {
 // segment and names no floor, also after a restart and after restoring a
 // backup from before. It is rebuilt once a base is there.
 func TestBranchLeftWithoutBase(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	unsent := s.d.member(3, "Not", "Sent").ID
 	backup := filepath.Join(t.TempDir(), "backup.db")
@@ -674,6 +690,7 @@ func TestBranchLeftWithoutBase(t *testing.T) {
 // A segment that cannot be checked holds the scope without losing anything,
 // and the check alone lifts that again when it turns out fine.
 func TestBranchLeftSegmentMissing(t *testing.T) {
+	t.Parallel()
 	t.Run("does not count", func(t *testing.T) {
 		s, bad := promoted(t)
 		putBack := s.remove(layout.SegmentPath(s.c.dev.ID, core, 1))
@@ -708,6 +725,7 @@ func TestBranchLeftSegmentMissing(t *testing.T) {
 // aborted at its last step, nothing has changed and the next sync, also after
 // a restart, does it again.
 func TestBranchLeftAborted(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	s.d.exec(`CREATE TRIGGER aborted BEFORE UPDATE OF recheck ON sync_acl_branches WHEN NEW.recheck = 'done' BEGIN SELECT RAISE(ABORT, 'aborted'); END`)
 	s.d.refresh()
@@ -731,6 +749,7 @@ func TestBranchLeftAborted(t *testing.T) {
 // A device that left the branch with an app without the rebuild goes on with
 // the invalid change; migration 45 marks its branch as due.
 func TestBranchLeftBeforeUpdate(t *testing.T) {
+	t.Parallel()
 	s, bad := promoted(t)
 	s.d.refresh()
 	s.d.exec(`UPDATE sync_acl_branches SET recheck = NULL`)
@@ -751,6 +770,7 @@ func TestBranchLeftBeforeUpdate(t *testing.T) {
 // A backup from the time on the lost branch brings the change back after the
 // rebuild; the restored data is checked again.
 func TestBranchLeftThenRestored(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
 	if err != nil {
@@ -822,6 +842,7 @@ func TestBranchLeftPurgeUndone(t *testing.T) {
 // received them, and on b, which made them, whether it had sent them or not. A
 // later change of a then wins everywhere, and nothing is sent twice.
 func TestBranchLeftClockEpoch(t *testing.T) {
+	t.Parallel()
 	s, sent, waiting := epochClub(t)
 	// a and d accept b's segment as it is, before b did anything.
 	syncAll(s.a, s.d)
@@ -858,6 +879,7 @@ func TestBranchLeftClockEpoch(t *testing.T) {
 // checked. It is not used again until it is rebuilt, should the device be
 // allowed to read the scope later.
 func TestBranchLeftScopeNotReadable(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
 	if err != nil {

@@ -68,6 +68,7 @@ func (n *node) readEarlyOnly() {
 // The years the person erased stay lost, although the segment with the rest of the
 // change is in the history before the stream is settled, as it holds an erasure too.
 func TestSettleReadEarlyKeepsOwnErasure(t *testing.T) {
+	openPurgeGate(t)
 	for name, before := range map[string]func(s *branchClub){
 		"settled":       func(*branchClub) {},
 		"rebuilt first": func(s *branchClub) { s.d.mustRebuild(s.b) },
@@ -90,6 +91,7 @@ func TestSettleReadEarlyKeepsOwnErasure(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member := restWithErasure(t)
 			before(s)
 			nodes := []*node{s.a, s.b, s.d}

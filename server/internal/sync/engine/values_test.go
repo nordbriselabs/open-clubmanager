@@ -167,6 +167,7 @@ func (n *node) waitInvalid(device string) {
 // no longer stops the sync. It is kept, says why it waits, is not applied in
 // part, and goes into no snapshot.
 func TestInvalidWaitingChange(t *testing.T) {
+	t.Parallel()
 	_, a, w, o, _ := valueClub(t)
 	a.sync()
 	a.waitInvalid(w.dev.ID)
@@ -214,6 +215,7 @@ func TestInvalidWaitingChangeOfExistingRow(t *testing.T) {
 // A snapshot with an invalid value, in a row or in its waiting part, is no
 // base; a joining device starts from a valid one.
 func TestInvalidValueInSnapshot(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*replica.Snapshot){
 		"CHECK": func(s *replica.Snapshot) {
 			c := s.Rows[0].Cells["type"]
@@ -259,6 +261,7 @@ func TestInvalidValueInSnapshot(t *testing.T) {
 // it would stop this device's stream on every other device. Valid changes
 // are sent.
 func TestInvalidOwnChangeIsNotSent(t *testing.T) {
+	t.Parallel()
 	_, _, _, o, r := valueClub(t)
 	bad, err := json.Marshal(op.Op{T: "finance_transactions", PK: map[string]any{"id": "t0"}, HLC: "0000019a1b2c-0400",
 		Set: map[string]any{"type": badValue}})
@@ -286,6 +289,7 @@ func TestInvalidOwnChangeIsNotSent(t *testing.T) {
 // A rebuild (§17.4) is not stopped by an invalid change of this device's own:
 // it keeps the change waiting, and in the outbox.
 func TestRebuildWithInvalidOwnChange(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -328,6 +332,7 @@ func TestRebuildWithInvalidOwnChange(t *testing.T) {
 // another reason goes back to the segment before it instead of staying
 // pending for good, and the stream is then quarantined as everywhere else.
 func TestRebuildPastAcceptedInvalidSegment(t *testing.T) {
+	t.Parallel()
 	mem, a, w, o, r := valueClub(t)
 	good := w.craft(craft{scope: db.ScopeMembersCore, seq: 1, ops: []op.Op{memberOp("good", "0000019a1b2c-0002", 7)}})
 	bad := w.craft(craft{scope: db.ScopeMembersCore, seq: 2, prev: strp(wire.Hash(good)), ops: []op.Op{
@@ -364,6 +369,7 @@ func TestRebuildPastAcceptedInvalidSegment(t *testing.T) {
 // base reaches them: here a snapshot of a device that had gone past the
 // invalid segment too covers it, and the rebuild keeps the position.
 func TestRebuildFromSnapshotPastInvalidSegment(t *testing.T) {
+	t.Parallel()
 	mem, a, w, o, r := valueClub(t)
 	bad := w.craft(craft{scope: db.ScopeMembersCore, seq: 1, ops: []op.Op{
 		{T: "members", PK: map[string]any{"id": "m0"}, HLC: "0000019a1b2c-0003", Set: map[string]any{"first_name": nil}}}})

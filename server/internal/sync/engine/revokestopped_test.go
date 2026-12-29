@@ -28,6 +28,7 @@ func stopped(scopes ...db.Scope) club.ChangeLossError {
 // stands where it has to connect to. In both cases a and r applied both
 // segments of w, and x stops at a position they never had.
 func TestRevokeAsksAfterWrongPrev(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// setup returns the hash x holds for w's segment 1.

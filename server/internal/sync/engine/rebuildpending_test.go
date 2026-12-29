@@ -150,6 +150,7 @@ func wantPending(t *testing.T, c, b *node, rep *Report, cut acl.Cutoff, reason s
 // matching snapshot later rebuilds the scope and lifts the state; this works
 // without a pinned checkpoint (§15.1 choice of snapshot).
 func TestRebuildPendingHoldsScope(t *testing.T) {
+	t.Parallel()
 	a, b, c, x, y, cut := unpinnedRevocation(t)
 
 	rep := c.sync()
@@ -291,6 +292,7 @@ func TestRebuildPendingKeepsWaitingChanges(t *testing.T) {
 // fails and nothing is reset; if removing it fails, the rebuild is rolled
 // back and the state stays.
 func TestRebuildPendingWriteErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("insert", func(t *testing.T) {
 		_, _, c, x, y, _ := unpinnedRevocation(t)
 		c.exec(`CREATE TRIGGER pending_fails BEFORE INSERT ON sync_rebuild_pending BEGIN SELECT RAISE(ABORT, 'pending broken'); END`)
@@ -332,6 +334,7 @@ func TestRebuildPendingWriteErrors(t *testing.T) {
 // folder: the rebuild stays behind with a security warning (a real fork),
 // and the stored state says so on every sync.
 func TestRebuildPendingForkAtCutoffSamePrefix(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := rebuildClub(t, false)
 	a.sync()
 	if st, seq := a.stream(b.dev.ID, db.ScopeMembersCore); st != StatusOK || seq != 1 {

@@ -36,6 +36,7 @@ func copyFiles(t *testing.T, from, to *transport.Memory, replace func(path strin
 // Once the kit decided, all devices read the changes of the chosen branch
 // and exchange new ones, without joining again.
 func TestSyncAfterSameEpochOnBothBranches(t *testing.T) {
+	t.Parallel()
 	mem, late := transport.NewMemory(), transport.NewMemory()
 	bFolder, dFolder := &lateFolder{mem}, &lateFolder{mem}
 	a, c := newNode(t, "a", mem), newNode(t, "c", mem)

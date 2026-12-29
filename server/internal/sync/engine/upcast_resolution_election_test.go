@@ -57,6 +57,7 @@ func TestUpcastSchema10ResolutionElection(t *testing.T) {
 // A segment written by an app of schema 10 is still applied: its resolution
 // is no election. A schema 10 segment that names a new column is rejected.
 func TestApplySchema10ResolutionSegment(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name        string

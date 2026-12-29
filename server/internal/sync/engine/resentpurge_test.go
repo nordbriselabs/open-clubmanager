@@ -69,6 +69,7 @@ func lostThere(s *branchClub) *acl.Version {
 // d lost the right to administer after it had sent the erasure and is an admin now. The
 // erasure needs a new confirmation, whatever happens then.
 func TestSentPurgeExpires(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct {
 		onLost   func(s *branchClub) *acl.Version
 		selected func(s *branchClub)
@@ -79,6 +80,7 @@ func TestSentPurgeExpires(t *testing.T) {
 		"on the lost branch, then restore": {onLost: lostThere, restored: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, _ := sentErasure(t, nil, c.onLost, c.selected)
 			if c.restored {
 				s.restore(s.sent)
@@ -109,6 +111,7 @@ func TestSentPurgeExpires(t *testing.T) {
 // While a value the erasure took cannot be read back, the scope cannot be rebuilt. The
 // erasure stays applied here, also after a restart, and nothing goes out.
 func TestSentPurgeExpiredNotPossible(t *testing.T) {
+	openPurgeGate(t)
 	for name, block := range map[string]func(s *notedErasure) (unblock func()){
 		"own file missing": func(s *notedErasure) func() {
 			return s.remove(layout.SegmentPath(s.d.dev.ID, core, 1))
@@ -121,6 +124,7 @@ func TestSentPurgeExpiredNotPossible(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, _ := sentErasure(t, nil, lostThere, nil)
 			unblock := block(s)
 			for range 2 {
@@ -157,6 +161,7 @@ func TestSentPurgeExpiresInOutbox(t *testing.T) {
 // d was an admin all the time since. The erasure waits in the outbox with the version its
 // segment names, and goes out, also if that segment does not count again.
 func TestSentPurgeOfAdminIsSentAgain(t *testing.T) {
+	openPurgeGate(t)
 	for name, before := range map[string]func(s *branchClub){
 		"always an admin": nil,
 		"no admin on a branch left before": func(s *branchClub) {
@@ -184,6 +189,7 @@ func TestSentPurgeOfAdminIsSentAgain(t *testing.T) {
 			},
 		} {
 			t.Run(name+", "+then, func(t *testing.T) {
+				t.Parallel()
 				s, lost := sentErasure(t, before, nil, nil)
 				s.d.settleOnly(false)
 				if n := s.d.count(`SELECT COUNT(*) FROM sync_outbox WHERE json_extract(op, '$.purge') IS NOT NULL AND purge_acl = ?`, lost.Hash()); n != 1 {
@@ -230,12 +236,14 @@ func TestSentUnder(t *testing.T) {
 // The number the segment names tells the version only if d knows exactly one with it
 // under which it can have written the segment.
 func TestSentPurgeOfUnclearVersion(t *testing.T) {
+	openPurgeGate(t)
 	for name, change := range map[string]string{
 		"unknown":        `DELETE FROM sync_acl_branches WHERE hash = ?`,
 		"another one":    `INSERT INTO sync_acl_branches (hash, version, body, sig) SELECT 'sha256:other', version, body, sig FROM sync_acl_branches WHERE hash = ?`,
 		"unreadable one": `INSERT INTO sync_acl_branches (hash, version, body, sig) SELECT 'sha256:other', version, x'00', sig FROM sync_acl_branches WHERE hash = ?`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, lost := sentErasure(t, nil, nil, nil)
 			s.d.refresh()
 			s.d.exec(change, lost.Hash())

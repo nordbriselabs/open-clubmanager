@@ -117,6 +117,7 @@ func (s *notedErasure) wantGone() {
 
 // eachBackup runs fn for both backups of a club of newNotedErasure, for each role.
 func eachBackup(t *testing.T, fn func(t *testing.T, s *notedErasure, backup string)) {
+	openPurgeGate(t)
 	for name, role := range map[string]string{
 		"no admin before":              acl.RoleSecretary,
 		"no right to write before":     acl.RoleCoach,
@@ -127,6 +128,7 @@ func eachBackup(t *testing.T, fn func(t *testing.T, s *notedErasure, backup stri
 			"in the outbox":  func(s *notedErasure) string { return s.waiting },
 		} {
 			t.Run(name+", "+place, func(t *testing.T) {
+				t.Parallel()
 				s := newNotedErasure(t, role)
 				fn(t, s, of(s))
 			})
@@ -185,11 +187,13 @@ func TestNoteWithoutClock(t *testing.T) {
 }
 
 func TestForeignNoteHoldsNothingBack(t *testing.T) {
+	openPurgeGate(t)
 	for name, of := range map[string]func(s *notedErasure) string{
 		"in the history": func(s *notedErasure) string { return s.sent },
 		"in the outbox":  func(s *notedErasure) string { return s.waiting },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := newNotedErasure(t, acl.RoleBoard)
 			s.d.exec(`UPDATE sync_undone_purges SET hlc = '', own = 0`)
 			s.restore(of(s))
@@ -259,9 +263,10 @@ func TestNotedPurgeInRememberedMarks(t *testing.T) {
 // The erasure was noted, but its segment counts again since another change of branch.
 // A backup then takes nothing back from it: it stays erased, and it is sent only once.
 func TestNotedPurgeThatCountsAgain(t *testing.T) {
+	openPurgeGate(t)
 	for name, sent := range map[string]bool{"in the history": true, "in the outbox": false} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			erased := s.d.former(2, "Musterfrau")
 			syncAll(s.d, s.a, s.b)

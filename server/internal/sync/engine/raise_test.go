@@ -74,6 +74,7 @@ func randomKey(t *testing.T) []byte {
 // does. If an older app gives the role, the first one counts: that cannot be
 // refused, as existing chains hold such versions.
 func TestPreparedSegmentsAfterRaise(t *testing.T) {
+	t.Parallel()
 	for _, olderApp := range []bool{false, true} {
 		t.Run(fmt.Sprintf("older app %v", olderApp), func(t *testing.T) {
 			c := newVoidClub(t, acl.RoleCoach)
@@ -132,6 +133,7 @@ func TestPreparedSegmentsAfterRaise(t *testing.T) {
 // before still counts, everybody who may reads the old data, and admitting a
 // device starts no epoch.
 func TestRaiseKeepsRightfulChanges(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, o, w, e := newNode(t, "a", mem), newNode(t, "o", mem), newNode(t, "w", mem), newNode(t, "e", mem)
 	a.create()
@@ -246,6 +248,7 @@ func (n *noACL) Create(c context.Context, path string, data []byte) error {
 // segment made with it does not count. It does not matter whether the device
 // had a key file in the attempt or somebody passed the key on.
 func TestPreparedSegmentWithKeyOfAbortedAttempt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		role   string
@@ -322,6 +325,7 @@ func TestPreparedSegmentWithKeyOfAbortedAttempt(t *testing.T) {
 // after the decision, but d sends the change again, and new ones work
 // everywhere.
 func TestForkWithRaiseKeepsChangeOfAuthor(t *testing.T) {
+	t.Parallel()
 	for _, losing := range []bool{true, false} {
 		t.Run(fmt.Sprintf("raise on the losing branch %v", losing), func(t *testing.T) {
 			s := newBranchClub(t, acl.RoleCoach)

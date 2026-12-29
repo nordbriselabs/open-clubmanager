@@ -34,6 +34,7 @@ func (n *node) hasTransaction(id string) bool {
 // what others applied before stays, and a device that may read again gets what
 // it missed. All of them sync afterwards.
 func TestRoleResetKeepsData(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, o, w := newNode(t, "a", mem), newNode(t, "o", mem), newNode(t, "w", mem)
 	a.create()

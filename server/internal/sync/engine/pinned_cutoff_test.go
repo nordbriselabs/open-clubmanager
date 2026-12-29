@@ -376,6 +376,7 @@ func earlyClub(t *testing.T) (a, x, b, j *node, e *base, f map[string]checkpoint
 // warning naming b (SecurityWarning and Author as well as Fork). Without a fork
 // nothing is reported.
 func TestPinnedSnapshotBelowCutoffFloorFork(t *testing.T) {
+	t.Parallel()
 	t.Run("fork between cutoff and floor", func(t *testing.T) {
 		a, x, b, j, e, f := earlyClub(t)
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, e, f))
@@ -435,6 +436,7 @@ func TestPinnedSnapshotBelowCutoffFloorFork(t *testing.T) {
 // A swapped pinned snapshot keeps its reason when the signed floor of b also
 // forks below the cutoff; the fork is reported apart, naming b (#453).
 func TestPinnedSnapshotSwappedWithFloorFork(t *testing.T) {
+	t.Parallel()
 	a, x, b, j, c := cutoffClub(t)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
 	a.tr.(*transport.Memory).Put(c.path, []byte("swapped"))
@@ -454,6 +456,7 @@ func branchOnX(x, b *node, hash string) {
 // to seq 2; x then revokes b at seq 1. The rebuild uses x's replacement up to
 // the cutoff, without a warning, and the scope is complete afterwards.
 func TestPinnedRebuildFloorLoweredToCutoff(t *testing.T) {
+	t.Parallel()
 	t.Run("honest replacement", func(t *testing.T) {
 		a, x, b, j, c := cutoffClub(t)
 		a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))

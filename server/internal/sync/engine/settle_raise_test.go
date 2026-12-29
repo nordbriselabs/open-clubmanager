@@ -59,6 +59,7 @@ func lostBoth(t *testing.T) (s *branchClub, counts, void string) {
 // missing: a later change of branch does not need the void segment again, whose
 // changes were sent long ago, so its key may be gone.
 func TestSettledOnceReadBack(t *testing.T) {
+	t.Parallel()
 	for _, older := range []bool{false, true} {
 		s, counts, void := lostBoth(t)
 		s.b.sync()
@@ -123,6 +124,7 @@ func TestNotedPurgeNotSentAfterReadBack(t *testing.T) {
 // While the segment that counts cannot be read back, the mark stays below it, at
 // whichever point of the sync its file or key goes. Nothing is lost.
 func TestSettledStaysLowWhileReadBackIsIncomplete(t *testing.T) {
+	t.Parallel()
 	check := func(t *testing.T, n *node) {
 		t.Helper()
 		if n.settledSeq() > 0 && !n.holdsOwn(1) {
@@ -181,6 +183,7 @@ func TestSettledStaysLowWhileReadBackIsIncomplete(t *testing.T) {
 // first is read back. If the device leaves that branch before, for one on which
 // both are void, neither counts as settled.
 func TestSettledLoweredWhenVoidSegmentCounts(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleBoard)
 	start := s.b.club.Head().ACL.Version
 	// c knows nothing of what follows and decides at the end.

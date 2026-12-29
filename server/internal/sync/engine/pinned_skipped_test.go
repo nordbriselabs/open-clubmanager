@@ -200,6 +200,7 @@ func TestPinnedStartWaitsForUsedKey(t *testing.T) {
 // Segments and snapshots that name a skipped epoch do not count, also on
 // devices that have its key.
 func TestSkippedEpochNeverCounts(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -329,6 +330,7 @@ func (s *branchClub) wantFollowed(rep *Report, bad string, own []string) {
 // A member device rebuilds after a fork without the key of an epoch that is
 // skipped on the chosen branch and used on the one it left.
 func TestForkRebuildWithoutSkippedKey(t *testing.T) {
+	t.Parallel()
 	s, bad, own := lostRevocation(t)
 	s.d.refresh()
 	s.d.wantNoKey(2, true)
@@ -380,6 +382,7 @@ func TestForkRebuildWaitsForUsedKey(t *testing.T) {
 // An epoch that is skipped on the branch d left, but used on the chosen one,
 // is judged by the chosen one: d waits for its key.
 func TestForkRebuildEpochUsedOnlyOnChosenBranch(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleBoard)
 	s.mem.Put(layout.KeyPath(core, 2, s.d.dev.ID), []byte("of another branch"))
 	v, err := s.b.club.Revoke(ctx, s.c.dev.ID, nil)

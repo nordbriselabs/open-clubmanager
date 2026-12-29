@@ -12,6 +12,7 @@ import (
 // the others now either, whether the backup has the change or not, and all devices
 // end up with the same data.
 func TestSettleRestoredKeepsOwnErasure(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct{ clock, changed bool }{
 		"backup before the change":                    {},
 		"backup before the change, other clock epoch": {clock: true},
@@ -19,6 +20,7 @@ func TestSettleRestoredKeepsOwnErasure(t *testing.T) {
 		"backup after the change, other clock epoch":  {true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var backup string
 			s, member := sentChange(t, c.clock, func(s *branchClub, member string) {
 				if !c.changed {

@@ -41,6 +41,7 @@ func (n *node) rename(member string, number int, name string) {
 // stays as it is, a value somebody else changed later wins, and the author may
 // then vouch for its state again.
 func TestSettleSendsVoidChangesAgain(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	before := s.b.club.Head().ACL.Version
 	both := s.b.member(5, "Before", "Fork").ID
@@ -110,6 +111,7 @@ func TestSettleSendsVoidChangesAgain(t *testing.T) {
 // is dropped: the changes stay in the local data and in the outbox, the status
 // names the scope, and they are sent once the device has the right.
 func TestSettleWithoutWriteRight(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
 	if err != nil {
@@ -156,6 +158,7 @@ func TestSettleWithoutWriteRight(t *testing.T) {
 // While the data applied on the branch left cannot be rebuilt, nothing is
 // written in the scope. Its changes stay and are sent after the rebuild.
 func TestSettleHoldsWritingUntilTheRebuild(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleCoach)
 	v, err := s.b.club.ChangeRole(ctx, s.c.dev.ID, acl.RoleBoard)
 	if err != nil {
@@ -257,6 +260,7 @@ func TestSettleNothingVoid(t *testing.T) {
 // new changes are still sent: the file of an own segment is gone, or a change
 // is one the others would refuse and its segment cannot be read either.
 func TestSettleNotPossible(t *testing.T) {
+	t.Parallel()
 	for name, damage := range map[string]func(s *branchClub){
 		"file missing": func(s *branchClub) { s.remove(layout.SegmentPath(s.b.dev.ID, core, 2)) },
 		"invalid change": func(s *branchClub) {
@@ -343,6 +347,7 @@ func TestFlushHoldsPurgeWithoutAdmin(t *testing.T) {
 // with is not missing, also when the void segment cannot be opened, and a
 // restore of an older backup changes nothing about that.
 func TestSettleAgain(t *testing.T) {
+	t.Parallel()
 	s, member := ownVoid(t)
 	syncAll(s.b, s.a, s.d)
 	backup := filepath.Join(t.TempDir(), "backup.db")

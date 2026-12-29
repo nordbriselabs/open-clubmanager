@@ -221,6 +221,7 @@ func TestIssueSnapshotConflict(t *testing.T) {
 // The newest snapshot is never skipped for an older one because this app
 // cannot use it yet.
 func TestIssueNewestSnapshotNotUsable(t *testing.T) {
+	t.Parallel()
 	t.Run("purges", func(t *testing.T) {
 		mem := transport.NewMemory()
 		a := newNode(t, "a", mem)
@@ -349,6 +350,7 @@ func (n *node) finish(m *node) *checkpoint.Checkpoint {
 // starts exactly the scopes its role reads, from the pinned snapshots, and
 // reaches every floor.
 func TestApproveJoinsDevice(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{acl.RoleBoard, acl.RoleCoach} {
 		t.Run(role, func(t *testing.T) {
 			a, j := pinnedClub(t)

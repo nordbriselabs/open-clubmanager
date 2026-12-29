@@ -50,12 +50,18 @@ func TestUpcastPurge(t *testing.T) {
 
 // openPurgeGate turns application of purges on for one test: the behaviour
 // the PR for #371–#374 enables. Production code keeps it off.
+//
+// A test with slow subtests opens it before it starts them, and they run in parallel
+// to each other: they only read it, no other test runs until all of them are done,
+// and only then is it closed again. For such a subtest this does nothing.
 func openPurgeGate(t *testing.T) {
 	t.Helper()
+	if applyPurges {
+		return // by the test t is part of: no test beside others can open it
+	}
 	changesPackageState(t)
-	prev := applyPurges
 	applyPurges = true
-	t.Cleanup(func() { applyPurges = prev })
+	t.Cleanup(func() { applyPurges = false })
 }
 
 // The gate is closed in this version: purges are not applied until they are

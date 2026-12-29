@@ -88,6 +88,7 @@ func wantKept(t *testing.T, j, a *node, rep *Report, path string, ownID string) 
 // reset; before, the rebuild took the oldest valid snapshot and lost a's
 // verified member after pinning.
 func TestUnpinnedRebuildSegmentsDeleted(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, c := afterPinning(t)
@@ -130,6 +131,7 @@ func TestUnpinnedRebuildPlaceholderSegments(t *testing.T) {
 // snapshots (no gap up to the newest segment in the folder), the need rule
 // does not, since j verified a's stream up to 4.
 func TestUnpinnedRebuildNewestSegmentDeleted(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, c := afterPinning(t)
@@ -149,6 +151,7 @@ func TestUnpinnedRebuildNewestSegmentDeleted(t *testing.T) {
 // snapshot as before, and the verified segments after it bring the scope
 // back to the position j verified.
 func TestUnpinnedRebuildCompleteFolder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, _ := afterPinning(t)
@@ -173,6 +176,7 @@ func TestUnpinnedRebuildCompleteFolder(t *testing.T) {
 // Honest compaction: the old snapshots no longer reach the verified
 // position, a newer one that covers it does and is the base.
 func TestUnpinnedRebuildHonestCompaction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, _ := afterPinning(t)
@@ -198,6 +202,7 @@ func TestUnpinnedRebuildHonestCompaction(t *testing.T) {
 // A read error on a segment of the gap fails the revocation check; nothing
 // is reset, nothing reported, and nothing stored as pending.
 func TestUnpinnedRebuildReadError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, c := afterPinning(t)
@@ -229,6 +234,7 @@ func TestUnpinnedRebuildReadError(t *testing.T) {
 // verified there: a fork, so nothing is reset and the start carries a
 // security warning.
 func TestUnpinnedRebuildFork(t *testing.T) {
+	t.Parallel()
 	for _, tc := range unpinnedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b, j, c := afterPinning(t)
@@ -260,6 +266,7 @@ func TestUnpinnedRebuildFork(t *testing.T) {
 // succeeds with the next attempt once a snapshot reaching the verified
 // position appears.
 func TestUnpinnedRebuildRetried(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := afterPinning(t)
 	deleteSegments(t, a, 4)
 	revoke(t, a, b)

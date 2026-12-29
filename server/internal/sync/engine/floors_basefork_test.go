@@ -61,6 +61,7 @@ func signedByA(a, _ *node) *node { return a }
 // is shown. The finding is stored: every sync warns again, also once the
 // file is gone, and the floor is never reached.
 func TestBasePrevForkAfterPinnedSnapshot(t *testing.T) {
+	t.Parallel()
 	a, x, j, c, _ := baseForkClub(t, true, signedByA)
 	rep := j.sync()
 	want := []BaseFork{{Scope: db.ScopeMembersCore, Device: a.dev.ID, Seq: 4, Author: x.dev.ID}}
@@ -111,6 +112,7 @@ func TestBasePrevForkAfterPinnedSnapshot(t *testing.T) {
 // reached and members.core is complete. This also guards the hash format:
 // the header frontier compared with prev must match what a segment names.
 func TestBasePrevForkHonestSegmentAfterPinnedSnapshot(t *testing.T) {
+	t.Parallel()
 	a, j := pinnedClub(t)
 	x := newNode(t, "x", a.tr)
 	a.admit(x, acl.RoleBoard)
@@ -152,6 +154,7 @@ func TestBasePrevForkHonestSegmentAfterPinnedSnapshot(t *testing.T) {
 // beyond the header), take the usual way of §13.2 (retried, then
 // quarantined) without a base fork.
 func TestBasePrevForkOnlySignedBeyondHeader(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		beyond bool
 		signer func(a, x *node) *node
@@ -178,6 +181,7 @@ func TestBasePrevForkOnlySignedBeyondHeader(t *testing.T) {
 // A floor lowered to a cutoff below the finding drops it; a floor that
 // changes and still lies at or beyond it keeps it.
 func TestBasePrevForkFloorChanges(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		seq, fork int
 		kept      bool
@@ -210,6 +214,7 @@ func TestBasePrevForkFloorChanges(t *testing.T) {
 // Only the pinned snapshot as base names an author: a replacement, kind
 // "streams" and a device without a pinned checkpoint take the usual way.
 func TestPinnedBaseAuthor(t *testing.T) {
+	t.Parallel()
 	a, j, _ := replacementClub(t)
 	r := a.writeSnapshot(db.ScopeMembersCore, 2, nil)
 	wantStarted(t, j, j.sync(), r.path)
@@ -238,6 +243,7 @@ func TestPinnedBaseAuthor(t *testing.T) {
 // Storing the finding is part of the sync: if it fails, the sync fails and
 // the stream is not quarantined without it; the next sync does both.
 func TestBasePrevForkWriteError(t *testing.T) {
+	t.Parallel()
 	a, x, j, _, _ := baseForkClub(t, true, signedByA)
 	j.sync()
 	j.exec(`UPDATE sync_streams SET status = ?, failures = 0, detail = '' WHERE device_id = ? AND scope = ?`, StatusOK, a.dev.ID, db.ScopeMembersCore)
