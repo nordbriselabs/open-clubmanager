@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Alert,
     Box,
@@ -42,6 +42,8 @@ import { FinanceTransaction, MemberFee, Member, canEditFinance } from '../../api
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { calendarDate } from '../../lib/calendarDate';
+import { entriesReadable } from '../../lib/entriesReadable';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import PageHeader from '../../components/common/PageHeader';
 import { fetchSepaRuns } from '../../api/sepa';
 import { SepaDirectDebitTab, useSepaAccess } from './SepaDirectDebit';
@@ -172,6 +174,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
     const { t } = useTranslation();
     const [form, setForm] = useState<Partial<MemberFee>>(fee);
     const { save, saveError } = useDialogSave(onSave);
+    const contentRef = useRef<HTMLDivElement>(null);
 
     const handleChange = (field: keyof MemberFee, value: string | number | null) => {
         setForm((prev) => ({ ...prev, [field]: value }));
@@ -183,7 +186,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
                 {isNew ? t('finance.memberfees.dialog.titleCreate') : t('finance.memberfees.dialog.titleEdit')}
             </DialogTitle>
             {saveError && <Alert severity="error" sx={{ mx: 3 }}>{t(saveError)}</Alert>}
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <FormControl fullWidth>
                         <InputLabel>{t('finance.memberfees.fields.member')}</InputLabel>
@@ -221,7 +224,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
                         slotProps={{ inputLabel: { shrink: true } }}
                         fullWidth
                     />
-                    <TextField
+                    <CheckedTextField
                         label={t('finance.memberfees.fields.paidDate')}
                         type="date"
                         value={form.paidDate ? form.paidDate.slice(0, 10) : ''}
@@ -242,7 +245,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button
                     variant="contained"
-                    onClick={() => void save(form)}
+                    onClick={() => { if (entriesReadable(contentRef.current)) void save(form); }}
                     disabled={!form.memberId || form.amount === undefined || !form.dueDate || !form.year}
                 >
                     {t('buttons.save')}

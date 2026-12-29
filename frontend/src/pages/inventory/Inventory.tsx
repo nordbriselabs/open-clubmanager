@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Box,
@@ -24,6 +24,7 @@ import { Add, BuildOutlined, Clear, Edit, Delete, Inventory2 } from '@mui/icons-
 import { isAxiosError } from 'axios';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import PageHeader from '../../components/common/PageHeader';
 import { Member, InventoryItem, InventoryLoan, canEditData, canEditFinance } from '../../api/types';
 import { fetchMembers } from '../../api/members';
@@ -40,6 +41,7 @@ import { CONDITION_COLOR, fetchMaintenanceStates, MaintenanceState } from '../..
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { calendarDate } from '../../lib/calendarDate';
+import { entriesReadable } from '../../lib/entriesReadable';
 import MaintenanceDialog from './MaintenanceDialog';
 
 type ItemDialogProps = {
@@ -52,6 +54,7 @@ type ItemDialogProps = {
 function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
     const { t } = useTranslation();
     const [form, setForm] = useState<Partial<InventoryItem>>(item);
+    const contentRef = useRef<HTMLDivElement>(null);
 
     const setField = (field: keyof InventoryItem, value: string | number | null) => {
         setForm((prev) => ({ ...prev, [field]: value }));
@@ -60,7 +63,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
             <DialogTitle>{isNew ? t('inventory.items.create') : t('inventory.items.edit')}</DialogTitle>
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField label={t('inventory.fields.name')} value={form.name ?? ''} onChange={(e) => setField('name', e.target.value)} fullWidth />
                     <TextField label={t('inventory.fields.description')} value={form.description ?? ''} onChange={(e) => setField('description', e.target.value)} fullWidth />
@@ -68,7 +71,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
                     <TextField label={t('inventory.fields.category')} value={form.category ?? ''} onChange={(e) => setField('category', e.target.value)} fullWidth />
                     <TextField label={t('inventory.fields.quantity')} type="number" value={form.quantity ?? 1} onChange={(e) => setField('quantity', Number(e.target.value))} fullWidth />
                     <TextField label={t('inventory.fields.location')} value={form.location ?? ''} onChange={(e) => setField('location', e.target.value)} fullWidth />
-                    <TextField
+                    <CheckedTextField
                         label={t('inventory.fields.purchaseDate')}
                         type="date"
                         value={form.purchaseDate ? form.purchaseDate.slice(0, 10) : ''}
@@ -76,7 +79,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
                         slotProps={{ inputLabel: { shrink: true } }}
                         fullWidth
                     />
-                    <TextField
+                    <CheckedTextField
                         label={t('inventory.fields.purchasePrice')}
                         type="number"
                         value={form.purchasePrice ?? ''}
@@ -89,7 +92,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button
                     variant="contained"
-                    onClick={() => void onSave(form)}
+                    onClick={() => { if (entriesReadable(contentRef.current)) void onSave(form); }}
                     disabled={!form.name || !form.category || form.quantity === undefined || !form.location}
                 >
                     {t('buttons.save')}
@@ -113,6 +116,7 @@ function LoanDialog({ items, states, members, onClose, onSave }: LoanDialogProps
         loanedAt: new Date().toISOString(),
         notes: '',
     });
+    const contentRef = useRef<HTMLDivElement>(null);
 
     const setField = (field: keyof InventoryLoan, value: string | number | null) => {
         setForm((prev) => ({ ...prev, [field]: value }));
@@ -121,7 +125,7 @@ function LoanDialog({ items, states, members, onClose, onSave }: LoanDialogProps
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
             <DialogTitle>{t('inventory.loans.create')}</DialogTitle>
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <FormControl fullWidth>
                         <InputLabel>{t('inventory.fields.item')}</InputLabel>
@@ -156,7 +160,7 @@ function LoanDialog({ items, states, members, onClose, onSave }: LoanDialogProps
                             ))}
                         </Select>
                     </FormControl>
-                    <TextField
+                    <CheckedTextField
                         label={t('inventory.fields.dueDate')}
                         type="date"
                         value={form.dueDate ? form.dueDate.slice(0, 10) : ''}
@@ -176,7 +180,7 @@ function LoanDialog({ items, states, members, onClose, onSave }: LoanDialogProps
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" onClick={() => void onSave(form)} disabled={!form.itemId || !form.memberId}>
+                <Button variant="contained" onClick={() => { if (entriesReadable(contentRef.current)) void onSave(form); }} disabled={!form.itemId || !form.memberId}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

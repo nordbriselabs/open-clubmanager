@@ -303,6 +303,9 @@
         "import": "Importieren",
         "columnselection": "Spaltenauswahl"
     },
+    "inputs": {
+        "unreadable": "Diese Eingabe ist unvollständig oder ungültig. Korrigiere sie oder leere das Feld ganz."
+    },
     "buttons": {
         "abort": "Abbrechen",
         "save": "Speichern",

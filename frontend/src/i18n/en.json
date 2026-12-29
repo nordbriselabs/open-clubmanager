@@ -303,6 +303,9 @@
         "import": "Import",
         "columnselection": "Column selection"
     },
+    "inputs": {
+        "unreadable": "This entry is incomplete or invalid. Correct it or clear the field completely."
+    },
     "buttons": {
         "abort": "Abort",
         "save": "Save",
