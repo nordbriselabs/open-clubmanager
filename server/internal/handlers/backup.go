@@ -963,7 +963,7 @@ func keepForeignJournals(dbPath, aside string, now time.Time) error {
 	if len(journals) == 0 {
 		return nil
 	}
-	wal, err := inWALMode(aside)
+	wal, err := dbpkg.InWALMode(aside)
 	if err != nil {
 		return fmt.Errorf("look at %s: %w", filepath.Base(aside), unwrapPathError(err))
 	}
@@ -1268,7 +1268,7 @@ func freeAsidePaths(dbPath, target string, now time.Time) (journals, database st
 //   - "-shm": it goes with the -wal.
 func journalBelongs(dbPath, aside, suffix string) (bool, error) {
 	if suffix == "-journal" {
-		wal, err := inWALMode(dbPath)
+		wal, err := dbpkg.InWALMode(dbPath)
 		if err != nil || wal {
 			return false, err
 		}
@@ -1287,24 +1287,6 @@ func journalBelongs(dbPath, aside, suffix string) (bool, error) {
 		return false, err
 	}
 	return !main.ModTime().After(journal.ModTime()), nil
-}
-
-// inWALMode reads from the header of the database file at path whether it is in
-// WAL mode (https://www.sqlite.org/fileformat.html, "File format version
-// numbers").
-func inWALMode(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	header := make([]byte, 20)
-	if _, err := io.ReadFull(f, header); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return false, nil
-	} else if err != nil {
-		return false, err
-	}
-	return header[18] == 2, nil
 }
 
 func fileExists(path string) (bool, error) {
@@ -1352,14 +1334,20 @@ func checkFailure(err error) *restoreFailure {
 // readable by the owner and synced to disk. With an open connection it writes
 // a consistent snapshot; without one (the database failed to open at start)
 // it copies the files as they are and then tries to fold the journal into the
-// copy. Nothing is copied if there is no database yet; copied reports whether
-// a copy was written. On failure no part of the copy is left behind.
+// copy. Before that, a -journal that would empty the copy, and the database too,
+// is moved out of the way and kept (dbpkg.KeepForeignJournal). Nothing is copied
+// if there is no database yet; copied reports whether a copy was written. On
+// failure no part of the copy is left behind.
 func copyCurrentDatabase(ctx context.Context, conn *sql.DB, dbPath, copyPath string) (copied bool, err error) {
 	if conn == nil {
 		if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
 			return false, nil
 		} else if statErr != nil {
 			return false, statErr
+		}
+		// Not into the copy either: opening it would empty it (consolidateCopy).
+		if err := dbpkg.KeepForeignJournal(ctx, dbPath); err != nil {
+			return false, err
 		}
 	}
 	// Create the file first with tight permissions: VACUUM INTO accepts an
