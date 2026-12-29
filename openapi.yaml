@@ -4604,6 +4604,9 @@ paths:
       - inventory
       summary: Update an inventory item
       operationId: updateInventoryItem
+      description: >-
+        A missing field keeps its stored value. `null` clears `purchaseDate`
+        and `purchasePrice`, but not a stored date that cannot be read.
       security:
       - bearerAuth: []
       requestBody:
@@ -4724,6 +4727,10 @@ paths:
       - inventory
       summary: Update an inventory loan
       operationId: updateInventoryLoan
+      description: >-
+        A missing field keeps its stored value. `null` clears `dueDate` and
+        `returnedAt`, but not a stored date that cannot be read; `loanedAt:
+        null` keeps the loan date.
       security:
       - bearerAuth: []
       requestBody:
