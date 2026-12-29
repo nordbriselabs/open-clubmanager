@@ -764,6 +764,7 @@
             "create": "Ajouter une cotisation",
             "unpaid": "Impayé",
             "paidDateUnreadable": "payé, date illisible",
+            "hasPayments": "Rien n'a été enregistré : les paiements attribués couvrent entièrement cette cotisation, la « Date de paiement » ne peut donc pas être vidée. Retirez d'abord l'attribution sous Rapprochement, « Traitées », avec « Annuler ».",
             "fields": {
                 "member": "Membre",
                 "amount": "Montant (€)",
