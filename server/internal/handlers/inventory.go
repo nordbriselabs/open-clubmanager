@@ -78,43 +78,32 @@ func (a *API) UpdateInventoryItem(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 
-	existing, err := st.GetItem(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err, "inventory item not found", "failed to load inventory item")
-		return
-	}
-
-	in := store.ItemInput{
-		Name: existing.Name, Description: existing.Description, SerialNumber: existing.SerialNumber,
-		Category: existing.Category, Quantity: existing.Quantity, Location: existing.Location,
-		PurchaseDate: existing.PurchaseDate, PurchasePrice: existing.PurchasePrice,
-	}
-	if req.Name != nil {
-		in.Name = *req.Name
-	}
-	if req.Description != nil {
-		in.Description = req.Description
-	}
-	if req.SerialNumber != nil {
-		in.SerialNumber = req.SerialNumber
-	}
-	if req.Category != nil {
-		in.Category = *req.Category
-	}
-	if req.Quantity != nil {
-		in.Quantity = *req.Quantity
-	}
-	if req.Location != nil {
-		in.Location = *req.Location
-	}
-	if req.PurchaseDate.Set {
-		in.PurchaseDate = req.PurchaseDate.Value
-	}
-	if req.PurchasePrice.Set {
-		in.PurchasePrice = float64Ptr(req.PurchasePrice.Value)
-	}
-
-	item, err := st.UpdateItem(r.Context(), id, in)
+	item, err := st.UpdateItem(r.Context(), id, func(in *store.ItemInput) {
+		if req.Name != nil {
+			in.Name = *req.Name
+		}
+		if req.Description != nil {
+			in.Description = req.Description
+		}
+		if req.SerialNumber != nil {
+			in.SerialNumber = req.SerialNumber
+		}
+		if req.Category != nil {
+			in.Category = *req.Category
+		}
+		if req.Quantity != nil {
+			in.Quantity = *req.Quantity
+		}
+		if req.Location != nil {
+			in.Location = *req.Location
+		}
+		if req.PurchaseDate.Set {
+			in.PurchaseDate = req.PurchaseDate.Value
+		}
+		if req.PurchasePrice.Set {
+			in.PurchasePrice = float64Ptr(req.PurchasePrice.Value)
+		}
+	})
 	if err != nil {
 		writeStoreError(w, err, "inventory item not found", "failed to update inventory item")
 		return
@@ -203,36 +192,26 @@ func (a *API) UpdateInventoryLoan(w http.ResponseWriter, r *http.Request, id str
 		return
 	}
 
-	existing, err := st.GetLoan(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err, "inventory loan not found", "failed to load inventory loan")
-		return
-	}
-
-	in := store.LoanInput{
-		ItemID: existing.ItemID, MemberID: existing.MemberID, LoanedAt: existing.LoanedAt,
-		DueDate: existing.DueDate, ReturnedAt: existing.ReturnedAt, Notes: existing.Notes,
-	}
-	if req.ItemId != nil {
-		in.ItemID = *req.ItemId
-	}
-	if req.MemberId != nil {
-		in.MemberID = *req.MemberId
-	}
-	if req.LoanedAt != nil {
-		in.LoanedAt = *req.LoanedAt
-	}
-	if req.DueDate.Set {
-		in.DueDate = req.DueDate.Value
-	}
-	if req.ReturnedAt.Set {
-		in.ReturnedAt = req.ReturnedAt.Value
-	}
-	if req.Notes != nil {
-		in.Notes = *req.Notes
-	}
-
-	loan, err := st.UpdateLoan(r.Context(), id, in)
+	loan, err := st.UpdateLoan(r.Context(), id, func(in *store.LoanInput) {
+		if req.ItemId != nil {
+			in.ItemID = *req.ItemId
+		}
+		if req.MemberId != nil {
+			in.MemberID = *req.MemberId
+		}
+		if req.LoanedAt != nil {
+			in.LoanedAt = *req.LoanedAt
+		}
+		if req.DueDate.Set {
+			in.DueDate = req.DueDate.Value
+		}
+		if req.ReturnedAt.Set {
+			in.ReturnedAt = req.ReturnedAt.Value
+		}
+		if req.Notes != nil {
+			in.Notes = *req.Notes
+		}
+	})
 	if err != nil {
 		writeLoanError(w, err, "inventory loan not found", "failed to update inventory loan")
 		return

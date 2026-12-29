@@ -117,13 +117,25 @@ func (s *Store) CreateItem(ctx context.Context, in ItemInput) (Item, error) {
 	return s.GetItem(ctx, id)
 }
 
-// UpdateItem replaces the writable fields of a live item. No purchase date
-// keeps one that cannot be read (keepUnreadableDates).
-func (s *Store) UpdateItem(ctx context.Context, id string, in ItemInput) (Item, error) {
-	if err := checkDates(in.dates()...); err != nil {
-		return Item{}, err
-	}
+// UpdateItem changes a live item. change gets the stored fields, read in the
+// transaction that writes them, so a field it leaves alone keeps its value; it
+// must not use the store. No purchase date keeps one that cannot be read
+// (keepUnreadableDates).
+func (s *Store) UpdateItem(ctx context.Context, id string, change func(in *ItemInput)) (Item, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := scanItem(w.QueryRowContext(ctx, itemSelect+` AND id = ?`, id))
+		if err != nil {
+			return err
+		}
+		in := ItemInput{
+			Name: stored.Name, Description: stored.Description, SerialNumber: stored.SerialNumber,
+			Category: stored.Category, Quantity: stored.Quantity, Location: stored.Location,
+			PurchaseDate: stored.PurchaseDate, PurchasePrice: stored.PurchasePrice,
+		}
+		change(&in)
+		if err := checkDates(in.dates()...); err != nil {
+			return err
+		}
 		set := itemColumns(in)
 		if err := keepStoredDates(w, "inventory_items", "id", id, set, "purchase_date"); err != nil {
 			return err
@@ -225,24 +237,30 @@ func (s *Store) CreateLoan(ctx context.Context, in LoanInput) (Loan, error) {
 	return s.GetLoan(ctx, id)
 }
 
-// UpdateLoan replaces the writable fields of a live loan. An open loan can
-// only be moved to an item that is ready; returning a damaged item works.
-// The year 1 as loan date keeps the stored one (dropStandIn), no due or return
-// date keeps one that cannot be read (keepUnreadableDates).
-func (s *Store) UpdateLoan(ctx context.Context, id string, in LoanInput) (Loan, error) {
-	if err := checkDates(in.dates()...); err != nil {
-		return Loan{}, err
-	}
+// UpdateLoan changes a live loan. change gets the stored fields, read in the
+// transaction that writes them, so a field it leaves alone keeps its value; it
+// must not use the store. An open loan can only be moved to an item that is
+// ready; returning a damaged item works. The year 1 as loan date keeps the
+// stored one (dropStandIn), no due or return date keeps one that cannot be read
+// (keepUnreadableDates).
+func (s *Store) UpdateLoan(ctx context.Context, id string, change func(in *LoanInput)) (Loan, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := scanLoan(w.QueryRowContext(ctx, loanSelect+` AND id = ?`, id))
+		if err != nil {
+			return err
+		}
+		in := LoanInput{
+			ItemID: stored.ItemID, MemberID: stored.MemberID, LoanedAt: stored.LoanedAt,
+			DueDate: stored.DueDate, ReturnedAt: stored.ReturnedAt, Notes: stored.Notes,
+		}
+		change(&in)
+		if err := checkDates(in.dates()...); err != nil {
+			return err
+		}
 		if err := requireLiveLoanRefs(ctx, w.Tx, in); err != nil {
 			return err
 		}
-		var current string
-		err := w.QueryRowContext(ctx, `SELECT item_id FROM inventory_loans WHERE id = ? AND deleted_at IS NULL`, id).Scan(&current)
-		if err != nil {
-			return mapErr(err)
-		}
-		if current != in.ItemID && in.ReturnedAt == nil {
+		if stored.ItemID != in.ItemID && in.ReturnedAt == nil {
 			if err := requireReadyItem(w, in.ItemID); err != nil {
 				return err
 			}

@@ -41,14 +41,14 @@ func TestMaintenance(t *testing.T) {
 	if _, err := s.CreateLoan(ctx, LoanInput{ItemID: boat.ID, MemberID: member.ID, LoanedAt: now}); !errors.Is(err, ErrItemNotReady) {
 		t.Errorf("lend damaged item: %v, want ErrItemNotReady", err)
 	}
-	if _, err := s.UpdateLoan(ctx, loan.ID, LoanInput{ItemID: boat.ID, MemberID: member.ID, LoanedAt: now}); !errors.Is(err, ErrItemNotReady) {
+	if _, err := s.UpdateLoan(ctx, loan.ID, func(in *LoanInput) { in.ItemID = boat.ID }); !errors.Is(err, ErrItemNotReady) {
 		t.Errorf("move loan to damaged item: %v, want ErrItemNotReady", err)
 	}
 	// Returning a loan of an item that got damaged meanwhile still works.
 	if err := s.SetItemStatus(ctx, kite.ID, ItemStatus{Condition: ConditionInRepair}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateLoan(ctx, loan.ID, LoanInput{ItemID: kite.ID, MemberID: member.ID, LoanedAt: now, ReturnedAt: &now}); err != nil {
+	if _, err := s.UpdateLoan(ctx, loan.ID, func(in *LoanInput) { in.ReturnedAt = &now }); err != nil {
 		t.Errorf("return loan of damaged item: %v", err)
 	}
 
