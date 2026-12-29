@@ -875,11 +875,16 @@ func removeEmptyFile(path string) error {
 // movePreviousBack moves the previous database from aside back to dbPath,
 // where no database is. The main file goes last: until then there is no database
 // at dbPath, and if this fails or is cut off, the next call goes on. The main
-// file is never at dbPath without its journal files.
+// file is never at dbPath without its journal files. A -journal does not come
+// back with a database in WAL mode, since SQLite would empty the database with
+// one it wrote for an empty file (keepForeignJournals).
 func movePreviousBack(dbPath, aside string, now time.Time) error {
 	// First, so that no journal file ever stands next to an empty file
 	// (databaseExists).
 	if err := removeEmptyFile(dbPath); err != nil {
+		return err
+	}
+	if err := keepForeignJournals(dbPath, aside, now); err != nil {
 		return err
 	}
 	// Moving the previous database aside renamed each of its files away from
@@ -918,6 +923,55 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 	}
 	logSyncDir(filepath.Dir(dbPath))
 	log.Printf("restore: an interrupted restore had moved the database aside; moved it back from %s to %s", filepath.Base(aside), filepath.Base(dbPath))
+	return nil
+}
+
+// keepForeignJournals keeps every -journal out of the way before the previous
+// database comes back from aside to dbPath, whether it is aside too or at
+// dbPath. Each gets a name with a time stamp, "club.db.restore-failed-<stamp>-journal",
+// and expires (RemoveExpiredCopies); nothing is deleted.
+//
+// A database in WAL mode, as the app leaves every one, uses no -journal. The one
+// here can come from creating a database in an empty file at dbPath. SQLite
+// rolls it back before it looks at the WAL mode or the -wal: it cuts the
+// database to the size the journal names, 0 pages, and deletes the -wal, without
+// an error (TestJournalOfEmptyFileEmptiesAnotherDatabase). A previous database
+// that is not in WAL mode may need its -journal and keeps it.
+func keepForeignJournals(dbPath, aside string, now time.Time) error {
+	var foreign []string
+	for _, path := range []string{aside + "-journal", dbPath + "-journal"} {
+		there, err := fileExists(path)
+		if err != nil {
+			return fmt.Errorf("look for %s: %w", filepath.Base(path), unwrapPathError(err))
+		}
+		if there {
+			foreign = append(foreign, path)
+		}
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	wal, err := inWALMode(aside)
+	if err != nil {
+		return fmt.Errorf("look at %s: %w", filepath.Base(aside), unwrapPathError(err))
+	}
+	if !wal {
+		return nil
+	}
+	for _, path := range foreign {
+		// A time stamp for each: they have the same suffix.
+		kept, err := freeCopyPath(dbPath, &restoreFailedKind, now)
+		if err != nil {
+			return err
+		}
+		if err := renameFile(path, kept+"-journal"); err != nil {
+			return fmt.Errorf("move %s out of the way: %w", filepath.Base(path), unwrapPathError(err))
+		}
+		log.Printf("restore: journal file %s does not belong to the previous database, kept as %s", filepath.Base(path), filepath.Base(kept+"-journal"))
+	}
+	// On disk before the database comes back, so that a power failure does not
+	// leave the two next to each other.
+	logSyncDir(filepath.Dir(dbPath))
 	return nil
 }
 
@@ -1175,8 +1229,10 @@ func freeAsidePaths(dbPath, target string, now time.Time) (journals, database st
 //     their times, so a -wal that does not come back is kept with a copy of
 //     the database file (keepJournalsAside).
 //   - "-journal": the database is not in WAL mode. The app switches every
-//     database it opens to WAL mode, which uses no such file. The time says
-//     nothing here, since SQLite writes this file before the database.
+//     database it opens to WAL mode, which uses no such file. SQLite would
+//     still roll it back, and one written for an empty file empties the
+//     database (keepForeignJournals). The time says nothing here, since SQLite
+//     writes this file before the database.
 //   - "-shm": it goes with the -wal.
 func journalBelongs(dbPath, aside, suffix string) (bool, error) {
 	if suffix == "-journal" {
