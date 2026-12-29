@@ -508,7 +508,7 @@ Names are shown for `club.db`; time stamps are UTC.
 |---|---|---|
 | `club.pre-restore-<yyyymmdd-hhmmss.mmm>.db` | a restore: the previous database | newest only, 30 days |
 | `club.db.restore-old-<yyyymmdd-hhmmss.mmm>[-wal\|-shm\|-journal]` | a restore that was cut off after its switch, or that could not delete the previous database: its files (`keepLeftovers`) | 30 days |
-| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`, or `keepLeftovers` in a restore), or found aside without a main file by a restore while there was no `club.db` to copy (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
+| `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | an interrupted restore: journal files of the restored database (`movePreviousBack`), or a `-journal` that did not come back with the previous one (`keepForeignJournals`), or a `-shm` alone that was not put back next to `club.db` (`keepJournalsAside`, or `keepLeftovers` in a restore), or found aside without a main file by a restore while there was no `club.db` to copy (`keepLeftovers`), or taken over from next to a link (`db.TakeOverLinkJournal`, [below](#if-the-database-path-is-a-symbolic-link)) | 30 days |
 | `club.db.restore-failed-<yyyymmdd-hhmmss.mmm>` | `db.TakeOverLinkJournal`: the database file from before it got that journal | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>-wal\|-shm\|-journal` | `keepJournalsAside`: journal files found aside without a main file and not put back next to `club.db`. Next to a link they are named after the link | 30 days |
 | `club.db.restore-aside-<yyyymmdd-hhmmss.mmm>` | `keepJournalsAside`: the database file as it was when the journal files of that stamp were not put back. Always next to the database itself, never next to a link | 30 days |
@@ -670,12 +670,27 @@ states before it opens the database:
   versions left it, counts as missing: it is removed first, then the journal
   files are moved and the main file last. So the database is never at `club.db`
   without its journal, wherever this is cut off. A rollback uses the same order.
+  - **A `-journal` does not come back** if the previous database is in WAL mode, as
+    the app leaves every one. It can come from creating a database in the empty
+    `club.db`. SQLite rolls such a journal back before it looks at the WAL mode:
+    it cuts the database to 0 bytes and deletes its `-wal`, without an error. So
+    `keepForeignJournals` first renames every `-journal`, aside or at `club.db`, to
+    `club.db.restore-failed-<stamp>-journal`.
+  - **If the previous database is not in WAL mode,** it may need its `-journal`,
+    and that comes back. The exception is a journal whose header is valid and says
+    that the database had 0 pages before (bytes 16 to 19,
+    `db.JournalEmptiesDatabase`): it can only empty a database that has content,
+    so it is renamed too.
+  - If a `-journal` cannot be renamed, or cannot be read when its header decides,
+    the previous database stays aside and nothing is opened
+    (`ErrPreviousDatabaseAside`).
 - `club.db` and only journal files under `club.db.restore-old`: an earlier version,
   which moved the main file back first, was cut off. They can hold the last
-  changes and are moved back. If `club.db` was written to without them
-  (`journalBelongs`), or has journal files of its own, they do not come back:
-  `keepJournalsAside` renames them to `club.db.restore-aside-<stamp>-wal` and so
-  on, and the database is opened without them.
+  changes and are moved back. If `club.db` was written to without them or a
+  `-journal` could empty it (`journalBelongs`, same rules as above), or if it has
+  journal files of its own, they do not come back: `keepJournalsAside` renames
+  them to `club.db.restore-aside-<stamp>-wal` and so on, and the database is
+  opened without them.
   - **An empty `club.db-wal`** is not a journal file of its own. It holds no
     changes, and it is easily there: a start empties the `-wal`, and a kill leaves
     it. It is removed right before the journal files come back, and only if it is
