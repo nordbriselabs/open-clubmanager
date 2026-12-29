@@ -23,6 +23,11 @@ import (
 // must not be opened; it and the journal are as they were.
 var ErrForeignJournal = errors.New("a journal file next to the database could empty it and could not be moved out of the way; the database stays closed, and nothing in the files was changed")
 
+// ErrJournalNextToOpenDatabase: the chosen path is another name of the database
+// that is open, and a -journal there would empty it, or it is not known whether it
+// would.
+var ErrJournalNextToOpenDatabase = errors.New("a journal file next to the database could empty it; the open database stays in use, and the journal was left as it is")
+
 // rollbackJournalMagic starts a rollback journal that SQLite has flushed and
 // would roll back (https://www.sqlite.org/fileformat.html, "The Rollback
 // Journal"). Until then, zeros are there instead.
@@ -41,7 +46,8 @@ var foreignJournalMu sync.Mutex
 // database at path. It must run before SQLite opens the database, also only to
 // read from it: SQLite rolls such a journal back before it looks at the WAL mode
 // or the -wal, cuts the database to 0 bytes and deletes the -wal, without an
-// error. path must not be a link (Locate).
+// error. path must not be a link (Locate), and this process must not have the
+// database open, also not under another name (CheckForeignJournal).
 //
 // It moves the journal only if all of this is true:
 //
@@ -123,6 +129,30 @@ func KeepForeignJournal(ctx context.Context, path string) error {
 	}
 	log.Printf("db: journal %s would have emptied the database and does not belong to its last state; it is kept as %s",
 		filepath.Base(journal), filepath.Base(kept+"-journal"))
+	return nil
+}
+
+// CheckForeignJournal is for a path that leads to a database this process has
+// open. Open must not run then if KeepForeignJournal would look into the database
+// file (InWALMode). If a -journal that would empty the database lies there, or one
+// that cannot be read, the error is an ErrJournalNextToOpenDatabase. Only the
+// journal is read, and nothing is changed.
+func CheckForeignJournal(path string) error {
+	loc, err := Locate(path)
+	if err != nil {
+		return err
+	}
+	journal := loc.Path + "-journal"
+	empties, err := JournalEmptiesDatabase(journal)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrJournalNextToOpenDatabase, filepath.Base(journal), withoutPath(err))
+	}
+	if empties {
+		return fmt.Errorf("%w: %s", ErrJournalNextToOpenDatabase, filepath.Base(journal))
+	}
 	return nil
 }
 

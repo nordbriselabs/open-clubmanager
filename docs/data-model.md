@@ -811,6 +811,11 @@ If the journal cannot be read or renamed, or if it is in use, the database stays
 closed (`ErrForeignJournal`), the content of the files stays as it was, and the
 next start tries again. An existing file is never overwritten.
 
+If the database is open and chosen again under another name, such as a link, and
+such a journal lies there, the switch is refused and the journal stays where it is
+(`db.CheckForeignJournal`): on Unix, reading the header of the database file would
+drop the locks of the open connection.
+
 **Limits.** SQLite handles every other `-journal` as usual. One of another database
 that had pages looks like the database's own: SQLite rolls it back and damages the
 database. And a database that is **not** in WAL mode, such as a backup put in place

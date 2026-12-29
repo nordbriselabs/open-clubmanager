@@ -161,6 +161,85 @@ func TestOpenAfterCreatingWasCutOff(t *testing.T) {
 	}
 }
 
+// The database is open and chosen again under another name, and SQLite would find
+// the journal of an empty file there. Opening it would have to look into the
+// database file, which drops the locks of the open connection on Unix. So the
+// switch is refused, nothing is renamed, and the database stays in use. The same
+// if the journal cannot be read.
+func TestSwitchToSameFileRefusesJournalOfEmptyFile(t *testing.T) {
+	hot := journalOfEmptyFile(t, true)
+	for _, kind := range []string{"symbolic link", "hard link", "journal cannot be read"} {
+		t.Run(kind, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "club.db")
+			other := filepath.Join(t.TempDir(), "other.db")
+			e := closedEnv(t)
+			old, err := dbpkg.Open(context.Background(), dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { old.Close() })
+			e.api.conn, e.api.cfg.DatabasePath = old, dbPath
+			insertMarker(t, old, "before@example.org")
+
+			// SQLite names the journal after the target of a symbolic link, but
+			// after a hard link itself.
+			journal := dbPath + "-journal"
+			if kind == "hard link" {
+				journal = other + "-journal"
+				if err := os.Link(dbPath, other); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				symlink(t, dbPath, other)
+			}
+			if kind == "journal cannot be read" {
+				// Reading a folder fails for every user, also for root.
+				if err := os.Mkdir(journal, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFiles(t, map[string]string{journal: hot})
+			}
+			// Only the names: reading the open database here would drop its locks.
+			names := func() []string {
+				var all []string
+				for _, dir := range []string{filepath.Dir(dbPath), filepath.Dir(other)} {
+					entries, err := os.ReadDir(dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, entry := range entries {
+						all = append(all, filepath.Join(dir, entry.Name()))
+					}
+				}
+				return all
+			}
+			before := names()
+
+			rec := e.switchTo(t, other)
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), dbpkg.ErrJournalNextToOpenDatabase.Error()) {
+				t.Errorf("switch: %d %s, want it refused because of the journal", rec.Code, rec.Body)
+			}
+			if got := names(); !slices.Equal(got, before) {
+				t.Errorf("files %v, want %v", got, before)
+			}
+			if kind != "journal cannot be read" {
+				assertFiles(t, map[string]string{journal: hot})
+			}
+			if got := e.api.databasePath(); got != dbPath {
+				t.Errorf("path %q, want %q", got, dbPath)
+			}
+			if e.active(t) != old {
+				t.Fatal("the connection was replaced")
+			}
+			insertMarker(t, old, "later@example.org")
+			if got := markersIn(t, old); !slices.Equal(got, []string{"before@example.org", "later@example.org"}) {
+				t.Errorf("users %v", got)
+			}
+		})
+	}
+}
+
 // An observation, not a wish: a journal of another database that had pages is
 // not told apart from the database's own one, so SQLite rolls it back. It cuts
 // the database to the size of the other one and writes the pages of that over

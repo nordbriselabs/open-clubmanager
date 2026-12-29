@@ -53,7 +53,8 @@ var (
 // its sync state. Journal files that a cut-off restore left aside stay there
 // until the next start, since the database is open. A link with a journal next
 // to it that may hold changes is refused for the same reason
-// (dbpkg.CheckLinkJournal).
+// (dbpkg.CheckLinkJournal), and so is a name with a -journal next to it that would
+// empty the database (dbpkg.CheckForeignJournal).
 //
 // If there is no database at path, but a cut-off restore left the previous one
 // aside there, that one is moved back and opened. If that fails, nothing is
@@ -137,8 +138,14 @@ func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool
 	// over in place of the -wal in use, which is empty now. The switch is
 	// refused then: at that link, a later start would take the journal over
 	// although the database went on without it, or refuse to open.
+	//
+	// It is also refused if a -journal at path would empty the database: to move
+	// it, Open looks into the file, which drops the locks of the open connection.
 	if same {
 		if err := dbpkg.CheckLinkJournal(path); err != nil {
+			return err
+		}
+		if err := dbpkg.CheckForeignJournal(path); err != nil {
 			return err
 		}
 	} else if err := recoverMissing(path); err != nil {
