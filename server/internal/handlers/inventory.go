@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
@@ -66,7 +67,12 @@ func (a *API) UpdateInventoryItem(w http.ResponseWriter, r *http.Request, id str
 	if !ok {
 		return
 	}
-	var req openapi.InventoryItemUpdateRequest
+	// null clears the purchase date or price, a missing field keeps it.
+	var req struct {
+		openapi.InventoryItemUpdateRequest
+		PurchaseDate  optional[time.Time] `json:"purchaseDate"`
+		PurchasePrice optional[float32]   `json:"purchasePrice"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
@@ -101,11 +107,11 @@ func (a *API) UpdateInventoryItem(w http.ResponseWriter, r *http.Request, id str
 	if req.Location != nil {
 		in.Location = *req.Location
 	}
-	if req.PurchaseDate != nil {
-		in.PurchaseDate = req.PurchaseDate
+	if req.PurchaseDate.Set {
+		in.PurchaseDate = req.PurchaseDate.Value
 	}
-	if req.PurchasePrice != nil {
-		in.PurchasePrice = float64Ptr(req.PurchasePrice)
+	if req.PurchasePrice.Set {
+		in.PurchasePrice = float64Ptr(req.PurchasePrice.Value)
 	}
 
 	item, err := st.UpdateItem(r.Context(), id, in)
@@ -186,7 +192,12 @@ func (a *API) UpdateInventoryLoan(w http.ResponseWriter, r *http.Request, id str
 	if !ok {
 		return
 	}
-	var req openapi.InventoryLoanUpdateRequest
+	// null clears the due or return date, a missing field keeps it.
+	var req struct {
+		openapi.InventoryLoanUpdateRequest
+		DueDate    optional[time.Time] `json:"dueDate"`
+		ReturnedAt optional[time.Time] `json:"returnedAt"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, openapi.ErrorResponse{Error: "invalid request payload"})
 		return
@@ -211,11 +222,11 @@ func (a *API) UpdateInventoryLoan(w http.ResponseWriter, r *http.Request, id str
 	if req.LoanedAt != nil {
 		in.LoanedAt = *req.LoanedAt
 	}
-	if req.DueDate != nil {
-		in.DueDate = req.DueDate
+	if req.DueDate.Set {
+		in.DueDate = req.DueDate.Value
 	}
-	if req.ReturnedAt != nil {
-		in.ReturnedAt = req.ReturnedAt
+	if req.ReturnedAt.Set {
+		in.ReturnedAt = req.ReturnedAt.Value
 	}
 	if req.Notes != nil {
 		in.Notes = *req.Notes

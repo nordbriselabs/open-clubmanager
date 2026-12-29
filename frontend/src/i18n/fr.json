@@ -303,6 +303,9 @@
         "import": "Importer",
         "columnselection": "Sélection des colonnes"
     },
+    "inputs": {
+        "unreadable": "Cette saisie est incomplète ou invalide. Corrigez-la ou videz entièrement le champ."
+    },
     "buttons": {
         "abort": "Annuler",
         "save": "Enregistrer",
