@@ -38,8 +38,8 @@ const rollbackJournalMagic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
 const maxKeptJournalTries = 1000
 
 // foreignJournalMu serialises KeepForeignJournal in this process: once one Open
-// has moved the journal away and uses the database, another one must not open the
-// file next to SQLite (InWALMode).
+// has moved the journal away and uses the database, a new journal can have its
+// name, which another one that has looked at the old one must not move.
 var foreignJournalMu sync.Mutex
 
 // KeepForeignJournal moves a "-journal" out of the way that can only empty the
@@ -51,21 +51,28 @@ var foreignJournalMu sync.Mutex
 //
 // It moves the journal only if all of this is true:
 //
-//   - The database file has content and is in WAL mode. Next to an empty file it
-//     cannot be told whose journal it is, and a database that is not in WAL mode
-//     may need its journal.
+//   - The database file has content. Next to an empty file it cannot be told whose
+//     journal it is.
 //   - The journal says that the database had 0 pages before
-//     (JournalEmptiesDatabase). WAL mode alone is not enough: SQLite switches a
-//     database to WAL mode with a rollback journal, so one with pages can belong to
-//     a database whose header already names WAL mode.
+//     (JournalEmptiesDatabase).
 //   - Nobody uses the journal (journalUnused).
+//
+// It does not matter whether the header of the database names WAL mode. A
+// database may need a journal with pages either way: SQLite also switches to WAL
+// mode with one. A journal with 0 pages brings no data back, not even as the
+// database's own: it only restores the empty file.
+//
+// It is the database's own only if creating the database was cut off:
+//
+//   - The app names WAL mode on the first page already, and the next start goes on
+//     with that empty database.
+//   - Another program, or a copy (VACUUM INTO), can leave an incomplete file. It
+//     stays as it is, and opening it reports an error. SQLite would empty it, and
+//     the app would begin an empty club without a word.
 //
 // SQLite deals with every other journal as usual. The one moved gets the name
 // "<file name>.restore-failed-<stamp>-journal" and expires after 30 days
 // (handlers.RemoveExpiredCopies). Nothing is deleted or overwritten.
-//
-// If the app was cut off while it created the database, its own journal can be
-// moved as well: it brings back nothing but the empty file.
 //
 // If the journal cannot be read or moved, or is in use, the error is an
 // ErrForeignJournal, and what is in the files is unchanged. The next call tries
@@ -88,8 +95,6 @@ func KeepForeignJournal(ctx context.Context, path string) error {
 	if !info.Mode().IsRegular() || info.Size() <= 1 {
 		return nil // nothing to lose
 	}
-	// The journal first: most of the time there is none, and the database file
-	// must not be opened here while this process has it open.
 	empties, err := JournalEmptiesDatabase(journal)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -106,13 +111,6 @@ func KeepForeignJournal(ctx context.Context, path string) error {
 			return nil
 		}
 		return fail(err)
-	}
-	wal, err := InWALMode(path)
-	if err != nil {
-		return fail(err)
-	}
-	if !wal {
-		return nil
 	}
 	kept, err := freeKeptJournalName(path)
 	if err != nil {
@@ -133,10 +131,10 @@ func KeepForeignJournal(ctx context.Context, path string) error {
 }
 
 // CheckForeignJournal is for a path that leads to a database this process has
-// open. Open must not run then if KeepForeignJournal would look into the database
-// file (InWALMode). If a -journal that would empty the database lies there, or one
-// that cannot be read, the error is an ErrJournalNextToOpenDatabase. Only the
-// journal is read, and nothing is changed.
+// open. Open must not run then if KeepForeignJournal would move a journal, which
+// needs a database this process does not use. If a -journal that would empty the
+// database lies there, or one that cannot be read, the error is an
+// ErrJournalNextToOpenDatabase. Only the journal is read, and nothing is changed.
 func CheckForeignJournal(path string) error {
 	loc, err := Locate(path)
 	if err != nil {

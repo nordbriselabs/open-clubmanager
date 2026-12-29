@@ -28,6 +28,8 @@ With collaboration, this applies to the switch:
 - **Another club or a new file:** The switch takes nothing from one file into the other.
 - **Switch directly** to the copy, not by way of another file, and do not replace the database file outside the app. Otherwise Open ClubManager cannot take the state over, and your next changes may not reach the others.
 
+**Replacing the database by hand:** It is best to [restore a backup in the app](#restoring-a-backup) instead of putting the file at the database path yourself. If you have to do it by hand, close Open ClubManager first. Then move the **previous** database **together with** its files ending in `-wal`, `-shm` and `-journal`, as far as they exist, to another folder. If one of them stays, it can damage the new database. Delete nothing, and use a folder on an encrypted drive, not the shared folder or another cloud folder: the files can contain member and bank data in plain text.
+
 ### Empty database file with a journal
 
 There can be journal files next to a database. They are named after the database and end in `-wal`, `-shm` or `-journal`. They can hold the latest changes before these reach the database.

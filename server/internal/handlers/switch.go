@@ -139,8 +139,8 @@ func (a *API) openDatabase(ctx context.Context, path string, confirmMissing bool
 	// refused then: at that link, a later start would take the journal over
 	// although the database went on without it, or refuse to open.
 	//
-	// It is also refused if a -journal at path would empty the database: to move
-	// it, Open looks into the file, which drops the locks of the open connection.
+	// It is also refused if a -journal at path would empty the database: Open moves
+	// one only next to a database that this process does not have open.
 	if same {
 		if err := dbpkg.CheckLinkJournal(path); err != nil {
 			return err
