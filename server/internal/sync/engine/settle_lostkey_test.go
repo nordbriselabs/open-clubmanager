@@ -324,10 +324,9 @@ func TestSettleLostHistoryWaitsForBase(t *testing.T) {
 // admin, and never applied here. The other changes of the segment go out, also
 // from an app version that does not apply erasures.
 func TestSettleLostHistoryWithPurge(t *testing.T) {
-	openPurgeGate(t)
 	for _, role := range []string{acl.RoleBoard, acl.RoleSecretary} {
 		t.Run(role, func(t *testing.T) {
-			t.Parallel()
+			openPurgeGate(t) // per subtest: one closes it for a while, so they never run in parallel
 			s := newBranchClub(t, acl.RoleCoach)
 			erased := s.d.former(2, "Musterfrau")
 			syncAll(s.d, s.a, s.b)
