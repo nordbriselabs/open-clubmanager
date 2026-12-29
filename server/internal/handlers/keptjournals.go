@@ -67,7 +67,8 @@ type keptJournalsResponse struct {
 // A copy of the database file alone is no notice: a start cut off between the
 // copy and the renaming leaves one (keepJournalsAside). Journal files with a time
 // stamp alone are none either: those are of a restored database that was never in
-// use (movePreviousBack), or of earlier versions.
+// use (movePreviousBack), a -journal that did not come back with the previous
+// database (keepForeignJournals), or of earlier versions.
 func keptJournalNotices(configured string) ([]keptJournalNotice, error) {
 	loc, err := dbpkg.Locate(configured)
 	if err != nil {

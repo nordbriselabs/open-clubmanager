@@ -875,11 +875,15 @@ func removeEmptyFile(path string) error {
 // movePreviousBack moves the previous database from aside back to dbPath,
 // where no database is. The main file goes last: until then there is no database
 // at dbPath, and if this fails or is cut off, the next call goes on. The main
-// file is never at dbPath without its journal files.
+// file is never at dbPath without its journal files, except for a -journal that
+// it does not need and with which SQLite could empty it (keepForeignJournals).
 func movePreviousBack(dbPath, aside string, now time.Time) error {
 	// First, so that no journal file ever stands next to an empty file
 	// (databaseExists).
 	if err := removeEmptyFile(dbPath); err != nil {
+		return err
+	}
+	if err := keepForeignJournals(dbPath, aside, now); err != nil {
 		return err
 	}
 	// Moving the previous database aside renamed each of its files away from
@@ -921,6 +925,88 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 	return nil
 }
 
+// keepForeignJournals keeps a -journal that could empty the previous database out
+// of the way before that comes back from aside to dbPath, whether the journal is
+// aside too or at dbPath. It gets a name with a time stamp,
+// "club.db.restore-failed-<stamp>-journal", and expires (RemoveExpiredCopies);
+// nothing is deleted.
+//
+// Such a journal can come from creating a database in an empty file at dbPath.
+// SQLite rolls it back before it looks at the WAL mode or the -wal: it cuts the
+// database to the size the journal names, 0 pages, and deletes the -wal, without
+// an error (TestJournalOfEmptyFileEmptiesAnotherDatabase).
+//
+//   - Previous database in WAL mode, as the app leaves every one: no -journal
+//     comes back. Its changes go to the -wal. Only the switch to WAL mode itself
+//     writes a -journal, and that one is dispensable: the switch changes nothing
+//     but the version bytes and counters in the header on page 1 (known from
+//     SQLite, not reproduced in a test).
+//   - Not in WAL mode: it may need its -journal, so that comes back, unless it
+//     says that the database had 0 pages (dbpkg.JournalEmptiesDatabase).
+//
+// If the -journal has to be read for that and cannot be, this fails, and the
+// previous database stays aside.
+func keepForeignJournals(dbPath, aside string, now time.Time) error {
+	// The one aside last. If both are there, the one at dbPath belongs to the
+	// restored database (movePreviousBack). Left alone after a cut-off, it would
+	// be taken for the one of the previous database.
+	var journals []string
+	for _, path := range []string{dbPath + "-journal", aside + "-journal"} {
+		there, err := fileExists(path)
+		if err != nil {
+			return fmt.Errorf("look for %s: %w", filepath.Base(path), unwrapPathError(err))
+		}
+		if there {
+			journals = append(journals, path)
+		}
+	}
+	if len(journals) == 0 {
+		return nil
+	}
+	wal, err := inWALMode(aside)
+	if err != nil {
+		return fmt.Errorf("look at %s: %w", filepath.Base(aside), unwrapPathError(err))
+	}
+	if !wal {
+		// The last one is the one that would come back.
+		if empties, err := emptiesDatabase(aside, journals[len(journals)-1]); err != nil || !empties {
+			return err
+		}
+	}
+	for _, path := range journals {
+		// A time stamp for each: they have the same suffix.
+		kept, err := freeCopyPath(dbPath, &restoreFailedKind, now)
+		if err != nil {
+			return err
+		}
+		if err := renameFile(path, kept+"-journal"); err != nil {
+			return fmt.Errorf("move %s out of the way: %w", filepath.Base(path), unwrapPathError(err))
+		}
+		log.Printf("restore: journal file %s not put back next to the previous database, kept as %s", filepath.Base(path), filepath.Base(kept+"-journal"))
+	}
+	// On disk before the database comes back, so that a power failure does not
+	// leave the two next to each other.
+	logSyncDir(filepath.Dir(dbPath))
+	return nil
+}
+
+// emptiesDatabase reports whether the database file has content and SQLite would
+// empty it with the rollback journal at journal (dbpkg.JournalEmptiesDatabase).
+func emptiesDatabase(database, journal string) (bool, error) {
+	info, err := os.Stat(database)
+	if err != nil {
+		return false, fmt.Errorf("look at %s: %w", filepath.Base(database), unwrapPathError(err))
+	}
+	if info.Size() == 0 {
+		return false, nil
+	}
+	empties, err := dbpkg.JournalEmptiesDatabase(journal)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", filepath.Base(journal), unwrapPathError(err))
+	}
+	return empties, nil
+}
+
 // recoverJournalAfterRollback handles journal files that are still aside while
 // the main file is at dbPath. Earlier versions left them when moving the
 // previous database back was cut off after the main file; this one moves the
@@ -929,13 +1015,14 @@ func movePreviousBack(dbPath, aside string, now time.Time) error {
 // not be opened without them.
 //
 // They stay out of the way if the database went on without them: if it has
-// journal files of its own, or if it was written to since (journalBelongs).
-// Next to a database they do not belong to, SQLite would overwrite newer data
-// with them. They are then kept under a name with a time stamp, together with
-// a copy of the database file (keepJournalsAside), so that they expire and the
-// UI can tell the user (keptJournalNotices). If that fails, they stay where
-// they are, and the error is an ordinary one, so that the database can be
-// opened; the next start tries again.
+// journal files of its own, or if it was written to since or SQLite could empty
+// it with them (journalBelongs). Next to a database they do not belong to,
+// SQLite would overwrite newer data with them. They are then kept under a name
+// with a time stamp, together with a copy of the database file
+// (keepJournalsAside), so that they expire and the UI can tell the user
+// (keptJournalNotices). If that fails, they stay where they are, and the error
+// is an ordinary one, so that the database can be opened; the next start tries
+// again.
 //
 // An empty -wal of the database holds no changes and does not count as a
 // journal file of its own (journalInTheWay): a start empties the -wal, and a
@@ -1004,7 +1091,7 @@ func recoverJournalAfterRollback(dbPath, aside string, now time.Time) error {
 		log.Printf("restore: an interrupted rollback had left journal files of %s; moved them back next to %s", filepath.Base(aside), filepath.Base(dbPath))
 	}
 	if foreign {
-		log.Printf("restore: %s was used without the journal files left at %s; they no longer belong to it", filepath.Base(dbPath), filepath.Base(aside))
+		log.Printf("restore: %s goes on without the journal files left at %s; they do not seem to belong to it", filepath.Base(dbPath), filepath.Base(aside))
 	}
 	if foreign || indexStaysAside {
 		if err := keepJournalsAside(dbPath, now); err != nil {
@@ -1174,14 +1261,19 @@ func freeAsidePaths(dbPath, target string, now time.Time) (journals, database st
 //     takes that -wal for a foreign one. The two cannot be told apart by
 //     their times, so a -wal that does not come back is kept with a copy of
 //     the database file (keepJournalsAside).
-//   - "-journal": the database is not in WAL mode. The app switches every
-//     database it opens to WAL mode, which uses no such file. The time says
-//     nothing here, since SQLite writes this file before the database.
+//   - "-journal": the database is not in WAL mode, and the journal is not one
+//     written for an empty file, with which SQLite would empty the database.
+//     The reasons are the same as in keepForeignJournals. The time says nothing
+//     here, since SQLite writes this file before the database.
 //   - "-shm": it goes with the -wal.
 func journalBelongs(dbPath, aside, suffix string) (bool, error) {
 	if suffix == "-journal" {
 		wal, err := inWALMode(dbPath)
-		return !wal, err
+		if err != nil || wal {
+			return false, err
+		}
+		empties, err := emptiesDatabase(dbPath, aside+suffix)
+		return err == nil && !empties, err
 	}
 	journal, err := os.Stat(aside + "-wal")
 	if suffix == "-shm" && errors.Is(err, os.ErrNotExist) {
