@@ -14,6 +14,7 @@ import (
 // Data goes on across a skipped epoch (§9): the remaining devices exchange
 // changes in the new one, and a device that joins later starts from them.
 func TestSyncAfterSkippedEpoch(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()

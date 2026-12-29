@@ -102,6 +102,7 @@ func TestUpcastSchema2TaskLinkedEvent(t *testing.T) {
 // A segment written by an app of schema 1 is still applied: its member gets
 // no gender. A schema 1 segment that names the gender column is rejected.
 func TestApplySchema1Segment(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name    string
@@ -142,6 +143,7 @@ func TestApplySchema1Segment(t *testing.T) {
 // A segment written by an app of schema 2 is still applied: its task gets no
 // link. A schema 2 segment that names the new column is rejected.
 func TestApplySchema2TaskSegment(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name   string

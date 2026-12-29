@@ -63,10 +63,12 @@ func restCounts(t *testing.T) (s *branchClub, member, backup string) {
 // knows its segments only from the files. If the row is erased again, and that
 // counts, the change stays without the erased value.
 func TestSettleKnownOnlyWithAllColumns(t *testing.T) {
+	openPurgeGate(t)
 	for name, c := range map[string]struct{ restored, erased bool }{
 		"history holds it": {}, "restored": {restored: true}, "erased again": {erased: true}, "restored, erased again": {true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member, backup := restCounts(t)
 			nodes := []*node{s.d, s.a, s.c}
 			if c.restored {
@@ -114,8 +116,10 @@ func TestSettleKnownOnlyWithAllColumns(t *testing.T) {
 // erased the row itself, in a void segment or with an erasure that has nothing to do with
 // this change. The whole change in the void segment is not lost then.
 func TestSettleKnownRestCountsAgain(t *testing.T) {
+	openPurgeGate(t)
 	for name, sent := range map[string]int{"erasure in a void segment": 1, "erasure never sent": 0} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member, _ := restCounts(t)
 			s.d.exec(`INSERT INTO sync_undone_purges (tbl, pk, hlc, scope, own, sent) SELECT tbl, pk, 'earlier', scope, 1, ?
 				FROM sync_history WHERE device_id = ? AND seq = 2 GROUP BY tbl, pk`, sent, s.d.dev.ID)

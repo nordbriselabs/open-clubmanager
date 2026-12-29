@@ -171,6 +171,7 @@ func (n *node) wantHidden(removed *node, files []string) {
 // written, and the next sync sends every change once under the new version, so
 // that the removed device cannot read it.
 func TestFlushAfterRevocationDuringSync(t *testing.T) {
+	t.Parallel()
 	type setup struct {
 		self, removed *node
 		others        []*node
@@ -257,6 +258,7 @@ func TestFlushAfterRevocationDuringSync(t *testing.T) {
 // The same for a periodic snapshot, which holds the whole scope: the device is
 // removed after the checks of writePeriodic and before its transaction.
 func TestPeriodicSnapshotAfterRevocationDuringSync(t *testing.T) {
+	t.Parallel()
 	for name, fail := range map[string]bool{"removed": false, "ACL version not readable": true} {
 		t.Run(name, func(t *testing.T) {
 			mem := transport.NewMemory()
@@ -329,6 +331,7 @@ func TestPeriodicSnapshotAfterRevocationDuringSync(t *testing.T) {
 // fetching the key, and the other branch has another key for the same epoch: no
 // segment names a version of the one with the key of the other.
 func TestFlushAfterBranchChangeDuringSync(t *testing.T) {
+	t.Parallel()
 	mem, late := transport.NewMemory(), transport.NewMemory()
 	folder := &lateFolder{mem}
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", folder), newNode(t, "c", mem)
@@ -429,6 +432,7 @@ func TestNothingWrittenWithKeyOfOtherBranch(t *testing.T) {
 // Every sync in which another ACL version arrives leaves the changes waiting;
 // the first one without sends them all, also after a restart.
 func TestFlushAfterSeveralACLChanges(t *testing.T) {
+	t.Parallel()
 	for name, restart := range map[string]bool{"same run": false, "after a restart": true} {
 		t.Run(name, func(t *testing.T) {
 			mem := transport.NewMemory()
@@ -474,6 +478,7 @@ func TestFlushAfterSeveralACLChanges(t *testing.T) {
 // This device itself loses the right to write, or is removed, while it syncs:
 // it writes nothing any more, and its changes stay in the outbox.
 func TestFlushAfterOwnRightsLostDuringSync(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(a, b *node){
 		"role lowered": func(a, b *node) { a.lowerRole(b, acl.RoleCoach) },
 		"removed":      func(a, b *node) { a.revoke(b) },
@@ -538,6 +543,7 @@ func TestFlushACLVersionNotReadable(t *testing.T) {
 // A device that does not know the new version yet writes under the old one, and
 // the others accept that (§9, §13.2).
 func TestOfflineChangesOfOldEpochAccepted(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()

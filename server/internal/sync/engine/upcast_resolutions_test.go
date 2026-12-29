@@ -59,6 +59,7 @@ func TestUpcastResolutions(t *testing.T) {
 // come from an older app: it is quarantined and nothing of it is applied.
 // Without the resolution the same segment is applied.
 func TestApplySegmentBeforeResolutions(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for _, tc := range []struct {
 		name        string

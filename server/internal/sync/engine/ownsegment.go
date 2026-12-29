@@ -29,10 +29,14 @@ type ownContent struct {
 	final bool
 	// noKey: what is missing is only the key of epoch.
 	noKey bool
-	epoch uint64
+	// segmentNames are set also if opened is false.
+	segmentNames
 	// clockEpoch is the one the ops were written with (lostClockEpoch).
 	clockEpoch uint64
 }
+
+// segmentNames are the version of the ACL and the epoch the header of a segment names.
+type segmentNames struct{ aclVersion, epoch uint64 }
 
 // openOwn reads the own segment raw of scope s: with the key of the selected
 // chain, or else with one a lost branch commits to. It is not final while this
@@ -46,10 +50,13 @@ func (e *Engine) openOwn(ctx context.Context, chain []*acl.Version, s db.Scope, 
 		return out, nil
 	}
 	h, err := f.SegmentHeader()
-	if err != nil || h.Schema > segment.SchemaVersion {
+	if err != nil {
 		return out, nil
 	}
-	out.epoch = h.Epoch
+	out.segmentNames = segmentNames{h.ACLVersion, h.Epoch}
+	if h.Schema > segment.SchemaVersion {
+		return out, nil
+	}
 	key, err := e.key(ctx, s, h.Epoch)
 	if err != nil {
 		return out, err

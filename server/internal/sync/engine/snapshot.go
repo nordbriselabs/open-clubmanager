@@ -817,9 +817,13 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	// The reset, the bases, own changes and the verified segments that
 	// close each base's gap to the positions this device verified form one
 	// transaction: if a stream would end short of them, nothing is reset.
-	err = e.inTx(ctx, func(tx *sql.Tx) error {
+	purges := 0
+	err = e.inTx(ctx, func(tx *sql.Tx) (err error) {
 		// First, as the bases and gaps record what they pass over.
 		if err := saveJudged(ctx, tx, judged); err != nil {
+			return err
+		}
+		if purges, err = readBackBasePurges(ctx, tx, scopes, bases); err != nil {
 			return err
 		}
 		erased, err := erasedRows(ctx, tx, scopes)
@@ -858,6 +862,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		return errors.Join(err, e.markPending(ctx, open, nil, found, stored, StartRebuildFailed, false))
 	}
 	e.branches.rebuild = nil
+	rep.ReadBack += purges
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
 	rep.Starts = append(rep.Starts, starts...)
 	return nil
@@ -1008,7 +1013,8 @@ func (e *Engine) reducedChanges(ctx context.Context) (bool, error) {
 // completeOutbox gives the changes in the outbox that were taken back from a void
 // segment all their columns again, also those with none left, apart from what a
 // purge that counts after the rebuild in tx erases, also while that waits for its
-// row. If no such purge is left and one cannot be completed because its segment
+// row, or was read back from an own segment just before (readBackBasePurges). If no
+// such purge is left and one cannot be completed because its segment
 // cannot be read now, it returns errGapLost: the row is back without the change,
 // and no later rebuild would bring it. If no key will open the segment
 // (ownContent.final), waiting does not help: what is left of the change then

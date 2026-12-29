@@ -68,6 +68,7 @@ func wantCount(t *testing.T, want int, nodes []*node, query string, args ...any)
 // segments: if they belong to different versions of the ACL, or if one segment
 // would be too large. The edit without its values overwrites nothing then either.
 func TestSettleOwnPurgeEditInEarlierSegment(t *testing.T) {
+	openPurgeGate(t)
 	for name, between := range map[string]func(s *branchClub, other string) []*acl.Version{
 		"other acl version": func(s *branchClub, _ string) []*acl.Version {
 			v := s.b.raiseClock(s.mem, core)
@@ -85,6 +86,7 @@ func TestSettleOwnPurgeEditInEarlierSegment(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var erased, other string
 			s := lostErasure(t, acl.RoleSecretary, func(s *branchClub) {
 				erased, other = s.d.former(2, "Musterfrau"), s.d.member(3, "Old", "X").ID
@@ -157,6 +159,7 @@ func TestSettleOwnPurgeEditOfExistingAdjustment(t *testing.T) {
 // cannot exist without, whichever way the store wrote it. Otherwise it and its
 // tombstone would wait on every device for good.
 func TestSettleOwnPurgeOfNewRow(t *testing.T) {
+	openPurgeGate(t)
 	for table, c := range map[string]struct {
 		role     string
 		required string
@@ -174,6 +177,7 @@ func TestSettleOwnPurgeOfNewRow(t *testing.T) {
 		}},
 	} {
 		t.Run(table, func(t *testing.T) {
+			t.Parallel()
 			var erased, event string
 			s := lostErasure(t, c.role, func(s *branchClub) {
 				erased = s.d.former(2, "Musterfrau")

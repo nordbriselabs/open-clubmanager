@@ -679,15 +679,54 @@ In detail (issue #497):
     One exception: values the person had erased before the change was sent, with a
     purge that was never sent, are not sent again ("Final erasures never sent").
     For a note of such a purge from before the device stored whether it was sent, the
-    exception is narrower: after a restore, if the history lacks the change, or the
-    own segment that counts and holds its rest, the same HLC is enough.
+    exception is narrower: after a restore, if the restored history lacks the change,
+    or the own segment that counts and holds its rest, the same HLC is enough. That
+    stays so if this segment is read back before the stream is settled ("Own purges
+    the history lacks"): its history entries are marked until then
+    (`sync_history.read_early`).
     **Limit:** the whole change goes out once more after a restore while a purge that
-    counts is not applied again, for example because somebody withholds its
-    file. It is encrypted as every change, and the purge erases it again on every
-    device that has it. Values a
-    purge that counts erased stay erased, also while that purge waits for its row
-    after a rebuild; values erased only by a purge of the lost branch come from
-    the segment itself. No file is changed and no `seq` skipped or used again.
+    counts is not applied again: because it was made by another device, because
+    its file or a later one of the own stream could not be read by then, so that the
+    hash chain does not lead to it, or because the scope has no starting state yet.
+    An older file that is missing does not matter ("Own purges the history lacks").
+    The change is encrypted as every one, and the purge erases it again on every
+    device that has it.
+  - **Own purges the history lacks** (issue #789). After a restore a later own
+    segment that counts may hold a purge that takes values from these changes. The
+    device MUST apply it before such a change goes back into the outbox or into the
+    local data: it reads each own segment that counts, holds a purge and is missing
+    in its history back ([§8.4](#84-rollback-protection)), in the transaction that
+    settles the stream or rebuilds the scope. Otherwise somebody who holds that
+    file back right after could make the device send the erased values. From then
+    on it does not need the file for this any more. The changes stay marked as
+    under "Changes taken back while a purge counts", so nothing of them is lost if
+    the purge stops counting. The device does not hold the scope back while such a
+    segment is missing: whoever can write to the folder could prolong that for any
+    time. A purge in a void segment has no such effect.
+
+    The outbox of the backup may hold such changes too, and a missing file of an
+    older own segment keeps the stream from being settled. So before each time it
+    writes segments of a scope, the device also reads back every such segment it can
+    reach along the hash chain from its own position, with or without a branch left
+    and also while a rebuild is pending (issue #837). It passes over a segment it
+    cannot check now, for example without its key, if the file is there. A purge
+    behind a segment that every other device refuses does not count, as far as the
+    device can check that segment: not if it lies in or below the gap, or its key is
+    missing. The stream does not become settled by this, and `settled_seq` stays. The
+    scope remains incomplete as long as the history lacks own segments. If it lacked
+    only the purge, the scope is not incomplete any more, although the file of an
+    older segment is still missing. After a branch was left the stream then stays
+    unsettled until that file is back, and until then the device writes no snapshot
+    of the scope ([§15.1](#151-snapshots)). In a scope whose data has to be checked
+    first after a change of branch nothing is written, and the purge waits for that
+    check.
+    **Limit:** once a purge has taken values from the history, a rebuild after another
+    change of branch needs the own segment with these values, as without a restore.
+    While its file is missing, the scope is held back then ("Fail closed").
+  - **Erased values.** Values erased by a purge that counts stay erased, also while
+    that purge waits for its row after a rebuild. Values erased only by a purge of
+    the lost branch come from the segment itself. No file is changed and no `seq`
+    skipped or used again.
   - **Reading own segments.** The device opens an own segment with the key of the
     selected chain. If that does not open it, or the device lacks it, it uses a
     key that `key_checks` of a version in `sync_acl_branches` commits to: from
@@ -729,12 +768,26 @@ In detail (issue #497):
     again. While the own stream cannot be settled, changes that need another clock
     epoch wait in the outbox too.
   - **Final erasures that do not count** ([§15.3](#153-erasure-gdpr)). An own
-    `purge` in a void segment is sent again only if the device is an admin in the
-    head, its history holds the purge and it has not noted it before
-    ("Deletions to repeat"). Otherwise the device leaves it out of
-    the rebuild of the scope, which happens in the same transaction and brings the
-    erased values back, and never sends it: also not once it is an admin again,
-    since erasing needs a confirmed action. A purge the history lacks is known
+    `purge` in a void segment is sent again only if the device was an admin ever
+    since it was confirmed, its history holds the purge and it has not noted it
+    before ("Deletions to repeat"). As the version of the confirmation counts the
+    ACL version the segment names, not the head, and the rule is that of "Final
+    erasures never sent" (issue #799): a loss of the right on the selected chain
+    after the fork, or on a branch the device left, spends the confirmation. For the
+    latter the device keeps with its sent purge which versions it had left when the
+    purge was confirmed (`sync_history`, `purge_left`), since it takes the purge back
+    only after it left the lost branch. If that is not known, as for a purge read
+    back from its file, all versions left count. A header names the version by number
+    only. Which one it is, is clear if exactly one version outside the selected chain
+    with this number has the epoch of the segment and gives the device `rw` on the
+    scope and on `admin`, if the device had accepted it, and if every known version with
+    this number can be read. Otherwise the confirmation counts as spent: at worst the
+    deletion is confirmed once more. A purge that is sent again waits in the outbox
+    with this version and these versions left, so a later loss spends it too.
+    In all other cases the device leaves the purge out of the rebuild of the scope,
+    which happens in the same transaction and brings the erased values back, and
+    never sends it: also not once it is an admin again, since erasing needs a
+    confirmed action. A purge the history lacks is known
     only from the file. It may be one the device had only noted before, read once
     more because a segment is still missing
     ([§8.4](#84-rollback-protection)), and whoever can write to the folder can
@@ -1075,7 +1128,8 @@ reads them back:
   is not sent twice. That holds only once the segment is read back: while its
   file or key is missing, the next run sends the change from the outbox again
   under a new `seq`, with its original HLC. The data stays the same on every
-  device; the history then shows the change twice.
+  device; the history then shows the change twice. Values that an own purge has
+  erased since are not sent again, if that purge can be reached (below).
 - Positions are never changed by this.
 - **Snapshot owed.** Reading back changes the state behind positions that stay
   the same. An app version before this rule may have written a snapshot after
@@ -1106,11 +1160,20 @@ reads them back:
   of the scope or admit a device that may read it, because its position would
   claim changes it lacks. New changes are still sent.
 - A scope without a starting state or with a pending rebuild waits for these.
+- **Purges first** (issues #789 and #837). One kind is read back earlier, by the
+  same checks: a missing segment that counts and holds a purge. That happens in the
+  transaction that settles the stream or rebuilds the scope, and otherwise right
+  before the device writes segments of the scope: also with a gap further down, out
+  of order, before the stream is settled and while a rebuild is pending. The hash
+  chain from the own position has to lead to it. So the purge acts before changes of
+  void segments come back and before the outbox of the backup is sent
+  ([§8.3](#83-concurrent-acl-edits), "Own purges the history lacks"). The other
+  missing segments follow as usual, and until then the restrictions above hold.
 - After the device left a branch of the ACL, its own segments may be void. They
   are read back once the own stream is settled
   ([§8.3](#83-concurrent-acl-edits)); until then the scope stays incomplete with
-  the restrictions above. A void segment whose changes were taken back into the
-  outbox is not missing. Up to which `seq` that happened belongs to the restored
+  the restrictions above. A void segment whose changes were taken back
+  into the outbox is not missing. Up to which `seq` that happened belongs to the restored
   data (`sync_streams.settled_seq`) and is not carried over from the replaced
   database. Settling sets it to the last segment before the first one that
   counts and that the history lacks, also if it was higher: such a segment may be
@@ -3494,10 +3557,10 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
-| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under and the versions left by then |
+| `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under (for one taken back the version its segment names) and the versions left by then |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |
 | `sync_conflicts` | Flagged duplicates ([§14.2](#142-unique-values)) |
-| `sync_history` | Applied ops with author, for the change history and audit view |
+| `sync_history` | Applied ops with author, for the change history and audit view; for a purge this device sent also the ACL versions it had left when that was confirmed ([§8.3](#83-concurrent-acl-edits)) |
 | `sync_purge_list` | Every purge applied on this device ([§15.3](#153-erasure-gdpr) rule 2): source (`op` or `snapshot`), table, pk, scope, author device (of the op or the snapshot), HLC and device id of the purge's clock, whether the row was known, the members of the row (ids, known or not) and whether admin devices warn; for a snapshot taken over by a rebuild also whether this device did not receive the purge and whether its clock is newer or older than the last verified state; ids and clocks only |
 | `sync_undone_purges` | Per final erasure of a row that did not count on a lost branch of the ACL, or was not sent before the device lost the right to ([§8.3](#83-concurrent-acl-edits)): table, pk, HLC of an own one (empty if not known), scope, whether this device made it, whether one of its segments held it (empty if not known), and when that was noted; not shown while the row is erased; kept from both databases by a restore; never a value |
 | `sync_erased_changes` | Per own final erasure and change of the row made before it: table, pk and the HLCs of both, if the erasure took values from the change before that was sent ([§8.3](#83-concurrent-acl-edits)). While the erasure is noted as never sent, the change goes out only without these values; kept from both databases by a restore; never a value |

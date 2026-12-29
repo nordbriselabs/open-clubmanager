@@ -82,6 +82,7 @@ func restored(t *testing.T) (mem *transport.Memory, a, b *node, backup string) {
 // The changes a device sent after the backup are back after the restore, with
 // their own clocks and in the history (§8.4).
 func TestRestoredDeviceReadsItsOwnSegmentsBack(t *testing.T) {
+	t.Parallel()
 	_, a, b, _ := restored(t)
 	_, seq := a.stream(a.dev.ID, core)
 	a.sync()
@@ -136,6 +137,7 @@ func TestSwitchedDeviceReadsItsOwnSegmentsBack(t *testing.T) {
 // scope and admits no device: both would claim the missing changes. The scope
 // is incomplete, also after a restart, and the next sync tries again.
 func TestNoSnapshotWhileOwnSegmentsAreMissing(t *testing.T) {
+	t.Parallel()
 	mem, a, b, _ := restored(t)
 	_, seq := a.stream(a.dev.ID, core)
 	path := layout.SegmentPath(a.dev.ID, core, uint64(seq-1))

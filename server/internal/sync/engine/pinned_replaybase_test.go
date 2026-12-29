@@ -121,6 +121,7 @@ func TestPinnedSnapshotNoFloorConflictNoWarning(t *testing.T) {
 // and against C's floor, is not S0, so the rebuild is not refused as
 // replay_unverified; X is reported with a security warning.
 func TestPinnedRebuildSkipsFloorConflictS0(t *testing.T) {
+	t.Parallel()
 	a, b, j, c := rebuildClub(t, false)
 	revoke(t, a, b)
 	x := floorConflictX(t, a, 3)

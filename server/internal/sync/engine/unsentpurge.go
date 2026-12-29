@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -25,6 +26,9 @@ import (
 // So it also holds for a backup from before the loss, and while the rebuild has to
 // wait. Nor does it follow from a comparison of times: the clock of the device may
 // have been changed in between.
+//
+// The same rule decides whether an erasure of a void segment is sent again. There the
+// version its segment names is the one of the confirmation (confirmations).
 //
 // An erasure this device had noted already (undonepurge.go) is never sent either: a
 // backup from before has it in the outbox once more, maybe with a confirmation that is
@@ -112,11 +116,13 @@ type leftVersion struct {
 	accepted bool
 	// at is its left_at, or "". Only for telling whether it was left again.
 	at string
+	// version is its number, also if it cannot be read.
+	version uint64
 }
 
 // leftVersions returns the versions this device knows outside chain, by hash.
 func leftVersions(ctx context.Context, q rowsQuerier, chain []*acl.Version) (map[string]leftVersion, error) {
-	rows, err := q.QueryContext(ctx, `SELECT hash, body, recheck IS NOT NULL OR left_at IS NOT NULL, COALESCE(left_at, '') FROM sync_acl_branches`)
+	rows, err := q.QueryContext(ctx, `SELECT hash, version, body, recheck IS NOT NULL OR left_at IS NOT NULL, COALESCE(left_at, '') FROM sync_acl_branches`)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +132,7 @@ func leftVersions(ctx context.Context, q rowsQuerier, chain []*acl.Version) (map
 		var hash string
 		var body []byte
 		var v leftVersion
-		if err := rows.Scan(&hash, &body, &v.accepted, &v.at); err != nil {
+		if err := rows.Scan(&hash, &v.version, &body, &v.accepted, &v.at); err != nil {
 			return nil, err
 		}
 		var a acl.ACL
@@ -198,6 +204,102 @@ func confirmationSpent(chain []*acl.Version, left map[string]leftVersion, self s
 		}
 	}
 	return false
+}
+
+// confirmation is what is known of when the person confirmed an own final erasure that a
+// void segment holds.
+type confirmation struct {
+	// acl is the hash of the version the segment was written under, or "" if that is not
+	// clear.
+	acl string
+	// left is sync_history.purge_left.
+	left sql.NullString
+	// spent: it is not sent again without a new one.
+	spent bool
+}
+
+// confirmations returns, by HLC, the confirmations of the final erasures the history
+// holds for the void segments voids of the own stream of scope s, except those that a
+// segment that counts holds too. The version of the confirmation is the one the segment
+// names, not the head, and it is spent as that of an erasure that was never sent. What
+// matters is which versions this device had left when the person confirmed, not by now: it
+// may have lost the right on the lost branch, after the segment. An erasure in several
+// void segments must not be spent for any of them, and goes on with the first.
+func (e *Engine) confirmations(ctx context.Context, chain []*acl.Version, s db.Scope, voids []voidSegment, files ownFiles) (map[string]confirmation, error) {
+	seqs := make([]uint64, 0, len(voids))
+	for _, v := range voids {
+		seqs = append(seqs, v.seq)
+	}
+	list, err := json.Marshal(seqs)
+	if err != nil {
+		return nil, err
+	}
+	left, err := leftVersions(ctx, e.DB, chain)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := e.DB.QueryContext(ctx,
+		`SELECT seq, op, purge_left FROM sync_history AS h WHERE device_id = ?1 AND scope = ?2 AND seq IN (SELECT value FROM json_each(?3))
+		   AND CASE WHEN json_valid(op) THEN json_extract(op, '$.purge') IS NOT NULL END
+		   AND NOT EXISTS (SELECT 1 FROM sync_history c WHERE c.device_id = ?1 AND c.scope = ?2 AND c.hlc = h.hlc AND c.seq NOT IN (SELECT value FROM json_each(?3)))
+		 ORDER BY seq`, e.self(), s, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]confirmation{}
+	for rows.Next() {
+		var seq uint64
+		var raw string
+		var c confirmation
+		if err := rows.Scan(&seq, &raw, &c.left); err != nil {
+			return nil, err
+		}
+		o, err := decodeOp(raw)
+		if err != nil {
+			return nil, err
+		}
+		if files.sent.holds(o) {
+			continue
+		}
+		c.acl = sentUnder(left, e.self(), s, files.named[seq])
+		en := outboxEntry{confirmed: c.acl}
+		if en.left, err = decodeLeft(c.left); err != nil {
+			return nil, err
+		}
+		c.spent = c.acl == "" || confirmationSpent(chain, left, e.self(), en)
+		if first, ok := out[o.HLC]; ok {
+			first.spent = first.spent || c.spent
+			c = first
+		}
+		out[o.HLC] = c
+	}
+	return out, rows.Err()
+}
+
+// sentUnder returns the hash of the version of the ACL under which self wrote a void
+// segment of scope s with a final erasure whose header names n, or "" if that is not
+// clear: the header has only the number of the version. The version is one of left, as a
+// segment counts under the one it was written under. It has the epoch of the segment and
+// lets self send a final erasure. It is not clear if several known ones are like that, if
+// one with the number cannot be read, or if this device is not known to have accepted it:
+// then it may not know either what followed there.
+func sentUnder(left map[string]leftVersion, self string, s db.Scope, n segmentNames) string {
+	found := ""
+	for hash, v := range left {
+		switch {
+		case v.version != n.aclVersion:
+			continue
+		case v.ACL == nil:
+			return ""
+		case v.Epochs[s] != n.epoch || !v.Perm(self, s).CanWrite() || !v.IsAdmin(self):
+			continue
+		case found != "" || !v.accepted:
+			return ""
+		}
+		found = hash
+	}
+	return found
 }
 
 // hasSpent reports whether entries holds a final erasure of scope s that is never

@@ -164,16 +164,20 @@ func (n *node) dumpAll() string {
 // members.core, one member each.
 func replayClub(t *testing.T) *node {
 	t.Helper()
-	a := newNode(t, "a", transport.NewMemory())
-	a.create()
-	for i, name := range []string{"Erika", "Max", "Moritz"} {
-		a.member(i+1, name, "Muster")
-		a.sync()
-	}
-	if got := a.frontiers(db.ScopeMembersCore)[a.dev.ID].Seq; got != 3 {
-		t.Fatalf("members.core stream at %d, want 3", got)
-	}
-	return a
+	_, n := copiedClub(t, "replayClub", func() (*transport.Memory, []*node) {
+		mem := transport.NewMemory()
+		a := newNode(t, "a", mem)
+		a.create()
+		for i, name := range []string{"Erika", "Max", "Moritz"} {
+			a.member(i+1, name, "Muster")
+			a.sync()
+		}
+		if got := a.frontiers(db.ScopeMembersCore)[a.dev.ID].Seq; got != 3 {
+			t.Fatalf("members.core stream at %d, want 3", got)
+		}
+		return mem, []*node{a}
+	})
+	return n[0]
 }
 
 func (n *node) compareReplay(c *base) ReplayResult {
@@ -231,6 +235,7 @@ func TestReplayForgedSnapshot(t *testing.T) {
 // S0 is the oldest usable snapshot that C covers; a snapshot whose
 // continuation has a gap is skipped, and so is one that C does not cover.
 func TestReplayBaseSelection(t *testing.T) {
+	t.Parallel()
 	a := replayClub(t)
 	s1 := a.writeSnapshot(db.ScopeMembersCore, 1, nil) // frontier 3
 	a.member(4, "Lempel", "Muster")

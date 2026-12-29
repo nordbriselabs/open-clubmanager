@@ -75,6 +75,7 @@ func unprovable(t *testing.T) *voidClub {
 // replay; to others it is not checkable. The record does not lift any other
 // check, and without it the snapshot is like any other.
 func TestOwnSnapshotUsed(t *testing.T) {
+	t.Parallel()
 	c := unprovable(t)
 	own := c.ownSnapshot(c.r)
 	if got := c.r.issueOf(own); got != snapOK {
@@ -112,6 +113,7 @@ func (c *voidClub) fileHash(path string) string {
 // not derive itself: it then writes no snapshot over void segments without a
 // replay, and pins none.
 func TestStateNotSettled(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		set  func(c *voidClub)
@@ -189,6 +191,7 @@ func TestOwnSnapshotRecord(t *testing.T) {
 // A device whose club has no other base left rebuilds from its own snapshot,
 // and goes on writing snapshots it can vouch for.
 func TestOwnSnapshotRebuild(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	x := newNode(t, "x", c.mem)
 	c.a.admit(x, acl.RoleBoard)
@@ -285,6 +288,7 @@ func TestReplayFromOwnBase(t *testing.T) {
 // snapshot is no S0: two snapshots with the same effects of that segment would
 // confirm each other.
 func TestReplayFromTaintedBase(t *testing.T) {
+	t.Parallel()
 	s := newBranchClub(t, acl.RoleBoard)
 	c := &voidClub{t: t, mem: s.mem, a: s.a, r: s.b, w: s.c}
 	c.write("cvc")
@@ -452,6 +456,7 @@ func TestApproveOwnSnapshotTooOld(t *testing.T) {
 // a new one first. If that cannot be uploaded, the approval fails before the
 // ACL version.
 func TestApproveWithOwnSnapshot(t *testing.T) {
+	t.Parallel()
 	c := unprovable(t)
 	own := c.ownSnapshot(c.r)
 	other := c.ownSnapshot(c.a)
@@ -513,6 +518,7 @@ func TestApproveUncheckedConflict(t *testing.T) {
 // Two admin devices that cannot check each other's snapshots write one each
 // per ACL version, not one after the other for ever.
 func TestNoAlternatingSnapshots(t *testing.T) {
+	t.Parallel()
 	c := unprovable(t)
 	round := func(rounds int) int {
 		t.Helper()
@@ -562,6 +568,7 @@ func (t *countingTransport) GetLimited(ctx context.Context, path string, limit i
 // A replay that led to nothing is not repeated until something changes that it
 // depends on.
 func TestProofNotRepeated(t *testing.T) {
+	t.Parallel()
 	c := newVoidClub(t, acl.RoleBoard)
 	c.write("cccccccvc")
 	syncAll(c.a, c.r)
@@ -623,6 +630,7 @@ func TestProofAfterReadError(t *testing.T) {
 // A segment that was void on the lost branch only and that the new base covers
 // is no void segment any more: nothing warns about its device.
 func TestBranchLeftVoidBelowBase(t *testing.T) {
+	t.Parallel()
 	for _, gone := range []bool{false, true} {
 		t.Run(map[bool]string{false: "files there", true: "files gone before"}[gone], func(t *testing.T) {
 			s, member := voidThenCounts(t)

@@ -178,6 +178,7 @@ func TestPeriodicSnapshotAfterAge(t *testing.T) {
 // the existing path of §15.1 (which also replays the retained segments from
 // the initial snapshot and compares the result with it).
 func TestJoinFromPeriodicSnapshot(t *testing.T) {
+	t.Parallel()
 	a, j := pinnedClub(t)
 	a.eng.SnapshotSegments = 2
 	rep := a.sync()
@@ -203,6 +204,7 @@ func TestJoinFromPeriodicSnapshot(t *testing.T) {
 // without errors, and neither writes another one right after (ADR 0004
 // section 7, "Concurrent admins").
 func TestConcurrentPeriodicSnapshots(t *testing.T) {
+	t.Parallel()
 	mem := transport.NewMemory()
 	a, b, c := newNode(t, "a", mem), newNode(t, "b", mem), newNode(t, "c", mem)
 	a.create()
@@ -388,6 +390,7 @@ func TestPeriodicSnapshotIgnoresForgedRevokedSnapshots(t *testing.T) {
 // for lack of a base (§17.4): c rebuilds from it in its next sync, without
 // a snapshot written by hand.
 func TestPeriodicSnapshotHealsPendingRebuild(t *testing.T) {
+	t.Parallel()
 	a, b, c, x, y, cut := unpinnedRevocation(t)
 	rep := c.sync()
 	wantPending(t, c, b, rep, cut, StartNoBase, false)

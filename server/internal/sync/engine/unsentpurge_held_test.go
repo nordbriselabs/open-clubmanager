@@ -118,8 +118,10 @@ func (s *branchClub) copyBackup(backup string) string {
 // Case 1: the segment with the rest gets void too, without any restore. What is sent
 // again is the rest, and not the whole change of the first segment.
 func TestErasedValuesHeldRestVoidToo(t *testing.T) {
+	openPurgeGate(t)
 	for name, clock := range map[string]bool{"same clock epoch": false, "other clock epoch": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, member := sentEdit(t, clock, func(s *branchClub, member string) { s.d.erase(member, "Musterfrau") })
 			s.role(s.d, acl.RoleSecretary)
 			s.b.refresh()
@@ -144,6 +146,7 @@ func TestErasedValuesHeldRestVoidToo(t *testing.T) {
 // Case 2: after a restore no segment that counts and no entry of the outbox knows the
 // rest: the erasure had left nothing, or the rest was not sent yet.
 func TestErasedValuesHeldAfterRestore(t *testing.T) {
+	openPurgeGate(t)
 	changes := map[string]func(s *branchClub, member string){
 		"nothing left":  func(s *branchClub, member string) { s.d.edit(member, 2, "Musterfrau", "Edited", nil) },
 		"rest not sent": func(s *branchClub, member string) { s.d.adjust(member, 7) },
@@ -156,6 +159,7 @@ func TestErasedValuesHeldAfterRestore(t *testing.T) {
 			"backup after the erasure":                   {changed: true, erased: true},
 		} {
 			t.Run(name+", "+when, func(t *testing.T) {
+				t.Parallel()
 				var backup string
 				s, member := sentChange(t, c.clock, func(s *branchClub, member string) {
 					if !c.changed {
@@ -187,9 +191,10 @@ func TestErasedValuesHeldAfterRestore(t *testing.T) {
 // Case 3: the backup has the change in its outbox, never sent, and the erasure came
 // after it. The erasure removed what had nothing left from the outbox at once.
 func TestErasedValuesHeldInRestoredOutbox(t *testing.T) {
+	openPurgeGate(t)
 	for name, synced := range map[string]bool{"rest sent": true, "rest not sent": false} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			member := s.b.former(2, "Musterfrau")
 			s.b.adjust(member, 5)
@@ -268,8 +273,10 @@ func TestErasureHoldsNoOtherChangeBack(t *testing.T) {
 // An erasure that was in a void segment is another matter: the values are back and go
 // out in full, also after a restore of any backup and another change of branch.
 func TestVoidErasureHoldsNothingBack(t *testing.T) {
+	openPurgeGate(t)
 	for _, name := range []string{"not restored", "before the change", "after the change", "erasure waits", "erasure sent"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			backups := map[string]string{}
 			s, member := sentChange(t, false, func(s *branchClub, member string) {
 				backups["before the change"] = s.d.backupOf()
@@ -339,9 +346,10 @@ func TestTwoUnsentErasuresOfOneRow(t *testing.T) {
 // While the rebuild is not possible, nothing changes and the values are not sent. The
 // next sync tries again.
 func TestErasedValuesHeldWhileNoRebuild(t *testing.T) {
+	openPurgeGate(t)
 	for name, outbox := range map[string]bool{"void segment": false, "restored outbox": true} {
 		t.Run(name, func(t *testing.T) {
-			openPurgeGate(t)
+			t.Parallel()
 			s := newBranchClub(t, acl.RoleCoach)
 			first := s.d.member(3, "First", "Segment").ID
 			member := s.b.former(2, "Musterfrau")
@@ -393,8 +401,10 @@ func TestErasedValuesHeldWhileNoRebuild(t *testing.T) {
 // A member made only on the lost branch and erased there before that was sent. The row
 // goes out with what it cannot exist without, and no value of it with it.
 func TestErasedValuesOfNewRowHeld(t *testing.T) {
+	openPurgeGate(t)
 	for name, changed := range map[string]bool{"backup before the change": false, "backup after the change": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var backup, made string
 			s, _ := sentChange(t, false, func(s *branchClub, _ string) {
 				if !changed {

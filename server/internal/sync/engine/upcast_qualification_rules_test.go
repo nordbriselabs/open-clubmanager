@@ -57,6 +57,7 @@ func TestUpcastGroupQualificationRules(t *testing.T) {
 
 // A segment of any older schema that names the new table is rejected.
 func TestApplyOldSchemaSegmentWithRule(t *testing.T) {
+	t.Parallel()
 	ts := "0000019a1b2c-0001"
 	for v := 1; v < groupQualificationRulesSchema; v++ {
 		mem := transport.NewMemory()

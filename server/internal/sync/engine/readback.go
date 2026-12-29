@@ -177,20 +177,9 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 	links := map[uint64]link{}
 	hash := pos.hash
 	for seq := pos.seq; seq >= low; seq-- {
-		ref := segmentRef{self, s, seq, hash}
-		prev, ok := e.ownPrev[ref]
-		if !ok {
-			raw, err := e.ownSegment(ctx, ref)
-			if err != nil || raw == nil {
-				return false, err
-			}
-			if prev, ok = prevOf(raw); !ok || (prev == "") != (seq == 1) {
-				return false, nil
-			}
-			if e.ownPrev == nil {
-				e.ownPrev = map[segmentRef]string{}
-			}
-			e.ownPrev[ref] = prev
+		prev, ok, err := e.ownPrevHash(ctx, segmentRef{self, s, seq, hash})
+		if err != nil || !ok {
+			return false, err
 		}
 		if !held[seq] {
 			links[seq] = link{hash, prev}
@@ -212,24 +201,221 @@ func (e *Engine) readBackScope(ctx context.Context, chain []*acl.Version, s db.S
 		if err != nil || c.verdict != accept {
 			return false, err
 		}
-		if err := e.inTx(ctx, func(tx *sql.Tx) error {
-			if err := dropSent(ctx, tx, s, c); err != nil {
-				return err
-			}
-			if err := applyOps(ctx, tx, s, c); err != nil {
-				return err
-			}
-			// The state changes and the positions do not: a snapshot this device
-			// wrote at them lacks these changes (owedSnapshot).
-			_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, self, s)
-			return err
-		}); err != nil {
+		if err := e.inTx(ctx, func(tx *sql.Tx) error { return readBackIn(ctx, tx, s, c) }); err != nil {
 			return false, err
 		}
 		rep.ReadBack++
 	}
 	clear(e.ownPrev)
 	return true, nil
+}
+
+// ownPrevHash returns the hash the own segment r names for the one before it, or ""
+// for the first one, and false if its file is not there or does not fit.
+func (e *Engine) ownPrevHash(ctx context.Context, r segmentRef) (string, bool, error) {
+	if prev, ok := e.ownPrev[r]; ok {
+		return prev, true, nil
+	}
+	raw, err := e.ownSegment(ctx, r)
+	if err != nil || raw == nil {
+		return "", false, err
+	}
+	prev, ok := prevOf(raw)
+	if !ok || (prev == "") != (r.seq == 1) {
+		return "", false, nil
+	}
+	if e.ownPrev == nil {
+		e.ownPrev = map[segmentRef]string{}
+	}
+	e.ownPrev[r] = prev
+	return prev, true, nil
+}
+
+// readBackIn applies the own segment c, which counts and which the history lacks,
+// in tx.
+func readBackIn(ctx context.Context, tx *sql.Tx, s db.Scope, c *checked) error {
+	if err := dropSent(ctx, tx, s, c); err != nil {
+		return err
+	}
+	if err := applyOps(ctx, tx, s, c); err != nil {
+		return err
+	}
+	// The state changes and the positions do not: a snapshot this device
+	// wrote at them lacks these changes (owedSnapshot).
+	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ? AND snapshot_owed = 0`, c.hdr.DeviceID, s)
+	return err
+}
+
+// Settling a stream and a rebuild bring changes of void segments back that a later own
+// segment may have erased for good. If the history lacks that one, the erasure has to
+// act before the changes wait in the outbox: until readBack gets to the segment,
+// somebody may hold its file back, and flush would send the erased values (issue #789).
+// So an own segment that counts and holds a final erasure is read back as soon as it is
+// seen, in the transaction that brings the changes back, also while others before it
+// are missing. From then on the history has the erasure, and no later sync, restart or
+// rebuild needs the file for it.
+//
+// The outbox of a backup may hold such changes too. While a file is missing further down,
+// neither happens: the stream cannot be settled, and readBackScope applies nothing above
+// the gap. So whatever else waits, readBackErasures does it right before flush (issue #837).
+
+// readBackErasures reads each own segment back that counts and holds a final erasure, if
+// readBack left it out and it can be reached along the hash chain from the own position.
+// A gap further down does not matter, and the scope stays incomplete for it. Of a scope
+// that waits for a rebuild nothing else is read back either, but its changes are sent.
+//
+// It skips the scopes held, where flush writes nothing: the check of a branch left comes
+// first, as a rebuild for it would have to wait for the missing file if the erasure had
+// already taken values from the history (ownErasedMissing).
+func (e *Engine) readBackErasures(ctx context.Context, chain []*acl.Version, held []db.Scope, rep *Report) error {
+	missing, err := MissingOwnScopes(ctx, e.DB)
+	if err != nil {
+		return err
+	}
+	head := chain[len(chain)-1]
+	may := readable(head, e.self())
+	for _, s := range sortedScopes(missing) {
+		if !slices.Contains(may, s) || slices.Contains(held, s) {
+			continue
+		}
+		if base, err := e.hasBase(ctx, s); err != nil {
+			return err
+		} else if !base {
+			continue // changes are only applied to a scope with a starting state
+		}
+		segs, err := e.reachableErasures(ctx, chain, s)
+		if err != nil {
+			return err
+		}
+		if len(segs) == 0 {
+			continue
+		}
+		n := 0
+		if err := e.inTx(ctx, func(tx *sql.Tx) error {
+			// Not if a refresh changed the ACL meanwhile: they may not count any more, and
+			// flush writes nothing then either.
+			ok, err := onHead(ctx, tx, head.Hash())
+			if err == nil && ok {
+				n, err = readBackPurges(ctx, tx, s, segs)
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		rep.ReadBack += n
+	}
+	return nil
+}
+
+// reachableErasures returns the segments readBackErasures reads back in scope s. One that
+// cannot be checked now, such as without its key, is passed over as long as its file shows
+// the one before it. Behind a segment every other device refuses none counts.
+func (e *Engine) reachableErasures(ctx context.Context, chain []*acl.Version, s db.Scope) ([]*checked, error) {
+	self := e.self()
+	pos, err := e.position(ctx, self, s)
+	if err != nil {
+		return nil, err
+	}
+	held, err := e.heldSeqs(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	var out []*checked
+	hash := pos.hash
+	for seq := pos.seq; seq > 0; seq-- {
+		ref := segmentRef{self, s, seq, hash}
+		c, known, err := e.checkSegment(ctx, chain, ref)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !known:
+			prev, ok, err := e.ownPrevHash(ctx, ref)
+			if err != nil || !ok {
+				return out, err
+			}
+			hash = prev
+			continue
+		case !c.valid && !c.void:
+			out = nil
+		case c.valid && c.named.purge && !held[seq]:
+			// The verdict may be an earlier one, and the file gone.
+			raw, err := e.ownSegment(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			if raw == nil {
+				break
+			}
+			seg, err := e.verify(ctx, chain, self, s, seq, c.prev, raw)
+			if err != nil {
+				return nil, err
+			}
+			if seg.verdict == accept {
+				out = append(out, seg)
+			}
+		}
+		if c.prev == "" {
+			break
+		}
+		hash = c.prev
+	}
+	return out, nil
+}
+
+// countingPurge returns the own segment raw, checked, if it counts and holds a final
+// erasure, and nil otherwise. ops are those it holds, and prev is the hash it has to
+// name.
+func (e *Engine) countingPurge(ctx context.Context, chain []*acl.Version, s db.Scope, seq uint64, prev string, raw []byte, ops []op.Op) (*checked, error) {
+	if !slices.ContainsFunc(ops, func(o op.Op) bool { return o.Purge != nil }) {
+		return nil, nil
+	}
+	c, err := e.verify(ctx, chain, e.self(), s, seq, prev, raw)
+	if err != nil || c.verdict != accept {
+		return nil, err
+	}
+	return c, nil
+}
+
+// readBackPurges reads those of segs (countingPurge) back in tx that the history still
+// lacks, and returns their number. While the stream is not settled, their entries are
+// marked (sync_history.read_early): settling, which may come much later, has to know that
+// the restored history lacked them (takeBack).
+func readBackPurges(ctx context.Context, tx *sql.Tx, s db.Scope, segs []*checked) (int, error) {
+	n := 0
+	for _, c := range segs {
+		var held bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_history WHERE device_id = ? AND scope = ? AND seq = ?)`,
+			c.hdr.DeviceID, s, c.hdr.Seq).Scan(&held); err != nil {
+			return n, err
+		}
+		if held {
+			continue
+		}
+		if err := readBackIn(ctx, tx, s, c); err != nil {
+			return n, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_history SET read_early = 1 WHERE device_id = ?1 AND scope = ?2 AND seq = ?3
+			AND EXISTS (SELECT 1 FROM sync_streams WHERE device_id = ?1 AND scope = ?2 AND own_checked = 0)`,
+			c.hdr.DeviceID, s, c.hdr.Seq); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// readBackBasePurges does the same before a rebuild of scopes from bases.
+func readBackBasePurges(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base) (int, error) {
+	n := 0
+	for _, s := range scopes {
+		read, err := readBackPurges(ctx, tx, s, bases[s].own.purges)
+		if err != nil {
+			return n, err
+		}
+		n += read
+	}
+	return n, nil
 }
 
 // owedSnapshot reports whether this device owes a snapshot of scope s: it read

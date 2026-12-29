@@ -167,6 +167,7 @@ func pinnedClub(t *testing.T) (a, j *node) {
 // The pinned snapshot is the base: its hash matches, it passes §15.1, the
 // replay of the retained segments from the older initial snapshot equals it.
 func TestPinnedSnapshotStartsScope(t *testing.T) {
+	t.Parallel()
 	a, j := pinnedClub(t)
 	c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
@@ -198,6 +199,7 @@ func TestPinnedSnapshotCompactedSegments(t *testing.T) {
 // leaves the scope incomplete with a warning naming its author; neither the
 // initial snapshot nor a newer honest one is used instead.
 func TestPinnedSnapshotReplayDifferent(t *testing.T) {
+	t.Parallel()
 	a, j := pinnedClub(t)
 	c := a.writeSnapshot(db.ScopeMembersCore, 1, mallory)
 	a.admitPinned(j, acl.RoleBoard, pinSnapshot(t, a.tr, c, nil))
@@ -253,6 +255,7 @@ func TestPinnedSnapshotSwapped(t *testing.T) {
 // A missing pinned snapshot leaves the scope incomplete without a warning,
 // unless a replacement meets every rule of ADR 0005 section 7.
 func TestPinnedSnapshotMissing(t *testing.T) {
+	t.Parallel()
 	t.Run("no replacement", func(t *testing.T) {
 		a, j := pinnedClub(t)
 		c := a.writeSnapshot(db.ScopeMembersCore, 1, nil)
@@ -368,6 +371,7 @@ func TestPinnedSnapshotSwappedReplacementDifferent(t *testing.T) {
 // A replacement is never older than the pinned snapshot, even when it names
 // an ACL version at or after the pinned one and reaches every floor.
 func TestPinnedReplacementNeverOlder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		older bool
@@ -448,6 +452,7 @@ func TestPinnedStreams(t *testing.T) {
 // hash, so it is not used and the scope starts from a replacement that
 // meets section 7; the reason and author stay the refused candidate's.
 func TestPinnedStreamsFloorHashThenReplacement(t *testing.T) {
+	t.Parallel()
 	a, j := pinnedClub(t)
 	// The floor at seq 2 carries the hash of segment 1.
 	floor := segmentFloor(t, a, 1)
