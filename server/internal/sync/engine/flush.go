@@ -194,6 +194,22 @@ func (e *Engine) completeInserts(ctx context.Context, tx *sql.Tx, head *acl.Vers
 	return a.Finish()
 }
 
+// requeueQuery selects the changes requeueInserts looks at: those of this device (?1)
+// that were sent and wait for their row here.
+//
+// CROSS JOIN makes SQLite start with sync_pending, which is nearly always empty. With
+// JOIN it starts with sync_history and compares every own change with every other one
+// of its scope, on every sync (#853). Each change that waits still reads the index
+// entries of its scope in the own history, but does so only twice.
+const requeueQuery = `SELECT h.scope, h.clock_epoch, h.op FROM sync_pending p CROSS JOIN sync_history h
+	   ON h.device_id = p.device_id AND h.scope = p.scope AND h.hlc = p.hlc
+	 WHERE p.device_id = ?1 AND CASE WHEN json_valid(p.op) THEN json_extract(p.op, '$.purge') IS NULL
+	   AND h.tbl = json_extract(p.op, '$.t') AND h.pk = json_extract(p.op, '$.pk') END
+	   AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.scope = h.scope AND o.hlc = h.hlc)
+	   AND NOT EXISTS (SELECT 1 FROM sync_history m WHERE m.device_id = ?1 AND m.scope = h.scope AND m.hlc = h.hlc AND m.id != h.id
+	     AND (SELECT COUNT(*) FROM json_each(m.op, '$.set')) > (SELECT COUNT(*) FROM json_each(h.op, '$.set')))
+	 GROUP BY h.scope, h.hlc ORDER BY h.id`
+
 // requeueInserts puts new rows back into the outbox that were sent without the
 // columns a purge took, if the change of another device that made the row does not
 // count any more: a revocation or a change of the ACL branch came later. After the
@@ -207,15 +223,7 @@ func (e *Engine) requeueInserts(ctx context.Context, head *acl.Version, held []d
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT h.scope, h.clock_epoch, h.op FROM sync_pending p JOIN sync_history h
-			   ON h.device_id = p.device_id AND h.scope = p.scope AND h.hlc = p.hlc
-			 WHERE p.device_id = ?1 AND CASE WHEN json_valid(p.op) THEN json_extract(p.op, '$.purge') IS NULL
-			   AND h.tbl = json_extract(p.op, '$.t') AND h.pk = json_extract(p.op, '$.pk') END
-			   AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.scope = h.scope AND o.hlc = h.hlc)
-			   AND NOT EXISTS (SELECT 1 FROM sync_history m WHERE m.device_id = ?1 AND m.scope = h.scope AND m.hlc = h.hlc AND m.id != h.id
-			     AND (SELECT COUNT(*) FROM json_each(m.op, '$.set')) > (SELECT COUNT(*) FROM json_each(h.op, '$.set')))
-			 GROUP BY h.scope, h.hlc ORDER BY h.id`, self)
+		rows, err := tx.QueryContext(ctx, requeueQuery, self)
 		if err != nil {
 			return err
 		}
