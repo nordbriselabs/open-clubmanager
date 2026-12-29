@@ -3,10 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
+
+// ErrFeeHasPayments is returned when the paid date of a fee would be cleared
+// although the payments assigned to it cover it in full: it would be listed as
+// open with nothing left to pay.
+var ErrFeeHasPayments = errors.New("fee is covered by assigned payments")
 
 // Transaction is a cash book entry (scope finance).
 type Transaction struct {
@@ -224,7 +230,8 @@ func (s *Store) CreateFee(ctx context.Context, in FeeInput) (Fee, error) {
 
 // UpdateFee replaces the writable fields of a live fee. The year 1 as due date
 // keeps the stored one (dropStandIn), no paid date keeps one that cannot be
-// read (keepUnreadableDates).
+// read (keepUnreadableDates). Clearing the paid date of a fee that assigned
+// payments cover in full returns ErrFeeHasPayments and saves nothing.
 func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, error) {
 	if err := checkDates(in.dates()...); err != nil {
 		return Fee{}, err
@@ -238,12 +245,35 @@ func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, err
 		if err := keepStoredDates(w, "member_fees", "id", id, set, "paid_date"); err != nil {
 			return err
 		}
+		if set["paid_date"] == nil {
+			if err := requireNotCovered(w, id, db.ToCents(in.Amount)); err != nil {
+				return err
+			}
+		}
 		return affected(w.update("member_fees", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return Fee{}, err
 	}
 	return s.GetFee(ctx, id)
+}
+
+// requireNotCovered returns ErrFeeHasPayments for a live fee with a paid date
+// if the payments assigned since its last returned debit reach cents, the
+// amount it is about to be saved with. A partial payment is no obstacle: only
+// the rest is then collected or assigned.
+func requireNotCovered(w *writer, feeID string, cents int64) error {
+	var settled bool
+	var paid int64
+	err := w.QueryRowContext(w.ctx, `SELECT f.paid_date IS NOT NULL, `+paidSinceReturnSQL+`
+		FROM member_fees f WHERE f.id = ? AND f.deleted_at IS NULL`, feeID).Scan(&settled, &paid)
+	if err != nil {
+		return mapErr(err)
+	}
+	if settled && paid > 0 && paid >= cents {
+		return ErrFeeHasPayments
+	}
+	return nil
 }
 
 func (in FeeInput) dates() []dateInput {

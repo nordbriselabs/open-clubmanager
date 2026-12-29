@@ -764,6 +764,7 @@
             "create": "Add Member Fee",
             "unpaid": "Unpaid",
             "paidDateUnreadable": "paid, date not readable",
+            "hasPayments": "Nothing was saved: assigned payments cover this fee in full, so “Paid Date” cannot be cleared. First take the assignment back under Reconciliation, “Done”, with “Undo”.",
             "fields": {
                 "member": "Member",
                 "amount": "Amount (€)",

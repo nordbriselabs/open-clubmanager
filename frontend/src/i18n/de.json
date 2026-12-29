@@ -764,6 +764,7 @@
             "create": "Beitrag hinzufügen",
             "unpaid": "Ausstehend",
             "paidDateUnreadable": "bezahlt, Datum nicht lesbar",
+            "hasPayments": "Nichts gespeichert: Zugeordnete Zahlungen decken diesen Beitrag ganz, deshalb lässt sich „Bezahlt am“ nicht leeren. Nimm zuerst die Zuordnung im Zahlungsabgleich unter „Erledigt“ mit „Rückgängig“ zurück.",
             "fields": {
                 "member": "Mitglied",
                 "amount": "Betrag (€)",

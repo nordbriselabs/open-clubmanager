@@ -3749,6 +3749,13 @@ paths:
       - finance
       summary: Update a member fee
       operationId: updateMemberFee
+      description: >-
+        A missing field keeps its stored value. `paidDate: null` clears the
+        paid date, but not one that cannot be read (`paidDateUnreadable`), and
+        `dueDate: null` keeps the due date. If the payments assigned since the
+        last returned debit cover the amount to be saved in full, clearing the
+        paid date answers 409 with code `FEE_HAS_PAYMENTS`, and nothing is
+        saved. After a partial payment it can be cleared.
       security:
       - bearerAuth: []
       requestBody:
