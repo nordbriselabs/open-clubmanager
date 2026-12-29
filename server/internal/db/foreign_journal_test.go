@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Tests of KeepForeignJournal (#860). Those with a journal that SQLite wrote
+// Tests of KeepForeignJournal (#860, #867). Those with a journal that SQLite wrote
 // itself, and those of a restore, are in handlers/foreign_journal_open_test.go.
 
 // emptyingJournal is a -journal of an empty file: 0 pages before, no records,
@@ -39,6 +39,40 @@ func newForeignJournal(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// dropWALMode takes the closed database at path out of WAL mode. What is in its
+// -wal goes into the database file.
+func dropWALMode(t *testing.T, path string) {
+	t.Helper()
+	conn := openPlain(t, path)
+	defer conn.Close()
+	if _, err := conn.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if wal, err := InWALMode(path); err != nil || wal {
+		t.Fatalf("WAL mode: %v, %v; want none", wal, err)
+	}
+}
+
+// eachForeignJournal runs test with a newForeignJournal, once as it is and once
+// with a database that is not in WAL mode.
+func eachForeignJournal(t *testing.T, test func(t *testing.T, path string)) {
+	t.Run("in WAL mode", func(t *testing.T) { test(t, newForeignJournal(t)) })
+	t.Run("not in WAL mode", func(t *testing.T) {
+		path := newForeignJournal(t)
+		if err := os.Remove(path + "-journal"); err != nil {
+			t.Fatal(err)
+		}
+		dropWALMode(t, path)
+		if err := os.WriteFile(path+"-journal", []byte(emptyingJournal), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		test(t, path)
+	})
 }
 
 func filesNextTo(t *testing.T, path string) map[string]string {
@@ -94,40 +128,43 @@ func keptAt(path string, at time.Time) string {
 }
 
 func TestForeignJournalCannotBeMoved(t *testing.T) {
-	replaceHook(t, &now, func() time.Time { return keptTestTime })
-	path := newForeignJournal(t)
-	works := renameJournal
-	replaceHook(t, &renameJournal, func(from, to string) error {
-		return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+	eachForeignJournal(t, func(t *testing.T, path string) {
+		replaceHook(t, &now, func() time.Time { return keptTestTime })
+		works := renameJournal
+		replaceHook(t, &renameJournal, func(from, to string) error {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: fs.ErrPermission}
+		})
+		assertStaysClosed(t, path, false)
+		renameJournal = works
+		assertOpensWithKeptJournal(t, path, keptAt(path, keptTestTime))
 	})
-	assertStaysClosed(t, path, false)
-	renameJournal = works
-	assertOpensWithKeptJournal(t, path, keptAt(path, keptTestTime))
 }
 
 func TestForeignJournalCannotBeRead(t *testing.T) {
-	path := newForeignJournal(t)
-	if err := os.Remove(path + "-journal"); err != nil {
-		t.Fatal(err)
-	}
-	// Reading a folder fails for every user, also for root.
-	if err := os.Mkdir(path+"-journal", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	main, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if conn, err := Open(context.Background(), path); !errors.Is(err, ErrForeignJournal) {
-		if err == nil {
-			conn.Close()
+	eachForeignJournal(t, func(t *testing.T, path string) {
+		if err := os.Remove(path + "-journal"); err != nil {
+			t.Fatal(err)
 		}
-		t.Errorf("error %v, want ErrForeignJournal", err)
-	}
-	assertContent(t, path, string(main))
-	if names := dirNames(t, filepath.Dir(path)); !slices.Equal(names, []string{"club.db", "club.db-journal", "club.db-wal"}) {
-		t.Errorf("files %v", names)
-	}
+		// Reading a folder fails for every user, also for root.
+		if err := os.Mkdir(path+"-journal", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		main, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := dirNames(t, filepath.Dir(path))
+		if conn, err := Open(context.Background(), path); !errors.Is(err, ErrForeignJournal) {
+			if err == nil {
+				conn.Close()
+			}
+			t.Errorf("error %v, want ErrForeignJournal", err)
+		}
+		assertContent(t, path, string(main))
+		if names := dirNames(t, filepath.Dir(path)); !slices.Equal(names, before) {
+			t.Errorf("files %v, want %v", names, before)
+		}
+	})
 }
 
 // A name that any file of a kept copy has is not used again.
@@ -150,12 +187,12 @@ func TestForeignJournalOverwritesNothing(t *testing.T) {
 // Every other journal stays where it is.
 func TestKeepForeignJournalLeavesOthers(t *testing.T) {
 	wal := strings.Repeat("x", 18) + "\x02\x02" + "and more"
+	noWAL := strings.Repeat("x", 18) + "\x01\x01" + "and more"
 	for name, tc := range map[string]struct{ database, journal string }{
 		"empty database":        {"", emptyingJournal},
-		"not in WAL mode":       {strings.Repeat("x", 18) + "\x01\x01" + "and more", emptyingJournal},
 		"database of one byte":  {"x", emptyingJournal},
-		"database cut off":      {"SQLite for", emptyingJournal},
 		"1 page before":         {wal, emptyingJournal[:19] + "\x01" + emptyingJournal[20:]},
+		"1 page before, no WAL": {noWAL, emptyingJournal[:19] + "\x01" + emptyingJournal[20:]},
 		"not flushed":           {wal, strings.Repeat("\x00", 512)},
 		"journal has no header": {wal, ""},
 	} {
@@ -187,6 +224,34 @@ func TestKeepForeignJournalLeavesOthers(t *testing.T) {
 	})
 }
 
+// The journal is moved whatever the header of the database says, also if the file
+// is too short for one: rolling it back could only empty the file.
+func TestKeepForeignJournalLooksOnlyForContent(t *testing.T) {
+	for name, database := range map[string]string{
+		"in WAL mode":      strings.Repeat("x", 18) + "\x02\x02" + "and more",
+		"not in WAL mode":  strings.Repeat("x", 18) + "\x01\x01" + "and more",
+		"database cut off": "SQLite for",
+		"two bytes":        "SQ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			replaceHook(t, &now, func() time.Time { return keptTestTime })
+			path := filepath.Join(t.TempDir(), "club.db")
+			for file, content := range map[string]string{path: database, path + "-journal": emptyingJournal} {
+				if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := KeepForeignJournal(context.Background(), path); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"club.db": database, filepath.Base(keptAt(path, keptTestTime)): emptyingJournal}
+			if after := filesNextTo(t, path); !maps.Equal(after, want) {
+				t.Errorf("files %v, want %v with their content", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(want)))
+			}
+		})
+	}
+}
+
 // The database behind a link gets its journal kept next to it, and then the
 // changes next to the link are taken over as usual. The copy of the database
 // from before that gets another time stamp, so that the journal kept is not next
@@ -212,25 +277,26 @@ func TestForeignJournalAtTargetBeforeLinkJournal(t *testing.T) {
 
 // Several Opens at once find the same journal.
 func TestForeignJournalWithConcurrentOpens(t *testing.T) {
-	path := newForeignJournal(t)
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			conn, err := Open(context.Background(), path)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer conn.Close()
-			if n, err := countGroups(conn, "g1"); err != nil || n != 1 {
-				t.Errorf("%d groups, %v; want 1", n, err)
-			}
-		})
-	}
-	wg.Wait()
-	if kept, err := filepath.Glob(path + KeptJournalInfix + "*"); err != nil || len(kept) != 1 {
-		t.Errorf("kept files %v, %v; want one", kept, err)
-	}
+	eachForeignJournal(t, func(t *testing.T, path string) {
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				conn, err := Open(context.Background(), path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				if n, err := countGroups(conn, "g1"); err != nil || n != 1 {
+					t.Errorf("%d groups, %v; want 1", n, err)
+				}
+			})
+		}
+		wg.Wait()
+		if kept, err := filepath.Glob(path + KeptJournalInfix + "*"); err != nil || len(kept) != 1 {
+			t.Errorf("kept files %v, %v; want one", kept, err)
+		}
+	})
 }
 
 const (
@@ -262,24 +328,26 @@ func TestLockDatabase(t *testing.T) {
 // A journal that another program uses is not moved, and the database is not
 // opened. Once that program has ended, it is.
 func TestForeignJournalInUse(t *testing.T) {
-	for _, mode := range []string{"IMMEDIATE", "EXCLUSIVE"} {
-		t.Run(mode, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode string
+		wal  bool
+	}{
+		"IMMEDIATE":                  {"IMMEDIATE", true},
+		"EXCLUSIVE":                  {"EXCLUSIVE", true},
+		"IMMEDIATE, not in WAL mode": {"IMMEDIATE", false},
+		"EXCLUSIVE, not in WAL mode": {"EXCLUSIVE", false},
+	} {
+		t.Run(name, func(t *testing.T) {
 			// The other process holds the locks of a rollback journal, so it gets a
-			// database that is not in WAL mode. Then the header names WAL mode and
-			// the journal is there, as while another program creates a database.
+			// database that is not in WAL mode. Then the journal is there, as while
+			// another program creates a database, and the header may name WAL mode.
 			path := newForeignJournal(t)
 			if err := os.Rename(path+"-journal", path+".later"); err != nil {
 				t.Fatal(err)
 			}
-			conn := openPlain(t, path)
-			if _, err := conn.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
-				t.Fatal(err)
-			}
-			if err := conn.Close(); err != nil {
-				t.Fatal(err)
-			}
+			dropWALMode(t, path)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestLockDatabase$")
-			cmd.Env = append(os.Environ(), lockDatabaseEnv+"="+path, lockModeEnv+"="+mode)
+			cmd.Env = append(os.Environ(), lockDatabaseEnv+"="+path, lockModeEnv+"="+tc.mode)
 			cmd.Stderr = os.Stderr
 			in, err := cmd.StdinPipe()
 			if err != nil {
@@ -306,21 +374,23 @@ func TestForeignJournalInUse(t *testing.T) {
 			if !locked {
 				t.Fatal("the other process ended before it had the lock")
 			}
-			f, err := os.OpenFile(path, os.O_WRONLY, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.WriteAt([]byte("\x02\x02"), 18); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
+			if tc.wal {
+				f, err := os.OpenFile(path, os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteAt([]byte("\x02\x02"), 18); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := os.Rename(path+".later", path+"-journal"); err != nil {
 				t.Fatal(err)
 			}
 
-			assertStaysClosed(t, path, mode == "IMMEDIATE")
+			assertStaysClosed(t, path, tc.wal && tc.mode == "IMMEDIATE")
 
 			ended = true
 			_ = in.Close()

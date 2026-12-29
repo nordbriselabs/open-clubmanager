@@ -799,13 +799,25 @@ database that is not open (`handlers.copyCurrentDatabase`). It renames the journ
 to `club.db.restore-failed-<stamp>-journal`, at the target if the path is a link,
 only if all of this is true:
 
-- The database file has content and its header names WAL mode.
+- The database file has content (more than 1 byte).
 - The header of the journal is valid and names 0 pages (bytes 16 to 19,
-  `db.JournalEmptiesDatabase`). WAL mode alone is not enough: SQLite switches a
-  database to WAL mode with a rollback journal, and after a crash the header can
-  name WAL mode while that journal is still needed.
+  `db.JournalEmptiesDatabase`).
 - SQLite itself takes the journal for one nobody is using. It says so over a
   read-only connection, before it changes anything.
+
+Whether the header of the database names WAL mode does not matter. A backup made by
+the app, for example, does not. With pages, a journal can be needed either way:
+SQLite also switches a database to WAL mode with one. With 0 pages it brings no data
+back, not even as the database's own: it only restores the empty file.
+
+It is the database's own only if creating the database was cut off. The app names
+WAL mode on the first page already, and the next start goes on with that empty
+database. Another program, or a copy with `VACUUM INTO`, can leave an incomplete
+file that is not in WAL mode. SQLite would empty it, and the app would begin an empty
+club without a word. Without the journal, a file that is cut off or has no first page
+stays as it is, and every start reports an error. One with a gap further back may
+open damaged; that follows from how SQLite works and was not reproduced. A restore
+keeps the file as the `.pre-restore-` copy.
 
 If the journal cannot be read or renamed, or if it is in use, the database stays
 closed (`ErrForeignJournal`), the content of the files stays as it was, and the
@@ -813,14 +825,14 @@ next start tries again. An existing file is never overwritten.
 
 If the database is open and chosen again under another name, such as a link, and
 such a journal lies there, the switch is refused and the journal stays where it is
-(`db.CheckForeignJournal`): on Unix, reading the header of the database file would
-drop the locks of the open connection.
+(`db.CheckForeignJournal`): the app moves such a journal only while it does not have
+the database open.
 
 **Limits.** SQLite handles every other `-journal` as usual. One of another database
-that had pages looks like the database's own: SQLite rolls it back and damages the
-database. And a database that is **not** in WAL mode, such as a backup put in place
-by hand, is still emptied by a journal that names 0 pages, because it could be its
-own one from creating it.
+that had pages looks like the database's own, since a journal does not name its
+database: SQLite rolls it back and damages the database, which then reports an
+error. The user guide therefore says to restore a backup in the app, and to move the
+previous database together with its journal files if one is put in place by hand.
 
 ### If the database path is a symbolic link
 

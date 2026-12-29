@@ -14,43 +14,66 @@ import (
 )
 
 // Tests of a -journal that lies next to a database when the app opens or copies
-// it (#860). What such a journal does to a database by itself is in
+// it (#860, #867). What such a journal does to a database by itself is in
 // TestJournalOfEmptyFileEmptiesAnotherDatabase.
+
+// databasesWithContent write a database to path and return its users. SQLite
+// would empty each of them with the journal of an empty file.
+var databasesWithContent = map[string]func(t *testing.T, path string) []string{
+	"in WAL mode": func(t *testing.T, path string) []string {
+		writePrevious(t, path, path)
+		return previousMarkers
+	},
+	"not in WAL mode": func(t *testing.T, path string) []string {
+		writeNotInWALMode(t, path)
+		return previousMarkers
+	},
+	// Someone put a backup in place by hand.
+	"backup of the app": func(t *testing.T, path string) []string {
+		writeFiles(t, map[string]string{path: string(backupDB(t, "backup@example.org"))})
+		if wal, err := dbpkg.InWALMode(path); err != nil || wal {
+			t.Fatalf("WAL mode: %v, %v; the test needs a backup without", wal, err)
+		}
+		return []string{"backup@example.org"}
+	},
+}
 
 // Opening the database keeps the journal of an empty file out of the way, also
 // if the path is a link. Every entry is there, those in the -wal too.
 func TestOpenKeepsJournalOfEmptyFileOut(t *testing.T) {
 	hot := journalOfEmptyFile(t, true)
-	for name, linked := range map[string]bool{"file": false, "link": true} {
-		t.Run(name, func(t *testing.T) {
-			dbPath := filepath.Join(t.TempDir(), "club.db")
-			writePrevious(t, dbPath, dbPath)
-			writeFiles(t, map[string]string{dbPath + "-journal": hot})
-			path := dbPath
-			if linked {
-				path = filepath.Join(t.TempDir(), "link.db")
-				symlink(t, dbPath, path)
-			}
-			logs := captureLog(t)
-			conn, err := dbpkg.Open(context.Background(), path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			if got := markersIn(t, conn); !slices.Equal(got, previousMarkers) {
-				t.Errorf("users %v, want %v", got, previousMarkers)
-			}
-			assertMissing(t, dbPath+"-journal")
-			if got := keptForeignJournals(t, dbPath); !slices.Equal(got, []string{hot}) {
-				t.Errorf("%d journals kept, want the one with its content", len(got))
-			}
-			if !strings.Contains(logs.String(), "club.db.restore-failed-") {
-				t.Errorf("the log does not name the kept journal: %s", logs)
-			}
-			for _, dir := range []string{filepath.Dir(dbPath), filepath.Dir(path)} {
-				assertNoDirInLog(t, logs.String(), dir)
-			}
-		})
+	for name, write := range databasesWithContent {
+		for kind, linked := range map[string]bool{"file": false, "link": true} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				dbPath := filepath.Join(t.TempDir(), "club.db")
+				want := write(t, dbPath)
+				writeFiles(t, map[string]string{dbPath + "-journal": hot})
+				path := dbPath
+				if linked {
+					path = filepath.Join(t.TempDir(), "link.db")
+					symlink(t, dbPath, path)
+				}
+				logs := captureLog(t)
+				conn, err := dbpkg.Open(context.Background(), path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if got := markersIn(t, conn); !slices.Equal(got, want) {
+					t.Errorf("users %v, want %v", got, want)
+				}
+				assertMissing(t, dbPath+"-journal")
+				if got := keptForeignJournals(t, dbPath); !slices.Equal(got, []string{hot}) {
+					t.Errorf("%d journals kept, want the one with its content", len(got))
+				}
+				if !strings.Contains(logs.String(), "club.db.restore-failed-") {
+					t.Errorf("the log does not name the kept journal: %s", logs)
+				}
+				for _, dir := range []string{filepath.Dir(dbPath), filepath.Dir(path)} {
+					assertNoDirInLog(t, logs.String(), dir)
+				}
+			})
+		}
 	}
 }
 
@@ -59,22 +82,26 @@ func TestOpenKeepsJournalOfEmptyFileOut(t *testing.T) {
 // that is left of the previous database.
 func TestRestoreCopiesDatabaseWithJournalOfEmptyFile(t *testing.T) {
 	hot := journalOfEmptyFile(t, true)
-	e := closedEnv(t)
-	writePrevious(t, e.dbPath, e.dbPath)
-	writeFiles(t, map[string]string{e.dbPath + "-journal": hot})
-	e.restoreOther(t)
-	copies := e.preRestoreCopies(t)
-	if len(copies) != 1 {
-		t.Fatalf("copies of the previous database: %v, want one", copies)
-	}
-	if got := markersInFile(t, copies[0]); !slices.Equal(got, previousMarkers) {
-		t.Errorf("users in the copy %v, want %v", got, previousMarkers)
-	}
-	if got := e.markers(t); !slices.Equal(got, []string{"restored@example.org"}) {
-		t.Errorf("users after the restore %v", got)
-	}
-	if got := keptForeignJournals(t, e.dbPath); !slices.Equal(got, []string{hot}) {
-		t.Errorf("%d journals kept, want the one with its content", len(got))
+	for name, write := range databasesWithContent {
+		t.Run(name, func(t *testing.T) {
+			e := closedEnv(t)
+			want := write(t, e.dbPath)
+			writeFiles(t, map[string]string{e.dbPath + "-journal": hot})
+			e.restoreOther(t)
+			copies := e.preRestoreCopies(t)
+			if len(copies) != 1 {
+				t.Fatalf("copies of the previous database: %v, want one", copies)
+			}
+			if got := markersInFile(t, copies[0]); !slices.Equal(got, want) {
+				t.Errorf("users in the copy %v, want %v", got, want)
+			}
+			if got := e.markers(t); !slices.Equal(got, []string{"restored@example.org"}) {
+				t.Errorf("users after the restore %v", got)
+			}
+			if got := keptForeignJournals(t, e.dbPath); !slices.Equal(got, []string{hot}) {
+				t.Errorf("%d journals kept, want the one with its content", len(got))
+			}
+		})
 	}
 }
 
@@ -161,11 +188,56 @@ func TestOpenAfterCreatingWasCutOff(t *testing.T) {
 	}
 }
 
+// Another program, or a copy, was cut off while it created a database that is not
+// in WAL mode: the file is not complete, and the journal of the empty file is still
+// there. SQLite would empty the file, and the app would begin an empty club in it.
+// Instead, the app reports an error on every start and leaves the file as it is. A
+// backup can be restored over it, which keeps the file as a copy.
+func TestOpenAfterCreatingWithoutWALModeWasCutOff(t *testing.T) {
+	const page = 4096
+	hot := journalOfEmptyFile(t, true)
+	full := string(backupDB(t, "incomplete@example.org"))
+	pages := len(full) / page
+	if len(full)%page != 0 || pages < 4 {
+		t.Fatalf("%d bytes; the test needs some pages of %d", len(full), page)
+	}
+	for name, content := range map[string]string{
+		"first page missing": strings.Repeat("\x00", page) + full[page:],
+		"cut off":            full[:pages/2*page],
+		"cut off in a page":  full[:pages/2*page+page/2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := closedEnv(t)
+			writeFiles(t, map[string]string{e.dbPath: content, e.dbPath + "-journal": hot})
+			for _, start := range []string{"first start", "second start"} {
+				if conn, err := dbpkg.Open(context.Background(), e.dbPath); err == nil {
+					conn.Close()
+					t.Fatalf("%s: the incomplete database was opened", start)
+				}
+				assertFiles(t, map[string]string{e.dbPath: content})
+				assertMissing(t, e.dbPath+"-journal", e.dbPath+"-wal")
+				if got := keptForeignJournals(t, e.dbPath); !slices.Equal(got, []string{hot}) {
+					t.Errorf("%s: %d journals kept, want the one with its content", start, len(got))
+				}
+			}
+
+			e.restoreOther(t)
+			if got := e.markers(t); !slices.Equal(got, []string{"restored@example.org"}) {
+				t.Errorf("users after the restore %v", got)
+			}
+			copies := e.preRestoreCopies(t)
+			if len(copies) != 1 {
+				t.Fatalf("copies of the incomplete file: %v, want one", copies)
+			}
+			assertFiles(t, map[string]string{copies[0]: content})
+		})
+	}
+}
+
 // The database is open and chosen again under another name, and SQLite would find
-// the journal of an empty file there. Opening it would have to look into the
-// database file, which drops the locks of the open connection on Unix. So the
-// switch is refused, nothing is renamed, and the database stays in use. The same
-// if the journal cannot be read.
+// the journal of an empty file there. The app moves such a journal only while it
+// does not have the database open itself. So the switch is refused, nothing is
+// renamed, and the database stays in use. The same if the journal cannot be read.
 func TestSwitchToSameFileRefusesJournalOfEmptyFile(t *testing.T) {
 	hot := journalOfEmptyFile(t, true)
 	for _, kind := range []string{"symbolic link", "hard link", "journal cannot be read"} {

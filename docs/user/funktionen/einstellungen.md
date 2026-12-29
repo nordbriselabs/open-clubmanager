@@ -28,6 +28,8 @@ Das gilt für den Wechsel bei der Zusammenarbeit:
 - **Anderer Verein oder neue Datei:** Der Wechsel überträgt nichts von einer Datei in die andere.
 - **Wechsle direkt** zu der Kopie, nicht über eine andere Datei dazwischen, und tausche die Datenbankdatei nicht außerhalb der App aus. Sonst kann Open ClubManager den Stand nicht übernehmen, und deine nächsten Änderungen kommen bei den anderen vielleicht nicht an.
 
+**Datenbank von Hand austauschen:** Spiele eine Sicherung am besten [in der App ein](#sicherung-einspielen), statt die Datei selbst an den Datenbankpfad zu legen. Musst du es doch von Hand tun, schließe vorher Open ClubManager. Verschiebe dann die **bisherige** Datenbank **zusammen mit** ihren Dateien auf `-wal`, `-shm` und `-journal`, soweit vorhanden, in einen anderen Ordner. Bleibt eine davon liegen, kann sie die neue Datenbank beschädigen. Lösche nichts, und nimm einen Ordner auf einem verschlüsselten Laufwerk, nicht den gemeinsamen oder einen anderen Cloud-Ordner: Die Dateien können Mitglieder- und Bankdaten im Klartext enthalten.
+
 ### Leere Datenbankdatei mit Journal
 
 Neben einer Datenbank können Journaldateien liegen. Sie heißen wie die Datenbank und enden auf `-wal`, `-shm` oder `-journal`. In ihnen können die letzten Änderungen stecken, bevor sie in der Datenbank ankommen.
