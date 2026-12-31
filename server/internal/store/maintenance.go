@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"sort"
 	"time"
 
@@ -154,22 +155,54 @@ func sortMaintenanceStates(list []ItemMaintenanceState) {
 	})
 }
 
-// SetItemStatus replaces the condition and schedule of a live item. No next
-// date keeps one that cannot be read (keepUnreadableDates).
-func (s *Store) SetItemStatus(ctx context.Context, itemID string, in ItemStatus) error {
-	return s.inWriteTx(ctx, func(w *writer) error {
+// SetItemStatus changes the condition and schedule of a live item and returns
+// them as stored. change gets the stored status, read in the transaction that
+// writes it, so a field it leaves alone keeps its value; it must not use the
+// store. An item without a stored status is ready and has no schedule. A next
+// date that cannot be read is nil for change and stays unless it sets a new one.
+func (s *Store) SetItemStatus(ctx context.Context, itemID string, change func(st *ItemStatus)) (ItemStatus, error) {
+	var st ItemStatus
+	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveItem(w, itemID); err != nil {
 			return err
 		}
-		set := row{
-			"condition": in.Condition, "interval_months": intArg(in.IntervalMonths),
-			"next_due_date": timeArg(in.NextDue), "deleted_at": nil,
-		}
-		if err := keepStoredDates(w, "inventory_item_status", "item_id", itemID, set, "next_due_date"); err != nil {
+		var months sql.NullInt64
+		var next sql.NullString
+		err := w.QueryRowContext(ctx, `SELECT condition, interval_months, next_due_date FROM inventory_item_status
+			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&st.Condition, &months, &next)
+		found := err == nil
+		switch {
+		case err == sql.ErrNoRows:
+			st.Condition = ConditionReady
+		case err != nil:
 			return err
+		}
+		if months.Valid {
+			v := int(months.Int64)
+			st.IntervalMonths = &v
+		}
+		st.NextDue = nullTime(next)
+
+		stored := itemStatusColumns(st)
+		change(&st)
+		set := itemStatusColumns(st)
+		if maps.Equal(set, stored) {
+			return nil
+		}
+		if found {
+			// Only what change changed: an unreadable date or one stored in
+			// another form is not written back.
+			maps.DeleteFunc(set, func(col string, v any) bool { return v == stored[col] })
+		} else {
+			set["deleted_at"] = nil // the row may be deleted
 		}
 		return w.upsert("inventory_item_status", row{"item_id": itemID}, set)
 	})
+	return st, err
+}
+
+func itemStatusColumns(st ItemStatus) row {
+	return row{"condition": st.Condition, "interval_months": intArg(st.IntervalMonths), "next_due_date": timeArg(st.NextDue)}
 }
 
 func requireLiveItem(w *writer, itemID string) error {

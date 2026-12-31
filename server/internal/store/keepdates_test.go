@@ -164,7 +164,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 	"item status": func(t *testing.T, s *Store) dateRow {
 		ctx := context.Background()
 		id := dateItem(t, s, nil)
-		if err := s.SetItemStatus(ctx, id, ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(1), NextDue: date("2024-05-06")}); err != nil {
+		if _, err := s.SetItemStatus(ctx, id, itemStatus(ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(1), NextDue: date("2024-05-06")})); err != nil {
 			t.Fatal(err)
 		}
 		return dateRow{table: "inventory_item_status", key: "item_id", id: id, other: "interval_months", optional: []string{"next_due_date"},
@@ -178,7 +178,8 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				if column != "" {
 					in.NextDue = d
 				}
-				return s.SetItemStatus(ctx, id, in)
+				_, err = s.SetItemStatus(ctx, id, itemStatus(in))
+				return err
 			}}
 	},
 	"task": func(t *testing.T, s *Store) dateRow {
@@ -440,7 +441,7 @@ func TestComputedDatesOutsideYears(t *testing.T) {
 	}
 
 	item := dateItem(t, s, nil)
-	if err := s.SetItemStatus(ctx, item, ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(1)}); err != nil {
+	if _, err := s.SetItemStatus(ctx, item, itemStatus(ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(1)})); err != nil {
 		t.Fatal(err)
 	}
 	clearOutbox(t, conn)

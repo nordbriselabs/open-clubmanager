@@ -31,11 +31,14 @@ import {
     deleteMaintenance,
     fetchItemMaintenance,
     ItemCondition,
+    ItemStatus,
+    ItemStatusInput,
     Maintenance,
     MaintenanceState,
     recordMaintenance,
     setItemStatus,
 } from '../../api/maintenance';
+import { changedFields } from '../../lib/changedFields';
 
 type Props = {
     item: InventoryItem;
@@ -52,9 +55,17 @@ const today = () => new Date().toISOString().slice(0, 10);
 export default function MaintenanceDialog({ item, state, canEdit, canBook, onClose, onChanged }: Props) {
     const { t, i18n } = useTranslation();
     const { addNotification } = useNotification();
-    const [condition, setCondition] = useState<ItemCondition>(state?.condition ?? 'ready');
-    const [interval, setIntervalMonths] = useState(state?.intervalMonths?.toString() ?? '');
-    const [nextDue, setNextDue] = useState(state?.nextDue ?? '');
+    // The status the form was filled with; only fields that differ from it are saved.
+    const [loaded, setLoaded] = useState<ItemStatus>(state ?? { condition: 'ready' });
+    const [condition, setCondition] = useState<ItemCondition>(loaded.condition);
+    const [interval, setIntervalMonths] = useState(loaded.intervalMonths?.toString() ?? '');
+    const [nextDue, setNextDue] = useState(loaded.nextDue ?? '');
+    const showStatus = useCallback((status: ItemStatus) => {
+        setLoaded(status);
+        setCondition(status.condition);
+        setIntervalMonths(status.intervalMonths?.toString() ?? '');
+        setNextDue(status.nextDue ?? '');
+    }, []);
     const [history, setHistory] = useState<Maintenance[]>([]);
 
     const [date, setDate] = useState(today());
@@ -101,9 +112,12 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
     const formatDate = (d?: string) => d ? new Date(`${d}T00:00:00`).toLocaleDateString(i18n.language) : '–';
 
     const saveStatus = () => {
-        setItemStatus(item.id, {
-            condition, intervalMonths: interval ? Number(interval) : undefined, nextDue: nextDue || undefined,
-        }).then(onChanged).catch(fail);
+        // null clears a field; undefined would be left out of the request and keep it.
+        const form: ItemStatusInput = { condition, intervalMonths: interval ? Number(interval) : null, nextDue: nextDue || null };
+        setItemStatus(item.id, changedFields<Partial<ItemStatusInput>>(loaded, form)).then((saved) => {
+            showStatus(saved);
+            onChanged();
+        }).catch(fail);
     };
 
     const record = () => {
@@ -128,11 +142,8 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
     // Recording a maintenance moves the due date and may change the condition;
     // keep the status form in sync with the saved state.
     useEffect(() => {
-        if (!state) return;
-        setCondition(state.condition);
-        setIntervalMonths(state.intervalMonths?.toString() ?? '');
-        setNextDue(state.nextDue ?? '');
-    }, [state]);
+        if (state) showStatus(state);
+    }, [state, showStatus]);
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="md">

@@ -31,6 +31,8 @@ Für Material, das regelmäßig geprüft werden muss (Rettungswesten, Klettersei
 - **Intervall (Monate):** wie oft geprüft werden muss
 - **Nächste Prüfung:** wird nach jeder erfassten Prüfung automatisch um das Intervall verschoben
 
+Beim Speichern ändern sich nur die Felder, die du geändert hast.
+
 Mit **Prüfung / Wartung erfassen** dokumentierst du Datum, wer geprüft hat, Kosten, Notiz und den Zustand danach. Die Kosten kannst du mit einem Häkchen direkt als **Ausgabe im Kassenbuch** buchen.
 
 In der Liste zeigt eine Markierung den Prüfstatus: **Im Plan**, **Bald fällig** oder **Überfällig**. Fällige Prüfungen erscheinen auch auf der [Übersicht](dashboard.md).
