@@ -12,8 +12,8 @@ type InputElement = HTMLInputElement | HTMLTextAreaElement;
 export default function CheckedTextField({ error, helperText, slotProps, ...props }: TextFieldProps) {
     const { t } = useTranslation();
     const [flagged, setFlagged] = useState(false);
-    // A field with a value was read, also when the calendar popup filled it.
-    const unreadable = flagged && !props.value;
+    // A field with a value (0 is one) was read, also when the calendar popup filled it.
+    const unreadable = flagged && (props.value ?? '') === '';
     const check = (e: FocusEvent<InputElement> | InvalidEvent<InputElement>) => setFlagged(e.currentTarget.validity.badInput);
     // While typing, a message only goes away. A half-typed date is no mistake yet.
     const clear = (e: KeyboardEvent<InputElement>) => {

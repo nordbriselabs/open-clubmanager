@@ -85,7 +85,7 @@ function TransactionDialog({ transaction, isNew, onClose, onSave }: TransactionD
     const [form, setForm] = useState<Partial<FinanceTransaction>>(transaction);
     const { save, saveError } = useDialogSave(onSave);
 
-    const handleChange = (field: keyof FinanceTransaction, value: string | number) => {
+    const handleChange = (field: keyof FinanceTransaction, value: string | number | undefined) => {
         setForm((prev) => ({ ...prev, [field]: value }));
     };
 
@@ -112,11 +112,11 @@ function TransactionDialog({ transaction, isNew, onClose, onSave }: TransactionD
                         onChange={(e) => handleChange('description', e.target.value)}
                         fullWidth
                     />
-                    <TextField
+                    <CheckedTextField
                         label={t('finance.transactions.fields.amount')}
                         type="number"
                         value={form.amount ?? ''}
-                        onChange={(e) => handleChange('amount', e.target.value === '' ? 0 : parseFloat(e.target.value))}
+                        onChange={(e) => handleChange('amount', e.target.value === '' ? undefined : parseFloat(e.target.value))}
                         fullWidth
                     />
                     <FormControl fullWidth>
@@ -176,7 +176,7 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
     const { save, saveError } = useDialogSave(onSave);
     const contentRef = useRef<HTMLDivElement>(null);
 
-    const handleChange = (field: keyof MemberFee, value: string | number | null) => {
+    const handleChange = (field: keyof MemberFee, value: string | number | null | undefined) => {
         setForm((prev) => ({ ...prev, [field]: value }));
     };
 
@@ -202,18 +202,18 @@ function MemberFeeDialog({ fee, members, isNew, onClose, onSave }: MemberFeeDial
                             ))}
                         </Select>
                     </FormControl>
-                    <TextField
+                    <CheckedTextField
                         label={t('finance.memberfees.fields.amount')}
                         type="number"
                         value={form.amount ?? ''}
-                        onChange={(e) => handleChange('amount', e.target.value === '' ? 0 : parseFloat(e.target.value))}
+                        onChange={(e) => handleChange('amount', e.target.value === '' ? undefined : parseFloat(e.target.value))}
                         fullWidth
                     />
-                    <TextField
+                    <CheckedTextField
                         label={t('finance.memberfees.fields.year')}
                         type="number"
-                        value={form.year ?? new Date().getFullYear()}
-                        onChange={(e) => handleChange('year', e.target.value === '' ? new Date().getFullYear() : parseInt(e.target.value))}
+                        value={form.year ?? ''}
+                        onChange={(e) => handleChange('year', e.target.value === '' ? undefined : parseInt(e.target.value))}
                         fullWidth
                     />
                     <TextField

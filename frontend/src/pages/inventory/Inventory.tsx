@@ -56,7 +56,7 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
     const [form, setForm] = useState<Partial<InventoryItem>>(item);
     const contentRef = useRef<HTMLDivElement>(null);
 
-    const setField = (field: keyof InventoryItem, value: string | number | null) => {
+    const setField = (field: keyof InventoryItem, value: string | number | null | undefined) => {
         setForm((prev) => ({ ...prev, [field]: value }));
     };
 
@@ -69,7 +69,13 @@ function ItemDialog({ item, isNew, onClose, onSave }: ItemDialogProps) {
                     <TextField label={t('inventory.fields.description')} value={form.description ?? ''} onChange={(e) => setField('description', e.target.value)} fullWidth />
                     <TextField label={t('inventory.fields.serialNumber')} value={form.serialNumber ?? ''} onChange={(e) => setField('serialNumber', e.target.value)} fullWidth />
                     <TextField label={t('inventory.fields.category')} value={form.category ?? ''} onChange={(e) => setField('category', e.target.value)} fullWidth />
-                    <TextField label={t('inventory.fields.quantity')} type="number" value={form.quantity ?? 1} onChange={(e) => setField('quantity', Number(e.target.value))} fullWidth />
+                    <CheckedTextField
+                        label={t('inventory.fields.quantity')}
+                        type="number"
+                        value={form.quantity ?? ''}
+                        onChange={(e) => setField('quantity', e.target.value === '' ? undefined : Number(e.target.value))}
+                        fullWidth
+                    />
                     <TextField label={t('inventory.fields.location')} value={form.location ?? ''} onChange={(e) => setField('location', e.target.value)} fullWidth />
                     <CheckedTextField
                         label={t('inventory.fields.purchaseDate')}
