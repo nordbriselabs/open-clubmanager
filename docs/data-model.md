@@ -894,7 +894,13 @@ folder `keys` with the device keys stays next to the configured path.
   can begin to use the new `-wal` in that time; SQLite tells it that the database
   is busy. So if the flush or the renaming fails, the new `-wal` and the copy of the
   database can be removed again without losing changes of anyone. If the `-wal`
-  cannot be removed, both stay, and the next start goes on from there. **Not
+  cannot be removed, both stay, and the next start goes on from there. They also
+  stay if the journal next to the link is gone or the database file was replaced
+  meanwhile (`journalUnneeded`). A start that finds the `-wal` already in place
+  locks only the byte that keeps out other take-overs (`lockTakeOver`) and then
+  looks again whether it is still there. Another program that has the database open
+  does not stop it. The journal is also not taken over if the database file is
+  read-only or its file system has no locks. **Not
   covered:** if the app is killed or the power fails in that time, or the `-wal`
   cannot be removed, another program can open and change the database before the
   next start. Then nothing is deleted, but the journal next to the link no longer

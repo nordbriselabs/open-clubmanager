@@ -181,6 +181,10 @@ var dropEmptyWAL = removeUnusedWAL
 // tests can make it fail.
 var removeAgain = os.Remove
 
+// lockRange locks bytes of the database file; a variable so tests can replace the
+// file in that moment.
+var lockRange = lockBytes
+
 // TakeOverLinkJournal moves the changes of a journal file that lies next to a
 // link of loc to the database at the target. On Windows, SQLite puts the
 // journal next to the link if it is given the link, as earlier versions did, so
@@ -207,7 +211,8 @@ var removeAgain = os.Remove
 //
 // From before the journal gets its place until all is done, the database is
 // locked (lockDatabase). So if a step fails after that, nobody has used the
-// journal at the target, and it can be removed again.
+// journal at the target, and it can be removed again. It stays if the one next to
+// the link is gone or the database file was replaced (journalUnneeded).
 func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	link, err := journalNextToLink(loc)
 	if err != nil || link == "" {
@@ -319,24 +324,31 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	if err := KeepDatabase(path, keptDatabase); err != nil {
 		return fmt.Errorf("keep the database: %w", err)
 	}
-	added := []string{keptDatabase}
-	if !copied {
-		locked, placed, cerr := copyWAL(ctx, source, dest, path, keptDatabase)
-		if locked != nil {
-			defer locked.Close()
-		}
-		if placed {
-			added = []string{dest, keptDatabase}
-		}
-		err = cerr
+	var locked *os.File
+	placed := false // by this call, not by an earlier start
+	if copied {
+		locked, err = lockCopied(source, path)
+	} else {
+		locked, placed, err = copyWAL(ctx, source, dest, path, keptDatabase)
+	}
+	if locked != nil {
+		defer locked.Close()
 	}
 	if err == nil {
 		err = renameJournal(source, kept+"-wal")
 	}
 	if err != nil {
-		// Nobody can have used dest: the database is still locked. If an earlier
-		// start put it there, it stays, and so does the copy from that start.
-		// The copy of the database last, and only without the journal.
+		// If an earlier start put dest there, it stays, and so does the copy from
+		// that start.
+		added := []string{keptDatabase}
+		if placed {
+			if uerr := journalUnneeded(locked, source, path); uerr != nil {
+				log.Printf("db: %s and %s stay: %v", filepath.Base(dest), filepath.Base(keptDatabase), withoutPath(uerr))
+				return err
+			}
+			// The copy of the database last, and only without the journal.
+			added = []string{dest, keptDatabase}
+		}
 		for _, file := range added {
 			if rerr := removeAgain(file); rerr != nil {
 				log.Printf("db: could not remove %s again: %v", filepath.Base(file), withoutPath(rerr))
@@ -439,6 +451,10 @@ func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) (lock
 		}
 	}
 	if err == nil {
+		// If source is gone, someone else has taken it over in the meantime.
+		err = journalUnneeded(locked, source, path)
+	}
+	if err == nil {
 		err = moveNoReplace(tmp, dest)
 	}
 	if err != nil {
@@ -448,11 +464,59 @@ func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) (lock
 	return locked, true, syncBackupDir(filepath.Dir(dest))
 }
 
+// lockCopied is for a journal that an earlier take-over has copied next to the
+// database at path. That one may still be running, and removes the copy again if
+// it fails. So this keeps out other take-overs (lockTakeOver) and then looks
+// again whether the copy is there. The caller closes locked, if it is not nil,
+// once source is renamed.
+func lockCopied(source, path string) (locked *os.File, err error) {
+	if locked, err = lockTakeOver(path); err != nil {
+		return nil, err
+	}
+	copied, err := journalCopied(source, path)
+	if err == nil && !copied {
+		err = errors.New("its copy next to the database was removed in the meantime")
+	}
+	if err == nil {
+		err = checkLocked(locked, path)
+	}
+	return locked, err
+}
+
+// journalUnneeded returns nil only if the database can do without a copy of
+// source next to it: source itself is still there, and the lock is on the file at
+// path, so that nobody uses the copy.
+func journalUnneeded(locked *os.File, source, path string) error {
+	if _, err := os.Lstat(source); err != nil {
+		return err
+	}
+	return checkLocked(locked, path)
+}
+
+// checkLocked checks that locked is still the database file at path. A program
+// that syncs files may have put another file there, and the lock says nothing
+// about that one. The file is not opened: closing it would drop the lock.
+func checkLocked(locked *os.File, path string) error {
+	mine, err := locked.Stat()
+	if err != nil {
+		return err
+	}
+	there, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(mine, there) {
+		return errors.New("the database was replaced in the meantime")
+	}
+	return nil
+}
+
 // The bytes of a database file that SQLite locks: PENDING_BYTE, RESERVED_BYTE and
 // SHARED_SIZE "shared bytes" (os.h of SQLite).
 const (
-	sqliteLockStart  = 0x40000000
-	sqliteLockLength = 2 + 510
+	sqliteLockStart    = 0x40000000
+	sqliteReservedByte = sqliteLockStart + 1
+	sqliteLockLength   = 2 + 510
 )
 
 // errDatabaseOpen: another program has the database open.
@@ -468,11 +532,25 @@ var errDatabaseOpen = errors.New("another program has the database open")
 // the file is closed, this process must not open the database in any way either:
 // on Unix, closing it drops the lock (KeepOpenDatabase).
 func lockDatabase(path string) (*os.File, error) {
+	return openLocked(path, sqliteLockStart, sqliteLockLength)
+}
+
+// lockTakeOver is lockDatabase, but keeps out only other take-overs and whoever
+// writes without WAL mode: it locks just RESERVED_BYTE, which SQLite does not use
+// in WAL mode. For a journal that is already next to the database, that is
+// enough, since this call does not remove it. With the whole lock, a program that
+// has the database open would keep the app from starting, and once it has changed
+// the database, the journal next to the link would never fit again.
+func lockTakeOver(path string) (*os.File, error) {
+	return openLocked(path, sqliteReservedByte, 1)
+}
+
+func openLocked(path string, start, length uint32) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := lockBytes(f, sqliteLockStart, sqliteLockLength); err != nil {
+	if err := lockRange(f, start, length); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
