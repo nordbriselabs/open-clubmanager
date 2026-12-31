@@ -314,7 +314,11 @@
         "import": "Import",
         "back": "Back",
         "next": "Next",
-        "close": "Close"
+        "close": "Close",
+        "retry": "Try again"
+    },
+    "memberPicker": {
+        "loadFailed": "The member list could not be loaded. Your entries and what is already saved are kept."
     },
     "entities": {
         "edit": "Edit",
@@ -326,7 +330,6 @@
             "noMembers": "No members found.",
             "selected": "{{count}} member(s) selected",
             "loadFailed": "The members and their assignments could not be loaded.",
-            "retry": "Try again",
             "saveFailed": "The assignments could not be saved. Your selection is still here."
         },
         "groups": {
@@ -1738,6 +1741,7 @@
             "reload": "Load current state"
         },
         "bankForbidden": "Nothing was saved. Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, or add members or change the main payer while they are shared.",
+        "bankForbiddenInClub": "Nothing was saved. Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, or add members or change the main payer while they are shared, and only on a device with the role “{{role}}”.",
         "bankReadOnlyDevice": "Nothing was saved. The change affects bank details, and this device may not change them.",
         "payerHelp": "Pays the fees for the whole household (direct debit, payment matching).",
         "noPayer": "No main payer",

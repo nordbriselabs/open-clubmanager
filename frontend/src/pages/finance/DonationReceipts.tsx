@@ -58,7 +58,8 @@ import {
     updateDonor,
     voidDonationReceipt,
 } from '../../api/donations';
-import { fetchMembers } from '../../api/members';
+import LoadError from '../../components/common/LoadError';
+import { useMembers } from '../../hooks/useMembers';
 import { canEditFinance, Member } from '../../api/types';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
@@ -223,7 +224,7 @@ function DonorDialog({ donor, onClose, onSaved }: { donor: Partial<Donor>; onClo
 
 // ─── Assign dialog ────────────────────────────────────────────────────────────
 
-type Party = { kind: 'member'; member: Member } | { kind: 'donor'; donor: Donor };
+type Party = { kind: 'member'; member: Pick<Member, 'id' | 'number' | 'firstName' | 'lastName'> } | { kind: 'donor'; donor: Donor };
 
 const partyLabel = (p: Party) => p.kind === 'member'
     ? `${p.member.firstName} ${p.member.lastName} (${p.member.number})`
@@ -231,23 +232,26 @@ const partyLabel = (p: Party) => p.kind === 'member'
 
 type AssignProps = {
     donation: Donation;
-    members: Member[];
     donors: Donor[];
     onClose: () => void;
     onSaved: () => void;
     onNewDonor: () => void;
 };
 
-function AssignDialog({ donation, members, donors, onClose, onSaved, onNewDonor }: AssignProps) {
+function AssignDialog({ donation, donors, onClose, onSaved, onNewDonor }: AssignProps) {
     const { t } = useTranslation();
     const { addNotification } = useNotification();
+    const { members, loaded } = useMembers();
     const options = useMemo<Party[]>(() => [
         ...members.map((m) => ({ kind: 'member' as const, member: m })),
         ...donors.map((d) => ({ kind: 'donor' as const, donor: d })),
     ], [members, donors]);
-    const [party, setParty] = useState<Party | null>(() =>
-        options.find((o) => (o.kind === 'member' && o.member.id === donation.member?.id) ||
-            (o.kind === 'donor' && o.donor.id === donation.donor?.id)) ?? null);
+    // The stored donor is known without the lists, so it does not depend on loading them.
+    const [party, setParty] = useState<Party | null>(() => {
+        if (donation.member) return { kind: 'member', member: donation.member };
+        const donor = donors.find((d) => d.id === donation.donor?.id);
+        return donor ? { kind: 'donor', donor } : null;
+    });
     const [waiver, setWaiver] = useState(donation.expenseWaiver);
 
     const save = async () => {
@@ -269,6 +273,9 @@ function AssignDialog({ donation, members, donors, onClose, onSaved, onNewDonor 
                 <DialogContentText sx={{ mb: 2 }}>
                     {localDate(donation.date)} · {donation.description} · {money(donation.amount)}
                 </DialogContentText>
+                {loaded.status === 'failed' && (
+                    <Box mb={2}><LoadError loaded={loaded} message={t('memberPicker.loadFailed')} /></Box>
+                )}
                 <Stack direction="row" gap={1} alignItems="flex-start">
                     <Autocomplete sx={{ flex: 1 }} options={options} value={party} onChange={(_, v) => setParty(v)}
                         groupBy={(o) => t(o.kind === 'member' ? 'donations.assign.members' : 'donations.assign.donors')}
@@ -297,7 +304,6 @@ function DonationsView({ editable }: { editable: boolean }) {
     const { addNotification } = useNotification();
     const [donations, setDonations] = useState<Donation[] | null>(null);
     const [donors, setDonors] = useState<Donor[]>([]);
-    const [members, setMembers] = useState<Member[]>([]);
     const [assigning, setAssigning] = useState<Donation | null>(null);
     const [editingDonor, setEditingDonor] = useState<Partial<Donor> | null>(null);
 
@@ -311,10 +317,7 @@ function DonationsView({ editable }: { editable: boolean }) {
         }
     }, [addNotification, t]);
 
-    useEffect(() => {
-        void reload();
-        fetchMembers().then(setMembers).catch(() => setMembers([]));
-    }, [reload]);
+    useEffect(() => { void reload(); }, [reload]);
 
     if (donations === null) return <CircularProgress />;
 
@@ -424,7 +427,7 @@ function DonationsView({ editable }: { editable: boolean }) {
             </TableContainer>
 
             {assigning && (
-                <AssignDialog donation={assigning} members={members} donors={donors}
+                <AssignDialog donation={assigning} donors={donors}
                     onClose={() => setAssigning(null)}
                     onNewDonor={() => setEditingDonor({})}
                     onSaved={async () => { setAssigning(null); await reload(); }} />

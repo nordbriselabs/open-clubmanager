@@ -22,13 +22,14 @@ import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { isAxiosError } from 'axios';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import LoadError from '../../components/common/LoadError';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { useRoleName } from '../../components/collaboration/common';
 import { useCollaboration, usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import { useBankPermission } from '../../hooks/useBankPermission';
-import { fetchMembers } from '../../api/members';
+import { useMembers } from '../../hooks/useMembers';
 import { Member, canEditData } from '../../api/types';
 import {
     createHousehold,
@@ -47,10 +48,16 @@ const saveErrors: Record<string, string> = {
     READ_ONLY_AREA: 'households.bankReadOnlyDevice',
 };
 
-function saveErrorKey(e: unknown): string {
+/** Texts that also name the role the device needs in a collaboration. */
+const saveErrorsInClub: Record<string, string> = {
+    ...saveErrors,
+    BANK_DATA_FORBIDDEN: 'households.bankForbiddenInClub',
+};
+
+function saveErrorKey(e: unknown, inClub = false): string {
     if (!isAxiosError(e)) return 'households.saveFailed';
     if (e.response?.status === 404) return 'households.gone';
-    return saveErrors[e.response?.data?.code] ?? 'households.saveFailed';
+    return (inClub ? saveErrorsInClub : saveErrors)[e.response?.data?.code] ?? 'households.saveFailed';
 }
 
 function isHouseholdChanged(e: unknown): boolean {
@@ -208,6 +215,9 @@ export default function Households() {
     );
 }
 
+/** What the dialog shows of a member. */
+type Choice = Pick<Member, 'id' | 'number' | 'firstName' | 'lastName'>;
+
 function HouseholdDialog({ household, onClose, onSave, onReload }: {
     household: Partial<Household>;
     onClose: () => void;
@@ -227,7 +237,7 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
     const [error, setError] = useState<string | null>(null);
     // The household was changed since it was opened, so saving was refused.
     const [changed, setChanged] = useState(false);
-    const [members, setMembers] = useState<Member[]>([]);
+    const { members, loaded } = useMembers();
     const [name, setName] = useState(household.name ?? '');
     const [memberIds, setMemberIds] = useState<string[]>(household.members?.map((m) => m.id) ?? []);
     const [payerId, setPayerId] = useState(household.payer?.id ?? '');
@@ -256,7 +266,7 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
             await onSave({ name: name.trim(), payerId: payerId || undefined, shareAddress, shareBank, memberIds });
         } catch (e) {
             if (isHouseholdChanged(e)) setChanged(true);
-            else setError(t(saveErrorKey(e)));
+            else setError(t(saveErrorKey(e, inClub), boardRole));
         } finally {
             setBusy(false);
         }
@@ -277,12 +287,12 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
         }
     };
 
-    useEffect(() => {
-        fetchMembers().then(setMembers).catch(() => undefined);
-    }, []);
-
-    const label = (m: Member) => `${m.firstName} ${m.lastName} (${m.number})`;
-    const selected = memberIds.map((id) => members.find((m) => m.id === id)).filter((m): m is Member => !!m);
+    const label = (m: Choice) => `${m.firstName} ${m.lastName} (${m.number})`;
+    // The members of the household are known without the list, so they are
+    // shown and can be chosen even when it could not be loaded.
+    const stored = household.members ?? [];
+    const options: Choice[] = members.length > 0 ? members : stored;
+    const selected = memberIds.map((id) => [...options, ...stored].find((m) => m.id === id)).filter((m): m is Choice => !!m);
 
     return (
         <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="sm">
@@ -298,9 +308,10 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
             {error && <Alert severity="error" sx={{ mx: 3, mb: 1, flexShrink: 0 }}>{error}</Alert>}
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
-                    <TextField autoFocus required label={t('households.columns.name')} value={name}
+                    <TextField autoFocus required label={t('households.columns.name')} value={name} disabled={busy}
                                placeholder={t('households.namePlaceholder')} onChange={(e) => setName(e.target.value)} />
-                    <Autocomplete multiple options={members} value={selected} getOptionLabel={label}
+                    <LoadError loaded={loaded} message={t('memberPicker.loadFailed')} />
+                    <Autocomplete multiple options={options} value={selected} disabled={busy} getOptionLabel={label}
                                   isOptionEqualToValue={(a, b) => a.id === b.id}
                                   getOptionDisabled={(m) => locked && (m.id === payerId || !storedIds.includes(m.id))}
                                   renderValue={(value, getItemProps) => value.map((m, index) => {
@@ -316,15 +327,16 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
                                       if (!name.trim() && v.length > 0) setName(t('households.defaultName', { name: v[0].lastName }));
                                   }}
                                   renderInput={(p) => <TextField {...p} required label={t('households.columns.members')} />} />
-                    <TextField select label={t('households.columns.payer')} value={payerId} disabled={locked}
+                    <TextField select label={t('households.columns.payer')} value={payerId} disabled={busy || locked}
                                helperText={t('households.payerHelp')} onChange={(e) => setPayerId(e.target.value)}>
                         <MenuItem value="">{t('households.noPayer')}</MenuItem>
                         {selected.map((m) => <MenuItem key={m.id} value={m.id}>{label(m)}</MenuItem>)}
                     </TextField>
                     <Box>
-                        <FormControlLabel control={<Switch checked={shareAddress} onChange={(e) => setShareAddress(e.target.checked)} />}
+                        <FormControlLabel control={<Switch checked={shareAddress} disabled={busy}
+                                                           onChange={(e) => setShareAddress(e.target.checked)} />}
                                           label={t('households.shareAddress')} />
-                        <FormControlLabel control={<Switch checked={shareBank} disabled={!maySwitchBank}
+                        <FormControlLabel control={<Switch checked={shareBank} disabled={busy || !maySwitchBank}
                                                            onChange={(e) => setShareBank(e.target.checked)} />}
                                           label={t('households.shareBank')} />
                         {!mayChangeBank && !shareBank && (

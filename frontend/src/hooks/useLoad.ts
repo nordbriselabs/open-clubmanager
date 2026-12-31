@@ -5,6 +5,8 @@ type LoadState<T> =
     | { status: 'failed' }
     | { status: 'ready'; data: T };
 
+export type Loaded<T> = LoadState<T> & { retry: () => void };
+
 const LOADING = { status: 'loading' } as const;
 
 /**
@@ -16,7 +18,7 @@ const LOADING = { status: 'loading' } as const;
  * for it: late answers are dropped, and data of a previous `load` is never
  * returned, not even for one render.
  */
-export function useLoad<T>(load: () => Promise<T>): LoadState<T> & { retry: () => void } {
+export function useLoad<T>(load: () => Promise<T>): Loaded<T> {
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<{
         load: () => Promise<T>;

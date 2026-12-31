@@ -314,7 +314,11 @@
         "import": "Importieren",
         "back": "Zurück",
         "next": "Weiter",
-        "close": "Schließen"
+        "close": "Schließen",
+        "retry": "Erneut versuchen"
+    },
+    "memberPicker": {
+        "loadFailed": "Die Mitgliederliste konnte nicht geladen werden. Deine Eingaben und was schon gespeichert ist, bleiben erhalten."
     },
     "entities": {
         "edit": "Bearbeiten",
@@ -326,7 +330,6 @@
             "noMembers": "Keine Mitglieder gefunden.",
             "selected": "{{count}} Mitglied(er) ausgewählt",
             "loadFailed": "Die Mitglieder und ihre Zuordnungen konnten nicht geladen werden.",
-            "retry": "Erneut versuchen",
             "saveFailed": "Die Zuordnungen konnten nicht gespeichert werden. Deine Auswahl ist noch da."
         },
         "groups": {
@@ -1738,6 +1741,7 @@
             "reload": "Aktuellen Stand laden"
         },
         "bankForbidden": "Es wurde nichts gespeichert. Die gemeinsame Bankverbindung einschalten und bei gemeinsamer Bankverbindung Mitglieder hinzufügen oder den Hauptzahler ändern kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“.",
+        "bankForbiddenInClub": "Es wurde nichts gespeichert. Die gemeinsame Bankverbindung einschalten und bei gemeinsamer Bankverbindung Mitglieder hinzufügen oder den Hauptzahler ändern kann nur ein Konto mit der Rolle „Administrator“ oder „Kassenwart“, und nur auf einem Gerät mit der Rolle „{{role}}“.",
         "bankReadOnlyDevice": "Es wurde nichts gespeichert. Die Änderung betrifft Bankdaten, und dieses Gerät darf sie nicht ändern.",
         "payerHelp": "Zahlt die Beiträge für den ganzen Haushalt (Lastschrift, Zahlungsabgleich).",
         "noPayer": "Kein Hauptzahler",

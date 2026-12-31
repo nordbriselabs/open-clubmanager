@@ -12,7 +12,8 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { usePermission } from '../../context/CollaborationContext';
-import { fetchMembers } from '../../api/members';
+import LoadError from '../../components/common/LoadError';
+import { useMembers } from '../../hooks/useMembers';
 import { fetchRoles } from '../../api/roles';
 import { fetchInventoryItems } from '../../api/inventory';
 import { Member, Role } from '../../api/types';
@@ -66,7 +67,7 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
     // Without read access to the inventory the item list cannot be loaded; an
     // existing link can then only be kept or released.
     const canSeeInventory = usePermission('inventory') !== 'none';
-    const [members, setMembers] = useState<Member[]>([]);
+    const { members, loaded } = useMembers();
     const [roles, setRoles] = useState<Role[]>([]);
     const [events, setEvents] = useState<TaskEventLink[]>([]);
     const [items, setItems] = useState<TaskInventoryLink[]>([]);
@@ -84,7 +85,6 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
     const [linkedId, setLinkedId] = useState(task.linkedMember?.id ?? '');
 
     useEffect(() => {
-        fetchMembers().then(setMembers).catch(() => undefined);
         fetchRoles().then(setRoles).catch(() => undefined);
         fetchLinkableEvents().then(setEvents).catch(() => undefined);
         if (canSeeInventory) fetchLinkableItems().then(setItems).catch(() => undefined);
@@ -132,6 +132,8 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
                         <MenuItem value="member">{t('tasks.assignMember')}</MenuItem>
                         <MenuItem value="role">{t('tasks.assignRole')}</MenuItem>
                     </TextField>
+                    {/* Once for both member fields below. */}
+                    <LoadError loaded={loaded} message={t('memberPicker.loadFailed')} />
                     {assigneeType === 'member' && (
                         <Autocomplete options={members} value={members.find((m) => m.id === memberId) ?? null}
                                       onChange={(_e, v) => setMemberId(v?.id ?? '')} getOptionLabel={memberLabel}

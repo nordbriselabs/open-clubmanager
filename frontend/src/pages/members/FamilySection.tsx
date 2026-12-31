@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Alert,
     Autocomplete,
@@ -20,7 +20,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { usePermission } from '../../context/CollaborationContext';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
-import { fetchMembers } from '../../api/members';
+import LoadError from '../../components/common/LoadError';
+import { useMembers } from '../../hooks/useMembers';
 import { Member, canEditData } from '../../api/types';
 import {
     createGuardian,
@@ -169,16 +170,13 @@ function GuardianForm({ memberId, onDone }: { memberId: string; onDone: (saved: 
     const { t } = useTranslation();
     const { addNotification } = useNotification();
     const [kind, setKind] = useState<'member' | 'person'>('member');
-    const [members, setMembers] = useState<Member[]>([]);
+    const { members: all, loaded } = useMembers();
+    const members = useMemo(() => all.filter((m) => m.id !== memberId), [all, memberId]);
     const [guardianId, setGuardianId] = useState('');
     const [name, setName] = useState('');
     const [relation, setRelation] = useState('');
     const [email, setEmail] = useState('');
     const [phone, setPhone] = useState('');
-
-    useEffect(() => {
-        fetchMembers().then((list) => setMembers(list.filter((m) => m.id !== memberId))).catch(() => undefined);
-    }, [memberId]);
 
     const valid = kind === 'member' ? !!guardianId : !!name.trim();
     const save = () => {
@@ -190,6 +188,9 @@ function GuardianForm({ memberId, onDone }: { memberId: string; onDone: (saved: 
 
     return (
         <Grid container spacing={2} sx={{ mt: 1 }}>
+            {kind === 'member' && loaded.status === 'failed' && (
+                <Grid size={12}><LoadError loaded={loaded} message={t('memberPicker.loadFailed')} /></Grid>
+            )}
             <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField select fullWidth size="small" label={t('households.guardians.kind')} value={kind}
                            onChange={(e) => setKind(e.target.value as 'member' | 'person')}>

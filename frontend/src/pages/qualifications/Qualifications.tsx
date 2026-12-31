@@ -22,9 +22,10 @@ import { Add, Delete, Edit, WorkspacePremiumOutlined } from '@mui/icons-material
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CheckedTextField from '../../components/common/CheckedTextField';
+import LoadError from '../../components/common/LoadError';
 import PageHeader from '../../components/common/PageHeader';
 import { useNotification } from '../../context/NotificationContext';
-import { fetchMembers } from '../../api/members';
+import { useMembers } from '../../hooks/useMembers';
 import { isoDate } from '../../api/honors';
 import { Group, Member } from '../../api/types';
 import { fetchGroups } from '../../api/groups';
@@ -287,20 +288,19 @@ function AddDialog({ types, onClose, onSave }: {
     onSave: (memberId: string, data: { typeId: string; issuedDate: string; expiryDate?: string; note?: string }) => Promise<void>;
 }) {
     const { t } = useTranslation();
-    const [members, setMembers] = useState<Member[]>([]);
+    const { members, loaded } = useMembers();
     const [member, setMember] = useState<Member | null>(null);
     const [type, setType] = useState<QualificationType | null>(null);
     const [issued, setIssued] = useState(isoDate(new Date()));
     const [expiry, setExpiry] = useState('');
     const [note, setNote] = useState('');
 
-    useEffect(() => { fetchMembers().then(setMembers).catch(() => undefined); }, []);
-
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
             <DialogTitle>{t('qualifications.add')}</DialogTitle>
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
+                    <LoadError loaded={loaded} message={t('memberPicker.loadFailed')} />
                     <Autocomplete options={members} value={member} onChange={(_e, v) => setMember(v)}
                                   getOptionLabel={(m) => `${m.firstName} ${m.lastName} (${m.number})`}
                                   renderInput={(p) => <TextField {...p} label={t('qualifications.columns.member')} autoFocus />} />

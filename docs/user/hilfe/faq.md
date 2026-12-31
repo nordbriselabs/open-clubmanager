@@ -53,6 +53,9 @@ Die Meldung kann auch später erscheinen, wenn der Dienst nicht mehr antwortet. 
 ??? question "Wie sichere ich meine Daten?"
     Über **Einstellungen → Datensicherung → Jetzt sichern**. Siehe [Datensicherung](../funktionen/einstellungen.md#datensicherung).
 
+??? question "„Die Mitgliederliste konnte nicht geladen werden“ – was tun?"
+    Die Meldung erscheint dort, wo du Mitglieder auswählst, zum Beispiel bei Haushalten, Aufgaben oder Spenden. Klicke auf **Erneut versuchen**. Deine Eingaben bleiben dabei stehen, und was schon gespeichert ist, geht nicht verloren.
+
 ## Zusammenarbeit
 
 ??? question "Ich sehe die Änderungen meiner Kollegin nicht."

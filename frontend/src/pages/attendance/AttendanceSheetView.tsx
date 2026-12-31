@@ -18,7 +18,8 @@ import {
 import { ArrowBack, Cancel, CheckCircle, Clear, CloudOff, DoneAll, HelpOutline, Search } from '@mui/icons-material';
 import { useTranslation } from 'react-i18next';
 import { useNotification } from '../../context/NotificationContext';
-import { fetchMembers } from '../../api/members';
+import LoadError from '../../components/common/LoadError';
+import { useMembers } from '../../hooks/useMembers';
 import { Member } from '../../api/types';
 import {
     AttendanceEntry,
@@ -60,7 +61,6 @@ export default function AttendanceSheetView({ eventId, date, canEdit, onBack, on
     const [search, setSearch] = useState('');
     // Changes of this occurrence still waiting in the offline queue.
     const [queued, setQueued] = useState(() => queuedEntries(eventId, date).length > 0);
-    const [allMembers, setAllMembers] = useState<Member[]>([]);
     // Saves run one after another so quick taps cannot overtake each other.
     const chain = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -76,10 +76,6 @@ export default function AttendanceSheetView({ eventId, date, canEdit, onBack, on
         }
     }, [eventId, date, addNotification, t]);
     useEffect(() => { void load(); }, [load]);
-
-    useEffect(() => {
-        if (canEdit) fetchMembers().then(setAllMembers).catch(() => undefined);
-    }, [canEdit]);
 
     useEffect(() => {
         const update = () => setQueued(queuedEntries(eventId, date).length > 0);
@@ -195,16 +191,26 @@ export default function AttendanceSheetView({ eventId, date, canEdit, onBack, on
             </Paper>
 
             {canEdit && (
-                <Autocomplete sx={{ mt: 2, maxWidth: 420 }} size="small" value={null} blurOnSelect clearOnBlur
-                              options={allMembers.filter((m) => !onSheet.has(m.id))}
-                              getOptionLabel={(m) => `${m.firstName} ${m.lastName} (${m.number})`}
-                              onChange={(_e, m) => {
-                                  if (!m) return;
-                                  setMembers((prev) => [...prev, { id: m.id, number: m.number ?? 0, firstName: m.firstName ?? '',
-                                      lastName: m.lastName ?? '', inAudience: false }]);
-                              }}
-                              renderInput={(p) => <TextField {...p} label={t('attendance.addGuest')} />} />
+                <GuestPicker onSheet={onSheet} onAdd={(m) =>
+                    setMembers((prev) => [...prev, { id: m.id, number: m.number ?? 0, firstName: m.firstName ?? '',
+                        lastName: m.lastName ?? '', inAudience: false }])} />
             )}
+        </Box>
+    );
+}
+
+/** Adds a member who does not belong to the audience of the event. */
+function GuestPicker({ onSheet, onAdd }: { onSheet: Set<string>; onAdd: (m: Member) => void }) {
+    const { t } = useTranslation();
+    const { members, loaded } = useMembers();
+    return (
+        <Box sx={{ mt: 2, maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <LoadError loaded={loaded} message={t('memberPicker.loadFailed')} />
+            <Autocomplete size="small" value={null} blurOnSelect clearOnBlur
+                          options={members.filter((m) => !onSheet.has(m.id))}
+                          getOptionLabel={(m) => `${m.firstName} ${m.lastName} (${m.number})`}
+                          onChange={(_e, m) => { if (m) onAdd(m); }}
+                          renderInput={(p) => <TextField {...p} label={t('attendance.addGuest')} />} />
         </Box>
     );
 }
