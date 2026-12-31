@@ -2267,6 +2267,62 @@ components:
             type: string
       required: [title, category, start, end]
       additionalProperties: false
+    EventUpdate:
+      type: object
+      description: >-
+        The fields of an event to change; a missing field keeps its stored
+        value. Start, end, allDay and timeZone belong together, as do
+        recurrence and recurrenceUntil: a client that changes one of them
+        should send all of its group. Null clears description, location and
+        recurrenceUntil, and no other field. A list replaces all audiences of
+        its kind.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+          maxLength: 5000
+        location:
+          type: string
+          nullable: true
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/EventCategory'
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+          description: For all-day events the midnight after the last day (exclusive, as in iCalendar).
+        allDay:
+          type: boolean
+        timeZone:
+          type: string
+          description: IANA time zone.
+        recurrence:
+          $ref: '#/components/schemas/EventRecurrence'
+        recurrenceUntil:
+          type: string
+          format: date
+          nullable: true
+          description: Cleared when the recurrence changes to none.
+        groupIds:
+          type: array
+          items:
+            type: string
+        sectionIds:
+          type: array
+          items:
+            type: string
+        roleIds:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
     EventOccurrence:
       type: object
       description: One occurrence of an event within the requested range.
@@ -4805,7 +4861,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [events]
-      summary: Replace an event (whole series)
+      summary: Update an event (whole series)
       operationId: updateEvent
       security:
         - bearerAuth: []
@@ -4813,7 +4869,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/EventInput' }
+            schema: { $ref: '#/components/schemas/EventUpdate' }
       responses:
         '200':
           description: Event updated.

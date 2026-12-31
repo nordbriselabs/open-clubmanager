@@ -35,11 +35,9 @@ import {
     categoryColor,
     ClubEvent,
     coversDay,
-    createEvent,
     deleteEvent,
     downloadCalendarIcs,
     downloadEventIcs,
-    EventInput,
     EventOccurrence,
     excludeOccurrence,
     fetchEvent,
@@ -47,7 +45,6 @@ import {
     knownCategory,
     NamedRef,
     startOfWeek,
-    updateEvent,
     ymd,
 } from '../../api/events';
 import { fetchEventTasks, Task } from '../../api/tasks';
@@ -293,10 +290,9 @@ export default function Events() {
             )}
             {editing && (
                 <EventDialog event={editing.event} initialDate={editing.date} onClose={() => setEditing(null)}
-                             onSave={async (input: EventInput) => {
-                                 const id = editing.event?.id;
+                             onSave={async (request) => {
                                  setEditing(null);
-                                 await run(() => (id ? updateEvent(id, input) : createEvent(input)));
+                                 await run(request);
                              }} />
             )}
         </Box>

@@ -22,6 +22,7 @@ import { fetchSections } from '../../api/sections';
 import {
     addDays,
     ClubEvent,
+    createEvent,
     EVENT_CATEGORIES,
     EVENT_RECURRENCES,
     EventCategory,
@@ -30,8 +31,10 @@ import {
     knownCategory,
     localTimeZone,
     NamedRef,
+    updateEvent,
     ymd,
 } from '../../api/events';
+import { changedFields } from '../../lib/changedFields';
 
 type Props = {
     /** The series to edit, or undefined for a new event. */
@@ -39,8 +42,12 @@ type Props = {
     /** Start day for a new event. */
     initialDate?: Date;
     onClose: () => void;
-    onSave: (input: EventInput) => Promise<void>;
+    /** Gets the request that creates the event or changes its edited fields. */
+    onSave: (request: () => Promise<ClubEvent>) => Promise<void>;
 };
+
+const ids = (list: NamedRef[]) => list.map((ref) => ref.id);
+const sameIds = (a: NamedRef[], b: NamedRef[]) => ids(a).sort().join() === ids(b).sort().join();
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const localDateTime = (d: Date) => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -85,25 +92,64 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
         fetchRoles().then(setRoles).catch(() => undefined);
     }, []);
 
-    const startValue = allDay ? new Date(`${startDay}T00:00`) : new Date(start);
-    const endValue = allDay ? addDays(new Date(`${endDay}T00:00`), 1) : new Date(end);
-    const timesValid = !Number.isNaN(startValue.getTime()) && !Number.isNaN(endValue.getTime()) && endValue >= startValue;
-    // A general meeting never recurs.
+    // Compared with what the dialog showed before anybody edited it: the inputs
+    // leave out seconds, so a stored time that has them is not a change.
+    const sameStart = allDay === event?.allDay && (allDay ? startDay === ymd(startDate) : start === localDateTime(startDate));
+    const sameEnd = allDay === event?.allDay && (allDay ? endDay === ymd(addDays(endDate, -1)) : end === localDateTime(endDate));
+    const timesChanged = !sameStart || !sameEnd;
+    const startValue = sameStart ? startDate : allDay ? new Date(`${startDay}T00:00`) : new Date(start);
+    const endValue = sameEnd ? endDate : allDay ? addDays(new Date(`${endDay}T00:00`), 1) : new Date(end);
+
+    // A general meeting never recurs. Two devices can still make it a series;
+    // the dialog does not show that, and saving other fields keeps it.
     const assembly = category === 'assembly';
     const effectiveRecurrence: EventRecurrence = assembly ? 'none' : recurrence;
-    const untilValid = effectiveRecurrence === 'none' || !until || until >= ymd(startValue);
-    const valid = title.trim() !== '' && timesValid && untilValid;
+    const effectiveUntil = effectiveRecurrence === 'none' ? '' : until;
+    const shownRecurrence = event?.category === 'assembly' ? 'none' : event?.recurrence;
+    const shownUntil = shownRecurrence === 'none' ? '' : event?.recurrenceUntil ?? '';
+    const seriesChanged = effectiveRecurrence !== shownRecurrence || effectiveUntil !== shownUntil;
+
+    // Stored values of another device that would be refused here do not block
+    // changing the other fields.
+    const timesValid = !timesChanged || (!Number.isNaN(startValue.getTime()) && !Number.isNaN(endValue.getTime()) && endValue >= startValue);
+    const untilValid = !(timesChanged || seriesChanged) || !effectiveUntil || effectiveUntil >= ymd(startValue);
+    const titleValid = title.trim() !== '' || title.trim() === event?.title.trim();
+    const valid = titleValid && timesValid && untilValid;
 
     const save = async () => {
+        const texts = { title: title.trim(), category, location: location.trim() || null, description: description.trim() || null };
+        // The times are entered in the time zone of this computer; UTC is what
+        // an event has whose time zone nobody chose.
+        const times = () => ({
+            start: startValue.toISOString(), end: endValue.toISOString(), allDay,
+            timeZone: event?.timeZone && event.timeZone !== 'UTC' ? event.timeZone : localTimeZone(),
+        });
+        const series = { recurrence: effectiveRecurrence, recurrenceUntil: effectiveUntil || null };
+        const request = () => {
+            if (!event) {
+                return createEvent({ ...texts, ...times(), ...series, groupIds: ids(groupSel), sectionIds: ids(sectionSel), roleIds: ids(roleSel) });
+            }
+            // An unknown category is shown as `other`; the form trims the
+            // texts. Neither is a change.
+            const shown = {
+                title: event.title.trim(), category: knownCategory(event.category),
+                location: event.location?.trim() ?? null, description: event.description?.trim() ?? null,
+            };
+            const changed: Partial<EventInput> = {
+                ...changedFields<Partial<EventInput>>(shown, texts),
+                // Each group belongs together, so that the values of two
+                // versions are not mixed.
+                ...(timesChanged ? times() : {}),
+                ...(seriesChanged ? series : {}),
+            };
+            if (!sameIds(groupSel, event.groups)) changed.groupIds = ids(groupSel);
+            if (!sameIds(sectionSel, event.sections)) changed.sectionIds = ids(sectionSel);
+            if (!sameIds(roleSel, event.roles)) changed.roleIds = ids(roleSel);
+            return updateEvent(event.id, changed);
+        };
         setSaving(true);
         try {
-            await onSave({
-                title: title.trim(), category, allDay, timeZone: event?.timeZone && event.timeZone !== 'UTC' ? event.timeZone : localTimeZone(),
-                start: startValue.toISOString(), end: endValue.toISOString(),
-                location: location.trim() || undefined, description: description.trim() || undefined,
-                recurrence: effectiveRecurrence, recurrenceUntil: effectiveRecurrence !== 'none' && until ? until : undefined,
-                groupIds: groupSel.map((g) => g.id), sectionIds: sectionSel.map((s) => s.id), roleIds: roleSel.map((r) => r.id),
-            });
+            await onSave(request);
         } finally {
             setSaving(false);
         }

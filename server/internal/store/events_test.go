@@ -116,6 +116,14 @@ func TestAudienceFilter(t *testing.T) {
 	}
 }
 
+// setEvent changes an event to in.
+func setEvent(in EventInput) func(*EventInput) error {
+	return func(stored *EventInput) error {
+		*stored = in
+		return nil
+	}
+}
+
 func TestEventCRUD(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestStore(t)
@@ -142,9 +150,10 @@ func TestEventCRUD(t *testing.T) {
 		t.Fatalf("exception = %v, %v", e.Exceptions, err)
 	}
 
-	// Updating the series keeps exceptions and replaces the audience.
-	e, err = s.UpdateEvent(ctx, e.ID, EventInput{Title: "Training", Category: EventTraining, Start: start,
-		End: start.Add(2 * time.Hour), TimeZone: "Europe/Berlin", Recurrence: RecurWeekly, RoleIDs: []string{role.ID}}, false)
+	// Updating the series keeps exceptions and replaces the audiences that are
+	// not nil.
+	e, err = s.UpdateEvent(ctx, e.ID, setEvent(EventInput{Title: "Training", Category: EventTraining, Start: start,
+		End: start.Add(2 * time.Hour), TimeZone: "Europe/Berlin", Recurrence: RecurWeekly, GroupIDs: []string{}}), false)
 	if err != nil || len(e.Groups) != 0 || len(e.Roles) != 1 || len(e.Exceptions) != 1 || e.Location != nil {
 		t.Fatalf("updated = %+v, %v", e, err)
 	}

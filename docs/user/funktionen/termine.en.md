@@ -32,6 +32,8 @@ The audience also decides who is expected as a participant in [attendance](anwes
 
 When you click an event, **Tasks to prepare** shows the [tasks](aufgaben.md) linked to it. If the event is deleted, these tasks are kept.
 
+Editing an event changes only the fields you edited. Start, end and **All day** are always saved together, and so are **Recurrence** and **Repeat until**.
+
 ## Editing recurring events
 
 For recurring events you can choose:

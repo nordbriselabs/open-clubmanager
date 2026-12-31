@@ -378,7 +378,7 @@ func TestAssemblyFollowsEvent(t *testing.T) {
 	}
 
 	in.Category = EventMeeting
-	if _, err := s.UpdateEvent(ctx, ev.ID, in, true); err != nil {
+	if _, err := s.UpdateEvent(ctx, ev.ID, setEvent(in), true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAssembly(ctx, ev.ID); !errors.Is(err, ErrNotFound) {
@@ -388,7 +388,7 @@ func TestAssemblyFollowsEvent(t *testing.T) {
 		t.Errorf("list = %+v", list)
 	}
 	in.Category = EventAssembly
-	if _, err := s.UpdateEvent(ctx, ev.ID, in, true); err != nil {
+	if _, err := s.UpdateEvent(ctx, ev.ID, setEvent(in), true); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.GetAssembly(ctx, ev.ID)
@@ -522,7 +522,7 @@ func TestEventWritesNeedAssemblyRight(t *testing.T) {
 
 	renamed := in
 	renamed.Title = "Umbenannt"
-	if _, err := s.UpdateEvent(ctx, ev.ID, renamed, false); !errors.Is(err, ErrAssemblyForbidden) {
+	if _, err := s.UpdateEvent(ctx, ev.ID, setEvent(renamed), false); !errors.Is(err, ErrAssemblyForbidden) {
 		t.Errorf("update: %v, want ErrAssemblyForbidden", err)
 	}
 	if err := s.DeleteEvent(ctx, ev.ID, false); !errors.Is(err, ErrAssemblyForbidden) {
@@ -548,7 +548,7 @@ func TestEventWritesNeedAssemblyRight(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = countOutbox()
-	if _, err := s.UpdateEvent(ctx, other.ID, assemblyInput("Versammlung"), false); !errors.Is(err, ErrAssemblyForbidden) {
+	if _, err := s.UpdateEvent(ctx, other.ID, setEvent(assemblyInput("Versammlung")), false); !errors.Is(err, ErrAssemblyForbidden) {
 		t.Errorf("update to assembly: %v, want ErrAssemblyForbidden", err)
 	}
 	if n := countOutbox(); n != before {
@@ -556,7 +556,7 @@ func TestEventWritesNeedAssemblyRight(t *testing.T) {
 	}
 
 	// With the right, all of it works; ordinary events need no right.
-	if _, err := s.UpdateEvent(ctx, ev.ID, renamed, true); err != nil {
+	if _, err := s.UpdateEvent(ctx, ev.ID, setEvent(renamed), true); err != nil {
 		t.Errorf("update with the right: %v", err)
 	}
 	if _, err := s.SetEventException(ctx, ev.ID, day, true, true); err != nil {

@@ -53,71 +53,130 @@ func toAPIOccurrence(o store.Occurrence) openapi.EventOccurrence {
 	}
 }
 
-// decodeEvent reads and validates an EventInput.
-func decodeEvent(w http.ResponseWriter, r *http.Request) (store.EventInput, bool) {
-	var req openapi.EventInput
+// eventRequest creates or changes an event: a missing field keeps the value
+// the event has, null clears an optional field, and an empty list removes the
+// audiences of its kind.
+type eventRequest struct {
+	Title           optional[string]             `json:"title"`
+	Description     optional[string]             `json:"description"`
+	Location        optional[string]             `json:"location"`
+	Category        optional[string]             `json:"category"`
+	Start           optional[time.Time]          `json:"start"`
+	End             optional[time.Time]          `json:"end"`
+	AllDay          optional[bool]               `json:"allDay"`
+	TimeZone        optional[string]             `json:"timeZone"`
+	Recurrence      optional[string]             `json:"recurrence"`
+	RecurrenceUntil optional[openapi_types.Date] `json:"recurrenceUntil"`
+	GroupIDs        optional[[]string]           `json:"groupIds"`
+	SectionIDs      optional[[]string]           `json:"sectionIds"`
+	RoleIDs         optional[[]string]           `json:"roleIds"`
+}
+
+func decodeEvent(w http.ResponseWriter, r *http.Request) (eventRequest, bool) {
+	var req eventRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
-		return store.EventInput{}, false
+		return req, false
 	}
-	in := store.EventInput{
-		Title: strings.TrimSpace(req.Title), Category: string(req.Category), Start: req.Start, End: req.End,
-		Recurrence: store.RecurNone, TimeZone: "UTC",
+	return req, true
+}
+
+// newEvent returns the event the request creates. Title, category, start and
+// end are required; any other field may be missing or null.
+func (req eventRequest) newEvent() (store.EventInput, error) {
+	req.Title.Set, req.Category.Set, req.Start.Set, req.End.Set = true, true, true, true
+	req.AllDay.Set = req.AllDay.Value != nil
+	req.TimeZone.Set = req.TimeZone.Value != nil && *req.TimeZone.Value != ""
+	req.Recurrence.Set = req.Recurrence.Value != nil
+	for _, ids := range []*optional[[]string]{&req.GroupIDs, &req.SectionIDs, &req.RoleIDs} {
+		ids.Set = ids.Value != nil
 	}
-	var valid bool
-	if in.Description, valid = trimmed(req.Description, 5000); !valid {
-		badRequest(w, "description is too long")
-		return in, false
+	in := store.EventInput{Recurrence: store.RecurNone, TimeZone: "UTC"}
+	return in, req.apply(&in)
+}
+
+// setValue sets field to the value of a request, null as the zero value. A
+// value that was not sent changes nothing.
+func setValue[T any](field *T, sent optional[T]) {
+	if !sent.Set {
+		return
 	}
-	if in.Location, valid = trimmed(req.Location, 200); !valid {
-		badRequest(w, "location is too long")
-		return in, false
+	var zero T
+	if *field = zero; sent.Value != nil {
+		*field = *sent.Value
 	}
-	if req.AllDay != nil {
-		in.AllDay = *req.AllDay
+}
+
+// apply changes the fields of the request in the event and checks the result.
+// A stored value of another device that would be refused here does not block
+// changing the others: only the groups of fields the request touches are
+// checked, and a value this version does not know may be sent back unchanged.
+func (req eventRequest) apply(in *store.EventInput) error {
+	stored := *in
+	setText(&in.Title, req.Title)
+	setValue(&in.Category, req.Category)
+	setValue(&in.Start, req.Start)
+	setValue(&in.End, req.End)
+	setValue(&in.AllDay, req.AllDay)
+	setValue(&in.TimeZone, req.TimeZone)
+	setValue(&in.Recurrence, req.Recurrence)
+	if req.Description.Set {
+		in.Description = optionalTrimmed(req.Description.Value)
 	}
-	if req.Recurrence != nil {
-		in.Recurrence = string(*req.Recurrence)
+	if req.Location.Set {
+		in.Location = optionalTrimmed(req.Location.Value)
 	}
-	if req.TimeZone != nil && *req.TimeZone != "" {
-		in.TimeZone = *req.TimeZone
-	}
-	if req.RecurrenceUntil != nil {
-		u := req.RecurrenceUntil.Time
-		in.RecurrenceUntil = &u
+	if req.RecurrenceUntil.Set {
+		in.RecurrenceUntil = nil
+		if v := req.RecurrenceUntil.Value; v != nil {
+			in.RecurrenceUntil = &v.Time
+		}
 	}
 	for _, l := range []struct {
-		dst *[]string
-		src *[]string
-	}{{&in.GroupIDs, req.GroupIds}, {&in.SectionIDs, req.SectionIds}, {&in.RoleIDs, req.RoleIds}} {
-		if l.src != nil {
-			*l.dst = *l.src
+		field string
+		ids   *[]string
+		sent  optional[[]string]
+	}{{"groupIds", &in.GroupIDs, req.GroupIDs}, {"sectionIds", &in.SectionIDs, req.SectionIDs}, {"roleIds", &in.RoleIDs, req.RoleIDs}} {
+		if l.sent.Set && l.sent.Value == nil {
+			return settingsError(l.field + " must be a list")
 		}
+		setValue(l.ids, l.sent)
 	}
 
+	times := req.Start.Set || req.End.Set || req.AllDay.Set || req.TimeZone.Set
+	series := req.Recurrence.Set || req.RecurrenceUntil.Set
 	switch {
-	case in.Title == "" || len(in.Title) > 200:
-		badRequest(w, "title is required (at most 200 characters)")
-	case !store.ValidEventCategory(in.Category):
-		badRequest(w, "category must be training, festival, meeting, competition, assembly or other")
-	case !store.ValidEventRecurrence(in.Recurrence):
-		badRequest(w, "recurrence must be none, weekly, biweekly or monthly")
-	case in.Category == store.EventAssembly && in.Recurrence != store.RecurNone:
-		badRequest(w, "an assembly does not recur (recurrence must be none)")
-	case in.Start.IsZero() || in.End.Before(in.Start):
-		badRequest(w, "end must not be before start")
-	case in.End.Sub(in.Start) > 366*24*time.Hour:
-		badRequest(w, "an event lasts at most one year")
-	case in.RecurrenceUntil != nil && in.RecurrenceUntil.Before(dateOf(in.Start)):
-		badRequest(w, "recurrenceUntil must not be before the start date")
-	default:
-		if _, err := time.LoadLocation(in.TimeZone); err != nil {
-			badRequest(w, "timeZone must be an IANA time zone such as Europe/Berlin")
-			return in, false
-		}
-		return in, true
+	case req.Description.Set && in.Description != nil && len(*in.Description) > 5000:
+		return settingsError("description is too long")
+	case req.Location.Set && in.Location != nil && len(*in.Location) > 200:
+		return settingsError("location is too long")
+	case req.Title.Set && (in.Title == "" || len(in.Title) > 200):
+		return settingsError("title is required (at most 200 characters)")
+	case req.Category.Set && (in.Category == "" || in.Category != stored.Category) && !store.ValidEventCategory(in.Category):
+		return settingsError("category must be training, festival, meeting, competition, assembly or other")
+	case in.Recurrence != stored.Recurrence && !store.ValidEventRecurrence(in.Recurrence):
+		return settingsError("recurrence must be none, weekly, biweekly or monthly")
+	case (req.Category.Set || req.Recurrence.Set) && in.Category == store.EventAssembly && in.Recurrence != store.RecurNone:
+		return settingsError("an assembly does not recur (recurrence must be none)")
+	case req.AllDay.Set && req.AllDay.Value == nil:
+		return settingsError("allDay must be true or false")
+	case times && (in.Start.IsZero() || in.End.Before(in.Start)):
+		return settingsError("end must not be before start")
+	case times && in.End.Sub(in.Start) > 366*24*time.Hour:
+		return settingsError("an event lasts at most one year")
+	// The end of an event that does not recur has no effect, so a stored one
+	// does not matter.
+	case (times || series) && in.RecurrenceUntil != nil && (req.RecurrenceUntil.Set || in.Recurrence != store.RecurNone) &&
+		in.RecurrenceUntil.Before(dateOf(in.Start)):
+		return settingsError("recurrenceUntil must not be before the start date")
 	}
-	return in, false
+	if in.TimeZone != stored.TimeZone {
+		// An empty name would load as UTC.
+		if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {
+			return settingsError("timeZone must be an IANA time zone such as Europe/Berlin")
+		}
+	}
+	return nil
 }
 
 func dateOf(t time.Time) time.Time {
@@ -168,8 +227,16 @@ func (a *API) CreateEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	in, ok := decodeEvent(w, r)
-	if !ok || !newAssemblyAccess(w, r, in.Category) {
+	req, ok := decodeEvent(w, r)
+	if !ok {
+		return
+	}
+	in, err := req.newEvent()
+	if err != nil {
+		writeSettingsError(w, err, "failed to create event")
+		return
+	}
+	if !newAssemblyAccess(w, r, in.Category) {
 		return
 	}
 	e, err := st.CreateEvent(r.Context(), in)
@@ -195,17 +262,18 @@ func (a *API) GetEvent(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, toAPIEvent(e))
 }
 
-// UpdateEvent: PUT /api/v2/events/{id}.
+// UpdateEvent: PUT /api/v2/events/{id} changes the fields of the request
+// (eventRequest) and answers the stored event.
 func (a *API) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.scopeAccess(w, r, true, "events", db.ScopeMembersCore) {
 		return
 	}
-	in, ok := decodeEvent(w, r)
+	req, ok := decodeEvent(w, r)
 	if !ok {
 		return
 	}
-	e, err := st.UpdateEvent(r.Context(), id, in, mayEditAssemblies(r))
+	e, err := st.UpdateEvent(r.Context(), id, req.apply, mayEditAssemblies(r))
 	if err != nil {
 		writeAssemblyError(w, err, "event not found", "failed to update event")
 		return
