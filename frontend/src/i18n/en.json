@@ -2125,6 +2125,8 @@
         "loadFailed": "Could not load the payment reconciliation",
         "actionFailed": "Action failed",
         "feesChanged": "The fees have changed in the meantime. Please check the assignment.",
+        "dateUnreadable": "not readable",
+        "correctDateFirst": "The booking date is not readable. Correct the date of this transaction in the cashbook first. Then you can assign it.",
         "confirmed": "Assignment confirmed",
         "reopened": "Assignment undone",
         "certainConfirmed": "Confirmed {{count}} certain assignments",

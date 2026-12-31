@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"slices"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 )
@@ -85,38 +87,86 @@ func loadFeeLinks(w *writer, feeID, transactionID string) (feeLinks, error) {
 // paidAfter returns the paid date assignment i leaves when the fee had prior
 // before it: none after a returned debit; after a payment the one it had, or
 // the date of the last payment once those since the last return reach the
-// amount. With onlyLeft the assignments that are gone do not count.
-func (c feeLinks) paidAfter(i int, prior *string, onlyLeft bool) *string {
+// amount. If they do, but no payment has a readable date, the fee is paid on a
+// day nobody knows: the date is nil and known is false. With onlyLeft the
+// assignments that are gone do not count.
+func (c feeLinks) paidAfter(i int, prior *string, onlyLeft bool) (date *string, known bool) {
 	if c.links[i].cents < 0 {
-		return nil
+		return nil, true
 	}
 	if prior != nil {
-		return prior
+		return prior, true
 	}
-	sum, date := c.payments(i, onlyLeft)
-	if sum < c.cents || date == "" {
-		return nil
+	sum, last := c.payments(i, onlyLeft)
+	if sum < c.cents {
+		return nil, true
 	}
-	return &date
+	if last == "" {
+		return nil, false
+	}
+	return &last, true
 }
 
-// payments returns the sum of the payments since the last return and the date
-// of the last payment as a paid date, "" for none, as of assignment i.
+// payments returns the sum of the payments since the last return and the
+// latest readable booking date of all payments as a paid date, "" for none, as
+// of assignment i.
 func (c feeLinks) payments(i int, onlyLeft bool) (sum int64, date string) {
-	last := ""
+	var last time.Time
 	for _, l := range c.links[:i+1] {
 		switch {
 		case onlyLeft && l.gone:
 		case l.cents < 0:
 			sum = 0
 		default:
-			sum, last = sum+l.cents, max(last, l.date)
+			sum += l.cents
+			if d, ok := bookingDate(l.date); ok && d.After(last) {
+				last = d
+			}
 		}
 	}
-	if last == "" {
+	if last.IsZero() {
 		return sum, ""
 	}
-	return sum, db.FormatTime(dateOnly(parseTime(last)))
+	return sum, db.FormatTime(last)
+}
+
+// bookingDate returns the day of a stored booking date and whether it can be
+// read. The year 1, and with it the year 0, counts as unreadable: the app
+// shows it for a date it cannot read (parseTime), and nothing was booked then.
+func bookingDate(stored string) (time.Time, bool) {
+	day := dateOnly(parseTime(stored))
+	return day, day.Year() > 1
+}
+
+// lastLeft returns the last assignment that is not gone, or -1.
+func (c feeLinks) lastLeft() int {
+	for i := len(c.links) - 1; i >= 0; i-- {
+		if !c.links[i].gone {
+			return i
+		}
+	}
+	return -1
+}
+
+// recordedAfter returns the paid date stored after assignment i: the one the
+// next assignment remembers, or that of the fee.
+func (c feeLinks) recordedAfter(i int) *string {
+	if i+1 < len(c.links) {
+		return c.links[i+1].prior
+	}
+	return c.paid
+}
+
+// yearOne reports whether paid is the year 1 that earlier versions gave a fee
+// when the booking date of a payment, one up to assignment i, was unreadable.
+func (c feeLinks) yearOne(i int, paid string) bool {
+	if paid != db.FormatTime(time.Time{}) {
+		return false
+	}
+	return slices.ContainsFunc(c.links[:i+1], func(l feeLink) bool {
+		_, ok := bookingDate(l.date)
+		return l.cents > 0 && !ok
+	})
 }
 
 // setElsewhere reports whether paid, the paid date found after assignment i,
@@ -124,7 +174,7 @@ func (c feeLinks) payments(i int, onlyLeft bool) (sum int64, date string) {
 // or a direct debit run was confirmed.
 func (c feeLinks) setElsewhere(i int, paid *string) bool {
 	l := c.links[i]
-	left := c.paidAfter(i, l.prior, false)
+	left, _ := c.paidAfter(i, l.prior, false)
 	switch {
 	case left == nil && paid == nil, left != nil && paid != nil && *left == *paid:
 		return false
@@ -157,6 +207,9 @@ func (c feeLinks) fromChangedPayment(i int, paid string) bool {
 	if sum < c.cents && !valued {
 		return false
 	}
+	if c.yearOne(i, paid) {
+		return true
+	}
 	// The old booking date is not known. Only a paid date written before the
 	// change can be it.
 	for _, l := range c.links[:i+1] {
@@ -184,7 +237,9 @@ func (c feeLinks) written(i int, paid string) (from, to string) {
 // their fees the paid date they would have without them. For that the paid
 // date from before a removed assignment goes to the next later one as its
 // prior_paid_date, so that it is not lost and the order of removing does not
-// matter. A paid date from elsewhere (setElsewhere) stays as it is.
+// matter. A paid date from elsewhere (setElsewhere) stays as it is, and so does
+// the current one if the payments left cover the fee, but none has a readable
+// booking date.
 func removePayments(w *writer, transactionID string) error {
 	rows, err := w.QueryContext(w.ctx, `SELECT DISTINCT fee_id FROM member_fee_payments
 		WHERE deleted_at IS NULL AND transaction_id = ? ORDER BY fee_id`, transactionID)
@@ -238,10 +293,20 @@ func unlinkFee(w *writer, feeID, transactionID string) error {
 		if _, err := w.update("member_fee_payments", `id = ?`, []any{l.id}, row{"prior_paid_date": strArg(paid)}); err != nil {
 			return err
 		}
-		paid = c.paidAfter(i, paid, true)
+		var known bool
+		if paid, known = c.paidAfter(i, paid, true); !known {
+			paid = c.recordedAfter(i)
+		}
 	}
 	if c.setElsewhere(len(c.links)-1, c.paid) {
 		return nil
+	}
+	if last := c.lastLeft(); paid == nil && last >= 0 {
+		// Also if the payments that still cover the fee are older than the
+		// removed ones.
+		if _, known := c.paidAfter(last, nil, true); !known {
+			return nil
+		}
 	}
 	return setPaidDate(w, feeID, strArg(paid))
 }

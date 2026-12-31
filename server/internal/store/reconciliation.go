@@ -27,6 +27,9 @@ var (
 	// ErrAlreadyImported is returned when a bank statement entry was
 	// imported before.
 	ErrAlreadyImported = errors.New("statement entry already imported")
+	// ErrBookingDateUnreadable is returned when a payment is assigned whose
+	// booking date cannot be read. The fee would need it as its paid date.
+	ErrBookingDateUnreadable = errors.New("booking date of the transaction cannot be read")
 )
 
 // AllocationError lists the fees of a confirmation that cannot take the
@@ -54,18 +57,28 @@ type BankEntry struct {
 type ReconciliationEntry struct {
 	TransactionID string
 	Date          time.Time
-	Description   string
-	AmountCents   int64
-	Type          string
-	Bank          BankEntry
-	DismissedAt   *time.Time
-	Payments      []FeePayment
+	// DateUnreadable is set when the stored booking date cannot be read; Date
+	// is then in the year 1. Such a payment cannot be assigned to a fee.
+	DateUnreadable bool
+	Description    string
+	AmountCents    int64
+	Type           string
+	Bank           BankEntry
+	DismissedAt    *time.Time
+	Payments       []FeePayment
 }
 
 // Open reports whether the entry still waits for review: an income or a
 // returned debit without assigned fees that has not been dismissed.
 func (e ReconciliationEntry) Open() bool {
 	return len(e.Payments) == 0 && e.DismissedAt == nil && (e.Type == "income" || e.Bank.IsReturn)
+}
+
+// NeedsDate reports whether the booking date has to be corrected before the
+// entry can be assigned: a payment gives it to the fee as the paid date, a
+// return does not.
+func (e ReconciliationEntry) NeedsDate() bool {
+	return e.DateUnreadable && !e.Bank.IsReturn
 }
 
 // FeePayment is the confirmed assignment of (part of) a transaction to a fee.
@@ -222,6 +235,8 @@ func reconciliationEntries(ctx context.Context, q queryer, id string) ([]Reconci
 			return nil, err
 		}
 		e.Date, e.DismissedAt = parseTime(date), nullTime(dismissed)
+		_, readable := bookingDate(date)
+		e.DateUnreadable = !readable
 		e.Bank.CounterpartyName, e.Bank.CounterpartyIBAN, e.Bank.EndToEndID = nullStr(name), nullStr(iban), nullStr(e2e)
 		e.Bank.MandateRef, e.Bank.ReturnReason = nullStr(mandate), nullStr(reason)
 		e.Payments = []FeePayment{}
@@ -369,8 +384,9 @@ func (s *Store) ReconcileMembers(ctx context.Context) ([]reconcile.Member, error
 // ConfirmReconciliation assigns an imported transaction to fees. For an
 // income the fees must be open and the amounts are payments; for a returned
 // debit the fees must be paid and the amounts are reversed. A fee whose
-// payments reach its amount gets the date of the transaction as paid date, a
-// fee that falls below is open again.
+// payments reach its amount gets the date of the last one as paid date, a fee
+// that falls below is open again. An income whose booking date cannot be read
+// is refused with ErrBookingDateUnreadable, and nothing is saved.
 func (s *Store) ConfirmReconciliation(ctx context.Context, transactionID string, allocations []Allocation) (ReconciliationEntry, error) {
 	if len(allocations) == 0 {
 		return ReconciliationEntry{}, ErrNoAllocations
@@ -385,6 +401,9 @@ func (s *Store) ConfirmReconciliation(ctx context.Context, transactionID string,
 		}
 		if entry.Type != "income" && !entry.Bank.IsReturn {
 			return ErrNotReconcilable
+		}
+		if entry.NeedsDate() {
+			return ErrBookingDateUnreadable
 		}
 		ids := make([]string, 0, len(allocations))
 		var total int64
@@ -499,40 +518,26 @@ func (s *Store) ReopenReconciliation(ctx context.Context, transactionID string) 
 }
 
 // settleFee sets the paid date of a fee from its assignments: open after a
-// returned debit, paid (on the date of the last payment) once the payments
-// since then reach the amount. A fee without assignments is left as it is.
+// returned debit, paid (on the latest readable date of the payments) once the
+// payments since then reach the amount. A fee without assignments, or whose
+// payments have no readable date, is left as it is: the app makes up no date.
 func settleFee(w *writer, feeID string) error {
-	var amount, linked int64
-	var paidDate, lastPayment, lastLink sql.NullString
-	err := w.QueryRowContext(w.ctx, `SELECT f.amount_cents, f.paid_date, `+paidSinceReturnSQL+`,
-		(SELECT MAX(t.date) FROM member_fee_payments p
-			JOIN finance_transactions t ON t.id = p.transaction_id AND t.deleted_at IS NULL
-			WHERE p.fee_id = f.id AND p.deleted_at IS NULL AND p.amount_cents > 0),
-		(SELECT CASE WHEN p.amount_cents < 0 THEN 'return' ELSE 'payment' END FROM member_fee_payments p
-			JOIN finance_transactions t ON t.id = p.transaction_id AND t.deleted_at IS NULL
-			WHERE p.fee_id = f.id AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 1)
-		FROM member_fees f WHERE f.id = ? AND f.deleted_at IS NULL`, feeID).
-		Scan(&amount, &paidDate, &linked, &lastPayment, &lastLink)
-	if err == sql.ErrNoRows {
+	c, err := loadFeeLinks(w, feeID, "")
+	if err == ErrNotFound {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var paid any
-	switch {
-	case !lastLink.Valid:
+	last := c.lastLeft()
+	if last < 0 {
 		return nil
-	case lastLink.String == "return" || linked < amount:
-		paid = nil
-	case paidDate.Valid:
-		return nil
-	case lastPayment.Valid:
-		paid = db.FormatTime(dateOnly(parseTime(lastPayment.String)))
-	default:
-		paid = db.Now()
 	}
-	return setPaidDate(w, feeID, paid)
+	paid, known := c.paidAfter(last, nil, true)
+	if !known || (paid != nil && c.paid != nil) {
+		return nil
+	}
+	return setPaidDate(w, feeID, strArg(paid))
 }
 
 // setPaidDate sets the paid date of a live fee, or clears it with nil, also

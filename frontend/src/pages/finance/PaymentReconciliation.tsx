@@ -64,6 +64,17 @@ function capacity(fee: ReconciliationFee, isReturn: boolean): number {
     return isReturn ? Math.min(fee.paid, fee.amount) : fee.amount - fee.paid;
 }
 
+/**
+ * The booking date has to be corrected first: a payment gives it to the fee as
+ * its paid date. A return sets no paid date, so it can be assigned anyway.
+ */
+const needsDate = (e: ReconciliationEntry) => e.dateUnreadable && !e.isReturn;
+
+const ERROR_TEXTS: Record<string, string> = {
+    FEES_NOT_ASSIGNABLE: 'reconciliation.feesChanged',
+    BOOKING_DATE_UNREADABLE: 'reconciliation.correctDateFirst',
+};
+
 // ─── Assignment dialog ────────────────────────────────────────────────────────
 
 type AssignDialogProps = {
@@ -124,7 +135,7 @@ function AssignDialog({ entry, fees, onClose, onConfirm }: AssignDialogProps) {
             <DialogContent>
                 <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
                     <Typography variant="subtitle2">
-                        {localDate(entry.date)} · {entry.counterpartyName ?? t('reconciliation.unknownPayer')} · {money(entry.amount)}
+                        {entry.dateUnreadable ? t('reconciliation.dateUnreadable') : localDate(entry.date)} · {entry.counterpartyName ?? t('reconciliation.unknownPayer')} · {money(entry.amount)}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">{entry.description}</Typography>
                 </Paper>
@@ -243,7 +254,7 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
     const fees = useMemo(() => new Map((data?.fees ?? []).map((f) => [f.feeId, f])), [data]);
     const entries = (data?.entries ?? []).filter((e) => e.status !== 'none');
     const open = entries.filter((e) => e.status === 'open');
-    const certain = open.filter((e) => e.suggestion?.confidence === 'certain');
+    const certain = open.filter((e) => e.suggestion?.confidence === 'certain' && !needsDate(e));
     const shown = entries.filter((e) => filter === 'all' || (filter === 'open') === (e.status === 'open'));
 
     const run = async (fn: () => Promise<unknown>, success?: string) => {
@@ -254,7 +265,7 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
             onFeesChanged();
         } catch (e) {
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;
-            addNotification(t(code === 'FEES_NOT_ASSIGNABLE' ? 'reconciliation.feesChanged' : 'reconciliation.actionFailed'));
+            addNotification(t(ERROR_TEXTS[code] ?? 'reconciliation.actionFailed'));
         } finally {
             setBusy(false);
         }
@@ -314,7 +325,9 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
                                     : e.payments.map((p) => ({ feeId: p.feeId, amount: p.amount, fee: p }));
                                 return (
                                     <TableRow key={e.transactionId} hover>
-                                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{localDate(e.date)}</TableCell>
+                                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {e.dateUnreadable ? t('reconciliation.dateUnreadable') : localDate(e.date)}
+                                        </TableCell>
                                         <TableCell>
                                             <Typography variant="body2">{e.counterpartyName ?? t('reconciliation.unknownPayer')}</Typography>
                                             {e.counterpartyIban && (
@@ -380,6 +393,9 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
                                                     {t('reconciliation.unallocated', { amount: money(e.suggestion.unallocated) })}
                                                 </Typography>
                                             )}
+                                            {e.status === 'open' && needsDate(e) && (
+                                                <Alert severity="warning" sx={{ mt: 0.5, py: 0 }}>{t('reconciliation.correctDateFirst')}</Alert>
+                                            )}
                                         </TableCell>
                                         {editable && (
                                             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -388,7 +404,7 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
                                                         {e.suggestion && (
                                                             <Tooltip title={t('reconciliation.actions.confirm')}>
                                                                 <span>
-                                                                    <IconButton size="small" color="success" disabled={busy}
+                                                                    <IconButton size="small" color="success" disabled={busy || needsDate(e)}
                                                                         onClick={() => run(() => confirmReconciliation(e.transactionId, e.suggestion!.allocations),
                                                                             t('reconciliation.confirmed'))}>
                                                                         <Check fontSize="small" />
@@ -397,9 +413,11 @@ export function PaymentReconciliationTab({ editable, onFeesChanged }: TabProps) 
                                                             </Tooltip>
                                                         )}
                                                         <Tooltip title={t('reconciliation.actions.edit')}>
-                                                            <IconButton size="small" color="primary" disabled={busy} onClick={() => setEditing(e)}>
-                                                                <Edit fontSize="small" />
-                                                            </IconButton>
+                                                            <span>
+                                                                <IconButton size="small" color="primary" disabled={busy || needsDate(e)} onClick={() => setEditing(e)}>
+                                                                    <Edit fontSize="small" />
+                                                                </IconButton>
+                                                            </span>
                                                         </Tooltip>
                                                         <Tooltip title={t('reconciliation.actions.dismiss')}>
                                                             <IconButton size="small" disabled={busy}

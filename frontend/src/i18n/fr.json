@@ -1531,6 +1531,8 @@
         "loadFailed": "Impossible de charger le rapprochement des paiements",
         "actionFailed": "L'action a échoué",
         "feesChanged": "Les cotisations ont changé entre-temps. Veuillez vérifier l'attribution.",
+        "dateUnreadable": "illisible",
+        "correctDateFirst": "La date de comptabilisation est illisible. Corrigez d'abord la date de cette opération dans le livre de caisse. Vous pourrez ensuite l'attribuer.",
         "confirmed": "Attribution confirmée",
         "reopened": "Attribution annulée",
         "certainConfirmed": "{{count}} attributions sûres confirmées",
