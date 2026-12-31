@@ -187,14 +187,28 @@ func (s *Store) CreateFeeModel(ctx context.Context, in fees.Model) (fees.Model, 
 	return s.GetFeeModel(ctx, id)
 }
 
-// UpdateFeeModel replaces the fields of a live fee model. Fees created
-// before keep their amount.
-func (s *Store) UpdateFeeModel(ctx context.Context, id string, in fees.Model) (fees.Model, error) {
+// UpdateFeeModel changes a live fee model. change gets the stored model, read
+// in the transaction that writes it, so a field it leaves alone keeps its
+// value; it must not use the store. If it returns an error, nothing is saved.
+// Fees created before keep their amount. The name is only checked for
+// uniqueness if it changes, so a model that shares its name with one from
+// another device stays editable.
+func (s *Store) UpdateFeeModel(ctx context.Context, id string, change func(m *fees.Model) error) (fees.Model, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		if err := affected(w.update("fee_models", `id = ? AND deleted_at IS NULL`, []any{id}, feeModelColumns(in))); err != nil {
+		m, err := scanFeeModel(w.QueryRowContext(ctx, feeModelSelect+` AND id = ?`, id))
+		if err != nil {
 			return err
 		}
-		return w.requireUnique("fee_models", "name", in.Name, "id", id)
+		storedName := m.Name
+		if err := change(&m); err != nil {
+			return err
+		}
+		if m.Name != storedName {
+			if err := w.requireUnique("fee_models", "name", m.Name, "id", id); err != nil {
+				return err
+			}
+		}
+		return affected(w.update("fee_models", `id = ? AND deleted_at IS NULL`, []any{id}, feeModelColumns(m)))
 	})
 	if err != nil {
 		return fees.Model{}, err

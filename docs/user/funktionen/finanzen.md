@@ -81,7 +81,7 @@ Ein Beitragsmodell ist eine Beitragsklasse deines Vereins, z. B. *Erwachsene*, *
 | **Mindestalter / Höchstalter** | Optional. Modelle mit Altersgrenze werden automatisch nach Alter vergeben (siehe unten). Beide Grenzen zählen mit: *Höchstalter 17* heißt „bis einschließlich 17 Jahre“. |
 | **Anteilig** | Bei Ein- oder Austritt während eines Zeitraums nur die Monate der Mitgliedschaft berechnen (siehe [Anteilige Berechnung](#anteilige-berechnung)). |
 
-Ändert sich ein Betrag, gilt der neue Betrag für alle künftigen Sollstellungen; bereits erzeugte Beiträge bleiben unverändert.
+Ändert sich ein Betrag, gilt der neue Betrag für alle künftigen Sollstellungen; bereits erzeugte Beiträge bleiben unverändert. Beim Bearbeiten eines Modells ändern sich nur die Felder, die du geändert hast.
 
 ### Welches Mitglied zahlt welches Modell?
 
