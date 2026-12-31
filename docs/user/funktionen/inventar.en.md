@@ -31,7 +31,7 @@ For equipment that must be inspected regularly (life jackets, climbing ropes, fi
 - **Interval (months):** how often it must be inspected
 - **Next inspection:** moves forward by the interval automatically after each recorded inspection
 
-Saving changes only the fields you edited.
+Saving changes only the fields you edited. If a date or number is incomplete or invalid, the field is marked and nothing is saved. To delete a value, clear the field completely.
 
 **Record inspection / maintenance** documents the date, who did it, cost, a note and the condition afterwards. Tick the box to book the cost directly as an **expense in the cash book**.
 

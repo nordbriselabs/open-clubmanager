@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     Autocomplete,
     Box,
@@ -12,6 +12,7 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { usePermission } from '../../context/CollaborationContext';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import LoadError from '../../components/common/LoadError';
 import { useMembers } from '../../hooks/useMembers';
 import { fetchRoles } from '../../api/roles';
@@ -28,6 +29,7 @@ import {
     TaskRecurrence,
     TaskStatus,
 } from '../../api/tasks';
+import { entriesReadable } from '../../lib/entriesReadable';
 
 export const STATUSES: TaskStatus[] = ['open', 'in_progress', 'done'];
 const RECURRENCES: TaskRecurrence[] = ['none', 'weekly', 'monthly', 'yearly'];
@@ -69,6 +71,7 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
     // existing link can then only be kept or released.
     const canSeeInventory = usePermission('inventory') !== 'none';
     const { members, loaded } = useMembers();
+    const contentRef = useRef<HTMLDivElement>(null);
     const [roles, setRoles] = useState<Role[]>([]);
     const [events, setEvents] = useState<TaskEventLink[]>([]);
     const [items, setItems] = useState<TaskInventoryLink[]>([]);
@@ -109,16 +112,28 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
         ? t('tasks.inventoryItemRemovedHelp')
         : (!canSeeInventory ? t('tasks.inventoryNoAccess') : undefined);
 
+    const save = () => {
+        if (!entriesReadable(contentRef.current)) return;
+        void onSave({
+            title: title.trim(), description: description.trim() || null, dueDate: due || null, status, recurrence,
+            assigneeMemberId: assigneeType === 'member' ? memberId : null,
+            assigneeRoleId: assigneeType === 'role' ? roleId : null,
+            linkedMemberId: linkedId || null,
+            linkedEventId: eventId || null,
+            linkedInventoryItemId: itemId || null,
+        });
+    };
+
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
             <DialogTitle>{task.id ? t('tasks.edit') : t('tasks.add')}</DialogTitle>
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField autoFocus required label={t('tasks.columns.title')} value={title} onChange={(e) => setTitle(e.target.value)} />
                     <TextField multiline minRows={2} label={t('tasks.description')} value={description} onChange={(e) => setDescription(e.target.value)} />
                     <Box display="flex" gap={2}>
-                        <TextField type="date" label={t('tasks.columns.due')} value={due} onChange={(e) => setDue(e.target.value)}
-                                   slotProps={{ inputLabel: { shrink: true } }} sx={{ flex: 1 }} />
+                        <CheckedTextField type="date" label={t('tasks.columns.due')} value={due} onChange={(e) => setDue(e.target.value)}
+                                          slotProps={{ inputLabel: { shrink: true } }} sx={{ flex: 1 }} />
                         <TextField select label={t('tasks.columns.status')} value={status} onChange={(e) => setStatus(e.target.value as TaskStatus)} sx={{ flex: 1 }}>
                             {STATUSES.map((s) => <MenuItem key={s} value={s}>{t(`tasks.status.${s}`)}</MenuItem>)}
                         </TextField>
@@ -172,14 +187,7 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button variant="contained" disabled={!title.trim() || recurrenceNeedsDue ||
                     (assigneeType === 'member' && !memberId) || (assigneeType === 'role' && !roleId)}
-                        onClick={() => onSave({
-                            title: title.trim(), description: description.trim() || null, dueDate: due || null, status, recurrence,
-                            assigneeMemberId: assigneeType === 'member' ? memberId : null,
-                            assigneeRoleId: assigneeType === 'role' ? roleId : null,
-                            linkedMemberId: linkedId || null,
-                            linkedEventId: eventId || null,
-                            linkedInventoryItemId: itemId || null,
-                        })}>
+                        onClick={save}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

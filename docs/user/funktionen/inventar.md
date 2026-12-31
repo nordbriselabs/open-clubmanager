@@ -31,7 +31,7 @@ Für Material, das regelmäßig geprüft werden muss (Rettungswesten, Klettersei
 - **Intervall (Monate):** wie oft geprüft werden muss
 - **Nächste Prüfung:** wird nach jeder erfassten Prüfung automatisch um das Intervall verschoben
 
-Beim Speichern ändern sich nur die Felder, die du geändert hast.
+Beim Speichern ändern sich nur die Felder, die du geändert hast. Ist ein Datum oder eine Zahl unvollständig oder ungültig, wird das Feld markiert und nichts gespeichert. Um einen Wert zu löschen, leere das Feld ganz.
 
 Mit **Prüfung / Wartung erfassen** dokumentierst du Datum, wer geprüft hat, Kosten, Notiz und den Zustand danach. Die Kosten kannst du mit einem Häkchen direkt als **Ausgabe im Kassenbuch** buchen.
 
