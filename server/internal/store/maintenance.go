@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 )
 
 // Item conditions; only ready items may be lent.
@@ -167,10 +168,12 @@ func sortMaintenanceStates(list []ItemMaintenanceState) {
 // SetItemStatus changes the condition and schedule of a live item and returns
 // them as stored. change gets the stored status, read in the transaction that
 // writes it, so a field it leaves alone keeps its value; it must not use the
-// store. An item without a stored status is ready and has no schedule. A next
-// date that cannot be read is nil for change and stays unless it sets a new one.
-// An interval that cannot be read is 0 for change and nil in the result; it
-// stays unless change sets another one or nil.
+// store. An item without a stored status is ready and has no schedule. Its
+// condition is "" for change while it is ready only because nobody chose one;
+// left alone, it is not sent, so that it does not replace the one chosen on
+// another device. A next date that cannot be read is nil for change and stays
+// unless it sets a new one. An interval that cannot be read is 0 for change and
+// nil in the result; it stays unless change sets another one or nil.
 func (s *Store) SetItemStatus(ctx context.Context, itemID string, change func(st *ItemStatus)) (ItemStatus, error) {
 	var st ItemStatus
 	err := s.inWriteTx(ctx, func(w *writer) error {
@@ -183,9 +186,15 @@ func (s *Store) SetItemStatus(ctx context.Context, itemID string, change func(st
 			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&st.Condition, &months, &next)
 		found := err == nil
 		switch {
-		case err == sql.ErrNoRows:
-			st.Condition = ConditionReady
-		case err != nil:
+		case found && st.Condition == ConditionReady:
+			chosen, err := conditionChosen(w, itemID)
+			if err != nil {
+				return err
+			}
+			if !chosen {
+				st.Condition = ""
+			}
+		case err != nil && err != sql.ErrNoRows:
 			return err
 		}
 		st.IntervalMonths, st.NextDue = readMonths(months), nullTime(next)
@@ -200,19 +209,89 @@ func (s *Store) SetItemStatus(ctx context.Context, itemID string, change func(st
 		if st.IntervalMonths == unreadable {
 			st.IntervalMonths = nil
 		}
+		if st.Condition == "" {
+			st.Condition = ConditionReady
+		}
 		if maps.Equal(set, stored) {
 			return nil
 		}
-		if found {
-			// Only what change changed: an unreadable date or one stored in
-			// another form is not written back.
-			maps.DeleteFunc(set, func(col string, v any) bool { return v == stored[col] })
-		} else {
-			set["deleted_at"] = nil // the row may be deleted
+		if !found {
+			return createItemStatus(w, itemID, set)
 		}
-		return w.upsert("inventory_item_status", row{"item_id": itemID}, set)
+		// Only what change changed: an unreadable date or one stored in
+		// another form is not written back.
+		maps.DeleteFunc(set, func(col string, v any) bool { return v == stored[col] })
+		return updateItemStatus(w, itemID, set)
 	})
 	return st, err
+}
+
+// createItemStatus writes the first status of an item, or a new one in place of
+// a deleted one. set holds every column of itemStatusColumns; the condition is
+// "" if nobody chose one.
+func createItemStatus(w *writer, itemID string, set row) error {
+	chosen := set["condition"] != ""
+	if !chosen {
+		set["condition"] = ConditionReady
+	}
+	set["deleted_at"] = nil
+	// A deleted status must not come back with its old values, so here the
+	// default is sent as well.
+	n, err := w.update("inventory_item_status", `item_id = ?`, []any{itemID}, set)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		set["item_id"] = itemID
+		if !chosen {
+			delete(set, "condition") // the database fills in the default (§10)
+		}
+		return w.insert("inventory_item_status", set)
+	}
+	if !chosen {
+		return nil
+	}
+	return recordCondition(w, itemID, set["condition"])
+}
+
+// updateItemStatus changes the columns in set of a stored, live status. A
+// condition in set is one somebody chose.
+func updateItemStatus(w *writer, itemID string, set row) error {
+	if err := w.upsert("inventory_item_status", row{"item_id": itemID}, set); err != nil {
+		return err
+	}
+	if condition, ok := set["condition"]; ok {
+		return recordCondition(w, itemID, condition)
+	}
+	return nil
+}
+
+// conditionChosen reports whether somebody chose the condition of an item with
+// a stored status. Otherwise it is the default of the column and has no field
+// clock, or the empty one a snapshot leaves for it.
+func conditionChosen(w *writer, itemID string) (bool, error) {
+	var chosen bool
+	err := w.QueryRowContext(w.ctx, `SELECT EXISTS (SELECT 1 FROM sync_field_clock
+		WHERE tbl = 'inventory_item_status' AND pk = ? AND col = 'condition' AND hlc <> '')`,
+		op.EncodePK(row{"item_id": itemID})).Scan(&chosen)
+	return chosen, err
+}
+
+// recordCondition sends the stored condition of an item when somebody chose it
+// but it equals the default the row already had: update skips a value that does
+// not change, and without a field clock an older condition of another device
+// would replace the chosen one.
+func recordCondition(w *writer, itemID string, condition any) error {
+	chosen, err := conditionChosen(w, itemID)
+	if err != nil || chosen {
+		return err
+	}
+	updatedAt, err := w.record(syncedTable("inventory_item_status"), row{"item_id": itemID}, row{"condition": condition})
+	if err != nil {
+		return err
+	}
+	_, err = w.ExecContext(w.ctx, `UPDATE inventory_item_status SET updated_at = ? WHERE item_id = ?`, updatedAt, itemID)
+	return err
 }
 
 func itemStatusColumns(st ItemStatus) row {
@@ -293,21 +372,20 @@ func (s *Store) RecordMaintenance(ctx context.Context, itemID string, in Mainten
 			return err
 		}
 
-		var condition string
 		var stored any
-		err := w.QueryRowContext(w.ctx, `SELECT condition, interval_months FROM inventory_item_status
-			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&condition, &stored)
+		err := w.QueryRowContext(w.ctx, `SELECT interval_months FROM inventory_item_status
+			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&stored)
 		switch {
+		case err == sql.ErrNoRows && in.Condition == nil:
+			return nil // the item stays ready by default and has no schedule
 		case err == sql.ErrNoRows:
-			condition = ConditionReady
+			return createItemStatus(w, itemID, itemStatusColumns(ItemStatus{Condition: *in.Condition}))
 		case err != nil:
 			return err
 		}
-		set := row{"deleted_at": nil}
+		set := row{}
 		if in.Condition != nil {
 			set["condition"] = *in.Condition
-		} else if err == sql.ErrNoRows {
-			set["condition"] = condition
 		}
 		if months := readMonths(stored); months != nil {
 			next := in.Date.AddDate(0, *months, 0)
@@ -316,10 +394,10 @@ func (s *Store) RecordMaintenance(ctx context.Context, itemID string, in Mainten
 			}
 			set["next_due_date"] = db.FormatTime(next)
 		}
-		if len(set) == 1 && err == nil {
+		if len(set) == 0 {
 			return nil // nothing to change
 		}
-		return w.upsert("inventory_item_status", row{"item_id": itemID}, set)
+		return updateItemStatus(w, itemID, set)
 	})
 	if err != nil {
 		return Maintenance{}, err
