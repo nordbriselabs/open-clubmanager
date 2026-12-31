@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db/dbtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/identity"
@@ -38,7 +39,7 @@ type node struct {
 func newNode(t *testing.T, name string, tr transport.Transport) *node {
 	t.Helper()
 	dir := t.TempDir()
-	conn, err := db.Open(ctx, filepath.Join(dir, "club.db"))
+	conn, err := dbtest.Open(ctx, filepath.Join(dir, "club.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db/dbtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 )
 
@@ -37,7 +38,7 @@ func newRestoreEnv(t *testing.T) *restoreEnv {
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "club.db")
-	conn, err := dbpkg.Open(context.Background(), dbPath)
+	conn, err := dbtest.Open(context.Background(), dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func markersIn(t *testing.T, conn *sql.DB) []string {
 func backupDB(t *testing.T, marker string) []byte {
 	t.Helper()
 	dir := t.TempDir()
-	conn, err := dbpkg.Open(context.Background(), filepath.Join(dir, "src.db"))
+	conn, err := dbtest.Open(context.Background(), filepath.Join(dir, "src.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

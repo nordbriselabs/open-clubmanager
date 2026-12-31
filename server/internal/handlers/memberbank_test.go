@@ -16,6 +16,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/config"
 	dbpkg "github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db/dbtest"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
@@ -48,7 +49,7 @@ type memberBankAPI struct {
 
 func newMemberBankAPI(t *testing.T, guarded bool) *memberBankAPI {
 	t.Helper()
-	conn, err := dbpkg.Open(context.Background(), filepath.Join(t.TempDir(), "club.db"))
+	conn, err := dbtest.Open(context.Background(), filepath.Join(t.TempDir(), "club.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
