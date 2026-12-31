@@ -79,11 +79,13 @@ func scanAssumed(raw sql.NullString) (assumed, error) {
 	return out, err
 }
 
-// ownBase returns the base of scope s, or nil without one.
+// ownBase returns the base of scope s, or nil without one. While that is due to be
+// checked (recheckBases), a proof or an own snapshot vouches for nothing.
 func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	b := &ownBase{}
 	var stored sql.NullString
-	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''), assumed FROM sync_scopes WHERE scope = ?`, s).
+	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''),
+		CASE WHEN base_due = 1 AND accepted IN ('proven', 'own') THEN NULL ELSE assumed END FROM sync_scopes WHERE scope = ?`, s).
 		Scan(&b.path, &b.hash, &b.accepted, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -152,10 +154,11 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 
 // wroteSettled reports whether this device wrote the snapshot with the given
 // complete-file hash from a settled state (settledState), and what that state
-// rested on.
+// rested on, which is not known while the base of s is due to be checked.
 func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (assumed, bool, error) {
 	var stored sql.NullString
-	err := e.DB.QueryRowContext(ctx, `SELECT assumed FROM sync_own_snapshots WHERE scope = ? AND hash = ?`, s, hash).Scan(&stored)
+	err := e.DB.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END
+		FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}

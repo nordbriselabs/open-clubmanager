@@ -656,6 +656,9 @@ func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
 // chain (recheckScope). The positions a base must reach are then lowered to
 // the segments that count (capNeed). While that check is due it runs on every
 // sync, and its pending state is found anew each time.
+//
+// So is one whose base an older app version took although it may lack changes
+// (recheckBases).
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -707,6 +710,13 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	var rechecked []db.Scope
 	if due {
 		rechecked = readable(head, self)
+	}
+	// The bases that check covers. Without it they may be due on their own.
+	based := rechecked
+	if !due {
+		if based, err = e.recheckBases(ctx, chain, lost.from, stored); err != nil {
+			return err
+		}
 	}
 	e.proven = due
 	defer func() { e.proven = false }()
@@ -762,15 +772,20 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		e.branches.open = rechecked // all scopes are rebuilt with it
 	}
 	if len(affected) == 0 {
-		if !due {
+		if !due && len(based) == 0 {
 			return nil
 		}
-		judged, err := e.judgeRuns(ctx, chain, lost.from, rechecked)
-		if err != nil {
-			return err
+		var judged []judgedRun
+		if due {
+			if judged, err = e.judgeRuns(ctx, chain, lost.from, rechecked); err != nil {
+				return err
+			}
 		}
 		return e.inTx(ctx, func(tx *sql.Tx) error {
 			if err := saveJudged(ctx, tx, judged); err != nil {
+				return err
+			}
+			if err := settleBases(ctx, tx, based); err != nil {
 				return err
 			}
 			return settleBranches(ctx, tx, rechecked, lost.due)
@@ -800,7 +815,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 				rep.Starts = append(rep.Starts, *st)
 				reason, warning = st.Reason, st.warns()
 			}
-			return e.keepPending(ctx, scopes, rechecked, found, stored, reason, warning, rep)
+			return e.keepPending(ctx, scopes, based, found, stored, reason, warning, rep)
 		}
 		if st != nil {
 			starts = append(starts, *st)
@@ -834,7 +849,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		if missing {
 			rep.Starts = append(rep.Starts, ScopeStart{Scope: s, Reason: StartRebuildBehind})
-			return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
+			return e.keepPending(ctx, scopes, based, found, stored, StartRebuildBehind, false, rep)
 		}
 	}
 	// What a base covers is not read again below: the verdicts recorded for it
@@ -871,6 +886,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if err := e.noteUndone(ctx, tx, head, erased, scopes); err != nil {
 			return err
 		}
+		if err := settleBases(ctx, tx, based); err != nil {
+			return err
+		}
 		return settleBranches(ctx, tx, rechecked, lost.due)
 	})
 	var short errGapLost
@@ -881,7 +899,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		// folder lacks segments (not yet synced or compacted), a state honest
 		// devices and folders produce; the next sync tries again.
 		rep.Starts = append(rep.Starts, ScopeStart{Scope: short.scope, Reason: StartRebuildBehind})
-		return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
+		return e.keepPending(ctx, scopes, based, found, stored, StartRebuildBehind, false, rep)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -905,7 +923,8 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 
 // keepPending stores that the rebuild of scopes is pending after it failed
 // for reason, and reports them incomplete. rechecked are the scopes checked
-// after a branch of the ACL was left; those not in scopes are fine.
+// after a branch of the ACL was left, or whose base was (recheckBases); those not
+// in scopes are fine.
 func (e *Engine) keepPending(ctx context.Context, scopes, rechecked []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
 	settled := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return slices.Contains(scopes, s) })
 	if err := e.markPending(ctx, scopes, settled, found, stored, reason, warning); err != nil {
@@ -965,6 +984,9 @@ func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Versio
 		if lacking[s], err = ownErased(ctx, tx, e.self(), s, bases[s].own); err != nil {
 			return err
 		}
+	}
+	if err := forgetDueSnapshots(ctx, tx, scopes); err != nil {
+		return err
 	}
 	restored, err := e.rebuild(ctx, tx, head, scopes, bases)
 	if err != nil {

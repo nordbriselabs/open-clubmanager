@@ -656,6 +656,27 @@ In detail (issue #497):
   - A device that left a branch with an app version without this check makes up
     for it after the update, if the branch is recorded in `sync_acl_branches`.
     A change of branch by file hash in still older versions is not recorded.
+  - **Bases from before the rule.** *(Added with #752, without a new format,
+    schema or protocol version; the mark is local.)* An app version without the
+    rule under "Changes a base may lack" may have started a scope from a snapshot
+    that lacks changes, on joining or in a rebuild, and no later sync shows it.
+    So after the update a device that knows a lost version, whether it had
+    accepted it or not, checks once per readable scope the snapshot the scope
+    started from (`sync_scopes`, `base_due`), before it applies anything. If the
+    snapshot names a version at or after the fork, and covers an invalid segment
+    or may lack changes by that rule, it has to pass the checks of
+    [§15.1](#151-snapshots) again. What the device had proven or written itself
+    until then does not vouch for it. If it fails, or its file is missing, the
+    scope is rebuilt as above. Without a usable base nothing is reset: the scope
+    is kept in `sync_rebuild_pending`, incomplete, and tried again on every sync;
+    changes of the device itself are still sent. The check ends, for all its
+    scopes, in the transaction that finds nothing to rebuild or that rebuilds
+    everything found, so an interruption repeats it. A scope the device may not
+    read is checked once it may again. A backup from before the update is
+    checked after a restore. Without a known lost version nothing is checked.
+    **Limits:** a device that learns of a lost version only after the update does
+    not check its bases again. If the base may lack changes and its author may no
+    longer write it, it counts as invalid, also if it lacks none.
 - **Own stream after a lost branch**
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others
@@ -3665,7 +3686,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under (for one taken back the version its segment names) and the versions left by then |
