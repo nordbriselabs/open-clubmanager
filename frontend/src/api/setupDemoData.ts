@@ -468,8 +468,8 @@ export async function seedSetupDemoData(): Promise<SetupDemoDataResult> {
             ? new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate() + e.allDayUntil! + 1)
             : new Date(e.start.getTime() + e.minutes! * 60000);
         const created = await createEvent({
-            title: e.title, category: e.category, location: e.location, description: e.description,
-            start: e.start.toISOString(), end: end.toISOString(), allDay, timeZone: tz, recurrence: e.recurrence,
+            title: e.title, category: e.category, location: e.location, description: e.description ?? null,
+            start: e.start.toISOString(), end: end.toISOString(), allDay, timeZone: tz, recurrence: e.recurrence, recurrenceUntil: null,
             groupIds: e.groupIds ?? [], sectionIds: e.sectionIds ?? [], roleIds: e.roleIds ?? [],
         });
         if (e.title === 'Jugendtraining Twintip') youthTrainingId = created.id;

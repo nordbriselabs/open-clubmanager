@@ -32,6 +32,8 @@ Die Zielgruppe bestimmt auch, wer bei der [Anwesenheit](anwesenheit.md) als Teil
 
 Klickst du auf einen Termin, zeigt er unter **Aufgaben zur Vorbereitung** die [Aufgaben](aufgaben.md), die mit ihm verknüpft sind. Wird der Termin gelöscht, bleiben diese Aufgaben erhalten.
 
+Beim Bearbeiten eines Termins ändern sich nur die Felder, die du geändert hast. Beginn, Ende und **Ganztägig** werden immer zusammen gespeichert, ebenso **Wiederholung** und **Wiederholen bis**.
+
 ## Serien bearbeiten
 
 Bei wiederkehrenden Terminen hast du die Wahl:

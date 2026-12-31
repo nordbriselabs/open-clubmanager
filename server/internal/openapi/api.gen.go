@@ -1227,6 +1227,31 @@ type EventOccurrence struct {
 // EventRecurrence Repetition of the event; `biweekly` means every 14 days.
 type EventRecurrence string
 
+// EventUpdate The fields of an event to change; a missing field keeps its stored value. Start, end, allDay and timeZone belong together, as do recurrence and recurrenceUntil: a client that changes one of them should send all of its group. Null clears description, location and recurrenceUntil, and no other field. A list replaces all audiences of its kind.
+type EventUpdate struct {
+	AllDay      *bool          `json:"allDay,omitempty"`
+	Category    *EventCategory `json:"category,omitempty"`
+	Description *string        `json:"description,omitempty"`
+
+	// End For all-day events the midnight after the last day (exclusive, as in iCalendar).
+	End      *time.Time `json:"end,omitempty"`
+	GroupIds *[]string  `json:"groupIds,omitempty"`
+	Location *string    `json:"location,omitempty"`
+
+	// Recurrence Repetition of the event; `biweekly` means every 14 days.
+	Recurrence *EventRecurrence `json:"recurrence,omitempty"`
+
+	// RecurrenceUntil Cleared when the recurrence changes to none.
+	RecurrenceUntil *openapi_types.Date `json:"recurrenceUntil,omitempty"`
+	RoleIds         *[]string           `json:"roleIds,omitempty"`
+	SectionIds      *[]string           `json:"sectionIds,omitempty"`
+	Start           *time.Time          `json:"start,omitempty"`
+
+	// TimeZone IANA time zone.
+	TimeZone *string `json:"timeZone,omitempty"`
+	Title    *string `json:"title,omitempty"`
+}
+
 // FieldError A problem with one field of a request.
 type FieldError struct {
 	// Code `required`, `too_long`, `not_positive`, `invalid`, `checksum` (IBAN check digits), `before_entry` (exit before entry date) or `in_future` (birthday).
@@ -2195,7 +2220,7 @@ type ApproveCollaborationRequestJSONRequestBody = ApproveRequest
 type CreateEventJSONRequestBody = EventInput
 
 // UpdateEventJSONRequestBody defines body for UpdateEvent for application/json ContentType.
-type UpdateEventJSONRequestBody = EventInput
+type UpdateEventJSONRequestBody = EventUpdate
 
 // AddEventExceptionJSONRequestBody defines body for AddEventException for application/json ContentType.
 type AddEventExceptionJSONRequestBody = EventExceptionRequest
@@ -2491,7 +2516,7 @@ type ServerInterface interface {
 	// Get an event (series)
 	// (GET /events/{id})
 	GetEvent(w http.ResponseWriter, r *http.Request, id string)
-	// Replace an event (whole series)
+	// Update an event (whole series)
 	// (PUT /events/{id})
 	UpdateEvent(w http.ResponseWriter, r *http.Request, id string)
 	// Exclude one occurrence of a recurring event
@@ -2935,7 +2960,7 @@ func (_ Unimplemented) GetEvent(w http.ResponseWriter, r *http.Request, id strin
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Replace an event (whole series)
+// Update an event (whole series)
 // (PUT /events/{id})
 func (_ Unimplemented) UpdateEvent(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -12629,7 +12654,7 @@ type StrictServerInterface interface {
 	// Get an event (series)
 	// (GET /events/{id})
 	GetEvent(ctx context.Context, request GetEventRequestObject) (GetEventResponseObject, error)
-	// Replace an event (whole series)
+	// Update an event (whole series)
 	// (PUT /events/{id})
 	UpdateEvent(ctx context.Context, request UpdateEventRequestObject) (UpdateEventResponseObject, error)
 	// Exclude one occurrence of a recurring event

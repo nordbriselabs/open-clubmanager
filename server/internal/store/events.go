@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"sort"
 	"time"
 	// Recurring events are expanded in IANA time zones; embed the database so
@@ -60,7 +61,9 @@ type Event struct {
 	UpdatedAt  time.Time
 }
 
-// EventInput is the writable part of an event.
+// EventInput is the writable part of an event. A nil list of ids means no
+// audience of that kind for a new event and leaves the stored ones on an
+// update.
 type EventInput struct {
 	Title           string
 	Description     *string
@@ -244,21 +247,42 @@ func (s *Store) CreateEvent(ctx context.Context, in EventInput) (Event, error) {
 	return s.GetEvent(ctx, id)
 }
 
-// UpdateEvent replaces a live event (the whole series). Exceptions are kept.
+// UpdateEvent changes a live event (the whole series). change gets the stored
+// fields, read in the transaction that writes them, so a field it leaves alone
+// keeps its value; it must not use the store. If it returns an error, nothing
+// is saved. The audiences are nil for change, and those of a kind it leaves nil
+// stay. A stored time that cannot be read is the zero time or nil and stays
+// unless change sets a new one. Exceptions are kept.
+//
 // An event that becomes an assembly gets its assembly row; one that stops
 // being an assembly keeps it and its agenda, which show again when the
 // category is set back. Without mayEditAssemblies an event that is or would
 // become an assembly is not changed (ErrAssemblyForbidden).
-func (s *Store) UpdateEvent(ctx context.Context, id string, in EventInput, mayEditAssemblies bool) (Event, error) {
+func (s *Store) UpdateEvent(ctx context.Context, id string, change func(in *EventInput) error, mayEditAssemblies bool) (Event, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := storedEvent(w, id)
+		if err != nil {
+			return err
+		}
+		// First for the stored event, so that nothing else is reported about it.
+		if err := checkAssemblyRight(w, id, stored.Category, mayEditAssemblies); err != nil {
+			return err
+		}
+		in := stored
+		if err := change(&in); err != nil {
+			return err
+		}
 		if err := checkAssemblyRight(w, id, in.Category, mayEditAssemblies); err != nil {
 			return err
 		}
-		if err := affected(w.update("events", `id = ? AND deleted_at IS NULL`, []any{id}, eventColumns(in))); err != nil {
+		if err := affected(w.update("events", `id = ? AND deleted_at IS NULL`, []any{id}, changedEventColumns(stored, in))); err != nil {
 			return err
 		}
 		if err := writeAudiences(w, id, in); err != nil {
 			return err
+		}
+		if in.Category == stored.Category {
+			return nil
 		}
 		return ensureAssemblyOf(w, id, in)
 	})
@@ -266,6 +290,40 @@ func (s *Store) UpdateEvent(ctx context.Context, id string, in EventInput, mayEd
 		return Event{}, err
 	}
 	return s.GetEvent(ctx, id)
+}
+
+// storedEvent returns the writable fields of a live event without its
+// audiences.
+func storedEvent(w *writer, id string) (EventInput, error) {
+	var in EventInput
+	var description, location, until sql.NullString
+	var start, end string
+	var allDay int
+	err := w.QueryRowContext(w.ctx, `SELECT title, description, location, category, starts_at, ends_at, all_day, time_zone,
+		recurrence, recurrence_until FROM events WHERE id = ? AND deleted_at IS NULL`, id).
+		Scan(&in.Title, &description, &location, &in.Category, &start, &end, &allDay, &in.TimeZone, &in.Recurrence, &until)
+	if err != nil {
+		return in, mapErr(err)
+	}
+	in.Description, in.Location, in.AllDay = nullStr(description), nullStr(location), allDay != 0
+	in.Start, in.End, in.RecurrenceUntil = parseTime(start), parseTime(end), nullTime(until)
+	return in, nil
+}
+
+// changedEventColumns returns the columns in which in differs from the stored
+// event. A time that cannot be read or is stored in another form is not among
+// them, so it is not written back.
+func changedEventColumns(stored, in EventInput) row {
+	before, set := eventColumns(stored), eventColumns(in)
+	until := set["recurrence_until"]
+	maps.DeleteFunc(set, func(col string, v any) bool { return v == before[col] })
+	// Two devices can leave an event with an end of the series but without a
+	// recurrence. before does not show that end; a new recurrence without an
+	// end has to clear it.
+	if stored.RecurrenceUntil != nil && in.Recurrence != stored.Recurrence {
+		set["recurrence_until"] = until
+	}
+	return set
 }
 
 func eventColumns(in EventInput) row {
@@ -289,14 +347,16 @@ func eventColumns(in EventInput) row {
 }
 
 // writeAudiences makes the audience rows of an event exactly the given ids;
-// unknown ids are rejected.
+// unknown ids are rejected. Rows of a kind whose list is nil stay as they are.
 func writeAudiences(w *writer, eventID string, in EventInput) error {
 	type target struct{ kind, id string }
 	var want []target
+	replaced := map[string]bool{}
 	for _, l := range []struct {
 		kind NamedKind
 		ids  []string
 	}{{Groups, in.GroupIDs}, {Sections, in.SectionIDs}, {Roles, in.RoleIDs}} {
+		replaced[l.kind.audience] = l.ids != nil
 		for _, id := range l.ids {
 			var one int
 			err := w.QueryRowContext(w.ctx, `SELECT 1 FROM `+l.kind.table+` WHERE id = ? AND deleted_at IS NULL`, id).Scan(&one)
@@ -334,7 +394,7 @@ func writeAudiences(w *writer, eventID string, in EventInput) error {
 	}
 	now := db.Now()
 	for _, t := range current {
-		if keep[t] {
+		if keep[t] || !replaced[t.kind] {
 			continue
 		}
 		if _, err := w.update("event_audiences", `event_id = ? AND kind = ? AND target_id = ?`,

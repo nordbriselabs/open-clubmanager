@@ -54,17 +54,19 @@ export interface ClubEvent {
     roles: NamedRef[];
 }
 
+/** The writable fields of an event; null means none. */
 export interface EventInput {
     title: string;
-    description?: string;
-    location?: string;
+    description: string | null;
+    location: string | null;
     category: EventCategory;
     start: string;
     end: string;
     allDay: boolean;
     timeZone: string;
     recurrence: EventRecurrence;
-    recurrenceUntil?: string;
+    /** YYYY-MM-DD */
+    recurrenceUntil: string | null;
     groupIds: string[];
     sectionIds: string[];
     roleIds: string[];
@@ -107,7 +109,11 @@ export async function createEvent(data: EventInput): Promise<ClubEvent> {
     return (await api.post<ClubEvent>('/events', data)).data;
 }
 
-export async function updateEvent(id: string, data: EventInput): Promise<ClubEvent> {
+/**
+ * Changes the fields in data and keeps every other one. null clears a field,
+ * a list replaces all audiences of its kind.
+ */
+export async function updateEvent(id: string, data: Partial<EventInput>): Promise<ClubEvent> {
     return (await api.put<ClubEvent>(`/events/${encodeURIComponent(id)}`, data)).data;
 }
 
