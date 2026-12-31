@@ -341,22 +341,32 @@ func (t *cancelAfterRead) GetLimited(ctx context.Context, path string, limit int
 	return t.Transport.GetLimited(ctx, path, limit)
 }
 
+// inOwnProcess runs the calling test, a top-level one, again in a process of its
+// own and reports whether this is that process; the caller returns if not. The
+// columns of a table are read from the database once per process: only there it is
+// certain that nothing has read them before.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	const child = "ENGINE_TEST_OWN_PROCESS"
+	if os.Getenv(child) != "" {
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), child+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return false
+}
+
 // An error of the database says nothing about a segment: the check fails and
-// leaves nothing behind that could be recorded as invalid. The columns of a table
-// are read once per process, so the test runs in one of its own, in which nothing
-// has read those of roles.
+// leaves nothing behind that could be recorded as invalid.
 func TestDatabaseErrorIsNoVerdict(t *testing.T) {
-	const child = "ENGINE_TEST_DATABASE_ERROR"
-	if os.Getenv(child) == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command(exe, "-test.run=^TestDatabaseErrorIsNoVerdict$")
-		cmd.Env = append(os.Environ(), child+"=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
+	if !inOwnProcess(t) {
 		return
 	}
 	c := newVoidClub(t, acl.RoleBoard)

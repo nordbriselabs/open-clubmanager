@@ -3,6 +3,7 @@ package replica_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,8 @@ import (
 
 // FuzzDecodeSnapshot feeds arbitrary snapshot plaintexts of members.core to
 // the strict snapshot decoder (issue #383). The seed is the plaintext of the
-// snapshot of the format test vectors. An accepted snapshot encodes again,
-// and that encoding is stable. Without -fuzz, go test runs only the seeds; to
+// snapshot of the format test vectors. A refused snapshot is refused with
+// ErrInvalidOp. An accepted one encodes again, and that encoding is stable. Without -fuzz, go test runs only the seeds; to
 // fuzz:
 //
 //	go test ./internal/sync/replica/ -run NONE -fuzz FuzzDecodeSnapshot -fuzztime 1m
@@ -62,6 +63,9 @@ func FuzzDecodeSnapshot(f *testing.F) {
 	f.Fuzz(func(t *testing.T, plain []byte) {
 		s, err := replica.DecodeSnapshot(ctx, conn, schema, scope, plain)
 		if err != nil {
+			if !errors.Is(err, replica.ErrInvalidOp) {
+				t.Fatalf("%q: %v, want ErrInvalidOp", plain, err)
+			}
 			return
 		}
 		enc, err := s.Encode()

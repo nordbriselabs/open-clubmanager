@@ -287,6 +287,10 @@ func (s *Snapshot) Encode() ([]byte, error) { return json.Marshal(s) }
 // changes must meet the rules of §15.3 for the snapshot's schema version
 // (allowlist and admitted form; ErrInvalidPurge), and a purged row carries
 // its tombstone with the clock of the purge.
+//
+// Every error due to the content wraps ErrInvalidOp. Any other one is of the
+// database or ctx and says nothing about the snapshot: the caller ends the sync
+// with it, which a file in the folder must not be able to cause.
 func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope, plain []byte) (*Snapshot, error) {
 	var s Snapshot
 	if err := wire.DecodeStrict(plain, &s); err != nil {

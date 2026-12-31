@@ -602,8 +602,12 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 		return nil, snapInvalid, nil
 	}
 	state, err := replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
-	if err != nil {
+	if errors.Is(err, replica.ErrInvalidOp) {
 		return nil, snapInvalid, nil
+	}
+	if err != nil {
+		// Of the database or the context: it says nothing about the snapshot.
+		return nil, snapInvalid, err
 	}
 	// While application of purges is gated (applyPurges, #371–#374), a
 	// snapshot with purge marks or pending purges is not used: loading it
