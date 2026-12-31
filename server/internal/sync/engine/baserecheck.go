@@ -27,7 +27,8 @@ import (
 // The mark goes only with the verdict or in the transaction of the rebuild, so an
 // interruption repeats the check. While it is set, the device does not vouch for
 // what it proved or wrote itself (ownBase, wroteSettled): that was without the rule
-// as well. Own changes are sent in every case (rebuildCause.unchecked is not set).
+// as well. Nor does it write a snapshot for an approval (settledState, writeToPin).
+// Own changes are sent in every case (rebuildCause.unchecked is not set).
 
 // baseVerdict is what recheckBase found.
 type baseVerdict int

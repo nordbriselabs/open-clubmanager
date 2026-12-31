@@ -470,7 +470,8 @@ in the folder; after that the normal thresholds apply.
 **Approving a device.** If snapshots newer than the approving device's newest
 usable own one are not checkable, it pins its own, whatever their HLC, if that is
 less than 30 days old. Otherwise it writes a new one first. If it cannot (for
-example without `rw` on the scope, or while a stream waits), the approval fails
+example without `rw` on the scope, while a stream waits, or while the base of the
+scope is due to be checked, §8.3), the approval fails
 before the ACL version is written and names the scope and the reason; another
 admin device can approve. A snapshot that contradicts verified positions still
 stops the approval.
