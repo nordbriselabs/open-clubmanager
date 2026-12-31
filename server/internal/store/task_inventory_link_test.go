@@ -46,7 +46,7 @@ func TestTaskLinkedInventory(t *testing.T) {
 	}
 
 	in.LinkedInventoryItemID = &mower.ID
-	if task, err = s.UpdateTask(ctx, task.ID, in); err != nil || task.LinkedInventoryItem == nil || task.LinkedInventoryItem.ID != mower.ID {
+	if task, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || task.LinkedInventoryItem == nil || task.LinkedInventoryItem.ID != mower.ID {
 		t.Fatalf("relink: %+v, %v", task.LinkedInventoryItem, err)
 	}
 	if list, _ := s.ListInventoryItemTasks(ctx, tent.ID); len(list) != 0 {
@@ -54,7 +54,7 @@ func TestTaskLinkedInventory(t *testing.T) {
 	}
 
 	in.LinkedInventoryItemID = nil
-	if task, err = s.UpdateTask(ctx, task.ID, in); err != nil || task.LinkedInventoryItem != nil {
+	if task, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || task.LinkedInventoryItem != nil {
 		t.Fatalf("release: %+v, %v", task.LinkedInventoryItem, err)
 	}
 	if list, _ := s.ListInventoryItemTasks(ctx, mower.ID); len(list) != 0 {
@@ -62,9 +62,7 @@ func TestTaskLinkedInventory(t *testing.T) {
 	}
 }
 
-// KeepLinkedInventoryItem leaves the stored link as it is, whatever
-// LinkedInventoryItemID says: clients that do not know the field do not
-// release a link set on another device. On create it means no link.
+// An update that leaves the link alone keeps it.
 func TestTaskLinkedInventoryKeep(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestStore(t)
@@ -73,14 +71,12 @@ func TestTaskLinkedInventoryKeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.UpdateTask(ctx, task.ID, TaskInput{Title: "Zelt flicken", Status: TaskInProgress, Recurrence: RecurNone, KeepLinkedInventoryItem: true})
+	got, err := s.UpdateTask(ctx, task.ID, func(in *TaskInput) error {
+		in.Title, in.Status = "Zelt flicken", TaskInProgress
+		return nil
+	})
 	if err != nil || got.Title != "Zelt flicken" || got.LinkedInventoryItem == nil || got.LinkedInventoryItem.ID != tent.ID {
 		t.Fatalf("update keeping the link: %+v, %v", got, err)
-	}
-	created, err := s.CreateTask(ctx, TaskInput{Title: "Neu", Status: TaskOpen, Recurrence: RecurNone,
-		LinkedInventoryItemID: &tent.ID, KeepLinkedInventoryItem: true})
-	if err != nil || created.LinkedInventoryItem != nil {
-		t.Errorf("create with keep: %+v, %v", created.LinkedInventoryItem, err)
 	}
 }
 
@@ -109,7 +105,7 @@ func TestTaskLinkedInventoryInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := "no-such-item"
-	if _, err := s.UpdateTask(ctx, task.ID, TaskInput{Title: "Y2", Status: TaskOpen, Recurrence: RecurNone, LinkedInventoryItemID: &bad}); !errors.Is(err, ErrInvalidReference) {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(TaskInput{Title: "Y2", Status: TaskOpen, Recurrence: RecurNone, LinkedInventoryItemID: &bad})); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("update with unknown item: %v, want ErrInvalidReference", err)
 	}
 	if got, _ := s.GetTask(ctx, task.ID); got.Title != "Y" || got.LinkedInventoryItem != nil {
@@ -149,15 +145,15 @@ func TestTaskLinkedInventoryDeleted(t *testing.T) {
 	}
 
 	in.Status = TaskDone
-	if got, err = s.UpdateTask(ctx, task.ID, in); err != nil || got.Status != TaskDone || got.LinkedInventoryItem == nil || !got.LinkedInventoryItem.Removed {
+	if got, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || got.Status != TaskDone || got.LinkedInventoryItem == nil || !got.LinkedInventoryItem.Removed {
 		t.Fatalf("update with unchanged removed link: %+v, %v", got, err)
 	}
 	in.LinkedInventoryItemID = nil
-	if got, err = s.UpdateTask(ctx, task.ID, in); err != nil || got.LinkedInventoryItem != nil {
+	if got, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || got.LinkedInventoryItem != nil {
 		t.Fatalf("release removed link: %+v, %v", got, err)
 	}
 	in.LinkedInventoryItemID = &tent.ID
-	if _, err := s.UpdateTask(ctx, task.ID, in); !errors.Is(err, ErrInvalidReference) {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(in)); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("relink deleted item: %v, want ErrInvalidReference", err)
 	}
 }
@@ -198,8 +194,7 @@ func TestTaskLinkedInventoryRecurring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in.Status, in.LinkedInventoryItemID, in.KeepLinkedInventoryItem = TaskDone, nil, true
-	if _, err := s.UpdateTask(ctx, task.ID, in); err != nil {
+	if _, err := s.UpdateTask(ctx, task.ID, func(in *TaskInput) error { in.Status = TaskDone; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListInventoryItemTasks(ctx, mower.ID)

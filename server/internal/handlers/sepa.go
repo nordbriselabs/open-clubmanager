@@ -170,8 +170,8 @@ func writeSEPAError(w http.ResponseWriter, err error, notFound, failure string) 
 	writeJSON(w, http.StatusUnprocessableEntity, openapi.ErrorResponse{Code: &code, Error: msg})
 }
 
-// settingsError says what is wrong with settings, a fee model or an agenda
-// item about to be saved.
+// settingsError says what is wrong with settings, a fee model, an agenda item
+// or a task about to be saved.
 type settingsError string
 
 func (e settingsError) Error() string { return string(e) }

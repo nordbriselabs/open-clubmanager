@@ -131,7 +131,7 @@ func TestTaskEventLink(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"removed":true`) {
 		t.Errorf("edit keeping the removed link: %d %s", rec.Code, rec.Body)
 	}
-	rec = call(http.MethodPut, "/api/v2/tasks/"+created.ID, `{"title":"Zelt bestellen","status":"done"}`)
+	rec = call(http.MethodPut, "/api/v2/tasks/"+created.ID, `{"title":"Zelt bestellen","status":"done","linkedEventId":null}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "linkedEvent") {
 		t.Errorf("release link: %d %s", rec.Code, rec.Body)
 	}

@@ -59,6 +59,7 @@ type Props = {
     /** The task to edit, or the preset fields of a new task (no `id`). */
     task: Partial<Task>;
     onClose: () => void;
+    /** Gets the whole form; saveTask sends only what differs from task. */
     onSave: (t: TaskInput) => Promise<void>;
 };
 
@@ -172,13 +173,11 @@ export default function TaskDialog({ task, onClose, onSave }: Props) {
                 <Button variant="contained" disabled={!title.trim() || recurrenceNeedsDue ||
                     (assigneeType === 'member' && !memberId) || (assigneeType === 'role' && !roleId)}
                         onClick={() => onSave({
-                            title: title.trim(), description: description.trim() || undefined, dueDate: due || undefined, status, recurrence,
-                            assigneeMemberId: assigneeType === 'member' ? memberId : undefined,
-                            assigneeRoleId: assigneeType === 'role' ? roleId : undefined,
-                            linkedMemberId: linkedId || undefined,
-                            linkedEventId: eventId || undefined,
-                            // Always sent: a missing field would keep the stored
-                            // link, so clearing the field could not release it.
+                            title: title.trim(), description: description.trim() || null, dueDate: due || null, status, recurrence,
+                            assigneeMemberId: assigneeType === 'member' ? memberId : null,
+                            assigneeRoleId: assigneeType === 'role' ? roleId : null,
+                            linkedMemberId: linkedId || null,
+                            linkedEventId: eventId || null,
                             linkedInventoryItemId: itemId || null,
                         })}>
                     {t('buttons.save')}

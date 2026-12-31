@@ -40,7 +40,7 @@ If the item is deleted, the task is kept. Its link is then shown only as **Item 
 
 ## Status and filters
 
-A task is **Open**, **In progress** or **Done**. Overdue tasks are highlighted.
+A task is **Open**, **In progress** or **Done**. Overdue tasks are highlighted. Editing a task changes only the fields you edited, and switching the status in the list changes only the status.
 
 The filters at the top show **All**, only **Mine**, only **Overdue** or only **Done**. Your open tasks are also shown on the [overview](dashboard.md).
 

@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -66,19 +66,75 @@ type taskRoleJSON struct {
 	Name string `json:"name"`
 }
 
+// taskRequest creates or changes a task: a missing field keeps the value the
+// task has, null clears an optional field and releases a link.
 type taskRequest struct {
-	Title            string  `json:"title"`
-	Description      *string `json:"description"`
-	DueDate          *string `json:"dueDate"`
-	Status           string  `json:"status"`
-	Recurrence       string  `json:"recurrence"`
-	AssigneeMemberID *string `json:"assigneeMemberId"`
-	AssigneeRoleID   *string `json:"assigneeRoleId"`
-	LinkedMemberID   *string `json:"linkedMemberId"`
-	LinkedEventID    *string `json:"linkedEventId"`
-	// LinkedInventoryItemID: a missing field keeps the stored link, so
-	// clients that do not know it do not release a link set elsewhere.
+	Title                 optional[string] `json:"title"`
+	Description           optional[string] `json:"description"`
+	DueDate               optional[string] `json:"dueDate"`
+	Status                optional[string] `json:"status"`
+	Recurrence            optional[string] `json:"recurrence"`
+	AssigneeMemberID      optional[string] `json:"assigneeMemberId"`
+	AssigneeRoleID        optional[string] `json:"assigneeRoleId"`
+	LinkedMemberID        optional[string] `json:"linkedMemberId"`
+	LinkedEventID         optional[string] `json:"linkedEventId"`
 	LinkedInventoryItemID optional[string] `json:"linkedInventoryItemId"`
+}
+
+// apply changes the fields of the request in the task and checks the result.
+// A stored value of another device that would be refused here does not block
+// changing the others, so only what the request touches is checked.
+func (req taskRequest) apply(in *store.TaskInput) error {
+	finishing := in.Status != store.TaskDone
+	setText(&in.Title, req.Title)
+	setText(&in.Status, req.Status)
+	setText(&in.Recurrence, req.Recurrence)
+	finishing = finishing && in.Status == store.TaskDone
+	if req.Description.Set {
+		in.Description = req.Description.Value
+	}
+	if req.DueDate.Set {
+		in.DueDate = nil
+		if v := req.DueDate.Value; v != nil && *v != "" {
+			d, err := time.Parse(dateLayout, *v)
+			if err != nil {
+				return settingsError("dueDate must be a date (YYYY-MM-DD)")
+			}
+			in.DueDate = &d
+		}
+	}
+	for _, ref := range []struct {
+		id   **string
+		sent optional[string]
+	}{
+		{&in.AssigneeMemberID, req.AssigneeMemberID}, {&in.AssigneeRoleID, req.AssigneeRoleID}, {&in.LinkedMemberID, req.LinkedMemberID},
+		{&in.LinkedEventID, req.LinkedEventID}, {&in.LinkedInventoryItemID, req.LinkedInventoryItemID},
+	} {
+		if ref.sent.Set {
+			*ref.id = ref.sent.Value
+			if ref.sent.Value != nil && *ref.sent.Value == "" {
+				*ref.id = nil
+			}
+		}
+	}
+	switch {
+	case req.Title.Set && (in.Title == "" || len(in.Title) > 200):
+		return settingsError("title is required (at most 200 characters)")
+	case req.Description.Value != nil && len(*req.Description.Value) > 4000:
+		return settingsError("description is too long")
+	case req.Status.Set && !store.ValidTaskStatus(in.Status):
+		return settingsError("status must be open, in_progress or done")
+	// Finishing a task whose next occurrence cannot be computed would end the
+	// series without a word.
+	case (req.Recurrence.Set || finishing) && !store.ValidRecurrence(in.Recurrence):
+		return settingsError("recurrence must be none, weekly, monthly or yearly")
+	case (req.Recurrence.Set || req.DueDate.Set || finishing) && in.Recurrence != store.RecurNone && in.DueDate == nil:
+		return settingsError("recurring tasks need a due date")
+	// Not checked when finishing: the follow-up task then keeps both.
+	case (req.AssigneeMemberID.Set || req.AssigneeRoleID.Set) && in.AssigneeMemberID != nil && in.AssigneeRoleID != nil:
+		return settingsError("a task is assigned to a member or a role, not both")
+	}
+	return nil
 }
 
 func toTaskJSON(t store.Task, now time.Time) taskJSON {
@@ -180,61 +236,13 @@ func (a *API) ListTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func decodeTask(w http.ResponseWriter, r *http.Request) (store.TaskInput, bool) {
+func decodeTask(w http.ResponseWriter, r *http.Request) (taskRequest, bool) {
 	var req taskRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
-		return store.TaskInput{}, false
+		return req, false
 	}
-	req.Title = strings.TrimSpace(req.Title)
-	if req.Status == "" {
-		req.Status = store.TaskOpen
-	}
-	if req.Recurrence == "" {
-		req.Recurrence = store.RecurNone
-	}
-	empty := func(p **string) {
-		if *p != nil && **p == "" {
-			*p = nil
-		}
-	}
-	empty(&req.AssigneeMemberID)
-	empty(&req.AssigneeRoleID)
-	empty(&req.LinkedMemberID)
-	empty(&req.LinkedEventID)
-	empty(&req.LinkedInventoryItemID.Value)
-	empty(&req.DueDate)
-	in := store.TaskInput{
-		Title: req.Title, Description: req.Description, Status: req.Status, Recurrence: req.Recurrence,
-		AssigneeMemberID: req.AssigneeMemberID, AssigneeRoleID: req.AssigneeRoleID, LinkedMemberID: req.LinkedMemberID,
-		LinkedEventID: req.LinkedEventID, LinkedInventoryItemID: req.LinkedInventoryItemID.Value,
-		KeepLinkedInventoryItem: !req.LinkedInventoryItemID.Set,
-	}
-	switch {
-	case req.Title == "" || len(req.Title) > 200:
-		badRequest(w, "title is required (at most 200 characters)")
-	case req.Description != nil && len(*req.Description) > 4000:
-		badRequest(w, "description is too long")
-	case !store.ValidTaskStatus(req.Status):
-		badRequest(w, "status must be open, in_progress or done")
-	case !store.ValidRecurrence(req.Recurrence):
-		badRequest(w, "recurrence must be none, weekly, monthly or yearly")
-	case req.AssigneeMemberID != nil && req.AssigneeRoleID != nil:
-		badRequest(w, "a task is assigned to a member or a role, not both")
-	case req.Recurrence != store.RecurNone && req.DueDate == nil:
-		badRequest(w, "recurring tasks need a due date")
-	default:
-		if req.DueDate != nil {
-			d, err := time.Parse(dateLayout, *req.DueDate)
-			if err != nil {
-				badRequest(w, "dueDate must be a date (YYYY-MM-DD)")
-				return in, false
-			}
-			in.DueDate = &d
-		}
-		return in, true
-	}
-	return in, false
+	return req, true
 }
 
 // CreateTask: POST /api/v2/tasks.
@@ -243,8 +251,18 @@ func (a *API) CreateTask(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.taskAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeTask(w, r)
+	req, ok := decodeTask(w, r)
 	if !ok {
+		return
+	}
+	// A new task needs a title; without a status it is open, without a
+	// recurrence it is a single one.
+	req.Title.Set = true
+	req.Status.Set = trimText(req.Status.Value) != ""
+	req.Recurrence.Set = trimText(req.Recurrence.Value) != ""
+	in := store.TaskInput{Status: store.TaskOpen, Recurrence: store.RecurNone}
+	if err := req.apply(&in); err != nil {
+		writeSettingsError(w, err, "failed to create task")
 		return
 	}
 	t, err := st.CreateTask(r.Context(), in)
@@ -256,18 +274,24 @@ func (a *API) CreateTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toTaskJSON(t, time.Now().UTC()))
 }
 
-// UpdateTask: PUT /api/v2/tasks/{id}.
+// UpdateTask: PUT /api/v2/tasks/{id} changes the fields of the request
+// (taskRequest) and answers the stored task.
 func (a *API) UpdateTask(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.taskAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeTask(w, r)
+	req, ok := decodeTask(w, r)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	t, err := st.UpdateTask(r.Context(), id, in)
+	t, err := st.UpdateTask(r.Context(), id, req.apply)
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err, "task not found", "failed to update task")
 		return

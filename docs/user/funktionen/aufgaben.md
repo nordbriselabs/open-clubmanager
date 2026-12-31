@@ -40,7 +40,7 @@ Wird der Gegenstand gelöscht, bleibt die Aufgabe erhalten. Die Verknüpfung wir
 
 ## Status und Filter
 
-Eine Aufgabe ist **Offen**, **In Arbeit** oder **Erledigt**. Überfällige Aufgaben sind markiert.
+Eine Aufgabe ist **Offen**, **In Arbeit** oder **Erledigt**. Überfällige Aufgaben sind markiert. Beim Bearbeiten einer Aufgabe ändern sich nur die Felder, die du geändert hast, beim Umstellen des Status in der Liste nur der Status.
 
 Mit den Filtern oben zeigst du **Alle**, nur **Meine**, nur **Überfällig** oder nur **Erledigt**. Deine offenen Aufgaben siehst du auch auf der [Übersicht](dashboard.md).
 

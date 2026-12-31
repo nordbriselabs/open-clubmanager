@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"strings"
 	"time"
 
@@ -76,11 +77,6 @@ type TaskInput struct {
 	LinkedEventID    *string
 	// LinkedInventoryItemID is the inventory item the task belongs to.
 	LinkedInventoryItemID *string
-	// KeepLinkedInventoryItem keeps the stored item link on update and
-	// ignores LinkedInventoryItemID, for clients that do not send the field
-	// (they must not release a link set on another device). On create it
-	// means no link.
-	KeepLinkedInventoryItem bool
 }
 
 // Task list filters.
@@ -244,58 +240,50 @@ func taskColumns(in TaskInput) row {
 	}
 }
 
-// requireRefs checks the references of a task. currentEvent and currentItem
-// are the event and inventory item the task is linked to now ("" for a new
-// task): keeping such a link is allowed even when its target has been
-// deleted since, so the task stays editable; a new link must name a live
-// event or item.
-func requireRefs(ctx context.Context, w *writer, in TaskInput, currentEvent, currentItem string) error {
-	for _, id := range []*string{in.AssigneeMemberID, in.LinkedMemberID} {
-		if id != nil {
-			if err := requireLiveMember(ctx, w.Tx, *id); err != nil {
-				return err
-			}
+// requireRefs checks the references of a task. stored is the task as it is now
+// (empty for a new task): keeping a reference is allowed even when its target
+// has been deleted since, so the task stays editable; a new one must name a
+// live row.
+func requireRefs(w *writer, in, stored TaskInput) error {
+	for _, ref := range []struct {
+		table      string
+		id, stored *string
+	}{
+		{"members", in.AssigneeMemberID, stored.AssigneeMemberID},
+		{"members", in.LinkedMemberID, stored.LinkedMemberID},
+		{"events", in.LinkedEventID, stored.LinkedEventID},
+		{"inventory_items", in.LinkedInventoryItemID, stored.LinkedInventoryItemID},
+		{"roles", in.AssigneeRoleID, stored.AssigneeRoleID},
+	} {
+		if ref.id == nil || (ref.stored != nil && *ref.id == *ref.stored) {
+			continue
 		}
-	}
-	if in.LinkedEventID != nil && *in.LinkedEventID != currentEvent {
-		var one int
-		err := w.QueryRowContext(ctx, `SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL`, *in.LinkedEventID).Scan(&one)
-		if err == sql.ErrNoRows {
-			return ErrInvalidReference
-		}
+		live, err := isLive(w, ref.table, *ref.id)
 		if err != nil {
 			return err
 		}
-	}
-	if in.LinkedInventoryItemID != nil && *in.LinkedInventoryItemID != currentItem {
-		var one int
-		err := w.QueryRowContext(ctx, `SELECT 1 FROM inventory_items WHERE id = ? AND deleted_at IS NULL`, *in.LinkedInventoryItemID).Scan(&one)
-		if err == sql.ErrNoRows {
+		if !live {
 			return ErrInvalidReference
 		}
-		if err != nil {
-			return err
-		}
-	}
-	if in.AssigneeRoleID != nil {
-		var one int
-		err := w.QueryRowContext(ctx, `SELECT 1 FROM roles WHERE id = ? AND deleted_at IS NULL`, *in.AssigneeRoleID).Scan(&one)
-		if err == sql.ErrNoRows {
-			return ErrInvalidReference
-		}
-		return err
 	}
 	return nil
+}
+
+// isLive reports whether table has a row with the id that is not deleted.
+func isLive(w *writer, table, id string) (bool, error) {
+	var one int
+	err := w.QueryRowContext(w.ctx, `SELECT 1 FROM `+table+` WHERE id = ? AND deleted_at IS NULL`, id).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // CreateTask inserts a task.
 func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 	id := db.NewID()
-	if in.KeepLinkedInventoryItem {
-		in.LinkedInventoryItemID, in.KeepLinkedInventoryItem = nil, false
-	}
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		if err := requireRefs(ctx, w, in, "", ""); err != nil {
+		if err := requireRefs(w, in, TaskInput{}); err != nil {
 			return err
 		}
 		values := taskColumns(in)
@@ -308,37 +296,39 @@ func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 	return s.GetTask(ctx, id)
 }
 
-// UpdateTask replaces the fields of a live task. Finishing a recurring task
-// that has a due date creates the next occurrence. Only changed fields are
-// written, so concurrent edits of different fields (or a status change next
-// to an edit of the title) merge in sync. No due date keeps one that cannot be
-// read (keepUnreadableDates).
-func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, error) {
+// UpdateTask changes a live task. change gets the stored fields, read in the
+// transaction that writes them, so a field it leaves alone keeps its value; it
+// must not use the store. If it returns an error, nothing is saved. A due date
+// that cannot be read is nil for change and stays unless it sets a new one.
+//
+// Finishing a recurring task that has a due date creates the next occurrence
+// from the changed fields, unless the stored task was already done. Only
+// changed fields are written, so concurrent edits of different fields (or a
+// status change next to an edit of the title) merge in sync.
+func (s *Store) UpdateTask(ctx context.Context, id string, change func(in *TaskInput) error) (Task, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		var prev string
-		var prevEvent, prevItem sql.NullString
-		err := w.QueryRowContext(ctx, `SELECT status, linked_event_id, linked_inventory_id FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).
-			Scan(&prev, &prevEvent, &prevItem)
-		if err == sql.ErrNoRows {
-			return ErrNotFound
-		}
+		stored, err := storedTask(w, id)
 		if err != nil {
 			return err
 		}
-		if in.KeepLinkedInventoryItem {
-			in.LinkedInventoryItemID, in.KeepLinkedInventoryItem = nullStr(prevItem), false
-		}
-		if err := requireRefs(ctx, w, in, prevEvent.String, prevItem.String); err != nil {
+		in := stored
+		if err := change(&in); err != nil {
 			return err
 		}
-		set := taskColumns(in)
-		if err := keepStoredDates(w, "tasks", "id", id, set, "due_date"); err != nil {
+		if err := requireRefs(w, in, stored); err != nil {
 			return err
 		}
+		// Only what change changed: an unreadable date or one stored in
+		// another form is not written back.
+		before, set := taskColumns(stored), taskColumns(in)
+		maps.DeleteFunc(set, func(col string, v any) bool { return v == before[col] })
 		if err := affected(w.update("tasks", `id = ? AND deleted_at IS NULL`, []any{id}, set)); err != nil {
 			return err
 		}
-		if next := nextOccurrence(in, prev); next != nil {
+		if next := nextOccurrence(in, stored.Status); next != nil {
+			if err := dropDeletedPeople(w, next); err != nil {
+				return err
+			}
 			values := taskColumns(*next)
 			values["id"], values["created_at"] = db.NewID(), db.Now()
 			return w.insert("tasks", values)
@@ -349,6 +339,54 @@ func (s *Store) UpdateTask(ctx context.Context, id string, in TaskInput) (Task, 
 		return Task{}, err
 	}
 	return s.GetTask(ctx, id)
+}
+
+// storedTask returns the writable fields of a live task as they are stored:
+// unlike in a Task, references to deleted rows are included.
+func storedTask(w *writer, id string) (TaskInput, error) {
+	var in TaskInput
+	var description, due, assigneeMember, assigneeRole, member, event, item sql.NullString
+	err := w.QueryRowContext(w.ctx, `SELECT title, description, due_date, status, recurrence, assignee_member_id, assignee_role_id,
+		linked_member_id, linked_event_id, linked_inventory_id FROM tasks WHERE id = ? AND deleted_at IS NULL`, id).
+		Scan(&in.Title, &description, &due, &in.Status, &in.Recurrence, &assigneeMember, &assigneeRole, &member, &event, &item)
+	if err != nil {
+		return in, mapErr(err)
+	}
+	ref := func(id sql.NullString) *string {
+		if id.String == "" {
+			return nil
+		}
+		return &id.String
+	}
+	in.Description, in.DueDate = nullStr(description), nullTime(due)
+	in.AssigneeMemberID, in.AssigneeRoleID, in.LinkedMemberID = ref(assigneeMember), ref(assigneeRole), ref(member)
+	in.LinkedEventID, in.LinkedInventoryItemID = ref(event), ref(item)
+	return in, nil
+}
+
+// dropDeletedPeople removes the members and the role from a new task that are
+// deleted. The finished task may still name them, but nobody sees that, and a
+// row must not name an erased member anew (refuseErasedMember). Links to a
+// deleted event or item are shown as removed and stay.
+func dropDeletedPeople(w *writer, in *TaskInput) error {
+	for _, ref := range []struct {
+		table string
+		id    **string
+	}{
+		{"members", &in.AssigneeMemberID}, {"roles", &in.AssigneeRoleID}, {"members", &in.LinkedMemberID},
+	} {
+		if *ref.id == nil {
+			continue
+		}
+		live, err := isLive(w, ref.table, **ref.id)
+		if err != nil {
+			return err
+		}
+		if !live {
+			*ref.id = nil
+		}
+	}
+	return nil
 }
 
 // nextOccurrence returns the follow-up of a recurring task that has just been

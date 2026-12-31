@@ -254,8 +254,7 @@ func TestTaskLinkedEventSyncs(t *testing.T) {
 		t.Fatalf("a after the event was deleted on b: %+v, %v", got.LinkedEvent, err)
 	}
 
-	in.LinkedEventID = nil
-	if _, err := a.store.UpdateTask(ctx, task.ID, in); err != nil {
+	if _, err := a.store.UpdateTask(ctx, task.ID, func(in *store.TaskInput) error { in.LinkedEventID = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	syncAll(a, b)

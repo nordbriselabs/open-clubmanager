@@ -2887,13 +2887,15 @@ components:
     TaskInput:
       type: object
       description: >-
-        Writable fields of a task. Empty ids mean "none". The server answers
-        400 when the title is empty or longer than 200 characters, the
-        description is longer than 4000 characters, both a member and a role
-        are assigned, a recurring task has no due date, or a referenced
-        member, role, event or inventory item does not exist or is deleted.
-        A link to an event or item that was deleted after it was set may be
-        kept unchanged, so the task stays editable; it cannot be set anew.
+        Writable fields of a task; a new one needs a title. A missing field
+        keeps its stored value on an update; for a new task it means none, the
+        status `open` and the recurrence `none`. `null` or an empty id means
+        "none". The server answers 400 when the title is empty or longer than
+        200 characters, the description is longer than 4000 characters, both a
+        member and a role are assigned, a recurring task has no due date, or a
+        referenced member, role, event or inventory item does not exist or is
+        deleted. A reference to something that was deleted after it was set
+        may be kept, so the task stays editable; it cannot be set anew.
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: ['string', 'null'], maxLength: 4000 }
@@ -2908,13 +2910,7 @@ components:
           description: Event (series) whose preparation the task belongs to.
         linkedInventoryItemId:
           type: ['string', 'null']
-          description: >-
-            Inventory item the task is about. Unlike the other fields, leaving
-            it out of an update keeps the stored link, so a client that does
-            not know the field never releases a link set on another device;
-            `null` or `""` releases it. On create, leaving it out means no
-            link.
-      required: [title]
+          description: Inventory item the task is about.
     PrintTemplate:
       type: object
       description: >-
@@ -5791,7 +5787,9 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/TaskInput' }
+            schema:
+              allOf: [{ $ref: '#/components/schemas/TaskInput' }]
+              required: [title]
       responses:
         '201':
           description: Task created.
@@ -5806,8 +5804,17 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
       tags: [tasks]
-      summary: Replace a task
-      description: Only data editors on a device that may write `members.core`. Omitting `linkedEventId` releases the link; omitting `linkedInventoryItemId` keeps it.
+      summary: Update a task
+      description: >-
+        Only data editors on a device that may write `members.core`. A missing
+        field keeps its stored value. `null` clears `description` and
+        `dueDate`, but not a stored date that cannot be read, and releases an
+        assignment or link. The result is checked with the stored fields:
+        whoever assigns a role to a task of a member also sends
+        `assigneeMemberId: null`, and the other way round. Finishing a
+        recurring task that was not done yet creates the next one with all its
+        other fields, except for a deleted member or role; without a readable
+        due date or with an unknown stored recurrence it answers 400.
       operationId: updateTask
       security:
         - bearerAuth: []
