@@ -340,18 +340,16 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers [
 	return copyPayerBank(w, *in.PayerID, bankTakers, now)
 }
 
-// copyPayerBank gives the bank details of payer to takers. Saving a household
-// must not erase bank details: without an IBAN there is no account to take
-// over, and a taker who already has the account keeps what only they have
-// about it, e.g. the mandate date. For one that cannot be read see
-// shareMandateDate.
+// copyPayerBank gives the bank details of payer to takers (takeOverBank).
+// Saving a household must not erase bank details: without an IBAN there is no
+// account to take over. A readable mandate date of the payer belongs to their
+// account, so it goes along.
 func copyPayerBank(w *writer, payer string, takers []string, now string) error {
 	details, err := liveColumns(w, "member_bank_details", payer, BankColumns...)
 	if err != nil {
 		return err
 	}
-	iban := canonicalBank(details)["iban"]
-	if iban == nil {
+	if canonicalBank(details)["iban"] == nil {
 		return nil
 	}
 	for _, t := range takers {
@@ -359,35 +357,43 @@ func copyPayerBank(w *writer, payer string, takers []string, now string) error {
 		if err != nil {
 			return err
 		}
-		set := maps.Clone(details)
-		if canonicalBank(own)["iban"] == iban {
-			for c, v := range own {
-				if set[c] == nil || set[c] == "" {
-					set[c] = v
-				}
-			}
-		}
-		shareMandateDate(set, own)
-		if err := copyBank(w, t, set, now); err != nil {
+		if err := copyBank(w, t, takeOverBank(details, own, true), now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// shareMandateDate decides about the mandate date in set, bank details that a
-// member with the stored ones own takes over from another member. A date that
-// cannot be read says nothing: it is not passed on, own keeps its date. One in
-// own is only replaced by a readable one (keepUnreadableDates).
-func shareMandateDate(set, own row) {
-	const col = "sepa_mandate_date"
-	if set[col] == "" {
-		set[col] = nil
+// takeOverBank returns the bank details of a member with the stored ones own
+// after taking over the account in details from another member. A member who
+// already has the account keeps what only they have about it.
+//
+// The mandate date in details only counts when it can be read and withDate says
+// that it belongs to that account. Otherwise a member who gets another IBAN has
+// none afterwards: their own was given for the account they had, and a direct
+// debit run must not charge the new one with it. A date in own that cannot be
+// read is only replaced by a readable one (keepUnreadableDates); it keeps the
+// member out of a run as well.
+func takeOverBank(details, own row, withDate bool) row {
+	const date = "sepa_mandate_date"
+	set := maps.Clone(details)
+	if !withDate || !readableDate(set[date]) {
+		set[date] = nil
 	}
-	if set[col] != nil && !readableDate(set[col]) {
-		set[col] = own[col]
+	if iban := canonicalBank(details)["iban"]; canonicalBank(own)["iban"] == iban {
+		keep := BankColumns
+		if iban == nil {
+			// Both have no account: the IBAN does not change, so the date stays.
+			keep = []string{date}
+		}
+		for _, c := range keep {
+			if set[c] == nil || set[c] == "" {
+				set[c] = own[c]
+			}
+		}
 	}
-	keepUnreadableDates(set, own, col)
+	keepUnreadableDates(set, own, date)
+	return set
 }
 
 // DeleteHousehold tombstones a household and its memberships; the members
@@ -426,9 +432,10 @@ func (s *Store) HouseholdPayer(ctx context.Context, memberID string) (*MemberRef
 // other members of its household, as far as the household shares them and
 // their scope is writable. changedBank lists the BankColumns that changed for
 // source: without any, no bank details are copied. A new or cleared IBAN takes
-// all details to everybody. Otherwise only the changed ones go to the members
-// with the same IBAN, because they belong to that account; without an IBAN
-// there is none. For a mandate date that cannot be read see shareMandateDate.
+// all details to everybody (takeOverBank), the mandate date only if it changed
+// as well: otherwise it is that of the previous account. With the same IBAN
+// only the changed ones go to the members who have it too, because they belong
+// to that account; without an IBAN there is none.
 func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool, changedBank []string) error {
 	var hid string
 	var addr, bank int
@@ -489,22 +496,25 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 		}
 		iban := canonicalBank(details)["iban"]
 		newIBAN := slices.Contains(changedBank, "iban")
-		if newIBAN {
-			changedBank = BankColumns
-		}
+		newDate := slices.Contains(changedBank, "sepa_mandate_date")
 		for _, t := range targets {
 			own, err := liveColumns(w, "member_bank_details", t, BankColumns...)
 			if err != nil {
 				return err
 			}
-			if !newIBAN && (iban == nil || canonicalBank(own)["iban"] != iban) {
+			var set row
+			switch {
+			case newIBAN:
+				set = takeOverBank(details, own, newDate)
+			case iban != nil && canonicalBank(own)["iban"] == iban:
+				set = maps.Clone(own)
+				for _, c := range changedBank {
+					set[c] = details[c]
+				}
+				keepUnreadableDates(set, own, "sepa_mandate_date")
+			default:
 				continue
 			}
-			set := maps.Clone(own)
-			for _, c := range changedBank {
-				set[c] = details[c]
-			}
-			shareMandateDate(set, own)
 			if err := copyBank(w, t, set, now); err != nil {
 				return err
 			}

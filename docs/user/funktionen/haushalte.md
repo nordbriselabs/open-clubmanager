@@ -44,12 +44,19 @@ Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle
 
 | Änderung am Mitglied | Was gilt für die anderen Mitglieder des Haushalts? |
 |---|---|
-| IBAN eingetragen, geändert oder gelöscht | Alle bekommen die Bankdaten dieses Mitglieds. Eine abweichende IBAN wird ersetzt. |
+| IBAN eingetragen, geändert oder gelöscht | Alle bekommen die Bankdaten dieses Mitglieds. Eine abweichende IBAN wird ersetzt. Das Mandatsdatum bekommen sie nur, wenn du es beim selben Speichern mit geändert hast. |
 | IBAN gleich, aber Kontoinhaber, BIC, Bank oder Mandatsdatum geändert | Nur Mitglieder mit **derselben IBAN** bekommen die geänderten Angaben. Bei allen anderen, auch bei denen ohne IBAN, bleiben die Bankdaten, wie sie sind. |
 
 Eine andere Schreibweise derselben IBAN, z. B. mit Leerzeichen, zählt nicht als Änderung. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
 
-Prüfe nach einer neuen IBAN bei allen betroffenen Mitgliedern das Mandat und das Mandatsdatum, bevor du den nächsten Lastschriftlauf startest.
+Hat ein Mitglied die neue IBAN schon, behält es seine Angaben dazu, soweit sie beim geänderten Mitglied fehlen. Sein Mandatsdatum bleibt, wenn du beim geänderten Mitglied kein neues eingetragen hast.
+
+!!! warning "Nach einer neuen IBAN fehlt bei den anderen das Mandatsdatum"
+    Ein Mandat gilt für ein bestimmtes Konto. Hast du das Mandatsdatum nicht zusammen mit der IBAN geändert, ist es bei den Mitgliedern, die dadurch eine andere IBAN bekommen, danach leer. Der [Lastschriftlauf](finanzen.md#lastschrift-sepa) zeigt ihre Beiträge dann unter **Nicht einziehbar** mit „Kein Mandat“.
+
+    So trägst du es nach: Öffne ein Mitglied, bei dem das Datum fehlt, und trage unter **Bankinformationen** bei **SEPA Mandat Datum** ein, wann das Mandat für das neue Konto unterschrieben wurde. Beim Speichern bekommen es alle Mitglieder des Haushalts mit derselben IBAN.
+
+Beim geänderten Mitglied selbst bleibt das Mandatsdatum so, wie es im Dialog steht. Prüfe deshalb nach einer neuen IBAN auch dort das Mandat und das Datum, bevor du den nächsten Lastschriftlauf startest.
 
 **Ohne das Recht, Bankdaten zu ändern** (z. B. als Schriftführer), kannst du einen Haushalt mit gemeinsamer Bankverbindung umbenennen, die Adresse teilen und andere Mitglieder als den Hauptzahler entfernen. Mitglieder hinzufügen und den Hauptzahler ändern kannst du erst, wenn du die gemeinsame Bankverbindung ausschaltest. Dabei bleiben alle Bankdaten erhalten. Danach wieder einschalten kann sie nur ein Administrator oder Kassenwart.
 
