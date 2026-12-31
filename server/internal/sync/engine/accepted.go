@@ -231,8 +231,8 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 // proofState describes everything local and in the folder that may change
 // whether a snapshot of scope s can be proven by a replay: the names, sizes and
 // times of the files, the scope keys, the recorded void segments and the
-// scope's base with the invalid segments recorded below it. While it stays the same, an attempt without a result is not
-// repeated.
+// scope's base with the invalid segments recorded below it. While it stays the
+// same, an attempt without a result is not repeated.
 func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) (string, error) {
 	h := sha256.New()
 	for _, prefix := range []string{"segments/", "snapshots/" + string(s) + "/"} {

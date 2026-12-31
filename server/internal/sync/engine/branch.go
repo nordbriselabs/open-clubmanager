@@ -199,11 +199,16 @@ type streamCheck struct {
 	// refused are the invalid segments read, without those that only name an ACL
 	// version beyond the head (segmentCheck.later).
 	refused []uint64
+	// passed are the segments read that count or are void, also above invalid.
+	// One in neither list cannot be judged under the head.
+	passed []uint64
 	// counts is the last segment before invalid that counts, as far as known:
 	// below the last one read it is not certain.
 	counts target
 	// voids are the void segments before invalid, in descending order.
 	voids []voidSegment
+	// allVoids are all void segments read, also those above invalid.
+	allVoids []voidSegment
 	// named are the ACL versions the valid segments read name, each with the
 	// lowest seq that does.
 	named map[namedVersion]uint64
@@ -224,6 +229,9 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 			return out, err
 		}
 		before := target{seq: seq - 1, hash: c.prev}
+		if c.valid || c.void {
+			out.passed = append(out.passed, seq)
+		}
 		switch {
 		case c.valid:
 			out.named[c.named] = seq // the stream is read downwards
@@ -231,7 +239,8 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 				out.stale[seq] = c.clockEpoch
 			}
 		case c.void:
-			out.voids = append(out.voids, voidSegment{seq: seq, prev: c.prev, hash: hash, cause: c.cause})
+			v := voidSegment{seq: seq, prev: c.prev, hash: hash, cause: c.cause}
+			out.voids, out.allVoids = append(out.voids, v), append(out.allVoids, v)
 			if out.counts.seq == seq {
 				out.counts = before
 			}

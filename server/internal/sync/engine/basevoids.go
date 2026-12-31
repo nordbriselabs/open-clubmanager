@@ -58,7 +58,7 @@ func (e *Engine) foundVoid(device string, s db.Scope, seq uint64) {
 
 // rememberBaseFinds records the void and the invalid segments found in scope s
 // that this device's own base covers and that are not recorded yet, and drops
-// the record of an invalid one that is not invalid under chain (after a change
+// the record of an invalid one that counts or is void under chain (after a change
 // of branch). Only what the hash chain links to the frontiers of the base
 // counts: another snapshot may name another segment at the same seq. Void
 // segments of own streams are left to settleOwn. What cannot be decided now,
@@ -114,8 +114,8 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 		if err != nil {
 			return err
 		}
-		if len(c.voids) > 0 && d != e.self() {
-			voids[d] = c.voids
+		if len(c.allVoids) > 0 && d != e.self() {
+			voids[d] = c.allVoids
 		}
 		for _, seq := range c.refused {
 			if !slices.Contains(invalid[d], seq) {
@@ -127,7 +127,8 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 		}
 		known = append(known, d)
 		for _, seq := range invalid[d] {
-			if !slices.Contains(c.refused, seq) {
+			// Not one that names a version beyond the head: that is no verdict.
+			if slices.Contains(c.passed, seq) {
 				drop[d] = append(drop[d], seq)
 			}
 		}

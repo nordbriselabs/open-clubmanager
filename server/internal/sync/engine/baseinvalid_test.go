@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,20 +31,20 @@ import (
 // device.
 func lateInvalid(t *testing.T) (c *voidClub, e, x *node, from string) {
 	t.Helper()
-	return lateInvalidBelow(t, "c")
+	return lateBelow(t, "xc")
 }
 
-// lateInvalidBelow is lateInvalid with the segments below, from seq 3 on, in the
-// place of segment 3. The numbers of the void segment and the one after it move
+// lateBelow is lateInvalid with the segments below, from seq 2 on, in the place
+// of segments 2 and 3. The numbers of the void segment and the one after it move
 // accordingly.
-func lateInvalidBelow(t *testing.T, below string) (c *voidClub, e, x *node, from string) {
+func lateBelow(t *testing.T, below string) (c *voidClub, e, x *node, from string) {
 	t.Helper()
 	c = newVoidClub(t, acl.RoleBoard)
 	x = newNode(t, "x", c.mem)
 	c.a.admit(x, acl.RoleBoard)
 	c.write("c")
 	syncAll(c.a, c.r, x)
-	c.write("x" + below)
+	c.write(below)
 	fr := c.at(len(c.hashes))
 	c.remove(c.a.initialSnapshot(core))
 	from, _ = c.r.sealSnapshot(core, "0000019a1b2c-0100", nil, fr)
@@ -265,12 +268,119 @@ func TestBaseInvalidNotRecorded(t *testing.T) {
 // count, but may be valid: only the other one is recorded.
 func TestBaseInvalidLaterVersion(t *testing.T) {
 	t.Parallel()
-	c, e, _, _ := lateInvalidBelow(t, "lc")
+	c, e, _, _ := lateBelow(t, "xlc")
 	if got := c.proveOver(e); got != snapUnchecked {
 		t.Fatalf("issue %d, want unchecked", got)
 	}
 	if got := c.baseInvalids(e); got != "seq=2 \n" {
 		t.Errorf("recorded %q", got)
+	}
+}
+
+// A record goes only once its segment counts or is void. One that names a version
+// beyond the head, because the root key chose a shorter branch since, is neither:
+// a new find in the same stream leaves it alone.
+func TestBaseInvalidStaysWhileLater(t *testing.T) {
+	t.Parallel()
+	c, e, _, _ := lateBelow(t, "lvc")
+	// As if segment 2 had been judged on the branch left, which had its version.
+	e.exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) SELECT scope, hash, ?, 2 FROM sync_scopes WHERE scope = ?`, c.w.dev.ID, core)
+	if got := c.proveOver(e); got != snapUnchecked {
+		t.Fatalf("issue %d, want unchecked", got)
+	}
+	if got := c.baseInvalids(e); got != "seq=2 \n" {
+		t.Errorf("recorded %q", got)
+	}
+	c.remove(c.path(2))
+	c.remove(c.path(3))
+	// The record has to be enough without that of the void segment.
+	e.exec(`DELETE FROM sync_void_runs WHERE first_seq = 3`)
+	e.restart()
+	if got := c.proveOver(e); got != snapUnchecked {
+		t.Errorf("files deleted, new engine: issue %d, want unchecked", got)
+	}
+}
+
+// A void segment is recorded also if one below it is invalid or cannot be judged
+// yet. In the second case nothing else keeps the base from being S0 later.
+func TestBaseVoidAboveOther(t *testing.T) {
+	t.Parallel()
+	for below, invalid := range map[string]string{"xvc": "seq=2 \n", "lvc": ""} {
+		t.Run(below, func(t *testing.T) {
+			t.Parallel()
+			c, e, _, _ := lateBelow(t, below)
+			if got := c.proveOver(e); got != snapUnchecked {
+				t.Fatalf("issue %d, want unchecked", got)
+			}
+			if got := e.voids(c.w, core); got != "3-3 no_write,5-5 no_write" || c.baseInvalids(e) != invalid {
+				t.Errorf("void segments %q, recorded %q", got, c.baseInvalids(e))
+			}
+			c.remove(c.path(2))
+			c.remove(c.path(3))
+			e.restart()
+			if got := c.proveOver(e); got != snapUnchecked {
+				t.Errorf("files deleted, new engine: issue %d, want unchecked", got)
+			}
+			c.write("c")
+			if rep := e.sync(); len(rep.Incomplete) != 0 {
+				t.Errorf("incomplete %v", rep.Incomplete)
+			}
+			c.want(e, 7, "3-3 no_write,5-5 no_write", 1, 6, 7)
+		})
+	}
+}
+
+// cancelAfterRead calls cancel once a file has been read.
+type cancelAfterRead struct {
+	transport.Transport
+	cancel func()
+}
+
+func (t *cancelAfterRead) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	defer t.cancel()
+	return t.Transport.GetLimited(ctx, path, limit)
+}
+
+// An error of the database says nothing about a segment: the check fails and
+// leaves nothing behind that could be recorded as invalid. The columns of a table
+// are read once per process, so the test runs in one of its own, in which nothing
+// has read those of roles.
+func TestDatabaseErrorIsNoVerdict(t *testing.T) {
+	const child = "ENGINE_TEST_DATABASE_ERROR"
+	if os.Getenv(child) == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestDatabaseErrorIsNoVerdict$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	c := newVoidClub(t, acl.RoleBoard)
+	raw := c.w.craft(craft{scope: core, seq: 1, ops: []op.Op{{T: "roles", PK: map[string]any{"id": "r1"}, HLC: "0000019a1b2c-0001",
+		Set: map[string]any{"id": "r1", "name": "Role"}}}})
+	c.mem.Put(c.path(1), raw)
+	c.r.refresh()
+	eng := c.r.eng
+	eng.keys = map[keyRef][]byte{}
+	if _, err := eng.key(ctx, core, c.r.club.Head().Epochs[core]); err != nil {
+		t.Fatal(err)
+	}
+	ref := segmentRef{c.w.dev.ID, core, 1, wire.Hash(raw)}
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	eng.Tr = &cancelAfterRead{c.mem, cancel}
+	if got, _, err := eng.checkSegment(canceled, c.r.club.Chain(), ref); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled: %+v, %v, want the error", got, err)
+	}
+	if len(eng.checked)+len(eng.found) != 0 {
+		t.Errorf("kept %v, %v", eng.checked, eng.found)
+	}
+	if got, ok, err := eng.checkSegment(ctx, c.r.club.Chain(), ref); err != nil || !ok || !got.valid {
+		t.Errorf("afterwards: %+v, %v, %v, want valid", got, ok, err)
 	}
 }
 
@@ -375,6 +485,44 @@ func TestBaseInvalidRebuild(t *testing.T) {
 					t.Errorf("incomplete %v", rep.Incomplete)
 				}
 				c.want(e, 6, "4-4 no_write", 1, 5, 6)
+			})
+		}
+	}
+}
+
+// Nor does the record of a void segment above one that is invalid or cannot be
+// judged yet.
+func TestBaseVoidAboveOtherRebuild(t *testing.T) {
+	t.Parallel()
+	for _, below := range []string{"xvc", "lvc"} {
+		for _, pinned := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, pinned %v", below, pinned), func(t *testing.T) {
+				t.Parallel()
+				c, e, x, from := lateBelow(t, below)
+				if got := c.proveOver(e); got != snapUnchecked {
+					t.Fatalf("issue %d, want unchecked", got)
+				}
+				c.remove(c.path(2))
+				for _, n := range []*node{c.a, c.r, x, e} {
+					for _, p := range n.snapshotsBy(core, n.dev.ID) {
+						if p != from {
+							c.remove(p)
+						}
+					}
+				}
+				if !pinned {
+					e.exec(`UPDATE sync_club SET checkpoint_body = NULL, checkpoint_author = NULL, checkpoint_pinned_at = NULL, checkpoint_required = 0`)
+					e.exec(`DELETE FROM sync_checkpoint_floors`)
+				}
+				e.restart()
+				rep, bad := c.revokeAfter(e, x)
+				if !slices.Contains(rep.Rebuilt, core) || e.has(bad) || len(rep.Incomplete) != 0 || e.coreBase() != from {
+					t.Fatalf("rebuilt %v, incomplete %v, starts %+v", rep.Rebuilt, rep.Incomplete, rep.Starts)
+				}
+				c.want(e, 6, "3-3 no_write,5-5 no_write", 1, 6)
+				if got := c.proveOver(e); got != snapUnchecked {
+					t.Errorf("after the rebuild: issue %d, want unchecked", got)
+				}
 			})
 		}
 	}

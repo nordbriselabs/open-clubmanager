@@ -2089,22 +2089,28 @@ prevents duplicates whenever it can see them.
     segment's file is gone by then, it is forgotten.
   - **Invalid segments below the own base.** *(Added with #925, without a new
     format, sync schema or protocol version; the record is local.)* An honest
-    device writes no snapshot over an invalid segment, so a base that covers one
-    is never S0, however the device accepted it. A find is remembered like a void
-    one, in the same check and under the same conditions, but in a record of its
-    own (`sync_base_invalid`): a stream passes over void segments, not over invalid
-    ones. A segment is invalid only if its file has the hash the chain names and
-    fails [§13.2](#132-verification) for good. One that is missing, half synced
-    or cannot be judged yet, because its key or the ACL version it names has not
-    arrived, is not.
+    device writes no snapshot over an invalid segment, with one exception: an app
+    version without the value check of [§13.2](#132-verification) rule 9 may have
+    accepted a segment with an invalid value and then covered it. A base that
+    covers an invalid segment is never S0 either way, however the device accepted
+    it. A find is remembered like a void one, in the same check and under the same
+    conditions, but in a record of its own (`sync_base_invalid`): a stream passes
+    over void segments, not over invalid ones. A segment is invalid only if its
+    file has the hash the chain names and fails [§13.2](#132-verification) for
+    good. One that is missing, half synced or cannot be judged yet, because its key
+    or the ACL version it names has not arrived, is not; nor does an error of the
+    local database make it so. A void segment above one that is invalid or cannot
+    be judged is recorded as void all the same.
     The record belongs to the snapshot's hash. It outlasts a rebuild from the same
     base, a restore keeps it from both databases, and it says nothing about
     another base. Each time the device can read all segments of the stream below
     the base it judges again, so after a change of branch a segment that counts
-    there, or is void, is no longer recorded as invalid. While a file is missing
-    the record stays. It decides about S0 only: receiving, rebuilding and the
-    device's own snapshots go on as without it. The limit named for void segments
-    holds here too.
+    there, or is void, is no longer recorded as invalid. While a file is missing,
+    or the segment names an ACL version above the head, the record stays. It
+    decides about S0 only: receiving, rebuilding and the device's own snapshots go
+    on as without it. The limit named for void segments holds here too.
+    **Limit:** a snapshot the device writes itself after the find has another
+    hash, so the record does not apply to it.
   - **Rebuild from the own base.** A rebuild ([§17.4](#174-revoking-a-device))
     may use the snapshot the device already started from also if it covers a
     recorded void segment and no replay proves it, but only if no other base is
