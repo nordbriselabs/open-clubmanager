@@ -41,7 +41,7 @@ import {fetchSepaMandate, saveSepaMandate} from "../../api/sepa";
 import {assignmentValue, FeeModel, fetchFeeAssignment, fetchFeeModels, saveFeeAssignment, toAssignment} from "../../api/feeModels";
 import {FeeAssignmentSelect} from "../finance/FeeModels";
 import {isAxiosError} from "axios";
-import {FieldProblem, FieldProblems, problemText, serverFieldProblems, validateMember} from "./memberValidation";
+import {FieldProblem, FieldProblems, keepsOldMandateDate, problemText, serverFieldProblems, validateMember} from "./memberValidation";
 
 // Date picker texts (and with the dayjs locale the field format, e.g.
 // DD.MM.YYYY) follow the UI language.
@@ -141,6 +141,9 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         const problem = problemOf(key);
         return {error: !!problem, helperText: problem ? problemText(t, key, problem) : undefined};
     };
+    // Only a hint: the date can be right, e.g. after a corrected typo in the IBAN.
+    const oldMandateDate = !isNew && !bankRO && keepsOldMandateDate(member, formData);
+    const mandateDateCheck = check("sepaMandateDate");
     const showProblems = (problems: FieldProblems) => {
         const first = Object.keys(problems)[0] as keyof Member | undefined;
         if (first) setExpandedPanel(panelOf[first] ?? 'personal');
@@ -482,7 +485,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                                         label={t("members.table.header.sepaMandateDate")}
                                         value={pickedDay(formData.sepaMandateDate)}
                                         onChange={(date) => handleChange("sepaMandateDate", sentDate(date))}
-                                        slotProps={{textField: check("sepaMandateDate")}}
+                                        slotProps={{textField: {
+                                            ...mandateDateCheck,
+                                            helperText: mandateDateCheck.helperText
+                                                ?? (oldMandateDate ? t("members.oldMandateDate.field") : undefined),
+                                        }}}
                                     />
                                 </Grid>
                                 {!isNew && <Grid size={{xs: 12, sm: 6}}><TextField fullWidth
@@ -610,6 +617,13 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
 
                 </DialogContent>
 
+                {/* Next to the save button, so that it is seen with any section open. */}
+                {oldMandateDate && (
+                    <Alert severity="warning" sx={{mx: 3, mt: 1, flexShrink: 0}}>
+                        {t("members.oldMandateDate.dialog")}{' '}
+                        {t("members.oldMandateDate.payer")}
+                    </Alert>
+                )}
                 <DialogActions>
                     <Button onClick={onClose}>{t("buttons.abort")}</Button>
                     <Button

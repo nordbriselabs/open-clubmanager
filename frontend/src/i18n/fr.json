@@ -421,6 +421,12 @@
             "feeModelSaved": "Le barème de cotisation a déjà été enregistré. Rien d’autre n’a été enregistré, vos saisies sont encore affichées ici.",
             "bothSaved": "La référence du mandat et le barème de cotisation ont déjà été enregistrés. Rien d’autre n’a été enregistré, vos saisies sont encore affichées ici."
         },
+        "oldMandateDate": {
+            "field": "Toujours l’ancienne date. Vaut-elle aussi pour le nouvel IBAN ?",
+            "dialog": "Vous avez modifié l’IBAN, mais pas la date du mandat. Avant d’enregistrer, vérifiez que le mandat et sa date correspondent au nouveau compte. Sinon, modifiez ou effacez la date dans la section des coordonnées bancaires.",
+            "payer": "C’est particulièrement important pour le payeur principal d’un foyer : d’autres membres peuvent recevoir plus tard sa date de mandat.",
+            "import": "Nouvel IBAN, mais toujours l’ancienne date de mandat dans ces lignes : {{rows}}. Les lignes ont été enregistrées. Avant le prochain prélèvement, vérifiez pour ces membres que le mandat et sa date correspondent au nouveau compte."
+        },
         "saveErrors": {
             "replacesIbansImport": "Le membre a des coordonnées bancaires communes, et la modification remplacerait des IBAN différents dans le foyer. La ligne n’a pas été importée. Modifiez l’IBAN dans la fiche du membre, qui indique les personnes concernées.",
             "changedImport": "Le membre a été modifié entre-temps. La ligne n’a pas été importée, importez-la à nouveau.",

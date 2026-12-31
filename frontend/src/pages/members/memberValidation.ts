@@ -62,6 +62,18 @@ const localToday = () => {
 };
 
 /**
+ * Whether a member gets another IBAN but keeps the mandate date, which can then
+ * belong to the previous account. Another notation of the IBAN is no change, and
+ * without an IBAN nothing can be collected.
+ */
+export function keepsOldMandateDate(before: Partial<Member>, after: Partial<Member>): boolean {
+    const iban = normalizeIban(after.iban ?? "");
+    const date = calendarDay(after.sepaMandateDate);
+    return iban !== "" && iban !== normalizeIban(before.iban ?? "")
+        && date !== undefined && date === calendarDay(before.sepaMandateDate);
+}
+
+/**
  * Checks a member like the server. Only fields in `fields` are checked, so a
  * role without access to bank or contact data does not see problems it cannot fix.
  */

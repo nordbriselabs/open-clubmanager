@@ -421,6 +421,12 @@
             "feeModelSaved": "The fee model has already been saved. Nothing else was saved, your entries are still here.",
             "bothSaved": "The mandate reference and the fee model have already been saved. Nothing else was saved, your entries are still here."
         },
+        "oldMandateDate": {
+            "field": "Still the previous date. Does it also apply to the new IBAN?",
+            "dialog": "You changed the IBAN but not the mandate date. Before you save, check whether the mandate and its date belong to the new account. If not, change or clear the date under “Bank Details”.",
+            "payer": "This matters most for the main payer of a household: other members can get their mandate date later as well.",
+            "import": "New IBAN but still the previous mandate date in these rows: {{rows}}. The rows were saved. Before the next direct debit run, check for these members whether the mandate and its date belong to the new account."
+        },
         "saveErrors": {
             "replacesIbansImport": "The member has shared bank details, and the change would replace different IBANs in the household. The row was not imported. Change the IBAN in the member dialog, which shows who is affected.",
             "changedImport": "The member was changed in the meantime. The row was not imported, import it again.",

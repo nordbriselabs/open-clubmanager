@@ -28,7 +28,7 @@ import {
 import {selectedFromModel} from "./selection";
 import {isAxiosError} from "axios";
 import {useNotification} from "../../context/NotificationContext";
-import {importGender, problemText, serverFieldProblems} from "./memberValidation";
+import {importGender, keepsOldMandateDate, problemText, serverFieldProblems} from "./memberValidation";
 
 
 type MemberTableProps = {
@@ -265,6 +265,8 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         // A row the server refuses (e.g. an invalid IBAN, #193) is skipped and
         // reported; the other rows are still imported.
         const failures: string[] = [];
+        // Rows that were saved with a new IBAN and the previous mandate date.
+        const oldMandateDates: number[] = [];
         for (const row of imported) {
             const matchValue = getImportMatchValue(row, matchField);
             const progress = Math.round((i / max) * 100);
@@ -300,7 +302,8 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                     // Columns that are not mapped keep the value the member has
                     // now, not the one of the list or of an earlier row: a
                     // household shares address and bank details.
-                    const existing = await fetchMember(existingMap.get(matchValue)!.id);
+                    const beforeImport = existingMap.get(matchValue)!;
+                    const existing = await fetchMember(beforeImport.id);
                     if (getImportMatchValue(existing, matchField) !== matchValue) {
                         throw new Error(t("members.saveErrors.changedImport"));
                     }
@@ -317,6 +320,9 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                         sectionIds: mergedSectionIds,
                     };
                     const saved = await updateMember(updated as Member);
+                    // Not compared with existing: an earlier row may have given
+                    // the new IBAN to this member of the same household.
+                    if (keepsOldMandateDate(beforeImport, saved)) oldMandateDates.push(i + 1);
                     existingMap.set(matchValue, saved);
                     onMemberUpdated(saved);
                 } else {
@@ -336,6 +342,9 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         onSaved();
         if (failures.length > 0) {
             addNotification(t("members.dialogs.import.errors", {count: failures.length, total: max, rows: failures.join(", ")}));
+        }
+        if (oldMandateDates.length > 0) {
+            addNotification(`${t("members.oldMandateDate.import", {rows: oldMandateDates.join(", ")})} ${t("members.oldMandateDate.payer")}`);
         }
     }
 

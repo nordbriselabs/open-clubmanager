@@ -63,6 +63,18 @@ Die Angaben sind in aufklappbare Abschnitte gegliedert:
 !!! info "Rechte bei der Zusammenarbeit"
     Bei der [Zusammenarbeit](../zusammenarbeit/index.md) bestimmt die Rolle deines Geräts, was du an Mitgliedern ändern darfst. Neue Mitglieder anlegen kann nur, wer die Stammdaten (Name, Nummer, Daten der Mitgliedschaft) ändern darf. Darf deine Rolle Kontaktdaten (E-Mail, Telefon, Adresse) oder Bankdaten nicht ändern, lass diese Felder beim Anlegen leer; sonst lehnt Open ClubManager das Speichern ab und legt nichts an.
 
+### Neue IBAN: Mandat prüfen
+
+Ein SEPA-Mandat gilt für ein bestimmtes Konto. Änderst du bei einem Mitglied die IBAN und lässt das Mandatsdatum stehen, zeigt der Dialog einen Hinweis. Speichern kannst du trotzdem, denn das Datum kann richtig sein, zum Beispiel wenn du nur einen Tippfehler in der IBAN korrigierst. Der [Lastschriftlauf](finanzen.md#lastschrift-sepa) prüft nur, ob ein Datum eingetragen ist, nicht, ob es zum Konto passt.
+
+| Situation | Was tun? |
+|---|---|
+| Das Mandat gilt auch für die neue IBAN | Datum stehen lassen und speichern |
+| Es gibt ein neues Mandat | Unter **SEPA Mandat Datum** eintragen, wann es unterschrieben wurde. Hat es eine eigene Mandatsreferenz, trage auch sie ein. |
+| Das neue Mandat fehlt noch | Datum leeren. Der Lastschriftlauf zeigt die Beiträge des Mitglieds dann unter **Nicht einziehbar**, bis du das neue Datum einträgst. |
+
+Gehört das Mitglied zu einem Haushalt, lies auch, [was für die anderen Mitglieder gilt](haushalte.md#gemeinsame-bankverbindung).
+
 ## Mitglieder löschen und austreten lassen
 
 - **Austritt:** Trage ein Austrittsdatum ein. Das Mitglied bleibt erhalten und zählt in den Statistiken als Austritt. Open ClubManager löscht ausgetretene Mitglieder nie von selbst: Sind die Aufbewahrungsfristen deines Vereins abgelaufen, musst du sie selbst löschen.
@@ -75,6 +87,8 @@ Mit dem Import übernimmst du vorhandene Mitgliederlisten. Ausführlich beschrie
 1. **Excel-Datei auswählen** (`.xlsx`).
 2. **Spalten zuordnen:** Ordne jeder Spalte deiner Datei ein Feld in Open ClubManager zu oder wähle „Ignorieren“. Lege fest, ob bestehende Mitglieder über **E-Mail** oder **Mitgliedsnummer** erkannt und aktualisiert werden. Das Geschlecht darf als `w`/`m`/`d` (oder englisch `f`/`m`/`d`) in der Datei stehen; unbekannte Werte meldet der Import als Fehler der Zeile. Sind die Kontaktdaten auf dem Gerät ausgeblendet, kannst du sie nicht zuordnen, und der Import erkennt bestehende Mitglieder nur an der **Mitgliedsnummer**.
 3. **Vorschau prüfen:** Doppelte Werte werden markiert. Danach importieren.
+
+Bekommt ein vorhandenes Mitglied durch den Import eine neue IBAN und bleibt das alte Mandatsdatum, wird die Zeile gespeichert. Eine Benachrichtigung nennt danach die betroffenen Zeilen der Datei. Prüfe bei diesen Mitgliedern [das Mandat](#neue-iban-mandat-prufen).
 
 ## Excel-Export
 
