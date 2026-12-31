@@ -21,7 +21,9 @@ type qualificationTypeJSON struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	ValidityMonths *int   `json:"validityMonths,omitempty"`
-	InspectionOnly bool   `json:"inspectionOnly"`
+	// ValidityInvalid: the stored validity is not usable and left out above.
+	ValidityInvalid bool `json:"validityInvalid"`
+	InspectionOnly  bool `json:"inspectionOnly"`
 }
 
 type qualificationJSON struct {
@@ -42,7 +44,8 @@ type qualificationRequest struct {
 }
 
 func toQualTypeJSON(t store.QualificationType) qualificationTypeJSON {
-	return qualificationTypeJSON{ID: t.ID, Name: t.Name, ValidityMonths: t.ValidityMonths, InspectionOnly: t.InspectionOnly}
+	return qualificationTypeJSON{ID: t.ID, Name: t.Name, ValidityMonths: t.ValidityMonths,
+		ValidityInvalid: t.ValidityInvalid, InspectionOnly: t.InspectionOnly}
 }
 
 // qualificationAccess limits qualification data to administrators and
@@ -100,10 +103,10 @@ func (req qualificationTypeRequest) apply(in *store.QualificationTypeInput) erro
 		return settingsError("name is required (at most 100 characters)")
 	}
 	if req.ValidityMonths.Set {
-		if m := req.ValidityMonths.Value; m != nil && (*m <= 0 || *m > 1200) {
+		if m := req.ValidityMonths.Value; m != nil && (*m <= 0 || *m > store.MaxValidityMonths) {
 			return settingsError("validityMonths must be between 1 and 1200")
 		}
-		in.ValidityMonths = req.ValidityMonths.Value
+		in.ValidityMonths, in.KeepInvalidValidity = req.ValidityMonths.Value, false
 	}
 	if req.InspectionOnly.Set && req.InspectionOnly.Value == nil {
 		return settingsError("inspectionOnly must be true or false")
@@ -252,6 +255,10 @@ func (a *API) CreateQualification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := st.CreateQualification(r.Context(), chi.URLParam(r, "id"), in)
+	if errors.Is(err, store.ErrExpiryDateRequired) {
+		badRequest(w, "expiryDate is required: the stored validity of the type is invalid")
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to create qualification")
 		return

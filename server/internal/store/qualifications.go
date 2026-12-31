@@ -18,15 +18,25 @@ const (
 	QualExpired  = "expired"
 )
 
+// MaxValidityMonths is the longest validity of a qualification type; the
+// shortest is one month.
+const MaxValidityMonths = 1200
+
+// ErrExpiryDateRequired is returned for a new qualification without an expiry
+// date if the stored validity of its type cannot be used to calculate one.
+var ErrExpiryDateRequired = errors.New("the stored validity of the qualification type is invalid, so an expiry date is required")
+
 // QualificationType is a kind of qualification (trainer licence, first aid, ...).
 type QualificationType struct {
-	ID             string
-	Name           string
+	ID   string
+	Name string
+	// ValidityMonths is 1 to MaxValidityMonths, nil means unlimited unless
+	// ValidityInvalid is set.
 	ValidityMonths *int
-	InspectionOnly bool
-	// validityUnreadable: another device stored a validity that is no whole
-	// number. ValidityMonths is then nil, but the type is not unlimited.
-	validityUnreadable bool
+	// ValidityInvalid: another device stored a validity that is no whole number
+	// of 1 to MaxValidityMonths. ValidityMonths is then nil.
+	ValidityInvalid bool
+	InspectionOnly  bool
 }
 
 // QualificationTypeInput is the writable part of a type.
@@ -34,6 +44,10 @@ type QualificationTypeInput struct {
 	Name           string
 	ValidityMonths *int
 	InspectionOnly bool
+	// KeepInvalidValidity is set for a change of a type with ValidityInvalid.
+	// The stored validity stays as it is until the change unsets this;
+	// ValidityMonths then replaces it, nil with unlimited.
+	KeepInvalidValidity bool
 }
 
 // Qualification is a qualification held by a member.
@@ -52,7 +66,8 @@ type Qualification struct {
 type QualificationInput struct {
 	TypeID     string
 	IssuedDate time.Time
-	// ExpiryDate defaults to IssuedDate plus the validity of the type.
+	// ExpiryDate defaults to IssuedDate plus the validity of the type. It is
+	// required if that validity is invalid (ErrExpiryDateRequired).
 	ExpiryDate *time.Time
 	Note       *string
 }
@@ -89,14 +104,15 @@ func scanQualType(r scanner) (QualificationType, error) {
 
 // setStored sets the fields from the columns validity_months and
 // inspection_only. Rows also arrive through sync from other devices, so a value
-// of another type must not break reading the types. A type whose
-// inspection_only cannot be read keeps no notes, to be safe.
+// of another type must not break reading the types, and a validity that would
+// be refused here is only reported. A type whose inspection_only cannot be read
+// keeps no notes, to be safe.
 func (t *QualificationType) setStored(months, inspection any) {
-	if n, ok := months.(int64); ok {
+	if n, ok := months.(int64); ok && n >= 1 && n <= MaxValidityMonths {
 		v := int(n)
 		t.ValidityMonths = &v
 	} else {
-		t.validityUnreadable = months != nil
+		t.ValidityInvalid = months != nil
 	}
 	n, ok := inspection.(int64)
 	t.InspectionOnly = !ok || n != 0
@@ -135,15 +151,16 @@ func (s *Store) CreateQualificationType(ctx context.Context, in QualificationTyp
 // read in the transaction that writes them, so a field it leaves alone keeps
 // its value; it must not use the store. If it returns an error, nothing is
 // saved. The name is only checked for uniqueness if it changes, so a type that
-// shares its name with one from another device stays editable. A validity that
-// cannot be read is nil for change and stays unless it sets a new one.
+// shares its name with one from another device stays editable. An invalid
+// validity stays unless change replaces it, see KeepInvalidValidity.
 func (s *Store) UpdateQualificationType(ctx context.Context, id string, change func(in *QualificationTypeInput) error) (QualificationType, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		t, err := scanQualType(w.QueryRowContext(ctx, qualTypeSelect+` AND id = ?`, id))
 		if err != nil {
 			return err
 		}
-		stored := QualificationTypeInput{Name: t.Name, ValidityMonths: t.ValidityMonths, InspectionOnly: t.InspectionOnly}
+		stored := QualificationTypeInput{Name: t.Name, ValidityMonths: t.ValidityMonths, InspectionOnly: t.InspectionOnly,
+			KeepInvalidValidity: t.ValidityInvalid}
 		in := stored
 		if err := change(&in); err != nil {
 			return err
@@ -155,7 +172,13 @@ func (s *Store) UpdateQualificationType(ctx context.Context, id string, change f
 		}
 		// Only what change changed: an unreadable value is not written back.
 		before, set := qualTypeColumns(stored), qualTypeColumns(in)
-		maps.DeleteFunc(set, func(col string, v any) bool { return v == before[col] })
+		if stored.KeepInvalidValidity && !in.KeepInvalidValidity {
+			delete(before, "validity_months") // nil there does not mean unlimited
+		}
+		maps.DeleteFunc(set, func(col string, v any) bool {
+			old, known := before[col]
+			return known && v == old
+		})
 		return affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
@@ -194,8 +217,8 @@ func (s *Store) CreateQualification(ctx context.Context, memberID string, in Qua
 			return err
 		}
 		expiry := in.ExpiryDate
-		if expiry == nil && typ.validityUnreadable {
-			return errors.New("the validity of the qualification type cannot be read")
+		if expiry == nil && typ.ValidityInvalid {
+			return ErrExpiryDateRequired
 		}
 		if expiry == nil && typ.ValidityMonths != nil {
 			e := in.IssuedDate.AddDate(0, *typ.ValidityMonths, 0)

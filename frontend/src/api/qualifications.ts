@@ -6,7 +6,10 @@ export type QualificationStatus = 'valid' | 'expiring' | 'expired';
 export interface QualificationType {
     id: string;
     name: string;
+    /** Missing means unlimited, unless validityInvalid is set. */
     validityMonths?: number;
+    /** Another device stored a validity that cannot be used. */
+    validityInvalid: boolean;
     /** Only the inspection date is stored (police clearance certificate). */
     inspectionOnly: boolean;
 }
@@ -26,7 +29,7 @@ export async function fetchQualificationTypes(): Promise<QualificationType[]> {
 }
 
 /** The writable fields of a type; a validity of null means unlimited. */
-export type QualificationTypeInput = Omit<QualificationType, 'id' | 'validityMonths'> & { validityMonths: number | null };
+export type QualificationTypeInput = Omit<QualificationType, 'id' | 'validityMonths' | 'validityInvalid'> & { validityMonths: number | null };
 
 export async function createQualificationType(data: QualificationTypeInput): Promise<QualificationType> {
     return (await api.post<QualificationType>('/qualification-types', data)).data;

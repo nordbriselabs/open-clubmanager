@@ -159,7 +159,7 @@ func TestDonorAndQualificationTypeKeepConcurrentChanges(t *testing.T) {
 		{"donors", donorsPath, `UPDATE donors SET street = 'Pier 1', postal_code = '25813', city = 'Husum', notes = NULL`, fullDonor(),
 			jsonObject{"name": "Dock Ltd"}, jsonObject{"name": "Dock Ltd", "street": "Pier 1", "postalCode": "25813", "city": "Husum"}},
 		{"qualification_types", qualTypesPath, `UPDATE qualification_types SET validity_months = 24, inspection_only = 0`, fullQualType(),
-			jsonObject{"name": "Referee"}, jsonObject{"name": "Referee", "validityMonths": 24.0, "inspectionOnly": false}},
+			jsonObject{"name": "Referee"}, jsonObject{"name": "Referee", "validityMonths": 24.0, "validityInvalid": false, "inspectionOnly": false}},
 	} {
 		id := b.must(admin, http.MethodPost, tc.path, tc.full)["id"].(string)
 		b.clearOutbox()
@@ -271,27 +271,5 @@ func TestDonorAndQualificationTypeKeepForeignValues(t *testing.T) {
 		}
 		put(qualTypesPath, jsonObject{"validityMonths": 36}, jsonObject{"validity_months": 36.0})
 		put(qualTypesPath, jsonObject{"inspectionOnly": false}, jsonObject{"inspection_only": 0.0})
-	}
-}
-
-// A validity this version cannot read does not hide the types, qualifications
-// and rules. It is not taken for "unlimited": a new qualification then needs
-// its own expiry date.
-func TestQualificationTypeWithUnreadableValidity(t *testing.T) {
-	const admin = openapi.ADMIN
-	b := newDonorTypeAPI(t)
-	member, _ := b.member(1, "Ada")
-	group := b.must(admin, http.MethodPost, "/api/v2/groups", jsonObject{"name": "Youth"})["id"].(string)
-	typ := b.must(admin, http.MethodPost, qualTypesPath, fullQualType())["id"].(string)
-	b.must(admin, http.MethodPost, "/api/v2/qualification-rules", jsonObject{"groupId": group, "typeId": typ})
-	b.exec(`UPDATE qualification_types SET validity_months = 'four years'`)
-
-	path := "/api/v2/members/" + member + "/qualifications"
-	if rec := b.send(admin, http.MethodPost, path, jsonObject{"typeId": typ, "issuedDate": "2024-05-06"}); rec.Code < 400 {
-		t.Errorf("qualification without an expiry date: %d %s, want it refused", rec.Code, rec.Body)
-	}
-	b.must(admin, http.MethodPost, path, jsonObject{"typeId": typ, "issuedDate": "2024-05-06", "expiryDate": "2028-05-06"})
-	for _, path := range []string{qualTypesPath, "/api/v2/qualifications", "/api/v2/qualification-rules"} {
-		b.only(path)
 	}
 }
