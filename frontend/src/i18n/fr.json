@@ -314,7 +314,11 @@
         "import": "Importer",
         "back": "Retour",
         "next": "Suivant",
-        "close": "Fermer"
+        "close": "Fermer",
+        "retry": "Réessayer"
+    },
+    "memberPicker": {
+        "loadFailed": "Impossible de charger la liste des membres. Vos saisies et ce qui est déjà enregistré sont conservés."
     },
     "entities": {
         "edit": "Modifier",
@@ -326,7 +330,6 @@
             "noMembers": "Aucun membre trouvé.",
             "selected": "{{count}} membre(s) sélectionné(s)",
             "loadFailed": "Impossible de charger les membres et leurs attributions.",
-            "retry": "Réessayer",
             "saveFailed": "Impossible d'enregistrer les attributions. Votre sélection est conservée."
         },
         "groups": {
@@ -1143,6 +1146,7 @@
             "reload": "Charger l’état actuel"
         },
         "bankForbidden": "Rien n'a été enregistré. Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes, ou ajouter des membres ou changer le payeur principal tant qu'elles sont communes.",
+        "bankForbiddenInClub": "Rien n'a été enregistré. Seul un compte ayant le rôle « Administrateur » ou « Trésorier » peut activer les coordonnées bancaires communes, ou ajouter des membres ou changer le payeur principal tant qu'elles sont communes, et uniquement sur un appareil ayant le rôle « {{role}} ».",
         "bankReadOnlyDevice": "Rien n'a été enregistré. La modification concerne des coordonnées bancaires, et cet appareil n'est pas autorisé à les modifier.",
         "payerHelp": "Paie les cotisations de tout le foyer (prélèvement, rapprochement des paiements).",
         "noPayer": "Aucun payeur principal",

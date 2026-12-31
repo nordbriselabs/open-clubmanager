@@ -53,6 +53,9 @@ The message can also appear later, when the service no longer answers. What you 
 ??? question "How do I back up my data?"
     Via **Settings → Data Backup → Back up now**. See [Backup](../funktionen/einstellungen.md#backup).
 
+??? question "\"The member list could not be loaded\": what should I do?"
+    The message appears where you choose members, for example for households, tasks or donations. Click **Try again**. Your entries stay in place, and nothing that is already saved is lost.
+
 ## Collaboration
 
 ??? question "I don't see my colleague's changes."

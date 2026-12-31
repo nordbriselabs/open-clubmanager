@@ -28,7 +28,8 @@ import {
     ResolutionOutcome,
     suggestOutcome,
 } from '../../api/assemblies';
-import { fetchMembers } from '../../api/members';
+import LoadError from '../../components/common/LoadError';
+import { useMembers } from '../../hooks/useMembers';
 import { fetchRoleMembers, fetchRoles } from '../../api/roles';
 import { Member, MemberSummary, Role } from '../../api/types';
 
@@ -212,12 +213,11 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
     const [roleId, setRoleId] = useState(stored?.roleId ?? '');
     const [memberId, setMemberId] = useState(stored?.memberId ?? '');
     const [roles, setRoles] = useState<Role[]>([]);
-    const [members, setMembers] = useState<Member[]>([]);
+    const { members, loaded } = useMembers();
 
     useEffect(() => {
         let current = true;
         fetchRoles().then((r) => { if (current) setRoles(r); }).catch(() => undefined);
-        fetchMembers().then((m) => { if (current) setMembers(m); }).catch(() => undefined);
         return () => { current = false; };
     }, []);
 
@@ -274,6 +274,7 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
                             <Autocomplete options={roles} value={roles.find((r) => r.id === roleId) ?? null}
                                           onChange={(_e, v) => setRoleId(v?.id ?? '')} getOptionLabel={(r) => r.name}
                                           renderInput={(p) => <TextField {...p} required label={t('assemblies.elections.role')} />} />
+                            <LoadError loaded={loaded} message={t('memberPicker.loadFailed')} />
                             <Autocomplete options={members} value={members.find((m) => m.id === memberId) ?? null}
                                           onChange={(_e, v) => setMemberId(v?.id ?? '')} getOptionLabel={memberLabel}
                                           renderInput={(p) => <TextField {...p} required label={t('assemblies.elections.member')} />} />

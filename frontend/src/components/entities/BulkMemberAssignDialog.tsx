@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { MemberSummary } from "../../api/types";
 import { fetchMembers } from "../../api/members";
 import { useLoad } from "../../hooks/useLoad";
+import LoadError from "../common/LoadError";
 
 type BulkMemberAssignDialogProps = {
     entityId: string;
@@ -142,16 +143,7 @@ export function BulkMemberAssignDialog({
                         <CircularProgress size={32} />
                     </Box>
                 ) : loaded.status === "failed" ? (
-                    <Alert
-                        severity="error"
-                        action={
-                            <Button color="inherit" size="small" onClick={loaded.retry}>
-                                {t("entities.assignMembers.retry")}
-                            </Button>
-                        }
-                    >
-                        {t("entities.assignMembers.loadFailed")}
-                    </Alert>
+                    <LoadError loaded={loaded} message={t("entities.assignMembers.loadFailed")} />
                 ) : filteredMembers.length === 0 ? (
                     <Typography color="text.secondary" py={2} textAlign="center">
                         {t("entities.assignMembers.noMembers")}
