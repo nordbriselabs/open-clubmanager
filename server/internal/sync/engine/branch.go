@@ -99,6 +99,9 @@ type segmentCheck struct {
 	cause voidCause
 	// badValue: it is invalid for a value its table refuses (rule 9).
 	badValue bool
+	// later: it names an ACL version beyond the head. It does not count now, but
+	// whether it is valid is not known.
+	later bool
 	// prev is the hash its header names for the segment before it, or "".
 	prev string
 	// clockEpoch of the scope in the ACL version it names, and that version, when
@@ -106,6 +109,9 @@ type segmentCheck struct {
 	clockEpoch uint64
 	named      namedVersion
 }
+
+// refused reports whether the segment is invalid for good under the head.
+func (c *segmentCheck) refused() bool { return !c.valid && !c.void && !c.later }
 
 // checkSegment verifies the segment r under chain. It returns false when
 // that is not possible now: the file is missing, is another one, or its key
@@ -116,10 +122,17 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 	if e.checked == nil || e.checkedHead != head.Sum {
 		e.checked, e.checkedHead = map[segmentRef]segmentCheck{}, head.Sum
 	}
-	if c, ok := e.checked[r]; ok {
-		if c.void {
-			e.foundVoid(r.device, r.scope, r.seq) // it may not be recorded yet
+	// Also when it comes from the cache: it may not be recorded yet.
+	note := func(c segmentCheck) {
+		switch {
+		case c.void:
+			e.noteFind(r.device, r.scope, r.seq, findVoid)
+		case c.refused():
+			e.noteFind(r.device, r.scope, r.seq, findInvalid)
 		}
+	}
+	if c, ok := e.checked[r]; ok {
+		note(c)
 		return c, true, nil
 	}
 	raw, err := e.segmentFile(ctx, r)
@@ -138,7 +151,8 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 			}
 			// A version beyond the selected chain was accepted on a lost
 			// branch only; verify would wait for it.
-			if h.ACLVersion <= head.ACL.Version && (r.seq == 1) == (h.Prev == nil) {
+			res.later = h.ACLVersion > head.ACL.Version
+			if !res.later && (r.seq == 1) == (h.Prev == nil) {
 				c, err := e.verify(ctx, chain, r.device, r.scope, r.seq, res.prev, raw)
 				if err != nil {
 					return segmentCheck{}, false, err
@@ -155,6 +169,7 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 		}
 	}
 	e.checked[r] = res
+	note(res)
 	return res, true, nil
 }
 
@@ -181,6 +196,9 @@ type streamCheck struct {
 	invalid uint64
 	// badValue: the segment at invalid fails for a value only.
 	badValue bool
+	// refused are the invalid segments read, without those that only name an ACL
+	// version beyond the head (segmentCheck.later).
+	refused []uint64
 	// counts is the last segment before invalid that counts, as far as known:
 	// below the last one read it is not certain.
 	counts target
@@ -219,6 +237,9 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 			}
 		default:
 			out.invalid, out.badValue, out.counts, out.voids = seq, c.badValue, before, nil
+			if c.refused() {
+				out.refused = append(out.refused, seq)
+			}
 		}
 		hash = c.prev
 	}
@@ -247,14 +268,14 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 // Other rules apply to a snapshot that shall be the base of such a replay
 // (snapUse). For one that is used, b.accepted says why.
 //
-// Void segments it finds below this device's own base are recorded
-// (rememberBaseVoids).
+// Void and invalid segments it finds below this device's own base are recorded
+// (rememberBaseFinds).
 func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base, use snapUse) (snapIssue, error) {
 	issue, err := e.judgeSnapshot(ctx, chain, b, use)
 	if err != nil {
 		return snapInvalid, err
 	}
-	if err := e.rememberBaseVoids(ctx, chain, b.hdr.Scope); err != nil {
+	if err := e.rememberBaseFinds(ctx, chain, b.hdr.Scope); err != nil {
 		return snapInvalid, err
 	}
 	return issue, nil
@@ -273,6 +294,10 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	}
 	cv, err := e.coveredVoids(ctx, chain, h, forked || use.s0 || use.own != nil)
 	if err != nil || cv.invalid {
+		return snapInvalid, err
+	}
+	// Only as S0: a rebuild may still use the base (withOwnBase).
+	if covers, err := e.coversInvalid(ctx, h, b.hash, cv); err != nil || (covers && use.own != nil) {
 		return snapInvalid, err
 	}
 	var omits map[string]uint64

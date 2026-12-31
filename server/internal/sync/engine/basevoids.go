@@ -16,68 +16,123 @@ import (
 )
 
 // A device reads the segments its own base covers only to check a snapshot.
-// If one of them is void, the base is no proof any more (replayFromOwnBase).
-// That must not depend on the file, which anybody with access to the folder can
-// delete, nor on the caches of the engine, which end with it and with every new
-// ACL version. So such a segment is recorded in sync_void_runs like one that
-// pull passes over (§15.1, ADR 0010 section 4).
+// If one of them is void or invalid, the base is no proof any more
+// (replayFromOwnBase). That must not depend on the file, which anybody with
+// access to the folder can delete, nor on the caches of the engine, which end
+// with it and with every new ACL version. So the find is recorded (§15.1, ADR
+// 0010 section 4): a void segment in sync_void_runs like one that pull passes
+// over, an invalid one in sync_base_invalid (migration 64), as no stream passes
+// over it. The latter has no other effect than on the base as S0.
 
-// foundVoid remembers that verify found segment seq of device's stream of scope
-// s void, until rememberBaseVoids looked at it.
-func (e *Engine) foundVoid(device string, s db.Scope, seq uint64) {
+// find is what a check found about a segment that may lie below the base.
+type find int
+
+const (
+	findVoid find = iota + 1
+	// findInvalid: refused for good, not only for now (segmentCheck.later).
+	findInvalid
+	// findOther: neither, although sync_base_invalid holds it.
+	findOther
+)
+
+// noteFind keeps what a check found about segment seq of device's stream of
+// scope s, until rememberBaseFinds looked at it. It only says where to look: that
+// one follows the hash chain of the base and decides.
+func (e *Engine) noteFind(device string, s db.Scope, seq uint64, f find) {
 	if e.found == nil {
-		e.found = map[db.Scope]map[string]map[uint64]bool{}
+		e.found = map[db.Scope]map[string]map[uint64]find{}
 	}
 	if e.found[s] == nil {
-		e.found[s] = map[string]map[uint64]bool{}
+		e.found[s] = map[string]map[uint64]find{}
 	}
 	if e.found[s][device] == nil {
-		e.found[s][device] = map[uint64]bool{}
+		e.found[s][device] = map[uint64]find{}
 	}
-	e.found[s][device][seq] = true
+	e.found[s][device][seq] = f
 }
 
-// rememberBaseVoids records the void segments found in scope s that this
-// device's own base covers and that are not recorded yet. Only what the hash
-// chain links to the frontiers of the base counts: another snapshot may name
-// another segment at the same seq. Own streams are left to settleOwn. What
-// cannot be decided now, because a file is missing or cannot be read or the
-// accepted ACL changed, is looked at again the next time.
-func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s db.Scope) error {
+// foundVoid notes that verify found the segment void.
+func (e *Engine) foundVoid(device string, s db.Scope, seq uint64) {
+	e.noteFind(device, s, seq, findVoid)
+}
+
+// rememberBaseFinds records the void and the invalid segments found in scope s
+// that this device's own base covers and that are not recorded yet, and drops
+// the record of an invalid one that is not invalid under chain (after a change
+// of branch). Only what the hash chain links to the frontiers of the base
+// counts: another snapshot may name another segment at the same seq. Void
+// segments of own streams are left to settleOwn. What cannot be decided now,
+// because a file is missing or cannot be read or the accepted ACL changed, is
+// looked at again the next time.
+func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s db.Scope) error {
 	if len(e.found[s]) == 0 {
 		return nil
 	}
-	streams, err := e.baseStreams(ctx, s)
-	if err != nil || streams == nil {
+	var path, hash string
+	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	runs, err := voidRuns(ctx, e.DB, s)
 	if err != nil {
 		return err
 	}
+	invalid, err := e.baseInvalid(ctx, s, hash)
+	if err != nil {
+		return err
+	}
+	// Most finds are recorded already: then the file of the base is not read.
+	e.dropFinds(s, func(d string, seq uint64, f find) bool {
+		recorded := slices.Contains(invalid[d], seq)
+		switch f {
+		case findVoid:
+			held := slices.ContainsFunc(runs, func(r voidRun) bool { return r.device == d && r.holds(seq) })
+			return (held || d == e.self()) && !recorded
+		case findInvalid:
+			return recorded
+		}
+		return !recorded
+	})
+	if len(e.found[s]) == 0 {
+		return nil
+	}
+	streams, err := e.baseStreams(ctx, path, hash)
+	if err != nil || streams == nil {
+		return err
+	}
+	e.dropFinds(s, func(d string, seq uint64, _ find) bool { return seq > streams[d].Seq })
+
 	voids := map[string][]voidSegment{}
-	var known []string // devices whose stream below the base could be read in full
-	for d, seqs := range e.found[s] {
+	add, drop := map[string][]uint64{}, map[string][]uint64{} // of sync_base_invalid
+	var known []string                                        // devices whose stream below the base could be read in full
+	for _, d := range slices.Sorted(maps.Keys(e.found[s])) {
 		fr := streams[d]
-		unknown := func(seq uint64) bool {
-			return seq <= fr.Seq && !slices.ContainsFunc(runs, func(r voidRun) bool { return r.device == d && r.holds(seq) })
-		}
-		if d == e.self() || !slices.ContainsFunc(slices.Collect(maps.Keys(seqs)), unknown) {
-			delete(e.found[s], d)
-			continue
-		}
 		c, err := e.checkStream(ctx, chain, s, d, fr.Seq, frontierHash(fr), 0, nil)
 		if err != nil {
 			return err
 		}
-		if len(c.voids) > 0 {
+		if len(c.voids) > 0 && d != e.self() {
 			voids[d] = c.voids
 		}
-		if c.known {
-			known = append(known, d)
+		for _, seq := range c.refused {
+			if !slices.Contains(invalid[d], seq) {
+				add[d] = append(add[d], seq)
+			}
+		}
+		if !c.known {
+			continue
+		}
+		known = append(known, d)
+		for _, seq := range invalid[d] {
+			if !slices.Contains(c.refused, seq) {
+				drop[d] = append(drop[d], seq)
+			}
 		}
 	}
-	if len(voids) > 0 {
+	if len(voids)+len(add)+len(drop) > 0 {
 		saved := false
 		if err := e.inTx(ctx, func(tx *sql.Tx) error {
 			if ok, err := onHead(ctx, tx, chain[len(chain)-1].Hash()); err != nil || !ok {
@@ -88,11 +143,25 @@ func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s 
 					return err
 				}
 			}
+			for q, refs := range map[string]map[string][]uint64{
+				`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`: add,
+				`DELETE FROM sync_base_invalid WHERE scope = ? AND base_hash = ? AND device_id = ? AND seq = ?`:               drop,
+			} {
+				for d, seqs := range refs {
+					for _, seq := range seqs {
+						if _, err := tx.ExecContext(ctx, q, s, hash, d, seq); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			saved = true
 			return nil
 		}); err != nil || !saved {
 			return err
 		}
+	}
+	if len(voids) > 0 {
 		if err := e.explainVoids(ctx, chain); err != nil {
 			return err
 		}
@@ -105,17 +174,62 @@ func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s 
 	return nil
 }
 
-// baseStreams returns the frontiers of the snapshot scope s started from, or
-// nil without one or if its file cannot be read now.
-func (e *Engine) baseStreams(ctx context.Context, s db.Scope) (map[string]segment.Frontier, error) {
-	var path, hash string
-	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+// dropFinds forgets the noted finds of scope s that done reports true for.
+func (e *Engine) dropFinds(s db.Scope, done func(device string, seq uint64, f find) bool) {
+	for d, finds := range e.found[s] {
+		maps.DeleteFunc(finds, func(seq uint64, f find) bool { return done(d, seq, f) })
+		if len(finds) == 0 {
+			delete(e.found[s], d)
+		}
 	}
+}
+
+// baseInvalid returns, by device, the segments recorded as invalid below the
+// snapshot of scope s with the complete-file hash.
+func (e *Engine) baseInvalid(ctx context.Context, s db.Scope, hash string) (map[string][]uint64, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT device_id, seq FROM sync_base_invalid WHERE scope = ? AND base_hash = ? ORDER BY device_id, seq`, s, hash)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
+	out := map[string][]uint64{}
+	for rows.Next() {
+		var d string
+		var seq uint64
+		if err := rows.Scan(&d, &seq); err != nil {
+			return nil, err
+		}
+		out[d] = append(out[d], seq)
+	}
+	return out, rows.Err()
+}
+
+// coversInvalid reports whether the snapshot with header h and the given
+// complete-file hash covers a segment recorded as invalid, which it can only be
+// if the scope started from it. cv is what coveredVoids found. A stream read in
+// full without an invalid segment decides against its record: that is from
+// another branch of the ACL then, and rememberBaseFinds drops it.
+func (e *Engine) coversInvalid(ctx context.Context, h *segment.SnapshotHeader, hash string, cv voidCover) (bool, error) {
+	invalid, err := e.baseInvalid(ctx, h.Scope, hash)
+	if err != nil {
+		return false, err
+	}
+	covers := false
+	for d, seqs := range invalid {
+		if _, read := cv.named[d]; !read {
+			covers = true
+			continue
+		}
+		for _, seq := range seqs {
+			e.noteFind(d, h.Scope, seq, findOther)
+		}
+	}
+	return covers, nil
+}
+
+// baseStreams returns the frontiers of the snapshot at path with the given
+// complete-file hash, or nil if that file cannot be read now.
+func (e *Engine) baseStreams(ctx context.Context, path, hash string) (map[string]segment.Frontier, error) {
 	raw, err := e.Tr.Get(ctx, path)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return nil, ctx.Err()

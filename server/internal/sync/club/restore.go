@@ -90,6 +90,9 @@ type RestoreMarks struct {
 	Branches []markBranch `json:"acl_branches,omitempty"`
 	// Voids are the recorded runs of void segments (sync_void_runs, §13.2).
 	Voids []markVoid `json:"void_runs,omitempty"`
+	// BaseInvalid are the invalid segments found below the bases of the scopes
+	// (sync_base_invalid, §15.1).
+	BaseInvalid []markBaseInvalid `json:"base_invalid,omitempty"`
 	// Undone are the final erasures that did not count (sync_undone_purges, §8.3).
 	Undone []markUndone `json:"undone_purges,omitempty"`
 
@@ -196,6 +199,14 @@ type markVoid struct {
 	LastHash    string `json:"last_hash"`
 	Causes      string `json:"causes"`
 	ChainBroken bool   `json:"chain_broken,omitempty"`
+}
+
+// markBaseInvalid is a row of sync_base_invalid.
+type markBaseInvalid struct {
+	Scope    string `json:"scope"`
+	BaseHash string `json:"base_hash"`
+	DeviceID string `json:"device_id"`
+	Seq      uint64 `json:"seq"`
 }
 
 // markUndone is a row of sync_undone_purges.
@@ -393,6 +404,16 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 			return nil
 		}); err != nil {
 		return nil, "", fmt.Errorf("club: read void segments: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT scope, base_hash, device_id, seq FROM sync_base_invalid ORDER BY scope, base_hash, device_id, seq`, func(r scanner) error {
+		var b markBaseInvalid
+		if err := r.Scan(&b.Scope, &b.BaseHash, &b.DeviceID, &b.Seq); err != nil {
+			return err
+		}
+		m.BaseInvalid = append(m.BaseInvalid, b)
+		return nil
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read invalid segments below the bases: %w", err)
 	}
 	if m.Undone, err = readUndone(ctx, q); err != nil {
 		return nil, "", err
@@ -773,6 +794,20 @@ func applyVoids(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
 	return nil
 }
 
+// applyBaseInvalid keeps the invalid segments found below a base (§15.1) of both
+// databases. Each names its base by hash, so it says nothing about another one
+// the restored scope may have started from.
+func applyBaseInvalid(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	for _, b := range trusted.BaseInvalid {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			b.Scope, b.BaseHash, b.DeviceID, b.Seq); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyUndone keeps the final erasures noted as not counting (§8.3) of both
 // databases: a deletion to repeat is named until that is done, and an own erasure
 // noted in one of them is never sent, also if the backup still holds it. So are the
@@ -846,6 +881,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		return err
 	}
 	if err := applyVoids(ctx, tx, trusted); err != nil {
+		return err
+	}
+	if err := applyBaseInvalid(ctx, tx, trusted); err != nil {
 		return err
 	}
 	if err := applyUndone(ctx, tx, trusted); err != nil {

@@ -77,8 +77,9 @@ func (c *voidClub) path(seq int) string {
 }
 
 // write adds w's next segments, one per letter: "c" counts, if w may write,
-// and "v" names ACL version 1, in which w has no rights. The segment at seq n
-// creates member mn with number n.
+// "v" names ACL version 1, in which w has no rights, "l" a version nobody has
+// yet, and "x" is invalid: signed and chained, but its content is no list of
+// changes. The segment at seq n creates member mn with number n.
 func (c *voidClub) write(kinds string) {
 	c.t.Helper()
 	for _, k := range kinds {
@@ -87,8 +88,13 @@ func (c *voidClub) write(kinds string) {
 		if seq > 1 {
 			cr.prev = &c.hashes[seq-2]
 		}
-		if k == 'v' {
+		switch k {
+		case 'v':
 			cr.aclVersion, cr.epoch = 1, 1
+		case 'l':
+			cr.aclVersion, cr.epoch = 99, 1
+		case 'x':
+			cr.plain = []byte("no changes")
 		}
 		raw := c.w.craft(cr)
 		c.mem.Put(c.path(seq), raw)
