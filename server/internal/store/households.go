@@ -91,6 +91,9 @@ type HouseholdInput struct {
 	// Expected is the VersionToken of the state an update was made for. Creating
 	// a household ignores it.
 	Expected string
+	// ConfirmedIBANs lists the members whose own IBAN the save may replace with
+	// the one of the payer (IBANReplacementError).
+	ConfirmedIBANs []string
 }
 
 // Active reports whether the member has not left the club as of now.
@@ -204,7 +207,10 @@ func queryHouseholds(ctx context.Context, q queryer, id string) ([]Household, er
 
 // CreateHousehold inserts a household with its members. With ShareBank the
 // members take over the bank details of the payer; if readOnly lists
-// members.bank, that fails with ErrReadOnlyScope and nothing is written.
+// members.bank, that fails with ErrReadOnlyScope and nothing is written. When
+// that would replace another IBAN that in.ConfirmedIBANs does not allow to
+// replace, it fails with an *IBANReplacementError. That comes last, so nobody
+// is asked about a save that cannot succeed.
 func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	id := db.NewID()
 	takers := bankTakers(Household{}, in)
@@ -228,9 +234,8 @@ func (s *Store) CreateHousehold(ctx context.Context, in HouseholdInput, readOnly
 // in.Expected: what somebody else changed since would be taken back, and
 // bankTakers would take the difference for a change made on purpose.
 //
-// It copies bank details only as far as bankTakers says so, and like
-// CreateHousehold refuses that with ErrReadOnlyScope when readOnly lists
-// members.bank.
+// It copies bank details only as far as bankTakers says so, and refuses that
+// like CreateHousehold, with ErrReadOnlyScope or an *IBANReplacementError.
 func (s *Store) UpdateHousehold(ctx context.Context, id string, in HouseholdInput, readOnly ...db.Scope) (Household, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		stored, err := loadHousehold(ctx, w.Tx, id)
@@ -353,20 +358,25 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers [
 	if in.PayerID == nil {
 		return nil
 	}
-	return copyPayerBank(w, *in.PayerID, bankTakers, now)
+	return copyPayerBank(w, *in.PayerID, bankTakers, in.ConfirmedIBANs, now)
 }
 
-// copyPayerBank gives the bank details of payer to takers (takeOverBank).
-// Saving a household must not erase bank details: without an IBAN there is no
-// account to take over. A readable mandate date of the payer belongs to their
-// account, so it goes along.
-func copyPayerBank(w *writer, payer string, takers []string, now string) error {
+// copyPayerBank gives the bank details of payer to takers (takeOverBank). It
+// replaces another IBAN only when confirmed allows it (confirmIBANs). Saving a
+// household must not erase bank details: without an IBAN there is no account to
+// take over. A readable mandate date of the payer belongs to their account, so
+// it goes along.
+func copyPayerBank(w *writer, payer string, takers, confirmed []string, now string) error {
 	details, err := liveColumns(w, "member_bank_details", payer, BankColumns...)
 	if err != nil {
 		return err
 	}
-	if canonicalBank(details)["iban"] == nil {
+	iban := canonicalBank(details)["iban"]
+	if iban == nil {
 		return nil
+	}
+	if err := confirmIBANs(w, takers, confirmed, iban); err != nil {
+		return err
 	}
 	for _, t := range takers {
 		own, err := liveColumns(w, "member_bank_details", t, BankColumns...)

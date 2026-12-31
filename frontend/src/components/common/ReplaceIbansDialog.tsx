@@ -15,7 +15,7 @@ export function ReplaceIbansDialog({members, onCancel, onConfirm}: Props) {
     const {t} = useTranslation();
     const id = useId();
     return (
-        <Dialog open onClose={onCancel} maxWidth="sm" fullWidth role="alertdialog"
+        <Dialog open onClose={onCancel} maxWidth="sm" fullWidth slotProps={{paper: {role: "alertdialog"}}}
                 aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}>
             <DialogTitle id={`${id}-title`}>{t("households.replaceIbans.title")}</DialogTitle>
             <DialogContent id={`${id}-text`}>

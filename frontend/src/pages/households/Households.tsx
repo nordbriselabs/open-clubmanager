@@ -24,13 +24,15 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import LoadError from '../../components/common/LoadError';
 import PageHeader from '../../components/common/PageHeader';
+import { ReplaceIbansDialog } from '../../components/common/ReplaceIbansDialog';
 import { useAuth } from '../../context/AuthContext';
 import { useRoleName } from '../../components/collaboration/common';
 import { useCollaboration, usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import { useBankPermission } from '../../hooks/useBankPermission';
 import { useMembers } from '../../hooks/useMembers';
-import { Member, canEditData } from '../../api/types';
+import { replacedIbanMembers } from '../../api/members';
+import { Member, MemberSummary, canEditData } from '../../api/types';
 import {
     createHousehold,
     deleteHousehold,
@@ -237,6 +239,9 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
     const [error, setError] = useState<string | null>(null);
     // The household was changed since it was opened, so saving was refused.
     const [changed, setChanged] = useState(false);
+    // Saving would replace the different IBANs of these members and waits for a
+    // confirmation.
+    const [replacing, setReplacing] = useState<MemberSummary[] | null>(null);
     const { members, loaded } = useMembers();
     const [name, setName] = useState(household.name ?? '');
     const [memberIds, setMemberIds] = useState<string[]>(household.members?.map((m) => m.id) ?? []);
@@ -258,14 +263,19 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
     const inClub = !!status && status.mode !== 'local';
     const boardRole = { role: roleName('board') };
 
-    const save = async () => {
+    const save = async (confirmedIbanMemberIds?: string[]) => {
         setBusy(true);
         setError(null);
         setChanged(false);
+        setReplacing(null);
         try {
-            await onSave({ name: name.trim(), payerId: payerId || undefined, shareAddress, shareBank, memberIds });
+            await onSave({
+                name: name.trim(), payerId: payerId || undefined, shareAddress, shareBank, memberIds, confirmedIbanMemberIds,
+            });
         } catch (e) {
-            if (isHouseholdChanged(e)) setChanged(true);
+            const replaced = replacedIbanMembers(e);
+            if (replaced) setReplacing(replaced);
+            else if (isHouseholdChanged(e)) setChanged(true);
             else setError(t(saveErrorKey(e, inClub), boardRole));
         } finally {
             setBusy(false);
@@ -356,10 +366,14 @@ function HouseholdDialog({ household, onClose, onSave, onReload }: {
             </DialogContent>
             <DialogActions>
                 <Button disabled={busy} onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={busy || !name.trim() || memberIds.length === 0} onClick={save}>
+                <Button variant="contained" disabled={busy || !name.trim() || memberIds.length === 0} onClick={() => save()}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>
+            {replacing && (
+                <ReplaceIbansDialog members={replacing} onCancel={() => setReplacing(null)}
+                                    onConfirm={() => save(replacing.map((m) => m.id))} />
+            )}
         </Dialog>
     );
 }

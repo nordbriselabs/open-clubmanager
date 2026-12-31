@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -354,6 +355,9 @@ func TestHouseholdChangesByBankRight(t *testing.T) {
 				if c.body != nil {
 					b := c.body(f)
 					b["expectedVersionToken"] = f.householdVersion(f.id)
+					if c.taken != nil { // the others must not ask (#882)
+						b["confirmedIbanMemberIds"] = slices.Collect(maps.Keys(c.taken(f)))
+					}
 					body = b
 				}
 				banks, mandates, households := f.banks(), f.mandates(), f.households()
