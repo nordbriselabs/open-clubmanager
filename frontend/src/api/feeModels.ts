@@ -96,12 +96,16 @@ export async function fetchFeeModels(): Promise<FeeModel[]> {
     return (await api.get<FeeModel[]>('/fee-models')).data;
 }
 
-export async function createFeeModel(data: Omit<FeeModel, 'id'>): Promise<FeeModel> {
+/** The writable fields of a fee model; an age limit of null means none. */
+export type FeeModelInput = Omit<FeeModel, 'id' | 'minAge' | 'maxAge'> & { minAge?: number | null; maxAge?: number | null };
+
+export async function createFeeModel(data: FeeModelInput): Promise<FeeModel> {
     return (await api.post<FeeModel>('/fee-models', data)).data;
 }
 
-export async function updateFeeModel(data: FeeModel): Promise<FeeModel> {
-    return (await api.put<FeeModel>(`/fee-models/${encodeURIComponent(data.id)}`, data)).data;
+/** Changes the fields in data and keeps every other one. An age limit of null clears it. */
+export async function updateFeeModel(id: string, data: Partial<FeeModelInput>): Promise<FeeModel> {
+    return (await api.put<FeeModel>(`/fee-models/${encodeURIComponent(id)}`, data)).data;
 }
 
 export async function deleteFeeModel(id: string): Promise<void> {

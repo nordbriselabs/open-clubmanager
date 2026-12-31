@@ -34,6 +34,7 @@ import {
     deleteFeeRun,
     FEE_INTERVALS,
     FeeModel,
+    FeeModelInput,
     FeeRun,
     FeeRunPlan,
     fetchFeeModels,
@@ -49,6 +50,7 @@ import { isFeePaid } from '../../api/finance';
 import { MemberFee } from '../../api/types';
 import CheckedTextField from '../../components/common/CheckedTextField';
 import { useNotification } from '../../context/NotificationContext';
+import { changedFields } from '../../lib/changedFields';
 import { entriesReadable } from '../../lib/entriesReadable';
 
 const money = (n: number) => `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
@@ -117,9 +119,11 @@ function FeeModelDialog({ model, onClose, onSaved }: ModelDialogProps) {
         setSaving(true);
         setError(null);
         try {
-            const data = { name: form.name!.trim(), amount: form.amount!, interval: form.interval!, minAge: form.minAge,
-                maxAge: form.maxAge, proRata: !!form.proRata };
-            if (form.id) await updateFeeModel({ ...data, id: form.id }); else await createFeeModel(data);
+            // null clears an age limit; undefined would be left out of the request and keep it.
+            const data: FeeModelInput = { name: form.name!.trim(), amount: form.amount!, interval: form.interval!,
+                minAge: form.minAge ?? null, maxAge: form.maxAge ?? null, proRata: !!form.proRata };
+            if (model.id) await updateFeeModel(model.id, changedFields<Partial<FeeModelInput>>(model, data));
+            else await createFeeModel(data);
             onSaved();
         } catch (e) {
             const code = isAxiosError(e) ? e.response?.data?.code : undefined;

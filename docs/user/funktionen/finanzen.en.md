@@ -81,7 +81,7 @@ A fee model is one of your club's fee classes, e.g. *adults*, *youth*, *family*,
 | **Minimum / maximum age** | Optional. Models with an age limit are assigned automatically by age (see below). Both limits are inclusive: *maximum age 17* means "up to and including 17". |
 | **Pro rata** | When members join or leave during a period, charge only the months of membership (see [Pro rata](#pro-rata)). |
 
-A changed amount applies to all future billing runs; fees already created stay unchanged.
+A changed amount applies to all future billing runs; fees already created stay unchanged. Editing a model changes only the fields you edited.
 
 ### Which member pays which model?
 

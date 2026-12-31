@@ -96,9 +96,14 @@ func TestUpdateKeepsConcurrentChanges(t *testing.T) {
 		},
 			`UPDATE inventory_loans SET loaned_at = '2024-06-07T00:00:00.000Z', due_date = '2024-06-07T00:00:00.000Z', returned_at = '2024-06-07T00:00:00.000Z'`,
 			jsonObject{"notes": "Late"}, jsonObject{"loanedAt": later, "dueDate": later, "returnedAt": later}},
+		{"fee model", feeModelsPath, func(b *memberBankAPI) string {
+			return create(b, feeModelsPath, jsonObject{"name": "Youth", "amount": 12, "interval": "yearly", "maxAge": 17})
+		},
+			`UPDATE fee_models SET amount_cents = 1500, interval = 'monthly', min_age = 6, max_age = 18, pro_rata = 1`,
+			jsonObject{"name": "Children"}, jsonObject{"amount": 15.0, "interval": "monthly", "minAge": 6.0, "maxAge": 18.0, "proRata": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newMemberBankAPI(t, true)
+			b := newFeeModelAPI(t)
 			path := tc.path + "/" + tc.create(b)
 			b.clearOutbox()
 			if rec := b.putDuring(tc.change, path, tc.body); rec.Code != http.StatusOK {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -133,33 +132,72 @@ func (a *API) ListFeeModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func decodeFeeModel(w http.ResponseWriter, r *http.Request) (fees.Model, bool) {
-	var req feeModelJSON
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		badRequest(w, "invalid request body")
-		return fees.Model{}, false
+// feeModelRequest creates or changes a fee model: a missing field keeps the
+// value the model has, null clears an age limit.
+type feeModelRequest struct {
+	Name     optional[string]  `json:"name"`
+	Amount   optional[float64] `json:"amount"`
+	Interval optional[string]  `json:"interval"`
+	MinAge   optional[int]     `json:"minAge"`
+	MaxAge   optional[int]     `json:"maxAge"`
+	ProRata  optional[bool]    `json:"proRata"`
+}
+
+// apply changes the fields of the request in m and checks the result.
+func (req feeModelRequest) apply(m *fees.Model) error {
+	setText(&m.Name, req.Name)
+	if req.Amount.Set {
+		m.AmountCents = 0
+		if req.Amount.Value != nil {
+			m.AmountCents = db.ToCents(*req.Amount.Value)
+		}
 	}
-	m := fees.Model{Name: strings.TrimSpace(req.Name), AmountCents: db.ToCents(req.Amount),
-		Interval: fees.Interval(req.Interval), MinAge: req.MinAge, MaxAge: req.MaxAge, ProRata: req.ProRata}
+	if req.Interval.Set {
+		m.Interval = ""
+		if req.Interval.Value != nil {
+			m.Interval = fees.Interval(*req.Interval.Value)
+		}
+	}
+	if req.MinAge.Set {
+		m.MinAge = req.MinAge.Value
+	}
+	if req.MaxAge.Set {
+		m.MaxAge = req.MaxAge.Value
+	}
+	if req.ProRata.Set {
+		m.ProRata = req.ProRata.Value != nil && *req.ProRata.Value
+	}
 	validAge := func(v *int) bool { return v == nil || (*v >= 0 && *v <= 150) }
 	switch {
 	case m.Name == "" || len(m.Name) > 100:
-		badRequest(w, "name is required (at most 100 characters)")
+		return settingsError("name is required (at most 100 characters)")
 	case m.AmountCents <= 0 || m.AmountCents > 100_000_00:
-		badRequest(w, "amount must be greater than 0 and at most 100000")
+		return settingsError("amount must be greater than 0 and at most 100000")
 	case !m.Interval.Valid():
-		badRequest(w, "interval must be yearly, half_yearly, quarterly or monthly")
+		return settingsError("interval must be yearly, half_yearly, quarterly or monthly")
 	case !validAge(m.MinAge) || !validAge(m.MaxAge):
-		badRequest(w, "minAge and maxAge must be between 0 and 150")
+		return settingsError("minAge and maxAge must be between 0 and 150")
 	case m.MinAge != nil && m.MaxAge != nil && *m.MinAge > *m.MaxAge:
-		badRequest(w, "minAge must not be greater than maxAge")
-	default:
-		return m, true
+		return settingsError("minAge must not be greater than maxAge")
 	}
-	return fees.Model{}, false
+	return nil
+}
+
+func decodeFeeModel(w http.ResponseWriter, r *http.Request) (feeModelRequest, bool) {
+	var req feeModelRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		badRequest(w, "invalid request body")
+		return req, false
+	}
+	return req, true
 }
 
 func writeFeeModelError(w http.ResponseWriter, err error, notFound, failure string) {
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		code := "FEE_MODEL_NAME_TAKEN"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "a fee model with this name already exists"})
@@ -174,8 +212,13 @@ func (a *API) CreateFeeModel(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.financeAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeFeeModel(w, r)
+	req, ok := decodeFeeModel(w, r)
 	if !ok {
+		return
+	}
+	var in fees.Model
+	if err := req.apply(&in); err != nil {
+		writeFeeModelError(w, err, "", "failed to create fee model")
 		return
 	}
 	m, err := st.CreateFeeModel(r.Context(), in)
@@ -187,18 +230,19 @@ func (a *API) CreateFeeModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toFeeModelJSON(m))
 }
 
-// UpdateFeeModel: PUT /api/v2/fee-models/{id}.
+// UpdateFeeModel: PUT /api/v2/fee-models/{id} changes the fields of the
+// request (feeModelRequest) and answers the stored model.
 func (a *API) UpdateFeeModel(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.financeAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeFeeModel(w, r)
+	req, ok := decodeFeeModel(w, r)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	m, err := st.UpdateFeeModel(r.Context(), id, in)
+	m, err := st.UpdateFeeModel(r.Context(), id, req.apply)
 	if err != nil {
 		writeFeeModelError(w, err, "fee model not found", "failed to update fee model")
 		return
