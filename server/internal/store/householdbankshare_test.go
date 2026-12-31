@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -170,30 +171,34 @@ func TestUpdateMemberSharesChangedIBANWithAll(t *testing.T) {
 }
 
 // A mandate date the app cannot read is no date to pass on, and only a readable
-// one replaces it. Taking over the payer's account and sharing a changed one
-// follow the same rule (#650).
+// one replaces it (#650). A member that gets another IBAN does not keep the
+// date of the account it had: it gets the one of the payer, or the one entered
+// together with a changed IBAN, or none (#880).
 func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 	const (
 		day      = "2024-05-01T00:00:00.000Z"
 		otherDay = "2022-02-02T00:00:00.000Z"
+		newDay   = "2026-06-01T00:00:00.000Z"
 	)
 	forUnreadableDates(t, func(t *testing.T, text string) {
 		for _, c := range []struct {
 			name         string
 			source, dest string // mandate dates before
-			want         string // mandate date of dest after, "" for none
+			// Mandate date of dest, "" for none, after the household was saved
+			// and after the source got another IBAN with the same date.
+			saved, changed string
 		}{
-			{"unreadable, other readable", text, day, day},
-			{"unreadable, other has none", text, "", ""},
-			{"unreadable, other unreadable too", text, "1.1.21", "1.1.21"},
-			{"none, other unreadable", "", text, text},
-			{"readable, other unreadable", day, text, day},
-			{"readable, other readable", day, otherDay, day},
-			{"none, other readable", "", otherDay, ""},
+			{"unreadable, other readable", text, day, "", ""},
+			{"unreadable, other has none", text, "", "", ""},
+			{"unreadable, other unreadable too", text, "1.1.21", "1.1.21", "1.1.21"},
+			{"none, other unreadable", "", text, text, text},
+			{"readable, other unreadable", day, text, day, text},
+			{"readable, other readable", day, otherDay, day, ""},
+			{"none, other readable", "", otherDay, "", ""},
 		} {
-			check := func(t *testing.T, conn *sql.DB, id, iban string) {
+			check := func(t *testing.T, conn *sql.DB, id, iban, mandate string) {
 				t.Helper()
-				want := c.want
+				want := mandate
 				if want == "" {
 					want = "-"
 				}
@@ -201,7 +206,7 @@ func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 					t.Errorf("bank details = %s, want IBAN %s and mandate date %s", got, iban, want)
 				}
 				for _, set := range bankOps(t, conn, id) {
-					if _, ok := set["sepa_mandate_date"]; ok && c.want == c.dest {
+					if _, ok := set["sepa_mandate_date"]; ok && mandate == c.dest {
 						t.Errorf("change %v recorded for a mandate date that stays", set)
 					}
 				}
@@ -216,7 +221,7 @@ func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 					MemberIDs: []string{a.ID, b.ID}}); err != nil {
 					t.Fatal(err)
 				}
-				check(t, conn, b.ID, ibanShared)
+				check(t, conn, b.ID, ibanShared, c.saved)
 			})
 			t.Run("IBAN changed/"+c.name, func(t *testing.T) {
 				s, conn := newTestStore(t)
@@ -228,7 +233,16 @@ func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 				if _, err := s.UpdateMember(context.Background(), a.ID, in); err != nil {
 					t.Fatal(err)
 				}
-				check(t, conn, b.ID, ibanNew)
+				check(t, conn, b.ID, ibanNew, c.changed)
+			})
+			t.Run("IBAN and date changed/"+c.name, func(t *testing.T) {
+				s, conn := newTestStore(t)
+				a, b, in := bankPair(t, s, conn, source, dest, c.source, c.dest, true)
+				in.Bank.IBAN, in.Bank.SEPAMandateDate = ptr(ibanNew), date("2026-06-01")
+				if _, err := s.UpdateMember(context.Background(), a.ID, in); err != nil {
+					t.Fatal(err)
+				}
+				check(t, conn, b.ID, ibanNew, newDay)
 			})
 		}
 
@@ -273,4 +287,163 @@ func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A member that already has the IBAN another one changes to keeps what only
+// they have about that account (#880).
+func TestChangedIBANKeepsDetailsOfMemberWithThatAccount(t *testing.T) {
+	const (
+		own    = "Ole Hopper|" + ibanNew + "|GENODEF1XXX|Ole-Bank|"
+		ownDay = "2022-02-02T00:00:00.000Z"
+	)
+	dated := MemberBank{IBAN: ptr(ibanShared), SEPAMandateDate: date("2023-01-01")}
+	for _, spelling := range []string{ibanNew, "at61 1904 3002 3457 3201"} {
+		for _, c := range []struct {
+			name         string
+			before, bank MemberBank // of the source
+			want         string
+		}{
+			{"nothing else entered", MemberBank{IBAN: ptr(ibanShared)}, MemberBank{IBAN: ptr(ibanNew)}, own + ownDay},
+			{"date unchanged", dated, MemberBank{IBAN: ptr(ibanNew), SEPAMandateDate: date("2023-01-01")}, own + ownDay},
+			{"date cleared", dated, MemberBank{IBAN: ptr(ibanNew)}, own + ownDay},
+			{"date changed", dated, MemberBank{IBAN: ptr(ibanNew), SEPAMandateDate: date("2026-06-01")}, own + "2026-06-01T00:00:00.000Z"},
+			{"holder and bank entered", dated, MemberBank{AccountHolder: ptr("Grace Hopper"), IBAN: ptr(ibanNew), BankName: ptr("Neue Bank")},
+				"Grace Hopper|" + ibanNew + "|GENODEF1XXX|Neue Bank|" + ownDay},
+		} {
+			t.Run(spelling+"/"+c.name, func(t *testing.T) {
+				s, conn := newTestStore(t)
+				a, b, in := bankPair(t, s, conn, c.before, MemberBank{AccountHolder: ptr("Ole Hopper"), IBAN: ptr(ibanNew),
+					BIC: ptr("GENODEF1XXX"), BankName: ptr("Ole-Bank"), SEPAMandateDate: date("2022-02-02")}, "", "", true)
+				mustExec(t, conn, `UPDATE member_bank_details SET iban = ? WHERE member_id = ?`, spelling, b.ID)
+				in.Bank = c.bank
+				if _, err := s.UpdateMember(context.Background(), a.ID, in); err != nil {
+					t.Fatal(err)
+				}
+				if got := storedBank(t, conn, b.ID); got != c.want {
+					t.Errorf("bank details = %s, want %s", got, c.want)
+				}
+				if c.want == own+ownDay && spelling == ibanNew {
+					if ops := bankOps(t, conn, b.ID); len(ops) != 0 {
+						t.Errorf("changes = %v, want none", ops)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Clearing the IBAN and entering another one later does not carry the mandate
+// date of an old account to the others either (#880).
+func TestClearedThenNewIBANDoesNotCarryOldMandateDate(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		iban    *string // of the other member
+		cleared string  // its bank details once the IBAN is cleared
+	}{
+		{"same account", ptr(ibanShared), "Grace Hopper|-|-|-|-"},
+		{"other account", ptr(ibanOther), "Grace Hopper|-|-|-|-"},
+		{"no IBAN", nil, "Grace Hopper|-|-|-|2022-02-02T00:00:00.000Z"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, conn := newTestStore(t)
+			a, b, in := bankPair(t, s, conn,
+				MemberBank{AccountHolder: ptr("Grace Hopper"), IBAN: ptr(ibanShared), SEPAMandateDate: date("2023-01-01")},
+				MemberBank{AccountHolder: ptr("Ole Hopper"), IBAN: c.iban, SEPAMandateDate: date("2022-02-02")}, "", "", true)
+			for _, step := range []struct {
+				iban *string
+				want string
+			}{{nil, c.cleared}, {ptr(ibanNew), "Grace Hopper|" + ibanNew + "|-|-|-"}} {
+				in.Bank.IBAN = step.iban
+				if _, err := s.UpdateMember(context.Background(), a.ID, in); err != nil {
+					t.Fatal(err)
+				}
+				if got := storedBank(t, conn, b.ID); got != step.want {
+					t.Errorf("bank details = %s, want %s", got, step.want)
+				}
+			}
+		})
+	}
+}
+
+// No direct debit run charges the new account of another member of the
+// household with the mandate date of an old one (#880).
+func TestSEPARunRefusesNewSharedIBANWithOldMandateDate(t *testing.T) {
+	ctx := context.Background()
+	const readable = "2023-01-01T00:00:00.000Z"
+	changeIBAN := func(s *Store, a, _ Member, in MemberInput) error {
+		in.Bank.IBAN = ptr(ibanNew)
+		_, err := s.UpdateMember(ctx, a.ID, in)
+		return err
+	}
+	saveHousehold := func(s *Store, a, b Member, _ MemberInput) error {
+		_, err := s.CreateHousehold(ctx, HouseholdInput{Name: "Hopper", PayerID: &a.ID, ShareBank: true, MemberIDs: []string{a.ID, b.ID}})
+		return err
+	}
+	type testCase struct {
+		name, date, iban string // mandate date of the source, IBAN the other member gets
+		shared           bool
+		save             func(s *Store, a, b Member, in MemberInput) error
+	}
+	cases := []testCase{{"IBAN changed, readable", readable, ibanNew, true, changeIBAN}}
+	for _, text := range unreadableDates {
+		cases = append(cases, testCase{"IBAN changed, " + text, text, ibanNew, true, changeIBAN},
+			testCase{"household saved, " + text, text, ibanShared, false, saveHousehold})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, conn := newTestStore(t)
+			a, b, in := bankPair(t, s, conn, MemberBank{IBAN: ptr(ibanShared)},
+				MemberBank{IBAN: ptr(ibanOther), SEPAMandateDate: date("2022-02-02")}, c.date, "", c.shared)
+			if c.date == readable {
+				in.Bank.SEPAMandateDate = date("2023-01-01")
+			}
+			if err := s.SetMandateReference(ctx, b.ID, ptr("M-2")); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetSEPACreditor(ctx, SEPACreditor{Name: "Club", CreditorID: "DE98ZZZ09999999999", IBAN: ibanOther}); err != nil {
+				t.Fatal(err)
+			}
+			fee, err := s.CreateFee(ctx, FeeInput{MemberID: b.ID, Amount: 12, DueDate: *date("2026-01-01"), Year: 2026})
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidate := func() SEPACandidate {
+				t.Helper()
+				list, err := s.SEPACandidates(ctx)
+				if err != nil || len(list) != 1 || list[0].FeeID != fee.ID {
+					t.Fatalf("candidates = %+v, %v, want the fee", list, err)
+				}
+				return list[0]
+			}
+			if got := candidate(); len(got.Issues) != 0 {
+				t.Fatalf("issues before = %v, want none", got.Issues)
+			}
+
+			if err := c.save(s, a, b, in); err != nil {
+				t.Fatal(err)
+			}
+			got := candidate()
+			if got.IBAN == nil || *got.IBAN != c.iban || !reflect.DeepEqual(got.Issues, []string{IssueMissingMandate}) {
+				t.Errorf("candidate = %+v, want IBAN %s and only %s", got, c.iban, IssueMissingMandate)
+			}
+			run := SEPARunInput{CollectionDate: *date("2026-07-01"), FeeIDs: []string{fee.ID}}
+			var invalid *SEPAInvalidError
+			if _, err := s.CreateSEPARun(ctx, run); !errors.As(err, &invalid) || !reflect.DeepEqual(invalid.FeeIDs, run.FeeIDs) {
+				t.Fatalf("CreateSEPARun = %v, want the fee refused", err)
+			}
+
+			// With a date entered for the new account the fee can be collected.
+			if _, err := s.UpdateMember(ctx, b.ID, MemberInput{Number: 2, FirstName: "Ole", LastName: "Hopper",
+				Bank: MemberBank{IBAN: ptr(c.iban), SEPAMandateDate: date("2026-06-01")}}); err != nil {
+				t.Fatal(err)
+			}
+			created, err := s.CreateSEPARun(ctx, run)
+			if err != nil {
+				t.Fatalf("CreateSEPARun with a new date: %v", err)
+			}
+			if item := created.Items[0]; item.IBAN != c.iban || !item.MandateDate.Equal(*date("2026-06-01")) {
+				t.Errorf("debit = %+v, want the new account and date", item)
+			}
+		})
+	}
 }

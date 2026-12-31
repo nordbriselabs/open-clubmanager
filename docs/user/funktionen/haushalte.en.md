@@ -44,12 +44,19 @@ If an administrator or treasurer changes or deletes the bank details of **one me
 
 | Change to the member | What applies to the other members of the household? |
 |---|---|
-| IBAN entered, changed or deleted | All of them get the bank details of this member. A different IBAN is replaced. |
+| IBAN entered, changed or deleted | All of them get the bank details of this member. A different IBAN is replaced. They get the mandate date only if you changed it in the same save. |
 | Same IBAN, but account holder, BIC, bank or mandate date changed | Only members with **the same IBAN** get the changed details. For all others, including those without an IBAN, the bank details stay as they are. |
 
 Another spelling of the same IBAN, e.g. with spaces, does not count as a change. Other changes to the member, e.g. to the comment, do not transfer any bank details.
 
-After a new IBAN, check the mandate and the mandate date of all affected members before you start the next direct debit run.
+If a member already has the new IBAN, they keep their details about it where the changed member has none. Their mandate date stays unless you entered a new one for the changed member.
+
+!!! warning "After a new IBAN, the others have no mandate date"
+    A mandate applies to one particular account. If you did not change the mandate date together with the IBAN, it is empty afterwards for the members who get a different IBAN this way. The [direct debit run](finanzen.md#direct-debit-sepa) then lists their fees under **Cannot be collected** with "No mandate".
+
+    To add it: Open a member without the date and enter under **Bank Details**, in **SEPA Mandate Date**, when the mandate for the new account was signed. When you save, all members of the household with the same IBAN get it.
+
+For the changed member, the mandate date stays as shown in the dialog. So after a new IBAN, check the mandate and the date there as well before you start the next direct debit run.
 
 **Without the right to change bank details** (e.g. as secretary), you can rename a household with shared bank details, share the address and remove members other than the main payer. You can add members and change the main payer only once you have switched off the shared bank details. All bank details are kept when you do. After that, only an administrator or treasurer can switch them on again.
 
