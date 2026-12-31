@@ -2007,6 +2007,20 @@ prevents duplicates whenever it can see them.
   column with a constant default, a row on one side only and another purge
   mark. The snapshot of an authorized author can thus assert any such time; it
   could also write one with an ordinary op.
+- **Field clocks in `pending`.** The zero clock is allowed in rows only. Every
+  value of a change in `pending`, and the change itself, MUST have a valid
+  field clock, or the whole snapshot is invalid. A row that a device takes from
+  a snapshot, or out of its table in a rebuild, and that has to wait for a
+  referenced row therefore waits without the values that have no clock and that
+  the later insert fills in again: key columns (the change names the key
+  itself), columns whose SQL default is not constant (`created_at`) and columns
+  that hold their constant default. Everything else is kept, purge marks with
+  their clock included. A value without a clock that is no default is never
+  dropped. While it waits, and while a change waits that an earlier app version
+  stored with a zero clock, the device writes no periodic snapshot of the
+  scope; its sync goes on, and the snapshot follows once the row has arrived.
+  *(Added with #917, without a new format, schema or protocol version: it
+  changes what a device writes, not how a snapshot is checked.)*
 - A signature proves which authorized admin asserted the snapshot; it does not
   prove that the state was correctly derived. If covered segments have been
   compacted, independent verification is impossible. Trusting such a snapshot

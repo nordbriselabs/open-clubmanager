@@ -188,6 +188,30 @@ func (r *Row) change() Change {
 	return ch
 }
 
+// waitingChange returns the change that keeps the row in sync_pending until the
+// row it refers to arrives. A waiting change needs valid clocks, because it is
+// part of this device's next snapshot (DecodeSnapshot). A column without a clock
+// was never written by a change. Left out are key columns, columns whose default
+// is not constant (such as the time of the insert) and those that hold their
+// constant default: the insert fills them in again. Any other value is kept with
+// its zero clock rather than lost; while it waits, the device writes no periodic
+// snapshot (Snapshot.CheckClocks). The row itself is not changed.
+func (r *Row) waitingChange(m *tableMeta) Change {
+	w := *r
+	w.Cells = make(map[string]Cell, len(r.Cells))
+	for c, cell := range r.Cells {
+		if cell.Clock == (Clock{}) {
+			col := m.columns[c]
+			d, _ := constantDefault(col.dflt.String)
+			if col.pk || col.localDefault() || (col.hasDefault && op.Normalize(cell.V) == d) {
+				continue
+			}
+		}
+		w.Cells[c] = cell
+	}
+	return w.change()
+}
+
 // DetachOrphans moves every row that refers to a missing row out of its
 // table into sync_pending, with its field clocks, as if it had arrived
 // before the row it needs (§13.3 step 5). A rebuild runs it before it
@@ -227,21 +251,7 @@ func DetachOrphans(ctx context.Context, tx *sql.Tx) error {
 }
 
 func detach(ctx context.Context, tx *sql.Tx, m *tableMeta, r *Row) error {
-	for c, cell := range r.Cells {
-		// A column without a clock was never written by a change; it holds the
-		// default it gets again (such as the time of the insert), and a waiting
-		// change needs valid clocks. Another value than a constant default is
-		// kept.
-		if cell.Clock != (Clock{}) {
-			continue
-		}
-		col := m.columns[c]
-		d, _ := constantDefault(col.dflt.String)
-		if col.pk || col.localDefault() || (col.hasDefault && op.Normalize(cell.V) == d) {
-			delete(r.Cells, c)
-		}
-	}
-	if err := AddPending(ctx, tx, m.Scope, r.change(), "the row it refers to was removed by a rebuild"); err != nil {
+	if err := AddPending(ctx, tx, m.Scope, r.waitingChange(m), "the row it refers to was removed by a rebuild"); err != nil {
 		return err
 	}
 	where, args := pkWhere(m.Table, r.PK)
@@ -289,8 +299,8 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 		}
 		set := map[string]any{}
 		for c, cell := range r.Cells {
-			if err := checkClock(cell.Clock, true); err != nil {
-				return nil, fmt.Errorf("%w: snapshot %s.%s: %v", ErrInvalidOp, r.T, c, err)
+			if err := r.checkClock(c, cell); err != nil {
+				return nil, err
 			}
 			v, err := op.NormalizeChecked(cell.V)
 			if err != nil {
@@ -332,13 +342,49 @@ func DecodeSnapshot(ctx context.Context, tx Queryer, schema int, scope db.Scope,
 		if err := Validate(ctx, tx, schema, scope, &o); err != nil {
 			return nil, err
 		}
-		for _, clk := range append(slices.Collect(maps.Values(ch.Clocks)), ch.Clock) {
-			if err := checkClock(clk, false); err != nil {
-				return nil, fmt.Errorf("%w: snapshot pending %s: %v", ErrInvalidOp, ch.T, err)
-			}
+		if err := ch.checkClocks(); err != nil {
+			return nil, err
 		}
 	}
 	return &s, nil
+}
+
+// CheckClocks reports whether DecodeSnapshot accepts every field clock of s. A
+// state read from the database fails it while a change waits that has a value
+// without a clock: other devices refuse a snapshot with it.
+func (s *Snapshot) CheckClocks() error {
+	for i := range s.Rows {
+		r := &s.Rows[i]
+		for c, cell := range r.Cells {
+			if err := r.checkClock(c, cell); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range s.Pending {
+		if err := s.Pending[i].checkClocks(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkClock validates the clock of one cell of a snapshot row.
+func (r *Row) checkClock(col string, cell Cell) error {
+	if err := checkClock(cell.Clock, true); err != nil {
+		return fmt.Errorf("%w: snapshot %s.%s: %v", ErrInvalidOp, r.T, col, err)
+	}
+	return nil
+}
+
+// checkClocks validates the clocks of a waiting change of a snapshot.
+func (ch *Change) checkClocks() error {
+	for _, clk := range append(slices.Collect(maps.Values(ch.Clocks)), ch.Clock) {
+		if err := checkClock(clk, false); err != nil {
+			return fmt.Errorf("%w: snapshot pending %s: %v", ErrInvalidOp, ch.T, err)
+		}
+	}
+	return nil
 }
 
 // checkClock validates a clock read from a snapshot. The zero clock stands
@@ -356,16 +402,19 @@ func checkClock(c Clock, zeroOK bool) error {
 
 // Load applies a snapshot through the applier: rows with their per-field
 // clocks, and the pending changes it carries. Rows whose references are
-// still missing go to sync_pending like any other change.
+// still missing go to sync_pending (Row.waitingChange).
 func (a *Applier) Load(scope db.Scope, s *Snapshot) error {
 	for _, r := range s.Rows {
-		ch := r.change()
-		res, err := a.Apply(ch)
+		res, err := a.Apply(r.change())
 		if err != nil {
 			return err
 		}
 		if res.Pending != "" {
-			if err := AddPending(a.ctx, a.tx, scope, ch, res.Pending); err != nil {
+			m, err := meta(a.ctx, a.tx, r.T)
+			if err != nil {
+				return err
+			}
+			if err := AddPending(a.ctx, a.tx, scope, r.waitingChange(m), res.Pending); err != nil {
 				return err
 			}
 		}
