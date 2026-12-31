@@ -18,15 +18,14 @@ import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import { canEditData } from '../../api/types';
 import {
-    createTask,
     deleteTask,
     eventLinkLabel,
     fetchTasks,
     inventoryLinkLabel,
+    saveTask,
     Task,
     TaskFilter,
     TaskStatus,
-    taskToInput,
     updateTask,
 } from '../../api/tasks';
 import TaskDialog, { STATUSES } from './TaskDialog';
@@ -75,7 +74,7 @@ export default function Tasks() {
             field: 'status', headerName: t('tasks.columns.status'), width: 130,
             renderCell: ({ row }) => canEdit ? (
                 <Select size="small" variant="standard" value={row.status} disableUnderline
-                        onChange={(e) => run(() => updateTask(row.id, { ...taskToInput(row), status: e.target.value as TaskStatus }))}>
+                        onChange={(e) => run(() => updateTask(row.id, { status: e.target.value as TaskStatus }))}>
                     {STATUSES.map((s) => <MenuItem key={s} value={s}>{t(`tasks.status.${s}`)}</MenuItem>)}
                 </Select>
             ) : t(`tasks.status.${row.status}`),
@@ -145,9 +144,8 @@ export default function Tasks() {
                       localeText={{ noRowsLabel: t('tasks.empty') }} />
             {editing && (
                 <TaskDialog task={editing} onClose={() => setEditing(null)} onSave={async (input) => {
-                    const id = editing.id;
                     setEditing(null);
-                    await run(() => (id ? updateTask(id, input) : createTask(input)));
+                    await run(() => saveTask(editing, input));
                 }} />
             )}
         </Box>

@@ -131,8 +131,7 @@ func TestTaskLinkedInventorySyncs(t *testing.T) {
 	if err := b.store.DeleteItem(ctx, item.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.store.UpdateTask(ctx, task.ID, store.TaskInput{Title: "Zelt ersetzen", Status: store.TaskOpen,
-		Recurrence: store.RecurNone, KeepLinkedInventoryItem: true}); err != nil {
+	if _, err := b.store.UpdateTask(ctx, task.ID, func(in *store.TaskInput) error { in.Title = "Zelt ersetzen"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	syncAll(a, b)
@@ -141,8 +140,7 @@ func TestTaskLinkedInventorySyncs(t *testing.T) {
 		t.Fatalf("a after the item was deleted on b: %+v, %v", got, err)
 	}
 
-	in.LinkedInventoryItemID = nil
-	if _, err := a.store.UpdateTask(ctx, task.ID, in); err != nil {
+	if _, err := a.store.UpdateTask(ctx, task.ID, func(in *store.TaskInput) error { in.LinkedInventoryItemID = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	syncAll(a, b)

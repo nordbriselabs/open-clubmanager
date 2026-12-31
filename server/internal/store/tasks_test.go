@@ -5,6 +5,14 @@ import (
 	"time"
 )
 
+// replaceTask is a change for UpdateTask that replaces every field.
+func replaceTask(in TaskInput) func(stored *TaskInput) error {
+	return func(stored *TaskInput) error {
+		*stored = in
+		return nil
+	}
+}
+
 func TestNextOccurrence(t *testing.T) {
 	in := TaskInput{Title: "Jahresmeldung", Status: TaskDone, Recurrence: RecurYearly, DueDate: day(2026, 1, 31)}
 	next := nextOccurrence(in, TaskOpen)

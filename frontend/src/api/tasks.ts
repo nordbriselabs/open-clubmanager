@@ -1,5 +1,6 @@
 import api from './api';
 import { HonorMember } from './honors';
+import { changedFields } from '../lib/changedFields';
 
 export type TaskStatus = 'open' | 'in_progress' | 'done';
 export type TaskRecurrence = 'none' | 'weekly' | 'monthly' | 'yearly';
@@ -45,21 +46,19 @@ export interface Task {
     overdue: boolean;
 }
 
+/** The writable fields of a task; null means none. */
 export interface TaskInput {
     title: string;
-    description?: string;
-    dueDate?: string;
+    description: string | null;
+    /** YYYY-MM-DD */
+    dueDate: string | null;
     status: TaskStatus;
     recurrence: TaskRecurrence;
-    assigneeMemberId?: string;
-    assigneeRoleId?: string;
-    linkedMemberId?: string;
-    linkedEventId?: string;
-    /**
-     * Inventory item the task is about. Unlike the other fields, leaving it out
-     * of an update keeps the stored link; `null` releases it.
-     */
-    linkedInventoryItemId?: string | null;
+    assigneeMemberId: string | null;
+    assigneeRoleId: string | null;
+    linkedMemberId: string | null;
+    linkedEventId: string | null;
+    linkedInventoryItemId: string | null;
 }
 
 export async function fetchTasks(filter: TaskFilter = 'all'): Promise<Task[]> {
@@ -80,25 +79,35 @@ export async function createTask(data: TaskInput): Promise<Task> {
     return (await api.post<Task>('/tasks', data)).data;
 }
 
-export async function updateTask(id: string, data: TaskInput): Promise<Task> {
+/** Changes the fields in data and keeps every other one. null clears a field or releases a link. */
+export async function updateTask(id: string, data: Partial<TaskInput>): Promise<Task> {
     return (await api.put<Task>(`/tasks/${encodeURIComponent(id)}`, data)).data;
+}
+
+/**
+ * Saves the form of the task dialog, which was opened with task: creates a new
+ * task, or changes the fields of an existing one that differ from task.
+ */
+export async function saveTask(task: Partial<Task>, form: TaskInput): Promise<Task> {
+    if (!task.id) return createTask(form);
+    const loaded: Partial<TaskInput> = {
+        // The form trims the texts; that alone is no change.
+        title: task.title?.trim(), description: task.description?.trim(), dueDate: task.dueDate, status: task.status,
+        recurrence: task.recurrence, assigneeMemberId: task.assigneeMember?.id, assigneeRoleId: task.assigneeRole?.id,
+        linkedMemberId: task.linkedMember?.id, linkedEventId: task.linkedEvent?.id, linkedInventoryItemId: task.linkedInventoryItem?.id,
+    };
+    const changed = changedFields<Partial<TaskInput>>(loaded, form);
+    // A member or a role is responsible, not both. Whoever sets one of them
+    // removes the other, also one that was set after task was loaded.
+    if ('assigneeMemberId' in changed || 'assigneeRoleId' in changed) {
+        changed.assigneeMemberId = form.assigneeMemberId;
+        changed.assigneeRoleId = form.assigneeRoleId;
+    }
+    return updateTask(task.id, changed);
 }
 
 export async function deleteTask(id: string): Promise<void> {
     await api.delete(`/tasks/${encodeURIComponent(id)}`);
-}
-
-/** The writable fields of an existing task, for changing a single field. */
-export function taskToInput(t: Task): TaskInput {
-    return {
-        title: t.title, description: t.description, dueDate: t.dueDate, status: t.status, recurrence: t.recurrence,
-        assigneeMemberId: t.assigneeMember?.id, assigneeRoleId: t.assigneeRole?.id, linkedMemberId: t.linkedMember?.id,
-        // A removed event stays linked until the user releases it.
-        linkedEventId: t.linkedEvent?.id,
-        // Left out when there is no link, so the server keeps a link that
-        // another device set after this list was loaded.
-        linkedInventoryItemId: t.linkedInventoryItem?.id,
-    };
 }
 
 /** Label of a linked inventory item: its name, or "removed" for a deleted or unknown item. */

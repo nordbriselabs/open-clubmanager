@@ -204,8 +204,8 @@ to an item deleted since. Deleting an item does not touch its tasks: the API
 returns the link with `removed: true` and without the name (also when the
 item is not on this device) until the user releases it. An update through
 `PUT /tasks/{id}` without the field `linkedInventoryItemId` keeps the stored
-link, so a client that does not know the field never releases a link set on
-another device; `null` or `""` releases it. Segments of schema version 9 (and
+link, like every other field that is not sent, so it never releases a link set
+on another device; `null` or `""` releases it. Segments of schema version 9 (and
 older) are applied unchanged (their tasks have no item link); a schema 9 (or
 older) op that names the column is refused (`docs/sync-protocol.md` §16).
 

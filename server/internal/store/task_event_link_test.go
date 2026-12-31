@@ -49,7 +49,7 @@ func TestTaskLinkedEvent(t *testing.T) {
 	}
 
 	in.LinkedEventID = &meeting.ID
-	if task, err = s.UpdateTask(ctx, task.ID, in); err != nil || task.LinkedEvent == nil || task.LinkedEvent.ID != meeting.ID {
+	if task, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || task.LinkedEvent == nil || task.LinkedEvent.ID != meeting.ID {
 		t.Fatalf("relink: %+v, %v", task.LinkedEvent, err)
 	}
 	if list, _ := s.ListEventTasks(ctx, fest.ID); len(list) != 0 {
@@ -57,7 +57,7 @@ func TestTaskLinkedEvent(t *testing.T) {
 	}
 
 	in.LinkedEventID = nil
-	if task, err = s.UpdateTask(ctx, task.ID, in); err != nil || task.LinkedEvent != nil {
+	if task, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || task.LinkedEvent != nil {
 		t.Fatalf("release: %+v, %v", task.LinkedEvent, err)
 	}
 	if list, _ := s.ListEventTasks(ctx, meeting.ID); len(list) != 0 {
@@ -90,7 +90,7 @@ func TestTaskLinkedEventInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := "no-such-event"
-	if _, err := s.UpdateTask(ctx, task.ID, TaskInput{Title: "Y2", Status: TaskOpen, Recurrence: RecurNone, LinkedEventID: &bad}); !errors.Is(err, ErrInvalidReference) {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(TaskInput{Title: "Y2", Status: TaskOpen, Recurrence: RecurNone, LinkedEventID: &bad})); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("update with unknown event: %v, want ErrInvalidReference", err)
 	}
 	if got, _ := s.GetTask(ctx, task.ID); got.Title != "Y" || got.LinkedEvent != nil {
@@ -133,16 +133,16 @@ func TestTaskLinkedEventDeleted(t *testing.T) {
 
 	// Changing the status keeps the (removed) link as it is.
 	in.Status = TaskDone
-	if got, err = s.UpdateTask(ctx, task.ID, in); err != nil || got.Status != TaskDone || got.LinkedEvent == nil || !got.LinkedEvent.Removed {
+	if got, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || got.Status != TaskDone || got.LinkedEvent == nil || !got.LinkedEvent.Removed {
 		t.Fatalf("update with unchanged removed link: %+v, %v", got, err)
 	}
 	in.LinkedEventID = nil
-	if got, err = s.UpdateTask(ctx, task.ID, in); err != nil || got.LinkedEvent != nil {
+	if got, err = s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil || got.LinkedEvent != nil {
 		t.Fatalf("release removed link: %+v, %v", got, err)
 	}
 	// Once released, the deleted event cannot be linked again.
 	in.LinkedEventID = &fest.ID
-	if _, err := s.UpdateTask(ctx, task.ID, in); !errors.Is(err, ErrInvalidReference) {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(in)); !errors.Is(err, ErrInvalidReference) {
 		t.Errorf("relink deleted event: %v, want ErrInvalidReference", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestTaskLinkedEventRecurring(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Status = TaskDone
-	if _, err := s.UpdateTask(ctx, task.ID, in); err != nil {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListEventTasks(ctx, training.ID)

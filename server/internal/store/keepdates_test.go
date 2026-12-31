@@ -198,7 +198,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				if column != "" {
 					in.DueDate = d
 				}
-				_, err = s.UpdateTask(ctx, task.ID, in)
+				_, err = s.UpdateTask(ctx, task.ID, replaceTask(in))
 				return err
 			}}
 	},
@@ -433,7 +433,7 @@ func TestComputedDatesOutsideYears(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Status = TaskDone
-	if _, err := s.UpdateTask(ctx, task.ID, in); err != nil {
+	if _, err := s.UpdateTask(ctx, task.ID, replaceTask(in)); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := s.ListTasks(ctx, TaskFilterAll, "", time.Now()); err != nil || len(list) != 1 {

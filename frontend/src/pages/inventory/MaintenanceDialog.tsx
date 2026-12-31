@@ -24,7 +24,7 @@ import { useNotification } from '../../context/NotificationContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { canEditData, InventoryItem } from '../../api/types';
-import { createTask, fetchInventoryItemTasks, Task, TaskInput, updateTask } from '../../api/tasks';
+import { fetchInventoryItemTasks, saveTask, Task, TaskInput } from '../../api/tasks';
 import TaskDialog from '../tasks/TaskDialog';
 import {
     CONDITIONS,
@@ -94,11 +94,10 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
         fetchInventoryItemTasks(item.id).then(setTasks).catch(() => addNotification(t('inventory.tasks.loadFailed')));
     }, [item.id, canReadTasks, addNotification, t]);
     useEffect(reloadTasks, [reloadTasks]);
-    const saveTask = async (input: TaskInput) => {
-        const id = editingTask?.id;
+    const saveEditedTask = async (task: Partial<Task>, input: TaskInput) => {
         setEditingTask(null);
         try {
-            await (id ? updateTask(id, input) : createTask(input));
+            await saveTask(task, input);
         } catch {
             addNotification(t('tasks.saveFailed'));
         }
@@ -284,7 +283,7 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.close')}</Button>
             </DialogActions>
-            {editingTask && <TaskDialog task={editingTask} onClose={() => setEditingTask(null)} onSave={saveTask} />}
+            {editingTask && <TaskDialog task={editingTask} onClose={() => setEditingTask(null)} onSave={(input) => saveEditedTask(editingTask, input)} />}
         </Dialog>
     );
 }
