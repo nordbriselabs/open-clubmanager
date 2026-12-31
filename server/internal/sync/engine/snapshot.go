@@ -656,6 +656,9 @@ func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
 // chain (recheckScope). The positions a base must reach are then lowered to
 // the segments that count (capNeed). While that check is due it runs on every
 // sync, and its pending state is found anew each time.
+//
+// So is one whose base an older app version took although it lacks changes
+// (recheckBases).
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -707,6 +710,12 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	var rechecked []db.Scope
 	if due {
 		rechecked = readable(head, self)
+	}
+	// It covers the bases. Without it they may be due on their own.
+	if !due {
+		if err := e.recheckBases(ctx, chain, lost.from, stored); err != nil {
+			return err
+		}
 	}
 	e.proven = due
 	defer func() { e.proven = false }()
@@ -771,6 +780,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		return e.inTx(ctx, func(tx *sql.Tx) error {
 			if err := saveJudged(ctx, tx, judged); err != nil {
+				return err
+			}
+			if err := settleBases(ctx, tx, rechecked); err != nil {
 				return err
 			}
 			return settleBranches(ctx, tx, rechecked, lost.due)
@@ -858,17 +870,10 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if err := saveJudged(ctx, tx, judged); err != nil {
 			return err
 		}
-		if purges, err = readBackBasePurges(ctx, tx, scopes, bases); err != nil {
+		if purges, err = e.rebuildFromBases(ctx, tx, head, scopes, bases); err != nil {
 			return err
 		}
-		erased, err := erasedRows(ctx, tx, scopes)
-		if err != nil {
-			return err
-		}
-		if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
-			return err
-		}
-		if err := e.noteUndone(ctx, tx, head, erased, scopes); err != nil {
+		if err := settleBases(ctx, tx, rechecked); err != nil {
 			return err
 		}
 		return settleBranches(ctx, tx, rechecked, lost.due)
@@ -965,6 +970,9 @@ func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Versio
 		if lacking[s], err = ownErased(ctx, tx, e.self(), s, bases[s].own); err != nil {
 			return err
 		}
+	}
+	if err := forgetDueSnapshots(ctx, tx, scopes); err != nil {
+		return err
 	}
 	restored, err := e.rebuild(ctx, tx, head, scopes, bases)
 	if err != nil {

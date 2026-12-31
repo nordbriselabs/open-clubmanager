@@ -926,8 +926,13 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	// And one that may lack changes because its base was not checked yet (§8.3).
+	unchecked, err := engine.DueBaseScopes(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	incomplete := slices.Clone(s.incomplete)
-	for _, sc := range slices.Concat(pending, floors, missing) {
+	for _, sc := range slices.Concat(pending, floors, missing, unchecked) {
 		p := st.Permissions[sc]
 		if (p == PermRead || p == PermWrite) && !slices.Contains(incomplete, sc) {
 			incomplete = append(incomplete, sc)

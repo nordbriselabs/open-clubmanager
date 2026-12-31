@@ -559,39 +559,58 @@ func (e *Engine) verifiedPosition(ctx context.Context, chain []*acl.Version, los
 	return pos.seq >= fr.Seq && hash == frontierHash(fr), nil
 }
 
+// baseFile is the file of the snapshot a scope started from.
+type baseFile struct {
+	en  layout.Entry
+	raw []byte
+	hdr *segment.SnapshotHeader
+}
+
+// baseFile reads the snapshot scope s started from. cause names its author, for
+// a scope that has to be rebuilt because of it. The file is nil if it is not in
+// the folder or is another one, and so is cause if nothing was applied yet.
+func (e *Engine) baseFile(ctx context.Context, s db.Scope) (b *baseFile, cause *rebuildCause, err error) {
+	var path, hash string
+	err = e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	en, _ := layout.Parse(path)
+	cause = &rebuildCause{device: en.DeviceID, scope: s, branch: true}
+	raw, err := e.Tr.Get(ctx, path)
+	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != hash) {
+		return nil, cause, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := segment.Parse(raw)
+	if err != nil {
+		return nil, cause, nil
+	}
+	h, err := f.SnapshotHeader()
+	if err != nil {
+		return nil, cause, nil
+	}
+	return &baseFile{en, raw, h}, cause, nil
+}
+
 // recheckScope checks what scope s was built from under the selected chain:
 // the snapshot it started from and every segment of other devices applied
 // since. from is lostBranches.from. It returns nil when all of it counts,
 // and otherwise the device whose snapshot or stream does not, or cannot be
 // checked now (fail closed: the scope then waits as if it did not).
 func (e *Engine) recheckScope(ctx context.Context, chain []*acl.Version, from uint64, s db.Scope) (*rebuildCause, error) {
-	var path, hash string
-	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash FROM sync_scopes WHERE scope = ?`, s).Scan(&path, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil // nothing was applied yet
+	b, cause, err := e.baseFile(ctx, s)
+	if err != nil || b == nil {
+		return cause, err
 	}
-	if err != nil {
-		return nil, err
-	}
-	en, _ := layout.Parse(path)
-	cause := &rebuildCause{device: en.DeviceID, scope: s, branch: true}
-	raw, err := e.Tr.Get(ctx, path)
-	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != hash) {
-		return cause, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	f, err := segment.Parse(raw)
-	if err != nil {
-		return cause, nil
-	}
-	h, err := f.SnapshotHeader()
-	if err != nil {
-		return cause, nil
-	}
+	h := b.hdr
 	if h.ACLVersion >= from {
-		if _, issue, err := e.checkSnapshot(ctx, chain, en, raw); err != nil || issue != snapOK {
+		if _, issue, err := e.checkSnapshot(ctx, chain, b.en, b.raw); err != nil || issue != snapOK {
 			return cause, err
 		}
 	}

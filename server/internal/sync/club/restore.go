@@ -130,7 +130,10 @@ type markPending struct {
 	Branch bool `json:"acl_branch,omitempty"`
 	// Unchecked is sync_rebuild_pending.unchecked. Marks remembered by an
 	// earlier app version lack it; the check is due again after a restore.
-	Unchecked bool   `json:"unchecked,omitempty"`
+	Unchecked bool `json:"unchecked,omitempty"`
+	// Checked tells a row with Branch that is not unchecked, because only its
+	// base lacks changes (§8.3), from one of such marks.
+	Checked   bool   `json:"checked,omitempty"`
 	Since     string `json:"since"`
 	UpdatedAt string `json:"updated_at"`
 }
@@ -507,6 +510,7 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 				p.CutoffSeq = &seq.Int64
 			}
 			p.CutoffHash = nullPtr(hash)
+			p.Checked = p.Branch && !p.Unchecked
 			m.RebuildPending = append(m.RebuildPending, p)
 			return nil
 		}); err != nil {
@@ -772,6 +776,11 @@ func applyBranches(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) 
 	if _, err := tx.ExecContext(ctx, `UPDATE sync_acl_branches SET recheck = 'due' WHERE recheck = 'done'`); err != nil {
 		return err
 	}
+	// A scope of the backup may have started from a snapshot that lacks changes
+	// although the device never followed the lost branch (§8.3, migration 65).
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET base_due = 1 WHERE EXISTS (SELECT 1 FROM sync_acl_branches)`); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE sync_streams SET own_checked = 0 WHERE own_checked = 1`)
 	return err
 }
@@ -1034,7 +1043,7 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 			   security_warning = excluded.security_warning, acl_branch = MIN(acl_branch, excluded.acl_branch),
 			   unchecked = MAX(unchecked, excluded.unchecked),
 			   since = MIN(since, excluded.since), updated_at = excluded.updated_at`,
-			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Branch, p.Unchecked || p.Branch, p.Since, p.UpdatedAt); err != nil {
+			p.Scope, p.DeviceID, p.CauseScope, p.CutoffSeq, p.CutoffHash, p.Reason, p.SecurityWarning, p.Branch, p.Unchecked || (p.Branch && !p.Checked), p.Since, p.UpdatedAt); err != nil {
 			return err
 		}
 	}
