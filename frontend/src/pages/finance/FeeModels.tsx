@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Box,
@@ -47,7 +47,9 @@ import {
 } from '../../api/feeModels';
 import { isFeePaid } from '../../api/finance';
 import { MemberFee } from '../../api/types';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import { useNotification } from '../../context/NotificationContext';
+import { entriesReadable } from '../../lib/entriesReadable';
 
 const money = (n: number) => `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const localDate = (ymd: string) => new Date(`${ymd.slice(0, 10)}T00:00:00`).toLocaleDateString();
@@ -102,6 +104,7 @@ function FeeModelDialog({ model, onClose, onSaved }: ModelDialogProps) {
     const [form, setForm] = useState<Partial<FeeModel>>({ interval: 'yearly', proRata: false, ...model });
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    const contentRef = useRef<HTMLDivElement>(null);
 
     const age = (key: 'minAge' | 'maxAge') => (e: React.ChangeEvent<HTMLInputElement>) =>
         setForm((prev) => ({ ...prev, [key]: e.target.value === '' ? undefined : Number(e.target.value) }));
@@ -109,6 +112,8 @@ function FeeModelDialog({ model, onClose, onSaved }: ModelDialogProps) {
     const valid = !!form.name?.trim() && (form.amount ?? 0) > 0 && !ageInvalid;
 
     const save = async () => {
+        // An unreadable age would be saved as "no age limit".
+        if (!entriesReadable(contentRef.current)) return;
         setSaving(true);
         setError(null);
         try {
@@ -126,13 +131,13 @@ function FeeModelDialog({ model, onClose, onSaved }: ModelDialogProps) {
     return (
         <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
             <DialogTitle>{form.id ? t('feeModels.dialog.titleEdit') : t('feeModels.dialog.titleCreate')}</DialogTitle>
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="grid" gap={2} mt={1} sx={{ gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
                     <TextField label={t('feeModels.fields.name')} value={form.name ?? ''} required autoFocus
                         onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                         placeholder={t('feeModels.dialog.namePlaceholder')} sx={{ gridColumn: { sm: '1 / span 2' } }}
                         slotProps={{ htmlInput: { maxLength: 100 } }} />
-                    <TextField label={t('feeModels.fields.amount')} type="number" value={form.amount ?? ''} required
+                    <CheckedTextField label={t('feeModels.fields.amount')} type="number" value={form.amount ?? ''} required
                         onChange={(e) => setForm((prev) => ({ ...prev, amount: e.target.value === '' ? undefined : Number(e.target.value) }))}
                         slotProps={{ htmlInput: { min: 0, step: 0.01 } }} helperText={t('feeModels.dialog.amountHelp')} />
                     <FormControl fullWidth>
@@ -142,9 +147,9 @@ function FeeModelDialog({ model, onClose, onSaved }: ModelDialogProps) {
                             {FEE_INTERVALS.map((i) => <MenuItem key={i} value={i}>{t(`feeModels.interval.${i}`)}</MenuItem>)}
                         </Select>
                     </FormControl>
-                    <TextField label={t('feeModels.fields.minAge')} type="number" value={form.minAge ?? ''} onChange={age('minAge')}
+                    <CheckedTextField label={t('feeModels.fields.minAge')} type="number" value={form.minAge ?? ''} onChange={age('minAge')}
                         slotProps={{ htmlInput: { min: 0, max: 150 } }} error={ageInvalid} />
-                    <TextField label={t('feeModels.fields.maxAge')} type="number" value={form.maxAge ?? ''} onChange={age('maxAge')}
+                    <CheckedTextField label={t('feeModels.fields.maxAge')} type="number" value={form.maxAge ?? ''} onChange={age('maxAge')}
                         slotProps={{ htmlInput: { min: 0, max: 150 } }} error={ageInvalid}
                         helperText={ageInvalid ? t('feeModels.dialog.ageInvalid') : undefined} />
                     <Typography variant="body2" color="text.secondary" sx={{ gridColumn: { sm: '1 / span 2' } }}>

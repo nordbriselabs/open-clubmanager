@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Alert,
     Autocomplete,
@@ -21,6 +21,7 @@ import {
 import { Add, Delete, Edit, WorkspacePremiumOutlined } from '@mui/icons-material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import PageHeader from '../../components/common/PageHeader';
 import { useNotification } from '../../context/NotificationContext';
 import { fetchMembers } from '../../api/members';
@@ -43,6 +44,7 @@ import {
     QualificationType,
     saveQualificationType,
 } from '../../api/qualifications';
+import { entriesReadable } from '../../lib/entriesReadable';
 
 const STATUS_COLOR: Record<QualificationStatus, 'success' | 'warning' | 'error'> = {
     valid: 'success', expiring: 'warning', expired: 'error',
@@ -339,15 +341,16 @@ function TypeDialog({ type, onClose, onSave }: {
     const [name, setName] = useState(type.name ?? '');
     const [months, setMonths] = useState(type.validityMonths ? String(type.validityMonths) : '');
     const [inspectionOnly, setInspectionOnly] = useState(!!type.inspectionOnly);
+    const contentRef = useRef<HTMLDivElement>(null);
     const m = months === '' ? undefined : parseInt(months, 10);
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="xs">
             <DialogTitle>{type.id ? t('qualifications.editType') : t('qualifications.addType')}</DialogTitle>
-            <DialogContent>
+            <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField autoFocus required label={t('qualifications.columns.type')} value={name} onChange={(e) => setName(e.target.value)} />
-                    <TextField type="number" label={t('qualifications.validity')} helperText={t('qualifications.validityHint')}
+                    <CheckedTextField type="number" label={t('qualifications.validity')} helperText={t('qualifications.validityHint')}
                                value={months} onChange={(e) => setMonths(e.target.value)} slotProps={{ htmlInput: { min: 1, max: 1200 } }} />
                     <Tooltip title={t('qualifications.inspectionHint')}>
                         <FormControlLabel label={t('qualifications.inspectionOnly')}
@@ -358,7 +361,10 @@ function TypeDialog({ type, onClose, onSave }: {
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button variant="contained" disabled={!name.trim() || (m !== undefined && !(m >= 1 && m <= 1200))}
-                        onClick={() => onSave({ ...type, name: name.trim(), validityMonths: m, inspectionOnly })}>
+                        onClick={() => {
+                            // An unreadable number would be saved as "valid without limit".
+                            if (entriesReadable(contentRef.current)) void onSave({ ...type, name: name.trim(), validityMonths: m, inspectionOnly });
+                        }}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

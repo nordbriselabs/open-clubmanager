@@ -17,6 +17,7 @@ import {
 import { CelebrationOutlined, Delete, Download, EditCalendar, MilitaryTech } from '@mui/icons-material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
@@ -276,7 +277,7 @@ function AdjustDialog({ jubilee, onClose, onSaved }: { jubilee: Jubilee; onClose
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <Typography>{jubilee.member.firstName} {jubilee.member.lastName}</Typography>
-                    <TextField type="number" label={t('honors.adjust.years')} helperText={t('honors.adjust.hint')}
+                    <CheckedTextField type="number" label={t('honors.adjust.years')} helperText={t('honors.adjust.hint')}
                                value={years} onChange={(e) => setYears(e.target.value)} slotProps={{ htmlInput: { min: -100, max: 100 } }} />
                 </Box>
             </DialogContent>
