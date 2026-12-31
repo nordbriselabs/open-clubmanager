@@ -33,17 +33,15 @@ export function EntityManager<T extends NamedEntity>({
     const [entities, setEntities] = useState<T[]>([]);
     const [open, setOpen] = useState(false);
     const [name, setName] = useState("");
-    const [entityDescription, setEntityDescription] = useState("");
 
     useEffect(() => {
         fetchFn().then(setEntities);
     }, [fetchFn]);
 
     const handleCreate = async () => {
-        const newItem = await createFn({name, description: entityDescription} as Omit<T, "id">);
+        const newItem = await createFn({name} as Omit<T, "id">);
         setEntities(prev => [...prev, newItem]);
         setName("");
-        setEntityDescription("");
         setOpen(false);
     };
 
@@ -111,15 +109,6 @@ export function EntityManager<T extends NamedEntity>({
                         label={labels.name ?? "Name"}
                         value={name}
                         onChange={e => setName(e.target.value)}
-                        sx={{mb: 2}}
-                    />
-                    <TextField
-                        fullWidth
-                        label={labels.description ?? "Beschreibung"}
-                        value={entityDescription}
-                        onChange={e => setEntityDescription(e.target.value)}
-                        multiline
-                        minRows={2}
                     />
                 </DialogContent>
                 <DialogActions>

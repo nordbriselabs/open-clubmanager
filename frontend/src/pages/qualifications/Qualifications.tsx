@@ -32,6 +32,7 @@ import { fetchGroups } from '../../api/groups';
 import {
     createQualification,
     createQualificationRule,
+    createQualificationType,
     deleteQualification,
     deleteQualificationRule,
     deleteQualificationType,
@@ -43,8 +44,10 @@ import {
     QualificationRuleStatus,
     QualificationStatus,
     QualificationType,
-    saveQualificationType,
+    QualificationTypeInput,
+    updateQualificationType,
 } from '../../api/qualifications';
+import { changedFields } from '../../lib/changedFields';
 import { entriesReadable } from '../../lib/entriesReadable';
 
 const STATUS_COLOR: Record<QualificationStatus, 'success' | 'warning' | 'error'> = {
@@ -237,9 +240,11 @@ export default function Qualifications() {
                 }} />
             )}
             {editType && (
-                <TypeDialog type={editType} onClose={() => setEditType(null)} onSave={async (ty) => {
+                <TypeDialog type={editType} onClose={() => setEditType(null)} onSave={async (form) => {
                     setEditType(null);
-                    await run(() => saveQualificationType(ty));
+                    await run(() => (editType.id
+                        ? updateQualificationType(editType.id, changedFields<Partial<QualificationTypeInput>>(editType, form))
+                        : createQualificationType(form)));
                 }} />
             )}
             {ruleOpen && <RuleDialog types={types} onClose={() => setRuleOpen(false)} onSave={saveRule} />}
@@ -335,14 +340,19 @@ function AddDialog({ types, onClose, onSave }: {
 function TypeDialog({ type, onClose, onSave }: {
     type: Partial<QualificationType>;
     onClose: () => void;
-    onSave: (t: Partial<QualificationType> & { name: string }) => Promise<void>;
+    /** Gets the whole form. */
+    onSave: (form: QualificationTypeInput) => Promise<void>;
 }) {
     const { t } = useTranslation();
     const [name, setName] = useState(type.name ?? '');
-    const [months, setMonths] = useState(type.validityMonths ? String(type.validityMonths) : '');
+    // Another device may have stored a validity that is not allowed here. It is
+    // shown as it is and does not block saving the other fields.
+    const storedMonths = String(type.validityMonths ?? '');
+    const [months, setMonths] = useState(storedMonths);
     const [inspectionOnly, setInspectionOnly] = useState(!!type.inspectionOnly);
     const contentRef = useRef<HTMLDivElement>(null);
-    const m = months === '' ? undefined : parseInt(months, 10);
+    // null makes the type unlimited; undefined would be left out of the request and keep the validity.
+    const m = months === '' ? null : parseInt(months, 10);
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="xs">
@@ -360,10 +370,10 @@ function TypeDialog({ type, onClose, onSave }: {
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!name.trim() || (m !== undefined && !(m >= 1 && m <= 1200))}
+                <Button variant="contained" disabled={!name.trim() || (m !== null && months !== storedMonths && !(m >= 1 && m <= 1200))}
                         onClick={() => {
                             // An unreadable number would be saved as "valid without limit".
-                            if (entriesReadable(contentRef.current)) void onSave({ ...type, name: name.trim(), validityMonths: m, inspectionOnly });
+                            if (entriesReadable(contentRef.current)) void onSave({ name, validityMonths: m, inspectionOnly });
                         }}>
                     {t('buttons.save')}
                 </Button>

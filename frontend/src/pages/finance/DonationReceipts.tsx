@@ -208,7 +208,7 @@ function DonorDialog({ donor, onClose, onSaved }: { donor: Partial<Donor>; onClo
     const save = async () => {
         const data = { name: form.name ?? '', street: form.street, postalCode: form.postalCode, city: form.city, notes: form.notes };
         try {
-            onSaved(form.id ? await updateDonor(form.id, data) : await createDonor(data));
+            onSaved(donor.id ? await updateDonor(donor.id, changedFields<Partial<Donor>>(donor, data)) : await createDonor(data));
         } catch {
             addNotification(t('donations.actionFailed'));
         }

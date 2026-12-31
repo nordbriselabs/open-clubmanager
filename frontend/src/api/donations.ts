@@ -138,7 +138,8 @@ export async function createDonor(data: Omit<Donor, 'id'>): Promise<Donor> {
     return (await api.post<Donor>('/donations/donors', data)).data;
 }
 
-export async function updateDonor(id: string, data: Omit<Donor, 'id'>): Promise<Donor> {
+/** Changes the fields in data and keeps every other one. An empty text clears a field. */
+export async function updateDonor(id: string, data: Partial<Omit<Donor, 'id'>>): Promise<Donor> {
     return (await api.put<Donor>(`/donations/donors/${encodeURIComponent(id)}`, data)).data;
 }
 

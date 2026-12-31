@@ -337,7 +337,6 @@
             "description": "Organize members into thematic or organizational groups, such as training units, project teams, or age categories. Groups help you filter, manage fees, and reflect internal club structures.",
             "dialogs": {
                 "name": "Name",
-                "description": "Description",
                 "createButton": "Create New Group"
             }
         },
@@ -346,7 +345,6 @@
             "description": "Manage member roles and responsibilities – for example, as board members, coaches, or treasurers. Roles help define responsibilities and control visibility or permissions.",
             "dialogs": {
                 "name": "Name",
-                "description": "Description",
                 "createButton": "Create New Role"
             }
         },
@@ -355,7 +353,6 @@
             "description": "Structure your club into departments such as soccer, gymnastics, or music. Departments help differentiate fees and organize activities more effectively.",
             "dialogs": {
                 "name": "Name",
-                "description": "Description",
                 "createButton": "Create New Section"
             }
         }

@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -82,22 +82,41 @@ func (a *API) ListQualificationTypes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func decodeQualType(w http.ResponseWriter, r *http.Request) (store.QualificationTypeInput, bool) {
-	var req qualificationTypeJSON
+// qualificationTypeRequest creates or changes a type: a missing field keeps the
+// value the type has, a validity of null means unlimited.
+type qualificationTypeRequest struct {
+	Name           optional[string] `json:"name"`
+	ValidityMonths optional[int]    `json:"validityMonths"`
+	InspectionOnly optional[bool]   `json:"inspectionOnly"`
+}
+
+// apply changes the fields of the request in the type. Only these are checked:
+// a stored value of another device that would be refused here does not block
+// changing the others.
+func (req qualificationTypeRequest) apply(in *store.QualificationTypeInput) error {
+	setText(&in.Name, req.Name)
+	if req.Name.Set && (in.Name == "" || len(in.Name) > 100) {
+		return settingsError("name is required (at most 100 characters)")
+	}
+	if req.ValidityMonths.Set {
+		if m := req.ValidityMonths.Value; m != nil && (*m <= 0 || *m > 1200) {
+			return settingsError("validityMonths must be between 1 and 1200")
+		}
+		in.ValidityMonths = req.ValidityMonths.Value
+	}
+	if req.InspectionOnly.Set {
+		in.InspectionOnly = req.InspectionOnly.Value != nil && *req.InspectionOnly.Value
+	}
+	return nil
+}
+
+func decodeQualType(w http.ResponseWriter, r *http.Request) (qualificationTypeRequest, bool) {
+	var req qualificationTypeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
-		return store.QualificationTypeInput{}, false
+		return req, false
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > 100 {
-		badRequest(w, "name is required (at most 100 characters)")
-		return store.QualificationTypeInput{}, false
-	}
-	if req.ValidityMonths != nil && (*req.ValidityMonths <= 0 || *req.ValidityMonths > 1200) {
-		badRequest(w, "validityMonths must be between 1 and 1200")
-		return store.QualificationTypeInput{}, false
-	}
-	return store.QualificationTypeInput{Name: name, ValidityMonths: req.ValidityMonths, InspectionOnly: req.InspectionOnly}, true
+	return req, true
 }
 
 // CreateQualificationType: POST /api/v2/qualification-types.
@@ -106,8 +125,14 @@ func (a *API) CreateQualificationType(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.qualificationAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeQualType(w, r)
+	req, ok := decodeQualType(w, r)
 	if !ok {
+		return
+	}
+	req.Name.Set = true // a new type needs one
+	var in store.QualificationTypeInput
+	if err := req.apply(&in); err != nil {
+		writeSettingsError(w, err, "failed to create qualification type")
 		return
 	}
 	t, err := st.CreateQualificationType(r.Context(), in)
@@ -119,18 +144,24 @@ func (a *API) CreateQualificationType(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toQualTypeJSON(t))
 }
 
-// UpdateQualificationType: PUT /api/v2/qualification-types/{id}.
+// UpdateQualificationType: PUT /api/v2/qualification-types/{id} changes the
+// fields of the request (qualificationTypeRequest) and answers the stored type.
 func (a *API) UpdateQualificationType(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.qualificationAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeQualType(w, r)
+	req, ok := decodeQualType(w, r)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	t, err := st.UpdateQualificationType(r.Context(), id, in)
+	t, err := st.UpdateQualificationType(r.Context(), id, req.apply)
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err, "qualification type not found", "failed to update qualification type")
 		return

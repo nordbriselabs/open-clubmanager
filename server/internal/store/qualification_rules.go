@@ -83,16 +83,11 @@ func (s *Store) listQualificationRules(ctx context.Context, id string) ([]Qualif
 	result := []QualificationRule{}
 	for rows.Next() {
 		var r QualificationRule
-		var months sql.NullInt64
-		var inspection int
+		var months, inspection any
 		if err := rows.Scan(&r.ID, &r.Group.ID, &r.Group.Name, &r.Type.ID, &r.Type.Name, &months, &inspection); err != nil {
 			return nil, err
 		}
-		if months.Valid {
-			v := int(months.Int64)
-			r.Type.ValidityMonths = &v
-		}
-		r.Type.InspectionOnly = inspection != 0
+		r.Type.setStored(months, inspection)
 		result = append(result, r)
 	}
 	return result, rows.Err()

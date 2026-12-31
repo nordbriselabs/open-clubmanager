@@ -17,7 +17,6 @@ export function Groups() {
             assignMembersFn={assignGroupMembers}
             labels={{
                 name: t("entities.groups.dialogs.name"),
-                description: t("entities.groups.dialogs.description"),
                 createButton:  t("entities.groups.dialogs.createButton"),
             }}
         />

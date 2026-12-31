@@ -17,7 +17,6 @@ export function Roles() {
             assignMembersFn={assignRoleMembers}
             labels={{
                 name: t("entities.roles.dialogs.name"),
-                description: t("entities.roles.dialogs.description"),
                 createButton:  t("entities.roles.dialogs.createButton"),
             }}
         />

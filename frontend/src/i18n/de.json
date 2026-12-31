@@ -337,7 +337,6 @@
             "description": "Organisiere Mitglieder in thematische oder organisatorische Gruppen, z.B. Trainingsgruppen, Projektteams oder Altersklassen. Gruppen helfen dir, gezielt zu filtern, Beiträge zu verwalten oder interne Strukturen abzubilden.",
             "dialogs": {
                 "name": "Name",
-                "description": "Beschreibung",
                 "createButton": "Neue Gruppe erstellen"
             }
         },
@@ -346,7 +345,6 @@
             "description": "Verwalte die Funktionen und Aufgaben deiner Mitglieder – etwa als Vorstand, Trainer oder Kassenwart. Rollen ermöglichen eine klare Zuweisung von Zuständigkeiten und Sichtbarkeiten",
             "dialogs": {
                 "name": "Name",
-                "description": "Beschreibung",
                 "createButton": "Neue Rolle erstellen"
             }
         },
@@ -355,7 +353,6 @@
             "description": "Strukturiere deinen Verein in Abteilungen wie Fußball, Turnen oder Musik. Abteilungen helfen, Mitgliedsbeiträge zu differenzieren und Aktivitäten gezielt zu organisieren.",
             "dialogs": {
                 "name": "Name",
-                "description": "Beschreibung",
                 "createButton": "Neue Abteilung erstellen"
             }
         }

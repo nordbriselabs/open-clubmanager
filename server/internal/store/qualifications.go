@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"maps"
 	"sort"
 	"time"
 
@@ -22,6 +24,9 @@ type QualificationType struct {
 	Name           string
 	ValidityMonths *int
 	InspectionOnly bool
+	// validityUnreadable: another device stored a validity that is no whole
+	// number. ValidityMonths is then nil, but the type is not unlimited.
+	validityUnreadable bool
 }
 
 // QualificationTypeInput is the writable part of a type.
@@ -52,10 +57,11 @@ type QualificationInput struct {
 	Note       *string
 }
 
+const qualTypeSelect = `SELECT id, name, validity_months, inspection_only FROM qualification_types WHERE deleted_at IS NULL`
+
 // ListQualificationTypes returns all live types ordered by name.
 func (s *Store) ListQualificationTypes(ctx context.Context) ([]QualificationType, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, validity_months, inspection_only FROM qualification_types WHERE deleted_at IS NULL ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, qualTypeSelect+` ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -73,22 +79,31 @@ func (s *Store) ListQualificationTypes(ctx context.Context) ([]QualificationType
 
 func scanQualType(r scanner) (QualificationType, error) {
 	var t QualificationType
-	var months sql.NullInt64
-	var inspection int
+	var months, inspection any
 	if err := r.Scan(&t.ID, &t.Name, &months, &inspection); err != nil {
 		return t, mapErr(err)
 	}
-	if months.Valid {
-		v := int(months.Int64)
-		t.ValidityMonths = &v
-	}
-	t.InspectionOnly = inspection != 0
+	t.setStored(months, inspection)
 	return t, nil
 }
 
+// setStored sets the fields from the columns validity_months and
+// inspection_only. Rows also arrive through sync from other devices, so a value
+// of another type must not break reading the types. A type whose
+// inspection_only cannot be read keeps no notes, to be safe.
+func (t *QualificationType) setStored(months, inspection any) {
+	if n, ok := months.(int64); ok {
+		v := int(n)
+		t.ValidityMonths = &v
+	} else {
+		t.validityUnreadable = months != nil
+	}
+	n, ok := inspection.(int64)
+	t.InspectionOnly = !ok || n != 0
+}
+
 func (s *Store) getQualType(ctx context.Context, id string) (QualificationType, error) {
-	return scanQualType(s.db.QueryRowContext(ctx,
-		`SELECT id, name, validity_months, inspection_only FROM qualification_types WHERE id = ? AND deleted_at IS NULL`, id))
+	return scanQualType(s.db.QueryRowContext(ctx, qualTypeSelect+` AND id = ?`, id))
 }
 
 func qualTypeColumns(in QualificationTypeInput) row {
@@ -116,13 +131,32 @@ func (s *Store) CreateQualificationType(ctx context.Context, in QualificationTyp
 	return s.getQualType(ctx, id)
 }
 
-// UpdateQualificationType replaces the fields of a live type.
-func (s *Store) UpdateQualificationType(ctx context.Context, id string, in QualificationTypeInput) (QualificationType, error) {
+// UpdateQualificationType changes a live type. change gets the stored fields,
+// read in the transaction that writes them, so a field it leaves alone keeps
+// its value; it must not use the store. If it returns an error, nothing is
+// saved. The name is only checked for uniqueness if it changes, so a type that
+// shares its name with one from another device stays editable. A validity that
+// cannot be read is nil for change and stays unless it sets a new one.
+func (s *Store) UpdateQualificationType(ctx context.Context, id string, change func(in *QualificationTypeInput) error) (QualificationType, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
-		if err := affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, qualTypeColumns(in))); err != nil {
+		t, err := scanQualType(w.QueryRowContext(ctx, qualTypeSelect+` AND id = ?`, id))
+		if err != nil {
 			return err
 		}
-		return w.requireUnique("qualification_types", "name", in.Name, "id", id)
+		stored := QualificationTypeInput{Name: t.Name, ValidityMonths: t.ValidityMonths, InspectionOnly: t.InspectionOnly}
+		in := stored
+		if err := change(&in); err != nil {
+			return err
+		}
+		if in.Name != stored.Name {
+			if err := w.requireUnique("qualification_types", "name", in.Name, "id", id); err != nil {
+				return err
+			}
+		}
+		// Only what change changed: an unreadable value is not written back.
+		before, set := qualTypeColumns(stored), qualTypeColumns(in)
+		maps.DeleteFunc(set, func(col string, v any) bool { return v == before[col] })
+		return affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, set))
 	})
 	if err != nil {
 		return QualificationType{}, err
@@ -157,6 +191,9 @@ func (s *Store) CreateQualification(ctx context.Context, memberID string, in Qua
 		return "", err
 	}
 	expiry := in.ExpiryDate
+	if expiry == nil && typ.validityUnreadable {
+		return "", errors.New("the validity of the qualification type cannot be read")
+	}
 	if expiry == nil && typ.ValidityMonths != nil {
 		e := in.IssuedDate.AddDate(0, *typ.ValidityMonths, 0)
 		expiry = &e
@@ -204,17 +241,12 @@ func (s *Store) Qualifications(ctx context.Context, now time.Time, warnDays int)
 		var q Qualification
 		var issued string
 		var expiry, note sql.NullString
-		var months sql.NullInt64
-		var inspection int
+		var months, inspection any
 		if err := rows.Scan(&q.ID, &issued, &expiry, &note, &q.Member.ID, &q.Member.Number, &q.Member.FirstName,
 			&q.Member.LastName, &q.Type.ID, &q.Type.Name, &months, &inspection); err != nil {
 			return nil, err
 		}
-		if months.Valid {
-			v := int(months.Int64)
-			q.Type.ValidityMonths = &v
-		}
-		q.Type.InspectionOnly = inspection != 0
+		q.Type.setStored(months, inspection)
 		q.IssuedDate, q.ExpiryDate, q.Note = parseTime(issued), nullTime(expiry), nullStr(note)
 		all = append(all, q)
 	}

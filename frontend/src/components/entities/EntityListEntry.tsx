@@ -20,7 +20,6 @@ import { BulkMemberAssignDialog } from "./BulkMemberAssignDialog";
 export type Entity = {
     id: string;
     name: string;
-    description?: string;
 };
 
 type EntityListEntryProps<T extends Entity> = {
@@ -31,11 +30,51 @@ type EntityListEntryProps<T extends Entity> = {
     onDelete: (item: T) => void;
     labels?: {
         name?: string;
-        description?: string;
     };
     fetchMembersFn?: (id: string) => Promise<MemberSummary[]>;
     assignMembersFn?: (id: string, memberIds: string[]) => Promise<void>;
 };
+
+type RenameDialogProps = {
+    /** The name in the list; the dialog starts with it each time it is opened. */
+    entityName: string;
+    label: string;
+    onClose: () => void;
+    /** Only called when the name was changed. */
+    onSave: (name: string) => void;
+};
+
+function RenameDialog({ entityName, label, onClose, onSave }: RenameDialogProps) {
+    const { t } = useTranslation();
+    // What the dialog showed when it was opened, also if the list is loaded again.
+    const [openedWith] = useState(entityName);
+    const [name, setName] = useState(entityName);
+
+    const handleSave = () => {
+        if (name !== openedWith) onSave(name);
+        onClose();
+    };
+
+    return (
+        <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+            <DialogTitle>{t("entities.edit")}</DialogTitle>
+            <DialogContent>
+                <TextField
+                    fullWidth
+                    label={label}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                />
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>{t("buttons.abort")}</Button>
+                <Button variant="contained" onClick={handleSave}>
+                    {t("buttons.save")}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    );
+}
 
 export function EntityListEntry<T extends Entity>({
     item,
@@ -49,13 +88,6 @@ export function EntityListEntry<T extends Entity>({
     const { t } = useTranslation();
     const [editOpen, setEditOpen] = useState(false);
     const [assignOpen, setAssignOpen] = useState(false);
-    const [name, setName] = useState(item.name);
-    const [description, setDescription] = useState(item.description ?? "");
-
-    const handleSave = () => {
-        onEdit({ ...item, name, description });
-        setEditOpen(false);
-    };
 
     const showMembersButton = fetchMembersFn != null && assignMembersFn != null;
 
@@ -95,7 +127,6 @@ export function EntityListEntry<T extends Entity>({
             >
                 <ListItemText
                     primary={item.name}
-                    secondary={item.description}
                     slotProps={{
                         primary: {
                             fontWeight: 500,
@@ -104,30 +135,14 @@ export function EntityListEntry<T extends Entity>({
                 />
             </ListItem>
 
-            <Dialog open={editOpen} onClose={() => setEditOpen(false)} maxWidth="sm" fullWidth>
-                <DialogTitle>{t("entities.edit")}</DialogTitle>
-                <DialogContent>
-                    <TextField
-                        fullWidth
-                        label={labels.name ?? t("entities.groups.dialogs.name")}
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        sx={{ mb: 2 }}
-                    />
-                    <TextField
-                        fullWidth
-                        label={labels.description ?? t("entities.groups.dialogs.description")}
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                    />
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setEditOpen(false)}>{t("buttons.abort")}</Button>
-                    <Button variant="contained" onClick={handleSave}>
-                        {t("buttons.save")}
-                    </Button>
-                </DialogActions>
-            </Dialog>
+            {editOpen && (
+                <RenameDialog
+                    entityName={item.name}
+                    label={labels.name ?? t("entities.groups.dialogs.name")}
+                    onClose={() => setEditOpen(false)}
+                    onSave={(name) => onEdit({ ...item, name })}
+                />
+            )}
 
             {assignOpen && showMembersButton && (
                 <BulkMemberAssignDialog

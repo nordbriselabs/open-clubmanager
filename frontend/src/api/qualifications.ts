@@ -25,10 +25,16 @@ export async function fetchQualificationTypes(): Promise<QualificationType[]> {
     return (await api.get<QualificationType[]>('/qualification-types')).data;
 }
 
-export async function saveQualificationType(type: Partial<QualificationType> & { name: string }): Promise<QualificationType> {
-    const body = { name: type.name, validityMonths: type.validityMonths, inspectionOnly: !!type.inspectionOnly };
-    if (type.id) return (await api.put<QualificationType>(`/qualification-types/${encodeURIComponent(type.id)}`, body)).data;
-    return (await api.post<QualificationType>('/qualification-types', body)).data;
+/** The writable fields of a type; a validity of null means unlimited. */
+export type QualificationTypeInput = Omit<QualificationType, 'id' | 'validityMonths'> & { validityMonths: number | null };
+
+export async function createQualificationType(data: QualificationTypeInput): Promise<QualificationType> {
+    return (await api.post<QualificationType>('/qualification-types', data)).data;
+}
+
+/** Changes the fields in data and keeps every other one. A validity of null makes the type unlimited. */
+export async function updateQualificationType(id: string, data: Partial<QualificationTypeInput>): Promise<QualificationType> {
+    return (await api.put<QualificationType>(`/qualification-types/${encodeURIComponent(id)}`, data)).data;
 }
 
 export async function deleteQualificationType(id: string): Promise<void> {
