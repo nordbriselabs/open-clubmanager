@@ -1580,7 +1580,9 @@
         "adjust": {
             "title": "Correct membership years",
             "years": "Correction in years",
-            "hint": "Added to the years computed from the entry date, e.g. -3 after a break."
+            "hint": "Added to the years computed from the entry date, e.g. -3 after a break.",
+            "loading": "Loading the saved correction …",
+            "loadFailed": "The saved correction could not be loaded, so it cannot be changed. What is already saved is kept."
         },
         "dashboard": {
             "title": "Upcoming anniversaries",

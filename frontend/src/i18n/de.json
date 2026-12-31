@@ -1580,7 +1580,9 @@
         "adjust": {
             "title": "Mitgliedsjahre korrigieren",
             "years": "Korrektur in Jahren",
-            "hint": "Wird zu den aus dem Eintrittsdatum berechneten Jahren addiert, z. B. -3 bei einer Unterbrechung."
+            "hint": "Wird zu den aus dem Eintrittsdatum berechneten Jahren addiert, z. B. -3 bei einer Unterbrechung.",
+            "loading": "Die gespeicherte Korrektur wird geladen …",
+            "loadFailed": "Die gespeicherte Korrektur konnte nicht geladen werden und lässt sich deshalb nicht ändern. Was schon gespeichert ist, bleibt erhalten."
         },
         "dashboard": {
             "title": "Anstehende Jubiläen",
