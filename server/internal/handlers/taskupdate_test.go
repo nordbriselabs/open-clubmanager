@@ -274,6 +274,18 @@ func TestTaskUpdateWithDeletedReferences(t *testing.T) {
 		jsonObject{"assignee_role_id": nil, "linked_member_id": nil, "linked_event_id": nil, "linked_inventory_id": nil})
 }
 
+// Two devices can assign a member and a role at the same time. Such a task can
+// be finished like any other, and the follow-up task keeps both, so nobody who
+// is responsible gets lost.
+func TestFinishingATaskOfAMemberAndARole(t *testing.T) {
+	b := newTaskAPI(t)
+	b.exec(`UPDATE tasks SET assignee_role_id = ?`, b.roles[0])
+	next := b.followUp()
+	next["assignee_role_id"] = b.roles[0]
+	done := jsonObject{"status": "done"}
+	b.put(done, done, next)
+}
+
 // Values of another device that this version cannot read or would refuse stay
 // until somebody enters new ones, and the other fields stay editable.
 func TestTaskUpdateKeepsForeignValues(t *testing.T) {

@@ -130,6 +130,7 @@ func (req taskRequest) apply(in *store.TaskInput) error {
 		return settingsError("recurrence must be none, weekly, monthly or yearly")
 	case (req.Recurrence.Set || req.DueDate.Set || finishing) && in.Recurrence != store.RecurNone && in.DueDate == nil:
 		return settingsError("recurring tasks need a due date")
+	// Not checked when finishing: the follow-up task then keeps both.
 	case (req.AssigneeMemberID.Set || req.AssigneeRoleID.Set) && in.AssigneeMemberID != nil && in.AssigneeRoleID != nil:
 		return settingsError("a task is assigned to a member or a role, not both")
 	}

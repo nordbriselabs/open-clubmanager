@@ -90,10 +90,15 @@ export async function updateTask(id: string, data: Partial<TaskInput>): Promise<
  */
 export async function saveTask(task: Partial<Task>, form: TaskInput): Promise<Task> {
     if (!task.id) return createTask(form);
+    // What the dialog showed before anybody edited it.
     const loaded: Partial<TaskInput> = {
         // The form trims the texts; that alone is no change.
         title: task.title?.trim(), description: task.description?.trim(), dueDate: task.dueDate, status: task.status,
-        recurrence: task.recurrence, assigneeMemberId: task.assigneeMember?.id, assigneeRoleId: task.assigneeRole?.id,
+        recurrence: task.recurrence, assigneeMemberId: task.assigneeMember?.id,
+        // Two devices can assign a member and a role at the same time. The
+        // dialog then shows only the member; the role stays until somebody
+        // changes who is responsible.
+        assigneeRoleId: task.assigneeMember ? undefined : task.assigneeRole?.id,
         linkedMemberId: task.linkedMember?.id, linkedEventId: task.linkedEvent?.id, linkedInventoryItemId: task.linkedInventoryItem?.id,
     };
     const changed = changedFields<Partial<TaskInput>>(loaded, form);
