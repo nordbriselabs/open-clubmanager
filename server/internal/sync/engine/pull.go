@@ -573,6 +573,7 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 	}
 	signed = true
 	without := func(reason string) (*checked, error) {
+		e.foundVoid(device, s, seq)
 		return &checked{verdict: void, reason: "void: " + reason, hdr: h, hash: f.Hash(),
 			cause: voidCause{Reason: reason, ACL: h.ACLVersion, Epoch: h.Epoch}}, nil
 	}

@@ -670,7 +670,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil
 	}
-	b, issue, err := e.checkSnapshot(ctx, chain, en, raw)
+	b, issue, err := e.examineSnapshot(ctx, chain, en, raw, snapUse{rebuild: need != nil})
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +798,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		// the cutoff of a revoked device (snapCutoff): the latter is never a
 		// base, but when it names a floor lowered to that cutoff with another
 		// hash, its author signed a fork, which is reported below.
-		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
+		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: need != nil})
 		if err != nil {
 			return nil, gapClosed, err
 		}

@@ -60,6 +60,11 @@ type snapUse struct {
 	// (replayFromOwnBase), or nil. Its author may have lost the right to write
 	// it since. Without s0 it was accepted under the rules for void segments.
 	own *ownBase
+	// rebuild: the scope, which this device already has a state of, is rebuilt
+	// from it. The device's own base then needs no proof for void segments that
+	// became known after it was accepted: their effects are in the state already,
+	// and without that base the scope could not be rebuilt at all.
+	rebuild bool
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -114,7 +119,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // chooses on joining, and from the one rebuildSnapshot chooses when
 // rebuilding. rebuild is set when rebuilding: then no scope is ever rolled
 // back behind its floors or the streams this device verified (rebuildNeed,
-// bridge). It reads the folder and the local database and writes neither.
+// bridge). It reads the folder and the local database and writes neither, but
+// for the void segments it finds below the own base (rememberBaseVoids).
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {
@@ -188,11 +194,11 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 		if err != nil {
 			return nil, nil, err
 		}
-		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
+		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: true})
 		if err != nil {
 			return nil, nil, err
 		}
-		if b == nil {
+		if issue != snapOK {
 			continue
 		}
 		b.path = c.path
