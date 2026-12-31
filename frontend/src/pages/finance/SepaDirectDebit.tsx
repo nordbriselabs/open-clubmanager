@@ -47,9 +47,12 @@ import {
     SepaRun,
 } from '../../api/sepa';
 import { canEditFinance } from '../../api/types';
+import LoadError from '../../components/common/LoadError';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
+import { useLoad } from '../../hooks/useLoad';
+import { changedFields } from '../../lib/changedFields';
 
 const money = (n: number) => `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -71,20 +74,38 @@ export function useSepaAccess(): { visible: boolean; editable: boolean } {
 
 /** Creditor identifier and club account, shown on the settings page. */
 export function SepaCreditorSettings() {
+    const { visible, editable } = useSepaAccess();
+    return visible ? <SepaCreditorCard editable={editable} /> : null;
+}
+
+function SepaCreditorCard({ editable }: { editable: boolean }) {
+    const { t } = useTranslation();
+    const loaded = useLoad(fetchSepaCreditor);
+    return (
+        <>
+            <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>
+                {t('sepa.settings.title')}
+            </Typography>
+            <Paper sx={{ p: 3 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {t('sepa.settings.description')}
+                </Typography>
+                {loaded.status === 'loading' && <CircularProgress size={24} />}
+                <LoadError loaded={loaded} message={t('sepa.settings.loadFailed')} />
+                {loaded.status === 'ready' && <SepaCreditorForm stored={loaded.data} editable={editable} />}
+            </Paper>
+        </>
+    );
+}
+
+/** stored is null before the creditor data has been set up. */
+function SepaCreditorForm({ stored, editable }: { stored: SepaCreditor | null; editable: boolean }) {
     const { t } = useTranslation();
     const { addNotification } = useNotification();
-    const { visible, editable } = useSepaAccess();
-    const [form, setForm] = useState<SepaCreditor>({ name: '', creditorId: '', iban: '' });
+    // What the server last answered; only what differs from it is sent.
+    const [loaded, setLoaded] = useState<Partial<SepaCreditor>>(stored ?? {});
+    const [form, setForm] = useState<SepaCreditor>(stored ?? { name: '', creditorId: '', iban: '' });
     const [saving, setSaving] = useState(false);
-
-    useEffect(() => {
-        if (!visible) return;
-        fetchSepaCreditor()
-            .then((c) => c && setForm(c))
-            .catch(() => addNotification(t('sepa.loadFailed')));
-    }, [visible, addNotification, t]);
-
-    if (!visible) return null;
 
     const ibanError = form.iban !== '' && !isValidIban(form.iban);
     const set = (key: keyof SepaCreditor) => (e: React.ChangeEvent<HTMLInputElement>) =>
@@ -93,7 +114,9 @@ export function SepaCreditorSettings() {
     const save = async () => {
         setSaving(true);
         try {
-            setForm(await saveSepaCreditor(form));
+            const saved = await saveSepaCreditor(changedFields<Partial<SepaCreditor>>(loaded, form));
+            setLoaded(saved);
+            setForm(saved);
             addNotification(t('sepa.settings.saved'));
         } catch (e) {
             const msg = isAxiosError(e) ? e.response?.data?.error : undefined;
@@ -105,35 +128,27 @@ export function SepaCreditorSettings() {
 
     return (
         <>
-            <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>
-                {t('sepa.settings.title')}
-            </Typography>
-            <Paper sx={{ p: 3 }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    {t('sepa.settings.description')}
-                </Typography>
-                <Box component="fieldset" disabled={!editable} sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: 'grid', gap: 2,
-                    gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
-                    <TextField label={t('sepa.settings.name')} value={form.name} onChange={set('name')} required
-                        slotProps={{ htmlInput: { maxLength: 70 } }} />
-                    <TextField label={t('sepa.settings.creditorId')} value={form.creditorId} onChange={set('creditorId')} required
-                        helperText={t('sepa.settings.creditorIdHelp')} />
-                    <TextField label={t('sepa.settings.iban')} value={form.iban} onChange={set('iban')} required
-                        error={ibanError} helperText={ibanError ? t('sepa.settings.ibanInvalid') : ' '} />
-                    <TextField label={t('sepa.settings.bic')} value={form.bic ?? ''} onChange={set('bic')}
-                        helperText={t('sepa.settings.bicHelp')} />
-                    <TextField label={t('sepa.settings.template')} value={form.remittanceTemplate ?? ''}
-                        onChange={set('remittanceTemplate')} sx={{ gridColumn: { sm: '1 / span 2' } }}
-                        placeholder="{description} Mitglied {number}"
-                        helperText={t('sepa.settings.templateHelp', { placeholders: REMITTANCE_PLACEHOLDERS.join(' ') })} />
-                </Box>
-                {editable && (
-                    <Button variant="contained" sx={{ mt: 2 }} onClick={save}
-                        disabled={saving || !form.name || !form.creditorId || !form.iban || ibanError}>
-                        {t('buttons.save')}
-                    </Button>
-                )}
-            </Paper>
+            <Box component="fieldset" disabled={!editable || saving} sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: 'grid', gap: 2,
+                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                <TextField label={t('sepa.settings.name')} value={form.name} onChange={set('name')} required
+                    slotProps={{ htmlInput: { maxLength: 70 } }} />
+                <TextField label={t('sepa.settings.creditorId')} value={form.creditorId} onChange={set('creditorId')} required
+                    helperText={t('sepa.settings.creditorIdHelp')} />
+                <TextField label={t('sepa.settings.iban')} value={form.iban} onChange={set('iban')} required
+                    error={ibanError} helperText={ibanError ? t('sepa.settings.ibanInvalid') : ' '} />
+                <TextField label={t('sepa.settings.bic')} value={form.bic ?? ''} onChange={set('bic')}
+                    helperText={t('sepa.settings.bicHelp')} />
+                <TextField label={t('sepa.settings.template')} value={form.remittanceTemplate ?? ''}
+                    onChange={set('remittanceTemplate')} sx={{ gridColumn: { sm: '1 / span 2' } }}
+                    placeholder="{description} Mitglied {number}"
+                    helperText={t('sepa.settings.templateHelp', { placeholders: REMITTANCE_PLACEHOLDERS.join(' ') })} />
+            </Box>
+            {editable && (
+                <Button variant="contained" sx={{ mt: 2 }} onClick={save}
+                    disabled={saving || !form.name || !form.creditorId || !form.iban || ibanError}>
+                    {t('buttons.save')}
+                </Button>
+            )}
         </>
     );
 }

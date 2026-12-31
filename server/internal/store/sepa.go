@@ -176,9 +176,13 @@ type SEPARunInput struct {
 
 // GetSEPACreditor returns the creditor settings, or nil before they are set up.
 func (s *Store) GetSEPACreditor(ctx context.Context) (*SEPACreditor, error) {
+	return getSEPACreditor(ctx, s.db)
+}
+
+func getSEPACreditor(ctx context.Context, q querier) (*SEPACreditor, error) {
 	var c SEPACreditor
 	var bic, tpl sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT name, creditor_id, iban, bic, remittance_template FROM sepa_creditor
+	err := q.QueryRowContext(ctx, `SELECT name, creditor_id, iban, bic, remittance_template FROM sepa_creditor
 		WHERE id = ? AND deleted_at IS NULL`, creditorID).Scan(&c.Name, &c.CreditorID, &c.IBAN, &bic, &tpl)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -190,14 +194,29 @@ func (s *Store) GetSEPACreditor(ctx context.Context) (*SEPACreditor, error) {
 	return &c, nil
 }
 
-// SetSEPACreditor stores the creditor settings.
-func (s *Store) SetSEPACreditor(ctx context.Context, c SEPACreditor) error {
-	return s.inWriteTx(ctx, func(w *writer) error {
+// SetSEPACreditor changes the creditor settings and returns them. change gets
+// the stored ones, read in the transaction that writes them, or empty ones
+// before they are set up, so a field it leaves alone keeps its value; it must
+// not use the store. If it returns an error, nothing is saved.
+func (s *Store) SetSEPACreditor(ctx context.Context, change func(c *SEPACreditor) error) (SEPACreditor, error) {
+	var c SEPACreditor
+	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := getSEPACreditor(ctx, w)
+		if err != nil {
+			return err
+		}
+		if stored != nil {
+			c = *stored
+		}
+		if err := change(&c); err != nil {
+			return err
+		}
 		return w.upsert("sepa_creditor", row{"id": creditorID}, row{
 			"name": c.Name, "creditor_id": c.CreditorID, "iban": c.IBAN, "bic": strArg(c.BIC),
 			"remittance_template": strArg(c.RemittanceTemplate), "deleted_at": nil,
 		})
 	})
+	return c, err
 }
 
 // GetMandateReference returns the mandate reference of a live member, or nil.

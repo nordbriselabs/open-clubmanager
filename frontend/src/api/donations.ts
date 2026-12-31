@@ -125,7 +125,8 @@ export async function fetchDonationSettings(): Promise<DonationSettings | null> 
     return res.status === 204 || !res.data ? null : res.data;
 }
 
-export async function saveDonationSettings(data: DonationSettings): Promise<DonationSettings> {
+/** Changes the fields in data and keeps every other one. An empty text clears an optional one. */
+export async function saveDonationSettings(data: Partial<DonationSettings>): Promise<DonationSettings> {
     return (await api.put<DonationSettings>('/donations/settings', data)).data;
 }
 

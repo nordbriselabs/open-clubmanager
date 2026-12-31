@@ -243,52 +243,78 @@ func (a *API) GetDonationSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toDonationSettingsJSON(*i))
 }
 
-// SetDonationSettings: PUT /api/v2/donations/settings.
+// donationSettingsRequest changes the donation settings: a missing field keeps
+// the stored value, null or an empty text clears an optional one.
+type donationSettingsRequest struct {
+	IssuerName       optional[string] `json:"issuerName"`
+	IssuerAddress    optional[string] `json:"issuerAddress"`
+	TaxOffice        optional[string] `json:"taxOffice"`
+	TaxNumber        optional[string] `json:"taxNumber"`
+	ExemptionKind    optional[string] `json:"exemptionKind"`
+	ExemptionDate    optional[string] `json:"exemptionDate"`
+	AssessmentPeriod optional[string] `json:"assessmentPeriod"`
+	Purposes         optional[string] `json:"purposes"`
+	FeesDeductible   optional[bool]   `json:"feesDeductible"`
+	Signatory        optional[string] `json:"signatory"`
+	Place            optional[string] `json:"place"`
+}
+
+// apply changes the fields of the request in i and checks the result.
+func (req donationSettingsRequest) apply(i *donation.Issuer) error {
+	setText(&i.Name, req.IssuerName)
+	setText(&i.Address, req.IssuerAddress)
+	setText(&i.TaxOffice, req.TaxOffice)
+	setText(&i.TaxNumber, req.TaxNumber)
+	setText(&i.ExemptionKind, req.ExemptionKind)
+	setText(&i.AssessmentPeriod, req.AssessmentPeriod)
+	setText(&i.Purposes, req.Purposes)
+	setText(&i.Signatory, req.Signatory)
+	setText(&i.Place, req.Place)
+	if req.FeesDeductible.Set {
+		i.FeesDeductible = req.FeesDeductible.Value != nil && *req.FeesDeductible.Value
+	}
+	if req.ExemptionDate.Set {
+		// Text that is no date gives the zero time, which is refused below.
+		i.ExemptionDate, _ = time.Parse(dateLayout, trimText(req.ExemptionDate.Value))
+	}
+	switch {
+	case i.Name == "" || len(i.Name) > 200:
+		return settingsError("issuerName must have 1 to 200 characters")
+	case i.Address == "" || len(i.Address) > 500:
+		return settingsError("issuerAddress must have 1 to 500 characters")
+	case i.TaxOffice == "" || i.TaxNumber == "":
+		return settingsError("taxOffice and taxNumber are required")
+	case i.ExemptionKind != donation.ExemptionNotice && i.ExemptionKind != donation.ExemptionAssessment:
+		return settingsError("exemptionKind must be notice or assessment")
+	case i.ExemptionDate.IsZero(): // also a stored date that cannot be read
+		return settingsError("exemptionDate must be a date (YYYY-MM-DD)")
+	case i.ExemptionDate.After(time.Now()):
+		return settingsError("exemptionDate must not be in the future")
+	case i.Purposes == "" || len(i.Purposes) > 1000:
+		return settingsError("purposes must have 1 to 1000 characters")
+	}
+	return nil
+}
+
+// SetDonationSettings: PUT /api/v2/donations/settings changes the fields of
+// the request (donationSettingsRequest) and answers the stored data.
 func (a *API) SetDonationSettings(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.donationAccess(w, r, true) {
 		return
 	}
-	var req donationSettingsJSON
+	var req donationSettingsRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
-	trim := func(s *string) string {
-		if s == nil {
-			return ""
-		}
-		return strings.TrimSpace(*s)
+	i, err := st.SetDonationSettings(r.Context(), req.apply)
+	if err != nil {
+		writeSettingsError(w, err, "failed to save donation settings")
+		return
 	}
-	i := donation.Issuer{Name: strings.TrimSpace(req.IssuerName), Address: strings.TrimSpace(req.IssuerAddress),
-		TaxOffice: strings.TrimSpace(req.TaxOffice), TaxNumber: strings.TrimSpace(req.TaxNumber), ExemptionKind: req.ExemptionKind,
-		AssessmentPeriod: trim(req.AssessmentPeriod), Purposes: strings.TrimSpace(req.Purposes), FeesDeductible: req.FeesDeductible,
-		Signatory: trim(req.Signatory), Place: trim(req.Place)}
-	date, err := time.Parse(dateLayout, req.ExemptionDate)
-	switch {
-	case i.Name == "" || len(i.Name) > 200:
-		badRequest(w, "issuerName must have 1 to 200 characters")
-	case i.Address == "" || len(i.Address) > 500:
-		badRequest(w, "issuerAddress must have 1 to 500 characters")
-	case i.TaxOffice == "" || i.TaxNumber == "":
-		badRequest(w, "taxOffice and taxNumber are required")
-	case i.ExemptionKind != donation.ExemptionNotice && i.ExemptionKind != donation.ExemptionAssessment:
-		badRequest(w, "exemptionKind must be notice or assessment")
-	case err != nil:
-		badRequest(w, "exemptionDate must be a date (YYYY-MM-DD)")
-	case date.After(time.Now()):
-		badRequest(w, "exemptionDate must not be in the future")
-	case i.Purposes == "" || len(i.Purposes) > 1000:
-		badRequest(w, "purposes must have 1 to 1000 characters")
-	default:
-		i.ExemptionDate = date
-		if err := st.SetDonationSettings(r.Context(), i); err != nil {
-			writeStoreError(w, err, "", "failed to save donation settings")
-			return
-		}
-		st.Audit(r.Context(), "UPDATE", "DonationSettings", "club", currentUserID(r))
-		writeJSON(w, http.StatusOK, toDonationSettingsJSON(i))
-	}
+	st.Audit(r.Context(), "UPDATE", "DonationSettings", "club", currentUserID(r))
+	writeJSON(w, http.StatusOK, toDonationSettingsJSON(i))
 }
 
 // ListDonors: GET /api/v2/donations/donors.

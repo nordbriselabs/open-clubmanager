@@ -1437,7 +1437,8 @@
             "template": "Modèle de libellé",
             "templateHelp": "Variables : {{placeholders}}",
             "saved": "Paramètres SEPA enregistrés",
-            "saveFailed": "Impossible d'enregistrer les paramètres SEPA : {{reason}}"
+            "saveFailed": "Impossible d'enregistrer les paramètres SEPA : {{reason}}",
+            "loadFailed": "Impossible de charger les paramètres SEPA ; ils ne peuvent donc pas être modifiés. Ce qui est déjà enregistré est conservé."
         },
         "columns": {
             "member": "Membre",
@@ -1818,7 +1819,8 @@
             "signatory": "Signataire (nom, fonction)",
             "feesDeductible": "Les cotisations sont déductibles (pas pour les clubs sportifs, de loisirs, etc.)",
             "saved": "Données des reçus de dons enregistrées.",
-            "saveFailed": "Échec de l'enregistrement : {{reason}}"
+            "saveFailed": "Échec de l'enregistrement : {{reason}}",
+            "loadFailed": "Impossible de charger les données des reçus de dons ; elles ne peuvent donc pas être modifiées. Ce qui est déjà enregistré est conservé."
         }
     },
     "reports": {

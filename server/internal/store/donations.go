@@ -217,16 +217,36 @@ func getDonationSettings(ctx context.Context, q querier) (*donation.Issuer, erro
 	return &i, nil
 }
 
-// SetDonationSettings stores the club's issuer data.
-func (s *Store) SetDonationSettings(ctx context.Context, i donation.Issuer) error {
-	return s.inWriteTx(ctx, func(w *writer) error {
-		return w.upsert("donation_settings", row{"id": donationSettingsID}, row{
+// SetDonationSettings changes the club's issuer data and returns it. change
+// gets the stored data, read in the transaction that writes it, or empty data
+// before it is set up, so a field it leaves alone keeps its value; it must not
+// use the store. If it returns an error, nothing is saved.
+func (s *Store) SetDonationSettings(ctx context.Context, change func(i *donation.Issuer) error) (donation.Issuer, error) {
+	var i donation.Issuer
+	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := getDonationSettings(ctx, w)
+		if err != nil {
+			return err
+		}
+		if stored != nil {
+			i = *stored
+		}
+		if err := change(&i); err != nil {
+			return err
+		}
+		set := row{
 			"issuer_name": i.Name, "issuer_address": i.Address, "tax_office": i.TaxOffice, "tax_number": i.TaxNumber,
 			"exemption_kind": i.ExemptionKind, "exemption_date": db.FormatTime(i.ExemptionDate),
 			"assessment_period": emptyNil(i.AssessmentPeriod), "purposes": i.Purposes, "fees_deductible": boolInt(i.FeesDeductible),
 			"signatory": emptyNil(i.Signatory), "place": emptyNil(i.Place), "deleted_at": nil,
-		})
+		}
+		if stored != nil && i.ExemptionDate.Equal(stored.ExemptionDate) {
+			// Another device may have stored the same date in another notation.
+			delete(set, "exemption_date")
+		}
+		return w.upsert("donation_settings", row{"id": donationSettingsID}, set)
 	})
+	return i, err
 }
 
 func emptyNil(s string) any {

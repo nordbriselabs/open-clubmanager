@@ -67,6 +67,8 @@ Nur sichtbar für Administratoren und Kassenwarte. Hier hinterlegst du die Daten
 - **IBAN des Vereinskontos** und optional die **BIC** (für Inlandszahlungen nicht nötig)
 - **Vorlage Verwendungszweck** – mit Platzhaltern, die beim Lauf durch die Daten des Mitglieds und Beitrags ersetzt werden
 
+Beim Speichern ändern sich nur die Felder, die du geändert hast. Konnten die Daten nicht geladen werden, erscheint statt der Felder eine Meldung mit **Erneut versuchen**.
+
 ## Zuwendungsbestätigungen
 
 Nur sichtbar für Administratoren und Kassenwarte. Hier hinterlegst du die Angaben für [Zuwendungsbestätigungen](finanzen.md#zuwendungsbestatigungen) nach amtlichem Muster:
@@ -78,6 +80,8 @@ Nur sichtbar für Administratoren und Kassenwarte. Hier hinterlegst du die Angab
 - ob **Mitgliedsbeiträge steuerlich abziehbar** sind (bei Sportvereinen nicht)
 
 Ist der Bescheid älter als 5 Jahre (Feststellung nach § 60a AO: 3 Jahre), erscheint eine Warnung.
+
+Beim Speichern ändern sich nur die Felder, die du geändert hast. Konnten die Angaben nicht geladen werden, erscheint statt der Felder eine Meldung mit **Erneut versuchen**.
 
 ## Zusammenarbeit
 

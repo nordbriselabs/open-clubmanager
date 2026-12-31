@@ -25,6 +25,53 @@ type sepaCreditorJSON struct {
 	RemittanceTemplate *string `json:"remittanceTemplate,omitempty"`
 }
 
+func toSEPACreditorJSON(c store.SEPACreditor) sepaCreditorJSON {
+	return sepaCreditorJSON{Name: c.Name, CreditorID: c.CreditorID, IBAN: c.IBAN, BIC: c.BIC, RemittanceTemplate: c.RemittanceTemplate}
+}
+
+// sepaCreditorRequest changes the creditor data: a missing field keeps the
+// stored value, null or an empty text clears an optional one.
+type sepaCreditorRequest struct {
+	Name               optional[string] `json:"name"`
+	CreditorID         optional[string] `json:"creditorId"`
+	IBAN               optional[string] `json:"iban"`
+	BIC                optional[string] `json:"bic"`
+	RemittanceTemplate optional[string] `json:"remittanceTemplate"`
+}
+
+// apply changes the fields of the request in c and checks the result.
+func (req sepaCreditorRequest) apply(c *store.SEPACreditor) error {
+	setText(&c.Name, req.Name)
+	if req.CreditorID.Set {
+		c.CreditorID = sepa.NormalizeCreditorID(trimText(req.CreditorID.Value))
+	}
+	if req.IBAN.Set {
+		c.IBAN = sepa.NormalizeIBAN(trimText(req.IBAN.Value))
+	}
+	if req.BIC.Set {
+		c.BIC = optionalTrimmed(req.BIC.Value)
+		if c.BIC != nil {
+			*c.BIC = sepa.NormalizeIBAN(*c.BIC)
+		}
+	}
+	if req.RemittanceTemplate.Set {
+		c.RemittanceTemplate = optionalTrimmed(req.RemittanceTemplate.Value)
+	}
+	switch {
+	case c.Name == "" || len(c.Name) > 70:
+		return settingsError("name must have 1 to 70 characters")
+	case !sepa.ValidCreditorID(c.CreditorID):
+		return settingsError("creditorId is not a valid SEPA creditor identifier")
+	case !sepa.ValidIBAN(c.IBAN):
+		return settingsError("iban is not a valid IBAN")
+	case c.BIC != nil && !sepa.ValidBIC(*c.BIC):
+		return settingsError("bic is not a valid BIC")
+	case c.RemittanceTemplate != nil && len(*c.RemittanceTemplate) > 200:
+		return settingsError("remittanceTemplate may have at most 200 characters")
+	}
+	return nil
+}
+
 type sepaCandidateJSON struct {
 	FeeID        string          `json:"feeId"`
 	Member       honorMemberJSON `json:"member"`
@@ -123,6 +170,37 @@ func writeSEPAError(w http.ResponseWriter, err error, notFound, failure string) 
 	writeJSON(w, http.StatusUnprocessableEntity, openapi.ErrorResponse{Code: &code, Error: msg})
 }
 
+// settingsError says what is wrong with settings about to be saved.
+type settingsError string
+
+func (e settingsError) Error() string { return string(e) }
+
+// writeSettingsError answers 400 for a settingsError.
+func writeSettingsError(w http.ResponseWriter, err error, failure string) {
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
+	writeStoreError(w, err, "", failure)
+}
+
+// trimText returns the text without surrounding spaces, "" for nil.
+func trimText(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}
+
+// setText sets field to the trimmed text of a request, null as "". A text that
+// was not sent changes nothing.
+func setText(field *string, sent optional[string]) {
+	if sent.Set {
+		*field = trimText(sent.Value)
+	}
+}
+
 func optionalTrimmed(s *string) *string {
 	if s == nil || strings.TrimSpace(*s) == "" {
 		return nil
@@ -147,47 +225,28 @@ func (a *API) GetSEPACreditor(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, sepaCreditorJSON{Name: c.Name, CreditorID: c.CreditorID, IBAN: c.IBAN, BIC: c.BIC,
-		RemittanceTemplate: c.RemittanceTemplate})
+	writeJSON(w, http.StatusOK, toSEPACreditorJSON(*c))
 }
 
-// SetSEPACreditor: PUT /api/v2/sepa/creditor.
+// SetSEPACreditor: PUT /api/v2/sepa/creditor changes the fields of the
+// request (sepaCreditorRequest) and answers the stored data.
 func (a *API) SetSEPACreditor(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.sepaAccess(w, r, true) {
 		return
 	}
-	var req sepaCreditorJSON
+	var req sepaCreditorRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
-	c := store.SEPACreditor{Name: strings.TrimSpace(req.Name), CreditorID: sepa.NormalizeCreditorID(req.CreditorID),
-		IBAN: sepa.NormalizeIBAN(req.IBAN), RemittanceTemplate: optionalTrimmed(req.RemittanceTemplate)}
-	if bic := optionalTrimmed(req.BIC); bic != nil {
-		v := sepa.NormalizeIBAN(*bic)
-		c.BIC = &v
+	c, err := st.SetSEPACreditor(r.Context(), req.apply)
+	if err != nil {
+		writeSettingsError(w, err, "failed to save creditor")
+		return
 	}
-	switch {
-	case c.Name == "" || len(c.Name) > 70:
-		badRequest(w, "name must have 1 to 70 characters")
-	case !sepa.ValidCreditorID(c.CreditorID):
-		badRequest(w, "creditorId is not a valid SEPA creditor identifier")
-	case !sepa.ValidIBAN(c.IBAN):
-		badRequest(w, "iban is not a valid IBAN")
-	case c.BIC != nil && !sepa.ValidBIC(*c.BIC):
-		badRequest(w, "bic is not a valid BIC")
-	case c.RemittanceTemplate != nil && len(*c.RemittanceTemplate) > 200:
-		badRequest(w, "remittanceTemplate may have at most 200 characters")
-	default:
-		if err := st.SetSEPACreditor(r.Context(), c); err != nil {
-			writeStoreError(w, err, "", "failed to save creditor")
-			return
-		}
-		st.Audit(r.Context(), "UPDATE", "SepaCreditor", "club", currentUserID(r))
-		writeJSON(w, http.StatusOK, sepaCreditorJSON{Name: c.Name, CreditorID: c.CreditorID, IBAN: c.IBAN, BIC: c.BIC,
-			RemittanceTemplate: c.RemittanceTemplate})
-	}
+	st.Audit(r.Context(), "UPDATE", "SepaCreditor", "club", currentUserID(r))
+	writeJSON(w, http.StatusOK, toSEPACreditorJSON(c))
 }
 
 type mandateJSON struct {
