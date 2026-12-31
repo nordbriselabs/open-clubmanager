@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Box,
     Button,
@@ -25,6 +25,7 @@ import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { canEditData, InventoryItem } from '../../api/types';
 import { fetchInventoryItemTasks, saveTask, Task, TaskInput } from '../../api/tasks';
+import CheckedTextField from '../../components/common/CheckedTextField';
 import TaskDialog from '../tasks/TaskDialog';
 import {
     CONDITIONS,
@@ -39,6 +40,7 @@ import {
     setItemStatus,
 } from '../../api/maintenance';
 import { changedFields } from '../../lib/changedFields';
+import { entriesReadable } from '../../lib/entriesReadable';
 
 type Props = {
     item: InventoryItem;
@@ -66,6 +68,9 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
         setIntervalMonths(status.intervalMonths?.toString() ?? '');
         setNextDue(status.nextDue ?? '');
     }, []);
+    // Status and new entry are saved on their own, so each checks only its own fields.
+    const statusRef = useRef<HTMLFieldSetElement>(null);
+    const recordRef = useRef<HTMLDivElement>(null);
     const [history, setHistory] = useState<Maintenance[]>([]);
 
     const [date, setDate] = useState(today());
@@ -111,6 +116,7 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
     const formatDate = (d?: string) => d ? new Date(`${d}T00:00:00`).toLocaleDateString(i18n.language) : '–';
 
     const saveStatus = () => {
+        if (!entriesReadable(statusRef.current)) return;
         // null clears a field; undefined would be left out of the request and keep it.
         const form: ItemStatusInput = { condition, intervalMonths: interval ? Number(interval) : null, nextDue: nextDue || null };
         setItemStatus(item.id, changedFields<Partial<ItemStatusInput>>(loaded, form)).then((saved) => {
@@ -120,6 +126,7 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
     };
 
     const record = () => {
+        if (!entriesReadable(recordRef.current)) return;
         recordMaintenance(item.id, {
             date, performedBy: performedBy || undefined, note: note || undefined, cost: costValue,
             condition: after || undefined,
@@ -149,7 +156,7 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
             <DialogTitle>{t('inventory.maintenance.title', { name: item.name })}</DialogTitle>
             <DialogContent>
                 <Typography variant="subtitle2" sx={{ mt: 1, mb: 1 }}>{t('inventory.maintenance.status')}</Typography>
-                <Box component="fieldset" disabled={!canEdit} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+                <Box ref={statusRef} component="fieldset" disabled={!canEdit} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
                     <Grid container spacing={2} alignItems="center">
                         <Grid size={{ xs: 12, sm: 4 }}>
                             <TextField select fullWidth size="small" label={t('inventory.maintenance.condition')} value={condition}
@@ -158,13 +165,13 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
                             </TextField>
                         </Grid>
                         <Grid size={{ xs: 6, sm: 3 }}>
-                            <TextField fullWidth size="small" type="number" label={t('inventory.maintenance.interval')}
-                                       value={interval} error={!intervalValid} onChange={(e) => setIntervalMonths(e.target.value)}
-                                       slotProps={{ htmlInput: { min: 1 } }} />
+                            <CheckedTextField fullWidth size="small" type="number" label={t('inventory.maintenance.interval')}
+                                              value={interval} error={!intervalValid} onChange={(e) => setIntervalMonths(e.target.value)}
+                                              slotProps={{ htmlInput: { min: 1 } }} />
                         </Grid>
                         <Grid size={{ xs: 6, sm: 3 }}>
-                            <TextField fullWidth size="small" type="date" label={t('inventory.maintenance.nextDue')} value={nextDue}
-                                       onChange={(e) => setNextDue(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+                            <CheckedTextField fullWidth size="small" type="date" label={t('inventory.maintenance.nextDue')} value={nextDue}
+                                              onChange={(e) => setNextDue(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 2 }}>
                             {canEdit && <Button fullWidth variant="outlined" disabled={!intervalValid} onClick={saveStatus}>{t('buttons.save')}</Button>}
@@ -178,18 +185,18 @@ export default function MaintenanceDialog({ item, state, canEdit, canBook, onClo
                 {canEdit && <>
                     <Divider sx={{ my: 3 }} />
                     <Typography variant="subtitle2" sx={{ mb: 1 }}>{t('inventory.maintenance.record')}</Typography>
-                    <Grid container spacing={2}>
+                    <Grid ref={recordRef} container spacing={2}>
                         <Grid size={{ xs: 12, sm: 4 }}>
-                            <TextField fullWidth size="small" type="date" required label={t('inventory.maintenance.date')} value={date}
-                                       onChange={(e) => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+                            <CheckedTextField fullWidth size="small" type="date" required label={t('inventory.maintenance.date')} value={date}
+                                              onChange={(e) => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 4 }}>
                             <TextField fullWidth size="small" label={t('inventory.maintenance.performedBy')} value={performedBy}
                                        onChange={(e) => setPerformedBy(e.target.value)} />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 4 }}>
-                            <TextField fullWidth size="small" type="number" label={t('inventory.maintenance.cost')} value={cost}
-                                       error={!costValid} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
+                            <CheckedTextField fullWidth size="small" type="number" label={t('inventory.maintenance.cost')} value={cost}
+                                              error={!costValid} onChange={(e) => setCost(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 8 }}>
                             <TextField fullWidth size="small" label={t('inventory.maintenance.note')} value={note}

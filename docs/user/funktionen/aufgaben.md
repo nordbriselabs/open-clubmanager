@@ -14,7 +14,7 @@ Wer kümmert sich um was? Aufgaben für den Vorstand und für Rollen im Verein.
 Klicke auf **Aufgabe anlegen** und gib an:
 
 - **Titel** und **Beschreibung**
-- **Fällig** – das Fälligkeitsdatum
+- **Fällig** – das Fälligkeitsdatum. Ein unvollständiges oder ungültiges Datum wird markiert, und die Aufgabe wird nicht gespeichert.
 - **Zuständig** – niemand, ein **Mitglied** oder eine **Rolle** (z. B. „Kassenwart“). Bei einer Rolle sind alle zuständig, die diese Rolle haben.
 - **Wiederholung** – einmalig, wöchentlich, monatlich oder jährlich. Wiederkehrende Aufgaben brauchen ein Fälligkeitsdatum. Wird eine wiederkehrende Aufgabe erledigt, entsteht automatisch die nächste.
 - **Verknüpftes Mitglied** (optional) – z. B. „Ehrennadel für Anna besorgen“
