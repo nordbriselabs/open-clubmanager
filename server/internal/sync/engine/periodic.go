@@ -435,7 +435,8 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // returns false, while the outbox holds changes of the scope (the local
 // state then has changes that are in no segment), when a frontier is not
 // allowed, while purges are gated and the state holds one, or when the state
-// holds an invalid value (Snapshot.CheckValues): no device of this version
+// holds an invalid value (Snapshot.CheckValues) or a waiting change with a value
+// without a field clock (Snapshot.CheckClocks): no device of this version
 // would use the snapshot. It also writes none that this device would not use
 // itself after an ACL fork (branchSnapshot), and, unless again is set, none
 // while a snapshot it wrote before with the same frontiers and ACL version is
@@ -472,6 +473,11 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		if state.CheckValues() != nil {
 			// Kept from before the check of §13.2 rule 9: no device would use
 			// the snapshot.
+			return nil, nil, nil
+		}
+		if state.CheckClocks() != nil {
+			// The change stays in sync_pending: the scope gets its snapshot once
+			// the row it waits for is there.
 			return nil, nil, nil
 		}
 		return streams, state, nil
