@@ -231,7 +231,7 @@ export function ResolutionDialog({ resolution, itemTitle, presentCount, onClose,
     // An unchanged election is left out, so the server keeps it even when its
     // role or member was deleted since; null clears it.
     const election = (): ResolutionInput['election'] => {
-        if (!isElection) return null;
+        if (!isElection) return stored ? null : undefined;
         if (stored && stored.roleId === roleId && stored.memberId === memberId) return undefined;
         return { roleId, memberId };
     };

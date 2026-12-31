@@ -24,10 +24,12 @@ import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
     AgendaItem,
+    AgendaItemInput,
     applyElection,
     Assembly,
     AssemblyQuorum,
     canEditAssemblies,
+    changedResolution,
     createAgendaItem,
     createResolution,
     deleteAgendaItem,
@@ -54,6 +56,7 @@ import {
 import { downloadVotingRoll, ReportFormat } from '../../api/reports';
 import ReportDownloadButtons from '../reports/ReportDownloadButtons';
 import { canEditData } from '../../api/types';
+import { changedFields } from '../../lib/changedFields';
 import { reportErrorKey } from '../reports/reportErrorKey';
 import AttendanceSheetView from '../attendance/AttendanceSheetView';
 import { ApplyElectionDialog, ResolutionDialog, ResolutionItems } from './Resolutions';
@@ -497,7 +500,7 @@ export default function Assemblies() {
                                       setEditing(null);
                                       await run(() => (editing === 'new'
                                           ? createAgendaItem(selected.eventId, input)
-                                          : updateAgendaItem(selected.eventId, editing.id, input)));
+                                          : updateAgendaItem(selected.eventId, editing.id, changedFields<AgendaItemInput>(editing, input))));
                                   }} />
             )}
 
@@ -509,7 +512,7 @@ export default function Assemblies() {
                                       const { item, resolution } = resolving;
                                       setResolving(null);
                                       await run(() => (resolution
-                                          ? updateResolution(selected.eventId, resolution.id, input)
+                                          ? updateResolution(selected.eventId, resolution.id, changedResolution(resolution, input))
                                           : createResolution(selected.eventId, item.id, input)));
                                   }} />
             )}
@@ -546,7 +549,7 @@ function QuorumFigure({ label, value }: { label: string; value: number }) {
 function AgendaItemDialog({ item, onClose, onSave }: {
     item?: AgendaItem;
     onClose: () => void;
-    onSave: (input: { title: string; description?: string }) => Promise<void>;
+    onSave: (input: AgendaItemInput) => Promise<void>;
 }) {
     const { t } = useTranslation();
     const [title, setTitle] = useState(item?.title ?? '');
@@ -566,7 +569,7 @@ function AgendaItemDialog({ item, onClose, onSave }: {
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
                 <Button variant="contained" disabled={!valid}
-                        onClick={() => void onSave({ title: title.trim(), description: description.trim() || undefined })}>
+                        onClick={() => void onSave({ title: title.trim(), description: description.trim() || null })}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

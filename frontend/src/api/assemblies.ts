@@ -1,3 +1,4 @@
+import { changedFields } from '../lib/changedFields';
 import api from './api';
 import { AppRole } from './types';
 
@@ -96,7 +97,8 @@ export interface AssemblyDetails {
 
 export interface AgendaItemInput {
     title: string;
-    description?: string;
+    /** Left out: unchanged, for a new item none; null: no description. */
+    description?: string | null;
 }
 
 /** Whether the role may change assemblies. Mirrors assemblyEditors in the server. */
@@ -130,7 +132,8 @@ export async function createAgendaItem(eventId: string, data: AgendaItemInput): 
     return (await api.post<AgendaItem>(`${base(eventId)}/agenda-items`, data)).data;
 }
 
-export async function updateAgendaItem(eventId: string, itemId: string, data: AgendaItemInput): Promise<AgendaItem> {
+/** Changes the fields in data and keeps every other one. A description of null clears it. */
+export async function updateAgendaItem(eventId: string, itemId: string, data: Partial<AgendaItemInput>): Promise<AgendaItem> {
     return (await api.put<AgendaItem>(`${base(eventId)}/agenda-items/${encodeURIComponent(itemId)}`, data)).data;
 }
 
@@ -243,7 +246,7 @@ export interface ResolutionInput {
     votesNo: number;
     votesAbstain: number;
     outcome: ResolutionOutcome;
-    /** Left out: the stored election stays; null: no election. */
+    /** Left out: unchanged, for a new resolution none; null: no election. */
     election?: { roleId: string; memberId: string } | null;
 }
 
@@ -264,7 +267,19 @@ export async function createResolution(eventId: string, itemId: string, data: Re
     return (await api.post<Resolution>(`${base(eventId)}/agenda-items/${encodeURIComponent(itemId)}/resolutions`, data)).data;
 }
 
-export async function updateResolution(eventId: string, resolutionId: string, data: ResolutionInput): Promise<Resolution> {
+/**
+ * The fields of input that differ from the loaded resolution. Votes and outcome
+ * are one count: if one of them changed, all four are sent, so that numbers and
+ * result of two versions are never mixed.
+ */
+export function changedResolution(loaded: Resolution, input: ResolutionInput): Partial<ResolutionInput> {
+    const { text, election, ...count } = input;
+    const countChanged = Object.keys(changedFields<typeof count>(loaded, count)).length > 0;
+    return { ...changedFields({ text: loaded.text }, { text }), ...(countChanged ? count : {}), election };
+}
+
+/** Changes the fields in data and keeps every other one. */
+export async function updateResolution(eventId: string, resolutionId: string, data: Partial<ResolutionInput>): Promise<Resolution> {
     return (await api.put<Resolution>(`${base(eventId)}/resolutions/${encodeURIComponent(resolutionId)}`, data)).data;
 }
 

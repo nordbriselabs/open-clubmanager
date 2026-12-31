@@ -106,8 +106,7 @@ func (s *Store) ApplyElection(ctx context.Context, eventID, resolutionID string,
 		if err := liveAssembly(w, eventID); err != nil {
 			return err
 		}
-		r, err := scanResolution(w.QueryRowContext(w.ctx, `SELECT `+resolutionColumns+` FROM assembly_resolutions r`+resolutionJoins+`
-			WHERE r.id = ? AND i.event_id = ? AND r.deleted_at IS NULL`, resolutionID, eventID))
+		r, err := scanResolution(w.QueryRowContext(w.ctx, resolutionSelect, resolutionID, eventID))
 		if err != nil {
 			return mapErr(err)
 		}

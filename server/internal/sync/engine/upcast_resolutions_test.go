@@ -130,8 +130,8 @@ func TestResolutionsSync(t *testing.T) {
 		t.Fatalf("b has %+v, %v", got, err)
 	}
 
-	if _, err := b.store.UpdateResolution(ctx, ev.ID, res.ID, store.ResolutionInput{Text: "Entlastung des Vorstands",
-		VotesYes: 10, VotesNo: 12, VotesAbstain: 4, Outcome: store.OutcomeRejected}); err != nil {
+	if _, err := b.store.UpdateResolution(ctx, ev.ID, res.ID, store.ResolutionUpdate{
+		VotesYes: ptrTo(10), VotesNo: ptrTo(12), VotesAbstain: ptrTo(4), Outcome: ptrTo(store.OutcomeRejected)}); err != nil {
 		t.Fatal(err)
 	}
 	syncAll(a, b)

@@ -43,7 +43,7 @@ Bleiben bis zum Versammlungstag weniger Tage als die Ladungsfrist, warnt die App
 
 - **Punkt hinzufügen** hängt einen Tagesordnungspunkt mit Titel und optionaler Erläuterung ans Ende an.
 - Mit den Pfeilen **Nach oben** und **Nach unten** änderst du die Reihenfolge. Die Punkte werden automatisch durchnummeriert (TOP 1, TOP 2, …).
-- Über den Stift bearbeitest du einen Punkt, über den Papierkorb löschst du ihn.
+- Über den Stift bearbeitest du einen Punkt, über den Papierkorb löschst du ihn. Beim Bearbeiten ändern sich nur die Felder, die du geändert hast.
 
 Hat jemand auf einem anderen Gerät die Tagesordnung gerade geändert, lädt die Seite sie neu, statt eine veraltete Reihenfolge zu speichern. Prüfe dann die Reihenfolge und verschiebe noch einmal.
 
@@ -57,7 +57,7 @@ Zu jedem Tagesordnungspunkt hältst du während oder nach der Versammlung fest, 
 
 Die App schlägt das Ergebnis nach **einfacher Mehrheit** vor: angenommen, wenn es mehr Ja- als Nein-Stimmen gibt. Enthaltungen zählen nicht mit; bei Stimmengleichheit ist der Antrag abgelehnt. Verlangt eure Satzung eine andere Mehrheit (z. B. zwei Drittel für eine Satzungsänderung), stellst du das Ergebnis von Hand um. Gespeichert wird immer das Ergebnis, das du bestätigt hast.
 
-Zu einem Tagesordnungspunkt kannst du mehrere Beschlüsse erfassen. Über den Stift änderst du einen Beschluss, über den Papierkorb löschst du ihn. Wird ein Tagesordnungspunkt gelöscht, verschwinden auch seine Beschlüsse.
+Zu einem Tagesordnungspunkt kannst du mehrere Beschlüsse erfassen. Über den Stift änderst du einen Beschluss, über den Papierkorb löschst du ihn. Beim Bearbeiten ändern sich nur die Felder, die du geändert hast; Stimmen und Ergebnis werden immer zusammen gespeichert. Wird ein Tagesordnungspunkt gelöscht, verschwinden auch seine Beschlüsse.
 
 Stimmenzahlen sind ganze Zahlen ab 0. Ist die Anwesenheit der Versammlung erfasst (siehe [Anwesenheit und Beschlussfähigkeit](#anwesenheit-und-beschlussfahigkeit)), warnt die App, wenn mehr Stimmen erfasst sind als **stimmberechtigte Mitglieder anwesend** waren. Gezählt wird wie bei der Beschlussfähigkeit: Anwesende ohne Stimmrecht und Anwesende ohne Geburtstag zählen nicht mit. Der Beschluss wird trotzdem gespeichert; prüfe dann die Auszählung. Ohne erfasste Anwesenheit gibt es diese Prüfung nicht.
 
