@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -116,6 +117,9 @@ func (e *Engine) checkSegment(ctx context.Context, chain []*acl.Version, r segme
 		e.checked, e.checkedHead = map[segmentRef]segmentCheck{}, head.Sum
 	}
 	if c, ok := e.checked[r]; ok {
+		if c.void {
+			e.foundVoid(r.device, r.scope, r.seq) // it may not be recorded yet
+		}
 		return c, true, nil
 	}
 	raw, err := e.segmentFile(ctx, r)
@@ -242,7 +246,22 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 //
 // Other rules apply to a snapshot that shall be the base of such a replay
 // (snapUse). For one that is used, b.accepted says why.
+//
+// Void segments it finds below this device's own base are recorded
+// (rememberBaseVoids).
 func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *base, use snapUse) (snapIssue, error) {
+	issue, err := e.judgeSnapshot(ctx, chain, b, use)
+	if err != nil {
+		return snapInvalid, err
+	}
+	if err := e.rememberBaseVoids(ctx, chain, b.hdr.Scope); err != nil {
+		return snapInvalid, err
+	}
+	return issue, nil
+}
+
+// judgeSnapshot makes the checks of branchSnapshot.
+func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *base, use snapUse) (snapIssue, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {
 		return snapInvalid, err
@@ -305,8 +324,22 @@ func (e *Engine) branchSnapshot(ctx context.Context, chain []*acl.Version, b *ba
 		return snapOK, nil
 	}
 	p, err := e.proveSnapshot(ctx, chain, b)
+	if err != nil {
+		return snapInvalid, err
+	}
+	if p.issue == snapUnchecked && use.rebuild && len(omits) == 0 {
+		// This device passed the base itself (snapUse.rebuild): since it last left
+		// a branch, or it never left one, or none it knows makes a difference.
+		// A restore forgets accepted, so only the last two are certain then.
+		if own, err := e.ownBase(ctx, h.Scope); err != nil {
+			return snapInvalid, err
+		} else if own != nil && own.hash == b.hash && own.accepted != baseUnproven && (own.accepted != "" || !forked || !lost.left) {
+			b.accepted, b.assumed, b.lastResort = cmp.Or(own.accepted, baseAccepted), own.assumed, true
+			return snapOK, nil
+		}
+	}
 	b.accepted, b.assumed = baseProven, p.assumed
-	return p.issue, err
+	return p.issue, nil
 }
 
 // voidCover is what is known about the segments a snapshot covers.

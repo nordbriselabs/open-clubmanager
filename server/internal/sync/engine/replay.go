@@ -59,6 +59,10 @@ type ReplayResult struct {
 	FloorConflicts []FloorConflict
 	// voids are the verified void segments the replay passed over.
 	voids []*checked
+	// differs, with ReplayVoidUnproven: a replay yielded another state than C,
+	// from an S0 that may hold effects of void segments itself or that nobody
+	// vouches for any more.
+	differs bool
 	// ownBase: S0 is the snapshot this device itself started from, taken by
 	// the rules of replayFromOwnBase.
 	ownBase bool
@@ -85,7 +89,8 @@ type FloorConflict struct {
 // compares the normalized states in memory (replica.CompareReplay). Without
 // S0, or with a covered segment missing or failing verification, the result
 // is never ReplayEqual. It reads the folder and the local database but
-// writes neither. It runs within a sync run (scope keys of the run).
+// writes neither, but for void segments found below the own base
+// (rememberBaseVoids). It runs within a sync run (scope keys of the run).
 func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
 	return e.compareReplayFrom(ctx, chain, s, c, false, nil)
 }
@@ -111,7 +116,8 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 	case ReplayEqual, ReplayDifferent, ReplaySegmentInvalid:
 		return proof, nil
 	}
-	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids}, nil
+	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids,
+		differs: res.Verdict == ReplayDifferent || proof.differs}, nil
 }
 
 // replayFrom makes one replay for compareReplayFrom. With proof set, only a
@@ -203,7 +209,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	if diff != nil && s0.authorGone {
 		// Not enough to call c invalid: nobody vouches for S0 any more.
-		res.Verdict = ReplayVoidUnproven
+		res.Verdict, res.differs = ReplayVoidUnproven, true
 		return res, nil
 	}
 	if diff != nil {

@@ -48,6 +48,9 @@ type base struct {
 	settled *ownBase
 	// authorGone: its author may not write it any more (snapUse.own).
 	authorGone bool
+	// lastResort: it covers a void segment without a proof and passed only
+	// because this device started from it (snapUse.rebuild).
+	lastResort bool
 }
 
 // snapUse says what examineSnapshot checks a snapshot for. The zero value is
@@ -60,6 +63,12 @@ type snapUse struct {
 	// (replayFromOwnBase), or nil. Its author may have lost the right to write
 	// it since. Without s0 it was accepted under the rules for void segments.
 	own *ownBase
+	// rebuild: the scope, which this device already has a state of, is rebuilt
+	// from it. The device's own base then needs no proof for void segments that
+	// became known after it was accepted: their effects are in the state already,
+	// and without that base the scope could not be rebuilt at all. An effect may
+	// be unauthorised, so it is set only once no other base is left (withOwnBase).
+	rebuild bool
 }
 
 // hasBase reports whether the scope's starting state is present.
@@ -114,7 +123,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // chooses on joining, and from the one rebuildSnapshot chooses when
 // rebuilding. rebuild is set when rebuilding: then no scope is ever rolled
 // back behind its floors or the streams this device verified (rebuildNeed,
-// bridge). It reads the folder and the local database and writes neither.
+// bridge). It reads the folder and the local database and writes neither, but
+// for the void segments it finds below the own base (rememberBaseVoids).
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {
@@ -170,6 +180,7 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 // forks from the verified streams), or nil without a start when no snapshot
 // is valid (StartNoBase). A base found after a skipped fork is returned
 // with a start naming it as the replacement, so the warning is reported.
+// Without any base the scope's own one is tried once more (withOwnBase).
 func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) (*base, *ScopeStart, error) {
 	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
@@ -177,6 +188,9 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
+		return nil, nil, err
+	}
+	if cands, err = e.withOwnBase(ctx, s, cands); err != nil {
 		return nil, nil, err
 	}
 	behind := gapClosed
@@ -188,11 +202,11 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 		if err != nil {
 			return nil, nil, err
 		}
-		b, err := e.verifySnapshot(ctx, chain, c.en, raw)
+		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: c.lastResort})
 		if err != nil {
 			return nil, nil, err
 		}
-		if b == nil {
+		if issue != snapOK {
 			continue
 		}
 		b.path = c.path
@@ -412,6 +426,26 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 type snapshotFile struct {
 	path string
 	en   layout.Entry
+	// lastResort is set by withOwnBase.
+	lastResort bool
+}
+
+// withOwnBase appends the snapshot scope s started from once more to cands, the
+// candidates for a rebuild of s, to be checked with snapUse.rebuild. So it is
+// used without a proof only after every candidate was refused: it may hold an
+// effect of a void segment for good, which a rebuild from another base removes.
+func (e *Engine) withOwnBase(ctx context.Context, s db.Scope, cands []snapshotFile) ([]snapshotFile, error) {
+	own, err := e.ownBase(ctx, s)
+	if err != nil || own == nil {
+		return cands, err
+	}
+	for _, c := range cands {
+		if c.path == own.path {
+			c.lastResort = true
+			return append(cands, c), nil
+		}
+	}
+	return cands, nil
 }
 
 // snapshotFiles lists the snapshot files of scope s, oldest first (by HLC,
@@ -425,7 +459,7 @@ func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile,
 	for _, f := range files {
 		en, ok := layout.Parse(f.Path)
 		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
-			cands = append(cands, snapshotFile{f.Path, en})
+			cands = append(cands, snapshotFile{path: f.Path, en: en})
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool {

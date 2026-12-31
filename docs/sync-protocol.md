@@ -2038,7 +2038,9 @@ prevents duplicates whenever it can see them.
   knows from its record and from the files it reads: the one at each frontier,
   every covered one if the snapshot names a version at or after a known fork
   ([§8.3](#83-concurrent-acl-edits)), and those of a replay. Those met in the
-  replay of the snapshot a scope starts from are recorded when it is loaded.
+  replay of the snapshot a scope starts from are recorded when it is loaded,
+  and those found later among the segments the device's own base covers as soon
+  as they are found ("Void segments below the own base").
   - A snapshot with a frontier at a void segment is invalid. Devices write
     none.
   - One that covers a void segment is used only if the replay from a snapshot
@@ -2062,6 +2064,48 @@ prevents duplicates whenever it can see them.
     effects do not confirm each other. If the replay differs from a base whose
     author may not write it any more, the snapshot is not checkable instead of
     invalid.
+  - **Void segments below the own base.** *(Added with #751, without a new
+    format, schema or protocol version.)* A device may first read a segment its
+    base covers long after it took the base over, for example because the file
+    was missing then. If it is void, the device records it in `sync_void_runs`
+    like any other ([§13.2](#132-verification)), in the same check; if that
+    fails, so does the check, and the next one records it. So the base stays no
+    S0 without a proof when the file is deleted later, after a restart, under a
+    new ACL version, after a rebuild and after a restore. Only a segment that
+    the hash chain links to the frontiers of the base counts, and only under the
+    ACL version that is still the accepted one. The position and status of the
+    stream do not change, and segments of the device's own streams are left to
+    [§8.3](#83-concurrent-acl-edits). After a change of branch the record is
+    judged again there. From then on the device treats the segment as known
+    everywhere, so it also vouches for no snapshot of its own that rests on it
+    ("Own snapshots") and writes or pins one only with a proof by replay; its
+    sync goes on.
+    **Limit:** while the snapshot file of the base, or a segment file between
+    its frontier and the void segment, is missing or half synced, the chain
+    cannot be followed. The find is then kept in memory only and recorded once
+    the files are back. If the app is restarted before that and the void
+    segment's file is gone by then, it is forgotten.
+  - **Rebuild from the own base.** A rebuild ([§17.4](#174-revoking-a-device))
+    may use the snapshot the device already started from also if it covers a
+    recorded void segment and no replay proves it, but only if no other base is
+    usable: the device first tries every snapshot of the scope under the
+    ordinary rules, including the segments that close the gap to what it already
+    verified. A rebuild from another base removes an unauthorised effect the own
+    base may hold; one from the own base keeps it. Its effects are in the
+    device's state already, and otherwise the record alone could keep the scope
+    from ever being rebuilt. If the checkpoint pins the own base, no other one
+    may replace it for being not checkable
+    ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 7), so it is used directly.
+    All other checks apply, and the base stays no S0. The exception does not hold
+    - if a replay yields another state, for a scope of the checkpoint also one
+      from a snapshot that proves nothing itself;
+    - if only the approving device ever vouched for the base;
+    - if the base names a version at or after a known fork, unless the device
+      accepted it since it last left a branch of the ACL, or never left one. A
+      restore forgets when it accepted the base;
+    - if the author of the base was revoked or may not write the scope any more.
+      No rebuild uses such a snapshot, so without another base the scope stays
+      incomplete.
   - **Own snapshots.** A device records the snapshots it writes from a
     *settled* state with path and hash (`sync_own_snapshots`), in the
     transaction that queues the file. It uses them without a replay; all other
@@ -3584,7 +3628,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, the device itself where it kept the key of a skipped epoch back without such a record, but not where it only receives such a key, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)) |
-| `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
+| `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |

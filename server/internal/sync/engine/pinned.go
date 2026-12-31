@@ -670,7 +670,9 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 		st.Reason, st.SecurityWarning = StartPinnedInvalid, true
 		return nil, nil
 	}
-	b, issue, err := e.checkSnapshot(ctx, chain, en, raw)
+	// If it is this device's own base, no other one is left: none may replace a
+	// pinned snapshot that is only not checkable (fallbackAllowed).
+	b, issue, err := e.examineSnapshot(ctx, chain, en, raw, snapUse{rebuild: need != nil})
 	if err != nil {
 		return nil, err
 	}
@@ -767,7 +769,9 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 // ReplacementIssue once it is a replacement. On a rebuild (need set) a
 // candidate must also reach need (bridge); behind reports the most severe
 // gap of a candidate that was skipped because it did not. The floors of sc
-// are the ones lowered to the cutoffs (effectiveFloors).
+// are the ones lowered to the cutoffs (effectiveFloors). On a rebuild the
+// scope's own base is tried once more at the end (withOwnBase), as a
+// replacement if a candidate contradicted the verified state.
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]target, st *ScopeStart) (b *base, behind gapVerdict, err error) {
 	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
@@ -777,6 +781,11 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err != nil {
 		return nil, gapClosed, err
 	}
+	if need != nil {
+		if cands, err = e.withOwnBase(ctx, s, cands); err != nil {
+			return nil, gapClosed, err
+		}
+	}
 	// Candidates already reported as a floor conflict or a fork, so that replayAccepts
 	// does not report them again as a skipped S0.
 	refused := map[string]bool{}
@@ -784,7 +793,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		if sc.Snapshot != nil && c.path == sc.Snapshot.Path {
 			continue
 		}
-		if replacement && c.en.HLC < minHLC {
+		if refused[c.path] || (replacement && c.en.HLC < minHLC) {
 			continue
 		}
 		raw, err := e.Tr.Get(ctx, c.path)
@@ -798,7 +807,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		// the cutoff of a revoked device (snapCutoff): the latter is never a
 		// base, but when it names a floor lowered to that cutoff with another
 		// hash, its author signed a fork, which is reported below.
-		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
+		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: c.lastResort})
 		if err != nil {
 			return nil, gapClosed, err
 		}
@@ -862,8 +871,9 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // with a security warning naming its author, unless reported names it
 // already or st lists it, and does not refuse b. A base that covers void
 // segments needs the replay (StartReplayUnverified), unless vouched is set (on
-// joining the approving admin vouches for its pinned snapshot) or this device
-// wrote it itself.
+// joining the approving admin vouches for its pinned snapshot), this device
+// wrote it itself, or it is the last resort of a rebuild (base.lastResort) and
+// no replay yielded another state, not even one that proves nothing.
 func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement, vouched bool, reported map[string]bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	if err != nil {
@@ -890,6 +900,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		}
 		switch {
 		case b.accepted == baseOwn && b.assumed.vouches(lowest): // needs no replay
+		case b.lastResort && !res.differs:
 		case !vouched:
 			st.note(replacement, b.path, StartReplayUnverified, false, "")
 			return nil, nil

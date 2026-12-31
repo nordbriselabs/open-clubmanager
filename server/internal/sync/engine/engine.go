@@ -82,6 +82,9 @@ type Engine struct {
 	// proofsHead.
 	proofs     map[string]proof
 	proofsHead [32]byte
+	// found are the void segments verify met, by scope, device and seq, until
+	// rememberBaseVoids recorded those below the base.
+	found map[db.Scope]map[string]map[uint64]bool
 	// ownPrev caches the hash each of this device's own segments names for the
 	// one before it, while some cannot be read back (readBackScope).
 	ownPrev map[segmentRef]string
@@ -257,6 +260,12 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: pull: %w", err))
+	}
+	// Those any check above met; branchSnapshot does the same for later ones.
+	for _, s := range readable(head, e.self()) {
+		if err := e.rememberBaseVoids(ctx, chain, s); err != nil {
+			return nil, errors.Join(unsettled, fmt.Errorf("engine: void segments: %w", err))
+		}
 	}
 	if err := e.explainVoids(ctx, chain); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: void segments: %w", err))

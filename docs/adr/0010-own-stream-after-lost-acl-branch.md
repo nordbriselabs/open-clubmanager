@@ -414,6 +414,26 @@ the replay although they lack nothing.
   - Once the device learns that this base covers a void segment without proof by
     replay, it no longer serves as S0. This stricter rule wins, also for a new
     device whose pinned snapshot was accepted without being checkable.
+    *(Refined during implementation, #751:)* what it learned must outlast the
+    file, which anybody with access to the folder can delete, a restart and new
+    ACL versions. So a void segment found only by reading a file below the own
+    base is recorded like any other void run, and a restore keeps it. The price:
+    an admin device that cannot prove such a base writes and pins no snapshot of
+    the scope any more, as for any known void segment in the part its state rests
+    on; another admin device can. An exception to the table above keeps the
+    record from blocking the device itself: it may still **rebuild** from the
+    base it already started from without a replay, since its state holds the
+    effects already, but **only if no other base is usable**. An effect may be
+    unauthorised, and a rebuild from any other base removes it, while one from
+    the own base keeps it. Where a checkpoint pins the own base, there is no
+    other: ADR 0005, section 7, allows no replacement for one that is only not
+    checkable, and a replacement would cover the same segments. A base stays
+    refused if a replay yields another state, even from a snapshot that is no
+    proof itself; if only the approving device vouched for it; and if it names a
+    version at or after a fork, unless the device accepted it since it last left
+    a branch or never left one (a restore forgets when it accepted it). Nor does
+    the exception help if the author of the own base was revoked or lost the
+    right to write it: no rebuild uses such a snapshot. The base stays no S0.
   - If the replay differs only from a base whose author was removed, the snapshot
     is not checkable instead of invalid.
   - Two unproven snapshots never confirm each other.
