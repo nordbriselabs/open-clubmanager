@@ -59,11 +59,13 @@ import {
     voidDonationReceipt,
 } from '../../api/donations';
 import LoadError from '../../components/common/LoadError';
+import { useLoad } from '../../hooks/useLoad';
 import { useMembers } from '../../hooks/useMembers';
 import { canEditFinance, Member } from '../../api/types';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
+import { changedFields } from '../../lib/changedFields';
 
 const money = (n: number) => `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const localDate = (ymd: string) => new Date(`${ymd.slice(0, 10)}T00:00:00`).toLocaleDateString();
@@ -95,20 +97,39 @@ const EMPTY_SETTINGS: DonationSettings = {
 
 /** The club's exemption data for receipts, shown on the settings page. */
 export function DonationSettingsCard() {
+    const { visible, editable } = useDonationAccess();
+    return visible ? <LoadedDonationSettings editable={editable} /> : null;
+}
+
+function LoadedDonationSettings({ editable }: { editable: boolean }) {
+    const { t } = useTranslation();
+    const loaded = useLoad(fetchDonationSettings);
+    return (
+        <>
+            <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>
+                {t('donations.settings.title')}
+            </Typography>
+            <Paper sx={{ p: 3 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {t('donations.settings.description')}
+                </Typography>
+                {loaded.status === 'loading' && <CircularProgress size={24} />}
+                <LoadError loaded={loaded} message={t('donations.settings.loadFailed')} />
+                {loaded.status === 'ready' && <DonationSettingsForm stored={loaded.data} editable={editable} />}
+            </Paper>
+        </>
+    );
+}
+
+/** stored is null before the exemption data has been set up. */
+function DonationSettingsForm({ stored, editable }: { stored: DonationSettings | null; editable: boolean }) {
     const { t } = useTranslation();
     const { addNotification } = useNotification();
-    const { visible, editable } = useDonationAccess();
-    const [form, setForm] = useState<DonationSettings>(EMPTY_SETTINGS);
+    // What the server last answered; only what differs from it is sent. Without
+    // stored data that includes the preselected values of the form.
+    const [loaded, setLoaded] = useState<Partial<DonationSettings>>(stored ?? {});
+    const [form, setForm] = useState<DonationSettings>(stored ?? EMPTY_SETTINGS);
     const [saving, setSaving] = useState(false);
-
-    useEffect(() => {
-        if (!visible) return;
-        fetchDonationSettings()
-            .then((s) => s && setForm(s))
-            .catch(() => addNotification(t('donations.loadFailed')));
-    }, [visible, addNotification, t]);
-
-    if (!visible) return null;
 
     const set = (key: keyof DonationSettings) => (e: React.ChangeEvent<HTMLInputElement>) =>
         setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -117,7 +138,9 @@ export function DonationSettingsCard() {
     const save = async () => {
         setSaving(true);
         try {
-            setForm(await saveDonationSettings(form));
+            const saved = await saveDonationSettings(changedFields<Partial<DonationSettings>>(loaded, form));
+            setLoaded(saved);
+            setForm(saved);
             addNotification(t('donations.settings.saved'));
         } catch (e) {
             const msg = isAxiosError(e) ? e.response?.data?.error : undefined;
@@ -129,55 +152,47 @@ export function DonationSettingsCard() {
 
     return (
         <>
-            <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>
-                {t('donations.settings.title')}
-            </Typography>
-            <Paper sx={{ p: 3 }}>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    {t('donations.settings.description')}
-                </Typography>
-                {form.exemptionExpired && (
-                    <Alert severity="warning" sx={{ mb: 2 }}>
-                        {t('donations.exemptionExpired', { date: localDate(form.validUntil ?? form.exemptionDate) })}
-                    </Alert>
-                )}
-                <Box component="fieldset" disabled={!editable} sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: 'grid', gap: 2,
-                    gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
-                    <TextField label={t('donations.settings.issuerName')} value={form.issuerName} onChange={set('issuerName')} required />
-                    <TextField label={t('donations.settings.issuerAddress')} value={form.issuerAddress} onChange={set('issuerAddress')}
-                        required multiline minRows={2} />
-                    <TextField label={t('donations.settings.taxOffice')} value={form.taxOffice} onChange={set('taxOffice')} required />
-                    <TextField label={t('donations.settings.taxNumber')} value={form.taxNumber} onChange={set('taxNumber')} required />
-                    <Box sx={{ gridColumn: { sm: '1 / span 2' } }}>
-                        <RadioGroup row value={form.exemptionKind}
-                            onChange={(e) => setForm((prev) => ({ ...prev, exemptionKind: e.target.value as DonationSettings['exemptionKind'] }))}>
-                            <FormControlLabel value="notice" control={<Radio />} label={t('donations.settings.kind.notice')} />
-                            <FormControlLabel value="assessment" control={<Radio />} label={t('donations.settings.kind.assessment')} />
-                        </RadioGroup>
-                    </Box>
-                    <TextField label={t('donations.settings.exemptionDate')} type="date" value={form.exemptionDate}
-                        onChange={set('exemptionDate')} required slotProps={{ inputLabel: { shrink: true } }}
-                        helperText={t('donations.settings.exemptionDateHelp')} />
-                    {form.exemptionKind === 'notice' ? (
-                        <TextField label={t('donations.settings.assessmentPeriod')} value={form.assessmentPeriod ?? ''}
-                            onChange={set('assessmentPeriod')} placeholder="2024" />
-                    ) : <Box />}
-                    <TextField label={t('donations.settings.purposes')} value={form.purposes} onChange={set('purposes')} required
-                        sx={{ gridColumn: { sm: '1 / span 2' } }} placeholder={t('donations.settings.purposesPlaceholder')}
-                        helperText={t('donations.settings.purposesHelp')} />
-                    <TextField label={t('donations.settings.place')} value={form.place ?? ''} onChange={set('place')} />
-                    <TextField label={t('donations.settings.signatory')} value={form.signatory ?? ''} onChange={set('signatory')} />
-                    <FormControlLabel sx={{ gridColumn: { sm: '1 / span 2' } }}
-                        control={<Switch checked={form.feesDeductible}
-                            onChange={(e) => setForm((prev) => ({ ...prev, feesDeductible: e.target.checked }))} />}
-                        label={t('donations.settings.feesDeductible')} />
+            {form.exemptionExpired && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                    {t('donations.exemptionExpired', { date: localDate(form.validUntil ?? form.exemptionDate) })}
+                </Alert>
+            )}
+            <Box component="fieldset" disabled={!editable || saving} sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: 'grid', gap: 2,
+                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                <TextField label={t('donations.settings.issuerName')} value={form.issuerName} onChange={set('issuerName')} required />
+                <TextField label={t('donations.settings.issuerAddress')} value={form.issuerAddress} onChange={set('issuerAddress')}
+                    required multiline minRows={2} />
+                <TextField label={t('donations.settings.taxOffice')} value={form.taxOffice} onChange={set('taxOffice')} required />
+                <TextField label={t('donations.settings.taxNumber')} value={form.taxNumber} onChange={set('taxNumber')} required />
+                <Box sx={{ gridColumn: { sm: '1 / span 2' } }}>
+                    <RadioGroup row value={form.exemptionKind}
+                        onChange={(e) => setForm((prev) => ({ ...prev, exemptionKind: e.target.value as DonationSettings['exemptionKind'] }))}>
+                        <FormControlLabel value="notice" control={<Radio />} label={t('donations.settings.kind.notice')} />
+                        <FormControlLabel value="assessment" control={<Radio />} label={t('donations.settings.kind.assessment')} />
+                    </RadioGroup>
                 </Box>
-                {editable && (
-                    <Button variant="contained" sx={{ mt: 2 }} onClick={save} disabled={saving || !complete}>
-                        {t('buttons.save')}
-                    </Button>
-                )}
-            </Paper>
+                <TextField label={t('donations.settings.exemptionDate')} type="date" value={form.exemptionDate}
+                    onChange={set('exemptionDate')} required slotProps={{ inputLabel: { shrink: true } }}
+                    helperText={t('donations.settings.exemptionDateHelp')} />
+                {form.exemptionKind === 'notice' ? (
+                    <TextField label={t('donations.settings.assessmentPeriod')} value={form.assessmentPeriod ?? ''}
+                        onChange={set('assessmentPeriod')} placeholder="2024" />
+                ) : <Box />}
+                <TextField label={t('donations.settings.purposes')} value={form.purposes} onChange={set('purposes')} required
+                    sx={{ gridColumn: { sm: '1 / span 2' } }} placeholder={t('donations.settings.purposesPlaceholder')}
+                    helperText={t('donations.settings.purposesHelp')} />
+                <TextField label={t('donations.settings.place')} value={form.place ?? ''} onChange={set('place')} />
+                <TextField label={t('donations.settings.signatory')} value={form.signatory ?? ''} onChange={set('signatory')} />
+                <FormControlLabel sx={{ gridColumn: { sm: '1 / span 2' } }}
+                    control={<Switch checked={form.feesDeductible}
+                        onChange={(e) => setForm((prev) => ({ ...prev, feesDeductible: e.target.checked }))} />}
+                    label={t('donations.settings.feesDeductible')} />
+            </Box>
+            {editable && (
+                <Button variant="contained" sx={{ mt: 2 }} onClick={save} disabled={saving || !complete}>
+                    {t('buttons.save')}
+                </Button>
+            )}
         </>
     );
 }

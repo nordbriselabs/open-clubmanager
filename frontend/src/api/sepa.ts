@@ -69,7 +69,8 @@ export async function fetchSepaCreditor(): Promise<SepaCreditor | null> {
     return res.status === 204 || !res.data ? null : res.data;
 }
 
-export async function saveSepaCreditor(data: SepaCreditor): Promise<SepaCreditor> {
+/** Changes the fields in data and keeps every other one. An empty text clears an optional one. */
+export async function saveSepaCreditor(data: Partial<SepaCreditor>): Promise<SepaCreditor> {
     return (await api.put<SepaCreditor>('/sepa/creditor', data)).data;
 }
 

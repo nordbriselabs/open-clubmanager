@@ -402,7 +402,7 @@ func TestSEPARunRefusesNewSharedIBANWithOldMandateDate(t *testing.T) {
 			if err := s.SetMandateReference(ctx, b.ID, ptr("M-2")); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SetSEPACreditor(ctx, SEPACreditor{Name: "Club", CreditorID: "DE98ZZZ09999999999", IBAN: ibanOther}); err != nil {
+			if _, err := s.SetSEPACreditor(ctx, setUpCreditor); err != nil {
 				t.Fatal(err)
 			}
 			fee, err := s.CreateFee(ctx, FeeInput{MemberID: b.ID, Amount: 12, DueDate: *date("2026-01-01"), Year: 2026})

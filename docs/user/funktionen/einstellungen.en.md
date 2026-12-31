@@ -67,6 +67,8 @@ Only visible to administrators and treasurers. Here you enter the details for [c
 - **IBAN of the club account** and optionally the **BIC** (not needed for domestic payments)
 - **Remittance template**, with placeholders that are replaced by the member's and fee's data in each run
 
+Saving changes only the fields you edited. If the data could not be loaded, a message with **Try again** appears instead of the fields.
+
 ## Donation receipts
 
 Only visible to administrators and treasurers. Here you enter the details for [donation receipts](finanzen.md#donation-receipts) after the official template:
@@ -78,6 +80,8 @@ Only visible to administrators and treasurers. Here you enter the details for [d
 - whether **membership fees are tax-deductible** (not for sports clubs)
 
 If the notice is older than 5 years (assessment under § 60a AO: 3 years), a warning appears.
+
+Saving changes only the fields you edited. If the details could not be loaded, a message with **Try again** appears instead of the fields.
 
 ## Collaboration
 

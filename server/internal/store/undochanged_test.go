@@ -8,6 +8,12 @@ import (
 	"testing"
 )
 
+// setUpCreditor is a change for SetSEPACreditor that fills in all mandatory fields.
+func setUpCreditor(c *SEPACreditor) error {
+	c.Name, c.CreditorID, c.IBAN = "Club", "DE98ZZZ09999999999", ibanOther
+	return nil
+}
+
 // confirmRun collects what is still due on the fee in a direct debit run and
 // confirms it as paid on day.
 func (f *paidFee) confirmRun(day string) {
@@ -25,7 +31,7 @@ func (f *paidFee) confirmRun(day string) {
 	if err := f.s.SetMandateReference(ctx, m.ID, ptr("M-1")); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.s.SetSEPACreditor(ctx, SEPACreditor{Name: "Club", CreditorID: "DE98ZZZ09999999999", IBAN: ibanOther}); err != nil {
+	if _, err := f.s.SetSEPACreditor(ctx, setUpCreditor); err != nil {
 		f.t.Fatal(err)
 	}
 	run, err := f.s.CreateSEPARun(ctx, SEPARunInput{CollectionDate: *date(day), FeeIDs: []string{f.r.id}})

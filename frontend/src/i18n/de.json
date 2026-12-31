@@ -2043,7 +2043,8 @@
             "template": "Vorlage Verwendungszweck",
             "templateHelp": "Platzhalter: {{placeholders}}",
             "saved": "SEPA-Einstellungen gespeichert",
-            "saveFailed": "SEPA-Einstellungen konnten nicht gespeichert werden: {{reason}}"
+            "saveFailed": "SEPA-Einstellungen konnten nicht gespeichert werden: {{reason}}",
+            "loadFailed": "Die SEPA-Einstellungen konnten nicht geladen werden und lassen sich deshalb nicht ändern. Was schon gespeichert ist, bleibt erhalten."
         },
         "columns": {
             "member": "Mitglied",
@@ -2424,7 +2425,8 @@
             "signatory": "Unterzeichner (Name, Funktion)",
             "feesDeductible": "Mitgliedsbeiträge sind steuerlich abziehbar (nicht bei Sport-, Kultur- mit Freizeitzweck, Heimatvereinen u. ä.)",
             "saved": "Angaben für Zuwendungsbestätigungen gespeichert.",
-            "saveFailed": "Speichern fehlgeschlagen: {{reason}}"
+            "saveFailed": "Speichern fehlgeschlagen: {{reason}}",
+            "loadFailed": "Die Angaben für Zuwendungsbestätigungen konnten nicht geladen werden und lassen sich deshalb nicht ändern. Was schon gespeichert ist, bleibt erhalten."
         }
     },
     "reports": {

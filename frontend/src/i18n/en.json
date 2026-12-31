@@ -2043,7 +2043,8 @@
             "template": "Remittance template",
             "templateHelp": "Placeholders: {{placeholders}}",
             "saved": "SEPA settings saved",
-            "saveFailed": "Could not save SEPA settings: {{reason}}"
+            "saveFailed": "Could not save SEPA settings: {{reason}}",
+            "loadFailed": "The SEPA settings could not be loaded, so they cannot be changed. What is already saved is kept."
         },
         "columns": {
             "member": "Member",
@@ -2424,7 +2425,8 @@
             "signatory": "Signatory (name, position)",
             "feesDeductible": "Membership fees are tax-deductible (not for sports, leisure, local heritage clubs and similar)",
             "saved": "Donation receipt details saved.",
-            "saveFailed": "Saving failed: {{reason}}"
+            "saveFailed": "Saving failed: {{reason}}",
+            "loadFailed": "The donation receipt details could not be loaded, so they cannot be changed. What is already saved is kept."
         }
     },
     "reports": {
