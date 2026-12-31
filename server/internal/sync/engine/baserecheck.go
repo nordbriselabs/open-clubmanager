@@ -3,97 +3,282 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 )
 
 // An app version without the rule for snapshots that lack changes (mayOmit) may
 // have started a scope from one of a lost branch. Migration 65 sets
 // sync_scopes.base_due on a device that knows such a branch, whether it followed it
-// or not: revalidate then looks at the base of each scope once and rebuilds the
-// scope if the base does not pass. The mark goes in the transaction that finds
-// nothing to rebuild or that rebuilds everything found, so an interruption repeats
-// the check. The check after a branch was left covers it (recheckScope).
+// or not, and so does a restore. The next sync looks at the base of each scope:
 //
-// While the mark is set, the device does not vouch for what it proved or wrote
-// itself (ownBase, wroteSettled): that was without the rule as well.
+//   - It lacks nothing: the mark goes.
+//   - It is shown to lack changes: revalidate rebuilds the scope, or keeps it
+//     pending while there is no other base (recheckBases).
+//   - Neither can be shown, for example because a file is gone: that is no sign of a
+//     lack, and anybody with access to the folder can cause it. The scope goes on
+//     receiving, is reported incomplete and keeps the mark. It is rebuilt only if
+//     another base is there (replaceBases).
 //
-// Unlike data from a branch this device left, a base that lacks changes holds
-// nothing back: own changes are sent while the scope waits (rebuildCause.unchecked
-// is not set).
+// The mark goes only with the verdict or in the transaction of the rebuild, so an
+// interruption repeats the check. While it is set, the device does not vouch for
+// what it proved or wrote itself (ownBase, wroteSettled): that was without the rule
+// as well. Own changes are sent in every case (rebuildCause.unchecked is not set).
 
-// recheckBases checks the bases that are due and returns their scopes, without
-// those that wait for a rebuild for another reason, which takes a new base
-// anyway. stored are the pending rebuilds: what an earlier run of this check
-// left there is found anew.
-func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, from uint64, stored map[db.Scope]rebuildCause) ([]db.Scope, error) {
-	due := map[db.Scope]bool{}
-	rows, err := e.DB.QueryContext(ctx, `SELECT scope FROM sync_scopes WHERE base_due = 1`)
+// baseVerdict is what recheckBase found.
+type baseVerdict int
+
+const (
+	baseUnknown baseVerdict = iota
+	baseFine
+	baseLacks
+)
+
+// DueBaseScopes returns the scopes whose base still has to be checked, as stored
+// in conn: they may lack changes.
+func DueBaseScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT scope FROM sync_scopes WHERE base_due = 1 ORDER BY scope`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	var out []db.Scope
 	for rows.Next() {
 		var s db.Scope
 		if err := rows.Scan(&s); err != nil {
 			return nil, err
 		}
-		due[s] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	var out []db.Scope
-	for _, s := range readable(chain[len(chain)-1], e.self()) {
-		c, waits := stored[s]
-		if !due[s] || (waits && (!c.branch || c.unchecked)) {
-			continue
-		}
-		cause, err := e.recheckBase(ctx, chain, from, s)
-		if err != nil {
-			return nil, err
-		}
-		delete(stored, s)
-		if cause != nil {
-			stored[s] = *cause
-		}
 		out = append(out, s)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// recheckBase returns nil if the base of scope s lacks no change that counts
-// under chain, and otherwise why the scope has to be rebuilt, also if the base
-// cannot be checked now. from is lostBranches.from. Only a base that covers an
-// invalid segment or may lack changes has to pass the other checks of a snapshot:
-// its author, for example, may have lost the right to write it since.
-func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, from uint64, s db.Scope) (*rebuildCause, error) {
-	if from == 0 {
-		return nil, nil
-	}
-	b, cause, err := e.baseFile(ctx, s)
-	if err != nil || b == nil {
-		return cause, err
-	}
-	if b.hdr.ACLVersion < from {
-		return nil, nil // from before the fork
-	}
-	cv, err := e.coveredVoids(ctx, chain, b.hdr, true)
+// recheckBases checks the bases that are due and adds to stored, the pending
+// rebuilds, those shown to lack changes. It leaves out scopes that wait for a rebuild
+// for another reason, which takes a new base anyway. What this check left there
+// before is found anew, but a lack once shown stays until the base is fine or
+// replaced. A scope that waited only for members.core waits no longer once that does
+// not. from is lostBranches.from.
+func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, from uint64, stored map[db.Scope]rebuildCause) error {
+	due, err := DueBaseScopes(ctx, e.DB)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !cv.invalid {
-		omits, err := e.mayOmit(ctx, chain, b.hdr, cv)
-		if err != nil || len(omits) == 0 {
-			return nil, err
+	may := readable(chain[len(chain)-1], e.self())
+	// mine reports whether only this check left s pending.
+	mine := func(s db.Scope) bool { c := stored[s]; return c.branch && !c.unchecked }
+	var settled []db.Scope
+	for _, s := range may {
+		_, waits := stored[s]
+		if !slices.Contains(due, s) || (waits && !mine(s)) {
+			continue
+		}
+		verdict, cause, err := e.recheckBase(ctx, chain, from, s)
+		if err != nil {
+			return err
+		}
+		switch {
+		case verdict == baseFine:
+			settled = append(settled, s)
+			delete(stored, s)
+		case verdict == baseLacks:
+			stored[s] = *cause
 		}
 	}
-	_, issue, err := e.checkSnapshot(ctx, chain, b.en, b.raw)
-	if err != nil || issue == snapOK {
-		return nil, err
+	if err := e.inTx(ctx, func(tx *sql.Tx) error { return settleBases(ctx, tx, settled) }); err != nil {
+		return err
 	}
-	return cause, nil
+	if _, core := stored[db.ScopeMembersCore]; core {
+		return nil
+	}
+	var free []db.Scope
+	for _, s := range may {
+		if mine(s) && stored[s].scope == db.ScopeMembersCore {
+			delete(stored, s)
+		}
+		if _, waits := stored[s]; !waits {
+			free = append(free, s)
+		}
+	}
+	return e.inTx(ctx, func(tx *sql.Tx) error { return clearBranchPending(ctx, tx, free) })
+}
+
+// recheckBase checks the base of scope s. cause is set for baseLacks. The author
+// of the base may have lost the right to write it since: that says nothing about
+// its content.
+func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, from uint64, s db.Scope) (baseVerdict, *rebuildCause, error) {
+	own, err := e.ownBase(ctx, s)
+	if err != nil {
+		return baseUnknown, nil, err
+	}
+	if from == 0 || own == nil || own.coversNothing() {
+		return baseFine, nil, nil
+	}
+	f, cause, err := e.baseFile(ctx, s)
+	if err != nil || f == nil {
+		return baseUnknown, nil, err
+	}
+	if f.hdr.ACLVersion < from {
+		return baseFine, nil, nil // from before the fork
+	}
+	cv, err := e.coveredVoids(ctx, chain, f.hdr, true)
+	if err != nil {
+		return baseUnknown, nil, err
+	}
+	if cv.invalid {
+		return baseLacks, cause, nil
+	}
+	omits, err := e.mayOmit(ctx, chain, f.hdr, cv)
+	if err != nil {
+		return baseUnknown, nil, err
+	}
+	if len(omits) == 0 {
+		return baseFine, nil, nil
+	}
+	b, _, err := e.examineSnapshot(ctx, chain, f.en, f.raw, snapUse{own: own})
+	if err != nil || b == nil {
+		return baseUnknown, nil, err
+	}
+	b.path = own.path
+	p, err := e.proveSnapshot(ctx, chain, b)
+	switch {
+	case err != nil:
+		return baseUnknown, nil, err
+	case p.issue == snapOK:
+		return baseFine, nil, nil
+	case p.issue == snapInvalid:
+		return baseLacks, cause, nil
+	}
+	return baseUnknown, nil, nil
+}
+
+// coversNothing reports whether the base is known to cover no segment, like the
+// first snapshot of a club. For one this device proved or wrote itself, assumed says
+// something else.
+func (b *ownBase) coversNothing() bool {
+	if b.assumed == nil || b.accepted == baseProven || b.accepted == baseOwn {
+		return false
+	}
+	for _, seq := range b.assumed {
+		if seq > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// replaceBases rebuilds the scopes whose base could not be checked from another one
+// if there is one, and reports the others incomplete. Nothing is kept pending: they
+// go on receiving. It does nothing while the check after a branch was left is due.
+func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
+	due, err := DueBaseScopes(ctx, e.DB)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil || len(lost.due) > 0 {
+		return err
+	}
+	pending, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	may := readable(chain[len(chain)-1], e.self())
+	due = slices.DeleteFunc(sortedScopes(due), func(s db.Scope) bool {
+		_, waits := pending[s]
+		return waits || !slices.Contains(may, s)
+	})
+	// All scopes are rebuilt with members.core, which comes first.
+	for _, s := range due {
+		if slices.Contains(rep.Rebuilt, s) {
+			continue
+		}
+		scopes := []db.Scope{s}
+		if s == db.ScopeMembersCore {
+			scopes = may
+		}
+		if slices.ContainsFunc(scopes, func(s db.Scope) bool { _, waits := pending[s]; return waits }) {
+			rep.Incomplete = addScope(rep.Incomplete, s)
+			continue
+		}
+		ok, err := e.replaceBase(ctx, chain, cp, scopes, rep)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			rep.Incomplete = addScope(rep.Incomplete, s)
+		}
+	}
+	return nil
+}
+
+// replaceBase rebuilds scopes in one transaction and reports whether it did.
+// Otherwise nothing has changed.
+func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (bool, error) {
+	head := chain[len(chain)-1]
+	bases := map[db.Scope]*base{}
+	var starts []ScopeStart
+	for _, s := range scopes {
+		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
+		if err != nil {
+			return false, err
+		}
+		if st != nil {
+			starts = append(starts, *st)
+		}
+		if b == nil {
+			if st != nil && st.warns() {
+				rep.Starts = append(rep.Starts, *st)
+			}
+			return false, nil
+		}
+		if b.own, err = e.ownOps(ctx, chain, s); err != nil {
+			return false, err
+		}
+		bases[s] = b
+	}
+	purges := 0
+	err := e.inTx(ctx, func(tx *sql.Tx) (err error) {
+		if ok, err := onHead(ctx, tx, head.Hash()); err != nil {
+			return err
+		} else if !ok {
+			return errGapLost{scopes[0]}
+		}
+		purges, err = e.rebuildFromBases(ctx, tx, head, scopes, bases)
+		return err
+	})
+	var short errGapLost
+	if errors.As(err, &short) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	rep.ReadBack += purges
+	rep.Rebuilt = append(rep.Rebuilt, scopes...)
+	rep.Starts = append(rep.Starts, starts...)
+	return true, nil
+}
+
+// rebuildFromBases rebuilds scopes in tx and notes the final erasures that do not
+// count any more. It returns the number of own segments with one read back.
+func (e *Engine) rebuildFromBases(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) (int, error) {
+	purges, err := readBackBasePurges(ctx, tx, scopes, bases)
+	if err != nil {
+		return 0, err
+	}
+	erased, err := erasedRows(ctx, tx, scopes)
+	if err != nil {
+		return 0, err
+	}
+	if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
+		return 0, err
+	}
+	return purges, e.noteUndone(ctx, tx, head, erased, scopes)
 }
 
 // forgetDueSnapshots drops in tx, before scopes are rebuilt, the record of the
@@ -109,11 +294,12 @@ func forgetDueSnapshots(ctx context.Context, tx *sql.Tx, scopes []db.Scope) erro
 	return nil
 }
 
-// settleBases records in tx that the bases of scopes were checked and, where
-// needed, replaced.
+// settleBases records in tx that the bases of scopes passed. Own snapshots from
+// before may stem from an earlier base, so how far they vouch stays unknown.
 func settleBases(ctx context.Context, tx *sql.Tx, scopes []db.Scope) error {
 	for _, s := range scopes {
 		for _, q := range []string{
+			`UPDATE sync_own_snapshots SET assumed = NULL WHERE scope = ?1 AND EXISTS (SELECT 1 FROM sync_scopes WHERE scope = ?1 AND base_due = 1)`,
 			`UPDATE sync_scopes SET base_due = 0 WHERE scope = ? AND base_due = 1`,
 			`DELETE FROM sync_rebuild_pending WHERE scope = ? AND acl_branch = 1 AND unchecked = 0`,
 		} {

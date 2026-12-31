@@ -273,7 +273,7 @@ func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) 
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintln(h, own.hash, own.accepted, invalid) // fmt sorts the map
+		fmt.Fprintln(h, own.hash, own.accepted, own.assumed == nil, own.assumed, invalid) // fmt sorts the maps
 	}
 	return string(h.Sum(nil)), nil
 }

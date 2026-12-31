@@ -2,6 +2,8 @@ package engine
 
 import (
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -159,8 +161,158 @@ func TestLackingBaseKeepsUnsent(t *testing.T) {
 	}
 }
 
-// Without a usable base the scope waits: it is reported, nothing is reset, own
-// changes are sent, and the check goes on after a restart.
+// blocked returns lacking for d after the update, where the first snapshot of the
+// club shows that the base lacks a change, but no base reaches what d had applied: a
+// segment after it is gone. It stays so for core alone, or all scopes with it.
+func blocked(t *testing.T) (s *branchClub, own string) {
+	t.Helper()
+	s, path, members := lacking(t)
+	s.c.sync()
+	s.c.member(4, "Third", "Counts")
+	s.c.sync()
+	s.d.sync()
+	_, seq := s.d.stream(s.c.dev.ID, core)
+	s.remove(layout.SegmentPath(s.c.dev.ID, core, uint64(seq)))
+	s.d.update()
+	own = s.d.member(20, "Own", "Change").ID
+	if rep := s.d.sync(); seq != 3 || !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt) != 0 || s.d.coreBase() != path || !s.d.has(members[1]) {
+		t.Fatalf("seq %d, incomplete %v, rebuilt %v, base %s", seq, rep.Incomplete, rep.Rebuilt, s.d.coreBase())
+	}
+	if p := s.d.pending(); len(p) < 2 || s.d.count(`SELECT COUNT(*) FROM sync_rebuild_pending WHERE unchecked = 1`) != 0 {
+		t.Fatalf("pending %+v", p)
+	}
+	return s, own
+}
+
+// While a scope waits, own changes are sent, also after a restore.
+func TestLackingBasePendingRestored(t *testing.T) {
+	t.Parallel()
+	s, own := blocked(t)
+	s.b.sync()
+	if !s.b.has(own) {
+		t.Error("the own change was not sent")
+	}
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	s.d.exec(`VACUUM INTO ?`, backup)
+	// As if the check after the lost branch were not due as well.
+	if reason := s.d.restoreBackup(backup); reason != "" {
+		t.Fatal(reason)
+	}
+	s.d.exec(`UPDATE sync_acl_branches SET recheck = 'done' WHERE recheck = 'due'`)
+	if n := s.d.count(`SELECT COUNT(*) FROM sync_rebuild_pending WHERE acl_branch = 1 AND unchecked = 0`); n < 2 {
+		t.Errorf("%d scopes pending for their base", n)
+	}
+	later := s.d.member(21, "After", "Restore").ID
+	s.d.sync()
+	s.b.sync()
+	if !s.b.has(later) {
+		t.Error("the change after the restore was not sent")
+	}
+}
+
+// Scopes that waited only for members.core are not rebuilt once that one passes.
+func TestLackingBaseOnlyCoreWaited(t *testing.T) {
+	t.Parallel()
+	s, _ := blocked(t)
+	good := s.a.snapshotsBy(core, s.a.dev.ID)[0]
+	raw, err := s.mem.Get(ctx, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.exec(`UPDATE sync_scopes SET snapshot = ?, hash = ? WHERE scope = ?`, good, wire.Hash(raw), core)
+	if rep := s.d.sync(); len(rep.Rebuilt)+len(rep.Incomplete) != 0 || len(s.d.pending()) != 0 || s.d.basesDue() != 0 {
+		t.Errorf("rebuilt %v, incomplete %v, pending %+v, %d due", rep.Rebuilt, rep.Incomplete, s.d.pending(), s.d.basesDue())
+	}
+}
+
+// arrives checks that a new change of from reaches n.
+func arrives(t *testing.T, from, n *node) {
+	t.Helper()
+	number := 1 + from.count(`SELECT MAX(number) FROM members`)
+	id := from.member(number, "New", "Change").ID
+	from.sync()
+	n.sync()
+	if !n.has(id) {
+		t.Errorf("%s: a change of %s after the update did not arrive", n.name, from.name)
+	}
+}
+
+// A base that lacks nothing, but cannot be proven, stops no club: changes go on
+// arriving, and the scope stays incomplete until the base can be checked.
+func TestBaseCheckNoProof(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(s *branchClub, base string) (from *node, putBack func()){
+		"author revoked": func(s *branchClub, _ string) (*node, func()) {
+			if _, err := s.b.club.Revoke(ctx, s.a.dev.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			syncAll(s.b, s.d)
+			return s.b, nil
+		},
+		"no S0": func(s *branchClub, _ string) (*node, func()) {
+			return s.a, s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
+		},
+		"file of the base gone": func(s *branchClub, base string) (*node, func()) {
+			s.remove(s.a.snapshotsBy(core, s.a.dev.ID)[0])
+			return s.a, s.remove(base)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, members := omitted(t)
+			syncAll(s.a, s.d, s.b)
+			good := s.a.writeSnapshot(core, 0, nil).path
+			raw, err := s.mem.Get(ctx, good)
+			if err != nil {
+				t.Fatal(err)
+			}
+			covered, err := json.Marshal(assumedOf(s.a.frontiers(core)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.d.exec(`UPDATE sync_scopes SET snapshot = ?, hash = ?, accepted = 'accepted', assumed = ? WHERE scope = ?`, good, wire.Hash(raw), string(covered), core)
+			from, putBack := set(s, good)
+			s.d.update()
+			for range 2 {
+				rep := s.d.sync()
+				if !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt)+len(s.d.pending()) != 0 || s.d.basesDue() != 1 || s.d.coreBase() != good {
+					t.Fatalf("incomplete %v, rebuilt %v, pending %+v, %d due, base %s", rep.Incomplete, rep.Rebuilt, s.d.pending(), s.d.basesDue(), s.d.coreBase())
+				}
+				s.d.reopen()
+			}
+			arrives(t, from, s.d)
+			if putBack == nil || name == "file of the base gone" {
+				return
+			}
+			putBack()
+			if rep := s.d.sync(); len(rep.Rebuilt)+len(rep.Incomplete) != 0 || s.d.basesDue() != 0 || !s.d.has(members[0]) {
+				t.Errorf("rebuilt %v, incomplete %v, %d due", rep.Rebuilt, rep.Incomplete, s.d.basesDue())
+			}
+		})
+	}
+}
+
+// Anybody with access to the folder can delete the first snapshot of the club. It
+// covers nothing, so every device passes the check without it, goes on receiving and
+// can write a snapshot.
+func TestBaseCheckFirstSnapshotDeleted(t *testing.T) {
+	t.Parallel()
+	s, _ := promoted(t)
+	syncAll(s.a, s.b, s.d)
+	s.remove(s.a.initialSnapshot(core))
+	for _, n := range []*node{s.a, s.b, s.d} {
+		n.update()
+		if rep := n.sync(); len(rep.Incomplete)+len(rep.Rebuilt) != 0 || n.basesDue() != 0 {
+			t.Errorf("%s: incomplete %v, rebuilt %v, %d due", n.name, rep.Incomplete, rep.Rebuilt, n.basesDue())
+		}
+	}
+	arrives(t, s.b, s.d)
+	arrives(t, s.d, s.a)
+	(&voidClub{t: t, mem: s.mem}).ownSnapshot(s.a)
+}
+
+// Without anything that shows the lack, and without another base, the scope is
+// reported and goes on. Nothing is reset, own changes are sent, and the check goes on
+// after a restart. The device vouches for nothing that rests on the base.
 func TestLackingBaseNoOther(t *testing.T) {
 	t.Parallel()
 	s, path, members := lacking(t)
@@ -173,8 +325,8 @@ func TestLackingBaseNoOther(t *testing.T) {
 			if !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt) != 0 {
 				t.Fatalf("%s: incomplete %v, rebuilt %v", n.name, rep.Incomplete, rep.Rebuilt)
 			}
-			if stored, err := PendingRebuildScopes(ctx, n.conn); err != nil || !slices.Contains(stored, core) {
-				t.Errorf("%s: pending %v, %v", n.name, stored, err)
+			if stored, err := DueBaseScopes(ctx, n.conn); err != nil || !slices.Equal(stored, []db.Scope{core}) || len(n.pending()) != 0 {
+				t.Errorf("%s: due %v, %v, pending %+v", n.name, stored, err, n.pending())
 			}
 			if !n.has(members[1]) || !n.has(own) || n.coreBase() != path || n.basesDue() == 0 {
 				t.Fatalf("%s: member %v, own %v, base %s, %d due", n.name, n.has(members[1]), n.has(own), n.coreBase(), n.basesDue())
@@ -184,6 +336,14 @@ func TestLackingBaseNoOther(t *testing.T) {
 		s.b.sync()
 		if !s.b.has(own) {
 			t.Errorf("%s: the own change was not sent", n.name)
+		}
+		arrives(t, s.b, n)
+		n.eng.SnapshotSegments = 1
+		if got := n.written(2); got != 0 {
+			t.Errorf("%s wrote %d snapshots of a state that lacks changes", n.name, got)
+		}
+		if got := n.issueOf(path); got != snapUnchecked {
+			t.Errorf("%s: issue %d of its base, want not checkable", n.name, got)
 		}
 	}
 	putBack()
@@ -243,15 +403,15 @@ func TestBaseCheckInterrupted(t *testing.T) {
 	} {
 		n := tc.n
 		n.update()
-		due := n.basesDue()
+		const coreDue = `SELECT base_due FROM sync_scopes WHERE scope = 'members.core'`
 		own := n.member(20, "Own", "Change").ID
 		n.exec(tc.trigger)
 		n.refresh()
 		if _, err := n.eng.Sync(ctx); err == nil {
 			t.Fatalf("%s: no error", n.name)
 		}
-		if got := n.basesDue(); due == 0 || got != due {
-			t.Errorf("%s: %d bases due, want %d", n.name, got, due)
+		if n.count(coreDue) != 1 {
+			t.Errorf("%s: the base is not due any more", n.name)
 		}
 		if !n.has(members[1]) || !n.has(own) {
 			t.Errorf("%s: something was lost", n.name)
@@ -285,6 +445,7 @@ func TestBaseCheckKeepsGoodBase(t *testing.T) {
 	}
 	syncAll(s.b, s.d)
 	s.d.update()
+	s.d.exec(`INSERT INTO sync_own_snapshots (path, scope, hash, assumed) VALUES ('earlier', ?, 'h', '{}')`, core)
 	if got := s.d.issueOf(base); got != snapInvalid || s.d.basesDue() == 0 {
 		t.Fatalf("issue %d, %d bases due", got, s.d.basesDue())
 	}
@@ -294,25 +455,20 @@ func TestBaseCheckKeepsGoodBase(t *testing.T) {
 	if s.d.basesDue() != 0 || s.d.coreBase() != base {
 		t.Errorf("%d due, base %s", s.d.basesDue(), s.d.coreBase())
 	}
+	if n := s.d.count(`SELECT COUNT(*) FROM sync_own_snapshots WHERE path = 'earlier' AND assumed IS NULL`); n != 1 {
+		t.Error("an own snapshot from before the update vouches again")
+	}
 }
 
-// While the file of the base is missing it cannot be checked: the scope waits,
-// and goes on without a rebuild when the file is back.
-func TestBaseCheckFileMissing(t *testing.T) {
+// While the file of the base is missing the scope is rebuilt from another base if
+// there is one.
+func TestBaseCheckFileMissingOther(t *testing.T) {
 	t.Parallel()
-	s, _ := promoted(t)
-	syncAll(s.a, s.b, s.d)
-	s.a.update()
-	putBack := s.remove(s.a.coreBase())
-	if rep := s.a.sync(); !slices.Contains(rep.Incomplete, core) || len(rep.Rebuilt) != 0 {
-		t.Fatalf("incomplete %v, rebuilt %v", rep.Incomplete, rep.Rebuilt)
-	}
-	putBack()
-	if rep := s.a.sync(); len(rep.Rebuilt)+len(rep.Incomplete) != 0 {
-		t.Errorf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
-	}
-	if s.a.basesDue() != 0 || len(s.a.pending()) != 0 {
-		t.Errorf("%d due, pending %+v", s.a.basesDue(), s.a.pending())
+	s, path, members := lacking(t)
+	s.remove(path)
+	s.d.update()
+	if rep := s.d.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || !s.d.has(members[0]) || s.d.basesDue() != 0 {
+		t.Errorf("rebuilt %v, incomplete %v, member %v, %d due", rep.Rebuilt, rep.Incomplete, s.d.has(members[0]), s.d.basesDue())
 	}
 }
 
@@ -346,13 +502,28 @@ func TestBranchCheckCoversBases(t *testing.T) {
 	}
 }
 
-// A backup from before the update is checked when it is restored later.
+// A backup from before the update is checked when it is restored later, also if it
+// is from before the device knew the lost branch.
 func TestBaseCheckAfterRestore(t *testing.T) {
 	t.Parallel()
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprintf("branch known %v", known), func(t *testing.T) { baseCheckAfterRestore(t, known) })
+	}
+}
+
+func baseCheckAfterRestore(t *testing.T, known bool) {
+	t.Helper()
 	s, _, members := lacking(t)
 	s.a.before65()
 	backup := filepath.Join(t.TempDir(), "backup.db")
+	if !known {
+		s.a.exec(`CREATE TABLE kept AS SELECT * FROM sync_acl_branches`)
+		s.a.exec(`DELETE FROM sync_acl_branches`)
+	}
 	s.a.exec(`VACUUM INTO ?`, backup)
+	if !known {
+		s.a.exec(`INSERT INTO sync_acl_branches SELECT * FROM kept`)
+	}
 	s.a.reopen()
 	s.a.sync()
 	if reason := s.a.restoreBackup(backup); reason != "" {

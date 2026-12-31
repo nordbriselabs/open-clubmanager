@@ -258,6 +258,13 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	for _, s := range append(missing, held...) {
 		rep.Incomplete = addScope(rep.Incomplete, s)
 	}
+	// Like above, an error changed nothing, and every scope goes on receiving.
+	if err := e.replaceBases(ctx, chain, cp, rep); err != nil {
+		unsettled = errors.Join(unsettled, fmt.Errorf("engine: bases: %w", err))
+		if ctx.Err() != nil {
+			return nil, unsettled
+		}
+	}
 	if err := e.pull(ctx, chain, cp, rep); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: pull: %w", err))
 	}
