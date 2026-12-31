@@ -41,6 +41,7 @@ import { CONDITION_COLOR, fetchMaintenanceStates, MaintenanceState } from '../..
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { calendarDate } from '../../lib/calendarDate';
+import { changedFields } from '../../lib/changedFields';
 import { entriesReadable } from '../../lib/entriesReadable';
 import MaintenanceDialog from './MaintenanceDialog';
 
@@ -267,7 +268,7 @@ export default function Inventory() {
                 const created = await createInventoryItem(item as Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>);
                 setItems((prev) => [...prev, created]);
             } else if (itemDialog.item.id) {
-                const updated = await updateInventoryItem(itemDialog.item.id, item);
+                const updated = await updateInventoryItem(itemDialog.item.id, changedFields(itemDialog.item, item, ['purchaseDate']));
                 setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
             }
             setError(null);

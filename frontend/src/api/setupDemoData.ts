@@ -367,7 +367,7 @@ export async function seedSetupDemoData(): Promise<SetupDemoDataResult> {
     const unpaid = new Set([1007, 1010, 1011, 1012, 1013, 1015]);
     for (const fee of await fetchMemberFees()) {
         if (unpaid.has(fee.member?.number ?? 0)) continue;
-        await updateMemberFee({ ...fee, paidDate: new Date(`${currentYear}-01-15T00:00:00.000Z`).toISOString() });
+        await updateMemberFee(fee.id, { paidDate: new Date(`${currentYear}-01-15T00:00:00.000Z`).toISOString() });
     }
     const memberFees = run.count;
 
