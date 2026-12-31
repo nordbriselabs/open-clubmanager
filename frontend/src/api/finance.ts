@@ -30,10 +30,12 @@ export async function createTransaction(
     return res.data;
 }
 
+/** Changes the fields in data and keeps every other one. */
 export async function updateTransaction(
-    data: FinanceTransaction
+    id: string,
+    data: Partial<Omit<FinanceTransaction, 'id' | 'createdAt' | 'updatedAt'>>
 ): Promise<FinanceTransaction> {
-    const res = await api.put<FinanceTransaction>(`/finance/transactions/${data.id}`, data);
+    const res = await api.put<FinanceTransaction>(`/finance/transactions/${id}`, data);
     return res.data;
 }
 
@@ -72,8 +74,12 @@ export async function createMemberFee(
     return res.data;
 }
 
-export async function updateMemberFee(data: MemberFee): Promise<MemberFee> {
-    const res = await api.put<MemberFee>(`/finance/memberfees/${data.id}`, data);
+/** Changes the fields in data and keeps every other one. A paidDate of null clears it. */
+export async function updateMemberFee(
+    id: string,
+    data: Partial<Omit<MemberFee, 'id' | 'member' | 'createdAt' | 'updatedAt'>>
+): Promise<MemberFee> {
+    const res = await api.put<MemberFee>(`/finance/memberfees/${id}`, data);
     return res.data;
 }
 

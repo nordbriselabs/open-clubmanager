@@ -42,6 +42,7 @@ import { FinanceTransaction, MemberFee, Member, canEditFinance } from '../../api
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { calendarDate } from '../../lib/calendarDate';
+import { changedFields } from '../../lib/changedFields';
 import { entriesReadable } from '../../lib/entriesReadable';
 import CheckedTextField from '../../components/common/CheckedTextField';
 import PageHeader from '../../components/common/PageHeader';
@@ -369,7 +370,8 @@ export function Finance() {
             const created = await createTransaction(data as Omit<FinanceTransaction, 'id' | 'createdAt' | 'updatedAt'>);
             setTransactions((prev) => [created, ...prev]);
         } else {
-            const updated = await updateTransaction(data as FinanceTransaction);
+            const loaded = txDialog.item as FinanceTransaction;
+            const updated = await updateTransaction(loaded.id, changedFields<Partial<FinanceTransaction>>(loaded, data, ['date']));
             setTransactions((prev) => prev.map((tx) => (tx.id === updated.id ? updated : tx)));
         }
         setTxDialog({ open: false, item: {}, isNew: true });
@@ -406,7 +408,8 @@ export function Finance() {
             const created = await createMemberFee(data as Omit<MemberFee, 'id' | 'member' | 'createdAt' | 'updatedAt'>);
             setFees((prev) => [created, ...prev]);
         } else {
-            const updated = await updateMemberFee(data as MemberFee);
+            const loaded = feeDialog.item as MemberFee;
+            const updated = await updateMemberFee(loaded.id, changedFields<Partial<MemberFee>>(loaded, data, ['dueDate', 'paidDate']));
             setFees((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
         }
         setFeeDialog({ open: false, item: {}, isNew: true });
