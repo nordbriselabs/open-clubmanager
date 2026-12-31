@@ -10,6 +10,12 @@ func resolutionInput(text string, yes, no, abstain int, outcome string) Resoluti
 	return ResolutionInput{Text: text, VotesYes: yes, VotesNo: no, VotesAbstain: abstain, Outcome: outcome}
 }
 
+// update sets every field, the election included.
+func (in ResolutionInput) update() ResolutionUpdate {
+	return ResolutionUpdate{Text: &in.Text, VotesYes: &in.VotesYes, VotesNo: &in.VotesNo, VotesAbstain: &in.VotesAbstain,
+		Outcome: &in.Outcome, SetElection: true, Election: in.Election}
+}
+
 // The suggestion follows the simple majority of the votes cast: abstentions
 // do not count, a tie is rejected.
 func TestSuggestOutcome(t *testing.T) {
@@ -72,7 +78,7 @@ func TestResolutions(t *testing.T) {
 		t.Fatalf("list = %+v, want agenda order", list)
 	}
 
-	got, err := s.UpdateResolution(ctx, ev.ID, r1.ID, resolutionInput("Entlastung", 2, 5, 0, OutcomeRejected))
+	got, err := s.UpdateResolution(ctx, ev.ID, r1.ID, resolutionInput("Entlastung", 2, 5, 0, OutcomeRejected).update())
 	if err != nil || got.VotesYes != 2 || got.VotesNo != 5 || got.VotesAbstain != 0 || got.Outcome != OutcomeRejected || got.Text != "Entlastung" {
 		t.Errorf("updated = %+v, %v", got, err)
 	}
@@ -83,7 +89,7 @@ func TestResolutions(t *testing.T) {
 	if err := s.DeleteResolution(ctx, ev.ID, r2.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("delete twice: %v", err)
 	}
-	if _, err := s.UpdateResolution(ctx, ev.ID, r2.ID, resolutionInput("x", 0, 0, 0, OutcomeRejected)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UpdateResolution(ctx, ev.ID, r2.ID, resolutionInput("x", 0, 0, 0, OutcomeRejected).update()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update deleted: %v", err)
 	}
 	if list, _ := s.ListResolutions(ctx, ev.ID); len(list) != 1 || list[0].ID != r1.ID {
@@ -120,7 +126,7 @@ func TestResolutionValidation(t *testing.T) {
 		if _, err := s.CreateResolution(ctx, ev.ID, item.ID, in); !errors.Is(err, ErrInvalidResolution) {
 			t.Errorf("create %s: %v", name, err)
 		}
-		if _, err := s.UpdateResolution(ctx, ev.ID, ok.ID, in); !errors.Is(err, ErrInvalidResolution) {
+		if _, err := s.UpdateResolution(ctx, ev.ID, ok.ID, in.update()); !errors.Is(err, ErrInvalidResolution) {
 			t.Errorf("update %s: %v", name, err)
 		}
 	}
@@ -153,7 +159,7 @@ func TestResolutionOfOtherAssembly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateResolution(ctx, b.ID, r.ID, in); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UpdateResolution(ctx, b.ID, r.ID, in.update()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update via other assembly: %v", err)
 	}
 	if err := s.DeleteResolution(ctx, b.ID, r.ID); !errors.Is(err, ErrNotFound) {
@@ -233,7 +239,7 @@ func TestResolutionsFromSync(t *testing.T) {
 	if list, _ := s.ListResolutions(ctx, ev.ID); len(list) != 0 {
 		t.Errorf("resolution of a deleted item listed: %+v", list)
 	}
-	if _, err := s.UpdateResolution(ctx, ev.ID, r.ID, resolutionInput("x", 1, 0, 0, OutcomeAdopted)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UpdateResolution(ctx, ev.ID, r.ID, resolutionInput("x", 1, 0, 0, OutcomeAdopted).update()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update under deleted item: %v", err)
 	}
 }

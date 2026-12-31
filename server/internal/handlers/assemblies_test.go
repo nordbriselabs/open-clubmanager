@@ -231,7 +231,7 @@ func TestAssemblyAgendaEndpoints(t *testing.T) {
 
 	rec = at.call(openapi.SECRETARY, http.MethodPut, base+"/agenda-items/"+ids[1], `{"title":"Berichte des Vorstands"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"title":"Berichte des Vorstands"`) ||
-		strings.Contains(rec.Body.String(), `"description":"Text"`) {
+		!strings.Contains(rec.Body.String(), `"description":"Text"`) {
 		t.Errorf("update item: %d %s", rec.Code, rec.Body)
 	}
 	if rec := at.call(openapi.TREASURER, http.MethodPut, base+"/agenda-items/"+ids[1], `{"title":"x"}`); rec.Code != http.StatusForbidden {

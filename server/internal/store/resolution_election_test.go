@@ -106,19 +106,18 @@ func TestResolutionElection(t *testing.T) {
 		t.Errorf("outbox = %v: marking an election must not touch member_roles", tables)
 	}
 
-	keep := resolutionInput("Wahl Kassenwartin", 30, 2, 1, OutcomeAdopted)
-	keep.KeepElection = true
+	keep := ResolutionUpdate{Text: ptr("Wahl Kassenwartin")}
 	got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, keep)
 	if err != nil || got.Text != "Wahl Kassenwartin" || got.Election == nil || got.Election.MemberID != f.erika {
 		t.Fatalf("update keeping the election = %+v, %v", got, err)
 	}
 	change := resolutionInput("Wahl Kassenwart", 30, 2, 1, OutcomeAdopted)
 	change.Election = &Election{RoleID: f.roleID, MemberID: f.max}
-	if got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, change); err != nil || got.Election == nil || got.Election.MemberID != f.max {
+	if got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, change.update()); err != nil || got.Election == nil || got.Election.MemberID != f.max {
 		t.Fatalf("update changing the member = %+v, %v", got, err)
 	}
 	clear := resolutionInput("Entlastung", 30, 2, 1, OutcomeAdopted)
-	if got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, clear); err != nil || got.Election != nil {
+	if got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, clear.update()); err != nil || got.Election != nil {
 		t.Fatalf("update clearing the election = %+v, %v", got, err)
 	}
 	if list, err := f.s.ListResolutions(ctx, f.eventID); err != nil || len(list) != 1 || list[0].Election != nil {
@@ -156,7 +155,7 @@ func TestResolutionElectionValidation(t *testing.T) {
 		if _, err := f.s.CreateResolution(ctx, f.eventID, f.itemID, in); !errors.Is(err, ErrInvalidElection) {
 			t.Errorf("create %s: %v", name, err)
 		}
-		if _, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, in); !errors.Is(err, ErrInvalidElection) {
+		if _, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, in.update()); !errors.Is(err, ErrInvalidElection) {
 			t.Errorf("update %s: %v", name, err)
 		}
 	}
@@ -168,14 +167,13 @@ func TestResolutionElectionValidation(t *testing.T) {
 	// as removed; an update that keeps it is allowed.
 	in := resolutionInput("Wahl", 1, 0, 0, OutcomeAdopted)
 	in.Election = &Election{RoleID: f.roleID, MemberID: f.old}
-	if _, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, in); err != nil {
+	if _, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, in.update()); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.DeleteMember(ctx, f.old); err != nil {
 		t.Fatal(err)
 	}
-	in.Election, in.KeepElection = nil, true
-	got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, in)
+	got, err := f.s.UpdateResolution(ctx, f.eventID, r.ID, ResolutionUpdate{Text: ptr("Wahl Beisitzer")})
 	if err != nil || got.Election == nil || !got.Election.MemberRemoved || got.Election.MemberFirstName != "" || got.Election.Held {
 		t.Errorf("election of a deleted member = %+v, %v", got.Election, err)
 	}

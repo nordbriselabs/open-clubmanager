@@ -67,12 +67,14 @@ type resolutionListJSON struct {
 	Resolutions  []resolutionJSON `json:"resolutions"`
 }
 
+// resolutionRequest creates or changes a resolution: a missing field keeps the
+// value the resolution has.
 type resolutionRequest struct {
-	Text         string `json:"text"`
-	VotesYes     *int   `json:"votesYes"`
-	VotesNo      *int   `json:"votesNo"`
-	VotesAbstain *int   `json:"votesAbstain"`
-	Outcome      string `json:"outcome"`
+	Text         optional[string] `json:"text"`
+	VotesYes     optional[int]    `json:"votesYes"`
+	VotesNo      optional[int]    `json:"votesNo"`
+	VotesAbstain optional[int]    `json:"votesAbstain"`
+	Outcome      optional[string] `json:"outcome"`
 	// Election is absent to keep the stored election (on create: none),
 	// null to clear it, or an object to set it.
 	Election json.RawMessage `json:"election"`
@@ -89,13 +91,10 @@ func toResolutionJSON(r store.Resolution, present *int) resolutionJSON {
 	return out
 }
 
-// decodeElection reads the election field of a resolution request into in.
-func decodeElection(raw json.RawMessage, in *store.ResolutionInput) bool {
-	switch {
-	case len(raw) == 0:
-		in.KeepElection = true
-		return true
-	case string(raw) == "null":
+// decodeElection reads the election field of a resolution request into u.
+func decodeElection(raw json.RawMessage, u *store.ResolutionUpdate) bool {
+	u.SetElection = len(raw) > 0
+	if !u.SetElection || string(raw) == "null" {
 		return true
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -104,8 +103,8 @@ func decodeElection(raw json.RawMessage, in *store.ResolutionInput) bool {
 	if err := dec.Decode(&e); err != nil {
 		return false
 	}
-	in.Election = &store.Election{RoleID: strings.TrimSpace(e.RoleID), MemberID: strings.TrimSpace(e.MemberID)}
-	return in.Election.RoleID != "" && in.Election.MemberID != ""
+	u.Election = &store.Election{RoleID: strings.TrimSpace(e.RoleID), MemberID: strings.TrimSpace(e.MemberID)}
+	return u.Election.RoleID != "" && u.Election.MemberID != ""
 }
 
 // presentVoters returns the number of members entitled to vote recorded
@@ -125,37 +124,49 @@ func presentVoters(ctx context.Context, st *store.Store, as store.Assembly) (*in
 	return &n, nil
 }
 
-func decodeResolution(w http.ResponseWriter, r *http.Request) (store.ResolutionInput, bool) {
+// decodeResolution reads the fields to set from the request and checks each of
+// them. A new resolution needs all but the election: a missing one is refused
+// like null.
+func decodeResolution(w http.ResponseWriter, r *http.Request, create bool) (store.ResolutionUpdate, bool) {
 	var req resolutionRequest
+	var u store.ResolutionUpdate
 	if !decodeStrict(w, r, 1<<16, &req) {
-		return store.ResolutionInput{}, false
+		return u, false
 	}
-	in := store.ResolutionInput{Text: strings.TrimSpace(req.Text), Outcome: req.Outcome}
-	// Limits count characters, as the UI does (maxLength), not bytes.
-	if in.Text == "" || utf8.RuneCountInString(in.Text) > maxResolutionText {
-		badRequest(w, "text is required (at most 5000 characters)")
-		return in, false
+	if create {
+		req.Text.Set, req.Outcome.Set = true, true
+		req.VotesYes.Set, req.VotesNo.Set, req.VotesAbstain.Set = true, true, true
 	}
-	if req.VotesYes == nil || req.VotesNo == nil || req.VotesAbstain == nil {
-		badRequest(w, "votesYes, votesNo and votesAbstain are required")
-		return in, false
+	if req.Text.Set {
+		text := trimText(req.Text.Value)
+		// Limits count characters, as the UI does (maxLength), not bytes.
+		if text == "" || utf8.RuneCountInString(text) > maxResolutionText {
+			badRequest(w, "text is required (at most 5000 characters)")
+			return u, false
+		}
+		u.Text = &text
 	}
-	in.VotesYes, in.VotesNo, in.VotesAbstain = *req.VotesYes, *req.VotesNo, *req.VotesAbstain
-	for _, n := range []int{in.VotesYes, in.VotesNo, in.VotesAbstain} {
-		if n < 0 || n > store.MaxVotes {
+	for _, votes := range []optional[int]{req.VotesYes, req.VotesNo, req.VotesAbstain} {
+		if votes.Set && votes.Value == nil {
+			badRequest(w, "votesYes, votesNo and votesAbstain are required")
+			return u, false
+		}
+		if votes.Set && (*votes.Value < 0 || *votes.Value > store.MaxVotes) {
 			badRequest(w, "votes must be between 0 and 1000000")
-			return in, false
+			return u, false
 		}
 	}
-	if !store.ValidOutcome(in.Outcome) {
+	u.VotesYes, u.VotesNo, u.VotesAbstain = req.VotesYes.Value, req.VotesNo.Value, req.VotesAbstain.Value
+	if req.Outcome.Set && (req.Outcome.Value == nil || !store.ValidOutcome(*req.Outcome.Value)) {
 		badRequest(w, "outcome must be adopted or rejected")
-		return in, false
+		return u, false
 	}
-	if !decodeElection(req.Election, &in) {
+	u.Outcome = req.Outcome.Value
+	if !decodeElection(req.Election, &u) {
 		badRequest(w, "election must be null or name roleId and memberId")
-		return in, false
+		return u, false
 	}
-	return in, true
+	return u, true
 }
 
 // writeResolutionError maps the resolution and election errors of the store
@@ -234,11 +245,13 @@ func (a *API) CreateResolution(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.assemblyAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeResolution(w, r)
+	u, ok := decodeResolution(w, r, true)
 	if !ok {
 		return
 	}
-	res, err := st.CreateResolution(r.Context(), chi.URLParam(r, "eventId"), chi.URLParam(r, "itemId"), in)
+	res, err := st.CreateResolution(r.Context(), chi.URLParam(r, "eventId"), chi.URLParam(r, "itemId"),
+		store.ResolutionInput{Text: *u.Text, VotesYes: *u.VotesYes, VotesNo: *u.VotesNo, VotesAbstain: *u.VotesAbstain,
+			Outcome: *u.Outcome, Election: u.Election})
 	if err != nil {
 		writeResolutionError(w, err, "agenda item not found", "failed to create resolution")
 		return
@@ -247,18 +260,19 @@ func (a *API) CreateResolution(w http.ResponseWriter, r *http.Request) {
 	writeResolution(w, r, st, http.StatusCreated, res)
 }
 
-// UpdateResolution: PUT /api/v2/assemblies/{eventId}/resolutions/{resolutionId}.
+// UpdateResolution: PUT /api/v2/assemblies/{eventId}/resolutions/{resolutionId}
+// changes the fields of the request (resolutionRequest).
 func (a *API) UpdateResolution(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.assemblyAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeResolution(w, r)
+	u, ok := decodeResolution(w, r, false)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "resolutionId")
-	res, err := st.UpdateResolution(r.Context(), chi.URLParam(r, "eventId"), id, in)
+	res, err := st.UpdateResolution(r.Context(), chi.URLParam(r, "eventId"), id, u)
 	if err != nil {
 		writeResolutionError(w, err, "resolution not found", "failed to update resolution")
 		return

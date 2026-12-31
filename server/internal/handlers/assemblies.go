@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -61,9 +60,27 @@ type assemblyJSON struct {
 	Agenda      []agendaItemJSON `json:"agenda"`
 }
 
+// agendaItemRequest creates or changes an agenda item: a missing field keeps
+// the value the item has, null clears the description.
 type agendaItemRequest struct {
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
+	Title       optional[string] `json:"title"`
+	Description optional[string] `json:"description"`
+}
+
+// apply changes the fields of the request in in and checks the result.
+func (req agendaItemRequest) apply(in *store.AgendaItemInput) error {
+	setText(&in.Title, req.Title)
+	if req.Description.Set {
+		in.Description = optionalTrimmed(req.Description.Value)
+	}
+	// Limits count characters, as the UI does (maxLength), not bytes.
+	switch {
+	case strings.TrimSpace(in.Title) == "" || utf8.RuneCountInString(in.Title) > maxAgendaTitle:
+		return settingsError("title is required (at most 200 characters)")
+	case in.Description != nil && utf8.RuneCountInString(*in.Description) > maxAgendaDescription:
+		return settingsError("description is too long")
+	}
+	return nil
 }
 
 type assemblyRequest struct {
@@ -146,9 +163,14 @@ func newAssemblyAccess(w http.ResponseWriter, r *http.Request, category string) 
 	return true
 }
 
-// writeAssemblyError maps the assembly errors of the store and falls back to
-// writeStoreError.
+// writeAssemblyError maps the assembly errors of the store and of
+// agendaItemRequest.apply and falls back to writeStoreError.
 func writeAssemblyError(w http.ResponseWriter, err error, notFound, failure string) {
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
 	if errors.Is(err, store.ErrAssemblyForbidden) {
 		writeAssemblyForbidden(w)
 		return
@@ -172,25 +194,6 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, limit int64, dst any) 
 		return false
 	}
 	return true
-}
-
-func decodeAgendaItem(w http.ResponseWriter, r *http.Request) (store.AgendaItemInput, bool) {
-	var req agendaItemRequest
-	if !decodeStrict(w, r, 1<<16, &req) {
-		return store.AgendaItemInput{}, false
-	}
-	in := store.AgendaItemInput{Title: strings.TrimSpace(req.Title)}
-	if in.Title == "" || utf8.RuneCountInString(in.Title) > maxAgendaTitle {
-		badRequest(w, "title is required (at most 200 characters)")
-		return in, false
-	}
-	// Limits count characters, as the UI does (maxLength), not bytes.
-	in.Description, _ = trimmed(req.Description, math.MaxInt)
-	if in.Description != nil && utf8.RuneCountInString(*in.Description) > maxAgendaDescription {
-		badRequest(w, "description is too long")
-		return in, false
-	}
-	return in, true
 }
 
 // ListAssemblies: GET /api/v2/assemblies.
@@ -314,8 +317,13 @@ func (a *API) CreateAgendaItem(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.assemblyAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeAgendaItem(w, r)
-	if !ok {
+	var req agendaItemRequest
+	if !decodeStrict(w, r, 1<<16, &req) {
+		return
+	}
+	var in store.AgendaItemInput
+	if err := req.apply(&in); err != nil {
+		writeAssemblyError(w, err, "", "failed to create agenda item")
 		return
 	}
 	it, err := st.CreateAgendaItem(r.Context(), chi.URLParam(r, "eventId"), in)
@@ -327,20 +335,21 @@ func (a *API) CreateAgendaItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toAgendaItemJSON(it))
 }
 
-// UpdateAgendaItem: PUT /api/v2/assemblies/{eventId}/agenda-items/{itemId}.
+// UpdateAgendaItem: PUT /api/v2/assemblies/{eventId}/agenda-items/{itemId}
+// changes the fields of the request (agendaItemRequest).
 func (a *API) UpdateAgendaItem(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.assemblyAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeAgendaItem(w, r)
-	if !ok {
+	var req agendaItemRequest
+	if !decodeStrict(w, r, 1<<16, &req) {
 		return
 	}
 	id := chi.URLParam(r, "itemId")
-	it, err := st.UpdateAgendaItem(r.Context(), chi.URLParam(r, "eventId"), id, in)
+	it, err := st.UpdateAgendaItem(r.Context(), chi.URLParam(r, "eventId"), id, req.apply)
 	if err != nil {
-		writeStoreError(w, err, "agenda item not found", "failed to update agenda item")
+		writeAssemblyError(w, err, "agenda item not found", "failed to update agenda item")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "AgendaItem", id, currentUserID(r))

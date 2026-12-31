@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -248,20 +249,26 @@ func detailInt(v any, hi, def int) int {
 
 func scanAgendaItem(sc interface{ Scan(...any) error }, eventID *string) (AgendaItem, error) {
 	var it AgendaItem
+	var position any
 	var desc sql.NullString
 	var created, updated string
-	if err := sc.Scan(eventID, &it.ID, &it.Position, &it.Title, &desc, &created, &updated); err != nil {
+	if err := sc.Scan(eventID, &it.ID, &position, &it.Title, &desc, &created, &updated); err != nil {
 		return AgendaItem{}, err
 	}
+	it.Position = detailInt(position, math.MaxInt32, 0)
 	it.Description = nullStr(desc)
 	it.CreatedAt, it.UpdatedAt = parseTime(created), parseTime(updated)
 	return it, nil
 }
 
+// agendaItemSelect selects a live agenda item of an assembly (args: id, event
+// id).
+const agendaItemSelect = `SELECT event_id, id, position, title, description, created_at, updated_at
+	FROM assembly_agenda_items WHERE id = ? AND event_id = ? AND deleted_at IS NULL`
+
 func (s *Store) getAgendaItem(ctx context.Context, eventID, id string) (AgendaItem, error) {
 	var ev string
-	it, err := scanAgendaItem(s.db.QueryRowContext(ctx, `SELECT event_id, id, position, title, description, created_at, updated_at
-		FROM assembly_agenda_items WHERE id = ? AND event_id = ? AND deleted_at IS NULL`, id, eventID), &ev)
+	it, err := scanAgendaItem(s.db.QueryRowContext(ctx, agendaItemSelect, id, eventID), &ev)
 	return it, mapErr(err)
 }
 
@@ -340,10 +347,22 @@ func (s *Store) CreateAgendaItem(ctx context.Context, eventID string, in AgendaI
 	return s.getAgendaItem(ctx, eventID, id)
 }
 
-// UpdateAgendaItem changes title and description of a live agenda item.
-func (s *Store) UpdateAgendaItem(ctx context.Context, eventID, id string, in AgendaItemInput) (AgendaItem, error) {
+// UpdateAgendaItem changes title and description of a live agenda item. change
+// gets the stored ones, read in the transaction that writes them, so a field it
+// leaves alone keeps its value; it must not use the store. If it returns an
+// error, nothing is saved.
+func (s *Store) UpdateAgendaItem(ctx context.Context, eventID, id string, change func(in *AgendaItemInput) error) (AgendaItem, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := liveAssembly(w, eventID); err != nil {
+			return err
+		}
+		var ev string
+		it, err := scanAgendaItem(w.QueryRowContext(w.ctx, agendaItemSelect, id, eventID), &ev)
+		if err != nil {
+			return mapErr(err)
+		}
+		in := AgendaItemInput{Title: it.Title, Description: it.Description}
+		if err := change(&in); err != nil {
 			return err
 		}
 		return affected(w.update("assembly_agenda_items", `id = ? AND event_id = ? AND deleted_at IS NULL`, []any{id, eventID},

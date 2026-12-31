@@ -43,7 +43,7 @@ If fewer days than the period of notice are left until the meeting day, the app 
 
 - **Add item** adds an agenda item with title and optional explanation at the end.
 - The arrows **Move up** and **Move down** change the order. Items are numbered automatically (Item 1, Item 2, …).
-- The pencil edits an item, the bin deletes it.
+- The pencil edits an item, the bin deletes it. Editing an item changes only the fields you edited.
 
 If someone has just changed the agenda on another device, the page reloads it instead of saving an outdated order. Check the order and move the item again.
 
@@ -57,7 +57,7 @@ For each agenda item you record, during or after the meeting, what was resolved:
 
 The app suggests the result by **simple majority**: adopted when there are more yes than no votes. Abstentions do not count; a tie means the motion is rejected. If your statutes require a different majority (e.g. two thirds for a change of the statutes), change the result by hand. What is saved is always the result you confirmed.
 
-You can record several resolutions for one agenda item. The pencil changes a resolution, the bin deletes it. Deleting an agenda item also removes its resolutions.
+You can record several resolutions for one agenda item. The pencil changes a resolution, the bin deletes it. Editing a resolution changes only the fields you edited; votes and result are always saved together. Deleting an agenda item also removes its resolutions.
 
 Vote counts are whole numbers from 0. Once the attendance of the meeting is recorded (see [Attendance and quorum](#attendance-and-quorum)), the app warns you when more votes are recorded than **members entitled to vote were present**. It counts as for the quorum: people present without a vote and people present without birthday do not count. The resolution is saved anyway; check the count then. Without recorded attendance there is no such check.
 
