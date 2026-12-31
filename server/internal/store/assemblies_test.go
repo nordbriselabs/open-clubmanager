@@ -15,6 +15,14 @@ func assemblyInput(title string) EventInput {
 		TimeZone: "Europe/Berlin", Recurrence: RecurNone}
 }
 
+// setAgendaItem changes an agenda item to in.
+func setAgendaItem(in AgendaItemInput) func(*AgendaItemInput) error {
+	return func(stored *AgendaItemInput) error {
+		*stored = in
+		return nil
+	}
+}
+
 func agendaTitles(a Assembly) []string {
 	out := make([]string, len(a.Agenda))
 	for i, it := range a.Agenda {
@@ -140,7 +148,7 @@ func TestAgendaItems(t *testing.T) {
 	}
 
 	desc := "Kassenbericht und Entlastung"
-	it, err := s.UpdateAgendaItem(ctx, ev.ID, ids[1], AgendaItemInput{Title: "Berichte", Description: &desc})
+	it, err := s.UpdateAgendaItem(ctx, ev.ID, ids[1], setAgendaItem(AgendaItemInput{Title: "Berichte", Description: &desc}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +157,7 @@ func TestAgendaItems(t *testing.T) {
 	}
 	// An unchanged save writes nothing.
 	before := outboxTables(t, conn)["assembly_agenda_items"]
-	if _, err := s.UpdateAgendaItem(ctx, ev.ID, ids[1], AgendaItemInput{Title: "Berichte", Description: &desc}); err != nil {
+	if _, err := s.UpdateAgendaItem(ctx, ev.ID, ids[1], setAgendaItem(AgendaItemInput{Title: "Berichte", Description: &desc})); err != nil {
 		t.Fatal(err)
 	}
 	if after := outboxTables(t, conn)["assembly_agenda_items"]; after != before {
@@ -175,7 +183,7 @@ func TestAgendaItems(t *testing.T) {
 	if err := s.DeleteAgendaItem(ctx, ev.ID, ids[0]); !errors.Is(err, ErrNotFound) {
 		t.Errorf("delete twice = %v, want ErrNotFound", err)
 	}
-	if _, err := s.UpdateAgendaItem(ctx, ev.ID, ids[0], AgendaItemInput{Title: "x"}); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UpdateAgendaItem(ctx, ev.ID, ids[0], setAgendaItem(AgendaItemInput{Title: "x"})); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update deleted = %v, want ErrNotFound", err)
 	}
 	var tomb sql.NullString
@@ -212,7 +220,7 @@ func TestAgendaItemOfOtherAssembly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateAgendaItem(ctx, two.ID, it.ID, AgendaItemInput{Title: "x"}); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UpdateAgendaItem(ctx, two.ID, it.ID, setAgendaItem(AgendaItemInput{Title: "x"})); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update through other assembly = %v", err)
 	}
 	if err := s.DeleteAgendaItem(ctx, two.ID, it.ID); !errors.Is(err, ErrNotFound) {

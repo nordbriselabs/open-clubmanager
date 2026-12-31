@@ -2512,6 +2512,15 @@ components:
         description: { type: string, nullable: true, maxLength: 5000 }
       required: [title]
       additionalProperties: false
+    AgendaItemUpdate:
+      type: object
+      description: >-
+        The fields to change; a missing field keeps its stored value. The
+        server trims both texts; null or an empty text clears the description.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, nullable: true, maxLength: 5000 }
+      additionalProperties: false
     Assembly:
       type: object
       description: >-
@@ -2786,10 +2795,30 @@ components:
           nullable: true
           description: >-
             Marks the resolution as an election of a live member to a live
-            role (400 otherwise). Left out: a change keeps the stored
-            election, a new resolution has none. Null: no election. Marking
-            an election does not change who holds the role.
+            role (400 otherwise). Left out or null: no election. Marking an
+            election does not change who holds the role.
       required: [text, votesYes, votesNo, votesAbstain, outcome]
+      additionalProperties: false
+    ResolutionUpdate:
+      type: object
+      description: >-
+        The fields to change; a missing field keeps its stored value. The
+        server trims the text. Votes and outcome belong together: a client
+        that changes one of them should send all four.
+      properties:
+        text: { type: string, minLength: 1, maxLength: 5000 }
+        votesYes: { type: integer, minimum: 0, maximum: 1000000 }
+        votesNo: { type: integer, minimum: 0, maximum: 1000000 }
+        votesAbstain: { type: integer, minimum: 0, maximum: 1000000 }
+        outcome: { $ref: '#/components/schemas/ResolutionOutcome' }
+        election:
+          allOf: [{ $ref: '#/components/schemas/ElectionInput' }]
+          nullable: true
+          description: >-
+            Null: no election. A changed election must name a live member and
+            a live role (400 otherwise); the stored one stays valid when its
+            member or role is deleted. Marking an election does not change who
+            holds the role.
       additionalProperties: false
     TaskStatus:
       type: string
@@ -6335,7 +6364,8 @@ paths:
       summary: Change title and description of an agenda item
       description: >-
         Only the app roles ADMIN and SECRETARY on a device that may write
-        `members.core`. A missing description removes it.
+        `members.core`. A missing field keeps its stored value.
+        `description: null` clears the description.
       operationId: updateAgendaItem
       security:
         - bearerAuth: []
@@ -6343,7 +6373,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AgendaItemInput' }
+            schema: { $ref: '#/components/schemas/AgendaItemUpdate' }
       responses:
         '200':
           description: The changed item.
@@ -6463,8 +6493,10 @@ paths:
       tags: [assemblies]
       summary: Change a resolution
       description: >-
-        Text, votes and outcome; same rules as recording one. Only the app
-        roles ADMIN and SECRETARY on a device that may write `members.core`.
+        Text, votes, outcome and election; same rules as recording one. A
+        missing field keeps its stored value. `election: null` clears the
+        election. Only the app roles ADMIN and SECRETARY on a device that may
+        write `members.core`.
       operationId: updateResolution
       security:
         - bearerAuth: []
@@ -6472,7 +6504,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ResolutionInput' }
+            schema: { $ref: '#/components/schemas/ResolutionUpdate' }
       responses:
         '200':
           description: The changed resolution.

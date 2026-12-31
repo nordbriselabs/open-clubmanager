@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,11 +56,55 @@ type ResolutionInput struct {
 	VotesNo      int
 	VotesAbstain int
 	Outcome      string
-	// Election marks the resolution as an election; nil means none, unless
-	// KeepElection is set: then the stored election stays as it is, so a
-	// client that does not send it never clears one set elsewhere.
-	Election     *Election
-	KeepElection bool
+	// Election marks the resolution as an election; nil means none.
+	Election *Election
+}
+
+// ResolutionUpdate holds the fields of a resolution to change; nil leaves a
+// field as it is.
+type ResolutionUpdate struct {
+	Text         *string
+	VotesYes     *int
+	VotesNo      *int
+	VotesAbstain *int
+	Outcome      *string
+	// SetElection makes Election the election of the resolution, nil for
+	// none. Otherwise the stored one stays.
+	SetElection bool
+	Election    *Election
+}
+
+// columns returns what u writes to the stored resolution r, whose result is
+// checked as a whole. Only the columns of fields in u are returned: a stored
+// value that cannot be read stays until its field is set.
+func (u ResolutionUpdate) columns(r Resolution) (row, error) {
+	in := ResolutionInput{Text: r.Text, VotesYes: r.VotesYes, VotesNo: r.VotesNo, VotesAbstain: r.VotesAbstain, Outcome: r.Outcome}
+	var sent []string
+	if u.Text != nil {
+		in.Text, sent = *u.Text, append(sent, "text")
+	}
+	if u.VotesYes != nil {
+		in.VotesYes, sent = *u.VotesYes, append(sent, "votes_yes")
+	}
+	if u.VotesNo != nil {
+		in.VotesNo, sent = *u.VotesNo, append(sent, "votes_no")
+	}
+	if u.VotesAbstain != nil {
+		in.VotesAbstain, sent = *u.VotesAbstain, append(sent, "votes_abstain")
+	}
+	if u.Outcome != nil {
+		in.Outcome, sent = *u.Outcome, append(sent, "outcome")
+	}
+	if u.SetElection {
+		in.Election, sent = u.Election, append(sent, "election_role_id", "election_member_id")
+	}
+	in, err := in.normalized()
+	if err != nil {
+		return nil, err
+	}
+	set := in.row()
+	maps.DeleteFunc(set, func(col string, _ any) bool { return !slices.Contains(sent, col) })
+	return set, nil
 }
 
 // ValidOutcome reports whether o is a known outcome.
@@ -96,12 +142,9 @@ func (in ResolutionInput) normalized() (ResolutionInput, error) {
 
 func (in ResolutionInput) row() row {
 	r := row{"text": in.Text, "votes_yes": in.VotesYes, "votes_no": in.VotesNo,
-		"votes_abstain": in.VotesAbstain, "outcome": in.Outcome}
-	switch {
-	case in.Election != nil:
+		"votes_abstain": in.VotesAbstain, "outcome": in.Outcome, "election_role_id": nil, "election_member_id": nil}
+	if in.Election != nil {
 		r["election_role_id"], r["election_member_id"] = in.Election.RoleID, in.Election.MemberID
-	case !in.KeepElection:
-		r["election_role_id"], r["election_member_id"] = nil, nil
 	}
 	return r
 }
@@ -185,9 +228,13 @@ func (s *Store) AssemblyResolutions(ctx context.Context, a Assembly) ([]Resoluti
 	return out, rows.Err()
 }
 
+// resolutionSelect selects a live resolution of an assembly (args: id, event
+// id).
+const resolutionSelect = `SELECT ` + resolutionColumns + ` FROM assembly_resolutions r` + resolutionJoins + `
+	WHERE r.id = ? AND i.event_id = ? AND r.deleted_at IS NULL`
+
 func (s *Store) getResolution(ctx context.Context, eventID, id string) (Resolution, error) {
-	r, err := scanResolution(s.db.QueryRowContext(ctx, `SELECT `+resolutionColumns+` FROM assembly_resolutions r`+resolutionJoins+`
-		WHERE r.id = ? AND i.event_id = ? AND r.deleted_at IS NULL`, id, eventID))
+	r, err := scanResolution(s.db.QueryRowContext(ctx, resolutionSelect, id, eventID))
 	return r, mapErr(err)
 }
 
@@ -223,21 +270,30 @@ func (s *Store) CreateResolution(ctx context.Context, eventID, itemID string, in
 	return s.getResolution(ctx, eventID, id)
 }
 
-// UpdateResolution changes text, votes and outcome of a live resolution of
-// an assembly.
-func (s *Store) UpdateResolution(ctx context.Context, eventID, id string, in ResolutionInput) (Resolution, error) {
-	in, err := in.normalized()
-	if err != nil {
-		return Resolution{}, err
-	}
-	err = s.inWriteTx(ctx, func(w *writer) error {
+// UpdateResolution changes the fields in u of a live resolution of an
+// assembly, checked together with the stored ones as they are when it is
+// written. An election is only checked if it changes, so one whose role or
+// member was deleted since stays valid.
+func (s *Store) UpdateResolution(ctx context.Context, eventID, id string, u ResolutionUpdate) (Resolution, error) {
+	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := liveAssembly(w, eventID); err != nil {
 			return err
 		}
-		if err := checkElection(w, in.Election); err != nil {
+		r, err := scanResolution(w.QueryRowContext(w.ctx, resolutionSelect, id, eventID))
+		if err != nil {
+			return mapErr(err)
+		}
+		set, err := u.columns(r)
+		if err != nil {
 			return err
 		}
-		return affected(w.update("assembly_resolutions", liveResolutionWhere, []any{id, eventID}, in.row()))
+		if e := u.Election; u.SetElection && e != nil &&
+			(r.Election == nil || r.Election.RoleID != e.RoleID || r.Election.MemberID != e.MemberID) {
+			if err := checkElection(w, e); err != nil {
+				return err
+			}
+		}
+		return affected(w.update("assembly_resolutions", liveResolutionWhere, []any{id, eventID}, set))
 	})
 	if err != nil {
 		return Resolution{}, err
