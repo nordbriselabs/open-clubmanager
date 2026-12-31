@@ -274,7 +274,7 @@ func TestBaseVoidNotRecorded(t *testing.T) {
 	e.eng.keys = map[keyRef][]byte{}
 	record := func(name string) {
 		t.Helper()
-		if err := e.eng.rememberBaseVoids(ctx, e.club.Chain(), core); err != nil {
+		if err := e.eng.rememberBaseFinds(ctx, e.club.Chain(), core); err != nil {
 			t.Fatal(err)
 		}
 		if got := e.voids(c.w, core); got != "4-4 no_write" {
@@ -290,7 +290,7 @@ func TestBaseVoidNotRecorded(t *testing.T) {
 	e.eng.Tr = ct
 	e.eng.foundVoid(c.w.dev.ID, core, 2)
 	record("not readable now")
-	if !e.eng.found[core][c.w.dev.ID][2] {
+	if e.eng.found[core][c.w.dev.ID][2] != findVoid {
 		t.Error("the segment is forgotten after a read error")
 	}
 	e.eng.Tr, e.eng.found = c.mem, nil
@@ -304,7 +304,7 @@ func TestBaseVoidNotRecorded(t *testing.T) {
 	e.exec(`UPDATE sync_club SET acl_hash = 'other'`)
 	record("another accepted version")
 	e.exec(`UPDATE sync_club SET acl_hash = ?`, hash)
-	if err := e.eng.rememberBaseVoids(ctx, e.club.Chain(), core); err != nil {
+	if err := e.eng.rememberBaseFinds(ctx, e.club.Chain(), core); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.voids(c.w, core); got != "2-2 no_write,4-4 no_write" {

@@ -428,6 +428,9 @@ func (e *Engine) bridgeStream(ctx context.Context, chain []*acl.Version, s db.Sc
 			return nil, gapClosed, err
 		}
 		if c.verdict != accept && c.verdict != void {
+			if c.verdict == reject || c.verdict == fatal {
+				e.noteFind(d, s, seq, findInvalid)
+			}
 			return nil, gapOpen, nil
 		}
 		gap = append(gap, c)

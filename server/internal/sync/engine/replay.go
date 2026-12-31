@@ -89,8 +89,8 @@ type FloorConflict struct {
 // compares the normalized states in memory (replica.CompareReplay). Without
 // S0, or with a covered segment missing or failing verification, the result
 // is never ReplayEqual. It reads the folder and the local database but
-// writes neither, but for void segments found below the own base
-// (rememberBaseVoids). It runs within a sync run (scope keys of the run).
+// writes neither, but for void and invalid segments found below the own base
+// (rememberBaseFinds). It runs within a sync run (scope keys of the run).
 func (e *Engine) compareReplay(ctx context.Context, chain []*acl.Version, s db.Scope, c *base) (ReplayResult, error) {
 	return e.compareReplayFrom(ctx, chain, s, c, false, nil)
 }
@@ -183,6 +183,9 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			// A void segment is passed over; it has no ops. No honest frontier
 			// names one.
 			if chk.verdict != accept && (chk.verdict != void || seq == to.Seq) {
+				if chk.verdict == reject || chk.verdict == fatal {
+					e.noteFind(d, s, seq, findInvalid)
+				}
 				res.Verdict = ReplaySegmentInvalid
 				return res, nil
 			}

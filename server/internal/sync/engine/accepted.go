@@ -196,7 +196,8 @@ func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.
 // rules after the device last left a branch, or provably cover no void
 // segment. Whatever its files and the records show of the segments it covers
 // is read here again: one that covers any void segment is no S0, unless a
-// replay had proven it and that proof still holds.
+// replay had proven it and that proof still holds, and one that covers an
+// invalid segment never is.
 func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
 	own, err := e.ownBase(ctx, s)
 	if err != nil || own == nil {
@@ -230,8 +231,8 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 // proofState describes everything local and in the folder that may change
 // whether a snapshot of scope s can be proven by a replay: the names, sizes and
 // times of the files, the scope keys, the recorded void segments and the
-// scope's base. While it stays the same, an attempt without a result is not
-// repeated.
+// scope's base with the invalid segments recorded below it. While it stays the
+// same, an attempt without a result is not repeated.
 func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) (string, error) {
 	h := sha256.New()
 	for _, prefix := range []string{"segments/", "snapshots/" + string(s) + "/"} {
@@ -265,7 +266,11 @@ func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) 
 		return "", err
 	}
 	if own != nil {
-		fmt.Fprintln(h, own.hash, own.accepted)
+		invalid, err := e.baseInvalid(ctx, s, own.hash)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintln(h, own.hash, own.accepted, invalid) // fmt sorts the map
 	}
 	return string(h.Sum(nil)), nil
 }

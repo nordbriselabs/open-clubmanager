@@ -124,7 +124,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // rebuilding. rebuild is set when rebuilding: then no scope is ever rolled
 // back behind its floors or the streams this device verified (rebuildNeed,
 // bridge). It reads the folder and the local database and writes neither, but
-// for the void segments it finds below the own base (rememberBaseVoids).
+// for the void and invalid segments it finds below the own base
+// (rememberBaseFinds).
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {

@@ -643,7 +643,11 @@ func (e *Engine) verify(ctx context.Context, chain []*acl.Version, device string
 				// this app lacks a case. The author did nothing wrong.
 				return no(wait, "%v: this app version cannot store it: please update the app", err)
 			}
-			return no(reject, "%v", err)
+			if errors.Is(err, replica.ErrInvalidOp) {
+				return no(reject, "%v", err)
+			}
+			// Of the database or the context: it says nothing about the segment.
+			return nil, err
 		}
 		if ops[i].Purge != nil && purge == "" {
 			purge = ops[i].T

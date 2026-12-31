@@ -428,12 +428,23 @@ the replay although they lack nothing.
     the own base keeps it. Where a checkpoint pins the own base, there is no
     other: ADR 0005, section 7, allows no replacement for one that is only not
     checkable, and a replacement would cover the same segments. A base stays
-    refused if a replay yields another state, even from a snapshot that is no
-    proof itself; if only the approving device vouched for it; and if it names a
-    version at or after a fork, unless the device accepted it since it last left
-    a branch or never left one (a restore forgets when it accepted it). Nor does
-    the exception help if the author of the own base was revoked or lost the
-    right to write it: no rebuild uses such a snapshot. The base stays no S0.
+    refused if a replay yields another state, for a scope of the checkpoint even
+    from a snapshot that is no proof itself; if only the approving device
+    vouched for it; and if it names a version at or after a fork, unless the
+    device accepted it since it last left a branch or never left one (a restore
+    forgets when it accepted it). Nor does the exception help if the author of
+    the own base was revoked or lost the right to write it: no rebuild uses such
+    a snapshot. The base stays no S0.
+    *(Refined during implementation, #925:)* the same must outlast the file for an
+    **invalid** segment. Only the snapshot of a manipulated admin device covers
+    one, or that of an app version without the value check of §13.2 rule 9, which
+    may have accepted a segment with an invalid value. It gets a record of its
+    own, by the hash of the base, and not one as a void run: a stream passes over
+    those, but ends before an invalid segment. The record decides about S0
+    only. We did not mark the base as one that only the approving device vouched
+    for: that would need no new table, but the next rebuild forgets it, and until
+    then it takes away the exception for the rebuild above and stops the device's
+    own snapshots.
   - If the replay differs only from a base whose author was removed, the snapshot
     is not checkable instead of invalid.
   - Two unproven snapshots never confirm each other.

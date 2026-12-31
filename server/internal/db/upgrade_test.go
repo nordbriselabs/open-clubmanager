@@ -407,6 +407,9 @@ var upgradeSeeds = map[int64][]seedRow{
 	63: {
 		{table: "sync_history", where: map[string]any{"id": 1}, set: map[string]any{"purge_left": "{}"}},
 	},
+	64: {
+		{table: "sync_base_invalid", set: map[string]any{"scope": "members.core", "base_hash": "sha256:base", "device_id": uid(205), "seq": 2}},
+	},
 }
 
 // upgradeDroppedTables lists, by version, tables whose rows a migration drops
