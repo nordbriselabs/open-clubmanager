@@ -255,7 +255,7 @@ If the notice is older, the tax office no longer recognises the receipts (§ 63 
 
 A donation is an **income in the cash book** with the category **Spende** (or "Spenden"). **Donations → Donations** lists all such incomes.
 
-1. Click the pencil next to a donation and choose the **member** or an **external donor**. Add external donors (e.g. companies) below under **External donors** or right in the dialog.
+1. Click the pencil next to a donation and choose the **member** or an **external donor**. Add external donors (e.g. companies) below under **External donors** or right in the dialog. Editing a donor changes only the fields you edited.
 2. Tick **Waiver of reimbursement of expenses** for an *expense donation*, i.e. when someone waives the reimbursement of travel costs or similar.
 3. An income without a category gets the category "Spende" when you assign it.
 

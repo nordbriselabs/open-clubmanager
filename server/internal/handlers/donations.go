@@ -335,19 +335,44 @@ func (a *API) ListDonors(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func decodeDonor(w http.ResponseWriter, r *http.Request) (store.DonorInput, bool) {
-	var req donorJSON
+// donorRequest creates or changes a donor: a missing field keeps the value the
+// donor has, null or an empty text clears an optional field.
+type donorRequest struct {
+	Name       optional[string] `json:"name"`
+	Street     optional[string] `json:"street"`
+	PostalCode optional[string] `json:"postalCode"`
+	City       optional[string] `json:"city"`
+	Notes      optional[string] `json:"notes"`
+}
+
+// apply changes the fields of the request in the donor. Only these are
+// checked: a stored name of another device that would be refused here does not
+// block changing the others.
+func (req donorRequest) apply(in *store.DonorInput) error {
+	setText(&in.Name, req.Name)
+	for _, f := range []struct {
+		field **string
+		sent  optional[string]
+	}{
+		{&in.Street, req.Street}, {&in.PostalCode, req.PostalCode}, {&in.City, req.City}, {&in.Notes, req.Notes},
+	} {
+		if f.sent.Set {
+			*f.field = optionalTrimmed(f.sent.Value)
+		}
+	}
+	if req.Name.Set && (in.Name == "" || len(in.Name) > 200) {
+		return settingsError("name must have 1 to 200 characters")
+	}
+	return nil
+}
+
+func decodeDonor(w http.ResponseWriter, r *http.Request) (donorRequest, bool) {
+	var req donorRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
-		return store.DonorInput{}, false
+		return req, false
 	}
-	in := store.DonorInput{Name: strings.TrimSpace(req.Name), Street: optionalTrimmed(req.Street),
-		PostalCode: optionalTrimmed(req.PostalCode), City: optionalTrimmed(req.City), Notes: optionalTrimmed(req.Notes)}
-	if in.Name == "" || len(in.Name) > 200 {
-		badRequest(w, "name must have 1 to 200 characters")
-		return in, false
-	}
-	return in, true
+	return req, true
 }
 
 // CreateDonor: POST /api/v2/donations/donors.
@@ -356,8 +381,14 @@ func (a *API) CreateDonor(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.donationAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeDonor(w, r)
+	req, ok := decodeDonor(w, r)
 	if !ok {
+		return
+	}
+	req.Name.Set = true // a new donor needs one
+	var in store.DonorInput
+	if err := req.apply(&in); err != nil {
+		writeSettingsError(w, err, "failed to create donor")
 		return
 	}
 	d, err := st.CreateDonor(r.Context(), in)
@@ -369,18 +400,24 @@ func (a *API) CreateDonor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toDonorJSON(d))
 }
 
-// UpdateDonor: PUT /api/v2/donations/donors/{id}.
+// UpdateDonor: PUT /api/v2/donations/donors/{id} changes the fields of the
+// request (donorRequest) and answers the stored donor.
 func (a *API) UpdateDonor(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.donationAccess(w, r, true) {
 		return
 	}
-	in, ok := decodeDonor(w, r)
+	req, ok := decodeDonor(w, r)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	d, err := st.UpdateDonor(r.Context(), id, in)
+	d, err := st.UpdateDonor(r.Context(), id, req.apply)
+	var invalid settingsError
+	if errors.As(err, &invalid) {
+		badRequest(w, invalid.Error())
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err, "donor not found", "failed to update donor")
 		return

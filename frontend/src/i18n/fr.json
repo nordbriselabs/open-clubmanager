@@ -337,7 +337,6 @@
             "description": "Organisez les membres en groupes thématiques ou organisationnels, tels que des unités d'entraînement, des équipes projet ou des catégories d'âge. Les groupes aident à filtrer, gérer les cotisations et refléter la structure interne du club.",
             "dialogs": {
                 "name": "Nom",
-                "description": "Description",
                 "createButton": "Créer un nouveau groupe"
             }
         },
@@ -346,7 +345,6 @@
             "description": "Gérez les rôles et responsabilités des membres – par exemple en tant que membres du bureau, entraîneurs ou trésoriers. Les rôles permettent de définir les responsabilités et de contrôler la visibilité ou les autorisations.",
             "dialogs": {
                 "name": "Nom",
-                "description": "Description",
                 "createButton": "Créer un nouveau rôle"
             }
         },
@@ -355,7 +353,6 @@
             "description": "Structurez votre club en départements comme le football, la gymnastique ou la musique. Les départements permettent de différencier les cotisations et d'organiser plus efficacement les activités.",
             "dialogs": {
                 "name": "Nom",
-                "description": "Description",
                 "createButton": "Créer une nouvelle section"
             }
         }

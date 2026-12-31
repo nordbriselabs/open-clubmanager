@@ -20,7 +20,7 @@ In the **Types** tab, first define which qualifications your club tracks, for ex
 | Enhanced police clearance certificate | 60 months, *inspection date only* |
 | Boat licence | empty (unlimited) |
 
-If the validity is left empty, the qualification does not expire.
+If the validity is left empty, the qualification does not expire. Editing a type changes only the fields you edited.
 
 ## Recording a qualification
 

@@ -20,7 +20,7 @@ Abteilungen, Gruppen und Rollen bilden die Struktur deines Vereins. Mitglieder k
 
 ## Anlegen und bearbeiten
 
-Wähle oben den Reiter (Gruppen, Rollen oder Abteilungen) und klicke auf **Neue … erstellen**. Gib Namen und Beschreibung ein.
+Wähle oben den Reiter (Gruppen, Rollen oder Abteilungen) und klicke auf **Neue … erstellen**. Gib den Namen ein. Mit dem Stift am Eintrag änderst du ihn später.
 
 ## Mitglieder zuweisen
 

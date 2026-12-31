@@ -17,7 +17,6 @@ export function Sections() {
             assignMembersFn={assignSectionMembers}
             labels={{
                 name: t("entities.sections.dialogs.name"),
-                description: t("entities.sections.dialogs.description"),
                 createButton:  t("entities.sections.dialogs.createButton"),
             }}
         />

@@ -20,7 +20,7 @@ Sections, groups and roles make up your club's structure. Members can belong to 
 
 ## Adding and editing
 
-Choose the tab at the top (groups, roles or sections) and click **Create New …**. Enter a name and description.
+Choose the tab at the top (groups, roles or sections) and click **Create New …**. Enter a name. Click the pencil on the entry to change it later.
 
 ## Assigning members
 

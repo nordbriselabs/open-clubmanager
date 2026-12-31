@@ -255,7 +255,7 @@ Ist der Bescheid älter, erkennt das Finanzamt die Bescheinigungen nicht mehr an
 
 Eine Spende ist eine **Einnahme im Kassenbuch** mit der Kategorie **Spende** (oder „Spenden“). Unter **Zuwendungen → Spenden** siehst du alle solchen Einnahmen.
 
-1. Klicke bei einer Spende auf den Stift und wähle das **Mitglied** oder einen **externen Spender**. Externe Spender (z. B. Firmen) legst du darunter unter **Externe Spender** oder direkt im Dialog an.
+1. Klicke bei einer Spende auf den Stift und wähle das **Mitglied** oder einen **externen Spender**. Externe Spender (z. B. Firmen) legst du darunter unter **Externe Spender** oder direkt im Dialog an. Beim Bearbeiten eines Spenders ändern sich nur die Felder, die du geändert hast.
 2. Hake **Verzicht auf Erstattung von Aufwendungen** an, wenn es eine *Aufwandsspende* ist, also jemand auf die Erstattung von Fahrtkosten o. Ä. verzichtet.
 3. Hat eine Einnahme noch keine Kategorie, bekommt sie beim Zuordnen die Kategorie „Spende“.
 

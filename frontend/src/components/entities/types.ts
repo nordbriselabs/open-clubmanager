@@ -3,7 +3,6 @@ import { MemberSummary } from "../../api/types";
 export interface NamedEntity {
     id: string;
     name: string;
-    description?: string;
 }
 export interface EntityManagerProps<T extends NamedEntity> {
     description: string;
@@ -15,7 +14,6 @@ export interface EntityManagerProps<T extends NamedEntity> {
     assignMembersFn?: (id: string, memberIds: string[]) => Promise<void>;
     labels?: {
         name?: string;
-        description?: string;
         createButton?: string;
     };
 }

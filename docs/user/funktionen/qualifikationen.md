@@ -20,7 +20,7 @@ Lege im Reiter **Typen** zuerst fest, welche Qualifikationen dein Verein erfasst
 | Erweitertes Führungszeugnis | 60 Monate, *nur Einsichtsdatum* |
 | Bootsführerschein | leer (unbegrenzt) |
 
-Bleibt die Gültigkeit leer, läuft die Qualifikation nicht ab.
+Bleibt die Gültigkeit leer, läuft die Qualifikation nicht ab. Beim Bearbeiten eines Typs ändern sich nur die Felder, die du geändert hast.
 
 ## Qualifikation erfassen
 

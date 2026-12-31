@@ -319,10 +319,20 @@ func (s *Store) CreateDonor(ctx context.Context, in DonorInput) (Donor, error) {
 	return s.GetDonor(ctx, id)
 }
 
-// UpdateDonor replaces the writable fields of a live donor. Issued receipts
-// keep the address they were printed with.
-func (s *Store) UpdateDonor(ctx context.Context, id string, in DonorInput) (Donor, error) {
+// UpdateDonor changes a live donor. change gets the stored fields, read in the
+// transaction that writes them, so a field it leaves alone keeps its value; it
+// must not use the store. If it returns an error, nothing is saved. Issued
+// receipts keep the address they were printed with.
+func (s *Store) UpdateDonor(ctx context.Context, id string, change func(in *DonorInput) error) (Donor, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		d, err := scanDonor(w.QueryRowContext(ctx, donorSelect+` AND id = ?`, id))
+		if err != nil {
+			return err
+		}
+		in := DonorInput{Name: d.Name, Street: d.Street, PostalCode: d.PostalCode, City: d.City, Notes: d.Notes}
+		if err := change(&in); err != nil {
+			return err
+		}
 		return affected(w.update("donors", `id = ? AND deleted_at IS NULL`, []any{id}, donorColumns(in)))
 	})
 	if err != nil {

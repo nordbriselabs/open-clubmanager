@@ -4,7 +4,6 @@ export interface Id {
 
 export interface NamedArtifact extends Id {
     name: string;
-    description?: string;
 }
 
 export interface MemberContainingNamedArtifact extends NamedArtifact {
