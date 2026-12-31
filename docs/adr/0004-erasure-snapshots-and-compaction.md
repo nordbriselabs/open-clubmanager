@@ -658,6 +658,27 @@ provided an admin device syncs (snapshot right after the purge, compaction
 90 days later). Versions and the trash of the cloud storage are outside the
 app (§15.3).
 
+**Addendum (#915, 2026-12-31): values filled in locally.** Condition 2 asks
+for equal values, but some ops create a row without `created_at`. Each device
+then fills in its own time by the SQL default, without a field clock. The
+literal comparison reported nearly every honest snapshot with such a row, also
+on joining and on a rebuild ([ADR 0005](0005-enrollment-checkpoint.md),
+section 6), which use the same comparison.
+
+- **Decision.** The value of a column whose SQL default is not constant (only
+  `created_at` today) does not count if neither C nor the replay has a field
+  clock for it. All else is compared as before: a clock on one side only,
+  values with a clock, values of columns with a constant default, rows and
+  purge marks (§15.1).
+- **Why this is safe.** Only the author of a snapshot can assert such a time,
+  and it needs `rw` on the scope (section 6), so it could write the same value,
+  with a clock, by an ordinary op. No rule of sync, erasure or permissions
+  depends on the value of `created_at`.
+- **Rejected: sending `created_at` with every insert.** Existing segments and
+  older apps would still fail the comparison.
+- No format and no schema version changes. A device whose app lacks this
+  addendum still refuses such snapshots.
+
 ### 9. Devices offline for longer than the retention period
 
 - A device treats a missing segment as compacted only if a valid, usable
