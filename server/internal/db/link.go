@@ -177,6 +177,10 @@ var renameJournal = os.Rename
 // make it fail.
 var dropEmptyWAL = removeUnusedWAL
 
+// removeAgain removes what takeOverWAL has written, after an error; a variable so
+// tests can make it fail.
+var removeAgain = os.Remove
+
 // TakeOverLinkJournal moves the changes of a journal file that lies next to a
 // link of loc to the database at the target. On Windows, SQLite puts the
 // journal next to the link if it is given the link, as earlier versions did, so
@@ -200,6 +204,10 @@ var dropEmptyWAL = removeUnusedWAL
 // The -wal of an open database can be empty, too, and must not be replaced. If
 // anyone has the database open, also another process, SQLite keeps the -wal, and
 // that is an ErrLinkJournal as well (removeUnusedWAL).
+//
+// From before the journal gets its place until all is done, the database is
+// locked (lockDatabase). So if a step fails after that, nobody has used the
+// journal at the target, and it can be removed again.
 func TakeOverLinkJournal(ctx context.Context, loc Location) error {
 	link, err := journalNextToLink(loc)
 	if err != nil || link == "" {
@@ -313,17 +321,24 @@ func takeOverWAL(ctx context.Context, link, path string) error {
 	}
 	added := []string{keptDatabase}
 	if !copied {
-		if err = copyWAL(ctx, source, dest, path, keptDatabase); err == nil {
+		locked, placed, cerr := copyWAL(ctx, source, dest, path, keptDatabase)
+		if locked != nil {
+			defer locked.Close()
+		}
+		if placed {
 			added = []string{dest, keptDatabase}
 		}
+		err = cerr
 	}
 	if err == nil {
 		err = renameJournal(source, kept+"-wal")
 	}
 	if err != nil {
+		// Nobody can have used dest: the database is still locked. If an earlier
+		// start put it there, it stays, and so does the copy from that start.
 		// The copy of the database last, and only without the journal.
 		for _, file := range added {
-			if rerr := os.Remove(file); rerr != nil {
+			if rerr := removeAgain(file); rerr != nil {
 				log.Printf("db: could not remove %s again: %v", filepath.Base(file), withoutPath(rerr))
 				break
 			}
@@ -404,22 +419,64 @@ func keepDatabase(source *os.File, path, kept string) error {
 // is an error, except for an empty file. That one is removed only once the copy
 // is written, and only if nobody uses it. After that the database must still be
 // as in its copy keptDatabase.
-func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) error {
+//
+// placed says that dest is there, also if flushing the directory failed: the
+// caller then removes it. For that, the database is locked (lockDatabase) before
+// dest gets its name. The caller closes locked, if it is not nil, once dest stays
+// or is gone.
+func copyWAL(ctx context.Context, source, dest, path, keptDatabase string) (locked *os.File, placed bool, err error) {
 	tmp, err := copyToTemp(source, path)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	if err = dropEmptyWAL(ctx, path); err == nil {
+	if err = dropEmptyWAL(ctx, path); err == nil { // before the lock: SQLite opens the database
+		locked, err = lockDatabase(path)
+	}
+	if err == nil {
 		var same bool
-		if same, err = sameContent(path, keptDatabase); err == nil && !same {
+		if same, err = sameAsFile(locked, keptDatabase); err == nil && !same {
 			err = errors.New("the database was changed in the meantime")
 		}
 	}
+	if err == nil {
+		err = moveNoReplace(tmp, dest)
+	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return locked, false, err
 	}
-	return placeCopy(tmp, dest)
+	return locked, true, syncBackupDir(filepath.Dir(dest))
+}
+
+// The bytes of a database file that SQLite locks: PENDING_BYTE, RESERVED_BYTE and
+// SHARED_SIZE "shared bytes" (os.h of SQLite).
+const (
+	sqliteLockStart  = 0x40000000
+	sqliteLockLength = 2 + 510
+)
+
+// errDatabaseOpen: another program has the database open.
+var errDatabaseOpen = errors.New("another program has the database open")
+
+// lockDatabase locks the database file at path like SQLite does for its EXCLUSIVE
+// lock, until the returned file is closed. SQLite holds at least a SHARED lock
+// while it has a database in WAL mode open, and gets it before it looks for a
+// -wal. So if this returns no error, no other program uses the -wal, and none
+// can begin to: it is told that the database is busy (SQLITE_BUSY).
+//
+// It does not keep out this process, which must not have the database open. Until
+// the file is closed, this process must not open the database in any way either:
+// on Unix, closing it drops the lock (KeepOpenDatabase).
+func lockDatabase(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockBytes(f, sqliteLockStart, sqliteLockLength); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // removeUnusedWAL removes the empty -wal of the database at path, if there is
@@ -456,7 +513,7 @@ func removeUnusedWAL(ctx context.Context, path string) error {
 		return err
 	}
 	if err := ensureMissing(wal); errors.Is(err, fs.ErrExist) {
-		return errors.New("another program has the database open")
+		return errDatabaseOpen
 	} else if err != nil {
 		return err
 	}
