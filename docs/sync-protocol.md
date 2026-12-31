@@ -1991,6 +1991,16 @@ prevents duplicates whenever it can see them.
 - If the complete segment prefixes are retained, a new device MUST replay them
   and compare the resulting state and field clocks with the snapshot; checking
   frontier hashes alone does not verify snapshot contents.
+- **Values filled in locally.** Some ops create a row without `created_at`.
+  Each device then fills in its own time by the SQL default, and the field has
+  no clock (the zero clock in a snapshot). Such values differ between honest
+  devices. Every replay comparison of this specification therefore ignores the
+  value of a column whose SQL default is not constant (only `created_at`
+  today) if **neither** side has a field clock for it. Still differences are: a
+  clock on one side only, another value with a clock, another value in a
+  column with a constant default, a row on one side only and another purge
+  mark. The snapshot of an authorized author can thus assert any such time; it
+  could also write one with an ordinary op.
 - A signature proves which authorized admin asserted the snapshot; it does not
   prove that the state was correctly derived. If covered segments have been
   compacted, independent verification is impossible. Trusting such a snapshot
@@ -2289,7 +2299,8 @@ branch does not apply here: no stream of the scope may be `waiting` or
    retained usable snapshot S0 other than C that C covers
    (`S0.frontier[d] ≤ C.frontier[d]` for every stream; if there is none, stop)
    through the retained segments up to C's frontiers, with rows, values,
-   purges and field clocks equal to C. A difference shows a security warning
+   purges and field clocks equal to C, except for values filled in locally
+   ([§15.1](#151-snapshots)). A difference shows a security warning
    on admin devices. The comparison is made on a **normalized state**,
    because whether an op is a table row or waits in `pending`
    ([§13.3](#133-apply)) depends on the author's `members.core` state for

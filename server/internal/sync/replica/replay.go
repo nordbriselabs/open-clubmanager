@@ -3,6 +3,7 @@ package replica
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,13 +57,14 @@ func (d Difference) String() string {
 // another scope. Building c loads its rows and then applies its pending part
 // by the normal field rules (§14.1, absorbing purges); the replay loads base
 // and applies changes. Rows, values, purge marks and field clocks are
-// compared, and so are the changes that still wait after normalization
-// (those that cannot be applied even without the reference check, such as a
-// purge or a partial update of a missing row): each side must hold the same
-// set of them, or a snapshot could carry an invented change that a joining
-// device would apply later. Both databases are
-// closed before CompareReplay returns, also on errors. Nothing is logged,
-// and errors never carry a value.
+// compared, except for a value each device filled in itself
+// (dropLocalValues), and so are the changes that still wait after
+// normalization (those that cannot be applied even without the reference
+// check, such as a purge or a partial update of a missing row): each side must
+// hold the same set of them, or a snapshot could carry an invented change that
+// a joining device would apply later. Both databases are closed before
+// CompareReplay returns, also on errors. Nothing is logged, and errors never
+// carry a value.
 func CompareReplay(ctx context.Context, scope db.Scope, c, base *Snapshot, changes []Change) (*Difference, error) {
 	got, err := buildScratch(ctx, scope, c, nil)
 	if err != nil {
@@ -115,7 +117,31 @@ func buildScratch(ctx context.Context, scope db.Scope, snap *Snapshot, changes [
 	if _, err := a.RetryPending([]db.Scope{scope}); err != nil {
 		return nil, err
 	}
-	return ReadState(ctx, tx, scope)
+	if st, err = ReadState(ctx, tx, scope); err != nil {
+		return nil, err
+	}
+	return st, dropLocalValues(ctx, tx, st)
+}
+
+// dropLocalValues removes from st the values that depend on the device: those
+// without a field clock in a column whose default is not constant. No change
+// wrote them, so each device filled in its own, such as the time of the insert
+// in created_at. The cell stays, with its zero clock: a clock or a row on one
+// side only is still a difference.
+func dropLocalValues(ctx context.Context, tx *sql.Tx, st *Snapshot) error {
+	for i := range st.Rows {
+		r := &st.Rows[i]
+		m, err := meta(ctx, tx, r.T)
+		if err != nil {
+			return err
+		}
+		for c, cell := range r.Cells {
+			if cell.Clock == (Clock{}) && m.columns[c].localDefault() {
+				r.Cells[c] = Cell{}
+			}
+		}
+	}
+	return nil
 }
 
 type rowKey struct {

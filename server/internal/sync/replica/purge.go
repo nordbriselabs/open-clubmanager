@@ -143,6 +143,13 @@ func (c column) erased() any {
 	}
 }
 
+// localDefault reports whether the column has a default that is not constant,
+// such as the time of the insert: each device then fills in its own value.
+func (c column) localDefault() bool {
+	_, constant := constantDefault(c.dflt.String)
+	return c.hasDefault && !constant
+}
+
 // constantDefault parses a column default as pragma_table_info reports it.
 // Expressions (such as strftime(...)) are not constant.
 func constantDefault(s string) (any, bool) {

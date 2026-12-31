@@ -236,8 +236,8 @@ func detach(ctx context.Context, tx *sql.Tx, m *tableMeta, r *Row) error {
 			continue
 		}
 		col := m.columns[c]
-		d, constant := constantDefault(col.dflt.String)
-		if col.pk || (col.hasDefault && (!constant || op.Normalize(cell.V) == d)) {
+		d, _ := constantDefault(col.dflt.String)
+		if col.pk || col.localDefault() || (col.hasDefault && op.Normalize(cell.V) == d) {
 			delete(r.Cells, c)
 		}
 	}
