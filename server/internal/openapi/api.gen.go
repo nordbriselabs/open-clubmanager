@@ -1102,6 +1102,12 @@ type ErrorResponse struct {
 	// changes.
 	LostScopes *[]string `json:"lostScopes,omitempty"`
 
+	// ReplacedIbanMembers With `IBAN_REPLACEMENT_UNCONFIRMED`: all members whose IBAN would be
+	// replaced, also those already confirmed, ordered by name. Never an IBAN
+	// or a part of one. Only sent to an account and on a device that may
+	// see bank details.
+	ReplacedIbanMembers *[]MemberSummary `json:"replacedIbanMembers,omitempty"`
+
 	// StoppedScopes Those of `unknownScopes` this computer does not read completely any
 	// more, since files of the device or of another one could not be
 	// verified several times or contradict each other. Syncing here does
@@ -1572,15 +1578,18 @@ type MemberSummary struct {
 
 // MemberUpdateRequest defines model for MemberUpdateRequest.
 type MemberUpdateRequest struct {
-	AccountHolder *string              `json:"accountHolder,omitempty"`
-	BankName      *string              `json:"bankName,omitempty"`
-	Bic           *string              `json:"bic,omitempty"`
-	Birthday      *time.Time           `json:"birthday,omitempty"`
-	City          *string              `json:"city,omitempty"`
-	Comment       *string              `json:"comment,omitempty"`
-	Email         *openapi_types.Email `json:"email,omitempty"`
-	EntryDate     *time.Time           `json:"entryDate,omitempty"`
-	ExitDate      *time.Time           `json:"exitDate,omitempty"`
+	AccountHolder *string    `json:"accountHolder,omitempty"`
+	BankName      *string    `json:"bankName,omitempty"`
+	Bic           *string    `json:"bic,omitempty"`
+	Birthday      *time.Time `json:"birthday,omitempty"`
+	City          *string    `json:"city,omitempty"`
+	Comment       *string    `json:"comment,omitempty"`
+
+	// ConfirmedIbanMemberIds The ids of the members whose different IBAN this request may replace, as listed in `replacedIbanMembers` of the answer with code `IBAN_REPLACEMENT_UNCONFIRMED`. Members that are not affected do no harm.
+	ConfirmedIbanMemberIds *[]string            `json:"confirmedIbanMemberIds,omitempty"`
+	Email                  *openapi_types.Email `json:"email,omitempty"`
+	EntryDate              *time.Time           `json:"entryDate,omitempty"`
+	ExitDate               *time.Time           `json:"exitDate,omitempty"`
 
 	// ExpectedVersionToken The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
 	ExpectedVersionToken string                  `json:"expectedVersionToken"`

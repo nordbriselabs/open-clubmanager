@@ -150,6 +150,9 @@ func (a *API) UpdateMember(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	in.Expected = &store.MemberVersion{Token: req.ExpectedVersionToken, Visible: visible}
+	if req.ConfirmedIbanMemberIds != nil {
+		in.ConfirmedIBANs = *req.ConfirmedIbanMemberIds
+	}
 	member, err := st.UpdateMember(r.Context(), id, in, readOnly...)
 	if err != nil {
 		writeStoreError(w, err, "member not found", "failed to update member")

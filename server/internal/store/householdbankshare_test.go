@@ -18,7 +18,8 @@ const (
 
 // bankPair creates two members with the given bank details and mandate dates as
 // stored, "" for none. With share they form a household that shares its bank
-// details, without the first one's details having been taken over.
+// details, without the first one's details having been taken over. in is the
+// input of the first one, with the IBAN of the second confirmed to be replaced.
 func bankPair(t *testing.T, s *Store, conn *sql.DB, first, second MemberBank, firstDate, secondDate string, share bool) (a, b Member, in MemberInput) {
 	t.Helper()
 	ctx := context.Background()
@@ -43,6 +44,7 @@ func bankPair(t *testing.T, s *Store, conn *sql.DB, first, second MemberBank, fi
 		mustExec(t, conn, `UPDATE households SET share_bank = 1`)
 	}
 	clearOutbox(t, conn)
+	in.ConfirmedIBANs = []string{b.ID}
 	return a, b, in
 }
 

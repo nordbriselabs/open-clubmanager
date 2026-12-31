@@ -44,10 +44,17 @@ Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle
 
 | Änderung am Mitglied | Was gilt für die anderen Mitglieder des Haushalts? |
 |---|---|
-| IBAN eingetragen, geändert oder gelöscht | Alle bekommen die Bankdaten dieses Mitglieds. Eine abweichende IBAN wird ersetzt. Das Mandatsdatum bekommen sie nur, wenn du es beim selben Speichern mit geändert hast. |
+| IBAN eingetragen, geändert oder gelöscht | Alle bekommen die Bankdaten dieses Mitglieds. Eine abweichende IBAN wird erst ersetzt, wenn du es bestätigst (siehe unten). Das Mandatsdatum bekommen sie nur, wenn du es beim selben Speichern mit geändert hast. |
 | IBAN gleich, aber Kontoinhaber, BIC, Bank oder Mandatsdatum geändert | Nur Mitglieder mit **derselben IBAN** bekommen die geänderten Angaben. Bei allen anderen, auch bei denen ohne IBAN, bleiben die Bankdaten, wie sie sind. |
 
 Eine andere Schreibweise derselben IBAN, z. B. mit Leerzeichen, zählt nicht als Änderung. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
+
+!!! info "Nachfrage „Abweichende IBANs ersetzen?“"
+    Hat ein anderes Mitglied des Haushalts eine IBAN, die weder der alten noch der neuen entspricht, nennt Open ClubManager vor dem Speichern die betroffenen Mitglieder und fragt nach. Mit **Ersetzen und speichern** bekommen sie die gemeinsamen Bankdaten; ihre bisherigen bewahrt das Programm nicht auf. Hast du die IBAN gelöscht, haben auch sie danach keine mehr. **Abbrechen** führt zurück in den Dialog, und deine Eingaben bleiben stehen. Hast du auch die Mandatsreferenz oder das Beitragsmodell geändert, können diese schon gespeichert sein. Der Dialog sagt es dir dann.
+
+    Sollen die Mitglieder verschiedene Konten behalten, schalte im Haushalt die gemeinsame Bankverbindung aus, bevor du die IBAN änderst.
+
+    Der [Excel-Import](mitglieder.md#excel-import) fragt nicht nach: Er übernimmt eine solche Zeile nicht und meldet sie am Ende mit dem Grund. Die übrigen Zeilen werden importiert. Ändere die IBAN dann im Dialog **Mitglied bearbeiten**.
 
 Hat ein Mitglied die neue IBAN schon, behält es seine Angaben dazu, soweit sie beim geänderten Mitglied fehlen. Sein Mandatsdatum bleibt, wenn du beim geänderten Mitglied kein neues eingetragen hast.
 

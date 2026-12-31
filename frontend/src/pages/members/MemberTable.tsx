@@ -8,7 +8,7 @@ import {Delete, FileDownload, FileUpload} from "@mui/icons-material";
 import DataExportButton from "./DataExportButton";
 import {EditMemberDialog} from "./EditMemberDialog";
 import EditIcon from '@mui/icons-material/Edit';
-import {createMember, deleteMembers, fetchMember, fetchMembers, isMemberChanged, isMemberData, updateMember} from "../../api/members";
+import {createMember, deleteMembers, fetchMember, fetchMembers, isMemberChanged, isMemberData, replacedIbanMembers, updateMember} from "../../api/members";
 import {fetchRoles, createRole} from "../../api/roles";
 import {fetchGroups, createGroup} from "../../api/groups";
 import {fetchSections, createSection} from "../../api/sections";
@@ -173,8 +173,8 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
         setExportOpened(true);
     }
 
-    const handleSaveEdit = async (updated: Member, opening: number) => {
-        const updatedMember = await updateMember(updated);
+    const handleSaveEdit = async (updated: Member, opening: number, confirmedIbanMemberIds?: string[]) => {
+        const updatedMember = await updateMember(updated, confirmedIbanMemberIds);
         onMemberUpdated(updatedMember);
         closeDialog(opening);
         onSaved();
@@ -216,6 +216,8 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
             return Object.entries(problems).map(([field, problem]) => `${field}: ${problemText(t, field, problem!)}`).join("; ");
         }
         if (isMemberChanged(e)) return t("members.saveErrors.changedImport");
+        // The names stay out: the message remains in the notifications.
+        if (replacedIbanMembers(e)) return t("members.saveErrors.replacesIbansImport");
         if (isAxiosError(e)) {
             if (e.response?.status === 409) return t("members.saveErrors.duplicate");
             if (e.response?.data?.code === "BANK_DATA_FORBIDDEN") return t("members.saveErrors.bankData");
@@ -418,7 +420,7 @@ export default function MemberTable({members, onMemberUpdated, onMembersDeleted,
                     onOpenMember={openMember}
                     onReload={() => loadAndOpen(editing.member.id)}
                     onClose={() => closeDialog(editing.opening)}
-                    onSave={(updated) => handleSaveEdit(updated, editing.opening)}
+                    onSave={(updated, confirmed) => handleSaveEdit(updated, editing.opening, confirmed)}
                 />
             )}
             {deletingMembers && (

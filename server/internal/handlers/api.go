@@ -154,9 +154,20 @@ func (a *API) requireStore(w http.ResponseWriter) (*store.Store, bool) {
 // writeStoreError maps store errors to HTTP responses.
 func writeStoreError(w http.ResponseWriter, err error, notFound, failure string) {
 	var invalid *store.ValidationError
+	var replaced *store.IBANReplacementError
 	switch {
 	case errors.As(err, &invalid):
 		writeValidationError(w, invalid.Fields)
+	case errors.As(err, &replaced):
+		// The store refuses before that when the login or the device has no right
+		// to bank details, so only somebody with it gets the names.
+		code := "IBAN_REPLACEMENT_UNCONFIRMED"
+		members := make([]openapi.MemberSummary, len(replaced.Members))
+		for i, m := range replaced.Members {
+			members[i] = toAPIMemberSummary(store.MemberSummary(m))
+		}
+		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, ReplacedIbanMembers: &members,
+			Error: "other members of the household have a different IBAN that would be replaced; nothing was saved"})
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, openapi.ErrorResponse{Error: notFound})
 	case errors.Is(err, store.ErrMemberChanged):

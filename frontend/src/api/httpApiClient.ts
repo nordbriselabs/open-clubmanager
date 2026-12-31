@@ -18,7 +18,7 @@ export const httpApiClient: DataClient = {
             const res = await api.post<Member>('/members', memberRequest(data));
             return res.data;
         },
-        update: async (data: Member): Promise<Member> => {
+        update: async (data: Member, confirmedIbanMemberIds?: string[]): Promise<Member> => {
             const { versionToken, ...memberData } = data;
             // The gender is sent as stored, also a value this version does not
             // know (synced from a newer one): the server accepts it unchanged,
@@ -28,6 +28,7 @@ export const httpApiClient: DataClient = {
             const res = await api.put<Member>(`/members/${data.id}`, {
                 ...memberRequest(memberData),
                 expectedVersionToken: versionToken,
+                confirmedIbanMemberIds,
             });
             return res.data;
         },

@@ -103,7 +103,9 @@ func TestStaleSaveKeepsNewerSharedBankData(t *testing.T) {
 	const role = openapi.TREASURER
 	stale := f.load(role, f.ole)
 
-	f.saveMember(role, f.payer, func(m jsonObject) { m["iban"] = familyIBANs[4] })
+	f.saveMember(role, f.payer, func(m jsonObject) {
+		m["iban"], m["confirmedIbanMemberIds"] = familyIBANs[4], []string{f.ole, f.ida}
+	})
 	banks := f.banks()
 
 	stale["comment"] = "pays in cash"

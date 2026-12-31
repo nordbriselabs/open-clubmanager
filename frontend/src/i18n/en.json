@@ -416,7 +416,13 @@
             "reloadHint": "If you load the current state, your entries are lost. Note down first what you want to keep.",
             "reload": "Load current state"
         },
+        "replaceCancelled": {
+            "mandateRefSaved": "The mandate reference has already been saved. Nothing else was saved, your entries are still here.",
+            "feeModelSaved": "The fee model has already been saved. Nothing else was saved, your entries are still here.",
+            "bothSaved": "The mandate reference and the fee model have already been saved. Nothing else was saved, your entries are still here."
+        },
         "saveErrors": {
+            "replacesIbansImport": "The member has shared bank details, and the change would replace different IBANs in the household. The row was not imported. Change the IBAN in the member dialog, which shows who is affected.",
             "changedImport": "The member was changed in the meantime. The row was not imported, import it again.",
             "duplicate": "Member number or email address is already taken.",
             "bankData": "Only an account with the role “Administrator” or “Treasurer” can enter bank details. Nothing was saved.",
@@ -1729,7 +1735,7 @@
         "shareAddress": "Shared address",
         "shareBank": "Shared bank details",
         "shareAddressHelp": "Shared address: The main payer's address is taken over for all members. When the address of one member changes, the change applies to the whole household.",
-        "shareHelp": "Shared bank details: Only an administrator or treasurer can switch them on. When you switch them on or change the main payer, the main payer's bank details replace those of the other members. A member you add gets the main payer's bank details. If there is no main payer or they have no IBAN, all bank details stay as they are. If you later change or delete the IBAN of one member, the whole household gets that member's bank details. If you did not change the mandate date as well, it is missing afterwards for the members with a new IBAN. Then enter it for one of them; all members with the same IBAN get it. If the IBAN stays the same, other changes, e.g. to the mandate date, only apply to the members with the same IBAN.",
+        "shareHelp": "Shared bank details: Only an administrator or treasurer can switch them on. When you switch them on or change the main payer, the main payer's bank details replace those of the other members. A member you add gets the main payer's bank details. If there is no main payer or they have no IBAN, all bank details stay as they are. If you later change or delete the IBAN of one member, the whole household gets that member's bank details. If other members have a different IBAN so far, the app names them and asks first; the import skips such a row. If you did not change the mandate date as well, it is missing afterwards for the members with a new IBAN. Then enter it for one of them; all members with the same IBAN get it. If the IBAN stays the same, other changes, e.g. to the mandate date, only apply to the members with the same IBAN.",
         "shareBankNeedsRight": "Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details.",
         "shareBankNeedsRightInClub": "Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, and only on a device with the role “{{role}}”.",
         "shareBankLocked": "As long as the bank details are shared, you cannot add members or change the main payer here, because that would change bank details. Only an account with the role “Administrator” or “Treasurer” can do that. Or you switch off the shared bank details. That keeps all bank details, but only such an account can switch them on again.",
@@ -1742,6 +1748,12 @@
         },
         "bankForbidden": "Nothing was saved. Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, or add members or change the main payer while they are shared.",
         "bankForbiddenInClub": "Nothing was saved. Only an account with the role “Administrator” or “Treasurer” can switch on shared bank details, or add members or change the main payer while they are shared, and only on a device with the role “{{role}}”.",
+        "replaceIbans": {
+            "title": "Replace different IBANs?",
+            "intro": "This household shares its bank details. These members have a different IBAN so far:",
+            "consequence": "When you save, the shared bank details replace theirs. If those have no IBAN, these members have none afterwards either. The app does not keep the previous details. If you still need them, cancel and note them down first.",
+            "confirm": "Replace and save"
+        },
         "bankReadOnlyDevice": "Nothing was saved. The change affects bank details, and this device may not change them.",
         "payerHelp": "Pays the fees for the whole household (direct debit, payment matching).",
         "noPayer": "No main payer",
