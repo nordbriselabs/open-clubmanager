@@ -13,10 +13,16 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
-// putDuring sends an update while another connection holds the write lock with
-// an uncommitted change, and commits it once the update waits for the lock. So
-// the row changes after the request arrived and before it is written.
+// putDuring sends an update during a change (sendDuring).
 func (b *memberBankAPI) putDuring(change, path string, body any) *httptest.ResponseRecorder {
+	b.t.Helper()
+	return b.sendDuring(change, http.MethodPut, path, body)
+}
+
+// sendDuring sends a request while another connection holds the write lock with
+// an uncommitted change, and commits it once the request waits for the lock. So
+// the row changes after the request arrived and before it is written.
+func (b *memberBankAPI) sendDuring(change, method, path string, body any) *httptest.ResponseRecorder {
 	b.t.Helper()
 	var file string
 	if err := b.conn.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
@@ -37,7 +43,7 @@ func (b *memberBankAPI) putDuring(change, path string, body any) *httptest.Respo
 	}
 
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- b.send(openapi.ADMIN, http.MethodPut, path, body) }()
+	go func() { done <- b.send(openapi.ADMIN, method, path, body) }()
 	// Reads do not wait for the lock and are over at once. A connection in use
 	// for 200 ms is the one that waits to write.
 	giveUp := time.Now().Add(4 * time.Second)
@@ -46,7 +52,7 @@ func (b *memberBankAPI) putDuring(change, path string, body any) *httptest.Respo
 			busySince = time.Now()
 		}
 		if time.Now().After(giveUp) {
-			b.t.Fatal("the update did not wait for the write lock")
+			b.t.Fatal("the request did not wait for the write lock")
 		}
 	}
 	if err := tx.Commit(); err != nil {
