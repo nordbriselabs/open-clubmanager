@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -20,6 +22,20 @@ var ErrMemberInOtherHousehold = errors.New("member belongs to another household"
 // ErrHouseholdChanged is returned when a household no longer has the state an
 // update was made for. Nothing is written then.
 var ErrHouseholdChanged = errors.New("household was changed in the meantime")
+
+// IBANReplacementError is returned when a save would replace the IBAN of other
+// members of a household with another one, and not all of them are confirmed.
+// Nothing is written then. Only somebody with the right to bank details may
+// learn who they are.
+type IBANReplacementError struct {
+	// Members are all members whose IBAN would be replaced, also the confirmed
+	// ones, ordered by name.
+	Members []MemberRef
+}
+
+func (e *IBANReplacementError) Error() string {
+	return fmt.Sprintf("the IBANs of %d other members would be replaced", len(e.Members))
+}
 
 // Household is a family whose members share a main payer and, optionally,
 // the address and bank details.
@@ -331,7 +347,7 @@ func writeHouseholdMembers(w *writer, id string, in HouseholdInput, bankTakers [
 	if in.PayerID != nil {
 		source = *in.PayerID
 	}
-	if err := shareHouseholdData(w, source, now, allScopes, nil); err != nil {
+	if err := shareHouseholdData(w, source, now, allScopes, bankChange{}); err != nil {
 		return err
 	}
 	if in.PayerID == nil {
@@ -430,13 +446,15 @@ func (s *Store) HouseholdPayer(ctx context.Context, memberID string) (*MemberRef
 
 // shareHouseholdData copies the address and/or bank details of source to the
 // other members of its household, as far as the household shares them and
-// their scope is writable. changedBank lists the BankColumns that changed for
-// source: without any, no bank details are copied. A new or cleared IBAN takes
+// their scope is writable. change is what changed in the bank details of
+// source: without any column, none are copied. A new or cleared IBAN takes
 // all details to everybody (takeOverBank), the mandate date only if it changed
-// as well: otherwise it is that of the previous account. With the same IBAN
-// only the changed ones go to the members who have it too, because they belong
-// to that account; without an IBAN there is none.
-func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool, changedBank []string) error {
+// as well: otherwise it is that of the previous account. An IBAN that is
+// neither the old nor the new one is only replaced when change confirms it
+// (confirmIBANs). With the same IBAN only the changed details go to the members
+// who have it too, because they belong to that account; without an IBAN there
+// is none.
+func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) bool, change bankChange) error {
 	var hid string
 	var addr, bank int
 	err := w.QueryRowContext(w.ctx, `SELECT h.id, h.share_address, h.share_bank FROM household_members hm
@@ -451,7 +469,7 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 	if !writable(db.ScopeMembersContact) {
 		addr = 0
 	}
-	if len(changedBank) == 0 || !writable(db.ScopeMembersBank) {
+	if len(change.columns) == 0 || !writable(db.ScopeMembersBank) {
 		bank = 0
 	}
 	if addr == 0 && bank == 0 {
@@ -495,8 +513,13 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 			return err
 		}
 		iban := canonicalBank(details)["iban"]
-		newIBAN := slices.Contains(changedBank, "iban")
-		newDate := slices.Contains(changedBank, "sepa_mandate_date")
+		newIBAN := slices.Contains(change.columns, "iban")
+		newDate := slices.Contains(change.columns, "sepa_mandate_date")
+		if newIBAN {
+			if err := confirmIBANs(w, targets, change.confirmed, change.oldIBAN, iban); err != nil {
+				return err
+			}
+		}
 		for _, t := range targets {
 			own, err := liveColumns(w, "member_bank_details", t, BankColumns...)
 			if err != nil {
@@ -508,7 +531,7 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 				set = takeOverBank(details, own, newDate)
 			case iban != nil && canonicalBank(own)["iban"] == iban:
 				set = maps.Clone(own)
-				for _, c := range changedBank {
+				for _, c := range change.columns {
 					set[c] = details[c]
 				}
 				keepUnreadableDates(set, own, "sepa_mandate_date")
@@ -521,6 +544,38 @@ func shareHouseholdData(w *writer, source, now string, writable func(db.Scope) b
 		}
 	}
 	return nil
+}
+
+// confirmIBANs returns an *IBANReplacementError when one of members has an IBAN
+// that is none of expected (canonicalBank) and is not confirmed. It has to run
+// in the transaction that replaces the IBANs, before it does.
+func confirmIBANs(w *writer, members, confirmed []string, expected ...any) error {
+	var replaced []MemberRef
+	missing := false
+	for _, id := range members {
+		own, err := liveColumns(w, "member_bank_details", id, "iban")
+		if err != nil {
+			return err
+		}
+		iban := canonicalBank(own)["iban"]
+		if iban == nil || slices.Contains(expected, iban) {
+			continue
+		}
+		m := MemberRef{ID: id}
+		if err := w.QueryRowContext(w.ctx, `SELECT number, first_name, last_name FROM members WHERE id = ?`, id).
+			Scan(&m.Number, &m.FirstName, &m.LastName); err != nil {
+			return err
+		}
+		replaced = append(replaced, m)
+		missing = missing || !slices.Contains(confirmed, id)
+	}
+	if !missing {
+		return nil
+	}
+	slices.SortFunc(replaced, func(a, b MemberRef) int {
+		return cmp.Or(cmp.Compare(a.LastName, b.LastName), cmp.Compare(a.FirstName, b.FirstName), cmp.Compare(a.Number, b.Number))
+	})
+	return &IBANReplacementError{Members: replaced}
 }
 
 // liveColumns reads the given columns of the live row of a member in members or

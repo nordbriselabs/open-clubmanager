@@ -111,7 +111,11 @@ type MemberInput struct {
 	// keeps their stored values, whatever Bank holds. With all of them the
 	// bank details are not touched at all, not even to share them with the
 	// household. CreateMember ignores it.
-	KeepBank   []string
+	KeepBank []string
+	// ConfirmedIBANs lists the members whose own IBAN an update may replace with
+	// the one of this member (IBANReplacementError). CreateMember ignores it.
+	ConfirmedIBANs []string
+
 	RoleIDs    *[]string
 	GroupIDs   *[]string
 	SectionIDs *[]string
@@ -360,8 +364,11 @@ func without(excluded db.Scope, writable func(db.Scope) bool) func(db.Scope) boo
 //
 // In a household that shares them, the others get the address if the input says
 // anything about it, and the bank details this save changes
-// (shareHouseholdData). MemberInput.Expected keeps a
-// save made for an older state from bringing that state back.
+// (shareHouseholdData). When that would replace another IBAN that
+// MemberInput.ConfirmedIBANs does not allow to replace, it fails with an
+// *IBANReplacementError. That comes last, so nobody is asked about a save that
+// cannot succeed. MemberInput.Expected keeps a save made for an older state
+// from bringing that state back.
 func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, readOnly ...db.Scope) (Member, error) {
 	NormalizeMemberInput(&in)
 	writable := func(sc db.Scope) bool { return !slices.Contains(readOnly, sc) }
@@ -386,10 +393,10 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		}
 		// The household gets only bank details that this save changes. They have
 		// to be known before they are written.
-		var changedBank []string
+		var bank bankChange
 		if writable(db.ScopeMembersBank) {
 			var err error
-			if changedBank, err = bankChanges(w, id, in); err != nil {
+			if bank, err = bankChanges(w, id, in); err != nil {
 				return err
 			}
 		}
@@ -418,7 +425,7 @@ func (s *Store) UpdateMember(ctx context.Context, id string, in MemberInput, rea
 		if containsAll(in.KeepContact, addressColumns) {
 			writable = without(db.ScopeMembersContact, writable)
 		}
-		return shareHouseholdData(w, id, now, writable, changedBank)
+		return shareHouseholdData(w, id, now, writable, bank)
 	})
 	if err != nil {
 		return Member{}, err
@@ -633,26 +640,34 @@ func canonicalBank(details row) row {
 	return bankColumns(in.Bank)
 }
 
-// bankChanges returns the BankColumns of member id that saving in changes;
+// bankChange is what a save changes in the bank details of a member. The zero
+// value changes nothing.
+type bankChange struct {
+	columns   []string // the BankColumns that change
+	oldIBAN   any      // before the save (canonicalBank), nil for none
+	confirmed []string // MemberInput.ConfirmedIBANs
+}
+
+// bankChanges returns what saving in changes in the bank details of member id;
 // another notation is no change (canonicalBank). A missing row counts as empty
 // details.
-func bankChanges(w *writer, id string, in MemberInput) ([]string, error) {
+func bankChanges(w *writer, id string, in MemberInput) (bankChange, error) {
 	set, err := bankRow(w, id, in)
 	if err != nil {
-		return nil, err
+		return bankChange{}, err
 	}
 	stored, err := liveColumns(w, "member_bank_details", id, BankColumns...)
 	if err != nil {
-		return nil, err
+		return bankChange{}, err
 	}
 	set, stored = canonicalBank(set), canonicalBank(stored)
-	var changed []string
+	change := bankChange{oldIBAN: stored["iban"], confirmed: in.ConfirmedIBANs}
 	for _, c := range BankColumns {
 		if set[c] != stored[c] {
-			changed = append(changed, c)
+			change.columns = append(change.columns, c)
 		}
 	}
-	return changed, nil
+	return change, nil
 }
 
 // memberLink is one kind of link of a member input; nil ids leave the links

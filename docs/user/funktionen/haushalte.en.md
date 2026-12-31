@@ -44,10 +44,17 @@ If an administrator or treasurer changes or deletes the bank details of **one me
 
 | Change to the member | What applies to the other members of the household? |
 |---|---|
-| IBAN entered, changed or deleted | All of them get the bank details of this member. A different IBAN is replaced. They get the mandate date only if you changed it in the same save. |
+| IBAN entered, changed or deleted | All of them get the bank details of this member. A different IBAN is replaced only once you confirm it (see below). They get the mandate date only if you changed it in the same save. |
 | Same IBAN, but account holder, BIC, bank or mandate date changed | Only members with **the same IBAN** get the changed details. For all others, including those without an IBAN, the bank details stay as they are. |
 
 Another spelling of the same IBAN, e.g. with spaces, does not count as a change. Other changes to the member, e.g. to the comment, do not transfer any bank details.
+
+!!! info "The question “Replace different IBANs?”"
+    If another member of the household has an IBAN that is neither the old nor the new one, Open ClubManager names the affected members and asks before saving. With **Replace and save**, they get the shared bank details; the app does not keep their previous ones. If you deleted the IBAN, they have none afterwards either. **Abort** takes you back to the dialog, and your entries stay. If you also changed the mandate reference or the fee model, these may already have been saved. The dialog then tells you.
+
+    If the members should keep different accounts, switch off the shared bank details in the household before you change the IBAN.
+
+    The [Excel import](mitglieder.md#excel-import) does not ask: it skips such a row and reports it with the reason at the end. The other rows are imported. Then change the IBAN in the member dialog.
 
 If a member already has the new IBAN, they keep their details about it where the changed member has none. Their mandate date stays unless you entered a new one for the changed member.
 

@@ -16,11 +16,12 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import {useTranslation} from "react-i18next";
 import React, {useEffect, useRef, useState} from "react";
-import {Member, Role, Group, ClubSection, Gender, genders, isGender, canEditData, canEditFinance} from "../../api/types";
+import {Member, MemberSummary, Role, Group, ClubSection, Gender, genders, isGender, canEditData, canEditFinance} from "../../api/types";
 import {fetchRoles} from "../../api/roles";
 import {fetchGroups} from "../../api/groups";
 import {fetchSections} from "../../api/sections";
-import {fetchMember, isMemberChanged} from "../../api/members";
+import {fetchMember, isMemberChanged, replacedIbanMembers} from "../../api/members";
+import {ReplaceIbansDialog} from "../../components/common/ReplaceIbansDialog";
 import dayjs from "dayjs";
 import "dayjs/locale/de";
 import "dayjs/locale/fr";
@@ -65,8 +66,11 @@ const panelOf: Partial<Record<keyof Member, string>> = {
 type Props = {
     member: Member;
     onClose: () => void;
-    /** Rejects when saving failed; the dialog then shows the error. */
-    onSave: (updated: Member) => Promise<void> | void;
+    /**
+     * Rejects when saving failed; the dialog then shows the error.
+     * confirmedIbanMemberIds see updateMember.
+     */
+    onSave: (updated: Member, confirmedIbanMemberIds?: string[]) => Promise<void> | void;
     isNew?: boolean;
     /** Opens another member, for the links to family members. */
     onOpenMember?: (id: string) => void;
@@ -94,6 +98,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
     // What is saved on its own, before the member, and was saved since the
     // dialog was opened, also by an earlier attempt.
     const savedApart = useRef({mandateRef: false, feeModel: false});
+    // Saving would replace the different IBANs of these household members and
+    // waits for a confirmation.
+    const [replacing, setReplacing] = useState<MemberSummary[] | null>(null);
+    // The confirmation was cancelled after something had been saved apart.
+    const [cancelled, setCancelled] = useState<false | 'mandateRefSaved' | 'feeModelSaved' | 'bothSaved'>(false);
     const [expandedPanel, setExpandedPanel] = useState<string | false>('personal');
     // Problems the server reported for the last save (400 VALIDATION_FAILED);
     // a field's entry is dropped as soon as it is edited.
@@ -220,14 +229,23 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
         return t("members.saveErrors.generic", {message: e instanceof Error ? e.message : String(e)});
     };
 
-    const showChanged = () => {
+    // The text for what was saved apart; undefined for nothing.
+    const savedApartKey = () => {
         const {mandateRef: ref, feeModel: fee} = savedApart.current;
-        setChanged(ref && fee ? 'bothSaved' : ref ? 'mandateRefSaved' : fee ? 'feeModelSaved' : 'nothingSaved');
+        return ref && fee ? 'bothSaved' : ref ? 'mandateRefSaved' : fee ? 'feeModelSaved' : undefined;
+    };
+    const showChanged = () => setChanged(savedApartKey() ?? 'nothingSaved');
+
+    const cancelReplacing = () => {
+        setReplacing(null);
+        setCancelled(savedApartKey() ?? false);
     };
 
-    const save = async () => {
+    const save = async (confirmedIbanMemberIds?: string[]) => {
         setSaveError(null);
         setChanged(false);
+        setReplacing(null);
+        setCancelled(false);
         setSubmitted(true);
         if (Object.keys(clientProblems).length > 0) {
             showProblems(clientProblems);
@@ -260,12 +278,15 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                 sepaMandateDate: formData.sepaMandateDate || undefined,
             };
             const readable = contact === 'none' ? withoutContactData(payload) : payload;
-            await onSave((bank === 'none' ? withoutBankData(readable) : readable) as Member);
+            await onSave((bank === 'none' ? withoutBankData(readable) : readable) as Member, confirmedIbanMemberIds);
         } catch (e) {
             const problems = serverFieldProblems(e);
+            const replaced = replacedIbanMembers(e);
             if (problems) {
                 setServerProblems(problems);
                 showProblems(problems);
+            } else if (replaced) {
+                setReplacing(replaced);
             } else if (isMemberChanged(e)) {
                 showChanged();
             } else {
@@ -319,6 +340,11 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                     }>
                         {t(`members.changed.${changed}`)}{' '}
                         {t("members.changed.reloadHint")}
+                    </Alert>
+                )}
+                {cancelled && (
+                    <Alert severity="info" sx={{mx: 3, mb: 1, flexShrink: 0}} onClose={() => setCancelled(false)}>
+                        {t(`members.replaceCancelled.${cancelled}`)}
                     </Alert>
                 )}
 
@@ -589,12 +615,16 @@ export function EditMemberDialog({member, onClose, onSave, isNew, onOpenMember, 
                     <Button
                         variant="contained"
                         disabled={!canSave || saving}
-                        onClick={save}
+                        onClick={() => save()}
                     >
                         {t("buttons.save")}
                     </Button>
                 </DialogActions>
             </Dialog>
+            {replacing && (
+                <ReplaceIbansDialog members={replacing} onCancel={cancelReplacing}
+                                    onConfirm={() => save(replacing.map((m) => m.id))}/>
+            )}
         </LocalizationProvider>
     );
 }

@@ -128,12 +128,17 @@ components:
             `FEE_HAS_PAYMENTS`: the paid date of a fee was not cleared (409),
             since assigned payments cover the fee in full. Nothing was saved.
             The assignment has to be taken back in the payment reconciliation.
+            `IBAN_REPLACEMENT_UNCONFIRMED`: a member was not saved (409),
+            since that would replace a different IBAN of other members of the
+            household, and not all of them were confirmed. Nothing was saved.
+            `replacedIbanMembers` lists them; the same request with their ids
+            in `confirmedIbanMemberIds` goes on.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
             DATABASE_FILE_MISSING, DATABASE_EMPTY_WITH_JOURNAL,
             DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
             RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED,
             ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS,
-            FEE_HAS_PAYMENTS]
+            FEE_HAS_PAYMENTS, IBAN_REPLACEMENT_UNCONFIRMED]
         error:
           type: string
         fields:
@@ -185,6 +190,14 @@ components:
             §4.1) in which removing the device would discard all its earlier
             changes.
           items: { type: string }
+        replacedIbanMembers:
+          type: array
+          description: |
+            With `IBAN_REPLACEMENT_UNCONFIRMED`: all members whose IBAN would be
+            replaced, also those already confirmed, ordered by name. Never an IBAN
+            or a part of one. Only sent to an account and on a device that may
+            see bank details.
+          items: { $ref: '#/components/schemas/MemberSummary' }
         unknownScopes:
           type: array
           description: |
@@ -809,6 +822,12 @@ components:
               type: string
               description: >-
                 The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
+            confirmedIbanMemberIds:
+              type: array
+              description: >-
+                The ids of the members whose different IBAN this request may replace, as listed in `replacedIbanMembers` of the answer with code `IBAN_REPLACEMENT_UNCONFIRMED`. Members that are not affected do no harm.
+              items:
+                type: string
           required: [expectedVersionToken]
           additionalProperties: false
 
@@ -3394,7 +3413,19 @@ paths:
       tags: [members]
       summary: Update a member
       description: >-
-        Replaces the writable fields of a member. In a household that shares them, the others get the address, and the bank details if this save changes them. Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address.
+        Replaces the writable fields of a member.
+
+
+        In a household with a shared address, the others get the address. In one with shared bank details it depends on the IBAN; another notation of it is no change.
+
+
+        If this request enters, changes or clears the IBAN, all others get the bank details of this member, and an empty field empties theirs. A member who already has the new IBAN keeps the details that are empty here. The mandate date goes along only if this request changes it to another date. Otherwise it stays as it is for members whose IBAN does not change by this, and all others have none afterwards. A stored mandate date that cannot be read is only replaced by one that goes along.
+
+
+        If the IBAN stays the same, only members with the same IBAN get the changed bank details. A request that changes no bank details gives none to anybody.
+
+
+        Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address. Likewise with code `IBAN_REPLACEMENT_UNCONFIRMED` when the shared bank details would replace an IBAN of another member that is neither the old nor the new one of this member, and `confirmedIbanMemberIds` lacks one of these members; `replacedIbanMembers` lists them all. `MEMBER_CHANGED` comes first.
       operationId: updateMember
       security:
         - bearerAuth: []

@@ -555,7 +555,10 @@ func TestMemberSaveSharesOnlyChangedBankData(t *testing.T) {
 			f := newBankFamily(newHouseholdAPI(t), true)
 			c.prepare(f)
 			before := f.banks()
-			f.saveMember(openapi.TREASURER, f.ole, c.change)
+			f.saveMember(openapi.TREASURER, f.ole, func(m jsonObject) {
+				c.change(m)
+				m["confirmedIbanMemberIds"] = []string{f.payer, f.ida}
+			})
 			got := f.banks()
 			for _, member := range []string{f.payer, f.ole, f.ida} {
 				if got[member] != got[f.ole] {

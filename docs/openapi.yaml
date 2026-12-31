@@ -74,6 +74,28 @@ components:
             version; this version neither migrates nor writes it, and the app
             has to be updated (503 on data requests while no other database is
             open, 409 when switching to such a database).
+            `DATABASE_FILE_MISSING`: the setup is done, no database is open and
+            there is no database file at the saved path, for example because
+            the drive it is on is not connected. Data requests answer 503. No
+            database is created there unasked: saving the same path again, also
+            under another name of that file, and a restore
+            (`POST /system/restore`, not part of this spec) answer 409 and
+            write nothing, not even a part of the upload. They go on as usual
+            once the request confirms it: with `confirmMissing: true` in the
+            body, for a restore with the query `confirmMissing=true`. A
+            database of that path that an interrupted restore left aside is
+            moved back without a confirmation; another path and the first
+            setup need none either.
+            `DATABASE_EMPTY_WITH_JOURNAL`: a database switch to any path, also
+            during the first setup, or a restore (`POST /system/restore`, not
+            part of this spec) was refused (409), because there is no database
+            at the path, but a journal file that may hold the last club data:
+            next to an empty file any journal file, next to a missing one, or
+            next to a link without a database at its target, a `-wal` or
+            `-journal` with content. Nothing was created or changed, and
+            `confirmMissing` does not change the answer. The user has to copy
+            the files and move them away by hand. `error` names the journal
+            file without its folder.
             `DATABASE_SWITCH_SYNC_BUSY`: a database switch (503) gave up
             because a sync run did not end in time; nothing was changed.
             `DATABASE_SWITCH_SYNC_UNSAFE`: a database switch (409) was refused
@@ -103,10 +125,20 @@ components:
             `ACCOUNT_OPENS_DEVICE_KEYS`: an account was not deleted (409),
             since its password may be the only one that opens the device keys
             of the collaboration; `deviceKeys` says what is at stake.
+            `FEE_HAS_PAYMENTS`: the paid date of a fee was not cleared (409),
+            since assigned payments cover the fee in full. Nothing was saved.
+            The assignment has to be taken back in the payment reconciliation.
+            `IBAN_REPLACEMENT_UNCONFIRMED`: a member was not saved (409),
+            since that would replace a different IBAN of other members of the
+            household, and not all of them were confirmed. Nothing was saved.
+            `replacedIbanMembers` lists them; the same request with their ids
+            in `confirmedIbanMemberIds` goes on.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
+            DATABASE_FILE_MISSING, DATABASE_EMPTY_WITH_JOURNAL,
             DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
             RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED,
-            ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS]
+            ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS,
+            FEE_HAS_PAYMENTS, IBAN_REPLACEMENT_UNCONFIRMED]
         error:
           type: string
         fields:
@@ -132,6 +164,25 @@ components:
             next such change made on this computer replaces the keys. Another
             computer may not know of it.
           items: { $ref: '#/components/schemas/KeyHolder' }
+        localDataCopy:
+          type: string
+          description: |
+            With any code, if joining a club or using the recovery kit failed
+            after the local data of this device was cleared (`replaceLocalData`),
+            or may have been cleared and that cannot be read: the file name of
+            the unencrypted copy made before, which lies next to the database.
+            The data is then on this device only in that copy. Trying again
+            goes on without it. Restoring a backup does not take the copy as it
+            is, only a `.zip` that holds a copy of it under the name
+            `clubmanager.db`; the user guide describes the steps.
+        undoCopy:
+          type: string
+          description: |
+            With any code, in `POST /collaboration/club/undo`: the request that
+            removes the unfinished club reported an error, so it is not known
+            whether the club was undone. No data was cleared. The file name of
+            the unencrypted copy made before, which stays next to the database
+            until the app deletes it, after 30 days at the earliest.
         lostScopes:
           type: array
           description: |
@@ -139,6 +190,14 @@ components:
             §4.1) in which removing the device would discard all its earlier
             changes.
           items: { type: string }
+        replacedIbanMembers:
+          type: array
+          description: |
+            With `IBAN_REPLACEMENT_UNCONFIRMED`: all members whose IBAN would be
+            replaced, also those already confirmed, ordered by name. Never an IBAN
+            or a part of one. Only sent to an account and on a device that may
+            see bank details.
+          items: { $ref: '#/components/schemas/MemberSummary' }
         unknownScopes:
           type: array
           description: |
@@ -273,6 +332,11 @@ components:
           $ref: '#/components/schemas/DatabaseMode'
         databaseUrl:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required: [mode]
       additionalProperties: false
 
@@ -293,6 +357,11 @@ components:
           $ref: '#/components/schemas/DatabaseMode'
         databaseUrl:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required: [mode, databaseUrl]
       additionalProperties: false
 
@@ -456,6 +525,21 @@ components:
           type: string
           minLength: 8
       required: [currentPassword, newPassword]
+      additionalProperties: false
+
+    ChangePasswordResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        earlierKeysFailed:
+          type: boolean
+          description: >-
+            Only if true: the password is changed, but the key file of an
+            earlier entry of this computer in the club could not be protected
+            with the new password. The old password may still open it; removing
+            the entry from the club helps.
+      required: [success]
       additionalProperties: false
 
     Gender:
@@ -738,6 +822,12 @@ components:
               type: string
               description: >-
                 The `versionToken` of the member as it was loaded. When it is missing or empty, the server answers 400 with code `VERSION_TOKEN_REQUIRED`. When the member was changed since, it answers 409 with code `MEMBER_CHANGED`. Nothing is saved then.
+            confirmedIbanMemberIds:
+              type: array
+              description: >-
+                The ids of the members whose different IBAN this request may replace, as listed in `replacedIbanMembers` of the answer with code `IBAN_REPLACEMENT_UNCONFIRMED`. Members that are not affected do no harm.
+              items:
+                type: string
           required: [expectedVersionToken]
           additionalProperties: false
 
@@ -854,6 +944,11 @@ components:
       properties:
         dbPath:
           type: string
+        confirmMissing:
+          type: boolean
+          description: >-
+            Confirms creating a database at the saved path although the file
+            that was there is missing. See `DATABASE_FILE_MISSING`.
       required: [dbPath]
       additionalProperties: false
 
@@ -892,6 +987,7 @@ components:
       properties:
         id:
           type: integer
+          description: 1 members, 2 active members, 3 groups, 4 roles, 5 sections, 6 fees, 7 paid fees.
         value:
           type: integer
         details:
@@ -1074,6 +1170,9 @@ components:
             - string
             - 'null'
           format: date-time
+        paidDateUnreadable:
+          type: boolean
+          description: The fee is paid, but its paid date cannot be read. `paidDate` is then missing.
         description:
           type:
             - string
@@ -1090,7 +1189,7 @@ components:
           anyOf:
             - $ref: '#/components/schemas/MemberSummary'
             - type: 'null'
-      required: [id, memberId, amount, dueDate, year, createdAt, updatedAt, member]
+      required: [id, memberId, amount, dueDate, paidDateUnreadable, year, createdAt, updatedAt, member]
       additionalProperties: false
 
     MemberFeeCreateRequest:
@@ -1432,7 +1531,9 @@ components:
         syncing: { type: boolean }
         pendingChanges: { type: integer }
         pendingRequests: { type: integer }
-        conflicts: { type: integer }
+        conflicts:
+          type: integer
+          description: Number of entries `GET /collaboration/conflicts` lists for this login.
         lostChanges:
           type: integer
           description: Own ACL changes that lost against a concurrent change and must be redone.
@@ -1467,6 +1568,38 @@ components:
             with `warning` are security warnings; they occur on admin
             devices only.
           items: { $ref: '#/components/schemas/VoidRun' }
+        undonePurges:
+          type: array
+          description: |
+            Rows erased for good on a branch of the access list that was not
+            chosen, or by a device whose access was removed as of before the
+            erasure, or not sent before this device lost the right to erase
+            (docs/sync-protocol.md §8.3). The erasure does not count, the
+            values are back as soon as possible except those of changes not
+            sent before it, and it is not repeated by itself: an admin device
+            has to repeat the deletion. The row leaves the list then. Only
+            rows that exist on this device, in areas it may read.
+          items: { $ref: '#/components/schemas/UndonePurge' }
+        unsentAreas:
+          type: array
+          description: |
+            Areas this device may no longer change, but in which it holds
+            changes made on it that were never sent or did not count. They stay
+            on this device and are sent once it may change the area again
+            (docs/sync-protocol.md §8.3).
+          items: { $ref: '#/components/schemas/UnsentArea' }
+        missingOwnKeys:
+          type: array
+          description: |
+            Keys (`MISSING_KEY`) this device lacks to read back changes it sent
+            itself before its database was restored, if the recovery kit chose
+            another branch of the access list since (docs/sync-protocol.md
+            §8.3). The areas are incomplete until then; nothing is dropped. The
+            way out: bring this device's key file in `folder` back from the
+            bin or version history of the storage location. If it is gone for
+            good, make a backup, admit the device again and enter the missing
+            changes by hand. Empty again after a restart until the next sync.
+          items: { $ref: '#/components/schemas/MissingOwnKey' }
         writeLosses:
           type: array
           description: |
@@ -1479,7 +1612,7 @@ components:
             then. An empty list does not mean that all devices can be trusted:
             one that keeps its write access is not listed.
           items: { $ref: '#/components/schemas/DeviceWriteLoss' }
-      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns]
+      required: [mode, locked, isAdmin, permissions, syncing, pendingChanges, pendingRequests, conflicts, lostChanges, badKeys, waitingStreams, quarantinedStreams, waitingChanges, incompleteAreas, clockWarnings, purges, voidRuns, undonePurges, unsentAreas, missingOwnKeys]
     AccessListFork:
       type: object
       description: |
@@ -1697,6 +1830,27 @@ components:
         id: { type: string }
         known: { type: boolean, description: The member was in this device's member list when the entry was made. }
       required: [id, known]
+    UndonePurge:
+      type: object
+      properties:
+        table: { type: string, description: Table of the row. }
+        rowId: { type: string, description: 'Id of the row, or its key as a JSON object if the table has no id. Never a value.' }
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        own: { type: boolean, description: 'The erasure was made on this device, whether it is an admin device now or not.' }
+      required: [table, rowId, scope, own]
+    UnsentArea:
+      type: object
+      properties:
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        changes: { type: integer, description: Number of changes that wait. }
+      required: [scope, changes]
+    MissingOwnKey:
+      type: object
+      properties:
+        scope: { type: string, description: Data area (docs/sync-protocol.md §4). }
+        epoch: { type: integer, format: int64, description: Epoch of the key. }
+        folder: { type: string, description: 'Folder of its files, relative to the storage location.' }
+      required: [scope, epoch, folder]
     VoidRun:
       type: object
       description: |
@@ -2834,7 +2988,12 @@ components:
         and the app has to be updated first. Or its sync state cannot be safely
         matched with the previous database (code `DATABASE_SWITCH_SYNC_UNSAFE`):
         it was not blocked, and its sync state was not changed. A block of the
-        previous database has to be lifted first.
+        previous database has to be lifted first. Or no database is open and
+        the path is the saved one, whose file is missing (code
+        `DATABASE_FILE_MISSING`): nothing was created; the request has to
+        confirm it with `confirmMissing`. Or there is no database at the path,
+        but a journal file (code `DATABASE_EMPTY_WITH_JOURNAL`): nothing was
+        changed, and no confirmation helps.
       content:
         application/json:
           schema:
@@ -3091,7 +3250,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
+                $ref: '#/components/schemas/ChangePasswordResponse'
         '400':
           description: >-
             Invalid payload, `newPassword` or `currentPassword` missing or
@@ -3254,7 +3413,19 @@ paths:
       tags: [members]
       summary: Update a member
       description: >-
-        Replaces the writable fields of a member. In a household that shares them, the others get the address, and the bank details if this save changes them. Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address.
+        Replaces the writable fields of a member.
+
+
+        In a household with a shared address, the others get the address. In one with shared bank details it depends on the IBAN; another notation of it is no change.
+
+
+        If this request enters, changes or clears the IBAN, all others get the bank details of this member, and an empty field empties theirs. A member who already has the new IBAN keeps the details that are empty here. The mandate date goes along only if this request changes it to another date. Otherwise it stays as it is for members whose IBAN does not change by this, and all others have none afterwards. A stored mandate date that cannot be read is only replaced by one that goes along.
+
+
+        If the IBAN stays the same, only members with the same IBAN get the changed bank details. A request that changes no bank details gives none to anybody.
+
+
+        Answers 409 and saves nothing with code `MEMBER_CHANGED` when `expectedVersionToken` is not the current `versionToken` (load the member again), and with code `DUPLICATE_VALUE` when another member has the number or e-mail address. Likewise with code `IBAN_REPLACEMENT_UNCONFIRMED` when the shared bank details would replace an IBAN of another member that is neither the old nor the new one of this member, and `confirmedIbanMemberIds` lacks one of these members; `replacedIbanMembers` lists them all. `MEMBER_CHANGED` comes first.
       operationId: updateMember
       security:
         - bearerAuth: []
@@ -4118,6 +4289,12 @@ paths:
     get:
       tags: [statistics]
       summary: Get dashboard statistics
+      description: |
+        Open to every account. The numbers of the fees (ids 6 and 7) are
+        missing unless the login has the app role ADMIN or TREASURER and the
+        device may read the finances. A missing number does not mean 0.
+        `GET /statistics/charts`, which is not part of this specification,
+        leaves out `financeTimeSeries` and `feeStatus` in the same way.
       operationId: getStatistics
       security:
         - bearerAuth: []
@@ -4320,6 +4497,13 @@ paths:
       tags: [finance]
       summary: Update a member fee
       operationId: updateMemberFee
+      description: >-
+        A missing field keeps its stored value. `paidDate: null` clears the
+        paid date, but not one that cannot be read (`paidDateUnreadable`), and
+        `dueDate: null` keeps the due date. If the payments assigned since the
+        last returned debit cover the amount to be saved in full, clearing the
+        paid date answers 409 with code `FEE_HAS_PAYMENTS`, and nothing is
+        saved. After a partial payment it can be cleared.
       security:
         - bearerAuth: []
       requestBody:
@@ -4341,6 +4525,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /finance/reset:
     post:
@@ -4462,6 +4648,9 @@ paths:
       - inventory
       summary: Update an inventory item
       operationId: updateInventoryItem
+      description: >-
+        A missing field keeps its stored value. `null` clears `purchaseDate`
+        and `purchasePrice`, but not a stored date that cannot be read.
       security:
       - bearerAuth: []
       requestBody:
@@ -4582,6 +4771,10 @@ paths:
       - inventory
       summary: Update an inventory loan
       operationId: updateInventoryLoan
+      description: >-
+        A missing field keeps its stored value. `null` clears `dueDate` and
+        `returnedAt`, but not a stored date that cannot be read; `loanedAt:
+        null` keeps the loan date.
       security:
       - bearerAuth: []
       requestBody:
@@ -5344,6 +5537,13 @@ paths:
     get:
       tags: [collaboration]
       summary: Duplicate values found after synchronizing (docs/sync-protocol.md §14.2)
+      description: |
+        Entries of `fee_models` are missing unless the login has the app role
+        ADMIN or TREASURER and the device may read the finances. Entries of
+        `member_sepa_mandates` also need a device that may read bank data.
+        Entries of `member_contacts` are missing unless the device may read
+        contact data. While the device keys are locked all of these are
+        missing. `conflicts` in the collaboration status counts the same entries.
       operationId: listCollaborationConflicts
       security:
         - bearerAuth: []

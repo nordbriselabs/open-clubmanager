@@ -4,7 +4,7 @@ export interface MembersClient {
     list(): Promise<Member[]>;
     get(id: string): Promise<Member>;
     create(data: Omit<Member, 'id'>): Promise<Member>;
-    update(data: Member): Promise<Member>;
+    update(data: Member, confirmedIbanMemberIds?: string[]): Promise<Member>;
     delete(members: Member[]): Promise<void>;
 }
 
