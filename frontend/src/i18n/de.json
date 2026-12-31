@@ -421,6 +421,12 @@
             "feeModelSaved": "Das Beitragsmodell wurde schon gespeichert. Alles andere ist nicht gespeichert, deine Eingaben stehen noch hier.",
             "bothSaved": "Mandatsreferenz und Beitragsmodell wurden schon gespeichert. Alles andere ist nicht gespeichert, deine Eingaben stehen noch hier."
         },
+        "oldMandateDate": {
+            "field": "Noch das bisherige Datum. Gilt es auch für die neue IBAN?",
+            "dialog": "Du hast die IBAN geändert, das Mandatsdatum aber nicht. Prüfe vor dem Speichern, ob Mandat und Mandatsdatum zum neuen Konto gehören. Wenn nicht, ändere oder leere das Datum unter „Bankinformationen“.",
+            "payer": "Beim Hauptzahler eines Haushalts ist das besonders wichtig: Sein Mandatsdatum können später auch andere Mitglieder bekommen.",
+            "import": "Neue IBAN, aber noch das bisherige Mandatsdatum in diesen Zeilen: {{rows}}. Die Zeilen wurden gespeichert. Prüfe bei diesen Mitgliedern vor dem nächsten Lastschriftlauf, ob Mandat und Mandatsdatum zum neuen Konto gehören."
+        },
         "saveErrors": {
             "replacesIbansImport": "Das Mitglied hat eine gemeinsame Bankverbindung, und die Änderung würde abweichende IBANs im Haushalt ersetzen. Die Zeile wurde nicht übernommen. Ändere die IBAN im Dialog „Mitglied bearbeiten“, dort siehst du, wen es betrifft.",
             "changedImport": "Das Mitglied wurde inzwischen geändert. Die Zeile wurde nicht übernommen, importiere sie noch einmal.",

@@ -68,7 +68,9 @@ If a member already has the new IBAN, they keep their details about it where the
 
     To add it: Open a member without the date and enter under **Bank Details**, in **SEPA Mandate Date**, when the mandate for the new account was signed. When you save, all members of the household with the same IBAN get it.
 
-For the changed member, the mandate date stays as shown in the dialog. So after a new IBAN, check the mandate and the date there as well before you start the next direct debit run.
+For the changed member, the mandate date stays as shown in the dialog. So after a new IBAN, check the mandate and the date there as well before you start the next direct debit run. The dialog and the import [remind you of this](mitglieder.md#new-iban-check-the-mandate).
+
+This matters most for the **main payer**, because their mandate date goes to other members together with their bank details: when you add a member to the household, switch the shared bank details off and on again, or change the main payer (then the date of the new main payer applies). If the old date is still there, members whose date was emptied after the new IBAN get it too, and the direct debit run accepts them again with it.
 
 **Without the right to change bank details** (e.g. as secretary), you can rename a household with shared bank details, share the address and remove members other than the main payer. You can add members and change the main payer only once you have switched off the shared bank details. All bank details are kept when you do. After that, only an administrator or treasurer can switch them on again.
 

@@ -63,6 +63,18 @@ The details are grouped into collapsible sections:
 !!! info "Permissions with collaboration"
     With [collaboration](../zusammenarbeit/index.md), the role of your device decides what you may change about members. Only someone who may change the core data (name, number, membership dates) can add new members. If your role may not change contact details (email, phone, address) or bank details, leave those fields empty when adding a member; otherwise Open ClubManager refuses to save and adds nothing.
 
+### New IBAN: check the mandate
+
+A SEPA mandate applies to one particular account. If you change the IBAN of a member and leave the mandate date as it is, the dialog shows a hint. You can still save, because the date may be right, for example when you only correct a typo in the IBAN. The [direct debit run](finanzen.md#direct-debit-sepa) only checks that there is a date, not whether it belongs to the account.
+
+| Situation | What to do |
+|---|---|
+| The mandate also applies to the new IBAN | Leave the date and save |
+| There is a new mandate | Under **SEPA Mandate Date**, enter when it was signed. If it has its own mandate reference, enter that too. |
+| The new mandate is still missing | Clear the date. The direct debit run then lists the member's fees under **Cannot be collected** until you enter the new date. |
+
+If the member belongs to a household, also read [what applies to the other members](haushalte.md#shared-bank-details).
+
 ## Leaving and deleting members
 
 - **Leaving the club:** enter an exit date. The member is kept and counts as an exit in the statistics. Open ClubManager never deletes former members by itself: once the retention periods of your club have passed, you have to delete them yourself.
@@ -75,6 +87,8 @@ The import brings in existing member lists. Described in detail under [Switching
 1. **Select the Excel file** (`.xlsx`).
 2. **Assign columns:** map each column of your file to a field in Open ClubManager or choose "Ignore". Choose whether existing members are recognised and updated by **email** or **membership number**. The gender may be written as `f`/`m`/`d` (or German `w`/`m`/`d`) in the file; the import reports unknown values as an error of the row. If contact details are hidden on the device, you cannot map them, and the import recognises existing members only by **membership number**.
 3. **Check the preview:** duplicate values are highlighted. Then import.
+
+If the import gives an existing member a new IBAN and the old mandate date stays, the row is saved. A notification then names the affected rows of the file. Check [the mandate](#new-iban-check-the-mandate) of these members.
 
 ## Excel export
 
