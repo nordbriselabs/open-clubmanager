@@ -9336,6 +9336,20 @@ func (response UpdateMemberFee404JSONResponse) VisitUpdateMemberFeeResponse(w ht
 	return err
 }
 
+type UpdateMemberFee409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateMemberFee409JSONResponse) VisitUpdateMemberFeeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteMemberFeeRequestObject struct {
 }
 

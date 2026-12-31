@@ -69,7 +69,7 @@ func (f *paidFee) do(step string) {
 		f.confirmRun(day)
 	case "book payment":
 		if _, err := f.s.UpdateTransaction(context.Background(), f.payment,
-			TransactionInput{Date: *date(day), Description: "Fee", Amount: 12, Type: "income"}); err != nil {
+			func(in *TransactionInput) { in.Date = *date(day) }); err != nil {
 			f.t.Fatal(err)
 		}
 	case "raise amount":
@@ -89,13 +89,7 @@ func (f *paidFee) do(step string) {
 
 func (f *paidFee) edit(change func(in *FeeInput)) {
 	f.t.Helper()
-	fee, err := f.s.GetFee(context.Background(), f.r.id)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	in := FeeInput{MemberID: fee.Member.ID, Amount: fee.Amount, DueDate: fee.DueDate, PaidDate: fee.PaidDate, Year: fee.Year}
-	change(&in)
-	if _, err := f.s.UpdateFee(context.Background(), f.r.id, in); err != nil {
+	if _, err := f.s.UpdateFee(context.Background(), f.r.id, change); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -293,7 +287,7 @@ func TestUndoPaymentAfterChangedAmountOrBookingDate(t *testing.T) {
 		"amount": func(f *paidFee) { f.edit(func(in *FeeInput) { in.Amount = 15 }) },
 		"booking date": func(f *paidFee) {
 			if _, err := f.s.UpdateTransaction(context.Background(), f.links[pay],
-				TransactionInput{Date: *date("2024-06-05"), Description: "Fee", Amount: 12, Type: "income"}); err != nil {
+				func(in *TransactionInput) { in.Date = *date("2024-06-05") }); err != nil {
 				f.t.Fatal(err)
 			}
 		},

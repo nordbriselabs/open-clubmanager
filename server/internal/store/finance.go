@@ -120,13 +120,24 @@ func (s *Store) CreateTransaction(ctx context.Context, in TransactionInput) (Tra
 	return s.GetTransaction(ctx, id)
 }
 
-// UpdateTransaction replaces the writable fields of a live transaction. The
-// year 1 as date keeps the stored one (dropStandIn).
-func (s *Store) UpdateTransaction(ctx context.Context, id string, in TransactionInput) (Transaction, error) {
-	if err := checkDates(in.dates()...); err != nil {
-		return Transaction{}, err
-	}
+// UpdateTransaction changes a live transaction. change gets the stored fields,
+// read in the transaction that writes them, so a field it leaves alone keeps
+// its value; it must not use the store. The year 1 as date keeps the stored one
+// (dropStandIn).
+func (s *Store) UpdateTransaction(ctx context.Context, id string, change func(in *TransactionInput)) (Transaction, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := scanTransaction(w.QueryRowContext(ctx, transactionSelect+` AND id = ?`, id))
+		if err != nil {
+			return err
+		}
+		in := TransactionInput{
+			Date: stored.Date, Description: stored.Description, Amount: stored.Amount, Type: stored.Type,
+			Category: stored.Category, Notes: stored.Notes,
+		}
+		change(&in)
+		if err := checkDates(in.dates()...); err != nil {
+			return err
+		}
 		set := transactionColumns(in)
 		dropStandIn(set, "date", in.Date)
 		return affected(w.update("finance_transactions", `id = ? AND deleted_at IS NULL`, []any{id}, set))
@@ -228,15 +239,26 @@ func (s *Store) CreateFee(ctx context.Context, in FeeInput) (Fee, error) {
 	return s.GetFee(ctx, id)
 }
 
-// UpdateFee replaces the writable fields of a live fee. The year 1 as due date
-// keeps the stored one (dropStandIn), no paid date keeps one that cannot be
-// read (keepUnreadableDates). Clearing the paid date of a fee that assigned
-// payments cover in full returns ErrFeeHasPayments and saves nothing.
-func (s *Store) UpdateFee(ctx context.Context, id string, in FeeInput) (Fee, error) {
-	if err := checkDates(in.dates()...); err != nil {
-		return Fee{}, err
-	}
+// UpdateFee changes a live fee. change gets the stored fields, read in the
+// transaction that writes them, so a field it leaves alone keeps its value; it
+// must not use the store. The year 1 as due date keeps the stored one
+// (dropStandIn), no paid date keeps one that cannot be read
+// (keepUnreadableDates). Clearing the paid date of a fee that assigned payments
+// cover in full returns ErrFeeHasPayments and saves nothing.
+func (s *Store) UpdateFee(ctx context.Context, id string, change func(in *FeeInput)) (Fee, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
+		stored, err := scanFee(w.QueryRowContext(ctx, feeSelect+` AND f.id = ?`, id))
+		if err != nil {
+			return err
+		}
+		in := FeeInput{
+			MemberID: stored.Member.ID, Amount: stored.Amount, DueDate: stored.DueDate, PaidDate: stored.PaidDate,
+			Description: stored.Description, Year: stored.Year,
+		}
+		change(&in)
+		if err := checkDates(in.dates()...); err != nil {
+			return err
+		}
 		if err := requireLiveMember(ctx, w.Tx, in.MemberID); err != nil {
 			return err
 		}

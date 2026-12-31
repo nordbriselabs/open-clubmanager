@@ -73,37 +73,26 @@ func (a *API) UpdateFinanceTransaction(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 
-	existing, err := st.GetTransaction(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err, "transaction not found", "failed to load transaction")
-		return
-	}
-
-	// Apply partial updates
-	in := store.TransactionInput{
-		Date: existing.Date, Description: existing.Description, Amount: existing.Amount, Type: existing.Type,
-		Category: existing.Category, Notes: existing.Notes,
-	}
-	if req.Date != nil {
-		in.Date = *req.Date
-	}
-	if req.Description != nil {
-		in.Description = *req.Description
-	}
-	if req.Amount != nil {
-		in.Amount = float64(*req.Amount)
-	}
-	if req.Type != nil {
-		in.Type = string(*req.Type)
-	}
-	if req.Category != nil {
-		in.Category = req.Category
-	}
-	if req.Notes != nil {
-		in.Notes = req.Notes
-	}
-
-	t, err := st.UpdateTransaction(r.Context(), id, in)
+	t, err := st.UpdateTransaction(r.Context(), id, func(in *store.TransactionInput) {
+		if req.Date != nil {
+			in.Date = *req.Date
+		}
+		if req.Description != nil {
+			in.Description = *req.Description
+		}
+		if req.Amount != nil {
+			in.Amount = float64(*req.Amount)
+		}
+		if req.Type != nil {
+			in.Type = string(*req.Type)
+		}
+		if req.Category != nil {
+			in.Category = req.Category
+		}
+		if req.Notes != nil {
+			in.Notes = req.Notes
+		}
+	})
 	if err != nil {
 		writeStoreError(w, err, "transaction not found", "failed to update transaction")
 		return
@@ -181,36 +170,26 @@ func (a *API) UpdateMemberFee(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 
-	existing, err := st.GetFee(r.Context(), id)
-	if err != nil {
-		writeStoreError(w, err, "member fee not found", "failed to load member fee")
-		return
-	}
-
-	in := store.FeeInput{
-		MemberID: existing.Member.ID, Amount: existing.Amount, DueDate: existing.DueDate, PaidDate: existing.PaidDate,
-		Description: existing.Description, Year: existing.Year,
-	}
-	if req.MemberId != nil {
-		in.MemberID = *req.MemberId
-	}
-	if req.Amount != nil {
-		in.Amount = float64(*req.Amount)
-	}
-	if req.DueDate != nil {
-		in.DueDate = *req.DueDate
-	}
-	if req.Year != nil {
-		in.Year = *req.Year
-	}
-	if req.PaidDate.Set {
-		in.PaidDate = req.PaidDate.Value
-	}
-	if req.Description != nil {
-		in.Description = req.Description
-	}
-
-	fee, err := st.UpdateFee(r.Context(), id, in)
+	fee, err := st.UpdateFee(r.Context(), id, func(in *store.FeeInput) {
+		if req.MemberId != nil {
+			in.MemberID = *req.MemberId
+		}
+		if req.Amount != nil {
+			in.Amount = float64(*req.Amount)
+		}
+		if req.DueDate != nil {
+			in.DueDate = *req.DueDate
+		}
+		if req.Year != nil {
+			in.Year = *req.Year
+		}
+		if req.PaidDate.Set {
+			in.PaidDate = req.PaidDate.Value
+		}
+		if req.Description != nil {
+			in.Description = req.Description
+		}
+	})
 	if errors.Is(err, store.ErrFeeHasPayments) {
 		code := "FEE_HAS_PAYMENTS"
 		writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: "assigned payments cover the fee in full, so its paid date cannot be cleared; nothing was saved"})

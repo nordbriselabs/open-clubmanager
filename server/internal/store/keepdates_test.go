@@ -88,7 +88,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				if column != "" {
 					in.Date = *d
 				}
-				_, err = s.UpdateTransaction(ctx, tx.ID, in)
+				_, err = s.UpdateTransaction(ctx, tx.ID, func(stored *TransactionInput) { *stored = in })
 				return err
 			}}
 	},
@@ -112,7 +112,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				case "paid_date":
 					in.PaidDate = d
 				}
-				_, err = s.UpdateFee(ctx, f.ID, in)
+				_, err = s.UpdateFee(ctx, f.ID, func(stored *FeeInput) { *stored = in })
 				return err
 			}}
 	},
@@ -129,7 +129,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				if column != "" {
 					in.PurchaseDate = d
 				}
-				_, err = s.UpdateItem(ctx, id, in)
+				_, err = s.UpdateItem(ctx, id, func(stored *ItemInput) { *stored = in })
 				return err
 			}}
 	},
@@ -157,7 +157,7 @@ var dateRows = map[string]func(t *testing.T, s *Store) dateRow{
 				case "returned_at":
 					in.ReturnedAt = d
 				}
-				_, err = s.UpdateLoan(ctx, l.ID, in)
+				_, err = s.UpdateLoan(ctx, l.ID, func(stored *LoanInput) { *stored = in })
 				return err
 			}}
 	},
