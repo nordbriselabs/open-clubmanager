@@ -22,6 +22,8 @@ In the **Types** tab, first define which qualifications your club tracks, for ex
 
 If the validity is left empty, the qualification does not expire. Editing a type changes only the fields you edited.
 
+If a type shows **invalid**, another device stored a validity the app cannot calculate with: enter a new number from 1 to 1200 for the type; until then you have to enter the expiry date yourself when recording a qualification.
+
 ## Recording a qualification
 
 Click **Record qualification**, choose the member and type and enter the issue date. The expiry date is calculated from the validity; you can override it.

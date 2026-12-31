@@ -123,7 +123,10 @@ export default function Qualifications() {
         { field: 'name', headerName: t('qualifications.columns.type'), flex: 1, minWidth: 200 },
         {
             field: 'validityMonths', headerName: t('qualifications.validity'), width: 170,
-            valueGetter: (_v, r) => (r.validityMonths ? t('qualifications.months', { count: r.validityMonths }) : t('qualifications.unlimited')),
+            valueGetter: (_v, r) => {
+                if (r.validityInvalid) return t('qualifications.invalidValidity');
+                return r.validityMonths ? t('qualifications.months', { count: r.validityMonths }) : t('qualifications.unlimited');
+            },
         },
         {
             field: 'inspectionOnly', headerName: t('qualifications.inspectionOnly'), width: 200,
@@ -299,6 +302,11 @@ function AddDialog({ types, onClose, onSave }: {
     const [issued, setIssued] = useState(isoDate(new Date()));
     const [expiry, setExpiry] = useState('');
     const [note, setNote] = useState('');
+    // The server cannot calculate the date from an invalid validity.
+    const expiryRequired = !!type?.validityInvalid;
+    let expiryHint: string | undefined;
+    if (expiryRequired) expiryHint = t('qualifications.expiryRequired');
+    else if (type?.validityMonths) expiryHint = t('qualifications.expiryHint', { count: type.validityMonths });
 
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -314,8 +322,7 @@ function AddDialog({ types, onClose, onSave }: {
                     <TextField type="date" value={issued} onChange={(e) => setIssued(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
                                label={type?.inspectionOnly ? t('qualifications.inspectedOn') : t('qualifications.columns.issued')} />
                     <TextField type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} slotProps={{ inputLabel: { shrink: true } }}
-                               label={t('qualifications.columns.expiry')}
-                               helperText={type?.validityMonths ? t('qualifications.expiryHint', { count: type.validityMonths }) : undefined} />
+                               label={t('qualifications.columns.expiry')} required={expiryRequired} helperText={expiryHint} />
                     {type?.inspectionOnly ? (
                         <Typography variant="body2" color="text.secondary">{t('qualifications.inspectionHint')}</Typography>
                     ) : (
@@ -325,7 +332,7 @@ function AddDialog({ types, onClose, onSave }: {
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!member || !type || !issued}
+                <Button variant="contained" disabled={!member || !type || !issued || (expiryRequired && !expiry)}
                         onClick={() => member && type && onSave(member.id, {
                             typeId: type.id, issuedDate: issued, expiryDate: expiry || undefined,
                             note: type.inspectionOnly ? undefined : note.trim() || undefined,
@@ -345,10 +352,9 @@ function TypeDialog({ type, onClose, onSave }: {
 }) {
     const { t } = useTranslation();
     const [name, setName] = useState(type.name ?? '');
-    // Another device may have stored a validity that is not allowed here. It is
-    // shown as it is and does not block saving the other fields.
-    const storedMonths = String(type.validityMonths ?? '');
-    const [months, setMonths] = useState(storedMonths);
+    // Empty for an invalid validity too. Left empty it counts as unchanged, so
+    // the stored value stays and does not block saving the other fields.
+    const [months, setMonths] = useState(String(type.validityMonths ?? ''));
     const [inspectionOnly, setInspectionOnly] = useState(!!type.inspectionOnly);
     const contentRef = useRef<HTMLDivElement>(null);
     // null makes the type unlimited; undefined would be left out of the request and keep the validity.
@@ -360,7 +366,9 @@ function TypeDialog({ type, onClose, onSave }: {
             <DialogContent ref={contentRef}>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <TextField autoFocus required label={t('qualifications.columns.type')} value={name} onChange={(e) => setName(e.target.value)} />
-                    <CheckedTextField type="number" label={t('qualifications.validity')} helperText={t('qualifications.validityHint')}
+                    {type.validityInvalid && <Alert severity="warning">{t('qualifications.invalidValidityHint')}</Alert>}
+                    <CheckedTextField type="number" label={t('qualifications.validity')}
+                               helperText={type.validityInvalid ? undefined : t('qualifications.validityHint')}
                                value={months} onChange={(e) => setMonths(e.target.value)} slotProps={{ htmlInput: { min: 1, max: 1200 } }} />
                     <Tooltip title={t('qualifications.inspectionHint')}>
                         <FormControlLabel label={t('qualifications.inspectionOnly')}
@@ -370,7 +378,7 @@ function TypeDialog({ type, onClose, onSave }: {
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" disabled={!name.trim() || (m !== null && months !== storedMonths && !(m >= 1 && m <= 1200))}
+                <Button variant="contained" disabled={!name.trim() || (m !== null && !(m >= 1 && m <= 1200))}
                         onClick={() => {
                             // An unreadable number would be saved as "valid without limit".
                             if (entriesReadable(contentRef.current)) void onSave({ name, validityMonths: m, inspectionOnly });

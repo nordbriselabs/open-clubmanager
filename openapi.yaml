@@ -2514,9 +2514,21 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        validityMonths: { type: integer, description: Default validity; missing means the qualification does not expire. }
+        validityMonths:
+          type: integer
+          minimum: 1
+          maximum: 1200
+          description: >-
+            Default validity. Missing means the qualification does not expire,
+            unless `validityInvalid` is true.
+        validityInvalid:
+          type: boolean
+          description: >-
+            Another device stored a validity that is no whole number from 1 to
+            1200. It is left out of `validityMonths` and stays stored until it
+            is replaced. A new qualification of the type needs an expiry date.
         inspectionOnly: { type: boolean, description: Only the inspection date is stored (police clearance certificate). }
-      required: [id, name, inspectionOnly]
+      required: [id, name, validityInvalid, inspectionOnly]
     QualificationRule:
       type: object
       description: >-

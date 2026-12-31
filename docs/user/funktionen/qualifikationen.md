@@ -22,6 +22,8 @@ Lege im Reiter **Typen** zuerst fest, welche Qualifikationen dein Verein erfasst
 
 Bleibt die Gültigkeit leer, läuft die Qualifikation nicht ab. Beim Bearbeiten eines Typs ändern sich nur die Felder, die du geändert hast.
 
+Steht bei einem Typ **ungültig**, hat ein anderes Gerät eine Gültigkeit gespeichert, mit der die App nicht rechnen kann: Trage beim Typ eine neue Zahl von 1 bis 1200 ein; bis dahin musst du beim Erfassen das Ablaufdatum selbst angeben.
+
 ## Qualifikation erfassen
 
 Klicke auf **Qualifikation erfassen**, wähle Mitglied und Typ und gib das Ausstellungsdatum ein. Das Ablaufdatum wird aus der Gültigkeit berechnet; du kannst es überschreiben.
