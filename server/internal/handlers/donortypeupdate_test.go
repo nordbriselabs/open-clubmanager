@@ -116,6 +116,7 @@ func TestDonorAndQualificationTypeRefuseInvalidValues(t *testing.T) {
 		{"qualification_types", qualTypesPath, fullQualType(), jsonObject{"inspectionOnly": false, "name": strings.Repeat("x", 101)}, http.StatusBadRequest},
 		{"qualification_types", qualTypesPath, fullQualType(), jsonObject{"inspectionOnly": false, "validityMonths": 0}, http.StatusBadRequest},
 		{"qualification_types", qualTypesPath, fullQualType(), jsonObject{"inspectionOnly": false, "validityMonths": 1201}, http.StatusBadRequest},
+		{"qualification_types", qualTypesPath, fullQualType(), jsonObject{"inspectionOnly": nil, "name": "Coach", "validityMonths": 24}, http.StatusBadRequest},
 		{"qualification_types", qualTypesPath, fullQualType(), jsonObject{"inspectionOnly": false, "name": "Referee"}, http.StatusConflict},
 	} {
 		b.exec(`DELETE FROM ` + tc.table + ` WHERE name != 'Referee'`)
@@ -171,6 +172,71 @@ func TestDonorAndQualificationTypeKeepConcurrentChanges(t *testing.T) {
 			t.Errorf("%s = %v, want %v", tc.table, got, tc.want)
 		}
 	}
+}
+
+// A new qualification follows its type as it is when the qualification is
+// written: a type that becomes "inspection date only" while the request waits
+// keeps no note, and one that is deleted meanwhile gets no qualification.
+func TestCreateQualificationDuringTypeChange(t *testing.T) {
+	const admin = openapi.ADMIN
+	// setup creates a type that allows notes and is valid for 48 months.
+	setup := func(t *testing.T) (b *memberBankAPI, path string, body jsonObject) {
+		t.Helper()
+		b = newDonorTypeAPI(t)
+		member, _ := b.member(1, "Ada")
+		typ := b.must(admin, http.MethodPost, qualTypesPath, jsonObject{"name": "Clearance", "validityMonths": 48})["id"].(string)
+		b.clearOutbox()
+		return b, "/api/v2/members/" + member + "/qualifications", jsonObject{"typeId": typ, "issuedDate": "2024-05-06", "note": "One entry"}
+	}
+	wantNothingStored := func(b *memberBankAPI, what string) {
+		b.t.Helper()
+		var stored int
+		if err := b.conn.QueryRow(`SELECT COUNT(*) FROM member_qualifications`).Scan(&stored); err != nil {
+			b.t.Fatal(err)
+		}
+		if stored != 0 {
+			b.t.Errorf("%s: %d qualifications stored, want none", what, stored)
+		}
+		b.wantChanges(what)
+	}
+
+	t.Run("inspection date only", func(t *testing.T) {
+		b, path, body := setup(t)
+		rec := b.sendDuring(`UPDATE qualification_types SET inspection_only = 1, validity_months = 24`, http.MethodPost, path, body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s, want 201", rec.Code, rec.Body)
+		}
+		var note any
+		var expiry string
+		if err := b.conn.QueryRow(`SELECT note, expiry_date FROM member_qualifications`).Scan(&note, &expiry); err != nil {
+			t.Fatal(err)
+		}
+		if note != nil || !strings.HasPrefix(expiry, "2026-05-06") {
+			t.Errorf("stored note = %v, expiry date = %s, want no note and 2026-05-06", note, expiry)
+		}
+		if changes := b.changes(); len(changes) != 1 || changes[0]["note"] != nil {
+			t.Errorf("recorded changes = %v, want the qualification without the note", changes)
+		}
+	})
+	t.Run("type deleted", func(t *testing.T) {
+		b, path, body := setup(t)
+		rec := b.sendDuring(`UPDATE qualification_types SET deleted_at = '2024-06-07T00:00:00.000Z'`, http.MethodPost, path, body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("create: %d %s, want 400", rec.Code, rec.Body)
+		}
+		wantNothingStored(b, "type deleted")
+	})
+	t.Run("unknown member or type", func(t *testing.T) {
+		b, path, body := setup(t)
+		if rec := b.send(admin, http.MethodPost, "/api/v2/members/unknown/qualifications", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("unknown member: %d %s, want 400", rec.Code, rec.Body)
+		}
+		body["typeId"] = "unknown"
+		if rec := b.send(admin, http.MethodPost, path, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("unknown type: %d %s, want 400", rec.Code, rec.Body)
+		}
+		wantNothingStored(b, "unknown member or type")
+	})
 }
 
 // Values of another device that this version cannot read or would refuse stay

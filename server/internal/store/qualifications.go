@@ -181,29 +181,30 @@ func (s *Store) DeleteQualificationType(ctx context.Context, id string) error {
 }
 
 // CreateQualification records a qualification of a live member. Inspection-only
-// types never keep a note.
+// types never keep a note. The type is read in the transaction that writes, so
+// a change of it that is saved before counts.
 func (s *Store) CreateQualification(ctx context.Context, memberID string, in QualificationInput) (string, error) {
-	typ, err := s.getQualType(ctx, in.TypeID)
-	if err == ErrNotFound {
-		return "", ErrInvalidReference
-	}
-	if err != nil {
-		return "", err
-	}
-	expiry := in.ExpiryDate
-	if expiry == nil && typ.validityUnreadable {
-		return "", errors.New("the validity of the qualification type cannot be read")
-	}
-	if expiry == nil && typ.ValidityMonths != nil {
-		e := in.IssuedDate.AddDate(0, *typ.ValidityMonths, 0)
-		expiry = &e
-	}
-	note := in.Note
-	if typ.InspectionOnly {
-		note = nil
-	}
 	id := db.NewID()
-	err = s.inWriteTx(ctx, func(w *writer) error {
+	err := s.inWriteTx(ctx, func(w *writer) error {
+		typ, err := scanQualType(w.QueryRowContext(ctx, qualTypeSelect+` AND id = ?`, in.TypeID))
+		if err == ErrNotFound {
+			return ErrInvalidReference
+		}
+		if err != nil {
+			return err
+		}
+		expiry := in.ExpiryDate
+		if expiry == nil && typ.validityUnreadable {
+			return errors.New("the validity of the qualification type cannot be read")
+		}
+		if expiry == nil && typ.ValidityMonths != nil {
+			e := in.IssuedDate.AddDate(0, *typ.ValidityMonths, 0)
+			expiry = &e
+		}
+		note := in.Note
+		if typ.InspectionOnly {
+			note = nil
+		}
 		if err := requireLiveMember(ctx, w.Tx, memberID); err != nil {
 			return err
 		}

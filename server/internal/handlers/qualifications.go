@@ -83,7 +83,8 @@ func (a *API) ListQualificationTypes(w http.ResponseWriter, r *http.Request) {
 }
 
 // qualificationTypeRequest creates or changes a type: a missing field keeps the
-// value the type has, a validity of null means unlimited.
+// value the type has, a validity of null means unlimited. null is refused for
+// inspectionOnly, so that a faulty request cannot allow notes.
 type qualificationTypeRequest struct {
 	Name           optional[string] `json:"name"`
 	ValidityMonths optional[int]    `json:"validityMonths"`
@@ -104,9 +105,10 @@ func (req qualificationTypeRequest) apply(in *store.QualificationTypeInput) erro
 		}
 		in.ValidityMonths = req.ValidityMonths.Value
 	}
-	if req.InspectionOnly.Set {
-		in.InspectionOnly = req.InspectionOnly.Value != nil && *req.InspectionOnly.Value
+	if req.InspectionOnly.Set && req.InspectionOnly.Value == nil {
+		return settingsError("inspectionOnly must be true or false")
 	}
+	setValue(&in.InspectionOnly, req.InspectionOnly)
 	return nil
 }
 
