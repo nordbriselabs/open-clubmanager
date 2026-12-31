@@ -2026,6 +2026,10 @@ prevents duplicates whenever it can see them.
   revoked devices MUST NOT exceed `cutoff[scope].seq`; a frontier at that
   sequence MUST match `cutoff[scope].hash`. The snapshot MUST contain
   only state derived from verified stream prefixes permitted by the latest ACL.
+- An error of the local database or a cancelled check says nothing about the
+  snapshot: the check ends with that error, nothing is remembered about the
+  snapshot, and the next sync checks it again. Only what is wrong in the
+  snapshot itself makes it invalid, and an invalid snapshot does not end the sync.
 - If the complete segment prefixes are retained, a new device MUST replay them
   and compare the resulting state and field clocks with the snapshot; checking
   frontier hashes alone does not verify snapshot contents.
