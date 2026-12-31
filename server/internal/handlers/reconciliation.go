@@ -37,8 +37,11 @@ type reconPaymentJSON struct {
 }
 
 type reconEntryJSON struct {
-	TransactionID    string               `json:"transactionId"`
-	Date             string               `json:"date"`
+	TransactionID string `json:"transactionId"`
+	Date          string `json:"date"`
+	// DateUnreadable marks a stored booking date that cannot be read; Date
+	// is then in the year 1.
+	DateUnreadable   bool                 `json:"dateUnreadable"`
 	Description      string               `json:"description"`
 	Amount           float64              `json:"amount"`
 	Type             string               `json:"type"`
@@ -81,8 +84,8 @@ func entryStatus(e store.ReconciliationEntry) string {
 }
 
 func toReconEntryJSON(e store.ReconciliationEntry, s *reconcile.Suggestion) reconEntryJSON {
-	out := reconEntryJSON{TransactionID: e.TransactionID, Date: e.Date.Format(dateLayout), Description: e.Description,
-		Amount: db.FromCents(e.AmountCents), Type: e.Type, CounterpartyName: e.Bank.CounterpartyName,
+	out := reconEntryJSON{TransactionID: e.TransactionID, Date: e.Date.Format(dateLayout), DateUnreadable: e.DateUnreadable,
+		Description: e.Description, Amount: db.FromCents(e.AmountCents), Type: e.Type, CounterpartyName: e.Bank.CounterpartyName,
 		CounterpartyIBAN: e.Bank.CounterpartyIBAN, EndToEndID: e.Bank.EndToEndID, IsReturn: e.Bank.IsReturn,
 		ReturnReason: e.Bank.ReturnReason, Status: entryStatus(e), Payments: make([]reconPaymentJSON, 0, len(e.Payments))}
 	for _, p := range e.Payments {
@@ -178,6 +181,8 @@ func writeReconcileError(w http.ResponseWriter, err error, failure string) {
 		code, msg = "NO_FEES", "no fees assigned"
 	case errors.Is(err, store.ErrAlreadyReconciled):
 		code, msg = "ALREADY_RECONCILED", "the transaction has already been assigned"
+	case errors.Is(err, store.ErrBookingDateUnreadable):
+		code, msg = "BOOKING_DATE_UNREADABLE", "the booking date of the transaction cannot be read; correct it first"
 	case errors.Is(err, store.ErrNotReconcilable):
 		code, msg = "NOT_RECONCILABLE", "only incoming payments and returned direct debits can be assigned"
 	default:
@@ -246,7 +251,9 @@ func (a *API) ConfirmReconciliation(w http.ResponseWriter, r *http.Request) {
 
 // ConfirmCertainReconciliations: POST /api/v2/reconciliation/confirm-certain
 // confirms the suggestions of all open entries rated certain, oldest entry
-// first, re-matching after each one. Responds with the number confirmed.
+// first, re-matching after each one. A payment whose booking date cannot be
+// read stays open and does not stop the others. Responds with the number
+// confirmed.
 func (a *API) ConfirmCertainReconciliations(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.financeBankAccess(w, r, true, "the payment reconciliation") {
@@ -265,7 +272,7 @@ func (a *API) ConfirmCertainReconciliations(w http.ResponseWriter, r *http.Reque
 		// Entries are newest first; take the oldest certain one.
 		for i := len(entries) - 1; i >= 0; i-- {
 			s := suggest(entries[i], fees, members)
-			if done[entries[i].TransactionID] || s == nil || s.Confidence != reconcile.Certain {
+			if entries[i].NeedsDate() || done[entries[i].TransactionID] || s == nil || s.Confidence != reconcile.Certain {
 				continue
 			}
 			next = &entries[i]

@@ -2125,6 +2125,8 @@
         "loadFailed": "Zahlungsabgleich konnte nicht geladen werden",
         "actionFailed": "Aktion fehlgeschlagen",
         "feesChanged": "Die Beiträge haben sich inzwischen geändert. Bitte die Zuordnung prüfen.",
+        "dateUnreadable": "nicht lesbar",
+        "correctDateFirst": "Das Buchungsdatum ist nicht lesbar. Berichtige zuerst das Datum dieser Buchung im Kassenbuch. Danach kannst du sie zuordnen.",
         "confirmed": "Zuordnung bestätigt",
         "reopened": "Zuordnung zurückgenommen",
         "certainConfirmed": "{{count}} sichere Zuordnungen bestätigt",

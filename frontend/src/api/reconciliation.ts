@@ -47,6 +47,8 @@ export interface FeePayment {
 export interface ReconciliationEntry {
     transactionId: string;
     date: string;
+    /** The stored booking date cannot be read; date is then in the year 1. */
+    dateUnreadable: boolean;
     description: string;
     amount: number;
     type: 'income' | 'expense';

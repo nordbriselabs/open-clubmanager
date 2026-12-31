@@ -211,6 +211,8 @@ The chips below a suggestion show what it was recognised by (e.g. *Member number
 - **Mark as reviewed without fee** is for a transaction that pays no fee (e.g. a donation). It disappears from the open transactions.
 - **Undo** (under **Done**) takes an assignment back. The fees return to the state they would have without it. If you have entered a paid date yourself or confirmed a [direct debit run](#direct-debit-sepa) since the assignment, that date stays. If it is no longer right, change it in the fee. Exception: if you changed the amount of the fee or the date of the assigned transaction afterwards, the app cannot always tell where the paid date came from. In that case, check it after undoing.
 
+If an incoming payment shows **"not readable"** instead of a date, Open ClubManager cannot read its stored booking date. You can only assign the payment once you have corrected the date, because the fee gets it as its paid date. To do so, edit the transaction in the [cash book](#cash-book); it is listed there with the year 1. **Confirm all certain** leaves such payments out. Returned debits can be assigned anyway. If the date of a transaction becomes unreadable only after it was assigned, the latest readable date of the assigned payments counts. If there is none, an existing paid date stays as long as the payments cover the fee.
+
 ### Partial payments and collective transfers
 
 - If a member pays in **instalments**, assign every instalment to the same fee. The fee stays *Unpaid* until the total is reached; a direct debit then only collects the rest.
