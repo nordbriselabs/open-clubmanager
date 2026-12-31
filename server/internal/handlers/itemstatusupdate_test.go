@@ -9,11 +9,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/auth"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/openapi"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 )
 
 // itemStatusAPI serves the status of one item, which has none stored yet.
@@ -136,6 +138,48 @@ func TestItemStatusUpdateKeepsForeignValues(t *testing.T) {
 	b.exec(`UPDATE inventory_item_status SET next_due_date = '2024-05-06'`)
 	b.put(jsonObject{"condition": "ready"}, jsonObject{"condition": "ready", "intervalMonths": 12.0, "nextDue": "2024-05-06"},
 		map[string]any{"condition": "ready"})
+}
+
+// An interval of another device that is not a whole number reads as none. It
+// stays until a new one or null replaces it, and hides neither the other items
+// nor the recorded maintenance.
+func TestItemStatusUpdateWithUnreadableInterval(t *testing.T) {
+	b := newItemStatusAPI(t)
+	b.must(openapi.ADMIN, http.MethodPut, b.path, jsonObject{"condition": "damaged"})
+	for _, value := range []any{12.5, "abc"} {
+		stored := func(want any) {
+			t.Helper()
+			var got any
+			if err := b.conn.QueryRow(`SELECT interval_months FROM inventory_item_status`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%v: interval is %v, want %v", value, got, want)
+			}
+		}
+		damage := func() {
+			b.exec(`UPDATE inventory_item_status SET condition = 'damaged', interval_months = ?, next_due_date = NULL`, value)
+		}
+		damage()
+		b.put(jsonObject{}, jsonObject{"condition": "damaged"})
+		b.put(jsonObject{"condition": "ready"}, jsonObject{"condition": "ready"}, map[string]any{"condition": "ready"})
+		stored(value)
+
+		ctx, now := context.Background(), time.Date(2024, 5, 6, 0, 0, 0, 0, time.UTC)
+		states, err := b.api.store().MaintenanceStates(ctx, now, 30)
+		if err != nil || len(states) != 1 || states[0].IntervalMonths != nil {
+			t.Errorf("%v: states are %+v, %v, want the item without an interval", value, states, err)
+		}
+		if _, err := b.api.store().RecordMaintenance(ctx, b.item, store.MaintenanceInput{Date: now}); err != nil {
+			t.Errorf("%v: record maintenance: %v", value, err)
+		}
+		stored(value)
+
+		b.put(jsonObject{"intervalMonths": 6}, jsonObject{"condition": "ready", "intervalMonths": 6.0}, map[string]any{"interval_months": 6.0})
+		damage()
+		b.put(jsonObject{"intervalMonths": nil}, jsonObject{"condition": "damaged"}, map[string]any{"interval_months": nil})
+		stored(nil)
+	}
 }
 
 // Nothing of a refused update is saved.
