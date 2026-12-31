@@ -182,6 +182,39 @@ func TestItemStatusUpdateWithUnreadableInterval(t *testing.T) {
 	}
 }
 
+// A maintenance that sets the condition changes neither an interval that cannot
+// be read nor the next date, which it cannot move without one.
+func TestMaintenanceWithConditionKeepsUnreadableInterval(t *testing.T) {
+	b := newItemStatusAPI(t)
+	b.must(openapi.ADMIN, http.MethodPut, b.path, jsonObject{"condition": "damaged", "nextDue": "2024-06-07"})
+	for _, value := range []any{12.5, "abc"} {
+		b.exec(`UPDATE inventory_item_status SET condition = 'damaged', interval_months = ?`, value)
+		b.clearOutbox()
+		ready := store.ConditionReady
+		if _, err := b.api.store().RecordMaintenance(context.Background(), b.item,
+			store.MaintenanceInput{Date: time.Date(2024, 5, 6, 0, 0, 0, 0, time.UTC), Condition: &ready}); err != nil {
+			t.Fatalf("%v: record maintenance: %v", value, err)
+		}
+		var condition, next string
+		var interval any
+		if err := b.conn.QueryRow(`SELECT condition, interval_months, next_due_date FROM inventory_item_status`).
+			Scan(&condition, &interval, &next); err != nil {
+			t.Fatal(err)
+		}
+		if condition != "ready" || interval != value || next != "2024-06-07T00:00:00.000Z" {
+			t.Errorf("%v: status is %s, %v, %s, want ready with the interval and the date kept", value, condition, interval, next)
+		}
+		var ops int
+		if err := b.conn.QueryRow(`SELECT COUNT(*) FROM sync_outbox
+			WHERE op LIKE '%"inventory_item_status"%' AND (op LIKE '%interval_months%' OR op LIKE '%next_due_date%')`).Scan(&ops); err != nil {
+			t.Fatal(err)
+		}
+		if ops != 0 {
+			t.Errorf("%v: the interval or the date is sent", value)
+		}
+	}
+}
+
 // Nothing of a refused update is saved.
 func TestItemStatusUpdateRefusesInvalidValues(t *testing.T) {
 	b := newItemStatusAPI(t)
