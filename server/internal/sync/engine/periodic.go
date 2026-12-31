@@ -188,6 +188,11 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil || slices.Contains(open, s) {
 		return false, err
 	}
+	// Such a base may hold effects that nothing shows (baserecheck.go).
+	due, err := DueBaseScopes(ctx, e.DB)
+	if err != nil || slices.Contains(due, s) {
+		return false, err
+	}
 	key, err := e.snapshotKey(ctx, chain, s, false)
 	if err != nil || key == nil {
 		return false, err

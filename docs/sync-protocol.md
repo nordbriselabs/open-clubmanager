@@ -676,7 +676,10 @@ In detail (issue #497):
       can cause it. The scope goes on receiving. It is rebuilt if another usable
       base is there; until then it is reported incomplete, stays due, and is tried
       again on every sync. Meanwhile the device vouches for no snapshot, its own
-      included, that may lack changes its base covers.
+      included, that may lack changes its base covers, and writes none of the
+      scope. An approval that would need one fails
+      ([§8.4](#84-rollback-protection)): the base may also hold effects of void
+      or invalid segments that no file shows any more.
 
     In both cases changes of the device itself are still sent. A scope stops being
     due only when its snapshot passed or in the transaction that rebuilds it, so
@@ -2177,8 +2180,9 @@ prevents duplicates whenever it can see them.
     checks still apply. A state is settled if no check after a change of branch
     is due, all own streams of readable scopes were settled since
     ([§8.3](#83-concurrent-acl-edits)), the history holds every own segment of
-    the scope that counts, and the base is not one that only the approving device
-    vouched for.
+    the scope that counts, the base is not due to be checked
+    ([§8.3](#83-concurrent-acl-edits), "Bases from before the rule"), and it is not
+    one that only the approving device vouched for.
     The record also holds up to which positions the state rests on a snapshot
     the device neither derived nor proved itself: those of its base, or, if
     that is an own or a proven snapshot, those that one rests on. Once a void
