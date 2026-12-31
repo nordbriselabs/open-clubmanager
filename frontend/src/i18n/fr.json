@@ -985,7 +985,9 @@
         "adjust": {
             "title": "Corriger les années d'adhésion",
             "years": "Correction en années",
-            "hint": "Ajoutée aux années calculées depuis la date d'entrée, p. ex. -3 après une interruption."
+            "hint": "Ajoutée aux années calculées depuis la date d'entrée, p. ex. -3 après une interruption.",
+            "loading": "Chargement de la correction enregistrée …",
+            "loadFailed": "Impossible de charger la correction enregistrée ; elle ne peut donc pas être modifiée. Ce qui est déjà enregistré est conservé."
         },
         "dashboard": {
             "title": "Anniversaires à venir",

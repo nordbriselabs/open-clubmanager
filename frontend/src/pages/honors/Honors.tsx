@@ -18,10 +18,12 @@ import { CelebrationOutlined, Delete, Download, EditCalendar, MilitaryTech } fro
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import CheckedTextField from '../../components/common/CheckedTextField';
+import LoadError from '../../components/common/LoadError';
 import PageHeader from '../../components/common/PageHeader';
 import { useAuth } from '../../context/AuthContext';
 import { usePermission } from '../../context/CollaborationContext';
 import { useNotification } from '../../context/NotificationContext';
+import { useLoad } from '../../hooks/useLoad';
 import {
     createHonor,
     DEFAULT_AGES,
@@ -255,11 +257,12 @@ function HonorDialog({ jubilee, onClose, onSaved }: { jubilee: Jubilee; onClose:
 function AdjustDialog({ jubilee, onClose, onSaved }: { jubilee: Jubilee; onClose: () => void; onSaved: () => Promise<void> }) {
     const { t } = useTranslation();
     const { addNotification } = useNotification();
-    const [years, setYears] = useState('0');
-
-    useEffect(() => {
-        fetchMembershipAdjust(jubilee.member.id).then((y) => setYears(String(y))).catch(() => undefined);
-    }, [jubilee.member.id]);
+    const loaded = useLoad(useCallback(() => fetchMembershipAdjust(jubilee.member.id), [jubilee.member.id]));
+    const ready = loaded.status === 'ready';
+    // null until something is typed; then the field shows the stored value.
+    const [typed, setTyped] = useState<string | null>(null);
+    // Empty until loaded, so that a 0 always is the stored or a typed value.
+    const years = ready ? typed ?? String(loaded.data) : '';
 
     const value = parseInt(years, 10);
     const save = async () => {
@@ -277,13 +280,15 @@ function AdjustDialog({ jubilee, onClose, onSaved }: { jubilee: Jubilee; onClose
             <DialogContent>
                 <Box display="flex" flexDirection="column" gap={2} mt={1}>
                     <Typography>{jubilee.member.firstName} {jubilee.member.lastName}</Typography>
-                    <CheckedTextField type="number" label={t('honors.adjust.years')} helperText={t('honors.adjust.hint')}
-                               value={years} onChange={(e) => setYears(e.target.value)} slotProps={{ htmlInput: { min: -100, max: 100 } }} />
+                    <LoadError loaded={loaded} message={t('honors.adjust.loadFailed')} />
+                    <CheckedTextField type="number" label={t('honors.adjust.years')} disabled={!ready}
+                               helperText={t(loaded.status === 'loading' ? 'honors.adjust.loading' : 'honors.adjust.hint')}
+                               value={years} onChange={(e) => setTyped(e.target.value)} slotProps={{ htmlInput: { min: -100, max: 100 } }} />
                 </Box>
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>{t('buttons.abort')}</Button>
-                <Button variant="contained" onClick={save} disabled={!Number.isInteger(value) || value < -100 || value > 100}>
+                <Button variant="contained" onClick={save} disabled={!ready || !Number.isInteger(value) || value < -100 || value > 100}>
                     {t('buttons.save')}
                 </Button>
             </DialogActions>

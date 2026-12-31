@@ -27,3 +27,5 @@ When a member has received an honor, click **Record honor** and enter e.g. "Silv
 ## Correcting membership years
 
 If a member left in between or the entry date is unknown, correct the membership years: the correction in years is added to the calculated years (e.g. `-3` for a three-year break).
+
+You can only enter and save a value once the saved one has loaded. If the dialog says that it could not be loaded, click **Try again**. The saved value is kept.

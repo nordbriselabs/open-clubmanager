@@ -27,3 +27,5 @@ Hat ein Mitglied eine Ehrung bekommen, klicke auf **Ehrung erfassen** und trage 
 ## Mitgliedsjahre korrigieren
 
 War ein Mitglied zwischendurch ausgetreten oder ist das Eintrittsdatum unbekannt, korrigierst du die Mitgliedsjahre: Die Korrektur in Jahren wird zu den berechneten Jahren addiert (z. B. `-3` bei drei Jahren Unterbrechung).
+
+Eingeben und speichern kannst du erst, wenn der gespeicherte Wert geladen ist. Meldet der Dialog, dass er nicht geladen werden konnte, klicke auf **Erneut versuchen**. Der gespeicherte Wert bleibt dabei erhalten.
