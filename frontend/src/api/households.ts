@@ -27,6 +27,8 @@ export interface HouseholdInput {
     shareAddress: boolean;
     shareBank: boolean;
     memberIds: string[];
+    /** The members whose different IBAN the save may replace, see replacedIbanMembers. */
+    confirmedIbanMemberIds?: string[];
 }
 
 export interface Guardian {
@@ -51,13 +53,18 @@ export async function fetchHouseholds(): Promise<Household[]> {
     return (await api.get<Household[]>('/households')).data;
 }
 
+/**
+ * Fails with 409 (replacedIbanMembers) and saves nothing when that would replace
+ * a different IBAN of members that are not in data.confirmedIbanMemberIds.
+ */
 export async function createHousehold(data: HouseholdInput): Promise<Household> {
     return (await api.post<Household>('/households', data)).data;
 }
 
 /**
  * Replaces the household loaded with data. Fails with 409 HOUSEHOLD_CHANGED and
- * saves nothing when the household was changed since it was loaded.
+ * saves nothing when the household was changed since it was loaded, and like
+ * createHousehold when it would replace different IBANs.
  */
 export async function updateHousehold(loaded: Household, data: HouseholdInput): Promise<Household> {
     return (await api.put<Household>(`/households/${encodeURIComponent(loaded.id)}`,

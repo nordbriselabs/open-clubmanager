@@ -36,7 +36,7 @@ Open ClubManager übernimmt die Bankdaten des Hauptzahlers (Kontoinhaber, IBAN, 
 | Mitglied hinzufügen | nur das neue Mitglied |
 
 !!! warning "Bisherige Bankdaten werden ersetzt"
-    Hat ein Mitglied, das die Bankdaten bekommt, schon eigene, werden sie überschrieben. Die Mandatsreferenz jedes Mitglieds bleibt.
+    Hat ein Mitglied, das die Bankdaten bekommt, schon eigene, werden sie überschrieben. Weicht seine IBAN von der des Hauptzahlers ab, fragt Open ClubManager vorher nach (siehe unten). Die Mandatsreferenz jedes Mitglieds bleibt.
 
 Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle Bankdaten, wie sie sind. Das Speichern eines Haushalts löscht nie Bankdaten. Auch beim Umbenennen und beim Ausschalten bleiben sie unverändert.
 
@@ -50,9 +50,14 @@ Gibt es keinen Hauptzahler oder ist bei ihm keine IBAN eingetragen, bleiben alle
 Eine andere Schreibweise derselben IBAN, z. B. mit Leerzeichen, zählt nicht als Änderung. Andere Änderungen am Mitglied, z. B. am Kommentar, übertragen keine Bankdaten.
 
 !!! info "Nachfrage „Abweichende IBANs ersetzen?“"
-    Hat ein anderes Mitglied des Haushalts eine IBAN, die weder der alten noch der neuen entspricht, nennt Open ClubManager vor dem Speichern die betroffenen Mitglieder und fragt nach. Mit **Ersetzen und speichern** bekommen sie die gemeinsamen Bankdaten; ihre bisherigen bewahrt das Programm nicht auf. Hast du die IBAN gelöscht, haben auch sie danach keine mehr. **Abbrechen** führt zurück in den Dialog, und deine Eingaben bleiben stehen. Hast du auch die Mandatsreferenz oder das Beitragsmodell geändert, können diese schon gespeichert sein. Der Dialog sagt es dir dann.
+    Open ClubManager nennt die betroffenen Mitglieder und fragt nach, bevor es eine abweichende IBAN ersetzt:
 
-    Sollen die Mitglieder verschiedene Konten behalten, schalte im Haushalt die gemeinsame Bankverbindung aus, bevor du die IBAN änderst.
+    - **Beim Speichern eines Haushalts**, wenn ein Mitglied, das die Bankdaten bekommt, eine andere IBAN hat als der Hauptzahler.
+    - **Beim Speichern eines Mitglieds**, wenn ein anderes Mitglied des Haushalts eine IBAN hat, die weder der alten noch der neuen entspricht.
+
+    Mit **Ersetzen und speichern** bekommen sie die gemeinsamen Bankdaten; ihre bisherigen bewahrt das Programm nicht auf. Hast du bei einem Mitglied die IBAN gelöscht, haben auch sie danach keine mehr. **Abbrechen** führt zurück in den Dialog, und deine Eingaben bleiben stehen. Hast du bei einem Mitglied auch die Mandatsreferenz oder das Beitragsmodell geändert, können diese schon gespeichert sein. Der Dialog sagt es dir dann.
+
+    Sollen die Mitglieder verschiedene Konten behalten, lass im Haushalt die gemeinsame Bankverbindung aus oder schalte sie aus, bevor du die IBAN änderst.
 
     Der [Excel-Import](mitglieder.md#excel-import) fragt nicht nach: Er übernimmt eine solche Zeile nicht und meldet sie am Ende mit dem Grund. Die übrigen Zeilen werden importiert. Ändere die IBAN dann im Dialog **Mitglied bearbeiten**.
 

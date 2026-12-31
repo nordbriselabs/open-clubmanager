@@ -128,9 +128,9 @@ components:
             `FEE_HAS_PAYMENTS`: the paid date of a fee was not cleared (409),
             since assigned payments cover the fee in full. Nothing was saved.
             The assignment has to be taken back in the payment reconciliation.
-            `IBAN_REPLACEMENT_UNCONFIRMED`: a member was not saved (409),
-            since that would replace a different IBAN of other members of the
-            household, and not all of them were confirmed. Nothing was saved.
+            `IBAN_REPLACEMENT_UNCONFIRMED`: a member or a household was not
+            saved (409), since that would replace a different IBAN of other
+            members, and not all of them were confirmed. Nothing was saved.
             `replacedIbanMembers` lists them; the same request with their ids
             in `confirmedIbanMemberIds` goes on.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,

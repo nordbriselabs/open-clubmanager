@@ -220,7 +220,7 @@ func TestSharedBankDetailsAndUnreadableMandateDate(t *testing.T) {
 				s, conn := newTestStore(t)
 				a, b, _ := bankPair(t, s, conn, source, dest, c.source, c.dest, false)
 				if _, err := s.CreateHousehold(context.Background(), HouseholdInput{Name: "Hopper", PayerID: &a.ID, ShareBank: true,
-					MemberIDs: []string{a.ID, b.ID}}); err != nil {
+					MemberIDs: []string{a.ID, b.ID}, ConfirmedIBANs: []string{b.ID}}); err != nil {
 					t.Fatal(err)
 				}
 				check(t, conn, b.ID, ibanShared, c.saved)
@@ -378,7 +378,8 @@ func TestSEPARunRefusesNewSharedIBANWithOldMandateDate(t *testing.T) {
 		return err
 	}
 	saveHousehold := func(s *Store, a, b Member, _ MemberInput) error {
-		_, err := s.CreateHousehold(ctx, HouseholdInput{Name: "Hopper", PayerID: &a.ID, ShareBank: true, MemberIDs: []string{a.ID, b.ID}})
+		_, err := s.CreateHousehold(ctx, HouseholdInput{Name: "Hopper", PayerID: &a.ID, ShareBank: true, MemberIDs: []string{a.ID, b.ID},
+			ConfirmedIBANs: []string{b.ID}})
 		return err
 	}
 	type testCase struct {

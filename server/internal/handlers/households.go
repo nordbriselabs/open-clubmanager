@@ -44,6 +44,10 @@ type householdRequest struct {
 	// ExpectedVersionToken is the versionToken of the household as it was
 	// loaded. An update needs it, creating a household ignores it.
 	ExpectedVersionToken string `json:"expectedVersionToken"`
+	// ConfirmedIBANMemberIDs are the members whose different IBAN this save may
+	// replace, as listed in replacedIbanMembers of the answer with code
+	// IBAN_REPLACEMENT_UNCONFIRMED.
+	ConfirmedIBANMemberIDs []string `json:"confirmedIbanMemberIds"`
 }
 
 type guardianJSON struct {
@@ -195,7 +199,8 @@ func (a *API) decodeHousehold(w http.ResponseWriter, r *http.Request) (store.Hou
 		return store.HouseholdInput{}, false
 	}
 	return store.HouseholdInput{Name: name, PayerID: req.PayerID, ShareAddress: req.ShareAddress,
-		ShareBank: req.ShareBank, MemberIDs: ids, Expected: req.ExpectedVersionToken}, true
+		ShareBank: req.ShareBank, MemberIDs: ids, Expected: req.ExpectedVersionToken,
+		ConfirmedIBANs: req.ConfirmedIBANMemberIDs}, true
 }
 
 // CreateHousehold: POST /api/v2/households.

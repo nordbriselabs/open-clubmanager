@@ -219,6 +219,7 @@ func TestHouseholdVersionTokenFollowsChanges(t *testing.T) {
 	} {
 		body := f.openDialog(role, f.id)
 		body[c.field] = c.value
+		body["confirmedIbanMemberIds"] = []string{f.payer, f.ida, f.max}
 		saved := f.must(role, http.MethodPut, path, body)["versionToken"]
 		if now := f.householdVersion(f.id); saved != now {
 			t.Errorf("%s: save answered token %v, loading %s", c.field, saved, now)
