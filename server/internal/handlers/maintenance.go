@@ -24,6 +24,18 @@ type itemStatusJSON struct {
 	NextDue        *string `json:"nextDue,omitempty"`
 }
 
+func toItemStatusJSON(s store.ItemStatus) itemStatusJSON {
+	return itemStatusJSON{Condition: s.Condition, IntervalMonths: s.IntervalMonths, NextDue: formatDate(s.NextDue)}
+}
+
+// itemStatusRequest changes the status of an item: a missing field keeps the
+// stored value, null clears the interval and the next date.
+type itemStatusRequest struct {
+	Condition      optional[string] `json:"condition"`
+	IntervalMonths optional[int]    `json:"intervalMonths"`
+	NextDue        optional[string] `json:"nextDue"`
+}
+
 type maintenanceStateJSON struct {
 	ItemID   string `json:"itemId"`
 	Name     string `json:"name"`
@@ -95,47 +107,61 @@ func (a *API) ListMaintenanceStates(w http.ResponseWriter, r *http.Request) {
 	out := make([]maintenanceStateJSON, 0, len(list))
 	for _, it := range list {
 		out = append(out, maintenanceStateJSON{ItemID: it.ItemID, Name: it.Name, Category: it.Category, Location: it.Location,
-			itemStatusJSON:  itemStatusJSON{Condition: it.Condition, IntervalMonths: it.IntervalMonths, NextDue: formatDate(it.NextDue)},
+			itemStatusJSON:  toItemStatusJSON(it.ItemStatus),
 			LastMaintenance: formatDate(it.LastMaintenance), Due: it.Due})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// SetItemStatus: PUT /api/v2/inventory/items/{id}/status.
+// SetItemStatus: PUT /api/v2/inventory/items/{id}/status changes the fields of
+// the request (itemStatusRequest) and answers the stored status.
 func (a *API) SetItemStatus(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.scopeAccess(w, r, true, "inventory", db.ScopeInventory) {
 		return
 	}
-	var req itemStatusJSON
+	var req itemStatusRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		badRequest(w, "invalid request body")
 		return
 	}
-	if !store.ValidCondition(req.Condition) {
+	// Only the sent values are checked: a stored one this version does not
+	// know must not block changing the others.
+	if req.Condition.Set && (req.Condition.Value == nil || !store.ValidCondition(*req.Condition.Value)) {
 		badRequest(w, "condition must be ready, damaged, in_repair or retired")
 		return
 	}
-	if req.IntervalMonths != nil && (*req.IntervalMonths <= 0 || *req.IntervalMonths > 1200) {
+	if months := req.IntervalMonths.Value; months != nil && (*months <= 0 || *months > 1200) {
 		badRequest(w, "intervalMonths must be between 1 and 1200")
 		return
 	}
-	in := store.ItemStatus{Condition: req.Condition, IntervalMonths: req.IntervalMonths}
-	if req.NextDue != nil && *req.NextDue != "" {
-		d, err := time.Parse(dateLayout, *req.NextDue)
+	var nextDue *time.Time
+	if v := req.NextDue.Value; v != nil && *v != "" {
+		d, err := time.Parse(dateLayout, *v)
 		if err != nil {
 			badRequest(w, "nextDue must be a date (YYYY-MM-DD)")
 			return
 		}
-		in.NextDue = &d
+		nextDue = &d
 	}
 	id := chi.URLParam(r, "id")
-	if err := st.SetItemStatus(r.Context(), id, in); err != nil {
+	saved, err := st.SetItemStatus(r.Context(), id, func(s *store.ItemStatus) {
+		if req.Condition.Set {
+			s.Condition = *req.Condition.Value
+		}
+		if req.IntervalMonths.Set {
+			s.IntervalMonths = req.IntervalMonths.Value
+		}
+		if req.NextDue.Set {
+			s.NextDue = nextDue
+		}
+	})
+	if err != nil {
 		writeStoreError(w, err, "inventory item not found", "failed to update item status")
 		return
 	}
 	st.Audit(r.Context(), "UPDATE", "InventoryItemStatus", id, currentUserID(r))
-	writeJSON(w, http.StatusOK, req)
+	writeJSON(w, http.StatusOK, toItemStatusJSON(saved))
 }
 
 // ListItemMaintenance: GET /api/v2/inventory/items/{id}/maintenance.

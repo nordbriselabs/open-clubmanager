@@ -7,6 +7,11 @@ import (
 	"time"
 )
 
+// itemStatus is a change for SetItemStatus that replaces the whole status.
+func itemStatus(in ItemStatus) func(st *ItemStatus) {
+	return func(st *ItemStatus) { *st = in }
+}
+
 func TestMaintenance(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newTestStore(t)
@@ -30,10 +35,10 @@ func TestMaintenance(t *testing.T) {
 		t.Fatalf("lend ready item: %v", err)
 	}
 
-	if err := s.SetItemStatus(ctx, vest.ID, ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(12), NextDue: date("2026-05-15")}); err != nil {
+	if _, err := s.SetItemStatus(ctx, vest.ID, itemStatus(ItemStatus{Condition: ConditionReady, IntervalMonths: ptr(12), NextDue: date("2026-05-15")})); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetItemStatus(ctx, boat.ID, ItemStatus{Condition: ConditionDamaged, IntervalMonths: ptr(12), NextDue: date("2026-06-20")}); err != nil {
+	if _, err := s.SetItemStatus(ctx, boat.ID, itemStatus(ItemStatus{Condition: ConditionDamaged, IntervalMonths: ptr(12), NextDue: date("2026-06-20")})); err != nil {
 		t.Fatal(err)
 	}
 
@@ -45,7 +50,7 @@ func TestMaintenance(t *testing.T) {
 		t.Errorf("move loan to damaged item: %v, want ErrItemNotReady", err)
 	}
 	// Returning a loan of an item that got damaged meanwhile still works.
-	if err := s.SetItemStatus(ctx, kite.ID, ItemStatus{Condition: ConditionInRepair}); err != nil {
+	if _, err := s.SetItemStatus(ctx, kite.ID, itemStatus(ItemStatus{Condition: ConditionInRepair})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateLoan(ctx, loan.ID, func(in *LoanInput) { in.ReturnedAt = &now }); err != nil {

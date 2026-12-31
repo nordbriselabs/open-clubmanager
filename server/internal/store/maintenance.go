@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"sort"
 	"time"
 
@@ -103,15 +104,12 @@ func (s *Store) MaintenanceStates(ctx context.Context, now time.Time, warnDays i
 	result := []ItemMaintenanceState{}
 	for rows.Next() {
 		var it ItemMaintenanceState
-		var months sql.NullInt64
+		var months any
 		var next, last sql.NullString
 		if err := rows.Scan(&it.ItemID, &it.Name, &it.Category, &it.Location, &it.Condition, &months, &next, &last); err != nil {
 			return nil, err
 		}
-		if months.Valid {
-			v := int(months.Int64)
-			it.IntervalMonths = &v
-		}
+		it.IntervalMonths = readMonths(months)
 		it.NextDue, it.LastMaintenance = nullTime(next), nullTime(last)
 		it.Due = dueState(it.ItemStatus, now, warnDays)
 		result = append(result, it)
@@ -121,6 +119,18 @@ func (s *Store) MaintenanceStates(ctx context.Context, now time.Time, warnDays i
 	}
 	sortMaintenanceStates(result)
 	return result, nil
+}
+
+// readMonths reads a stored interval. Another device can send any number or
+// text for it: one that is not a whole number reads as none, so that a single
+// row does not make a whole answer of the API fail.
+func readMonths(stored any) *int {
+	n, ok := stored.(int64)
+	if !ok {
+		return nil
+	}
+	v := int(n)
+	return &v
 }
 
 func dueState(st ItemStatus, now time.Time, warnDays int) string {
@@ -154,22 +164,59 @@ func sortMaintenanceStates(list []ItemMaintenanceState) {
 	})
 }
 
-// SetItemStatus replaces the condition and schedule of a live item. No next
-// date keeps one that cannot be read (keepUnreadableDates).
-func (s *Store) SetItemStatus(ctx context.Context, itemID string, in ItemStatus) error {
-	return s.inWriteTx(ctx, func(w *writer) error {
+// SetItemStatus changes the condition and schedule of a live item and returns
+// them as stored. change gets the stored status, read in the transaction that
+// writes it, so a field it leaves alone keeps its value; it must not use the
+// store. An item without a stored status is ready and has no schedule. A next
+// date that cannot be read is nil for change and stays unless it sets a new one.
+// An interval that cannot be read is 0 for change and nil in the result; it
+// stays unless change sets another one or nil.
+func (s *Store) SetItemStatus(ctx context.Context, itemID string, change func(st *ItemStatus)) (ItemStatus, error) {
+	var st ItemStatus
+	err := s.inWriteTx(ctx, func(w *writer) error {
 		if err := requireLiveItem(w, itemID); err != nil {
 			return err
 		}
-		set := row{
-			"condition": in.Condition, "interval_months": intArg(in.IntervalMonths),
-			"next_due_date": timeArg(in.NextDue), "deleted_at": nil,
-		}
-		if err := keepStoredDates(w, "inventory_item_status", "item_id", itemID, set, "next_due_date"); err != nil {
+		var months any
+		var next sql.NullString
+		err := w.QueryRowContext(ctx, `SELECT condition, interval_months, next_due_date FROM inventory_item_status
+			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&st.Condition, &months, &next)
+		found := err == nil
+		switch {
+		case err == sql.ErrNoRows:
+			st.Condition = ConditionReady
+		case err != nil:
 			return err
+		}
+		st.IntervalMonths, st.NextDue = readMonths(months), nullTime(next)
+		unreadable := new(int) // tells an interval left alone from a cleared one
+		if months != nil && st.IntervalMonths == nil {
+			st.IntervalMonths = unreadable
+		}
+
+		stored := itemStatusColumns(st)
+		change(&st)
+		set := itemStatusColumns(st)
+		if st.IntervalMonths == unreadable {
+			st.IntervalMonths = nil
+		}
+		if maps.Equal(set, stored) {
+			return nil
+		}
+		if found {
+			// Only what change changed: an unreadable date or one stored in
+			// another form is not written back.
+			maps.DeleteFunc(set, func(col string, v any) bool { return v == stored[col] })
+		} else {
+			set["deleted_at"] = nil // the row may be deleted
 		}
 		return w.upsert("inventory_item_status", row{"item_id": itemID}, set)
 	})
+	return st, err
+}
+
+func itemStatusColumns(st ItemStatus) row {
+	return row{"condition": st.Condition, "interval_months": intArg(st.IntervalMonths), "next_due_date": timeArg(st.NextDue)}
 }
 
 func requireLiveItem(w *writer, itemID string) error {
@@ -247,9 +294,9 @@ func (s *Store) RecordMaintenance(ctx context.Context, itemID string, in Mainten
 		}
 
 		var condition string
-		var months sql.NullInt64
+		var stored any
 		err := w.QueryRowContext(w.ctx, `SELECT condition, interval_months FROM inventory_item_status
-			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&condition, &months)
+			WHERE item_id = ? AND deleted_at IS NULL`, itemID).Scan(&condition, &stored)
 		switch {
 		case err == sql.ErrNoRows:
 			condition = ConditionReady
@@ -262,8 +309,8 @@ func (s *Store) RecordMaintenance(ctx context.Context, itemID string, in Mainten
 		} else if err == sql.ErrNoRows {
 			set["condition"] = condition
 		}
-		if months.Valid {
-			next := in.Date.AddDate(0, int(months.Int64), 0)
+		if months := readMonths(stored); months != nil {
+			next := in.Date.AddDate(0, *months, 0)
 			if err := checkDates(dateInput{"date", &next}); err != nil {
 				return err
 			}

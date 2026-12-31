@@ -31,6 +31,8 @@ For equipment that must be inspected regularly (life jackets, climbing ropes, fi
 - **Interval (months):** how often it must be inspected
 - **Next inspection:** moves forward by the interval automatically after each recorded inspection
 
+Saving changes only the fields you edited.
+
 **Record inspection / maintenance** documents the date, who did it, cost, a note and the condition afterwards. Tick the box to book the cost directly as an **expense in the cash book**.
 
 In the list, a badge shows the inspection status: **On schedule**, **Due soon** or **Overdue**. Due inspections also appear on the [overview](dashboard.md).

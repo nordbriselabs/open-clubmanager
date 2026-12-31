@@ -48,8 +48,17 @@ export async function fetchMaintenanceStates(warnDays = 30): Promise<Maintenance
     return (await api.get<MaintenanceState[]>('/inventory/maintenance', { params: { warnDays } })).data;
 }
 
-export async function setItemStatus(itemId: string, status: ItemStatus): Promise<void> {
-    await api.put(`/inventory/items/${encodeURIComponent(itemId)}/status`, status);
+/** The writable status of an item; null means no interval or no next date. */
+export interface ItemStatusInput {
+    condition: ItemCondition;
+    intervalMonths: number | null;
+    /** YYYY-MM-DD */
+    nextDue: string | null;
+}
+
+/** Changes the fields in status, keeps every other one and returns the stored status. null clears a field. */
+export async function setItemStatus(itemId: string, status: Partial<ItemStatusInput>): Promise<ItemStatus> {
+    return (await api.put<ItemStatus>(`/inventory/items/${encodeURIComponent(itemId)}/status`, status)).data;
 }
 
 export async function fetchItemMaintenance(itemId: string): Promise<Maintenance[]> {
