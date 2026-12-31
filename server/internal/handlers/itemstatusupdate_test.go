@@ -107,7 +107,7 @@ func TestItemStatusUpdateWithoutStoredStatus(t *testing.T) {
 		t.Errorf("{}: row is %s, want none", got)
 	}
 	b.put(jsonObject{"nextDue": "2024-05-06"}, jsonObject{"condition": "ready", "nextDue": "2024-05-06"},
-		map[string]any{"item_id": b.item, "condition": "ready", "next_due_date": "2024-05-06T00:00:00.000Z"})
+		map[string]any{"item_id": b.item, "next_due_date": "2024-05-06T00:00:00.000Z"})
 
 	b.exec(`UPDATE inventory_item_status SET condition = 'damaged', deleted_at = '2024-05-07T00:00:00.000Z'`)
 	before := b.row()
@@ -117,6 +117,24 @@ func TestItemStatusUpdateWithoutStoredStatus(t *testing.T) {
 	}
 	b.put(jsonObject{"intervalMonths": 12}, jsonObject{"condition": "ready", "intervalMonths": 12.0},
 		map[string]any{"condition": "ready", "interval_months": 12.0, "next_due_date": nil, "deleted_at": nil})
+}
+
+// "Ready" is recorded once somebody chooses it, also for an item that is ready
+// only by default, and not a second time.
+func TestItemStatusUpdateWithChosenReady(t *testing.T) {
+	ready := jsonObject{"condition": "ready"}
+	t.Run("no stored status", func(t *testing.T) {
+		b := newItemStatusAPI(t)
+		b.put(ready, ready, map[string]any{"item_id": b.item, "condition": "ready"})
+		b.put(ready, ready)
+	})
+	t.Run("status without a condition", func(t *testing.T) {
+		b := newItemStatusAPI(t)
+		b.must(openapi.ADMIN, http.MethodPut, b.path, jsonObject{"intervalMonths": 12})
+		both := jsonObject{"condition": "ready", "intervalMonths": 12.0}
+		b.put(ready, both, map[string]any{"condition": "ready"})
+		b.put(ready, both)
+	})
 }
 
 // Values of another device this version cannot read or does not know stay until

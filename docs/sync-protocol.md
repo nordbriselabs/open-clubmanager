@@ -1497,7 +1497,13 @@ An op changes one row. Plaintext JSON:
 | `purge` | Optional. List of columns to erase, or `["*"]`, see [§15.3](#153-erasure-gdpr). Needs the schema version of [§16](#16-schema-evolution) that introduces it. |
 
 Rules:
-- **Insert** is an op whose `set` contains all non-null columns.
+- **Insert** is an op whose `set` contains all non-null columns. Exception: a
+  column with an SQL default MAY be missing if nobody chose its value. The
+  field then has no clock on any device, every device fills in the default
+  ([§13.3](#133-apply) step 3), and a value chosen on another device wins even
+  if it is older. The app omits `condition` of `inventory_item_status` this
+  way. If somebody later chooses the value that equals the default, the op MUST
+  contain it although the stored value does not change.
 - **Update** contains only the changed columns.
 - **Delete** sets `deleted_at` to an ISO-8601 UTC timestamp.
 - **Restore** sets `deleted_at` to `null`.
