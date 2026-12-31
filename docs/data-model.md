@@ -888,7 +888,24 @@ folder `keys` with the device keys stays next to the configured path.
   not delete the empty `-wal` itself: it opens the database, reads and closes it
   (`removeUnusedWAL`). SQLite removes the `-wal` then, but only if no one else
   has the database open, in this or another process. If it stays, it is an
-  `ErrLinkJournal`. If the user chooses the file in use again through a link with
+  `ErrLinkJournal`. Before the journal takes its place, the app also locks the
+  database file, with the bytes SQLite uses for its `EXCLUSIVE` lock
+  (`lockDatabase`), until the file next to the link is renamed. No other program
+  can begin to use the new `-wal` in that time; SQLite tells it that the database
+  is busy. So if the flush or the renaming fails, the new `-wal` and the copy of the
+  database can be removed again without losing changes of anyone. If the `-wal`
+  cannot be removed, both stay, and the next start goes on from there. They also
+  stay if the journal next to the link is gone or the database file was replaced
+  meanwhile (`journalUnneeded`). A start that finds the `-wal` already in place
+  locks only the byte that keeps out other take-overs (`lockTakeOver`) and then
+  looks again whether it is still there. Another program that has the database open
+  does not stop it. The journal is also not taken over if the database file is
+  read-only or its file system has no locks. **Not
+  covered:** if the app is killed or the power fails in that time, or the `-wal`
+  cannot be removed, another program can open and change the database before the
+  next start. Then nothing is deleted, but the journal next to the link no longer
+  fits, and every start is an `ErrLinkJournal`.
+  If the user chooses the file in use again through a link with
   a journal next to it, the switch is refused before that
   (`db.CheckLinkJournal`).
 - **Files of earlier versions next to the link.** They worked next to the link

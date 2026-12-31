@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,10 +70,19 @@ type holder struct {
 	end   func(t *testing.T) // ends without closing the database, if it can
 }
 
-func holdInOtherProcess(t *testing.T, path string) holder {
+// otherProcess is a test of this package that runs as another program.
+type otherProcess struct {
+	in      io.WriteCloser
+	waitFor func(t *testing.T, wants ...string) string // returns which one it said
+	end     func(t *testing.T)                         // ends its input and waits for it
+}
+
+// startOtherProcess runs test in another process, with path in the environment
+// variable env.
+func startOtherProcess(t *testing.T, test, env, path string) otherProcess {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHoldDatabaseOpen$")
-	cmd.Env = append(os.Environ(), holdDatabaseEnv+"="+path)
+	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$")
+	cmd.Env = append(os.Environ(), env+"="+path)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -93,23 +103,17 @@ func holdInOtherProcess(t *testing.T, path string) holder {
 		}
 	})
 	out := bufio.NewScanner(stdout)
-	waitFor := func(t *testing.T, want string) {
-		t.Helper()
-		for out.Scan() {
-			if out.Text() == want {
-				return
-			}
-		}
-		t.Fatalf("the other process ended before %q", want)
-	}
-	waitFor(t, "open")
-	return holder{
-		write: func(t *testing.T) {
+	return otherProcess{
+		in: in,
+		waitFor: func(t *testing.T, wants ...string) string {
 			t.Helper()
-			if _, err := io.WriteString(in, "write\n"); err != nil {
-				t.Fatal(err)
+			for out.Scan() {
+				if slices.Contains(wants, out.Text()) {
+					return out.Text()
+				}
 			}
-			waitFor(t, "written")
+			t.Fatalf("the other process ended before %q", wants)
+			return ""
 		},
 		end: func(t *testing.T) {
 			t.Helper()
@@ -119,6 +123,22 @@ func holdInOtherProcess(t *testing.T, path string) holder {
 				t.Fatal(err)
 			}
 		},
+	}
+}
+
+func holdInOtherProcess(t *testing.T, path string) holder {
+	t.Helper()
+	p := startOtherProcess(t, "TestHoldDatabaseOpen", holdDatabaseEnv, path)
+	p.waitFor(t, "open")
+	return holder{
+		write: func(t *testing.T) {
+			t.Helper()
+			if _, err := io.WriteString(p.in, "write\n"); err != nil {
+				t.Fatal(err)
+			}
+			p.waitFor(t, "written")
+		},
+		end: p.end,
 	}
 }
 
