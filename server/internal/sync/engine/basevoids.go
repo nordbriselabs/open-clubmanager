@@ -41,8 +41,8 @@ func (e *Engine) foundVoid(device string, s db.Scope, seq uint64) {
 // device's own base covers and that are not recorded yet. Only what the hash
 // chain links to the frontiers of the base counts: another snapshot may name
 // another segment at the same seq. Own streams are left to settleOwn. What
-// cannot be decided now, because a file cannot be read or the accepted ACL
-// changed, is looked at again the next time.
+// cannot be decided now, because a file is missing or cannot be read or the
+// accepted ACL changed, is looked at again the next time.
 func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s db.Scope) error {
 	if len(e.found[s]) == 0 {
 		return nil
@@ -55,10 +55,8 @@ func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s 
 	if err != nil {
 		return err
 	}
-	failedBefore := e.readFailed
-	defer func() { e.readFailed = e.readFailed || failedBefore }()
 	voids := map[string][]voidSegment{}
-	var unread []string // devices with a file below the base that is there but not readable now
+	var known []string // devices whose stream below the base could be read in full
 	for d, seqs := range e.found[s] {
 		fr := streams[d]
 		unknown := func(seq uint64) bool {
@@ -68,7 +66,6 @@ func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s 
 			delete(e.found[s], d)
 			continue
 		}
-		e.readFailed = false
 		c, err := e.checkStream(ctx, chain, s, d, fr.Seq, frontierHash(fr), 0, nil)
 		if err != nil {
 			return err
@@ -76,36 +73,36 @@ func (e *Engine) rememberBaseVoids(ctx context.Context, chain []*acl.Version, s 
 		if len(c.voids) > 0 {
 			voids[d] = c.voids
 		}
-		if e.readFailed {
-			unread = append(unread, d)
-		} else if len(c.voids) == 0 {
-			delete(e.found[s], d)
+		if c.known {
+			known = append(known, d)
 		}
 	}
-	if len(voids) == 0 {
-		return nil
-	}
-	saved := false
-	if err := e.inTx(ctx, func(tx *sql.Tx) error {
-		if ok, err := onHead(ctx, tx, chain[len(chain)-1].Hash()); err != nil || !ok {
-			return err
-		}
-		for _, d := range slices.Sorted(maps.Keys(voids)) {
-			if err := addRuns(ctx, tx, d, s, voids[d]); err != nil {
+	if len(voids) > 0 {
+		saved := false
+		if err := e.inTx(ctx, func(tx *sql.Tx) error {
+			if ok, err := onHead(ctx, tx, chain[len(chain)-1].Hash()); err != nil || !ok {
 				return err
 			}
+			for _, d := range slices.Sorted(maps.Keys(voids)) {
+				if err := addRuns(ctx, tx, d, s, voids[d]); err != nil {
+					return err
+				}
+			}
+			saved = true
+			return nil
+		}); err != nil || !saved {
+			return err
 		}
-		saved = true
-		return nil
-	}); err != nil || !saved {
-		return err
-	}
-	for d := range voids {
-		if !slices.Contains(unread, d) {
-			delete(e.found[s], d)
+		if err := e.explainVoids(ctx, chain); err != nil {
+			return err
 		}
 	}
-	return e.explainVoids(ctx, chain)
+	// Of the others the find stays until the chain down to it can be read, or
+	// until it is recorded.
+	for _, d := range known {
+		delete(e.found[s], d)
+	}
+	return nil
 }
 
 // baseStreams returns the frontiers of the snapshot scope s started from, or

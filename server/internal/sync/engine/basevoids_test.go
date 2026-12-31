@@ -150,9 +150,22 @@ func TestBaseVoidRebuild(t *testing.T) {
 		{"known fork", func(_ *testing.T, e *node) {
 			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) SELECT 'lost', version, body, sig, '2026-12-01' FROM sync_acl WHERE version = 2`)
 		}, true},
+		// It never left a branch, so the restore alone makes no difference.
+		{"known fork, then a restore", func(t *testing.T, e *node) {
+			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) SELECT 'lost', version, body, sig, '2026-12-01' FROM sync_acl WHERE version = 2`)
+			backup := filepath.Join(t.TempDir(), "backup.db")
+			e.exec(`VACUUM INTO ?`, backup)
+			if reason := e.restoreBackup(backup); reason != "" {
+				t.Fatal(reason)
+			}
+			if got := e.rows(`SELECT COALESCE(accepted, 'none') AS accepted FROM sync_scopes WHERE scope = ?`, core); got != "accepted=none \n" {
+				t.Fatalf("after the restore: %s", got)
+			}
+		}, true},
 		// Left since it was accepted: the base has to be checked anew.
 		{"branch left", func(_ *testing.T, e *node) {
-			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) SELECT 'lost', version, body, sig, '2026-12-01' FROM sync_acl WHERE version = 2`)
+			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at, recheck)
+				SELECT 'lost', version, body, sig, '2026-12-01', '2026-12-01', 'done' FROM sync_acl WHERE version = 2`)
 			e.exec(`UPDATE sync_scopes SET accepted = NULL`)
 		}, false},
 		// Nobody but the approving device ever vouched for it, as before.

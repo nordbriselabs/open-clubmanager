@@ -59,6 +59,10 @@ type ReplayResult struct {
 	FloorConflicts []FloorConflict
 	// voids are the verified void segments the replay passed over.
 	voids []*checked
+	// differs, with ReplayVoidUnproven: a replay yielded another state than C,
+	// from an S0 that may hold effects of void segments itself or that nobody
+	// vouches for any more.
+	differs bool
 	// ownBase: S0 is the snapshot this device itself started from, taken by
 	// the rules of replayFromOwnBase.
 	ownBase bool
@@ -112,7 +116,8 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 	case ReplayEqual, ReplayDifferent, ReplaySegmentInvalid:
 		return proof, nil
 	}
-	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids}, nil
+	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids,
+		differs: res.Verdict == ReplayDifferent || proof.differs}, nil
 }
 
 // replayFrom makes one replay for compareReplayFrom. With proof set, only a
@@ -204,7 +209,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	if diff != nil && s0.authorGone {
 		// Not enough to call c invalid: nobody vouches for S0 any more.
-		res.Verdict = ReplayVoidUnproven
+		res.Verdict, res.differs = ReplayVoidUnproven, true
 		return res, nil
 	}
 	if diff != nil {

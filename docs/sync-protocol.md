@@ -2078,16 +2078,34 @@ prevents duplicates whenever it can see them.
     [§8.3](#83-concurrent-acl-edits). After a change of branch the record is
     judged again there. From then on the device treats the segment as known
     everywhere, so it also vouches for no snapshot of its own that rests on it
-    (next point) and writes or pins one only with a proof by replay; its sync
-    goes on.
+    ("Own snapshots") and writes or pins one only with a proof by replay; its
+    sync goes on.
+    **Limit:** while the snapshot file of the base, or a segment file between
+    its frontier and the void segment, is missing or half synced, the chain
+    cannot be followed. The find is then kept in memory only and recorded once
+    the files are back. If the app is restarted before that and the void
+    segment's file is gone by then, it is forgotten.
   - **Rebuild from the own base.** A rebuild ([§17.4](#174-revoking-a-device))
     may use the snapshot the device already started from also if it covers a
-    recorded void segment and no replay is possible, unless only the approving
-    device ever vouched for it, or the device left a branch of the ACL since it
-    accepted it and the snapshot names a version at or after the fork. All
-    other checks apply. Its effects are in the device's state already, and
-    otherwise the record alone could keep the scope from ever being rebuilt.
-    The base stays no S0.
+    recorded void segment and no replay proves it, but only if no other base is
+    usable: the device first tries every snapshot of the scope under the
+    ordinary rules, including the segments that close the gap to what it already
+    verified. A rebuild from another base removes an unauthorised effect the own
+    base may hold; one from the own base keeps it. Its effects are in the
+    device's state already, and otherwise the record alone could keep the scope
+    from ever being rebuilt. If the checkpoint pins the own base, no other one
+    may replace it for being not checkable
+    ([ADR 0005](adr/0005-enrollment-checkpoint.md), section 7), so it is used directly.
+    All other checks apply, and the base stays no S0. The exception does not hold
+    - if a replay yields another state, for a scope of the checkpoint also one
+      from a snapshot that proves nothing itself;
+    - if only the approving device ever vouched for the base;
+    - if the base names a version at or after a known fork, unless the device
+      accepted it since it last left a branch of the ACL, or never left one. A
+      restore forgets when it accepted the base;
+    - if the author of the base was revoked or may not write the scope any more.
+      No rebuild uses such a snapshot, so without another base the scope stays
+      incomplete.
   - **Own snapshots.** A device records the snapshots it writes from a
     *settled* state with path and hash (`sync_own_snapshots`), in the
     transaction that queues the file. It uses them without a replay; all other
