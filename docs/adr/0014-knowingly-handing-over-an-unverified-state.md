@@ -549,7 +549,8 @@ It may also be completely correct. The app cannot tell, and says that.
   reached. That takes a vanished file, or an author removed between approval and first
   sync, and is rare. With the anchor and all segments there the mark goes by itself.
   Otherwise the device carries it until the pinned file is back and usable, with the
-  segments after it, or until it is invited again. A right to read that is taken away and given back costs nothing.
+  segments after it, or until it is invited again. A right to read that is taken away and
+  given back costs nothing.
 - **Joins with `kind: "streams"` mostly pay for good.** Nothing was pinned because the
   folder held no valid snapshot at the approval, so no valid anchor either. Unless that
   one comes back or its author becomes an admin again, only a new invitation helps, once
