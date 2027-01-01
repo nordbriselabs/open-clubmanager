@@ -2,6 +2,7 @@ package hlc
 
 import (
 	"sort"
+	"sync"
 	"testing"
 	"time"
 )
@@ -91,14 +92,119 @@ func TestLocalTicks(t *testing.T) {
 	}
 }
 
-func TestCounterOverflowWaitsForNextMillisecond(t *testing.T) {
-	f := &fakeTime{ms: 1000}
-	c := f.clock(Timestamp{MS: 1000, Counter: maxCounter})
-	if got := c.Now(); got != (Timestamp{MS: 1001}) {
-		t.Errorf("after overflow = %v", got)
+// A full counter raises the millisecond; the clock does not wait for the wall
+// clock to get there, which could take up to MaxDrift (issue #968).
+func TestCounterOverflowRaisesMillisecond(t *testing.T) {
+	const wall = 1_000_000
+	limit := uint64(wall + MaxDrift.Milliseconds())
+	for _, ahead := range []uint64{wall, wall + 1, limit} {
+		f := &fakeTime{ms: wall}
+		c := f.clock(Timestamp{})
+		if !c.Observe(Timestamp{MS: ahead, Counter: maxCounter}) {
+			t.Fatalf("%d within the drift not followed", ahead)
+		}
+		if got := c.Now(); got != (Timestamp{MS: ahead + 1}) {
+			t.Errorf("after overflow at %d = %v", ahead, got)
+		}
+		if got := c.Now(); got != (Timestamp{MS: ahead + 1, Counter: 1}) {
+			t.Errorf("second tick after overflow at %d = %v", ahead, got)
+		}
+		if f.ms != wall {
+			t.Errorf("clock waited %d ms at %d", f.ms-wall, ahead)
+		}
 	}
-	if f.ms != 1001 {
-		t.Errorf("clock did not wait: ms = %d", f.ms)
+}
+
+// Values rise strictly over several overflows with the wall clock standing
+// still, also if the clock is set up again from its stored form each time
+// around the overflow, as after a restart.
+func TestStrictlyIncreasingOverOverflowAndRestart(t *testing.T) {
+	f := &fakeTime{ms: 1000}
+	c := f.clock(Timestamp{MS: 5000, Counter: maxCounter - 2})
+	prev := c.Last()
+	for i := range 3*(maxCounter+1) + 10 {
+		if prev.Counter >= maxCounter-1 || prev.Counter <= 1 {
+			stored, err := Parse(prev.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c = f.clock(stored)
+		}
+		got := c.Now()
+		if got.Compare(prev) <= 0 || got.String() <= prev.String() {
+			t.Fatalf("tick %d: %v after %v", i, got, prev)
+		}
+		prev = got
+	}
+	if prev.MS != 5004 || f.ms != 1000 {
+		t.Errorf("ended at %v, wall clock %d", prev, f.ms)
+	}
+	// Once the wall clock is ahead again, the clock follows it.
+	f.ms = 5005
+	if got := c.Now(); got != (Timestamp{MS: 5005}) {
+		t.Errorf("wall clock ahead again = %v", got)
+	}
+}
+
+// Concurrent callers never get the same value, also over an overflow.
+func TestConcurrentTicksOverOverflow(t *testing.T) {
+	const callers, ticks = 8, 200
+	f := &fakeTime{ms: 1000}
+	c := f.clock(Timestamp{MS: 5000, Counter: maxCounter - callers*ticks/2})
+	got := make([][]Timestamp, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range ticks {
+				got[i] = append(got[i], c.Now())
+			}
+		}()
+	}
+	wg.Wait()
+	seen := map[Timestamp]bool{}
+	for _, own := range got {
+		for i, ts := range own {
+			if seen[ts] {
+				t.Fatalf("%v handed out twice", ts)
+			}
+			seen[ts] = true
+			if i > 0 && ts.Compare(own[i-1]) <= 0 {
+				t.Fatalf("%v after %v", ts, own[i-1])
+			}
+		}
+	}
+	if c.Last().MS != 5001 {
+		t.Errorf("no overflow: last = %v", c.Last())
+	}
+}
+
+// Another device cannot push the clock past MaxDrift step by step: each value
+// it sends is measured against the wall clock, not against the raised clock.
+// Only the overflow itself leads beyond, by one millisecond.
+func TestOverflowDoesNotAddUpBeyondDrift(t *testing.T) {
+	f := &fakeTime{ms: 1_000_000}
+	a, b := f.clock(Timestamp{}), f.clock(Timestamp{})
+	for range 100 {
+		limit := uint64(f.ms + MaxDrift.Milliseconds())
+		// Several rounds in the same millisecond: the limit, and then always a
+		// full counter on what the devices themselves have reached.
+		for range 5 {
+			a.Observe(Timestamp{MS: limit, Counter: maxCounter})
+			b.Observe(Timestamp{MS: limit, Counter: maxCounter})
+			b.Observe(a.Now())
+			a.Observe(b.Now())
+			for _, c := range []*Clock{a, b} {
+				if last := c.Last(); last.MS != limit+1 {
+					t.Fatalf("clock at %v, want 1 ms beyond the limit %d", last, limit)
+				}
+				if c.Observe(Timestamp{MS: limit + 1, Counter: maxCounter}) {
+					t.Fatal("followed a value beyond the limit")
+				}
+			}
+		}
+		f.ms++
 	}
 }
 
