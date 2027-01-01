@@ -80,7 +80,8 @@ read in the order `position`, then `id`. Positions need not be consecutive:
 deleting an item tombstones it and leaves the others alone, a reorder writes
 1..n and only the positions that change. Two devices reordering at the same
 time may leave equal positions; the id then decides, the same on every
-device.
+device. A new item gets the highest position plus 1; a stored position that is
+not an integer from 0 to 2147483647 counts as 0 for this and is left as it is.
 
 Writing an event with category `assembly` creates its `assemblies` row (with
 `notice_days`, `voting_min_age`, `quorum_kind` and `quorum_value` in the
