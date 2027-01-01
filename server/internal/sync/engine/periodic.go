@@ -85,7 +85,8 @@ type markRef struct{ table, pk string }
 // names). It runs only from a state that is derived from verified stream
 // prefixes alone: no file of this device waits for upload (its frontier
 // segments are in the folder), the scope's starting state is present, its
-// rebuild is not pending, it is complete (floors reached), no stream of it
+// rebuild is not pending, its base is not due to be checked (which rep.Incomplete
+// lacks if replaceBases failed), it is complete (floors reached), no stream of it
 // waits or is quarantined for another reason than a segment of a lost branch
 // of the ACL (streamsStop), and its outbox is empty (writePeriodic). A sync
 // blocked after a restore never gets here. The scopes written are added to
@@ -93,8 +94,12 @@ type markRef struct{ table, pk string }
 func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
+	unchecked, err := DueBaseScopes(ctx, e.DB)
+	if err != nil {
+		return err
+	}
 	for _, s := range readable(head, self) {
-		if slices.Contains(rep.Incomplete, s) {
+		if slices.Contains(rep.Incomplete, s) || slices.Contains(unchecked, s) {
 			continue
 		}
 		key, err := e.snapshotKey(ctx, chain, s, len(rep.Snapshots) > 0)
