@@ -57,6 +57,9 @@ type base struct {
 	// stillDue: it is this device's own base, which was due to be checked and could
 	// not be. It stays so (onlyDueBaseVouches, staysDue).
 	stillDue bool
+	// branches is the branchState it was judged with. If that has changed when it is
+	// loaded, it is due to be checked.
+	branches string
 }
 
 // snapUse says what examineSnapshot checks a snapshot for. The zero value is
@@ -206,7 +209,7 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 	}
 	behind := gapClosed
 	for _, c := range cands {
-		raw, err := e.Tr.Get(ctx, c.path)
+		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
@@ -394,9 +397,13 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, covered, rests); err != nil {
 		return err
 	}
+	now, err := branchState(ctx, tx)
+	if err != nil {
+		return err
+	}
 	// Until pull went through its streams: the positions of the base may lie
 	// behind the folder (club.Club.Revoke).
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1, base_due = ? WHERE scope = ?`, b.stillDue, s); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1, base_due = ? WHERE scope = ?`, b.stillDue || b.branches != now, s); err != nil {
 		return err
 	}
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
@@ -467,7 +474,7 @@ func (e *Engine) withOwnBase(ctx context.Context, s db.Scope, cands []snapshotFi
 // snapshotFiles lists the snapshot files of scope s, oldest first (by HLC,
 // then path).
 func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile, error) {
-	files, err := e.Tr.List(ctx, "snapshots/"+string(s)+"/")
+	files, err := e.list(ctx, "snapshots/"+string(s)+"/")
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +656,7 @@ func (e *Engine) otherSegment(ctx context.Context, d string, s db.Scope, fr segm
 	if fr.Seq == 0 {
 		return false, nil
 	}
-	raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, s, fr.Seq))
+	raw, err := e.get(ctx, layout.SegmentPath(d, s, fr.Seq))
 	if errors.Is(err, transport.ErrNotExist) {
 		return false, nil
 	}
@@ -815,12 +822,18 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			if err := saveJudged(ctx, tx, judged); err != nil {
 				return err
 			}
-			if err := settleBases(ctx, tx, rechecked); err != nil {
+			if err := settleBases(ctx, tx, rechecked, lost.state); err != nil {
 				return err
 			}
 			return settleBranches(ctx, tx, rechecked, lost.due)
 		})
 	}
+	// Only recheckBases asks for the rebuild. If a file cannot be read now, the scopes
+	// wait as without a base, and the sync goes on. For any other reason it ends.
+	onlyBases := !due && !slices.ContainsFunc(affected, func(s db.Scope) bool {
+		_, revoked := found[s]
+		return revoked || !stored[s].branch || stored[s].unchecked
+	})
 	bases := map[db.Scope]*base{}
 	// How each scope starts is reported only once the rebuild happened; if
 	// it does not, only the scope without a base is reported.
@@ -832,6 +845,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		// segments after it are compacted; and for every scope never one
 		// that falls behind its floors or the streams this device verified.
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
+		if onlyBases && unreadable(ctx, err) {
+			return e.keepPending(ctx, scopes, rechecked, found, stored, StartNoBase, false, rep)
+		}
 		if err != nil {
 			return err
 		}
@@ -907,7 +923,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return err
 		}
 		passed := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return bases[s] != nil && bases[s].stillDue })
-		if err := settleBases(ctx, tx, passed); err != nil {
+		if err := settleBases(ctx, tx, passed, lost.state); err != nil {
 			return err
 		}
 		return settleBranches(ctx, tx, rechecked, lost.due)

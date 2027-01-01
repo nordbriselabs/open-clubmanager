@@ -757,16 +757,20 @@ In detail (issue #497):
       base nothing is reset: it is kept in `sync_rebuild_pending`, without new
       segments, and tried again on every sync.
     - *Not decidable* (no replay is possible, or the file of the snapshot is
-      missing): that is no sign of a fault, and anybody with access to the folder
-      can cause it. The scope goes on receiving. It is rebuilt if another usable
-      base is there; until then it is reported incomplete, stays due, and is tried
-      again on every sync. Meanwhile the device vouches for no snapshot, its own
-      included, that may lack changes its base covers, and writes none of the
-      scope; one it owes is written once the base passed. A snapshot that already
-      waited for upload when the scope became due still goes up, and is judged like
-      any other in the folder. An approval that would need a new one fails
-      ([§8.4](#84-rollback-protection)): the base may also hold effects of void
-      or invalid segments that no file shows any more.
+      missing, or that file or another one the check needs cannot be read now, for
+      example because access to a network drive is denied): that is no sign of a fault,
+      and anybody with access to the folder can cause it. What the device stored about
+      the positions the snapshot covers counts only while its file is missing or
+      unreadable, otherwise the header decides *(both since #936)*. The scope goes on
+      receiving. It is rebuilt if another usable base is there; until then it is
+      reported incomplete, stays due, and is tried again on every sync. If the search
+      for that base meets a file that cannot be read now, it waits for the next sync.
+      Meanwhile the device vouches for no snapshot, its own included, that may lack
+      changes its base covers, and writes none of the scope; one it owes is written once
+      the base passed. A snapshot that already waited for upload when the scope became
+      due still goes up, and is judged like any other in the folder. An approval that
+      would need a new one fails ([§8.4](#84-rollback-protection)): the base may also
+      hold effects of void or invalid segments that no file shows any more.
     - *What such a base proves* *(added with #938, local only)*: nothing about
       another snapshot. The positions it covers came from its header, and later
       ones in these streams build on them; if it is not known what it covers, that
@@ -797,7 +801,11 @@ In detail (issue #497):
 
       Nor is a snapshot checkable, whatever the device could write, if it covers a
       segment that was recorded as invalid below the base and whose stream cannot be
-      read in full now *(added with #939)*.
+      read in full now *(added with #939)*. This does not apply to a snapshot that names
+      a version before the first known fork: by its header it does not stem from a lost
+      branch (one dated back is a limit named above), so the device judges it as if it
+      knew none, by the segments at its frontiers and without reading those below. An
+      invalid one below it then goes unnoticed, as on any other device.
 
       A missing file alone is no suspicion: if the device could write on both
       branches alike, the snapshot is used. The rule also holds for the device's own
@@ -807,7 +815,9 @@ In detail (issue #497):
 
     In both cases changes of the device itself are still sent. A scope stops being
     due only when its snapshot passed or in the transaction that rebuilds it from
-    another one, so an interruption repeats the check. A scope the device may not
+    another one, so an interruption repeats the check. If the device stores another lost
+    version while the check or the rebuild runs, the scope stays or becomes due: it was
+    judged without that version *(since #936)*. A scope the device may not
     read is checked once it may again. Every restore makes the check due again if
     either database knows a lost version. Without one nothing is checked.
     A device that learns of a lost version later checks its bases again then ("Known
@@ -825,13 +835,18 @@ In detail (issue #497):
     snapshot names, a known lost version with the number of that change left it the
     right, and the file of a segment the device wrote before is missing. From the
     files that is the same as a segment of the lost branch. The scope waits until the
-    file is back, as below. A scope that is not
-    decidable may stay incomplete although it lacks nothing. If the file of a
-    segment that may be void never comes back, a device that started from such a
-    base stays affected, also when another admin device writes a good snapshot:
-    that one does not reach the segment, and taking it could discard changes. It
-    goes on receiving and sending. An admin device that is not affected can admit
-    devices. If all are affected, the recovery kit on a fresh device gives one that
+    file is back, as below. Nor does a base that covers segments pass without its file,
+    also on an honest device that joined after the fork and then learns of a harmless
+    lost version: which segments and which version the snapshot names is known for
+    certain only from its header, and letting it pass on the stored positions alone
+    would end the check for good on what may be wrong. Until the file or another usable
+    base is there, the scope is incomplete, and the device cannot approve others if it
+    would have to vouch for the scope itself. A scope that is not decidable may stay
+    incomplete although it lacks nothing. If the file of a segment that may be void
+    never comes back, a device that started from such a base stays affected, also when
+    another admin device writes a good snapshot: that one does not reach the segment,
+    and taking it could discard changes. It goes on receiving and sending. An admin
+    device that is not affected can admit devices. If all are affected, the recovery kit on a fresh device gives one that
     never saw the state, but only as long as the folder holds a snapshot that covers
     no such segment, normally the first one of the club, and every other segment
     after it. Without that, approvals stay blocked until an admin can take over such
@@ -2407,8 +2422,11 @@ prevents duplicates whenever it can see them.
     the base it judges again, so after a change of branch a segment that counts
     there, or is void, is no longer recorded as invalid. While a file is missing,
     or the segment names an ACL version above the head, the record stays. It
-    decides about S0 only: receiving, rebuilding and the device's own snapshots go
-    on as without it. The limit named for void segments holds here too.
+    decides about S0, and while the base is due to be checked and the stream cannot be
+    read in full also about two more things ([§8.3](#83-concurrent-acl-edits), "Bases
+    from before the rule"): the base stays due, and other snapshots that cover the
+    segment are not checkable. Otherwise receiving, rebuilding and the device's own
+    snapshots go on as without it. The limit named for void segments holds here too.
     **Limit:** a snapshot the device writes itself after the find has another
     hash, so the record does not apply to it.
   - **Rebuild from the own base.** A rebuild ([§17.4](#174-revoking-a-device))
@@ -3986,7 +4004,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): every valid competing or lost version this device saw, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)); whether the device owes a snapshot of the scope, and the HLC of the last one it owed and wrote, from which on its own ones count, kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
+| `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. While that snapshot is due to be checked, a row also keeps it due and other snapshots over the segment not checkable, as long as the stream cannot be read in full ([§8.3](#83-concurrent-acl-edits)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, which ACL version that snapshot names ([§8.3](#83-concurrent-acl-edits)), and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_scope_marks` | Per scope: whether its state counts as not verified and for which of two reasons, an unverified handover or another base than one the checkpoint vouches for; and whether all its floors were reached once since it started, at the end of a sync with no rebuild pending. A rebuild keeps both. A restore takes the mark from the backup, and the second only if both databases say so ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5). **Not used yet:** no device sets a mark or decides by it |
 | `sync_pinned_types` | Per snapshot file named by the enrollment checkpoint, by its hash: whether it is an ordinary or an unverified one ([§15.1](#151-snapshots)), recorded when the device first reads bytes with that hash, also if it does not use the file. Not known without a row. Kept from both databases by a restore ([§8.4](#84-rollback-protection)). Not used yet either |

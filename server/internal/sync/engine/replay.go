@@ -171,7 +171,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 				res.Verdict = ReplaySegmentMissing
 				return res, nil
 			}
-			raw, err := e.Tr.Get(ctx, path)
+			raw, err := e.get(ctx, path)
 			if errors.Is(err, transport.ErrNotExist) {
 				res.Verdict = ReplaySegmentMissing
 				return res, nil
@@ -250,7 +250,7 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 		if cand.path == c.path || (older && cand.en.HLC >= c.hdr.HLC) {
 			continue
 		}
-		raw, err := e.Tr.Get(ctx, cand.path)
+		raw, err := e.get(ctx, cand.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}

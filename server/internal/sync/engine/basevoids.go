@@ -22,7 +22,9 @@ import (
 // with it and with every new ACL version. So the find is recorded (§15.1, ADR
 // 0010 section 4): a void segment in sync_void_runs like one that pull passes
 // over, an invalid one in sync_base_invalid (migration 64), as no stream passes
-// over it. The latter has no other effect than on the base as S0.
+// over it. While the stream cannot be read in full, the latter also keeps a base that
+// is due to be checked due (suspectBase), and other snapshots that cover the segment
+// unchecked as long as it is (onlyDueBaseVouches). It has no effect on streams.
 
 // find is what a check found about a segment that may lie below the base.
 type find int

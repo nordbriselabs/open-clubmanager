@@ -22,10 +22,10 @@ import (
 //   - It lacks nothing and holds nothing that does not count: the mark goes.
 //   - It is shown to lack changes, or to hold such effects: revalidate rebuilds the
 //     scope, or keeps it pending while there is no other base (recheckBases).
-//   - Neither can be shown, for example because a file is gone: that is no sign of a
-//     fault, and anybody with access to the folder can cause it. The scope goes on
-//     receiving, is reported incomplete and keeps the mark. It is rebuilt only if
-//     another base is there (replaceBases).
+//   - Neither can be shown, for example because a file is gone or cannot be read now:
+//     that is no sign of a fault, and anybody with access to the folder can cause it.
+//     The scope goes on receiving, is reported incomplete and keeps the mark. It is
+//     rebuilt only if another base is there (replaceBases).
 //
 // The mark goes only with the verdict or in the transaction of the rebuild, so an
 // interruption repeats the check. While it is set, the device does not vouch for
@@ -93,7 +93,7 @@ func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, lost lo
 			stored[s] = *cause
 		}
 	}
-	if err := e.inTx(ctx, func(tx *sql.Tx) error { return settleBases(ctx, tx, settled) }); err != nil {
+	if err := e.inTx(ctx, func(tx *sql.Tx) error { return settleBases(ctx, tx, settled, lost.state) }); err != nil {
 		return err
 	}
 	if _, core := stored[db.ScopeMembersCore]; core {
@@ -113,24 +113,46 @@ func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, lost lo
 
 // recheckBase checks the base of scope s. cause is set for baseLacks. The author
 // of the base may have lost the right to write it since: that says nothing about
-// its content.
+// its content. A file that cannot be read now, be it that of the base or another one the
+// check needs, is like one that is gone: the base cannot be checked. Errors of the
+// database and the end of ctx are returned.
 func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope) (baseVerdict, *rebuildCause, error) {
+	if lost.from == 0 {
+		return baseFine, nil, nil
+	}
+	verdict, cause, err := e.examineBase(ctx, chain, lost, s)
+	if err != nil {
+		if unreadable(ctx, err) {
+			err = nil
+		}
+		return baseUnknown, nil, err
+	}
+	return verdict, cause, nil
+}
+
+// examineBase does the work of recheckBase. It also returns the errors of the folder.
+func (e *Engine) examineBase(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope) (baseVerdict, *rebuildCause, error) {
 	own, err := e.ownBase(ctx, s)
 	if err != nil {
 		return baseUnknown, nil, err
 	}
-	if lost.from == 0 || own == nil {
+	if own == nil {
 		return baseFine, nil, nil
 	}
-	if own.coversNothing() {
-		// It lacks nothing and covers no void segment, but may hold made-up values.
-		if forged, err := e.emptyMayBeForged(ctx, chain, lost, own); err != nil || !forged {
-			return baseFine, nil, err
-		}
-	}
 	f, cause, err := e.baseFile(ctx, s)
-	if err != nil || f == nil {
+	if err != nil && !unreadable(ctx, err) {
 		return baseUnknown, nil, err
+	}
+	if f == nil {
+		// Only then what is stored about it decides; its header says more.
+		if !own.coversNothing() {
+			return baseUnknown, nil, nil
+		}
+		// It lacks nothing and covers no void segment, but may hold made-up values.
+		if forged, err := e.emptyMayBeForged(ctx, chain, lost, own); err != nil || forged {
+			return baseUnknown, nil, err
+		}
+		return baseFine, nil, nil
 	}
 	if f.hdr.ACLVersion < lost.from {
 		return baseFine, nil, nil // from before the fork
@@ -155,6 +177,10 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost los
 	}
 	b, _, err := e.examineSnapshot(ctx, chain, f.en, f.raw, snapUse{own: own})
 	if err != nil || b == nil {
+		// Also if it is invalid by another rule than the two of this check, for example
+		// because it holds a clock epoch above the one of its version
+		// (beyondClockEpoch). Called a lack, that would stop a scope without another
+		// base.
 		return baseUnknown, nil, err
 	}
 	b.path = own.path
@@ -234,8 +260,9 @@ func (e *Engine) staysDue(ctx context.Context, chain []*acl.Version, s db.Scope,
 }
 
 // coversNothing reports whether the base is known to cover no segment, like the
-// first snapshot of a club. For one this device proved or wrote itself, assumed says
-// something else.
+// first snapshot of a club, as far as that is stored. An app version may have stored it
+// wrongly, so it counts only without the file (examineBase). For one this device proved
+// or wrote itself, assumed says something else.
 func (b *ownBase) coversNothing() bool {
 	if b.assumed == nil || b.accepted == baseProven || b.accepted == baseOwn {
 		return false
@@ -253,7 +280,15 @@ func (b *ownBase) coversNothing() bool {
 // go on receiving. It does nothing while the check after a branch was left is due.
 //
 // Another snapshot counts only if something else than the base speaks for the
-// segments it covers (onlyDueBaseVouches), and the base does not replace itself.
+// segments it covers (onlyDueBaseVouches), and the base does not replace itself. If a
+// file the choice meets cannot be read now, it is left to the next sync, so that it
+// never depends on which files can be read for the moment.
+//
+// An attempt without a result is repeated on every sync. What may let it succeed is
+// more than the files, keys and records of proofState: also the positions, the history
+// and the outbox of each scope that would be rebuilt, and which purges count. A memory
+// that misses one of them would keep the scope incomplete for nothing. The costly part,
+// the replay, is not repeated (proveSnapshot).
 func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	due, err := DueBaseScopes(ctx, e.DB)
 	if err != nil || len(due) == 0 {
@@ -276,9 +311,11 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 	for _, s := range due {
 		if slices.Contains(rep.Rebuilt, s) {
 			// With members.core, or for another reason, and maybe from the same base.
-			if own, err := e.ownBase(ctx, s); err != nil {
+			still, err := DueBaseScopes(ctx, e.DB)
+			if err != nil {
 				return err
-			} else if own != nil && own.due {
+			}
+			if slices.Contains(still, s) {
 				rep.Incomplete = addScope(rep.Incomplete, s)
 			}
 			continue
@@ -292,7 +329,7 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 			continue
 		}
 		ok, err := e.replaceBase(ctx, chain, cp, scopes, rep)
-		if err != nil {
+		if err != nil && !unreadable(ctx, err) {
 			return err
 		}
 		if !ok {
@@ -384,8 +421,13 @@ func forgetDueSnapshots(ctx context.Context, tx *sql.Tx, scopes []db.Scope) erro
 }
 
 // settleBases records in tx that the bases of scopes passed. Own snapshots from
-// before may stem from an earlier base, so how far they vouch stays unknown.
-func settleBases(ctx context.Context, tx *sql.Tx, scopes []db.Scope) error {
+// before may stem from an earlier base, so how far they vouch stays unknown. It does
+// nothing if a lost version was stored since the check began (branches is the
+// branchState from then): the bases stay due, and the next sync checks them with it.
+func settleBases(ctx context.Context, tx *sql.Tx, scopes []db.Scope, branches string) error {
+	if now, err := branchState(ctx, tx); err != nil || now != branches {
+		return err
+	}
 	for _, s := range scopes {
 		for _, q := range []string{
 			`UPDATE sync_own_snapshots SET assumed = NULL WHERE scope = ?1 AND EXISTS (SELECT 1 FROM sync_scopes WHERE scope = ?1 AND base_due = 1)`,

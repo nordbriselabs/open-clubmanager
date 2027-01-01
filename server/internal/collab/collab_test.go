@@ -361,6 +361,45 @@ func TestIncompleteAreasFromMissingOwnChanges(t *testing.T) {
 	}
 }
 
+// A scope whose base is due to be checked counts as incomplete from the stored state,
+// also after a restart, and only once if something else is missing too (§8.3).
+func TestIncompleteAreasFromDueBases(t *testing.T) {
+	ctx := context.Background()
+	a := newNode(t)
+	if _, err := a.newClub(ctx, t.TempDir(), "Club", "A", "PC", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	for _, sc := range []db.Scope{db.ScopeMembersCore, db.ScopeFinance} {
+		if res, err := a.conn.Exec(`UPDATE sync_scopes SET base_due = 1 WHERE scope = ?`, sc); err != nil {
+			t.Fatal(err)
+		} else if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("%s has no base: %d, %v", sc, n, err)
+		}
+	}
+	if _, err := a.conn.Exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES (?, 'dev-x', 'members.core', 'no_base')`, db.ScopeMembersCore); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(func() *sql.DB { return a.conn }, func() string { return a.path })
+	restarted.WorkFactor = 10
+	if err := restarted.Unlock(ctx, "secret"); err != nil {
+		t.Fatal(err)
+	}
+	restarted.mu.Lock()
+	restarted.incomplete = []db.Scope{db.ScopeFinance}
+	restarted.mu.Unlock()
+	for _, want := range []int{2, 1} {
+		if st, err := restarted.Status(ctx); err != nil || st.IncompleteAreas != want {
+			t.Fatalf("status %+v, %v, want %d incomplete areas", st, err, want)
+		}
+		restarted.mu.Lock()
+		restarted.incomplete = nil
+		restarted.mu.Unlock()
+		if _, err := a.conn.Exec(`UPDATE sync_scopes SET base_due = 0 WHERE scope = ?`, db.ScopeFinance); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestUnlockAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	shared := t.TempDir()

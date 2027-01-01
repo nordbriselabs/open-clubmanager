@@ -48,10 +48,28 @@ type lostBranches struct {
 	due []string
 	// left is set when this device had accepted any of them.
 	left bool
+	// state is branchState from just before they were read.
+	state string
+}
+
+// branchState describes all versions in sync_acl_branches and their recheck. Another
+// action of the device may store one, or leave a branch, while a sync checks bases
+// (club.saveBranches). What was found without that must not end a check
+// (settleBases, loadBase).
+func branchState(ctx context.Context, q rowQuerier) (string, error) {
+	var out string
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(group_concat(hash || ' ' || COALESCE(recheck, '')), '') FROM (SELECT hash, recheck FROM sync_acl_branches ORDER BY hash)`).Scan(&out)
+	return out, err
 }
 
 func (e *Engine) lostBranches(ctx context.Context, chain []*acl.Version) (lostBranches, error) {
 	var out lostBranches
+	// First: a version stored in between counts as not known.
+	state, err := branchState(ctx, e.DB)
+	if err != nil {
+		return out, err
+	}
+	out.state = state
 	in := map[string]bool{}
 	for _, v := range chain {
 		in[v.Hash()] = true
@@ -299,6 +317,7 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 		return snapInvalid, err
 	}
 	h := b.hdr
+	b.branches = lost.state
 	forked := lost.from != 0 && h.ACLVersion >= lost.from
 	if forked && beyondClockEpoch(b.state, versionAt(chain, h.ACLVersion).ClockEpochs[h.Scope]) {
 		return snapInvalid, nil
@@ -413,7 +432,11 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 //
 // It also reports whether the snapshot covers a segment of such a stream, the own
 // one included, that was found invalid below that base (sync_base_invalid). The
-// record names the base, but the segment is as invalid below any other snapshot.
+// record names the base, but the segment is as invalid below any other snapshot whose
+// frontier leads to it by the same hash chain. While the stream cannot be read it is
+// not known whether that is so. A snapshot from before the first known fork has no
+// stream in unread (coveredVoids reads only what its frontiers name), so this says
+// nothing about it.
 func (e *Engine) onlyDueBaseVouches(ctx context.Context, chain []*acl.Version, lost lostBranches, h *segment.SnapshotHeader, unread []string) (bool, error) {
 	if len(unread) == 0 {
 		return false, nil
@@ -669,7 +692,7 @@ func (e *Engine) baseFile(ctx context.Context, s db.Scope) (b *baseFile, cause *
 	}
 	en, _ := layout.Parse(path)
 	cause = &rebuildCause{device: en.DeviceID, scope: s, branch: true}
-	raw, err := e.Tr.Get(ctx, path)
+	raw, err := e.get(ctx, path)
 	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != hash) {
 		return nil, cause, nil
 	}
