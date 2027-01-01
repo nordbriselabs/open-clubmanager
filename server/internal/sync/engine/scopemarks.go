@@ -11,9 +11,76 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
-// This file records what the mark of an unverified state will depend on (ADR 0014,
-// section 5; migration 68): the type of the pinned snapshots, and whether a scope ever
-// reached all its floors. Nothing decides by either yet.
+// This file holds the mark of an unverified state (ADR 0014, section 5; migration 68),
+// and what it will depend on: the type of the pinned snapshots, and whether a scope ever
+// reached all its floors. Nothing sets the mark, and nothing decides by the other two yet.
+//
+// A marked scope receives, sends and may be edited like any other, but this device
+// vouches for nothing in it. It writes no snapshot of it (snapshotKey), its state is not
+// settled (settledState), the snapshots it wrote before count like those of another
+// device (wroteSettled), and it approves nobody who may read it (planStart). The mark
+// alone decides that: what sync_scopes says about the base (base_due, accepted) goes on
+// by its own rules and may change meanwhile.
+
+// Reasons of a mark, as sync_scope_marks holds them.
+const (
+	// MarkHandover: an admin knowingly handed the state over as not verified.
+	MarkHandover = "handover"
+	// MarkOtherBase: the scope rests on another base than one the enrollment
+	// checkpoint vouches for. Nobody agreed to anything there.
+	MarkOtherBase = "other_base"
+)
+
+// UnverifiedScope is a marked scope in a Report.
+type UnverifiedScope struct {
+	Scope db.Scope
+	// Reason is MarkHandover or MarkOtherBase.
+	Reason string
+	// Device is the one a handover came from. It is "" for the other reason, and if the
+	// pinned checkpoint names no snapshot of the scope.
+	Device string
+}
+
+// scopeMarks returns the reason of each marked scope.
+func (e *Engine) scopeMarks(ctx context.Context) (map[db.Scope]string, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT scope, mark FROM sync_scope_marks WHERE mark IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[db.Scope]string{}
+	for rows.Next() {
+		var s db.Scope
+		var mark string
+		if err := rows.Scan(&s, &mark); err != nil {
+			return nil, err
+		}
+		out[s] = mark
+	}
+	return out, rows.Err()
+}
+
+// unverified returns the marked scopes this device may read in head, for the report. A
+// handover comes from the author of the pinned checkpoint cp, who also wrote the
+// snapshot it names.
+func (e *Engine) unverified(ctx context.Context, head *acl.Version, cp *checkpoint.Checkpoint) ([]UnverifiedScope, error) {
+	marks, err := e.scopeMarks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []UnverifiedScope
+	for _, s := range readable(head, e.self()) {
+		if marks[s] == "" {
+			continue
+		}
+		u := UnverifiedScope{Scope: s, Reason: marks[s]}
+		if sc, pinned := pinnedScope(cp, s); u.Reason == MarkHandover && pinned && sc.Snapshot != nil {
+			u.Device = cp.Author
+		}
+		out = append(out, u)
+	}
+	return out, nil
+}
 
 // Types of a pinned snapshot in sync_pinned_types. One that is not known has no row.
 const (

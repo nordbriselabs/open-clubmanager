@@ -135,7 +135,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // back behind its floors or the streams this device verified (rebuildNeed,
 // bridge). It reads the folder and the local database and writes neither, but
 // for the void and invalid segments it finds below the own base
-// (rememberBaseFinds).
+// (rememberBaseFinds) and the type of a pinned snapshot it reads
+// (notePinnedType).
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {

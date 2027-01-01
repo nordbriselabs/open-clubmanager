@@ -2,8 +2,8 @@
 
 - **Status:** Accepted; not implemented yet (#945 sync engine, #946 API, #947
   UI and user guide). So far the app knows the type of section 4 and refuses it
-  everywhere (#969), and it stores the local state of section 5, which nothing sets or
-  uses for a decision yet (#970)
+  everywhere (#969), it stores the local state of section 5 (#970), and a device vouches
+  for nothing in a marked scope (#971). Nothing sets or ends the mark yet
 - **Date:** 2027-01-01
 - **Issue:** #942
 - **Refines:** §8.3, §8.4, §15.1 and §15.2 of the
@@ -297,7 +297,9 @@ base looks. So there is no list of cases that could have a gap.
 
 **"Ever reached all floors"** is a fact the device records for the scope, once since its
 start, at the end of a sync in which the scope has a state, every floor is reached and it
-waits for no rebuild. A rebuild goes by what was recorded **before** that sync. Neither a
+waits for no rebuild. While the device may not read the scope it records nothing, as its
+state does not follow the folder then; what is recorded stays. A rebuild goes by what was
+recorded **before** that sync. Neither a
 rebuild nor a floor that is lowered or found forked later takes it back. The floors as
 stored would give a wrong answer: a revocation that lowers one opens it again just before
 the rebuild it causes (finding 16), and loading a base judges all of them anew
@@ -433,7 +435,8 @@ For a scope known to be unverified and for `streams`, the order is:
 A base of point 4 or 5 is used only if the scope has to be started or rebuilt anyway:
 after a revocation, after a change of branch, or when its state is shown to be wrong.
 `replaceBases`, which takes any other base as soon as one is there, leaves a marked scope
-alone.
+alone. If it replaces the base of `members.core`, every scope has to be rebuilt with that,
+a marked one too.
 
 In **every marked scope** the device looks for the anchor on each sync and tries the
 proof, whatever the reason of the mark. It repeats a failed replay only after a file, a
