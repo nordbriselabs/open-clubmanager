@@ -620,6 +620,49 @@ In detail (issue #497):
     segments names the same number, every later snapshot by others that covers it
     needs the proof, although none may lack anything; without a replay such a
     snapshot is not checkable.
+  - **Values made up on a lost branch** *(added with #944, without a new format,
+    schema or protocol version)*. A manipulated device that was an admin only on a
+    lost branch may have written a snapshot there with values of its own, under the
+    names of any devices. That one does not count under the selected chain. But
+    another admin device, honest and an admin on both branches, may have started
+    from it and written a snapshot that holds the values. No segment shows them, and
+    no file has to be missing. So a snapshot needs the same proof by replay if
+    - it may stem from a known lost branch (same epochs and keys as above) and names
+      a version at or after the one with which that branch left the chain, and
+    - a version of that branch lets a device write snapshots of the scope (`rw` on
+      `admin` and on the scope), while the version of the selected chain with the same
+      number does not; its head counts while there is no such version.
+
+    Without the proof it is not checkable, not invalid. It is no S0 either. Where no
+    device had that right only on the lost branch, nothing is replayed.
+
+    The device needs no proof for a snapshot it wrote itself from a state that rests
+    on a snapshot naming a version **before** that fork, and as the device's own base
+    such a state serves as S0. For this it stores which version that is
+    (`rests_acl` in `sync_scopes` and `sync_own_snapshots`): the one the base names, or
+    for a base that was proven or is an own snapshot, the one of the snapshot its proof
+    or its state began with; also after the check of an old base by a replay ("Bases from
+    before the rule" below). Everything later the device derived from segments itself.
+    Where that is not known, the proof is needed. After the update it is read from the
+    file of the base; if that is missing, a base that covers nothing, lies under epoch 1
+    and has an author that was an admin in version 1 and still is counts as a first
+    snapshot of the club ([§15.4](#154-initial-snapshot)).
+
+    An ordinary promotion to admin starts a new epoch ([§9](#9-scope-keys-and-epochs)),
+    so snapshots from after it are invalid on the selected chain anyway. What is left is
+    a device **admitted** as an admin on the lost branch, which starts no epoch, and a
+    promotion by an app version from before ADR 0011 of a device that could write the
+    scope already.
+    **Limits:** a lost version the device does not know cannot be seen here (#753). A
+    device that was still an admin in the version before the fork may date a snapshot
+    from a lost branch back to that version; it could have written the same one then.
+    The other way round, an honest device that was admitted or made an admin only on the
+    lost branch makes every snapshot of others from the fork on need the replay, also
+    those written on the selected chain. While the files are there that costs time only.
+    If no S0 is left, a device whose own state rests on a snapshot from before the fork
+    goes on writing snapshots and approving devices. A device that left the branch and
+    has to rebuild waits (*Fail closed* below); the way out is a new invitation. A device
+    that joins with such a snapshot works, but vouches for no snapshot itself.
   - **Writing snapshots.** While the newest snapshot cannot be checked, a new
     one is due until the folder holds a usable one of this device that names
     the current ACL version ([§15.1](#151-snapshots)). A device writes none that
@@ -663,11 +706,17 @@ In detail (issue #497):
     So after the update a device that knows a lost version, whether it had
     accepted it or not, checks once per readable scope the snapshot the scope
     started from (`sync_scopes`, `base_due`), before it applies anything. If the
-    snapshot covers nothing or names a version before the fork, it passes, also if
+    snapshot names a version before the fork, it passes, also if
     its author lost the right to write it since. So does one that may neither lack a
-    change by that rule nor hold an effect that does not count. Otherwise a replay
+    change by that rule nor hold an effect that does not count, and with that one that
+    covers nothing. Otherwise a replay
     decides ([§15.1](#151-snapshots)). What the device had proven or written itself
     until then vouches for nothing.
+    - *Made-up values* *(added with #944)*: a base that may hold values made up on a lost
+      branch (above) does not pass without a replay either, also if it covers nothing. If
+      it is known that the device's state rests on a snapshot from before that fork, it
+      cannot hold any. Since the bases of before had passed without this rule, migration
+      67 makes them due once more, under the same condition.
     - *Effects that do not count* *(added with #939, local only)*: the snapshot may
       hold some if it covers
       - a segment known to be void, from its file or the record,
@@ -2325,7 +2374,13 @@ prevents duplicates whenever it can see them.
     positions that state rests on.
   - The same proof is needed for a snapshot that may lack the changes of a
     segment that counts ([§8.3](#83-concurrent-acl-edits), "Changes a base may
-    lack").
+    lack"), and for one that may hold values made up on a lost branch
+    ([§8.3](#83-concurrent-acl-edits), "Values made up on a lost branch"). Neither is
+    an S0. For made-up values a settled state is enough if it rests on a snapshot that
+    names a version before that fork; the record of an own snapshot holds that version
+    too. And if no other base is usable, a rebuild may use the own base although it may
+    hold such values, under the conditions of "Rebuild from the own base": they are in
+    the device's state already.
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -3844,8 +3899,8 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)); whether the device owes a snapshot of the scope, and the HLC of the last one it owed and wrote, from which on its own ones count, kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
-| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
-| `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, and the positions that state rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
+| `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, which ACL version that snapshot names ([§8.3](#83-concurrent-acl-edits)), and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
+| `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, the positions that state rested on and the ACL version of the snapshot it rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under (for one taken back the version its segment names) and the versions left by then |
 | `sync_pending` | Received ops waiting for referenced rows, and changes kept but not applied for an invalid value ([§13.2](#132-verification)) |

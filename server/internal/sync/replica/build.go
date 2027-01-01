@@ -42,7 +42,7 @@ func WriteSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec) (string, 
 	for d, fr := range spec.Streams {
 		assumed[d] = fr.Seq
 	}
-	if err := SetBase(ctx, tx, spec.Scope, path, hash, "", assumed); err != nil {
+	if err := SetBase(ctx, tx, spec.Scope, path, hash, "", assumed, spec.ACLVersion); err != nil {
 		return "", "", err
 	}
 	return path, hash, nil
@@ -83,18 +83,19 @@ func QueueSnapshot(ctx context.Context, tx *sql.Tx, spec SnapshotSpec, state *Sn
 }
 
 // SetBase records the snapshot a scope's local state started from, how it was
-// accepted (sync_scopes.accepted, or "" when that is not known) and the
+// accepted (sync_scopes.accepted, or "" when that is not known), the
 // positions up to which only the snapshot vouches for that state
-// (sync_scopes.assumed; nil when they are not known).
-func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash, accepted string, assumed map[string]uint64) error {
+// (sync_scopes.assumed; nil when they are not known) and the ACL version named by
+// the snapshot that state rests on (sync_scopes.rests_acl; 0 when it is not known).
+func SetBase(ctx context.Context, tx *sql.Tx, scope db.Scope, path, hash, accepted string, assumed map[string]uint64, restsACL uint64) error {
 	raw, err := json.Marshal(assumed)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO sync_scopes (scope, snapshot, hash, accepted, assumed) VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, 'null'))
+		`INSERT INTO sync_scopes (scope, snapshot, hash, accepted, assumed, rests_acl) VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, 'null'), NULLIF(?, 0))
 		 ON CONFLICT (scope) DO UPDATE SET snapshot = excluded.snapshot, hash = excluded.hash,
-		   accepted = excluded.accepted, assumed = excluded.assumed,
-		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash, accepted, string(raw))
+		   accepted = excluded.accepted, assumed = excluded.assumed, rests_acl = excluded.rests_acl,
+		   loaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, scope, path, hash, accepted, string(raw), restsACL)
 	return err
 }

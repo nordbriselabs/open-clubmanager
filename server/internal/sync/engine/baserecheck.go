@@ -9,13 +9,15 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
-// An app version without the rule for snapshots that lack changes (mayOmit) may
-// have started a scope from one of a lost branch. Migration 65 sets
-// sync_scopes.base_due on a device that knows such a branch, whether it followed it
-// or not, and so does a restore. The next sync looks at the base of each scope:
+// An app version without the rules for snapshots that lack changes (mayOmit) or may
+// hold made-up values (mayHoldForged) may have started a scope from one of a lost
+// branch. Migrations 65 and 67 set sync_scopes.base_due on a device that knows such a
+// branch, whether it followed it or not, and so does a restore. The next sync looks at
+// the base of each scope:
 //
 //   - It lacks nothing and holds nothing that does not count: the mark goes.
 //   - It is shown to lack changes, or to hold such effects: revalidate rebuilds the
@@ -117,8 +119,14 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost los
 	if err != nil {
 		return baseUnknown, nil, err
 	}
-	if lost.from == 0 || own == nil || own.coversNothing() {
+	if lost.from == 0 || own == nil {
 		return baseFine, nil, nil
+	}
+	if own.coversNothing() {
+		// It lacks nothing and covers no void segment, but may hold made-up values.
+		if forged, err := e.emptyMayBeForged(ctx, chain, lost, own); err != nil || !forged {
+			return baseFine, nil, err
+		}
 	}
 	f, cause, err := e.baseFile(ctx, s)
 	if err != nil || f == nil {
@@ -134,10 +142,16 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost los
 	if cv.invalid {
 		return baseLacks, cause, nil
 	}
-	if suspect, err := e.suspectBase(ctx, chain, lost, f.hdr, own.hash, cv); err != nil {
+	forged, err := e.mayHoldForged(ctx, chain, lost.from, f.hdr)
+	if err != nil {
 		return baseUnknown, nil, err
-	} else if !suspect {
-		return baseFine, nil, nil
+	}
+	if restsBefore(own.rests, forged) {
+		if suspect, err := e.suspectBase(ctx, chain, lost, f.hdr, own.hash, cv); err != nil {
+			return baseUnknown, nil, err
+		} else if !suspect {
+			return baseFine, nil, nil
+		}
 	}
 	b, _, err := e.examineSnapshot(ctx, chain, f.en, f.raw, snapUse{own: own})
 	if err != nil || b == nil {
@@ -149,11 +163,25 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost los
 	case err != nil:
 		return baseUnknown, nil, err
 	case p.issue == snapOK:
-		return baseFine, nil, nil
+		// What the proof rests on stays true when its files are gone.
+		return baseFine, nil, e.storeRests(ctx, s, own, p.rests)
 	case p.issue == snapInvalid:
 		return baseLacks, cause, nil
 	}
 	return baseUnknown, nil, nil
+}
+
+// emptyMayBeForged reports whether own, a base that covers no segment, may hold values
+// made up on a lost branch (mayHoldForged). It does not need its file, which may be gone
+// for long: where it is not known which ACL version the base names, it may be any.
+func (e *Engine) emptyMayBeForged(ctx context.Context, chain []*acl.Version, lost lostBranches, own *ownBase) (bool, error) {
+	en, _ := layout.Parse(own.path)
+	named := own.rests
+	if named == 0 {
+		named = chain[len(chain)-1].ACL.Version
+	}
+	forged, err := e.mayHoldForged(ctx, chain, lost.from, &segment.SnapshotHeader{Scope: en.Scope, Epoch: en.Epoch, ACLVersion: named})
+	return forged != 0, err
 }
 
 // suspectBase reports whether the base with header h and the given complete-file

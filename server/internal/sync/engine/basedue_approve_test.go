@@ -23,8 +23,9 @@ import (
 func hiddenVoid(t *testing.T) (s *branchClub, bad string, putBack func()) {
 	t.Helper()
 	s = newBranchClub(t, acl.RoleCoach)
-	// Without a new epoch, which alone would make the snapshots invalid.
-	v := s.b.oldRaise(s.c, acl.RoleBoard)
+	// Without a new epoch, which alone would make the snapshots invalid. Not to an admin,
+	// which could have written snapshots (mayHoldForged, lostadmin_test.go).
+	v := s.b.oldRaise(s.c, acl.RoleSecretary)
 	s.follow(s.b, s.c)
 	bad = s.c.member(2, "Not", "Allowed").ID
 	s.follow(s.c, s.b)

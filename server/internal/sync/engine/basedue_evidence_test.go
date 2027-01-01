@@ -39,8 +39,9 @@ type dueClub struct {
 func newDueClub(t *testing.T, void, newer bool) *dueClub {
 	t.Helper()
 	s := &dueClub{branchClub: newBranchClub(t, acl.RoleCoach)}
-	// Without a new epoch, which alone would make the snapshots invalid.
-	v := s.b.oldRaise(s.c, acl.RoleBoard)
+	// Without a new epoch, which alone would make the snapshots invalid. Not to an admin,
+	// which could have written snapshots (mayHoldForged, lostadmin_test.go).
+	v := s.b.oldRaise(s.c, acl.RoleSecretary)
 	s.follow(s.b, s.c)
 	if s.author = s.b; void {
 		s.author = s.c

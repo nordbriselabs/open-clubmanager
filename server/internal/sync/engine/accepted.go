@@ -40,6 +40,13 @@ type ownBase struct {
 	// assumed says how far the state built on it rests on a snapshot this
 	// device neither derived nor proved itself.
 	assumed assumed
+	// rests is the number of the ACL version named by the snapshot that state rests
+	// on: this one, or if it is proven or an own one, the snapshot its proof or the
+	// state it was written from began with. It may hold what a device made up on a
+	// branch that left the chain before it (mayHoldForged). 0 if it is not known.
+	// Unlike assumed this stays true whatever is found out later about the segments
+	// behind that snapshot, so neither a change of branch nor a due check resets it.
+	rests uint64
 	// due: it still has to be checked (baserecheck.go).
 	due bool
 }
@@ -88,8 +95,8 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	b := &ownBase{}
 	var stored sql.NullString
 	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''),
-		CASE WHEN base_due = 1 AND accepted IN ('proven', 'own') THEN NULL ELSE assumed END, base_due FROM sync_scopes WHERE scope = ?`, s).
-		Scan(&b.path, &b.hash, &b.accepted, &stored, &b.due)
+		CASE WHEN base_due = 1 AND accepted IN ('proven', 'own') THEN NULL ELSE assumed END, COALESCE(rests_acl, 0), base_due FROM sync_scopes WHERE scope = ?`, s).
+		Scan(&b.path, &b.hash, &b.accepted, &stored, &b.rests, &b.due)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -165,24 +172,89 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 
 // wroteSettled reports whether this device wrote the snapshot with the given
 // complete-file hash from a settled state (settledState), and what that state
-// rested on, which is not known while the base of s is due to be checked. One from
-// before the floor does not count (snapshotFloor).
-func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (assumed, bool, error) {
+// rested on (ownBase.assumed and rests); assumed is not known while the base of s is
+// due to be checked. One from before the floor does not count (snapshotFloor).
+func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (a assumed, rests uint64, wrote bool, err error) {
 	var path string
 	var stored sql.NullString
-	err := e.DB.QueryRowContext(ctx, `SELECT o.path, CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END
-		FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&path, &stored)
+	err = e.DB.QueryRowContext(ctx, `SELECT o.path, CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END,
+		COALESCE(o.rests_acl, 0) FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&path, &stored, &rests)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	if old, err := e.supersededPath(ctx, s, path); err != nil || old {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	a, err := scanAssumed(stored)
-	return a, err == nil, err
+	a, err = scanAssumed(stored)
+	return a, rests, err == nil, err
+}
+
+// fillRests stores which ACL version the base of each scope names where
+// sync_scopes.rests_acl is not known: after the update that added it. So it does not
+// depend on the file of the base later. While that is missing it stays unknown, unless
+// the base can only be a first snapshot of the club, which names version 1.
+func (e *Engine) fillRests(ctx context.Context, chain []*acl.Version) error {
+	rows, err := e.DB.QueryContext(ctx, `SELECT scope FROM sync_scopes WHERE rests_acl IS NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var scopes []db.Scope
+	for rows.Next() {
+		var s db.Scope
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		scopes = append(scopes, s)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, s := range scopes {
+		own, err := e.ownBase(ctx, s)
+		if err != nil || own == nil {
+			return err
+		}
+		h, err := e.baseHeader(ctx, own.path, own.hash)
+		if err != nil {
+			return err
+		}
+		var version uint64
+		switch {
+		case h != nil:
+			version = h.ACLVersion
+		case isFirstSnapshot(chain, own):
+			version = 1
+		default:
+			continue
+		}
+		if err := e.storeRests(ctx, s, own, version); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// storeRests records that the state of scope s, built on own, rests on a snapshot that
+// names ACL version rests, unless it is known to rest on an older one.
+func (e *Engine) storeRests(ctx context.Context, s db.Scope, own *ownBase, rests uint64) error {
+	return e.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET rests_acl = ?1 WHERE scope = ?2 AND hash = ?3 AND ?1 > 0 AND (rests_acl IS NULL OR rests_acl > ?1)`, rests, s, own.hash)
+		return err
+	})
+}
+
+// isFirstSnapshot reports whether the base own, whose file is gone, can only be a first
+// snapshot of the club (§15.4) or one by the same author: it covers no segment, and its
+// path names the first epoch and a device that was an admin in version 1 and still is.
+func isFirstSnapshot(chain []*acl.Version, own *ownBase) bool {
+	en, ok := layout.Parse(own.path)
+	return ok && own.coversNothing() && en.Epoch == 1 &&
+		writesSnapshots(chain[0].ACL, en.DeviceID, en.Scope) && writesSnapshots(chain[len(chain)-1].ACL, en.DeviceID, en.Scope)
 }
 
 // onHead reports in tx whether head is still the accepted ACL version. What
@@ -196,7 +268,7 @@ func onHead(ctx context.Context, tx *sql.Tx, head string) (bool, error) {
 
 // recordOwnSnapshot records in tx a snapshot this device writes from a
 // settled state under head, with what that state rests on.
-func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string, a assumed) error {
+func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.Scope, path, hash string, a assumed, rests uint64) error {
 	if ok, err := onHead(ctx, tx, head.Hash()); err != nil || !ok {
 		return err
 	}
@@ -204,7 +276,7 @@ func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sync_own_snapshots (path, scope, hash, assumed) VALUES (?, ?, ?, NULLIF(?, 'null'))`, path, s, hash, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO sync_own_snapshots (path, scope, hash, assumed, rests_acl) VALUES (?, ?, ?, NULLIF(?, 'null'), NULLIF(?, 0))`, path, s, hash, string(raw), rests)
 	return err
 }
 
@@ -289,7 +361,7 @@ func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) 
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintln(h, own.hash, own.accepted, own.due, own.assumed == nil, own.assumed, invalid) // fmt sorts the maps
+		fmt.Fprintln(h, own.hash, own.accepted, own.due, own.assumed == nil, own.assumed, own.rests, invalid) // fmt sorts the maps
 	}
 	return string(h.Sum(nil)), nil
 }

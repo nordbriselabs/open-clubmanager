@@ -79,9 +79,10 @@ type Engine struct {
 	checked     map[segmentRef]segmentCheck
 	checkedHead [32]byte
 	// proofs caches proveSnapshot by complete-file hash under the ACL head
-	// proofsHead.
+	// proofsHead and with the versions outside its chain known then, proofsLost.
 	proofs     map[string]proof
 	proofsHead [32]byte
+	proofsLost string
 	// found are the void and the invalid segments the checks met, by scope, device
 	// and seq, until rememberBaseFinds recorded those below the base.
 	found map[db.Scope]map[string]map[uint64]find

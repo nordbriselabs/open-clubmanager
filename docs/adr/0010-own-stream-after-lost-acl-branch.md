@@ -405,6 +405,23 @@ with that number cannot see the case. And if a device admitted only on the selec
 chain wrote a segment naming that number, later snapshots over it by others need
 the replay although they lack nothing.
 
+*(Refined during implementation, #944:)* a snapshot may also hold values no segment
+shows. A device that was an admin only on the lost branch can make them up in a
+snapshot of its own. That one does not count, but another admin device may have
+started from it there, and its later snapshot passed: reproduced in tests, for a
+rebuild with every file in the folder, and for a new device once the first snapshot of
+the club was gone (with that one there, the new device refused the pinned snapshot and
+did not start). So a snapshot from a fork on is treated like one that covers a void
+segment if a known lost version it may stem from let a device write snapshots of the
+scope that the selected version with the same number does not. Only a snapshot that was
+replayed, or a state the device derived itself from a snapshot naming a version before
+that fork, is evidence. For the second the device stores that version (`rests_acl`):
+without it, an honest device whose old snapshots are gone could not vouch for its own
+state any more, and an honest club with such a fork could admit nobody. We did not
+trust snapshots of a later epoch that only the selected chain has: an app version
+without this rule may have carried the values over into one. **Limits:** §8.3 of the
+specification.
+
 - **The device's own verified position is no proof** once a void segment is
   covered, also if its file is gone and only the record shows it.
   *(Refined during implementation, #938:)* nor is it while the base of the scope is
@@ -422,8 +439,9 @@ the replay although they lack nothing.
   (§8.3 of the specification). That was preferred to the gap, which cannot be
   undone: a new device would take the change over for good. How an admin may take
   over such a state deliberately is decided separately (issue #942).
-- **S0** is a valid snapshot that provably covers no void segment, normally one
-  from before the fork. Such a one always comes first. Without it, the base this
+- **S0** is a valid snapshot that provably covers no void segment and needs no proof
+  for another reason above, normally one from before the fork. Such a one always
+  comes first. Without it, the base this
   device itself started from (path and hash in `sync_scopes`) serves, even if its
   author was removed since: its state is part of the device's own state already.
   It must either provably cover no void segment, whenever it was accepted, or

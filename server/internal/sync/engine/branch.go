@@ -272,7 +272,9 @@ func (e *Engine) checkStream(ctx context.Context, chain []*acl.Version, s db.Sco
 // (proveSnapshot), unless this device wrote it from a settled state
 // (settledState). What is void is known from the records and from the files
 // read (coveredVoids). The same holds for a snapshot that may lack the changes
-// of a segment that counts, because it did not on a lost branch (mayOmit).
+// of a segment that counts, because it did not on a lost branch (mayOmit), and for
+// one that may hold what a device made up that could write snapshots only on a lost
+// branch (mayHoldForged).
 //
 // Other rules apply to a snapshot that shall be the base of such a replay
 // (snapUse). For one that is used, b.accepted says why.
@@ -315,7 +317,11 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 			return snapInvalid, err
 		}
 	}
-	b.accepted, b.assumed = baseAccepted, assumedOf(h.Streams)
+	forged, err := e.mayHoldForged(ctx, chain, lost.from, h)
+	if err != nil {
+		return snapInvalid, err
+	}
+	b.accepted, b.assumed, b.rests = baseAccepted, assumedOf(h.Streams), h.ACLVersion
 	doubt, err := e.onlyDueBaseVouches(ctx, chain, lost, h, cv.unread)
 	if err != nil {
 		return snapInvalid, err
@@ -335,11 +341,14 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	}
 	switch {
 	case use.s0:
-		if len(omits) > 0 || len(cv.lowest) > 0 || len(cv.unread) > 0 {
+		if forged != 0 || len(omits) > 0 || len(cv.lowest) > 0 || len(cv.unread) > 0 {
 			return snapUnchecked, nil
 		}
 		return snapOK, nil
 	case use.own != nil:
+		if b.rests = use.own.rests; !restsBefore(b.rests, forged) {
+			return snapUnchecked, nil
+		}
 		if len(omits) > 0 && ((use.own.accepted != baseProven && use.own.accepted != baseOwn) || !use.own.assumed.vouches(omits)) {
 			return snapUnchecked, nil
 		}
@@ -348,17 +357,18 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 		}
 		return snapOK, nil
 	}
-	var rests assumed
+	var covered assumed
+	var rests uint64
 	mine := b.settled != nil
 	if mine {
-		rests = b.settled.assumed
+		covered, rests = b.settled.assumed, b.settled.rests
 	} else if h.DeviceID == e.self() {
-		if rests, mine, err = e.wroteSettled(ctx, h.Scope, b.hash); err != nil {
+		if covered, rests, mine, err = e.wroteSettled(ctx, h.Scope, b.hash); err != nil {
 			return snapInvalid, err
 		}
 	}
-	if mine && rests.vouches(cv.lowest) && rests.vouches(omits) {
-		b.accepted, b.assumed = baseOwn, rests
+	if mine && covered.vouches(cv.lowest) && covered.vouches(omits) && restsBefore(rests, forged) {
+		b.accepted, b.assumed, b.rests = baseOwn, covered, rests
 		return snapOK, nil
 	}
 	for _, d := range cv.unread {
@@ -371,7 +381,7 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 			return snapUnchecked, nil
 		}
 	}
-	if len(cv.lowest) == 0 && len(omits) == 0 {
+	if len(cv.lowest) == 0 && len(omits) == 0 && forged == 0 {
 		return snapOK, nil
 	}
 	p, err := e.proveSnapshot(ctx, chain, b)
@@ -385,11 +395,11 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 		if own, err := e.ownBase(ctx, h.Scope); err != nil {
 			return snapInvalid, err
 		} else if own != nil && own.hash == b.hash && own.accepted != baseUnproven && (own.accepted != "" || !forked || !lost.left) {
-			b.accepted, b.assumed, b.lastResort = cmp.Or(own.accepted, baseAccepted), own.assumed, true
+			b.accepted, b.assumed, b.rests, b.lastResort = cmp.Or(own.accepted, baseAccepted), own.assumed, own.rests, true
 			return snapOK, nil
 		}
 	}
-	b.accepted, b.assumed = baseProven, p.assumed
+	b.accepted, b.assumed, b.rests = baseProven, p.assumed, p.rests
 	return p.issue, nil
 }
 
@@ -515,20 +525,27 @@ type proof struct {
 	// state is the proofState the result holds for, or "" if it is final under
 	// the ACL head.
 	state string
-	// assumed is what the proof itself rests on (ReplayResult.assumed).
+	// assumed and rests are what the proof itself rests on (ReplayResult).
 	assumed assumed
+	rests   uint64
 }
 
 // proveSnapshot decides about a snapshot that covers void segments, whose
-// effects its state could hold: it is used only if the replay from a snapshot
+// effects its state could hold, or that needs a proof for another reason of
+// branchSnapshot: it is used only if the replay from a snapshot
 // that provably covers none, or from this device's own base, yields exactly
 // its state. Without such a replay the result is snapUnchecked. That is
 // remembered until something changes that a new attempt depends on
 // (proofState): it would read the whole history again on every sync.
 func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (proof, error) {
 	head := chain[len(chain)-1]
-	if e.proofs == nil || e.proofsHead != head.Sum {
-		e.proofs, e.proofsHead = map[string]proof{}, head.Sum
+	// Which snapshot may be S0 also depends on the lost versions known.
+	var lost string
+	if err := e.DB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(hash), '') FROM (SELECT hash FROM sync_acl_branches ORDER BY hash)`).Scan(&lost); err != nil {
+		return proof{issue: snapInvalid}, err
+	}
+	if e.proofs == nil || e.proofsHead != head.Sum || e.proofsLost != lost {
+		e.proofs, e.proofsHead, e.proofsLost = map[string]proof{}, head.Sum, lost
 	}
 	// The hash fixes state and frontiers.
 	known, ok := e.proofs[b.hash]
@@ -548,7 +565,7 @@ func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	if err != nil {
 		return proof{issue: snapInvalid}, err
 	}
-	p := proof{issue: snapUnchecked, state: state, assumed: res.assumed}
+	p := proof{issue: snapUnchecked, state: state, assumed: res.assumed, rests: res.rests}
 	switch res.Verdict {
 	case ReplayEqual:
 		p.issue = snapOK

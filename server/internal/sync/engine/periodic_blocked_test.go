@@ -23,13 +23,14 @@ import (
 // "Periodic snapshots", ADR 0004 section 7).
 
 // onlyThere is a club in which the device x was admitted on the lost branch
-// only and wrote a member there, which b and d applied.
+// only and wrote a member there, which b and d applied. It is no admin, so that it
+// could not write snapshots there (mayHoldForged, lostadmin_test.go).
 func onlyThere(t *testing.T) (s *branchClub, x *node, member string) {
 	t.Helper()
 	s = newBranchClub(t, acl.RoleCoach)
 	x = newNode(t, "x", s.mem)
 	before := s.b.club.Head().ACL.Version
-	s.b.admit(x, acl.RoleBoard)
+	s.b.admit(x, acl.RoleSecretary)
 	s.follow(s.b, x, s.d)
 	member = x.member(2, "Never", "Admitted").ID
 	s.follow(x, s.b, s.d)

@@ -588,7 +588,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			return err
 		}
 		if settled != nil {
-			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed); err != nil {
+			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed, next.rests); err != nil {
 				return err
 			}
 		}
