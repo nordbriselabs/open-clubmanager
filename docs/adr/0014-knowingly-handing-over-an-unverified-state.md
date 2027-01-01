@@ -2,8 +2,10 @@
 
 - **Status:** Accepted; not implemented yet (#945 sync engine, #946 API, #947
   UI and user guide). So far the app knows the type of section 4 and refuses it
-  everywhere (#969), it stores the local state of section 5 (#970), and a device vouches
-  for nothing in a marked scope (#971). Nothing sets or ends the mark yet
+  everywhere (#969), it stores the local state of section 5 (#970), a device vouches
+  for nothing in a marked scope (#971), and it warns about two first snapshots of the
+  club that contradict each other (#972, in part). Nothing sets or ends the mark yet, and
+  no base is chosen by section 5
 - **Date:** 2027-01-01
 - **Issue:** #942
 - **Refines:** §8.3, §8.4, §15.1 and §15.2 of the
@@ -36,7 +38,9 @@ how, and makes sure that nobody later takes that decision for a check.
 
 Code of `main` at `6b04681`. Since then #949 (`5acf43a`) only added that a device
 writes no periodic snapshot of a scope whose base is due; no finding depends on
-that. **Tested** means throwaway tests against real nodes, based on `hiddenVoid`
+that. #952 (`596f236`) added that such a base is no evidence for another snapshot that
+covers a segment which may be void and cannot be read, and that a rebuild for another
+reason may still use it if no other base is left; it stays due then. **Tested** means throwaway tests against real nodes, based on `hiddenVoid`
 of `basedue_approve_test.go` and, for 11 to 14, on `omitted` (`omitted_test.go`) and
 `newBranchClub` (`branch_test.go`). They are not part of this PR. In tests 1 to 4,
 `base_due` was cleared by hand, which stands for a handover without any mark.
@@ -343,6 +347,19 @@ marks nothing.
   that covers can be read. The narrower rule of #938 (a missing file alone is no
   suspicion) does not apply here: this device may not know the lost version that makes a
   file suspicious.
+- **Its base is no S0** (§15.1, "Own base as S0"), however it was accepted. T would
+  otherwise prove another snapshot like it, and an honest one would count as wrong.
+- **A cutoff does not rest on its positions without a question.** *(Added with #972.)*
+  A removal takes the cutoffs from the positions of the device that signs it (§17.4),
+  and they count for **every** device, for good. The positions of a marked scope may
+  come from T: one that is too low, or has a made-up hash, discards changes of the removed
+  device that all others have applied. So a marked scope counts as one whose position is
+  **not known**, also in streams the device has read further since. The warning of §17.4
+  comes, syncing does not help, and the better way is an admin device without the mark.
+  The mark never **prevents** a removal: with the consent of §17.4 the position is used as
+  it is. Otherwise a stolen device could stay in the club. A rule that trusts a position
+  again once the device has read a segment there would ask less often, but it would be a
+  second rule beside "its positions prove nothing", for a question a club sees rarely.
 - The purge marks of the base are listed as on every join (§15.1).
 
 #### The anchor and the proof
@@ -619,6 +636,7 @@ approving device cannot see the version of the new one.
 | Delete the pinned ordinary snapshot of a device that has reached its floors, and wait for a rebuild | Works, if T is valid by the ordinary rules, reaches every position of the device, and the device does not know the lost version. Limit of section 8, as today. |
 | Delete the first snapshot and wait for a change of role or a recovery on a fresh device | The same limit. |
 | Delete the first snapshot for good | The mark of a handover can never go on the device. It costs a new invitation, not a check. |
+| Name made-up positions in T, so that a marked admin device discards changes of a device it removes | The app asks first, as the position counts as not known. With consent they can be lost (§17.4). |
 | Put a forged anchor there | It needs the key of a device that is an admin in version 1 and now. Such a device can sign any state already (§15.1). Beside the true one it proves nothing and causes a warning on every device that can read the scope. |
 | Change the type of a snapshot | Breaks signature and hash. |
 | Point other devices to the unverified snapshot | It counts only for the device whose checkpoint pins it. |

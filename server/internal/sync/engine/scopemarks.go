@@ -18,7 +18,9 @@ import (
 // A marked scope receives, sends and may be edited like any other, but this device
 // vouches for nothing in it. It writes no snapshot of it (snapshotKey), its state is not
 // settled (settledState), the snapshots it wrote before count like those of another
-// device (wroteSettled), and it approves nobody who may read it (planStart). The mark
+// device (wroteSettled), its base proves no other snapshot and refutes none
+// (replayFromOwnBase), it approves nobody who may read it (planStart), and a cutoff does
+// not rest on a position in it without asking (club.Club.Revoke). The mark
 // alone decides that: what sync_scopes says about the base (base_due, accepted) goes on
 // by its own rules and may change meanwhile.
 

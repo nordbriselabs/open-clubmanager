@@ -459,6 +459,7 @@ func (e *Engine) findSnapshot(ctx context.Context, chain []*acl.Version, s db.Sc
 type snapshotFile struct {
 	path string
 	en   layout.Entry
+	info transport.FileInfo
 	// lastResort is set by withOwnBase.
 	lastResort bool
 }
@@ -492,7 +493,7 @@ func (e *Engine) snapshotFiles(ctx context.Context, s db.Scope) ([]snapshotFile,
 	for _, f := range files {
 		en, ok := layout.Parse(f.Path)
 		if ok && en.Kind == layout.KindSnapshot && en.Scope == s {
-			cands = append(cands, snapshotFile{path: f.Path, en: en})
+			cands = append(cands, snapshotFile{path: f.Path, en: en, info: f})
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool {

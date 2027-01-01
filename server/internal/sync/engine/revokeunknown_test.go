@@ -229,6 +229,14 @@ func TestRevokeAsksWhenPositionUnknown(t *testing.T) {
 			c.x.sync()
 			c.x.exec(`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, reason) VALUES ('finance', 'dev-x', 'finance', 'no_base')`)
 		}, want: unknown(fin), cutoff: 2},
+		// The positions of a marked scope prove nothing (ADR 0014, section 5), and no
+		// sync changes that. With consent the position is the cutoff all the same.
+		{name: "scope marked as not verified", setup: func(c *unknownClub) {
+			c.recover()
+			c.x.sync()
+			c.x.setMark(fin, MarkOtherBase)
+			c.x.sync()
+		}, want: stopped(fin), cutoff: 2},
 		{name: "floor of the checkpoint not reached", setup: func(c *unknownClub) {
 			sum, err := wire.ParseHash(c.hashes[1])
 			if err != nil {

@@ -290,8 +290,13 @@ func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.
 // segment. Whatever its files and the records show of the segments it covers
 // is read here again: one that covers any void segment is no S0, unless a
 // replay had proven it and that proof still holds, and one that covers an
-// invalid segment never is.
+// invalid segment never is. Nor is the base of a marked scope (scopemarks.go): it may be a
+// manipulated snapshot, which would prove another one like it and refute an honest one.
 func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
+	marks, err := e.scopeMarks(ctx)
+	if err != nil || marks[s] != "" {
+		return nil, err
+	}
 	own, err := e.ownBase(ctx, s)
 	if err != nil || own == nil {
 		return nil, err
@@ -323,9 +328,9 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 
 // proofState describes everything local and in the folder that may change
 // whether a snapshot of scope s can be proven by a replay: the names, sizes and
-// times of the files, the scope keys, the recorded void segments and the
-// scope's base with the invalid segments recorded below it. While it stays the
-// same, an attempt without a result is not repeated.
+// times of the files, the scope keys, the recorded void segments, whether the scope is
+// marked, and its base with the invalid segments recorded below it. While it stays the
+// same, neither an attempt without a result nor a replay from the own base is repeated.
 func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) (string, error) {
 	h := sha256.New()
 	for _, prefix := range []string{"segments/", "snapshots/" + string(s) + "/"} {
@@ -354,6 +359,11 @@ func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) 
 	for _, r := range runs {
 		fmt.Fprintln(h, r.device, r.first, r.last, r.hash)
 	}
+	marks, err := e.scopeMarks(ctx)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintln(h, marks[s] != "")
 	own, err := e.ownBase(ctx, s)
 	if err != nil {
 		return "", err
