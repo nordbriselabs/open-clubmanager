@@ -837,9 +837,10 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return settleBranches(ctx, tx, rechecked, lost.due)
 		})
 	}
-	// Only recheckBases asks for the rebuild. If a file cannot be read now, the scopes
-	// wait as without a base, and the sync goes on. That takes nothing back that an
-	// earlier search found (keepUnread). For any other reason the sync ends.
+	// If the search for a base meets a file that cannot be read now, the scopes wait as
+	// without a base: with the warning found until then, if any, or else with what an
+	// earlier search found (keepUnread). If only recheckBases asks for the rebuild, the
+	// sync goes on. For any other reason it ends with the error.
 	onlyBases := !due && !slices.ContainsFunc(affected, func(s db.Scope) bool {
 		_, revoked := found[s]
 		return revoked || !stored[s].branch || stored[s].unchecked
@@ -856,12 +857,20 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		// that falls behind its floors or the streams this device verified.
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
 		if err != nil {
-			if !onlyBases || !unreadable(ctx, err) {
+			if !unreadable(ctx, err) {
 				return err
 			}
+			var kept error
 			if st == nil {
-				return e.keepUnread(ctx, scopes, found, stored, rep)
+				kept = e.keepUnread(ctx, scopes, found, stored, rep)
+			} else {
+				rep.Starts = append(rep.Starts, *st)
+				kept = e.keepPending(ctx, scopes, rechecked, found, stored, st.Reason, st.warns(), rep)
 			}
+			if onlyBases {
+				return kept
+			}
+			return errors.Join(err, kept)
 		}
 		if b == nil {
 			// Without a starting state the scope cannot be rebuilt. Nothing is

@@ -200,7 +200,8 @@ func TestUnpinnedRebuildHonestCompaction(t *testing.T) {
 }
 
 // A read error on a segment of the gap fails the revocation check; nothing
-// is reset, nothing reported, and nothing stored as pending.
+// is reset and no start reported. The scopes are known to hold effects beyond the
+// cutoff, so they are kept pending (§17.4), without a warning.
 func TestUnpinnedRebuildReadError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range unpinnedCases {
@@ -223,9 +224,7 @@ func TestUnpinnedRebuildReadError(t *testing.T) {
 			if n := j.count(`SELECT COUNT(*) FROM members WHERE id = ?`, own.ID); n != 1 {
 				t.Errorf("own change lost")
 			}
-			if p := j.pending(); len(p) != 0 {
-				t.Errorf("pending after a read error: %+v", p)
-			}
+			wantHeld(t, j, b, StartNoBase, false)
 		})
 	}
 }

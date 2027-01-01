@@ -62,9 +62,11 @@ func (e *Engine) verifiedFloors(ctx context.Context, s db.Scope, pos map[string]
 // it started from, and the author of that one. They are nil if that is not known, also
 // if the file cannot be read now: that is no reason to refuse an approval.
 //
-// As in the check of old bases (examineBase), what is stored counts only without the
-// file, as it may be wrong. Only if this device proved or wrote the snapshot itself does
-// its header not say how far the state rests on it: that is what is stored then.
+// What is stored may be wrong, so the header decides if the file can be read. The check
+// of old bases (examineBase) uses what is stored only if the file is missing or another
+// one; here it also counts if the file cannot be read now. Only if this device proved or
+// wrote the snapshot itself does its header not say how far the state rests on it: that
+// is what is stored then.
 func (e *Engine) takenOver(ctx context.Context, s db.Scope) (author string, upTo assumed, err error) {
 	own, err := e.ownBase(ctx, s)
 	if unreadable(ctx, err) {
