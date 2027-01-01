@@ -136,11 +136,9 @@ func TestBaseDueNoEvidenceForAnother(t *testing.T) {
 			s.putSecond()
 			s.wantDue()
 			if !on {
-				if e, err := s.approve(s.a); err == nil {
-					// It starts from the first snapshot, and waits for the missing file.
-					if rep := e.sync(); e.has(s.member) || !slices.Contains(rep.Incomplete, core) {
-						t.Errorf("new device: member %v, incomplete %v", e.has(s.member), rep.Incomplete)
-					}
+				// From the first snapshot it would wait for the missing file.
+				if _, err := s.approve(s.a); !errors.Is(err, ErrSnapshotGap) {
+					t.Errorf("approval: %v", err)
 				}
 			}
 		})

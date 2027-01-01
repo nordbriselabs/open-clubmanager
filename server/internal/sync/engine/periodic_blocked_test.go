@@ -210,7 +210,7 @@ func TestSnapshotToPinDespiteDeviceOfLostBranch(t *testing.T) {
 	}
 	defer s.a.eng.withKeys()()
 	before := len(s.a.snapshotsBy(core, s.a.dev.ID))
-	if ok, err := s.a.eng.writeToPin(ctx, s.a.club.Chain(), core); err != nil || !ok {
+	if ok, err := s.a.eng.writeToPin(ctx, s.a.club.Chain(), core, "", false); err != nil || !ok {
 		t.Fatalf("snapshot to pin: %v, %v", ok, err)
 	}
 	got := s.a.snapshotsBy(core, s.a.dev.ID)
@@ -219,7 +219,7 @@ func TestSnapshotToPinDespiteDeviceOfLostBranch(t *testing.T) {
 	}
 	s.a.wantFrontiers(got[len(got)-1], x.dev.ID)
 	s.remove(layout.SegmentPath(x.dev.ID, core, 1))
-	if ok, err := s.a.eng.writeToPin(ctx, s.a.club.Chain(), core); err != nil || ok {
+	if ok, err := s.a.eng.writeToPin(ctx, s.a.club.Chain(), core, "", false); err != nil || ok {
 		t.Errorf("snapshot to pin without the file: %v, %v", ok, err)
 	}
 }

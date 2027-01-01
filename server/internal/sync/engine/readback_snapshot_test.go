@@ -25,7 +25,7 @@ func (n *node) staleSnapshot() {
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	if wrote, err := n.eng.writePeriodic(ctx, chain, core, key, nil, true); err != nil || !wrote {
+	if wrote, err := n.eng.writePeriodic(ctx, chain, core, key, nil, snapWrite{again: true}); err != nil || !wrote {
 		n.t.Fatalf("stale snapshot: %v, %v", wrote, err)
 	}
 	if _, err := replica.Upload(ctx, n.conn, n.tr); err != nil {

@@ -177,7 +177,7 @@ func TestNoSnapshotWhileOwnSegmentsAreMissing(t *testing.T) {
 			t.Errorf("%s: missing own scopes %v", name, m)
 		}
 		defer a.eng.withKeys()()
-		if ok, err := a.eng.writeToPin(ctx, a.club.Chain(), core); err != nil || ok {
+		if ok, err := a.eng.writeToPin(ctx, a.club.Chain(), core, "", false); err != nil || ok {
 			t.Errorf("%s: snapshot to pin: %v, %v", name, ok, err)
 		}
 		if _, err := a.eng.scopeStart(ctx, a.club.Chain(), core); !errors.Is(err, ErrOwnChangesMissing) || !errors.Is(err, ErrScopeNotStarted) {

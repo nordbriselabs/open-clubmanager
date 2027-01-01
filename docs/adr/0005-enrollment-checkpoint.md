@@ -206,6 +206,13 @@ newer snapshots are not checkable because of void segments or an ACL fork:
 [ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4, "Approving a
 device".
 
+*Addendum (#943):* the newest valid snapshot is pinned only if the new device can
+reach every floor from it. If a segment file in between is missing, also the one at
+`seq + 1` named under "Same `seq`, different hash" above, the admin device writes a
+newer snapshot itself and pins that, or the approval fails. It also writes one before
+it names `kind: "streams"`. The floors are not lowered. The rules are in
+[§8.4](../sync-protocol.md#84-rollback-protection), "Reachable start".
+
 **Admin preconditions.** The admin device writes a checkpoint only if it has
 the starting state of every scope it names (`sync_scopes`), the keys the new
 device needs (approval already fails without them, `ErrMissingKey`), an
