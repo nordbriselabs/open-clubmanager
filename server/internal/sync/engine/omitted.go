@@ -61,43 +61,44 @@ func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.S
 // mayHoldVoid is the counterpart of mayOmit: it returns those of the devices
 // unread, whose streams the snapshot with header h covers but which cannot be read
 // in full, that may have written a segment there that is void or invalid under
-// chain. A missing file alone shows nothing. There are two reasons, for a snapshot
-// that names a version at or after the fork (from is lostBranches.from):
+// chain. A missing file alone shows nothing. There are two reasons:
 //
-//   - No version of the chain up to the one the snapshot names lets the device
+//   - The snapshot names a version at or after the first fork (from is
+//     lostBranches.from), and no version of the chain up to that one lets the device
 //     write. That needs no lost version: this device may not know the one that did.
 //   - The snapshot may stem from a known lost branch on which the device could write,
-//     while on the chain a segment that names the same version does not count. That
-//     version may be above the one the snapshot names: a device that left the branch
-//     for a shorter one may have kept its data. One above the head has no counterpart
-//     yet, and always counts as possible.
+//     while on the chain a segment that names the same version does not count. It
+//     names a version at or after the fork of that branch (forksOf), but not always
+//     the lost one or a later one: a device that left the branch for a shorter one
+//     may have kept its data. A lost version above the head has no counterpart yet,
+//     and counts as possible for every such snapshot.
 func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, from uint64, h *segment.SnapshotHeader, unread []string) ([]string, error) {
 	if len(unread) == 0 {
 		return nil, nil
 	}
-	versions, err := e.lostACLs(ctx, chain)
+	versions, err := e.lostVersions(ctx, chain)
 	if err != nil {
 		return nil, err
 	}
-	forked := from != 0 && h.ACLVersion >= from
 	var out []string
-	if forked {
+	if from != 0 && h.ACLVersion >= from {
 		for _, d := range unread {
 			if !couldWrite(chain, d, h.Scope, h.ACLVersion) {
 				out = append(out, d)
 			}
 		}
 	}
+	forks := forksOf(chain, versions, from)
 	for _, lost := range versions {
-		selected := versionAt(chain, lost.Version)
 		// A snapshot from before the fork holds nothing of the lost branch.
-		if (selected != nil && !forked) || !mayStemFrom(lost, chain[len(chain)-1].ACL, h) {
+		if h.ACLVersion < forks[lost.hash] || !mayStemFrom(lost.ACL, chain[len(chain)-1].ACL, h) {
 			continue
 		}
+		selected := versionAt(chain, lost.Version)
 		for _, d := range unread {
 			void := lost.Perm(d, h.Scope).CanWrite()
 			if selected != nil {
-				void = countsOnlyIn(lost, selected.ACL, d, h.Scope, lost.IsAdmin(d))
+				void = countsOnlyIn(lost.ACL, selected.ACL, d, h.Scope, lost.IsAdmin(d))
 			}
 			if void && !slices.Contains(out, d) {
 				out = append(out, d)
@@ -105,6 +106,31 @@ func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, from uin
 		}
 	}
 	return out, nil
+}
+
+// forksOf returns, by hash, the number of the version with which the branch of each of
+// the versions lost left chain. They are in ascending order (lostVersions). Numbers
+// alone do not show it, as several branches may use the same ones, so the hashes of
+// prev are followed. If a version in between is not known, it is from, the lowest
+// number of any fork.
+func forksOf(chain []*acl.Version, lost []lostVersion, from uint64) map[string]uint64 {
+	selected := make(map[string]bool, len(chain))
+	for _, v := range chain {
+		selected[v.Hash()] = true
+	}
+	out := make(map[string]uint64, len(lost))
+	for _, v := range lost {
+		out[v.hash] = from
+		if v.Prev == nil {
+			continue
+		}
+		if selected[*v.Prev] {
+			out[v.hash] = v.Version
+		} else if fork, ok := out[*v.Prev]; ok {
+			out[v.hash] = fork
+		}
+	}
+	return out
 }
 
 // couldWrite reports whether any version of chain up to number last lets device d

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -314,6 +315,200 @@ func TestBaseDueChainReachesLostVersion(t *testing.T) {
 	s.putSegment()
 	if rep := s.a.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || s.a.has(s.member) {
 		t.Errorf("rebuilt %v, incomplete %v, %d due, member %v", rep.Rebuilt, rep.Incomplete, s.a.basesDue(), s.a.has(s.member))
+	}
+}
+
+// unchangedBy lets n write count versions that change nobody's rights.
+func (s *dueClub) unchangedBy(n *node, count int) []*acl.Version {
+	s.t.Helper()
+	var out []*acl.Version
+	for range count {
+		v, err := n.club.ChangeRole(ctx, n.dev.ID, acl.RoleBoard)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// snapshots lets b write base and second of its state, which the newest snapshot of
+// the folder is then, and removes second.
+func (s *dueClub) snapshots() {
+	s.t.Helper()
+	s.base = s.b.writeSnapshotHLC(core, "000000000001-0000", nil, s.b.frontiers(core)).path
+	s.second = s.b.writeSnapshotHLC(core, hlcAt(time.Now(), 0), nil, s.b.frontiers(core)).path
+	s.putSecond = s.remove(s.second)
+}
+
+// newTwoForksClub returns a club with two decided forks, and the lost versions of the
+// second one. base and second are from between them, and so is the segment of c,
+// which counts. The second fork is decided for a version that lowers c, while the
+// lost ones leave its right. The device affected knows all lost versions; the last one
+// lies above the head.
+func newTwoForksClub(t *testing.T) (*dueClub, []*acl.Version) {
+	t.Helper()
+	s := &dueClub{branchClub: newBranchClub(t, acl.RoleBoard)}
+	s.author = s.c
+	first := s.unchangedBy(s.b, 1)
+	s.choose(first, s.unchanged)
+	s.follow(s.b, s.c)
+	s.d.refresh()
+	s.member = s.c.member(2, "Of", "Segment").ID
+	s.follow(s.c, s.b)
+	s.snapshots()
+	between := s.b.club.Head().ACL.Version
+	lost := s.unchangedBy(s.b, 3)
+	s.d.refresh()
+	s.choose(lost, func() (*acl.Version, error) { return s.a.lowerRole(s.c, acl.RoleCoach), nil })
+	s.a, s.d = s.d, s.a // d is the one affected
+	s.start()
+	chain := s.a.club.Chain()
+	known, err := s.a.eng.lostBranches(ctx, chain)
+	if n := s.a.count(`SELECT COUNT(*) FROM sync_acl_branches`); err != nil || n != 4 || known.from != first[0].ACL.Version ||
+		known.from >= between || lost[0].ACL.Version != between+1 || uint64(len(chain)) != lost[2].ACL.Version-1 {
+		t.Fatalf("%d lost versions from %d, %v; between %d, second fork %d, head %d", n, known.from, err, between, lost[0].ACL.Version, len(chain))
+	}
+	return s, lost
+}
+
+// doubtsC reports whether a snapshot that names version may hold a void segment of c
+// for the affected device, if c's stream cannot be read.
+func (s *dueClub) doubtsC(version uint64) bool {
+	s.t.Helper()
+	chain := s.a.club.Chain()
+	known, err := s.a.eng.lostBranches(ctx, chain)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	h := &segment.SnapshotHeader{Scope: core, Epoch: 1, ACLVersion: version}
+	got, err := s.a.eng.mayHoldVoid(ctx, chain, known.from, h, []string{s.c.dev.ID})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return len(got) != 0
+}
+
+// With two forks, a snapshot from between them holds nothing of the second lost branch.
+// That holds for a lost version above the head, and once the chain reached its number.
+func TestBaseDueSnapshotBetweenForks(t *testing.T) {
+	t.Parallel()
+	for _, grown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chain grown %v", grown), func(t *testing.T) {
+			t.Parallel()
+			s, lost := newTwoForksClub(t)
+			if grown {
+				s.unchangedBy(s.d, 1)
+				s.a.refresh()
+				if head := s.a.club.Head().ACL.Version; head != lost[2].ACL.Version {
+					t.Fatalf("head %d", head)
+				}
+			}
+			fork := lost[0].ACL.Version
+			for version, want := range map[uint64]bool{fork - 2: false, fork - 1: false, fork: true, fork + 1: true} {
+				if got := s.doubtsC(version); got != want {
+					t.Errorf("version %d, second fork at %d: doubted %v", version, fork, got)
+				}
+			}
+			s.putSecond()
+			if rep := s.a.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || s.a.coreBase() != s.second || !s.a.has(s.member) {
+				t.Errorf("rebuilt %v, incomplete %v, %d due, base %s, member %v", rep.Rebuilt, rep.Incomplete, s.a.basesDue(), s.a.coreBase(), s.a.has(s.member))
+			}
+		})
+	}
+}
+
+// Two lost branches use the same numbers: each version belongs to the fork its own
+// predecessors lead to.
+func TestForksOfSameNumbers(t *testing.T) {
+	t.Parallel()
+	version := func(n uint64, branch byte, prev *acl.Version) *acl.Version {
+		v := &acl.Version{ACL: &acl.ACL{Version: n}, Sum: [32]byte{byte(n), branch}}
+		if prev != nil {
+			hash := prev.Hash()
+			v.ACL.Prev = &hash
+		}
+		return v
+	}
+	branch := func(id byte, prev *acl.Version, first, last uint64) []*acl.Version {
+		var out []*acl.Version
+		for n := first; n <= last; n++ {
+			prev = version(n, id, prev)
+			out = append(out, prev)
+		}
+		return out
+	}
+	chain := branch(0, nil, 1, 6)
+	early, late := branch(1, chain[1], 3, 7), branch(2, chain[3], 5, 7)
+	var lost []lostVersion
+	want := map[string]uint64{}
+	for n := uint64(3); n <= 7; n++ { // in ascending order
+		for _, b := range [][]*acl.Version{early, late} {
+			for _, v := range b {
+				if v.ACL.Version == n {
+					lost = append(lost, lostVersion{v.ACL, v.Hash()})
+					want[v.Hash()] = b[0].ACL.Version
+				}
+			}
+		}
+	}
+	if got := forksOf(chain, lost, 3); len(got) != 8 || !maps.Equal(got, want) {
+		t.Errorf("forks %v, want %v", got, want)
+	}
+}
+
+// If it is not known where the branch of a lost version left the chain, the lowest lost
+// version of all forks is taken.
+func TestBaseDueUnknownFork(t *testing.T) {
+	t.Parallel()
+	for name, query := range map[string]string{
+		"version between gone":       `DELETE FROM sync_acl_branches WHERE hash = ?`,
+		"version between unreadable": `UPDATE sync_acl_branches SET body = x'00' WHERE hash = ?`,
+		"version between names none": `UPDATE sync_acl_branches SET body = CAST(json_set(CAST(body AS TEXT), '$.prev', NULL) AS BLOB) WHERE hash = ?`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, lost := newTwoForksClub(t)
+			s.a.exec(query, lost[1].Hash())
+			if fork := lost[0].ACL.Version; !s.doubtsC(fork-1) || s.doubtsC(s.a.club.Chain()[0].ACL.Version) {
+				t.Errorf("doubted from between the forks %v, from before both %v", s.doubtsC(fork-1), s.doubtsC(1))
+			}
+			s.putSecond()
+			s.wantDue()
+		})
+	}
+}
+
+// The chain takes the right to write away only after the version the snapshot names,
+// and a lost version with that number gave it. Then a missing segment that counts
+// cannot be told from one of the lost branch: the scope waits for the file, and keeps
+// what it has.
+func TestBaseDueMissingFileFromBeforeLaterLowering(t *testing.T) {
+	t.Parallel()
+	s := &dueClub{branchClub: newBranchClub(t, acl.RoleBoard)}
+	s.author = s.c
+	lost := s.unchangedBy(s.b, 3)
+	s.d.refresh()
+	s.choose(lost, s.unchanged)
+	s.follow(s.b, s.c)
+	s.member = s.c.member(2, "Of", "Segment").ID
+	s.follow(s.c, s.b)
+	s.snapshots()
+	named := s.b.club.Head().ACL.Version
+	lowered := s.a.lowerRole(s.c, acl.RoleCoach).ACL.Version
+	if named < lost[0].ACL.Version || named >= lowered || lowered != lost[2].ACL.Version {
+		t.Fatalf("named %d, lowered in %d, last lost version %d", named, lowered, lost[2].ACL.Version)
+	}
+	s.a, s.d = s.d, s.a // d is the one affected
+	s.start()
+	s.putSecond()
+	s.wantDue()
+	if !s.a.has(s.member) {
+		t.Error("the device lost the member")
+	}
+	s.putSegment()
+	if rep := s.a.sync(); len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || !s.a.has(s.member) {
+		t.Errorf("incomplete %v, %d due, member %v", rep.Incomplete, s.a.basesDue(), s.a.has(s.member))
 	}
 }
 
