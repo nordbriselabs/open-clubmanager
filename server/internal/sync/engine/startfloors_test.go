@@ -181,17 +181,39 @@ func TestStartFloorsRecorded(t *testing.T) {
 func TestStartFloorsAtSnapshot(t *testing.T) {
 	t.Parallel()
 	at := func(seq uint64, hash string) segment.Frontier { return segment.Frontier{Seq: seq, Hash: &hash} }
-	f := startFloors{pos: map[string]segment.Frontier{}, by: map[string]string{}}
-	f.raise(map[string]segment.Frontier{"same": at(3, "x"), "other hash": at(3, "x"), "higher": at(5, "x"), "lower": at(2, "x")}, "earlier")
+	f := newStartFloors()
+	for d, fr := range map[string]segment.Frontier{"same": at(3, "x"), "other hash": at(3, "x"), "higher": at(5, "x"), "lower": at(2, "x")} {
+		f.raise(d, fr, "earlier")
+	}
 	f.raiseTo(&segment.SnapshotHeader{DeviceID: "now", Streams: map[string]segment.Frontier{
-		"same": at(3, "x"), "other hash": at(3, "y"), "higher": at(4, "y"), "lower": at(3, "y"), "new": at(1, "y")}})
+		"same": at(3, "x"), "other hash": at(3, "y"), "higher": at(4, "y"), "lower": at(3, "y"), "new": at(1, "y")}}, "self", nil)
 	for d, want := range map[string]struct {
-		seq      uint64
-		hash, by string
-	}{"same": {3, "x", "earlier"}, "other hash": {3, "y", "now"}, "higher": {5, "x", "earlier"}, "lower": {3, "y", "now"}, "new": {1, "y", "now"}} {
-		if got := f.pos[d]; got.Seq != want.seq || frontierHash(got) != want.hash || f.by[d] != want.by {
-			t.Errorf("%s: %d %s by %s, want %+v", d, got.Seq, frontierHash(got), f.by[d], want)
+		seq  uint64
+		hash string
+		// The positions each device vouches for.
+		earlier, now uint64
+	}{"same": {3, "x", 3, 3}, "other hash": {3, "y", 3, 3}, "higher": {5, "x", 5, 4}, "lower": {3, "y", 2, 3}, "new": {1, "y", 0, 1}} {
+		if got := f.pos[d]; got.Seq != want.seq || frontierHash(got) != want.hash || f.by["earlier"][d].Seq != want.earlier || f.by["now"][d].Seq != want.now {
+			t.Errorf("%s: %d %s, vouched for up to %d and %d, want %+v", d, got.Seq, frontierHash(got), f.by["earlier"][d].Seq, f.by["now"][d].Seq, want)
 		}
+	}
+}
+
+// A snapshot of this device vouches only for what lies beyond its present positions. For
+// the others it is known who does.
+func TestStartFloorsAtOwnSnapshot(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64) segment.Frontier { h := "x"; return segment.Frontier{Seq: seq, Hash: &h} }
+	own := map[string]segment.Frontier{"base": at(9), "restored": at(1)}
+	f := newStartFloors()
+	f.raise("base", at(9), "author")
+	f.raise("restored", at(1), "self")
+	f.raiseTo(&segment.SnapshotHeader{DeviceID: "self", Streams: map[string]segment.Frontier{"base": at(9), "restored": at(3)}}, "self", own)
+	if got := f.by["self"]["base"].Seq; got != 0 {
+		t.Errorf("vouches for the base up to %d", got)
+	}
+	if got := f.by["self"]["restored"].Seq; got != 3 {
+		t.Errorf("vouches for the restored stream up to %d, want 3", got)
 	}
 }
 

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -59,6 +58,3 @@ func (e *Engine) firstMissing(ctx context.Context, head *acl.Version, s db.Scope
 	}
 	return "", nil
 }
-
-// gapAt is the ErrSnapshotGap for the missing file at path.
-func gapAt(path string) error { return fmt.Errorf("%w: %s", ErrSnapshotGap, path) }

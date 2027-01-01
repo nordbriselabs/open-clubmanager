@@ -321,7 +321,10 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 	if err != nil {
 		return none, nil, err
 	}
-	floors := e.verifiedFloors(pos)
+	floors, err := e.verifiedFloors(ctx, s, pos)
+	if err != nil {
+		return none, nil, err
+	}
 	if err := e.raiseToEarlier(ctx, head, s, floors); err != nil {
 		return none, nil, err
 	}
@@ -337,7 +340,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 	pinPlanned := func() (start, *noStart, error) {
 		path, err := e.firstMissing(ctx, head, s, pos, floors.pos)
 		if err == nil && path != "" {
-			err = &ScopeNotReadyError{Scope: s, Err: gapAt(path)}
+			err = &ScopeNotReadyError{Scope: s, Err: floors.gapAt(path, e.self())}
 		}
 		return start{entry: checkpoint.Scope{Kind: checkpoint.KindSnapshot}, floors: floors}, nil, err
 	}
@@ -403,6 +406,9 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			continue
 		}
 		conflict, err := e.contradicts(ctx, head, s, pos, hdr.Streams)
+		if err == nil && !conflict {
+			conflict, err = e.contradicts(ctx, head, s, floors.known(hdr.DeviceID, e.self(), pos), hdr.Streams)
+		}
 		if err != nil {
 			return none, nil, err
 		}
@@ -437,7 +443,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			}
 		}
 		// Per stream the higher of the own position and the header's.
-		floors.raiseTo(hdr)
+		floors.raiseTo(hdr, e.self(), pos)
 		path, err := e.firstMissing(ctx, head, s, hdr.Streams, floors.pos)
 		if err != nil {
 			return none, nil, err
@@ -448,7 +454,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			// It is one of its own: an older one does not reach further.
 			return instead(noStart{why: ErrSnapshotUnchecked})
 		default:
-			return instead(noStart{why: gapAt(path), after: c.en.HLC})
+			return instead(noStart{why: floors.gapAt(path, e.self()), after: c.en.HLC})
 		}
 		fl, err := floorsOf(floors.pos)
 		return start{floors: floors, entry: checkpoint.Scope{Kind: checkpoint.KindSnapshot,
@@ -473,7 +479,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 	if path, err := e.firstMissing(ctx, head, s, nil, floors.pos); err != nil {
 		return none, nil, err
 	} else if path != "" {
-		return instead(noStart{why: gapAt(path)})
+		return instead(noStart{why: floors.gapAt(path, e.self())})
 	}
 	fl, err := floorsOf(floors.pos)
 	return start{floors: floors, entry: checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}}, nil, err

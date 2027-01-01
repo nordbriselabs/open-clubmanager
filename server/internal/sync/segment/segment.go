@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
@@ -240,7 +241,8 @@ func (f *Frame) snapshotHeader(typ string) (*SnapshotHeader, error) {
 		if !layout.ValidDeviceID(id) {
 			return bad("stream %q", id)
 		}
-		if (fr.Seq == 0) != (fr.Hash == nil) {
+		// No stream gets that long, and no device could store the position.
+		if fr.Seq > math.MaxInt64 || (fr.Seq == 0) != (fr.Hash == nil) {
 			return bad("frontier of %s", id)
 		}
 		if fr.Hash != nil {
