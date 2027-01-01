@@ -842,6 +842,9 @@ type ownSent struct {
 	// purges are the segments that count and hold a final erasure, but that the
 	// history lacks (countingPurge). A rebuild reads them back first.
 	purges []*checked
+	// unread: a segment, or the file with a key of a lost branch for one, is there but
+	// cannot be read now.
+	unread bool
 }
 
 // ownOps returns this device's ops of scope s, as far as its own
@@ -863,7 +866,11 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 	}
 	hash := pos.hash
 	for seq := pos.seq; seq > 0; seq-- {
-		raw, err := e.ownSegment(ctx, segmentRef{self, s, seq, hash})
+		raw, err := e.readOwnSegment(ctx, segmentRef{self, s, seq, hash})
+		if err != nil && unreadable(ctx, err) {
+			out.unread = true
+			return out, nil
+		}
 		if err != nil || raw == nil {
 			return out, err
 		}
@@ -875,6 +882,7 @@ func (e *Engine) ownOps(ctx context.Context, chain []*acl.Version, s db.Scope) (
 		if err != nil {
 			return out, err
 		}
+		out.unread = out.unread || c.keyUnread
 		for _, o := range c.ops {
 			out.at[ownRef{seq, o.HLC}] = o
 		}

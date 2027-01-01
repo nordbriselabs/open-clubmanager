@@ -102,7 +102,8 @@ const (
 // It is also reported for a scope that started from its pinned base (Reason
 // and Replacement empty) when FloorConflicts or Fork warns. When rebuilding after a
 // revocation it also reports StartRebuildBehind for a scope the checkpoint
-// does not name (rebuildSnapshot).
+// does not name (rebuildSnapshot). If a rebuild did not happen, it also reports the
+// scopes that had a base but a security warning, without Replacement (skippedStarts).
 type ScopeStart struct {
 	Scope db.Scope
 	// Reason is one of the Start* values: the first deviation found, at the

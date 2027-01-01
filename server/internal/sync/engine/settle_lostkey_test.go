@@ -214,8 +214,8 @@ func TestSettleLostKeyUnreadable(t *testing.T) {
 		defer s.b.eng.withKeys()()
 		return s.b.eng.ownOps(ctx, s.b.club.Chain(), core)
 	}()
-	if err != nil || own.read[2] {
-		t.Errorf("the segment is given up for good: %+v, %v", own.read, err)
+	if err != nil || own.read[2] || !own.unread {
+		t.Errorf("the segment is given up for good: %+v, unread %v, %v", own.read, own.unread, err)
 	}
 }
 

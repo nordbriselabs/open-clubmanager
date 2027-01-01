@@ -838,8 +838,8 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		})
 	}
 	// If the search for a base meets a file that cannot be read now, the scopes wait as
-	// without a base: with the warning found until then, if any, or else with what an
-	// earlier search found (keepUnread). If only recheckBases asks for the rebuild, the
+	// without a base: with the warning found until then in any of them, or else with
+	// what an earlier search found (keepUnread). If only recheckBases asks for the rebuild, the
 	// sync goes on. For any other reason it ends with the error.
 	onlyBases := !due && !slices.ContainsFunc(affected, func(s db.Scope) bool {
 		_, revoked := found[s]
@@ -847,8 +847,14 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	})
 	bases := map[db.Scope]*base{}
 	// How each scope starts is reported only once the rebuild happened; if
-	// it does not, only the scope without a base is reported.
+	// it does not, the scope that failed is, and of the others those with a
+	// security warning (fail).
 	var starts []ScopeStart
+	fail := func(f failedRebuild) error {
+		skipped := skippedStarts(starts)
+		rep.Starts = append(rep.Starts, skipped...)
+		return e.keepPending(ctx, scopes, rechecked, found, stored, f.beside(skipped), rep)
+	}
 	for _, s := range scopes {
 		// The same base as on joining: for a scope of the pinned checkpoint
 		// never an older snapshot than the rules of ADR 0005 sections 6 and 7
@@ -861,11 +867,14 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 				return err
 			}
 			var kept error
-			if st == nil {
-				kept = e.keepUnread(ctx, scopes, found, stored, rep)
-			} else {
+			switch {
+			case st != nil:
 				rep.Starts = append(rep.Starts, *st)
-				kept = e.keepPending(ctx, scopes, rechecked, found, stored, st.Reason, st.warns(), rep)
+				kept = fail(failedRebuild{reason: st.Reason, warning: st.warns()})
+			case len(skippedStarts(starts)) > 0:
+				kept = fail(failedRebuild{reason: StartNoBase})
+			default:
+				kept = e.keepUnread(ctx, scopes, found, stored, rep)
 			}
 			if onlyBases {
 				return kept
@@ -877,12 +886,12 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			// reset (data, history and outbox stay); every scope of the
 			// rebuild is kept pending and incomplete, and retried with the
 			// next sync.
-			reason, warning := StartNoBase, false
+			f := failedRebuild{reason: StartNoBase}
 			if st != nil {
 				rep.Starts = append(rep.Starts, *st)
-				reason, warning = st.Reason, st.warns()
+				f.reason, f.warning = st.Reason, st.warns()
 			}
-			return e.keepPending(ctx, scopes, rechecked, found, stored, reason, warning, rep)
+			return fail(f)
 		}
 		if st != nil {
 			starts = append(starts, *st)
@@ -916,7 +925,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		}
 		if missing {
 			rep.Starts = append(rep.Starts, ScopeStart{Scope: s, Reason: StartRebuildBehind})
-			return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
+			return fail(failedRebuild{reason: StartRebuildBehind, partial: bases[s].own.unread})
 		}
 	}
 	// What a base covers is not read again below: the verdicts recorded for it
@@ -951,26 +960,28 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	})
 	var short errGapLost
 	if errors.As(err, &short) {
-		// No security warning here: chooseBase already checked that every
+		// No security warning for this: chooseBase already checked that every
 		// base chains from its frontier to the verified streams without a
-		// fork (a fork sets the warning there). Falling short now means the
+		// fork (one it skipped is in starts). Falling short now means the
 		// folder lacks segments (not yet synced or compacted), a state honest
 		// devices and folders produce; the next sync tries again.
 		rep.Starts = append(rep.Starts, ScopeStart{Scope: short.scope, Reason: StartRebuildBehind})
-		return e.keepPending(ctx, scopes, rechecked, found, stored, StartRebuildBehind, false, rep)
+		return fail(failedRebuild{reason: StartRebuildBehind, partial: bases[short.scope].own.unread})
 	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
 		// Nothing was reset, but the data is known to be wrong: the scopes stay
-		// incomplete, also after a restart. One already pending keeps its state.
+		// incomplete, also after a restart. One already pending keeps its state,
+		// unless a fork was skipped.
 		have, perr := e.pendingRebuilds(ctx)
 		if perr != nil {
 			return errors.Join(err, perr)
 		}
-		open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok })
-		return errors.Join(err, e.markPending(ctx, open, nil, found, stored, StartRebuildFailed, false))
+		f := failedRebuild{reason: StartRebuildFailed}.beside(skippedStarts(starts))
+		open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok && !f.warning })
+		return errors.Join(err, e.markPending(ctx, open, nil, found, stored, f))
 	}
 	e.branches.rebuild = nil
 	rep.ReadBack += purges
@@ -980,11 +991,11 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 }
 
 // keepPending stores that the rebuild of scopes is pending after it failed
-// for reason, and reports them incomplete. rechecked are the scopes checked
+// as f says, and reports them incomplete. rechecked are the scopes checked
 // after a branch of the ACL was left; those not in scopes are fine.
-func (e *Engine) keepPending(ctx context.Context, scopes, rechecked []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
+func (e *Engine) keepPending(ctx context.Context, scopes, rechecked []db.Scope, found, stored map[db.Scope]rebuildCause, f failedRebuild, rep *Report) error {
 	settled := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return slices.Contains(scopes, s) })
-	if err := e.markPending(ctx, scopes, settled, found, stored, reason, warning); err != nil {
+	if err := e.markPending(ctx, scopes, settled, found, stored, f); err != nil {
 		return err
 	}
 	for _, s := range scopes {
@@ -1002,7 +1013,7 @@ func (e *Engine) keepUnread(ctx context.Context, scopes []db.Scope, found, store
 		return err
 	}
 	open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok })
-	if err := e.markPending(ctx, open, nil, found, stored, StartNoBase, false); err != nil {
+	if err := e.markPending(ctx, open, nil, found, stored, failedRebuild{reason: StartNoBase}); err != nil {
 		return err
 	}
 	for _, s := range scopes {

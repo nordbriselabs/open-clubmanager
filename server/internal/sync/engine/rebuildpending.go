@@ -101,13 +101,51 @@ func causeOf(s db.Scope, found, stored map[db.Scope]rebuildCause) (rebuildCause,
 // known cause; revalidate never does that.
 var errNoCause = errors.New("engine: pending rebuild without a cause")
 
+// failedRebuild says how an attempt to rebuild scopes failed: for reason (a Start*
+// value), with a security warning or not.
+type failedRebuild struct {
+	reason  string
+	warning bool
+	// partial: a file the attempt needed cannot be read now, so it does not replace
+	// what an earlier one found. Unless it has a warning itself, a scope already
+	// pending with one keeps that and its reason.
+	partial bool
+}
+
+// beside returns f with the warnings skipped (skippedStarts) of the scopes that had a
+// base: if f has none itself, the first of them counts, with its reason.
+func (f failedRebuild) beside(skipped []ScopeStart) failedRebuild {
+	if f.warning || len(skipped) == 0 {
+		return f
+	}
+	f.warning = true
+	if r := skipped[0].Reason; r != "" {
+		f.reason = r
+	}
+	return f
+}
+
+// skippedStarts returns those of starts that carry a security warning, for a rebuild
+// that did not happen: a fork must not get lost because a base was found behind it and
+// another scope failed then. Nothing started from the replacement they name, so that is
+// left out.
+func skippedStarts(starts []ScopeStart) []ScopeStart {
+	var out []ScopeStart
+	for _, st := range starts {
+		if st.warns() {
+			st.Replacement = ""
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
 // markPending records, in one transaction, that the rebuild of scopes is
-// pending after an attempt that failed for reason (a Start* value), with a
-// security warning or not. A scope already pending keeps the time it became
-// pending. The state of scopes in settled that stemmed only from an earlier
+// pending after the failed attempt f. A scope already pending keeps the time it
+// became pending. The state of scopes in settled that stemmed only from an earlier
 // check after a branch was left is removed first. Whether the data of a scope
 // is unchecked is recorded apart from the cause, which a revocation replaces.
-func (e *Engine) markPending(ctx context.Context, scopes, settled []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool) error {
+func (e *Engine) markPending(ctx context.Context, scopes, settled []db.Scope, found, stored map[db.Scope]rebuildCause, f failedRebuild) error {
 	return e.inTx(ctx, func(tx *sql.Tx) error {
 		if err := clearBranchPending(ctx, tx, settled); err != nil {
 			return err
@@ -128,12 +166,14 @@ func (e *Engine) markPending(ctx context.Context, scopes, settled []db.Scope, fo
 			unchecked := stored[s].unchecked || stored[db.ScopeMembersCore].unchecked
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO sync_rebuild_pending (scope, device_id, cause_scope, cutoff_seq, cutoff_hash, reason, security_warning, acl_branch, unchecked)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 				 ON CONFLICT (scope) DO UPDATE SET device_id = excluded.device_id, cause_scope = excluded.cause_scope,
-				   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash, reason = excluded.reason,
-				   security_warning = excluded.security_warning, acl_branch = excluded.acl_branch, unchecked = excluded.unchecked,
+				   cutoff_seq = excluded.cutoff_seq, cutoff_hash = excluded.cutoff_hash,
+				   reason = CASE WHEN ?10 AND security_warning > excluded.security_warning THEN reason ELSE excluded.reason END,
+				   security_warning = CASE WHEN ?10 THEN MAX(security_warning, excluded.security_warning) ELSE excluded.security_warning END,
+				   acl_branch = excluded.acl_branch, unchecked = excluded.unchecked,
 				   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-				s, c.device, c.scope, seq, hash, reason, warning, c.branch, unchecked); err != nil {
+				s, c.device, c.scope, seq, hash, f.reason, f.warning, c.branch, unchecked, f.partial); err != nil {
 				return err
 			}
 		}
