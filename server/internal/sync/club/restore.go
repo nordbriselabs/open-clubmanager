@@ -886,6 +886,33 @@ func continuesStream(res *RestoreMarks, t markStream) bool {
 	return false
 }
 
+// applySnapshotFloors keeps the higher snapshot floor of both databases per own
+// stream, so that the device's snapshots from before its corrected one do not count
+// again. A value that is no HLC is dropped: the device clock could not go on from it.
+// If that leaves none, the device owes a snapshot again, since it does not know any
+// more which of its own may be incomplete.
+func applySnapshotFloors(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
+	floors, dropped := map[string]string{}, map[string]bool{}
+	for _, s := range slices.Concat(trusted.Streams, res.Streams) {
+		if s.SnapshotFloor == "" {
+			continue
+		}
+		if _, err := hlc.Parse(s.SnapshotFloor); err != nil {
+			dropped[s.Scope] = true
+			continue
+		}
+		floors[s.Scope] = max(floors[s.Scope], s.SnapshotFloor)
+	}
+	for _, s := range slices.Concat(trusted.Streams, res.Streams) {
+		floor := floors[s.Scope]
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_floor = ?1, snapshot_owed = MAX(snapshot_owed, ?2) WHERE device_id = ?3 AND scope = ?4`,
+			floor, floor == "" && dropped[s.Scope], trusted.DeviceID, s.Scope); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // apply raises the restored state to trusted. Both belong to the same club
 // and device (see incompatible).
 func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
@@ -940,11 +967,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 				return err
 			}
 		}
-		// Nor do the device's snapshots from before its corrected one count again.
-		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_floor = ?1 WHERE device_id = ?2 AND scope = ?3 AND snapshot_floor < ?1`,
-			s.SnapshotFloor, trusted.DeviceID, s.Scope); err != nil {
-			return err
-		}
+	}
+	if err := applySnapshotFloors(ctx, tx, trusted, res); err != nil {
+		return err
 	}
 	// Files written but not yet uploaded: a segment whose seq is already
 	// counted must still be uploaded with exactly these bytes. Own segments

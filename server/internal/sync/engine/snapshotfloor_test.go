@@ -265,6 +265,47 @@ func TestSnapshotFloorSurvivesRestore(t *testing.T) {
 	}
 }
 
+// A value that is no HLC, in a damaged or altered database, is not taken over: the
+// device clock could not go on from it, and every sync that is to write a snapshot
+// would fail. A valid one of the other database counts. Without one the device owes
+// a snapshot again, as it does not know which of its own are complete.
+func TestInvalidSnapshotFloorIsNotRestored(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, backup, replaced string }{
+		{"in the backup", "zzz", "valid"},
+		{"in the replaced database", "valid", "zzz"},
+		{"in both", "zzz", "0"},
+		{"only in the backup", "zzz", ""},
+		{"only in the replaced database", "", "zzz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mem, a, _, _, good := corrected(t)
+			floor := a.floor()
+			backup := a.backupOf()
+			if tc.backup != "valid" {
+				editBackup(t, backup, `UPDATE sync_streams SET snapshot_floor = '`+tc.backup+`'`)
+			}
+			if tc.replaced != "valid" {
+				a.exec(`UPDATE sync_streams SET snapshot_floor = ?`, tc.replaced)
+			}
+			a.mustRestore(backup)
+			want := ""
+			if tc.backup == "valid" || tc.replaced == "valid" {
+				want = floor
+			}
+			if a.floor() != want || a.owed() != (want == "") {
+				t.Errorf("floor %q, owed %v; want floor %q", a.floor(), a.owed(), want)
+			}
+			mustDelete(t, mem, good)
+			if n := a.written(3); n != 1 || a.floor() < floor {
+				t.Errorf("%d snapshots in 3 syncs, want 1; floor %q", n, a.floor())
+			}
+			a.wantStart(floor, 1, 2, 3)
+		})
+	}
+}
+
 // editBackup runs statements on the database file at path as it is, without
 // migrating it.
 func editBackup(t *testing.T, path string, statements ...string) {
@@ -341,7 +382,11 @@ func TestSnapshotFloorIsRememberedAndRaised(t *testing.T) {
 // there meanwhile, and another one lies after it, also if the clock was set back.
 func TestSnapshotFloorAheadOfTheClock(t *testing.T) {
 	t.Parallel()
-	mem, a, _, _ := restored(t)
+	mem, a, b, _ := restored(t)
+	b.sync()
+	// From before the corrected one, so it alone would leave the scope due.
+	b.writeSnapshot(core, 0, nil)
+	a.setHLC(time.Now().Add(time.Second).UnixMilli(), 0)
 	a.staleSnapshot()
 	a.setHLC(futureMS(3*time.Hour), 0)
 	a.sync()
@@ -391,13 +436,30 @@ func TestSnapshotFloorKeepsOthers(t *testing.T) {
 	if n := a.written(3); n != 1 {
 		t.Errorf("%d snapshots in 3 syncs, want 1", n)
 	}
-	// With the incomplete one gone as well, the one of b is enough.
+	// Also with the incomplete one gone: b may have started from it.
 	mustDelete(t, mem, a.newestOwn())
 	mustDelete(t, mem, stale)
-	if n := a.written(2); n != 0 {
-		t.Errorf("%d snapshots beside the one of b, want 0", n)
+	wantPinned(t, mem, a.mustStart(core), others)
+	if n := a.written(3); n != 1 {
+		t.Errorf("%d snapshots beside the older one of b, want 1", n)
 	}
-	a.wantStart(hlcOf(t, others), 1, 2, 3)
+	for i := range 3 {
+		a.member(10+i, "Later", "Change")
+		if n := a.written(1); n != 0 {
+			t.Errorf("%d snapshots after change %d, want 0", n, i)
+		}
+	}
+	// One of b from after the corrected one is enough.
+	syncAll(a, b)
+	mustDelete(t, mem, a.newestOwn())
+	newer := b.writeSnapshotHLC(core, hlcAt(time.Now().Add(time.Minute), 0), nil, b.frontiers(core)).path
+	if hlcOf(t, newer) <= a.floor() {
+		t.Fatalf("%s lies before %s", newer, a.floor())
+	}
+	if n := a.written(2); n != 0 {
+		t.Errorf("%d snapshots beside the newer one of b, want 0", n)
+	}
+	a.wantStart(hlcOf(t, newer), 1, 2, 3, 10, 11, 12)
 }
 
 // Without a debt the device's older snapshots stay usable when the newest is gone.
@@ -457,6 +519,10 @@ func TestCorrectedSnapshotInvalidAfterBranch(t *testing.T) {
 	if d.issueOf(good) != snapInvalid || d.issueOf(stale) != snapOK {
 		t.Fatalf("issues %d and %d", d.issueOf(good), d.issueOf(stale))
 	}
+	// Before an approval, which would write one itself.
+	if !slices.Equal(rep.Snapshots, []db.Scope{core}) || hlcOf(t, d.newestOwn()) <= hlcOf(t, good) {
+		t.Errorf("snapshots %v, newest %s", rep.Snapshots, d.newestOwn())
+	}
 	if e := d.wantStart(hlcOf(t, good), 1, 20); e.has(bad) {
 		t.Error("the new device has the member that does not count")
 	}
@@ -466,6 +532,103 @@ func TestCorrectedSnapshotInvalidAfterBranch(t *testing.T) {
 	if n := d.written(3); n != 0 {
 		t.Errorf("%d more snapshots, want 0", n)
 	}
+}
+
+// The lost branch is two versions long and starts a new epoch, and the selected one
+// has as many versions. So the corrected snapshot names the number of the head and
+// the same positions, but not the head's epoch. It is invalid and does not stand in
+// the way of another one, which another admin device then names.
+func TestCorrectedSnapshotInvalidUnderTheSameNumber(t *testing.T) {
+	t.Parallel()
+	s := newBranchClub(t, acl.RoleCoach)
+	d := s.d
+	backup := d.backupOf()
+	own := d.member(20, "Read", "Back").ID
+	syncAll(d, s.a, s.b, s.c)
+	d.mustRestore(backup)
+	d.staleSnapshot()
+	stale := d.newestOwn()
+	var lost []*acl.Version
+	for _, n := range []*node{s.b, s.c} {
+		v, err := s.b.club.ChangeRole(ctx, n.dev.ID, acl.RoleBoard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost = append(lost, v)
+	}
+	d.sync()
+	d.sync()
+	good := d.newestOwn()
+	h := d.validSnapshot(good).hdr
+	s.choose(lost, s.unchanged)
+	d.refresh()
+	head := d.club.Head()
+	if good == stale || !d.has(own) || h.ACLVersion != head.ACL.Version || h.Epoch == head.Epochs[core] {
+		t.Fatalf("%s names version %d, epoch %d; head %d, epoch %d", good, h.ACLVersion, h.Epoch, head.ACL.Version, head.Epochs[core])
+	}
+
+	rep := d.sync()
+	if d.issueOf(good) != snapInvalid || d.issueOf(stale) != snapOK || d.owed() {
+		t.Fatalf("issues %d and %d, owed %v", d.issueOf(good), d.issueOf(stale), d.owed())
+	}
+	next := d.newestOwn()
+	if !slices.Equal(rep.Snapshots, []db.Scope{core}) || hlcOf(t, next) <= hlcOf(t, good) {
+		t.Errorf("snapshots %v, newest %s", rep.Snapshots, next)
+	} else if !sameFrontiers(d.validSnapshot(next).hdr.Streams, h.Streams) {
+		t.Error("the new snapshot has other positions")
+	}
+	if n := d.written(3); n != 0 {
+		t.Errorf("%d more snapshots, want 0", n)
+	}
+	s.a.sync()
+	wantPinned(t, s.mem, s.a.mustStart(core), next)
+	s.a.wantStart(hlcOf(t, next), 1, 20)
+}
+
+// A segment file in the folder that is not the one this device verified makes its
+// snapshot invalid, and would make every other one with the same positions invalid
+// too. So it writes none until the file is back, also not for an approval.
+func TestNoSnapshotOverAReplacedSegment(t *testing.T) {
+	t.Parallel()
+	mem, a, b, _, good := corrected(t)
+	b.member(4, "Dora", "D")
+	syncAll(b, a)
+	owe := func() {
+		a.exec(`UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ?`, a.dev.ID, core)
+	}
+	owe()
+	if n := a.written(1); n != 1 {
+		t.Fatalf("%d snapshots, want 1", n)
+	}
+	newest := a.newestOwn()
+	path := layout.SegmentPath(b.dev.ID, core, a.validSnapshot(newest).hdr.Streams[b.dev.ID].Seq)
+	raw, err := mem.Get(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.Put(path, append(slices.Clone(raw), ' '))
+	a.restart()
+	if a.issueOf(newest) != snapInvalid {
+		t.Fatal("the snapshot is not invalid")
+	}
+	if n := a.written(3); n != 0 {
+		t.Errorf("%d snapshots in 3 syncs, want 0", n)
+	}
+	owe()
+	before := a.newestOwn()
+	for range 2 {
+		if _, err := a.startOf(core, a.club.Chain()); !errors.Is(err, ErrSnapshotOwed) {
+			t.Errorf("start of an approval: %v", err)
+		}
+	}
+	if a.newestOwn() != before {
+		t.Errorf("an approval wrote %s", a.newestOwn())
+	}
+	mem.Put(path, raw)
+	if n := a.written(3); n != 1 {
+		t.Errorf("%d snapshots in 3 syncs, want 1", n)
+	}
+	a.wantStart(hlcOf(t, good), 1, 2, 3, 4)
 }
 
 // While the base of the scope is due to be checked, the corrected snapshot is not
@@ -595,6 +758,10 @@ func TestInvalidOwnSnapshotDoesNotCountAsTheSame(t *testing.T) {
 	// A state this device would refuse for another reason is not written again either.
 	j.exec(`UPDATE sync_pending SET op = json_set(?, '$.set.unknown_column', 'x') WHERE json_extract(op, '$.pk.member_id') = ?`, waiting, c.m1)
 	none("while a change with an unknown column waits")
+	// Nor for a debt or an approval, which ask for one whatever the folder holds.
+	j.exec(`INSERT INTO sync_streams (device_id, scope, seq, snapshot_owed) VALUES (?, ?, 0, 1) ON CONFLICT DO UPDATE SET snapshot_owed = 1`, j.dev.ID, bankScope)
+	none("while that change waits and a snapshot is owed")
+	j.exec(`UPDATE sync_streams SET snapshot_owed = 0 WHERE device_id = ? AND scope = ?`, j.dev.ID, bankScope)
 	j.exec(`UPDATE sync_pending SET op = ? WHERE json_extract(op, '$.pk.member_id') = ?`, waiting, c.m1)
 
 	c.mem.Put(c.heldPath, c.held)

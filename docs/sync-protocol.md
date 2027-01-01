@@ -1287,19 +1287,22 @@ reads them back:
     anything is written. It never names kind `streams` instead: the initial
     snapshot ([§15.4](#154-initial-snapshot)) may be one of those passed over, and
     its data is in no segment.
-  - One that is newer than the newest valid snapshot in the folder makes the scope
-    due ([§15.1](#151-snapshots), "Periodic snapshots"), so the next sync run that
-    allows it writes a new one. One with the same positions does not prevent that.
+  - A scope without a valid snapshot from that HLC on, by any device, is due
+    ([§15.1](#151-snapshots), "Periodic snapshots"), so the next sync run that
+    allows it writes a new one. An older one of another device is not enough, as
+    that device may have started from the incomplete one. The new one lies after
+    the HLC, so the scope is not due again next time.
   - None vouches for itself as a recorded own snapshot ([§15.1](#151-snapshots),
     "Own snapshots").
 
   The value never falls. Reading segments back again raises it to the HLC of the
-  snapshot corrected then, and a restore keeps the higher one of both databases. A
+  snapshot corrected then, and a restore keeps the higher one of both databases. It
+  drops a value that is no HLC; if none is left, the device owes a snapshot again. A
   change of branch, a rebuild and a check of the base leave it alone. The device
   clock continues after it, so that every new snapshot counts, also if the clock ran
   ahead when it was stored. Without a stored value all own snapshots count.
-  Snapshots of other devices are judged as before, and nothing in the folder
-  changes.
+  Whether a snapshot of another device is valid is judged as before, an approval may
+  name it, and nothing in the folder changes.
 - If a file or key is missing, a hash does not fit or a segment does not count,
   nothing local is dropped. The scope stays incomplete, also in the sync status,
   and the next run tries again. Meanwhile the device MUST NOT write a snapshot
@@ -1343,9 +1346,16 @@ this version, an approval by another admin device may still name it. A device
 that restored a database holding all changes after an older app version wrote
 such a snapshot reads nothing back and owes nothing. If the corrected snapshot is
 removed from the folder later, the incomplete one is the newest again for other
-admin devices until its author has synced. If the initial snapshot is gone, the
+admin devices until its author has synced. A valid snapshot of another device, also
+one newer than the corrected one, does not prove that it is complete: a device that
+started from the incomplete one lacks the same changes, and so do its snapshots
+(issue #685). If the initial snapshot is gone, the
 incomplete one may be the oldest: a joining device then replays from it, finds that
-the pinned snapshot differs, and stays incomplete with a security warning. Compaction
+the pinned snapshot differs, and stays incomplete with a security warning. That
+warning needs the checkpoint to name another snapshot. Without an entry for the scope
+there is nothing to compare with: when the device chooses its start, or a rebuild its
+base, from the folder alone, it may take the incomplete one, and the changes are
+missing without a notice (read from the code, not reproduced). Compaction
 ([§15.2](#152-compaction)) is not implemented; its replay check has to refuse
 such a snapshot as a base.
 
@@ -2436,9 +2446,9 @@ prevents duplicates whenever it can see them.
   segment was accepted. A purge applied on the device (written there or
   received) also triggers a snapshot of its scope in the next sync run, and
   so does reading own segments back after a restore
-  ([§8.4](#84-rollback-protection), "Snapshot owed"). The device's own snapshots
-  from before the corrected one do not count, and one of them that is newer than the
-  newest valid one makes the scope due ("Corrected snapshot" there).
+  ([§8.4](#84-rollback-protection), "Snapshot owed"). After that, the scope is due
+  while the folder holds no valid snapshot from the corrected one on ("Corrected
+  snapshot" there).
   Implemented at the end of every sync run, after the pull: an active
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no
@@ -2463,8 +2473,12 @@ prevents duplicates whenever it can see them.
   A due scope gets no further snapshot while the folder holds one this device signed
   with the same frontiers and ACL version: it would say the same. That holds
   whatever keeps that one from being used, for example while it is not checkable,
-  but not for one whose content the device itself refuses as invalid *(added with
-  #687)*. Then it writes one only if the new content passes the same check.
+  but not for an invalid one *(added with #687)*: its content is refused, or it was
+  written on a branch of the access list that lost
+  ([§8.3](#83-concurrent-acl-edits)), whose version has the same number. So that
+  this does not add a snapshot on every sync run, a device writes none, also not
+  for an approval, that it would refuse itself: for its content, or because the
+  folder holds another segment file at one of its frontiers.
   While a newer one is not checkable, a scope is also due until the folder
   holds a usable snapshot of this device that names the current ACL version.
   Then the thresholds apply again, so that two admin devices that cannot check

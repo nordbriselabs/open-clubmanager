@@ -586,14 +586,8 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 				continue
 			}
 		}
-		if fr.Seq > 0 {
-			seg, err := e.Tr.Get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
-			if err == nil && wire.Hash(seg) != *fr.Hash {
-				return nil, snapInvalid, nil
-			}
-			if err != nil && !errors.Is(err, transport.ErrNotExist) {
-				return nil, snapInvalid, err
-			}
+		if other, err := e.otherSegment(ctx, d, h.Scope, fr); err != nil || other {
+			return nil, snapInvalid, err
 		}
 	}
 	key, err := e.key(ctx, h.Scope, h.Epoch)
@@ -634,6 +628,19 @@ func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en l
 		return b, snapCutoff, nil
 	}
 	return b, issue, nil
+}
+
+// otherSegment reports whether the folder holds another segment of device d's stream
+// of scope s at the frontier fr than the one fr names. A missing one is none.
+func (e *Engine) otherSegment(ctx context.Context, d string, s db.Scope, fr segment.Frontier) (bool, error) {
+	if fr.Seq == 0 {
+		return false, nil
+	}
+	raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, s, fr.Seq))
+	if errors.Is(err, transport.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && wire.Hash(raw) != frontierHash(fr), err
 }
 
 // mayAuthor reports whether ACL version v lets the author of the snapshot

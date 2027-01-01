@@ -60,6 +60,9 @@ type snapSeen struct {
 	head [32]byte // hash of the ACL head it was checked under
 	// valid: the snapshot passes every check of §15.1.
 	valid bool
+	// invalid: it fails one of them (snapInvalid). One that is neither cannot be
+	// used or judged now.
+	invalid bool
 	// revokedAt is set for a snapshot signed by its author, who was allowed
 	// to author it in the ACL version it names but no longer is in the head
 	// (ADR 0004 section 7, "Replacement after an ACL change"): the first ACL
@@ -232,9 +235,10 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 // usable one of this device that names the head: two admin devices that cannot
 // check each other's would otherwise write snapshots in turn for ever.
 //
-// Snapshots of this device from before its floor (snapshotFloor) do not count. If
-// one of them is newer than the newest valid one, the corrected snapshot is gone or
-// no longer usable, and the scope is due.
+// With a floor (snapshotFloor), a scope without a valid snapshot from it on is due:
+// the corrected one is gone or no longer usable. One of this device from before may be
+// incomplete, and another device may have started from that one. A new one lies after
+// the floor and was valid when written, so the scope is not due again next time.
 func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -264,9 +268,9 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 	unchecked := false
 	for i := len(cands) - 1; i >= 0 && newest == nil; i-- {
 		c := cands[i]
-		if e.superseded(c.en, floor) {
-			// For other devices this incomplete one is the newest again, unless the
-			// corrected one only lies ahead of the clock.
+		if c.en.HLC < floor {
+			// Nor does any older one count, unless the corrected one only lies ahead
+			// of the clock.
 			break
 		}
 		if ts, err := hlc.Parse(c.en.HLC); err != nil || ts.Time().After(latest) {
@@ -407,7 +411,7 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 	if err != nil {
 		return nil, err
 	}
-	seen := snapSeen{hash: hash, head: head.Sum}
+	seen := snapSeen{hash: hash, head: head.Sum, invalid: issue == snapInvalid}
 	if issue == snapOK {
 		seen.valid, seen.acl, seen.hlc, seen.streams = true, b.hdr.ACLVersion, b.hdr.HLC, b.hdr.Streams
 		seen.marks = map[markRef]bool{}
@@ -476,10 +480,12 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // holds an invalid value (Snapshot.CheckValues) or a waiting change with a value
 // without a field clock (Snapshot.CheckClocks): no device of this version
 // would use the snapshot. It also writes none that this device would not use
-// itself after an ACL fork (branchSnapshot), and, unless again is set, none
+// itself after an ACL fork (branchSnapshot) or for another reason
+// (wouldBeValid), and, unless again is set, none
 // while a snapshot it wrote before with the same frontiers and ACL version is
-// in the folder: another one would say the same, whatever keeps that one from
-// counting, and the scope would be due again on every sync. settled is the
+// in the folder (wroteSame): another one would say the same, whatever keeps that
+// one from counting, unless it is invalid, and the scope would be due again on
+// every sync. settled is the
 // result of settledState: if set, a snapshot over void segments needs no
 // replay, and it is recorded as an own one with its upload. Nothing is written
 // either if the head of chain is no longer the accepted version: a device
@@ -544,22 +550,14 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		return false, err
 	}
 	if !again {
-		same, refused, err := e.wroteSame(ctx, chain, s, checked, key)
-		if err != nil || same {
+		if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
 			return false, err
 		}
-		if refused {
-			// This one has to pass the same check, or each sync would add another.
-			plain, err := state.Encode()
-			if err != nil {
-				return false, err
-			}
-			if _, err := replica.DecodeSnapshot(ctx, e.DB, segment.SchemaVersion, s, plain); errors.Is(err, replica.ErrInvalidOp) {
-				return false, nil
-			} else if err != nil {
-				return false, err
-			}
-		}
+	}
+	// An invalid one does not count as the same, nor does a failed approval or a debt
+	// ask for that. So this one has to be valid, or each sync would add another.
+	if ok, err := e.wouldBeValid(ctx, s, checked, state); err != nil || !ok {
+		return false, err
 	}
 	wrote := false
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
@@ -610,17 +608,18 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 
 // wroteSame reports whether the folder holds a snapshot of scope s signed by
 // this device that names the head of chain and the frontiers streams. One from
-// before the floor (snapshotFloor) does not count, and neither does one whose
-// content this device refuses itself: refused reports one of these. Any other
-// counts, whatever keeps it from being used. key is the one of the head's epoch.
-func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier, key []byte) (same, refused bool, err error) {
+// before the floor (snapshotFloor) does not count, and neither does an invalid one:
+// for its content, or as it was written on a lost branch of the ACL, whose version
+// has the same number as the head. Any other counts, whatever keeps it from being
+// used, like a segment it covers that cannot be checked.
+func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier) (bool, error) {
 	floor, err := e.snapshotFloor(ctx, e.DB, s)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	for _, c := range cands {
 		if c.en.DeviceID != e.self() || e.superseded(c.en, floor) {
@@ -631,41 +630,39 @@ func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope
 			continue
 		}
 		if err != nil {
-			return false, false, err
+			return false, err
 		}
 		h := e.signedSnapshot(chain, c.en, raw)
 		if h == nil || h.ACLVersion != uint64(len(chain)) || !sameFrontiers(h.Streams, streams) {
 			continue
 		}
-		invalid, err := e.invalidContent(ctx, h, raw, key)
-		if err != nil {
-			return false, false, err
+		if seen, err := e.seeSnapshot(ctx, chain, c); err != nil {
+			return false, err
+		} else if seen != nil && !seen.invalid {
+			return true, nil
 		}
-		if !invalid {
-			return true, false, nil
-		}
-		refused = true
 	}
-	return false, refused, nil
+	return false, nil
 }
 
-// invalidContent reports whether the content of the signed snapshot raw with header
-// h is invalid (DecodeSnapshot). It is false if key does not open it, or a newer app
-// version wrote it.
-func (e *Engine) invalidContent(ctx context.Context, h *segment.SnapshotHeader, raw, key []byte) (bool, error) {
-	f, err := segment.Parse(raw)
-	if err != nil || h.Schema > segment.SchemaVersion {
-		return false, nil
+// wouldBeValid makes the checks of examineSnapshot that a snapshot of state with the
+// frontiers streams can still fail after those of writePeriodic: its content, and the
+// segment files at its frontiers, which may have been replaced in the folder.
+func (e *Engine) wouldBeValid(ctx context.Context, s db.Scope, streams map[string]segment.Frontier, state *replica.Snapshot) (bool, error) {
+	for d, fr := range streams {
+		if other, err := e.otherSegment(ctx, d, s, fr); err != nil || other {
+			return false, err
+		}
 	}
-	plain, err := f.Open(key, h.Nonce)
+	plain, err := state.Encode()
 	if err != nil {
+		return false, err
+	}
+	_, err = replica.DecodeSnapshot(ctx, e.DB, segment.SchemaVersion, s, plain)
+	if errors.Is(err, replica.ErrInvalidOp) {
 		return false, nil
 	}
-	_, err = replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
-	if errors.Is(err, replica.ErrInvalidOp) {
-		return true, nil
-	}
-	return false, err
+	return err == nil, err
 }
 
 // sameFrontiers reports whether a and b name the same positions; a missing
