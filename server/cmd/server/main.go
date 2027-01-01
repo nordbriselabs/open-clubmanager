@@ -135,6 +135,7 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 	}
 
 	router := chi.NewRouter()
+	router.Use(httpguard.NoStore) // stays first, see there
 	router.Use(middleware.RealIP)
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Logger)

@@ -20,6 +20,8 @@ info:
       server leaves it closed and unchanged. Every request that needs the
       database then answers 503 with the code `DATABASE_TOO_NEW`
       (`ErrorResponse`), so the client can ask the user to update the app.
+    - Every response carries `Cache-Control: no-store`, errors and downloads
+      included, so that no club data stays in a cache.
 servers:
   - url: http://localhost:3001/api/v2
     description: Local development server
