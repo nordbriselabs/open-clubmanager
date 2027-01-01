@@ -80,10 +80,12 @@ type Engine struct {
 	checked     map[segmentRef]segmentCheck
 	checkedHead [32]byte
 	// proofs caches proveSnapshot by complete-file hash under the ACL head
-	// proofsHead and with the versions outside its chain known then, proofsLost.
-	proofs     map[string]proof
-	proofsHead [32]byte
-	proofsLost string
+	// proofsHead, with the versions outside its chain known then, proofsLost, and the
+	// bases of marked scopes, proofsMarked.
+	proofs       map[string]proof
+	proofsHead   [32]byte
+	proofsLost   string
+	proofsMarked string
 	// found are the void and the invalid segments the checks met, by scope, device
 	// and seq, until rememberBaseFinds recorded those below the base.
 	found map[db.Scope]map[string]map[uint64]find
@@ -100,6 +102,12 @@ type Engine struct {
 	branches branchCheck
 	// untyped caches unknownPins; nil until that is worked out.
 	untyped map[db.Scope]checkpoint.SnapshotRef
+	// firsts caches by path what firstFiles read. Like seen it must never be used to
+	// choose a base. firstReads counts the reads.
+	firsts     map[string]firstSeen
+	firstReads uint64
+	// conflicts is what firstConflicts returned last.
+	conflicts []FirstSnapshotConflict
 }
 
 type keyRef struct {
@@ -163,6 +171,10 @@ type Report struct {
 	// lies beyond it (ADR 0005, section 7). Each is a security warning naming
 	// the snapshot author; it is reported on every sync from the stored state.
 	BaseForks []BaseFork
+	// FirstSnapshots lists the readable scopes with first snapshots of the club that
+	// contradict each other (ADR 0014, section 5). Each is a security warning naming
+	// their authors; it is repeated on every sync while the files are in the folder.
+	FirstSnapshots []FirstSnapshotConflict
 	// Unwritten is the number of outbox ops that could not be written:
 	// the device lacks rw on their scope, the app is below min_schema, an op
 	// holds a value the tables refuse (replica.CheckValues) or is a final
@@ -301,6 +313,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	// Last, as a rebuild goes by what was recorded before its own sync.
 	if err := e.recordFloorsReached(ctx, head); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: reached floors: %w", err))
+	}
+	if rep.FirstSnapshots, err = e.firstConflicts(ctx, chain); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: first snapshots: %w", err))
 	}
 	if rep.Unverified, err = e.unverified(ctx, head, cp); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: unverified scopes: %w", err))

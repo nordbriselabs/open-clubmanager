@@ -37,7 +37,8 @@ type UnknownScopes struct {
 	// complete: it no longer tries to read the device's stream, since a file
 	// could not be verified several times or did not connect to the one before
 	// it, or a fork of any device's stream is stored at a floor of its
-	// enrollment checkpoint. Syncing here does not help either.
+	// enrollment checkpoint, or the scope is marked as not verified. Syncing here does
+	// not help either.
 	Stopped []db.Scope
 }
 
@@ -112,7 +113,9 @@ func (c *Club) markUnread(ctx context.Context, tx *sql.Tx, head *acl.Version) er
 // valid segment is how it is resolved. That does not hold for a segment that
 // names another predecessor, as the position here may be the wrong one. A fork
 // stored at a floor keeps that floor from ever being reached: the scope is
-// unknown, and stopped, whichever device the fork belongs to. All of it is read
+// unknown, and stopped, whichever device the fork belongs to. So is a scope whose state
+// is marked as not verified: its positions may come from a manipulated snapshot, and a
+// cutoff counts for every device (ADR 0014, section 5). All of it is read
 // from the database, so it also holds before the first sync and after a restart.
 func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID string) (map[db.Scope]acl.Cutoff, UnknownScopes, error) {
 	cutoff := map[db.Scope]acl.Cutoff{}
@@ -132,7 +135,8 @@ func (c *Club) acceptedCutoff(ctx context.Context, head *acl.ACL, deviceID strin
 			   AND NOT EXISTS (SELECT 1 FROM sync_streams WHERE scope = ?1 AND device_id = ?2 AND status = 'waiting')
 			   AND NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE recheck = 'due' AND hash NOT IN (SELECT hash FROM sync_acl)),
 			 EXISTS (SELECT 1 FROM sync_streams WHERE scope = ?1 AND device_id = ?2 AND status = 'quarantined' AND signed_fault = 0)
-			   OR EXISTS (SELECT 1 FROM sync_checkpoint_floors WHERE scope = ?1 AND (fork_seen_at IS NOT NULL OR base_fork_seq IS NOT NULL)),
+			   OR EXISTS (SELECT 1 FROM sync_checkpoint_floors WHERE scope = ?1 AND (fork_seen_at IS NOT NULL OR base_fork_seq IS NOT NULL))
+			   OR EXISTS (SELECT 1 FROM sync_scope_marks WHERE scope = ?1 AND mark IS NOT NULL),
 			 COALESCE((SELECT seq FROM sync_streams WHERE scope = ?1 AND device_id = ?2), 0),
 			 (SELECT hash FROM sync_streams WHERE scope = ?1 AND device_id = ?2)`,
 			s, deviceID).Scan(&read, &stopped, &seq, &hash); err != nil {

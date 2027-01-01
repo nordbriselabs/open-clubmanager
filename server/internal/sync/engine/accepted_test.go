@@ -27,6 +27,12 @@ import (
 func (n *node) issueOf(path string) snapIssue {
 	n.t.Helper()
 	n.eng = New(n.conn, n.club, n.tr)
+	return n.issueNow(path)
+}
+
+// issueNow is issueOf with the engine n has, and what that remembers.
+func (n *node) issueNow(path string) snapIssue {
+	n.t.Helper()
 	n.eng.keys = map[keyRef][]byte{}
 	raw, err := n.tr.Get(ctx, path)
 	if err != nil {
@@ -279,6 +285,24 @@ func TestReplayFromOwnBase(t *testing.T) {
 			if got := c.voidSnapshot(e, 2, change, c.at(5)); got != want {
 				t.Errorf("other state: issue %d, want %d", got, want)
 			}
+			// In a marked scope the base proves and refutes nothing, also if the
+			// engine had a result before (ADR 0014, section 5).
+			same, _ := c.r.sealSnapshot(core, "0000019a1b2d-0004", nil, c.at(5))
+			other, _ := c.r.sealSnapshot(core, "0000019a1b2d-0005", change, c.at(5))
+			for _, reason := range []string{"", MarkHandover, MarkOtherBase, ""} {
+				e.setMark(core, reason)
+				for path, unmarked := range map[string]snapIssue{same: snapOK, other: want} {
+					want := unmarked
+					if reason != "" {
+						want = snapUnchecked
+					}
+					if got := e.issueNow(path); got != want {
+						t.Errorf("mark %q, same state %v: issue %d, want %d", reason, path == same, got, want)
+					}
+				}
+			}
+			c.remove(same)
+			c.remove(other)
 			// Accepted before its void segments were known, it is no S0.
 			e.exec(`UPDATE sync_scopes SET accepted = 'accepted' WHERE scope = ?`, core)
 			if got := c.voidSnapshot(e, 3, nil, c.at(5)); got != snapUnchecked {

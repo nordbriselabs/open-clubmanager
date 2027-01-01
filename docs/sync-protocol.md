@@ -2535,7 +2535,8 @@ prevents duplicates whenever it can see them.
   - **Own base as S0.** Without another S0 the replay starts from the snapshot
     the device itself started from (`sync_scopes`), also if its author lost the
     right to write it since: its state is part of the device's own already.
-    All other checks apply to it. It must provably cover no void segment, or
+    In a scope marked as not verified ("State that was never verified" below) the
+    base is no S0. All other checks apply to it. It must provably cover no void segment, or
     have been accepted under these rules after the device last left a branch
     of the ACL. The device reads every segment it covers again, as far as the
     files are there. If it finds a void one, there or in its record, the base
@@ -2661,6 +2662,12 @@ prevents duplicates whenever it can see them.
     one nor one for an approval nor one it owes ([§8.4](#84-rollback-protection),
     "Snapshot owed"). Its state is never settled, and snapshots it wrote before the mark
     count like those of any other device.
+  - Its base is no S0 (above), however it was accepted, and also if it is a valid snapshot
+    like any other: it may be a manipulated one, which would prove another like it and
+    refute an honest one. This goes for every replay comparison, and a result from before
+    the mark does not count any more *(since #972)*.
+  - For a removal its positions count as not known
+    ([§17.4](#174-revoking-a-device)) *(since #972)*.
   - It approves no device that may read the scope, whatever start the usual rules would
     find: the snapshot of another device, an older one of its own, or `kind: "streams"`.
     The approval is refused before anything is written and has a reason of its own.
@@ -3189,6 +3196,30 @@ the next creation runs the same steps again. Columns that got a clock from the
 first attempt keep it, and changes made since are in the local tables, so the new
 snapshots hold the full state although step 2 emptied `sync_outbox` before.
 
+**Recognising it.** *(Added with #972;
+[ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5. Local
+only.)* A first snapshot of the club is a valid one ([§15.1](#151-snapshots)) that names
+ACL version **1** and has no frontier above 0. Both are needed: one without positions that
+names a later version may come from a lost branch of the ACL.
+
+- An honest club has one per scope, or several with the same content. If a device finds
+  two with different content, compared like a replay ([§15.1](#151-snapshots)), it cannot
+  tell which one is true. The report of every sync then carries a security warning with the
+  authors, in every scope the device may read, marked as not verified or not, and also if
+  the second one turns up after the scope started. The warning marks nothing and changes no
+  base.
+- While a file cannot be read, a warning found before stays until the app is restarted. A
+  snapshot whose state cannot be built at all is left out of the comparison, as if it were
+  not there. A sync that ends with an error has no report, so no warning either; the next
+  one looks again.
+- Looking for them must not become expensive for anybody who may write to the folder. No
+  file is read beyond the size limit ([§11.2](#112-encryption)); a larger one is no
+  snapshot. A file whose header does not match its name, or shows that it is no first
+  snapshot, is read once while it keeps its size and time. One that is damaged or not
+  signed by its author may still be arriving: of these, one per scope is read again in
+  each sync, in turn.
+- **Not built yet:** the app does not show the warning, and no base is chosen by this.
+
 ## 16. Schema evolution
 
 - `schema` in segment headers is the app's sync schema version (integer).
@@ -3703,7 +3734,11 @@ nothing.
     (`sync_checkpoint_floors`), whichever device that floor belongs to, since the
     folder is then evidently incomplete. A fork stored at such a floor
     (`fork_seen_at`, `base_fork_seq`, [§13.1](#131-discovery)) keeps it from ever
-    being reached, so syncing does not help then;
+    being reached, so syncing does not help then,
+  - or has marked as not verified ([§15.1](#151-snapshots), "State that was never
+    verified"), however far it read since *(added with #972)*: the positions may come from
+    a manipulated snapshot, while a cutoff counts for every device. Syncing does not help
+    then either;
   - and also if the stream of the device itself is `waiting`, or `quarantined`
     after failed attempts by one of these files. Syncing does not help then, as
     the stream is not read again:

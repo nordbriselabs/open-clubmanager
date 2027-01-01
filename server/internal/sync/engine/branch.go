@@ -575,8 +575,13 @@ func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	if err != nil {
 		return proof{issue: snapInvalid}, err
 	}
-	if e.proofs == nil || e.proofsHead != head.Sum || e.proofsLost != lost {
-		e.proofs, e.proofsHead, e.proofsLost = map[string]proof{}, head.Sum, lost
+	// The base of a marked scope may not (replayBase), nor what was found with it before.
+	marked, err := e.markedBases(ctx)
+	if err != nil {
+		return proof{issue: snapInvalid}, err
+	}
+	if e.proofs == nil || e.proofsHead != head.Sum || e.proofsLost != lost || e.proofsMarked != marked {
+		e.proofs, e.proofsHead, e.proofsLost, e.proofsMarked = map[string]proof{}, head.Sum, lost, marked
 	}
 	// The hash fixes state and frontiers.
 	known, ok := e.proofs[b.hash]

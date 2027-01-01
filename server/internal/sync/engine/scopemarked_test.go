@@ -9,6 +9,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -172,6 +173,68 @@ func TestMarkedScopeOwnSnapshot(t *testing.T) {
 	if got := c.r.issueOf(own); got != snapOK {
 		t.Errorf("issue %d without the mark, want used", got)
 	}
+}
+
+// The base of a marked scope proves and refutes no other snapshot, also as an ordinary
+// one that lies in the folder and is the oldest there. What the engine found with it
+// before counts no more, neither once the mark is set nor once the scope rests on it.
+func TestMarkedScopeBaseNoReplayBase(t *testing.T) {
+	t.Parallel()
+	t.Run("without a void segment", func(t *testing.T) {
+		t.Parallel()
+		a := replayClub(t)
+		first := a.coreBase()
+		honest := a.writeSnapshot(core, 2, nil)
+		forged := a.writeSnapshot(core, 3, mallory)
+		for _, reason := range []string{"", MarkOtherBase, ""} {
+			a.setMark(core, reason)
+			for c, want := range map[*base]ReplayVerdict{honest: ReplayEqual, forged: ReplayDifferent} {
+				base := first
+				if reason != "" {
+					// The next one in the folder is taken, if c is not that one itself.
+					base, want = honest.path, ReplayDifferent
+					if c == honest {
+						base = forged.path
+					}
+				}
+				if res := a.compareReplay(c); res.Verdict != want || res.Base != base {
+					t.Errorf("mark %q: %+v, want verdict %d with %s", reason, res, want, base)
+				}
+			}
+		}
+	})
+	t.Run("proof", func(t *testing.T) {
+		t.Parallel()
+		c := newVoidClub(t, acl.RoleBoard)
+		c.write("cvc")
+		syncAll(c.a, c.r)
+		first := c.r.coreBase()
+		same, _ := c.a.sealSnapshot(core, "0000019a1b2d-0004", nil, c.at(3))
+		other, _ := c.a.sealSnapshot(core, "0000019a1b2d-0005", func(s *replica.Snapshot) {
+			for i := range s.Rows {
+				if cell, ok := s.Rows[i].Cells["last_name"]; ok {
+					cell.V = "Changed"
+					s.Rows[i].Cells["last_name"] = cell
+				}
+			}
+		}, c.at(3))
+		want := func(s, o snapIssue) {
+			t.Helper()
+			if gotS, gotO := c.r.issueNow(same), c.r.issueNow(other); gotS != s || gotO != o {
+				t.Errorf("same state: issue %d, want %d; other state: %d, want %d", gotS, s, gotO, o)
+			}
+		}
+		want(snapOK, snapInvalid)
+		c.r.setMark(core, MarkHandover)
+		want(snapUnchecked, snapUnchecked)
+		// A snapshot that is not the base may still prove another one.
+		c.r.exec(`UPDATE sync_scopes SET hash = 'sha256:x' WHERE scope = ?`, core)
+		want(snapOK, snapInvalid)
+		c.r.exec(`UPDATE sync_scopes SET hash = ? WHERE scope = ?`, c.fileHash(first), core)
+		want(snapUnchecked, snapUnchecked)
+		c.r.setMark(core, "")
+		want(snapOK, snapInvalid)
+	})
 }
 
 // An approval is refused for the mark, with a reason of its own and before anything is

@@ -290,8 +290,12 @@ func recordOwnSnapshot(ctx context.Context, tx *sql.Tx, head *acl.Version, s db.
 // segment. Whatever its files and the records show of the segments it covers
 // is read here again: one that covers any void segment is no S0, unless a
 // replay had proven it and that proof still holds, and one that covers an
-// invalid segment never is.
+// invalid segment never is. Nor is the base of a marked scope (scopemarks.go): it may be a
+// manipulated snapshot, which would prove another one like it and refute an honest one.
 func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s db.Scope) (*base, error) {
+	if marked, err := e.markedBase(ctx, s); err != nil || marked != "" {
+		return nil, err
+	}
 	own, err := e.ownBase(ctx, s)
 	if err != nil || own == nil {
 		return nil, err
