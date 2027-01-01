@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -358,7 +359,7 @@ func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *chec
 	var starts []ScopeStart
 	defer func() {
 		if !done {
-			rep.Starts = append(rep.Starts, skippedStarts(starts)...)
+			rep.Starts = addStarts(rep.Starts, skippedStarts(starts))
 		}
 	}()
 	for _, s := range scopes {
@@ -396,8 +397,29 @@ func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *chec
 	}
 	rep.ReadBack += purges
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
-	rep.Starts = append(rep.Starts, starts...)
+	rep.Starts = addStarts(rep.Starts, starts)
 	return true, nil
+}
+
+// addStarts adds more to starts. What an earlier search of the same sync found in a scope
+// is not there twice: with members.core all scopes are looked through, and one that is due
+// itself once more after that. If only one of the two names a replacement, that stays.
+func addStarts(starts, more []ScopeStart) []ScopeStart {
+	for _, st := range more {
+		i := slices.IndexFunc(starts, func(old ScopeStart) bool {
+			if old.Replacement == "" || st.Replacement == "" {
+				old.Replacement = st.Replacement
+			}
+			return reflect.DeepEqual(old, st)
+		})
+		switch {
+		case i < 0:
+			starts = append(starts, st)
+		case st.Replacement != "":
+			starts[i] = st
+		}
+	}
+	return starts
 }
 
 // rebuildFromBases rebuilds scopes in tx and notes the final erasures that do not

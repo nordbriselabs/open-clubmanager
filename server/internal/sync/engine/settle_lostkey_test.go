@@ -219,6 +219,26 @@ func TestSettleLostKeyUnreadable(t *testing.T) {
 	}
 }
 
+// An error of the database is no key file that cannot be read: it ends the sync, and the
+// next one makes up for it.
+func TestSettleLostKeyDatabaseError(t *testing.T) {
+	t.Parallel()
+	s, member := lostHistory(t, false)
+	s.b.refresh()
+	// Of all the engine asks here, only the search for a key of a lost branch needs it.
+	s.b.exec(`ALTER TABLE sync_spare_keys RENAME TO gone`)
+	if rep, err := s.b.eng.Sync(ctx); err == nil || !strings.Contains(err.Error(), "sync_spare_keys") || unreadable(ctx, err) {
+		t.Errorf("sync: %+v, %v, want the error of the database", rep, err)
+	}
+	if s.b.has(member) || s.b.settled() {
+		t.Errorf("member %v, settled %v", s.b.has(member), s.b.settled())
+	}
+	s.b.exec(`ALTER TABLE gone RENAME TO sync_spare_keys`)
+	if rep := s.b.sync(); !s.b.settled() || !s.b.has(member) || len(rep.Incomplete) != 0 {
+		t.Errorf("afterwards: settled %v, member %v, incomplete %v", s.b.settled(), s.b.has(member), rep.Incomplete)
+	}
+}
+
 // Settling aborted at its last step leaves the restored data as it was.
 func TestSettleLostHistoryAborted(t *testing.T) {
 	t.Parallel()
