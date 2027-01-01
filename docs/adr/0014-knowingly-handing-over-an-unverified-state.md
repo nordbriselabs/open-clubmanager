@@ -1,7 +1,8 @@
 # ADR 0014: Knowingly handing over a state that cannot be verified
 
 - **Status:** Accepted; not implemented yet (#945 sync engine, #946 API, #947
-  UI and user guide)
+  UI and user guide). So far the app only knows the type of section 4 and refuses it
+  everywhere (#969)
 - **Date:** 2027-01-01
 - **Issue:** #942
 - **Refines:** §8.3, §8.4, §15.1 and §15.2 of the
