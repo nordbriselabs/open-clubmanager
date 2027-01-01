@@ -46,4 +46,17 @@ Ist eine Regel nicht erfüllt, warnt die App oben auf dieser Seite und auf der [
 
 ## Führungszeugnisse (§ 72a SGB VIII)
 
-Vereine in der Kinder- und Jugendarbeit müssen erweiterte Führungszeugnisse einsehen, dürfen aber den Inhalt nicht speichern. Aktiviere beim Typ deshalb **Nur Einsichtsdatum speichern**. Dann wird nur festgehalten, **dass** und **wann** das Führungszeugnis eingesehen wurde. Notizen sind für diesen Typ abgeschaltet.
+Vereine in der Kinder- und Jugendarbeit müssen erweiterte Führungszeugnisse einsehen, dürfen aber den Inhalt nicht speichern. Aktiviere beim Typ deshalb **Nur Einsichtsdatum speichern**. Dann wird bei neuen Einträgen nur festgehalten, **dass** und **wann** das Führungszeugnis eingesehen wurde. Eine Notiz kannst du bei diesem Typ nicht mehr eingeben.
+
+### Wenn es schon Notizen gibt
+
+Gibt es zu dem Typ schon Notizen, fragt die App beim Speichern nach. Sie zeigt alle betroffenen Notizen mit Mitglied und Datum, auch die zu abgelösten Qualifikationen und ausgetretenen Mitgliedern, die in der **Übersicht** nicht stehen. Du hast die Wahl:
+
+- **Notizen behalten**: Nur der Typ wird geändert.
+- **Notizen entfernen**: Der Typ wird geändert, und genau die gezeigten Notizen werden entfernt. Die Qualifikationen bleiben mit allen Daten bestehen. Kommt inzwischen eine Notiz dazu, speichert die App nichts und fragt erneut.
+- **Abbrechen**: Es wird nichts geändert.
+
+Solange es zu einem solchen Typ Notizen gibt, steht im Reiter **Typen** ein Hinweis mit ihrer Zahl. Das gilt auch, wenn du sie behalten hast, wenn jemand den Typ auf einem anderen Gerät umgestellt hat oder wenn eine Notiz erst später von einem anderen Gerät ankommt. Der Abgleich allein entfernt nie eine Notiz. Über **Notizen ansehen** kannst du sie prüfen und auch später noch entfernen.
+
+!!! warning "Entfernen ist kein endgültiges Löschen"
+    Entfernte Notizen zeigt die App nicht mehr an. Der alte Text steht aber weiter im Verlauf des Abgleichs auf euren Geräten, in noch nicht gesendeten Änderungen, in den verschlüsselten Änderungsdateien im gemeinsamen Ordner und in [Sicherungen](../migration/updates-datensicherung.md). Einzelne Notizen endgültig löschen kann die App bisher nicht.

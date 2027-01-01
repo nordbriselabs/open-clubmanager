@@ -46,4 +46,17 @@ If a rule is not met, the app warns at the top of this page and on the [overview
 
 ## Police clearance certificates (§ 72a SGB VIII)
 
-In Germany, clubs working with children and young people must inspect enhanced police clearance certificates but may not store their content. So enable **Store inspection date only** for that type. Then only the fact **that** and **when** the certificate was inspected is recorded. Notes are disabled for this type.
+In Germany, clubs working with children and young people must inspect enhanced police clearance certificates but may not store their content. So enable **Store inspection date only** for that type. Then new entries only record **that** and **when** the certificate was inspected. You can no longer enter a note for this type.
+
+### If there are notes already
+
+If the type already has notes, the app asks when you save. It shows all affected notes with member and date, including those of replaced qualifications and former members that are not listed in the **Overview**. You can choose:
+
+- **Keep notes**: only the type is changed.
+- **Remove notes**: the type is changed, and exactly the notes shown are removed. The qualifications are kept with all their dates. If another note is added in the meantime, the app saves nothing and asks again.
+- **Abort**: nothing is changed.
+
+As long as such a type has notes, the **Types** tab shows a hint with their number. This also applies if you kept them, if somebody changed the type on another device, or if a note arrives from another device later. Syncing alone never removes a note. With **View notes** you can check them and still remove them later.
+
+!!! warning "Removing is not a permanent deletion"
+    The app no longer shows removed notes. But the old text remains in the sync history on your devices, in changes not sent yet, in the encrypted change files in the shared folder and in [backups](../migration/updates-datensicherung.md). The app cannot permanently delete individual notes yet.

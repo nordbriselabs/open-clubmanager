@@ -24,6 +24,24 @@ type qualificationTypeJSON struct {
 	// ValidityInvalid: the stored validity is not usable and left out above.
 	ValidityInvalid bool `json:"validityInvalid"`
 	InspectionOnly  bool `json:"inspectionOnly"`
+	// StoredNotes: the notes an inspection-only type still has, in the list of
+	// types only.
+	StoredNotes int `json:"storedNotes,omitempty"`
+}
+
+// qualificationNotesJSON are all notes of a type. Version stands for exactly
+// these notes when they are removed (qualificationTypeRequest).
+type qualificationNotesJSON struct {
+	Version string                  `json:"version"`
+	Notes   []qualificationNoteJSON `json:"notes"`
+}
+
+type qualificationNoteJSON struct {
+	QualificationID string          `json:"qualificationId"`
+	Member          honorMemberJSON `json:"member"`
+	// IssuedDate is missing if the stored date cannot be read.
+	IssuedDate *string `json:"issuedDate,omitempty"`
+	Note       string  `json:"note"`
 }
 
 type qualificationJSON struct {
@@ -45,7 +63,7 @@ type qualificationRequest struct {
 
 func toQualTypeJSON(t store.QualificationType) qualificationTypeJSON {
 	return qualificationTypeJSON{ID: t.ID, Name: t.Name, ValidityMonths: t.ValidityMonths,
-		ValidityInvalid: t.ValidityInvalid, InspectionOnly: t.InspectionOnly}
+		ValidityInvalid: t.ValidityInvalid, InspectionOnly: t.InspectionOnly, StoredNotes: t.StoredNotes}
 }
 
 // qualificationAccess limits qualification data to administrators and
@@ -88,10 +106,17 @@ func (a *API) ListQualificationTypes(w http.ResponseWriter, r *http.Request) {
 // qualificationTypeRequest creates or changes a type: a missing field keeps the
 // value the type has, a validity of null means unlimited. null is refused for
 // inspectionOnly, so that a faulty request cannot allow notes.
+//
+// existingNotes says what an update does with the notes of the type: "keep" or
+// "remove". It is needed if the type has notes and becomes inspection-only.
+// "remove" works later as well, and only if notesVersion, from
+// ListQualificationNotes, still stands for the stored notes.
 type qualificationTypeRequest struct {
 	Name           optional[string] `json:"name"`
 	ValidityMonths optional[int]    `json:"validityMonths"`
 	InspectionOnly optional[bool]   `json:"inspectionOnly"`
+	ExistingNotes  optional[string] `json:"existingNotes"`
+	NotesVersion   string           `json:"notesVersion"`
 }
 
 // apply changes the fields of the request in the type. Only these are checked:
@@ -112,6 +137,25 @@ func (req qualificationTypeRequest) apply(in *store.QualificationTypeInput) erro
 		return settingsError("inspectionOnly must be true or false")
 	}
 	setValue(&in.InspectionOnly, req.InspectionOnly)
+	if !req.ExistingNotes.Set {
+		return nil
+	}
+	if v := req.ExistingNotes.Value; v != nil {
+		in.Notes = store.NotesDecision(*v)
+	}
+	switch in.Notes {
+	case store.NotesKeep:
+	case store.NotesRemove:
+		if req.NotesVersion == "" {
+			return settingsError("notesVersion is required to remove the notes")
+		}
+		if req.InspectionOnly.Set && !in.InspectionOnly {
+			return settingsError("the notes are only removed from a type with inspectionOnly")
+		}
+		in.NotesVersion = req.NotesVersion
+	default:
+		return settingsError("existingNotes must be keep or remove")
+	}
 	return nil
 }
 
@@ -149,8 +193,20 @@ func (a *API) CreateQualificationType(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toQualTypeJSON(t))
 }
 
+// Codes of a refused change of a type because of its notes.
+const (
+	codeQualificationNotesUndecided = "QUALIFICATION_NOTES_UNDECIDED"
+	codeQualificationNotesChanged   = "QUALIFICATION_NOTES_CHANGED"
+)
+
+func writeNotesConflict(w http.ResponseWriter, code, text string) {
+	writeJSON(w, http.StatusConflict, openapi.ErrorResponse{Code: &code, Error: text})
+}
+
 // UpdateQualificationType: PUT /api/v2/qualification-types/{id} changes the
 // fields of the request (qualificationTypeRequest) and answers the stored type.
+// 409 if the notes of the type need a decision or are not the ones the decision
+// was made for; nothing is saved then.
 func (a *API) UpdateQualificationType(w http.ResponseWriter, r *http.Request) {
 	st, ok := a.requireStore(w)
 	if !ok || !a.qualificationAccess(w, r, true) {
@@ -165,6 +221,14 @@ func (a *API) UpdateQualificationType(w http.ResponseWriter, r *http.Request) {
 	var invalid settingsError
 	if errors.As(err, &invalid) {
 		badRequest(w, invalid.Error())
+		return
+	}
+	if errors.Is(err, store.ErrNotesUndecided) {
+		writeNotesConflict(w, codeQualificationNotesUndecided, "the type has notes; nothing was saved because existingNotes does not say what happens to them")
+		return
+	}
+	if errors.Is(err, store.ErrNotesChanged) {
+		writeNotesConflict(w, codeQualificationNotesChanged, "the notes or their type were changed in the meantime; nothing was saved")
 		return
 	}
 	if err != nil {
@@ -188,6 +252,31 @@ func (a *API) DeleteQualificationType(w http.ResponseWriter, r *http.Request) {
 	}
 	st.Audit(r.Context(), "DELETE", "QualificationType", id, currentUserID(r))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListQualificationNotes returns every note stored for a type, also those the
+// list of qualifications leaves out (replaced ones, former members):
+// GET /api/v2/qualification-types/{id}/notes.
+func (a *API) ListQualificationNotes(w http.ResponseWriter, r *http.Request) {
+	st, ok := a.requireStore(w)
+	if !ok || !a.qualificationAccess(w, r, false) {
+		return
+	}
+	notes, version, err := st.QualificationNotes(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeStoreError(w, err, "qualification type not found", "failed to list the notes of a qualification type")
+		return
+	}
+	out := qualificationNotesJSON{Version: version, Notes: make([]qualificationNoteJSON, 0, len(notes))}
+	for _, n := range notes {
+		j := qualificationNoteJSON{QualificationID: n.QualificationID, Member: memberRefJSON(n.Member), Note: n.Note}
+		if n.IssuedDate != nil {
+			d := n.IssuedDate.Format(dateLayout)
+			j.IssuedDate = &d
+		}
+		out.Notes = append(out.Notes, j)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // ListQualifications returns the current qualification per member and type
