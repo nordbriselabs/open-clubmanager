@@ -26,6 +26,7 @@ import {
     EVENT_CATEGORIES,
     EVENT_RECURRENCES,
     EventCategory,
+    eventDay,
     EventInput,
     EventRecurrence,
     knownCategory,
@@ -53,7 +54,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const localDateTime = (d: Date) => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export default function EventDialog({ event, initialDate, onClose, onSave }: Props) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { appRole } = useAuth();
     // Only administrators and secretaries may create general meetings.
     const categories = EVENT_CATEGORIES.filter((c) => c !== 'assembly' || canEditAssemblies(appRole) || event?.category === 'assembly');
@@ -100,30 +101,37 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
     const startValue = sameStart ? startDate : allDay ? new Date(`${startDay}T00:00`) : new Date(start);
     const endValue = sameEnd ? endDate : allDay ? addDays(new Date(`${endDay}T00:00`), 1) : new Date(end);
 
-    // A general meeting never recurs. Two devices can still make it a series;
-    // the dialog does not show that, and saving other fields keeps it.
+    // A general meeting never recurs. Two devices can still make it a series:
+    // then the stored recurrence can only be kept as it is or removed.
     const assembly = category === 'assembly';
-    const effectiveRecurrence: EventRecurrence = assembly ? 'none' : recurrence;
-    const effectiveUntil = effectiveRecurrence === 'none' ? '' : until;
-    const shownRecurrence = event?.category === 'assembly' ? 'none' : event?.recurrence;
-    const shownUntil = shownRecurrence === 'none' ? '' : event?.recurrenceUntil ?? '';
-    const seriesChanged = effectiveRecurrence !== shownRecurrence || effectiveUntil !== shownUntil;
+    const recurringAssembly = assembly && event?.category === 'assembly' && event.recurrence !== 'none';
+    const effectiveRecurrence: EventRecurrence = !assembly ? recurrence
+        : recurringAssembly && recurrence !== 'none' ? event.recurrence : 'none';
+    const enteredUntil = recurringAssembly ? event.recurrenceUntil ?? '' : until;
+    const effectiveUntil = effectiveRecurrence === 'none' ? '' : enteredUntil;
+    const shownUntil = event?.recurrence === 'none' ? '' : event?.recurrenceUntil ?? '';
+    const seriesChanged = effectiveRecurrence !== event?.recurrence || effectiveUntil !== shownUntil;
+
+    // The times are entered in the time zone of this computer; UTC is what an
+    // event has whose time zone nobody chose. It is saved only with the times.
+    const timeZone = event?.timeZone && event.timeZone !== 'UTC' ? event.timeZone : localTimeZone();
+    const savedTimeZone = event && !timesChanged ? event.timeZone : timeZone;
+    const firstDay = eventDay(startValue, savedTimeZone);
 
     // Stored values of another device that would be refused here do not block
     // changing the other fields.
     const timesValid = !timesChanged || (!Number.isNaN(startValue.getTime()) && !Number.isNaN(endValue.getTime()) && endValue >= startValue);
-    const untilValid = !(timesChanged || seriesChanged) || !effectiveUntil || effectiveUntil >= ymd(startValue);
+    const untilValid = !(timesChanged || seriesChanged) || !effectiveUntil || effectiveUntil >= firstDay;
+    // The day can differ from the one entered when the event has another time zone.
+    const untilError = () => t(firstDay === ymd(startValue) ? 'events.untilBeforeStart' : 'events.untilBeforeStartInZone', {
+        date: new Date(`${firstDay}T00:00`).toLocaleDateString(i18n.language), zone: savedTimeZone,
+    });
     const titleValid = title.trim() !== '' || title.trim() === event?.title.trim();
     const valid = titleValid && timesValid && untilValid;
 
     const save = async () => {
         const texts = { title: title.trim(), category, location: location.trim() || null, description: description.trim() || null };
-        // The times are entered in the time zone of this computer; UTC is what
-        // an event has whose time zone nobody chose.
-        const times = () => ({
-            start: startValue.toISOString(), end: endValue.toISOString(), allDay,
-            timeZone: event?.timeZone && event.timeZone !== 'UTC' ? event.timeZone : localTimeZone(),
-        });
+        const times = () => ({ start: startValue.toISOString(), end: endValue.toISOString(), allDay, timeZone });
         const series = { recurrence: effectiveRecurrence, recurrenceUntil: effectiveUntil || null };
         const request = () => {
             if (!event) {
@@ -209,15 +217,21 @@ export default function EventDialog({ event, initialDate, onClose, onSave }: Pro
                         </>}
                         <Grid size={{ xs: 12, sm: 6 }}>
                             <TextField select fullWidth label={t('events.fields.recurrence')} value={effectiveRecurrence}
-                                       disabled={assembly} helperText={assembly ? t('events.assemblyNoRecurrence') : undefined}
+                                       disabled={assembly && !recurringAssembly}
+                                       helperText={!assembly ? undefined
+                                           : t(effectiveRecurrence === 'none' ? 'events.assemblyNoRecurrence' : 'events.assemblyRecurs')}
                                        onChange={(e) => setRecurrence(e.target.value as EventRecurrence)}>
-                                {EVENT_RECURRENCES.map((r) => <MenuItem key={r} value={r}>{t(`events.recurrence.${r}`)}</MenuItem>)}
+                                {/* A recurrence of a newer version has no text here. */}
+                                {(recurringAssembly ? ['none', event.recurrence] : EVENT_RECURRENCES).map((r) => (
+                                    <MenuItem key={r} value={r}>{t(`events.recurrence.${r}`, { defaultValue: r })}</MenuItem>
+                                ))}
                             </TextField>
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            {effectiveRecurrence !== 'none' && (
-                                <TextField fullWidth type="date" label={t('events.fields.until')} value={until} error={!untilValid}
-                                           helperText={t('events.untilHelp')} onChange={(e) => setUntil(e.target.value)}
+                            {effectiveRecurrence !== 'none' && (!recurringAssembly || effectiveUntil) && (
+                                <TextField fullWidth type="date" label={t('events.fields.until')} value={effectiveUntil} error={!untilValid}
+                                           disabled={recurringAssembly} onChange={(e) => setUntil(e.target.value)}
+                                           helperText={!untilValid ? untilError() : recurringAssembly ? undefined : t('events.untilHelp')}
                                            slotProps={{ inputLabel: { shrink: true } }} />
                             )}
                         </Grid>

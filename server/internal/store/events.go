@@ -50,7 +50,8 @@ type Event struct {
 	AllDay     bool
 	TimeZone   string
 	Recurrence string
-	// RecurrenceUntil is the last local date an occurrence may start on.
+	// RecurrenceUntil is the last local date an occurrence may start on. It
+	// has no effect with RecurNone.
 	RecurrenceUntil *time.Time
 	// Exceptions are the local dates (DateLayout) of excluded occurrences.
 	Exceptions []string
@@ -519,6 +520,13 @@ func eventLocation(e *Event) *time.Location {
 	return loc
 }
 
+// EventDay returns the day, as UTC midnight, on which an event with this start
+// and time zone begins. The end of a series is compared with it.
+func EventDay(start time.Time, timeZone string) time.Time {
+	y, m, d := start.In(eventLocation(&Event{TimeZone: timeZone})).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
 // expand returns the occurrences of one event overlapping the local days
 // from..to. Each occurrence keeps the local wall-clock times of the first one.
 func expand(e *Event, from, to time.Time) []Occurrence {
@@ -536,8 +544,9 @@ func expand(e *Event, from, to time.Time) []Occurrence {
 	windowStart := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
 	windowEnd := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
 
+	// Without a recurrence a stored end of the series has no effect.
 	var until time.Time
-	if e.RecurrenceUntil != nil {
+	if e.RecurrenceUntil != nil && e.Recurrence != RecurNone {
 		u := e.RecurrenceUntil.UTC()
 		until = time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
 	}

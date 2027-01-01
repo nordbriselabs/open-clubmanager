@@ -176,6 +176,25 @@ export function localTimeZone(): string {
     }
 }
 
+/**
+ * The day (YYYY-MM-DD) on which an event with this start and time zone begins;
+ * empty for an invalid start. The server compares the end of a series with the
+ * same day, and a time zone that cannot be read counts as UTC there, too.
+ */
+export function eventDay(start: Date, timeZone: string): string {
+    if (Number.isNaN(start.getTime())) return '';
+    const parts = (zone: string) => new Intl.DateTimeFormat('en-u-ca-gregory-nu-latn',
+        { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(start);
+    let found: Intl.DateTimeFormatPart[];
+    try {
+        found = parts(timeZone);
+    } catch {
+        found = parts('UTC');
+    }
+    const part = (type: string) => found.find((p) => p.type === type)?.value ?? '';
+    return `${part('year').padStart(4, '0')}-${part('month')}-${part('day')}`;
+}
+
 /** Whether the occurrence covers (part of) the local day. */
 export function coversDay(o: EventOccurrence, day: Date): boolean {
     const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate());

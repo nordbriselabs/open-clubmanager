@@ -94,6 +94,42 @@ func TestExpandRecurrence(t *testing.T) {
 	}
 }
 
+// The stored end of a series has no effect on an event that does not recur:
+// two devices can leave one behind.
+func TestExpandIgnoresEndWithoutRecurrence(t *testing.T) {
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	e := Event{ID: "e", Title: "Fest", TimeZone: "Europe/Berlin", Recurrence: RecurNone, RecurrenceUntil: date("2026-10-01"),
+		Start: time.Date(2026, 10, 13, 18, 0, 0, 0, berlin), End: time.Date(2026, 10, 13, 20, 0, 0, 0, berlin)}
+	if got := expand(&e, *date("2026-10-01"), *date("2026-10-31")); !equal(occDates(got), []string{"2026-10-13"}) {
+		t.Errorf("occurrences = %v, want the event", occDates(got))
+	}
+	if _, ok := OccurrenceOn(&e, *date("2026-10-13")); !ok {
+		t.Error("OccurrenceOn does not find the event")
+	}
+	e.Recurrence = RecurWeekly
+	if got := expand(&e, *date("2026-10-01"), *date("2026-10-31")); len(got) != 0 {
+		t.Errorf("series that ends before it starts = %v, want none", occDates(got))
+	}
+}
+
+func TestEventDay(t *testing.T) {
+	for _, tc := range []struct{ start, zone, want string }{
+		{"2026-10-14T00:00:00Z", "America/New_York", "2026-10-13"},
+		{"2026-10-13T22:30:00Z", "Europe/Berlin", "2026-10-14"},
+		// The offset the time is given in does not matter.
+		{"2026-10-13T20:00:00-04:00", "UTC", "2026-10-14"},
+		{"2026-10-14T00:30:00+02:00", "Mars/Olympus", "2026-10-13"},
+	} {
+		start, err := time.Parse(time.RFC3339, tc.start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := EventDay(start, tc.zone); !got.Equal(*date(tc.want)) {
+			t.Errorf("EventDay(%s, %s) = %v, want %s", tc.start, tc.zone, got, tc.want)
+		}
+	}
+}
+
 func TestAudienceFilter(t *testing.T) {
 	all := Event{ID: "all"}
 	youth := Event{ID: "youth", Groups: []NamedEntity{{ID: "g1"}}}
