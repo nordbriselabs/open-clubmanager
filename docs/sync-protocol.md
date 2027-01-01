@@ -761,7 +761,9 @@ In detail (issue #497):
       example because access to a network drive is denied): that is no sign of a fault,
       and anybody with access to the folder can cause it. What the device stored about
       the positions the snapshot covers counts only while its file is missing or
-      unreadable, otherwise the header decides *(both since #936)*. The scope goes on
+      unreadable, otherwise the header decides *(both since #936)*. An approval does the
+      same to tell who vouches for a position ([§8.4](#84-rollback-protection), "Floors of
+      earlier approvals"). The scope goes on
       receiving. It is rebuilt if another usable base is there; until then it is
       reported incomplete, stays due, and is tried again on every sync. If the search
       for that base meets a file that cannot be read now, it waits for the next sync.
@@ -1266,7 +1268,15 @@ counts follows from the accepted ACL:
   of the scope. After that its snapshots are not valid either, and it may have made the
   position up. What another device vouched for still counts.
 - A position the device only took over from the snapshot its state started from is
-  recorded under the author of that snapshot, not under the device itself.
+  recorded under the author of that snapshot, not under the device itself. Which
+  positions that are is read from the header of that snapshot, and from what the device
+  stored about it only while the file is missing or unreadable *(since #989)*. If the
+  device proved the snapshot itself ([§15.1](#151-snapshots)), only the positions that
+  proof rests on count as taken over, as stored with it; while these are not known, or
+  the snapshot is due to be checked, again all its header covers. If neither the file nor a
+  stored value is there, the device itself counts as having read the position: it never
+  names a lower floor than it read itself because of that. A file that cannot be read
+  now does not stop the approval for this reason.
 - Of its own stream the device records only what others vouched for. It knows its own
   position, which no restore lowers, and void segments at the end may lower it.
 
@@ -1280,11 +1290,16 @@ honest, if the device of the stream signed two different segments there; this de
 cannot tell. The warning ends
 
 - once the author of the snapshot is revoked,
-- once the device of the stream is revoked with a cutoff not beyond that position,
+- once the device of the stream is revoked with a cutoff below that position, or at it
+  with the hash the snapshot names,
 - once this device itself has read the stream that far again, or a segment behind the
   snapshot it started from if that reaches as far, or
 - once the newest snapshot does not contradict any more, for example as it names a higher
   position in the stream or is one of this device.
+
+If nothing else speaks against the author of the snapshot, or the warning names several
+authors one after the other, do not start with revoking an author: first check the device
+of the stream, or let another admin device approve.
 
 **Limits:**
 
@@ -1298,6 +1313,11 @@ cannot tell. The warning ends
   snapshot without proving it ([§15.1](#151-snapshots)), only the author of that one
   vouches for the positions the snapshot covers, unless an approval recorded this
   device's own word before.
+- The other way round, this device can vouch for a position it did not read: if the file
+  of the snapshot it started from is missing or unreadable during an approval and the
+  stored positions are not known or too low, or if it started from a snapshot of its own
+  that had taken the position over. A made-up position then counts also after its author
+  is revoked. What ends that is revoking the device of the stream ("Ways out" below).
 - This device's own snapshots are not compared with the recorded positions it read itself.
   So if it went back to a backup, rebuilt the scope from a manipulated snapshot and then
   wrote one of its own, another hash can pass at such a position without a warning.

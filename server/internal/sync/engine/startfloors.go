@@ -43,21 +43,50 @@ func newStartFloors() startFloors {
 // snapshot is its own.
 func (e *Engine) verifiedFloors(ctx context.Context, s db.Scope, pos map[string]segment.Frontier) (startFloors, error) {
 	f := newStartFloors()
-	base, err := e.ownBase(ctx, s)
+	by, upTo, err := e.takenOver(ctx, s)
 	if err != nil {
 		return f, err
 	}
 	self := e.self()
 	for d, fr := range pos {
 		author := self
-		if base != nil && d != self && fr.Seq <= base.assumed[d] {
-			if en, ok := layout.Parse(base.path); ok && en.Kind == layout.KindSnapshot {
-				author = en.DeviceID
-			}
+		if d != self && fr.Seq <= upTo[d] {
+			author = by
 		}
 		f.raise(d, fr, author)
 	}
 	return f, nil
+}
+
+// takenOver returns up to which positions the state of scope s comes from the snapshot
+// it started from, and the author of that one. They are nil if that is not known, also
+// if the file cannot be read now: that is no reason to refuse an approval.
+//
+// As in the check of old bases (examineBase), what is stored counts only without the
+// file, as it may be wrong. Only if this device proved or wrote the snapshot itself does
+// its header not say how far the state rests on it: that is what is stored then.
+func (e *Engine) takenOver(ctx context.Context, s db.Scope) (author string, upTo assumed, err error) {
+	own, err := e.ownBase(ctx, s)
+	if unreadable(ctx, err) {
+		return "", nil, nil
+	}
+	if err != nil || own == nil {
+		return "", nil, err
+	}
+	en, ok := layout.Parse(own.path)
+	if !ok || en.Kind != layout.KindSnapshot {
+		return "", nil, nil
+	}
+	if own.accepted != baseProven && own.accepted != baseOwn {
+		h, err := e.baseHeader(ctx, own.path, own.hash)
+		if err != nil {
+			return "", nil, err
+		}
+		if h != nil {
+			return en.DeviceID, assumedOf(h.Streams), nil
+		}
+	}
+	return en.DeviceID, own.assumed, nil
 }
 
 // raise lifts the floor of stream d to fr, which author vouches for, if that is higher.
