@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/hlc"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 )
 
@@ -51,4 +53,22 @@ func (e *Engine) supersededPath(ctx context.Context, s db.Scope, path string) (b
 func raiseClockTo(ctx context.Context, tx *sql.Tx, at string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE sync_device SET hlc = ?1 WHERE id = 1 AND hlc < ?1`, at)
 	return err
+}
+
+// nextSnapshotHLC returns the HLC a snapshot of scope s written now would get at
+// least (raiseClockTo, tick), without moving the clock.
+func (e *Engine) nextSnapshotHLC(ctx context.Context, s db.Scope) (string, error) {
+	var clock string
+	if err := e.DB.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&clock); err != nil {
+		return "", err
+	}
+	floor, err := e.snapshotFloor(ctx, e.DB, s)
+	if err != nil {
+		return "", err
+	}
+	last, err := hlc.Parse(max(clock, floor))
+	if err != nil {
+		return "", err
+	}
+	return hlc.NewWithSource(last, e.Now, time.Sleep).Now().String(), nil
 }

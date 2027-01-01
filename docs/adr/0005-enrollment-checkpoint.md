@@ -213,6 +213,11 @@ newer snapshot itself and pins that, or the approval fails. It also writes one b
 it names `kind: "streams"`. The floors are not lowered. The rules are in
 [§8.4](../sync-protocol.md#84-rollback-protection), "Reachable start".
 
+*Addendum (#967):* nor does a later approval by the same device lower them. It records
+the floors it names, and every further approval starts from these, as far as the access
+list still lets them count ([§8.4](../sync-protocol.md#84-rollback-protection), "Floors
+of earlier approvals").
+
 **Admin preconditions.** The admin device writes a checkpoint only if it has
 the starting state of every scope it names (`sync_scopes`), the keys the new
 device needs (approval already fails without them, `ErrMissingKey`), an

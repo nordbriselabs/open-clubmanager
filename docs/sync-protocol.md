@@ -1216,8 +1216,9 @@ names a start only if the new device can reach every floor from it:
 - If one is missing, the device writes and uploads a snapshot of its own first and
   pins that, by the conditions above. The HLC of the new one lies behind the one it
   replaces. **The floors are never lowered for this:** they stay at least at the header
-  frontiers of the replaced snapshot. If the files up to those are missing as well, the
-  new one would not help, and the approval fails.
+  frontiers of the replaced snapshot, also in later approvals ("Floors of earlier
+  approvals" below). If the files up to those are missing as well, the new one would not
+  help, and the approval fails.
 - With no valid snapshot in the folder the device writes one too. It names
   `kind: "streams"` only if it cannot, if all files from segment 1 up to the floors are
   there, and if the base of the scope is not due to be checked
@@ -1226,15 +1227,126 @@ names a start only if the new device can reach every floor from it:
   nobody who may read it, whoever wrote the newest snapshot.
 
 If no such start is found, the approval fails before the ACL version is written and
-names the scope. The error is `SNAPSHOT_GAP` with the first missing file, or
-`SCOPE_NOT_STARTED` if the base or an own floor is the reason. The device checks all
-scopes, also whether it could write a snapshot, before it writes one for any of them, so
-an approval refused for this writes none. The ways out are to bring the file back, or to approve
-with another admin device. If an approval was interrupted after its ACL version was
-written, the same rule holds when it goes on: as long as it finds no start, every sync
-reports the reason, no checkpoint is written, and the new device waits. It goes on once
-the file is back or the device can write a snapshot; the admin may also revoke the new
-device. A checkpoint that is stored already is uploaded unchanged.
+names the scope:
+
+| Error | Reason |
+|---|---|
+| `SNAPSHOT_GAP` | A segment file the new device needs is missing, and the device cannot write a snapshot that closes the gap. Names the first missing file, and the device that vouches for the position if that is a single other one |
+| `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The same code stands for a segment file that does not match the newest snapshot |
+| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
+
+The device checks all scopes before it writes a snapshot for any of them. It also checks
+whether it could write one, and whether that one, also an owed one, would be a start. So
+an approval refused for one of these reasons writes none. Two cases are not covered: the
+folder changes in between, or the upload of a new snapshot fails. A valid snapshot is
+then left in the folder or waits for upload, and no device is admitted.
+
+If an approval was interrupted after its ACL version was written, the same rule holds
+when it goes on: as long as it finds no start, every sync reports the reason, no
+checkpoint is written, and the new device waits. It goes on once the file is back or the
+device can write a snapshot; the admin may also revoke the new device. A checkpoint that
+is stored already is uploaded unchanged.
+
+**Floors of earlier approvals.** *(Added with #967, local only.)* A later approval by a
+device never names a lower floor than an earlier one by the same device, as long as a
+device that vouched for it still counts (below). Otherwise a
+device that replaced the snapshot of another admin device with its own could start the
+next new device from that one. If the files in between vanished meanwhile, the new device
+would count as complete although it lacks a change. So the device records per stream
+who vouched for a position, each device with its highest one
+(`sync_start_floors`): itself, if it read the stream up to there, and the author of the
+snapshot the approval looks at for each stream in its header, also where another device
+vouches for a higher one. It does so before it writes a snapshot that closes a gap
+behind another one, and before the ACL version. Each approval starts from the highest of the recorded positions
+that count, its own ones and the header frontiers of the snapshot. What of a record
+counts follows from the accepted ACL:
+
+- For a revoked device at most the cutoff counts, and nothing without one for the scope.
+- What the author of a snapshot vouched for counts while that device may write snapshots
+  of the scope. After that its snapshots are not valid either, and it may have made the
+  position up. What another device vouched for still counts.
+- A position the device only took over from the snapshot its state started from is
+  recorded under the author of that snapshot, not under the device itself.
+- Of its own stream the device records only what others vouched for. It knows its own
+  position, which no restore lowers, and void segments at the end may lower it.
+
+If the device read a stream itself up to a recorded position, went back to a backup since
+and has not itself read that far again, a snapshot of another device that names a
+different segment there is a contradiction as above: the approval fails with the security
+warning (`SNAPSHOT_CONFLICT`). That also holds if the device meanwhile started again from
+another device's snapshot that reaches that far or further: otherwise a made-up hash in
+such a snapshot would pass. The warning names the author of the snapshot. That one may be
+honest, if the device of the stream signed two different segments there; this device
+cannot tell. The warning ends
+
+- once the author of the snapshot is revoked,
+- once the device of the stream is revoked with a cutoff not beyond that position,
+- once this device itself has read the stream that far again, or a segment behind the
+  snapshot it started from if that reaches as far, or
+- once the newest snapshot does not contradict any more, for example as it names a higher
+  position in the stream or is one of this device.
+
+**Limits:**
+
+- A snapshot this device owes ("Snapshot owed" below) is written before the newest one is
+  looked at. If that is one of another device, an approval neither names nor records
+  positions only that one knows.
+- An older snapshot of a second admin device behind the one the approval looks at is not
+  recorded, even if it names the same position. So once the author of the newer one is
+  revoked, that position may not count any more, unless the older file is still there.
+- If this device read a stream itself and then rebuilt the scope from another device's
+  snapshot without proving it ([§15.1](#151-snapshots)), only the author of that one
+  vouches for the positions the snapshot covers, unless an approval recorded this
+  device's own word before.
+- This device's own snapshots are not compared with the recorded positions it read itself.
+  So if it went back to a backup, rebuilt the scope from a manipulated snapshot and then
+  wrote one of its own, another hash can pass at such a position without a warning.
+
+A restore keeps the higher position of both databases, so the record also holds after a
+backup without the change. The record is local: another admin device does not know it, nor
+does this one know a position that it saw only in a snapshot and never named. Whoever may
+write to the folder can therefore still hide the end of a stream from an admin device that
+never saw it, by deleting files and snapshots.
+
+**Ways out of a refused approval.** If the reason is a missing file, bringing it back ends
+the refusal, for an own floor after the next sync. If it never comes back:
+
+- **Another admin device approves**, if it holds the changes. It can write the snapshot
+  this device cannot. Once its snapshot is the newest, this device can approve as well.
+- **If only one admin device vouches for the position and that one is suspect, revoke that
+  one first.** The path in the error names the device of the stream, which may be honest:
+  any admin device can make up a position in its stream. If exactly one other device
+  vouches for the position, the message names it as well. Once it is revoked, its word
+  does not count any more, and the stream's device and its changes stay. An admin device
+  that took the position over into a snapshot of its own vouches for it too; the message
+  then names no device. If the position
+  was real, nothing shows the missing change after that, so this is not the way out if
+  the file is merely late.
+- **Revoke the device in whose stream the file is missing** and invite it again, if the
+  position is not in doubt. The
+  cutoff lies at the position this device verified, so nothing behind it is needed any
+  more. Changes of that stream this device never received are lost to the club, unless
+  another device still has them. If the device was revoked before, its cutoff cannot be
+  lowered. Then only the other ways remain.
+- **Recovery kit on a fresh device** ([§17.5](#175-recovery)), if no other admin device
+  is left. That one has recorded no floors. It starts from the newest valid snapshot and
+  lacks what that one lacks.
+
+Two cases differ:
+
+- **Open own floor with a fork.** If the device saw that the author of a stream signed
+  two different segments at one of its own floors, or behind its pinned snapshot, the
+  floor is never reached ([ADR 0005](adr/0005-enrollment-checkpoint.md), sections 6 and
+  7), and no file helps. The ways out: revoke the device with the forked stream with a
+  cutoff below the fork, which lowers the floor and drops the finding at the next sync;
+  let another admin device approve; or revoke this admin device and invite it again.
+- **Newest snapshot more than an hour ahead.** If the HLC of the newest valid snapshot
+  lies further ahead of the wall clock than the maximum drift of
+  [§12](#12-hybrid-logical-clock) and a file behind it is missing, no device can write one
+  behind it, and the error is `SNAPSHOT_GAP`. Another admin device finds the same snapshot
+  and does not help. The approval works again once the file is back, once the snapshot is
+  less than an hour ahead, or once its author is revoked, as the snapshot is not valid
+  then.
 
 The checkpoint is a signed JSON body, framed like a segment, encrypted with
 age to the joining device only and written to
@@ -2250,7 +2362,8 @@ prevents duplicates whenever it can see them.
   field clocks (including `clock_epoch`), plus the position and complete-file
   hash of every stream it includes (`device_id → {seq, hash}`); a frontier at
   sequence `0` has a `null` hash, otherwise the hash covers the complete `.seg`
-  file including its signature.
+  file including its signature. A snapshot that names a sequence above 2^63 − 1 is
+  invalid: no stream gets that long, and no device could store the position.
 - File format: as a segment ([§11.1](#111-file-format)), with header fields
   `type: "snapshot"`, `streams` instead of `seq`/`prev`, and encryption with
   the current epoch. `acl_version` MUST name the latest unambiguous ACL known
@@ -4008,6 +4121,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, which ACL version that snapshot names ([§8.3](#83-concurrent-acl-edits)), and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_scope_marks` | Per scope: whether its state counts as not verified and for which of two reasons, an unverified handover or another base than one the checkpoint vouches for; and whether all its floors were reached once since it started, at the end of a sync with no rebuild pending. A rebuild keeps both. A restore takes the mark from the backup, and the second only if both databases say so ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5). **Not used yet:** no device sets a mark or decides by it |
 | `sync_pinned_types` | Per snapshot file named by the enrollment checkpoint, by its hash: whether it is an ordinary or an unverified one ([§15.1](#151-snapshots)), recorded when the device first reads bytes with that hash, also if it does not use the file. Not known without a row. Kept from both databases by a restore ([§8.4](#84-rollback-protection)). Not used yet either |
+| `sync_start_floors` | Per scope, stream and vouching device the highest floor this device named in the checkpoints of its approvals, with the hash of the segment, so that no later approval names a lower one; the higher one of both databases after a restore ([§8.4](#84-rollback-protection)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, the positions that state rested on and the ACL version of the snapshot it rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |
 | `sync_field_clock` | Per `(table, pk, column)`: `clock_epoch`, `hlc`, `device_id`, and `purged` (purge marks, [§15.3](#153-erasure-gdpr)): 1 on purged columns, and a row with column `*` for rows purged with `["*"]` |
 | `sync_outbox` | Local ops not yet in a segment, and those taken back from a void own segment ([§8.3](#83-concurrent-acl-edits)) with a mark whether a purge took columns of them; for a purge also the ACL version it was confirmed under (for one taken back the version its segment names) and the versions left by then |

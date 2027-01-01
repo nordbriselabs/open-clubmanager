@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
@@ -119,19 +118,20 @@ func (e *Engine) scopeStarts(ctx context.Context, v club.CheckpointView) (map[db
 	// An approval that fails for one scope writes no snapshot of another one: every
 	// scope is looked at before the first snapshot is written.
 	var write []db.Scope
+	ready := map[db.Scope]start{}
 	for _, s := range db.Scopes {
 		if !v.ACL.Perm(v.DeviceID, s).CanRead() {
 			continue
 		}
-		sc, writes, err := e.planStart(ctx, v.Chain, s, true)
+		st, err := e.planStart(ctx, v.Chain, s, true)
 		if err != nil {
 			return nil, err
 		}
-		if writes {
+		if st.writes {
 			write = append(write, s)
 			continue
 		}
-		out[s] = sc
+		ready[s] = st
 	}
 	for _, s := range write {
 		sc, err := e.scopeStart(ctx, v.Chain, s)
@@ -140,7 +140,22 @@ func (e *Engine) scopeStarts(ctx context.Context, v club.CheckpointView) (map[db
 		}
 		out[s] = sc
 	}
+	for s, st := range ready {
+		if err := e.recordFloors(ctx, s, st.floors); err != nil {
+			return nil, err
+		}
+		out[s] = st.entry
+	}
 	return out, nil
+}
+
+// start is what planStart found for one scope.
+type start struct {
+	entry  checkpoint.Scope
+	floors startFloors // the floors entry names
+	// writes is set by a dry run: a snapshot has to be written first, so entry is not
+	// known yet.
+	writes bool
 }
 
 // scopeStart returns the checkpoint entry of scope s: the newest valid
@@ -148,33 +163,38 @@ func (e *Engine) scopeStarts(ctx context.Context, v club.CheckpointView) (map[db
 // the folder holds no valid snapshot and this device cannot write one. While
 // newer snapshots are not checkable, it takes one of this device's own. It
 // writes one first if need be (pinNewest, writeToPin), also if a new device
-// would not reach every floor from the newest one.
+// would not reach every floor from the newest one. It records the floors for
+// later approvals (startfloors.go).
 func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scope) (checkpoint.Scope, error) {
-	sc, _, err := e.planStart(ctx, chain, s, false)
-	return sc, err
+	st, err := e.planStart(ctx, chain, s, false)
+	if err != nil {
+		return checkpoint.Scope{}, err
+	}
+	return st.entry, e.recordFloors(ctx, s, st.floors)
 }
 
-// planStart is scopeStart. With dry set it writes no snapshot, but reports with
-// writes that scopeStart would write one, as far as that can be told before.
-func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope, dry bool) (sc checkpoint.Scope, writes bool, err error) {
-	none := checkpoint.Scope{}
-	refuse := func(why error) (checkpoint.Scope, bool, error) {
-		return none, false, &ScopeNotReadyError{Scope: s, Err: why}
+// planStart is scopeStart without recording the floors of the entry. With dry set it
+// writes no snapshot, but reports that scopeStart would write one and find a start
+// then, as far as that can be told before.
+func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope, dry bool) (start, error) {
+	none := start{}
+	refuse := func(why error) (start, error) {
+		return none, &ScopeNotReadyError{Scope: s, Err: why}
 	}
 	ok, err := e.hasBase(ctx, s)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	if !ok {
 		return refuse(ErrScopeNotStarted)
 	}
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	pending, err := e.pendingRebuilds(ctx)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	if len(lost.due) > 0 || pending[s].unchecked {
 		return refuse(ErrScopeUnchecked)
@@ -183,14 +203,14 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 	// the newest snapshot (ADR 0014, "The issues that follow").
 	open, err := UnreachedFloorScopes(ctx, e.DB)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	if slices.Contains(open, s) {
 		return refuse(ErrFloorsOpen)
 	}
 	missing, err := MissingOwnScopes(ctx, e.DB)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	if slices.Contains(missing, s) {
 		return refuse(ErrOwnChangesMissing)
@@ -200,12 +220,12 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 	// queued (writePeriodic), and pinNewest reads only the folder. So it is
 	// uploaded first, and while it waits the scope has no start.
 	if waiting, err := e.queuedSnapshot(ctx, s); err != nil {
-		return none, false, err
+		return none, err
 	} else if waiting {
 		// Why it failed does not matter here: the next sync reports it.
 		_, _ = replica.Upload(ctx, e.DB, e.Tr)
 		if waiting, err = e.queuedSnapshot(ctx, s); err != nil {
-			return none, false, err
+			return none, err
 		} else if waiting {
 			return refuse(ErrSnapshotOwed)
 		}
@@ -214,47 +234,61 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 	// back since (owedSnapshot): the new device would start without them. Only
 	// a device that may author snapshots of the scope can have a valid one.
 	head := chain[len(chain)-1]
+	planned := "" // the HLC of the owed snapshot a dry run does not write
 	if self := e.self(); head.IsAdmin(self) && head.Perm(self, s).CanWrite() {
 		owed, err := e.owedSnapshot(ctx, s)
 		if err != nil {
-			return none, false, err
+			return none, err
 		}
 		if owed {
 			if wrote, err := e.writeToPin(ctx, chain, s, "", dry); err != nil {
-				return none, false, err
+				return none, err
 			} else if !wrote {
 				return refuse(ErrSnapshotOwed)
 			} else if dry {
-				return none, true, nil
+				if planned, err = e.nextSnapshotHLC(ctx, s); err != nil {
+					return none, err
+				}
 			}
 		}
 	}
-	sc, lacks, err := e.pinNewest(ctx, chain, s, nil)
-	if err != nil || (lacks == nil && sc.Kind == checkpoint.KindSnapshot) {
-		return sc, false, err
+	st, lacks, err := e.pinNewest(ctx, chain, s, planned)
+	if err != nil {
+		return none, err
+	}
+	if lacks == nil && st.entry.Kind == checkpoint.KindSnapshot {
+		st.writes = planned != ""
+		return st, nil
 	}
 	// Also instead of kind "streams": with that the new device waits until
 	// somebody writes a snapshot, and nobody vouches for the one it then takes.
 	var l noStart
 	if lacks != nil {
 		l = *lacks
+		if !dry {
+			// Before the snapshot the floors come from is replaced: otherwise they
+			// would be lost if the app stops right after that.
+			if err := e.recordFloors(ctx, s, l.floors); err != nil {
+				return none, err
+			}
+		}
 	}
 	wrote, err := e.writeToPin(ctx, chain, s, l.after, dry)
 	if err != nil {
-		return none, false, err
+		return none, err
 	}
 	if wrote && dry {
-		return none, true, nil
+		return start{writes: true}, nil
 	}
 	if wrote {
-		if sc, lacks, err = e.pinNewest(ctx, chain, s, l.floors); err != nil {
-			return none, false, err
+		if st, lacks, err = e.pinNewest(ctx, chain, s, ""); err != nil {
+			return none, err
 		}
 	}
 	if lacks != nil {
 		return refuse(lacks.why)
 	}
-	return sc, false, nil
+	return st, nil
 }
 
 // pinNewest is scopeStart for a scope this device may vouch for. If
@@ -271,29 +305,44 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 // the base of the scope is due to be checked: the device has no snapshot then, and
 // this one would never write one.
 //
-// If a new snapshot has to be written first, lacks names the reason. Once it is
-// written, the next call gets lacks.floors as atLeast, or nil before: the floors stay
-// at least those of the one it replaces, which another device may have written ahead
-// of this one. If they could not be reached from this device's own positions either,
-// err says so, and nothing is written in vain.
-func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope, atLeast map[string]segment.Frontier) (sc checkpoint.Scope, lacks *noStart, err error) {
-	none := checkpoint.Scope{}
+// If a new snapshot has to be written first, lacks names the reason and the floors that
+// stay: at least those of the one it replaces, which another device may have written
+// ahead of this one. The caller records them, and every call keeps the recorded ones
+// (raiseToEarlier). If they could not be reached from this device's own positions
+// either, err says so, and nothing is written in vain.
+//
+// planned is "", or the HLC of a snapshot this device is about to write, which then
+// counts as if it were in the folder. If that is the one to pin, the entry names no file.
+func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope, planned string) (st start, lacks *noStart, err error) {
+	none := start{}
 	head := chain[len(chain)-1]
 	unchecked := false
-	own, err := e.ownPositions(ctx, head, s)
+	pos, err := e.ownPositions(ctx, head, s) // where a new snapshot would lie
 	if err != nil {
 		return none, nil, err
 	}
-	pos := maps.Clone(own) // where a new snapshot would lie
-	raise(own, atLeast)
-	instead := func(l noStart) (checkpoint.Scope, *noStart, error) {
-		if path, err := e.firstMissing(ctx, head, s, pos, own); err != nil {
+	floors, err := e.verifiedFloors(ctx, s, pos)
+	if err != nil {
+		return none, nil, err
+	}
+	if err := e.raiseToEarlier(ctx, head, s, floors); err != nil {
+		return none, nil, err
+	}
+	instead := func(l noStart) (start, *noStart, error) {
+		if path, err := e.firstMissing(ctx, head, s, pos, floors.pos); err != nil {
 			return none, nil, err
 		} else if path != "" {
 			return none, nil, &ScopeNotReadyError{Scope: s, Err: l.why}
 		}
-		l.floors = own
+		l.floors = floors
 		return none, &l, nil
+	}
+	pinPlanned := func() (start, *noStart, error) {
+		path, err := e.firstMissing(ctx, head, s, pos, floors.pos)
+		if err == nil && path != "" {
+			err = &ScopeNotReadyError{Scope: s, Err: floors.gapAt(path, e.self())}
+		}
+		return start{entry: checkpoint.Scope{Kind: checkpoint.KindSnapshot}, floors: floors}, nil, err
 	}
 	floor := ""
 	if self := e.self(); head.IsAdmin(self) && head.Perm(self, s).CanWrite() {
@@ -307,6 +356,9 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		return none, nil, err
 	}
 	for _, c := range slices.Backward(cands) {
+		if c.en.HLC < planned {
+			return pinPlanned()
+		}
 		if e.superseded(c.en, floor) {
 			continue
 		}
@@ -353,7 +405,10 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		default:
 			continue
 		}
-		conflict, err := e.contradicts(ctx, head, s, own, hdr.Streams)
+		conflict, err := e.contradicts(ctx, head, s, pos, hdr.Streams)
+		if err == nil && !conflict {
+			conflict, err = e.contradicts(ctx, head, s, floors.known(hdr.DeviceID, e.self()), hdr.Streams)
+		}
 		if err != nil {
 			return none, nil, err
 		}
@@ -388,8 +443,8 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			}
 		}
 		// Per stream the higher of the own position and the header's.
-		raise(own, hdr.Streams)
-		path, err := e.firstMissing(ctx, head, s, hdr.Streams, own)
+		floors.raiseTo(hdr, e.self(), pos)
+		path, err := e.firstMissing(ctx, head, s, hdr.Streams, floors.pos)
 		if err != nil {
 			return none, nil, err
 		}
@@ -399,11 +454,14 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			// It is one of its own: an older one does not reach further.
 			return instead(noStart{why: ErrSnapshotUnchecked})
 		default:
-			return instead(noStart{why: gapAt(path), after: c.en.HLC})
+			return instead(noStart{why: floors.gapAt(path, e.self()), after: c.en.HLC})
 		}
-		fl, err := floorsOf(own)
-		return checkpoint.Scope{Kind: checkpoint.KindSnapshot,
-			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, nil, err
+		fl, err := floorsOf(floors.pos)
+		return start{floors: floors, entry: checkpoint.Scope{Kind: checkpoint.KindSnapshot,
+			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}}, nil, err
+	}
+	if planned != "" {
+		return pinPlanned()
 	}
 	if unchecked {
 		return instead(noStart{why: ErrSnapshotUnchecked})
@@ -418,13 +476,13 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 	if slices.Contains(due, s) {
 		return instead(noStart{why: ErrScopeUnchecked})
 	}
-	if path, err := e.firstMissing(ctx, head, s, nil, own); err != nil {
+	if path, err := e.firstMissing(ctx, head, s, nil, floors.pos); err != nil {
 		return none, nil, err
 	} else if path != "" {
-		return instead(noStart{why: gapAt(path)})
+		return instead(noStart{why: floors.gapAt(path, e.self())})
 	}
-	fl, err := floorsOf(own)
-	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, nil, err
+	fl, err := floorsOf(floors.pos)
+	return start{floors: floors, entry: checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}}, nil, err
 }
 
 // signedSnapshot returns the header of the snapshot raw at en if it is

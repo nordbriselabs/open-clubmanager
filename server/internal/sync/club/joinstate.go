@@ -281,7 +281,7 @@ func (c *Club) rejected(ctx context.Context, head *acl.Version) (bool, error) {
 // since its request. Synced data tables are not touched: a joining device
 // starts empty and gets no write access before it is admitted.
 var joinStateTables = []string{
-	"sync_acl", "sync_keys", "sync_key_drafts", "sync_streams", "sync_void_runs", "sync_base_invalid", "sync_scope_marks", "sync_pinned_types", "sync_own_snapshots", "sync_scopes", "sync_pending",
+	"sync_acl", "sync_keys", "sync_key_drafts", "sync_streams", "sync_void_runs", "sync_base_invalid", "sync_scope_marks", "sync_pinned_types", "sync_start_floors", "sync_own_snapshots", "sync_scopes", "sync_pending",
 	"sync_history", "sync_uploads", "sync_clock_epochs", "sync_clock_warnings", "sync_field_clock",
 	"sync_conflicts", "sync_outbox", "sync_club", "sync_restore_marks", "sync_purge_list", "sync_undone_purges", "sync_erased_changes", "sync_rebuild_marks",
 	"sync_rebuild_pending", "sync_checkpoint_floors", "sync_issued_checkpoints", "sync_acl_branches", "sync_key_files", "sync_key_recipients", "sync_spare_keys",

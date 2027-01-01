@@ -222,6 +222,7 @@ func (n *node) before68() {
 	n.t.Helper()
 	n.exec(`DROP TABLE sync_scope_marks`)
 	n.exec(`DROP TABLE sync_pinned_types`)
+	n.exec(`DROP TABLE sync_start_floors`)
 	n.exec(`DELETE FROM goose_db_version WHERE version_id >= 68`)
 }
 
@@ -285,7 +286,7 @@ func TestRestoreOlderBackupKeepsPinnedType(t *testing.T) {
 	r := a.writeSnapshot(core, 2, nil)
 	j.sync()
 	backup := j.backupOf()
-	editBackup(t, backup, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`, `DELETE FROM goose_db_version WHERE version_id >= 68`)
+	editBackup(t, backup, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`, `DROP TABLE sync_start_floors`, `DELETE FROM goose_db_version WHERE version_id >= 68`)
 	a.take(c.path)
 	j.mustRestore(backup)
 	if j.pinnedTypes() != "unverified" || !j.allReached() || j.mark() != "" {

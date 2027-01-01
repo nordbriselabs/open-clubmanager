@@ -79,6 +79,10 @@ type RestoreMarks struct {
 	// section 8). A restore never marks one reached: the restored data may
 	// lack what the pinning admin had.
 	UnreachedFloors []markFloor `json:"unreached_floors,omitempty"`
+	// StartFloors are the floors this device named in its approvals
+	// (sync_start_floors, §8.4). A later approval never names lower ones, also not
+	// after a restore.
+	StartFloors []markStartFloor `json:"start_floors,omitempty"`
 	// Issued are the enrollment checkpoints this admin device wrote or
 	// planned (sync_issued_checkpoints; ADR 0005, section 8). A restore
 	// neither lets one be built a second time nor gives a rejected receipt
@@ -256,6 +260,15 @@ type markStream struct {
 	// SnapshotFloor is the HLC from which on the device's own snapshots of the
 	// scope count (migration 66), or "". Absent in older marks.
 	SnapshotFloor string `json:"snapshot_floor,omitempty"`
+}
+
+// markStartFloor is a row of sync_start_floors.
+type markStartFloor struct {
+	Scope    string `json:"scope"`
+	DeviceID string `json:"device_id"`
+	Author   string `json:"author"`
+	Seq      uint64 `json:"seq"`
+	Hash     string `json:"hash"`
 }
 
 type markUpload struct {
@@ -466,6 +479,14 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 			return nil
 		}, m.DeviceID); err != nil {
 		return nil, "", fmt.Errorf("club: read own streams: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT scope, device_id, author, seq, hash FROM sync_start_floors ORDER BY scope, device_id, author`, func(r scanner) error {
+		var f markStartFloor
+		err := r.Scan(&f.Scope, &f.DeviceID, &f.Author, &f.Seq, &f.Hash)
+		m.StartFloors = append(m.StartFloors, f)
+		return err
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read floors of approvals: %w", err)
 	}
 	if err := scanAll(ctx, q, `SELECT path, data, created_at FROM sync_uploads ORDER BY path`, func(r scanner) error {
 		var u markUpload
@@ -969,6 +990,22 @@ func applySnapshotFloors(ctx context.Context, tx *sql.Tx, trusted, res *RestoreM
 	return nil
 }
 
+// applyStartFloors keeps the higher floor this device named in its approvals (§8.4,
+// "Floors of earlier approvals") of both databases, per stream and device that vouched
+// for it. The restored data may lack the change, and the floor says so.
+func applyStartFloors(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	for _, f := range trusted.StartFloors {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_start_floors (scope, device_id, author, seq, hash) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (scope, device_id, author) DO UPDATE SET seq = excluded.seq, hash = excluded.hash
+			 WHERE excluded.seq >= seq`,
+			f.Scope, f.DeviceID, f.Author, f.Seq, f.Hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // apply raises the restored state to trusted. Both belong to the same club
 // and device (see incompatible).
 func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
@@ -1028,6 +1065,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		}
 	}
 	if err := applySnapshotFloors(ctx, tx, trusted, res); err != nil {
+		return err
+	}
+	if err := applyStartFloors(ctx, tx, trusted); err != nil {
 		return err
 	}
 	// Files written but not yet uploaded: a segment whose seq is already
