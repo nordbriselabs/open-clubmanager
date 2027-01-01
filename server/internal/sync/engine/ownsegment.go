@@ -27,8 +27,9 @@ type ownContent struct {
 	opened bool
 	// final: no key will ever open it, so there is no use in waiting.
 	final bool
-	// noKey: what is missing is only the key of epoch.
-	noKey bool
+	// noKey: what is missing is only the key of epoch. keyUnread: a file with a key
+	// of a lost branch for it is there but cannot be read now.
+	noKey, keyUnread bool
 	// segmentNames are set also if opened is false.
 	segmentNames
 	// clockEpoch is the one the ops were written with (lostClockEpoch).
@@ -90,7 +91,7 @@ func (e *Engine) openOwn(ctx context.Context, chain []*acl.Version, s db.Scope, 
 		}
 	}
 	if plain == nil {
-		out.noKey = !unread
+		out.noKey, out.keyUnread = !unread, unread
 		out.final = !unread && (key != nil || club.SkippedEpoch(chain, s, h.Epoch))
 		return out, nil
 	}

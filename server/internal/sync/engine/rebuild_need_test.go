@@ -200,8 +200,9 @@ func TestUnpinnedRebuildHonestCompaction(t *testing.T) {
 }
 
 // A read error on a segment of the gap fails the revocation check; nothing
-// is reset and no start reported. The scopes are known to hold effects beyond the
-// cutoff, so they are kept pending (§17.4), without a warning.
+// is reset and no start reported. members.core is known to hold effects beyond the
+// cutoff, and every other scope is rebuilt with it, so all are kept pending (§17.4),
+// without a warning.
 func TestUnpinnedRebuildReadError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range unpinnedCases {

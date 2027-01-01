@@ -769,11 +769,12 @@ In detail (issue #497):
       receiving. It is rebuilt if another usable base is there; until then it is
       reported incomplete, stays due, and is tried again on every sync. If the search
       for that base meets a file that cannot be read now, it waits for the next sync.
-      That takes nothing back: in this check of old bases, a fork it met before that file
-      is reported, and a scope kept in `sync_rebuild_pending` keeps its reason and its
-      security warning until a search finds a fork or reads everything it needs *(since
-      #988)*. In any other search for a base, such a file makes the sync end with an
-      error ([§13.1](#131-discovery), [§17.4](#174-revoking-a-device)).
+      That takes nothing back: in this check of old bases, a fork it met before that file,
+      or in a rebuild that then failed for another reason, is reported, and a scope
+      kept in `sync_rebuild_pending` keeps its reason and its security warning until a
+      search finds a fork or reads everything it needs *(since #988)*. In any other
+      search for a base, such a file makes the sync end with an error
+      ([§13.1](#131-discovery), [§17.4](#174-revoking-a-device)).
       Meanwhile the device vouches for no snapshot, its own included, that may lack
       changes its base covers, and writes none of the scope; one it owes is written once
       the base passed. A snapshot that already waited for upload when the scope became
@@ -2097,7 +2098,10 @@ after a revocation ([§17.4](#174-revoking-a-device)) or after a branch of the A
 was left ([§8.3](#83-concurrent-acl-edits)), no scope does. This holds for both
 kinds of checkpoint entry and without one *(for `streams` since #988; the device
 took such a search for one without a result before)*. Only the check of old bases
-goes on ([§8.3](#83-concurrent-acl-edits)).
+goes on ([§8.3](#83-concurrent-acl-edits)). The rebuild that gives own changes the
+clock epochs of the selected branch ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md),
+section 2) is an exception too: nothing has changed for its scopes then, all scopes go
+on receiving, and the sync ends with the error only afterwards.
 A floor `{seq, hash}` of the checkpoint is reached when the base's frontier
 for that stream is exactly `seq` with the same hash in its header, when the
 base's frontier is beyond `seq` (only for a base other than the pinned
@@ -3866,10 +3870,17 @@ succeeds, which removes it in the rebuild's transaction: while it is set, the
 client applies no segment of the scope, reports it incomplete on every sync
 and tries the rebuild again, also when no stream shows the invalidated
 segments any more. When `members.core` is rebuilt, every scope of the
-rebuild is kept pending. This also holds if the search for a base ends at a file
-that cannot be read now: a security warning found before that file is stored with
-its reason, otherwise a scope already pending keeps both. The sync still ends with
-the error *(since #988)*. A restart does not lift the state, and a restore
+rebuild is kept pending. If the attempt met a security warning in any of its scopes,
+it is stored for all of them with its reason, also if a usable base was found behind
+the fork and only another scope failed. This also holds if the search for a base ends
+at a file that cannot be read now: a warning found before that file, in that scope or
+an earlier one, is stored; otherwise a scope already pending keeps its reason and its
+warning. The sync still ends with the error. If only an own segment that is needed
+(above) cannot be read now, the rebuild waits without an error, and a scope pending
+with a warning keeps that and its reason unless the attempt met one itself; if that
+file is missing or another one, what the attempt met decides. The warning goes with
+the next attempt that reads everything it needs and meets none, and with the rebuild
+*(all since #988)*. A restart does not lift the state, and a restore
 keeps the replaced database's state ([§8.4](#84-rollback-protection)). The
 same rebuild follows when a device left a branch of the ACL and applied
 segments do not count under the selected chain

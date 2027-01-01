@@ -14,6 +14,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -492,15 +493,32 @@ func (e *Engine) heldSeqs(ctx context.Context, s db.Scope) (map[uint64]bool, err
 
 // ownSegment returns the bytes of this device's own segment r, from the files
 // waiting for upload or from the folder, or nil if it is not there now, cannot
-// be read or is another file.
+// be read or is another file. One unreadable file must not stop the sync of
+// everything else.
 func (e *Engine) ownSegment(ctx context.Context, r segmentRef) ([]byte, error) {
+	raw, err := e.readOwnSegment(ctx, r)
+	if err != nil && unreadable(ctx, err) {
+		return nil, nil
+	}
+	return raw, err
+}
+
+// readOwnSegment is ownSegment, but returns the error of a file that is there and
+// cannot be read now (unreadable). One too large for a segment is another file.
+func (e *Engine) readOwnSegment(ctx context.Context, r segmentRef) ([]byte, error) {
 	path := layout.SegmentPath(r.device, r.scope, r.seq)
 	var raw []byte
 	err := e.DB.QueryRowContext(ctx, `SELECT data FROM sync_uploads WHERE path = ?`, path).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		if raw, err = e.Tr.GetLimited(ctx, path, segment.MaxFile); err != nil {
-			// One unreadable file must not stop the sync of everything else.
+		raw, err = e.Tr.GetLimited(ctx, path, segment.MaxFile)
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
 			return nil, ctx.Err()
+		case errors.Is(err, transport.ErrNotExist), errors.Is(err, transport.ErrTooLarge):
+			return nil, nil
+		default:
+			return nil, readError{err}
 		}
 	}
 	if err != nil {

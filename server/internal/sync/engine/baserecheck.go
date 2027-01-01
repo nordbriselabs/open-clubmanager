@@ -350,22 +350,24 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 }
 
 // replaceBase rebuilds scopes in one transaction and reports whether it did.
-// Otherwise nothing has changed.
-func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (bool, error) {
+// Otherwise nothing has changed, and the security warnings found are reported, also if
+// the search ended at a file that cannot be read now.
+func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, rep *Report) (done bool, err error) {
 	head := chain[len(chain)-1]
 	bases := map[db.Scope]*base{}
 	var starts []ScopeStart
+	defer func() {
+		if !done {
+			rep.Starts = append(rep.Starts, skippedStarts(starts)...)
+		}
+	}()
 	for _, s := range scopes {
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
-		if b == nil {
-			// Also if the search ended at a file that cannot be read now.
-			if st != nil && st.warns() {
-				rep.Starts = append(rep.Starts, *st)
-			}
-			return false, err
-		}
 		if st != nil {
 			starts = append(starts, *st)
+		}
+		if b == nil {
+			return false, err
 		}
 		if b.stillDue && s == scopes[0] {
 			return false, nil
@@ -376,7 +378,7 @@ func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *chec
 		bases[s] = b
 	}
 	purges := 0
-	err := e.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = e.inTx(ctx, func(tx *sql.Tx) (err error) {
 		if ok, err := onHead(ctx, tx, head.Hash()); err != nil {
 			return err
 		} else if !ok {
