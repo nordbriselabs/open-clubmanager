@@ -1892,7 +1892,14 @@ if r.ms <= now_ms() + MAX_DRIFT: hlc = max(hlc, r)   # then tick as above for th
   the writer and increment `clock_epochs` for each affected scope. Newer
   generations outrank every HLC in older generations; affected values may need
   to be reviewed and re-entered. This is recovery, not prevention.
-- If the counter overflows, the device waits for the next millisecond.
+- If the counter is full (`ffff`), the next tick is `(hlc.ms + 1, 0)`, also
+  ahead of the wall clock *(changed with #968; the device waited for the next
+  millisecond before)*. A received `r` can lie up to `MAX_DRIFT` ahead with a
+  full counter, and waiting for the wall clock would block every local write
+  for that long. The tick can lie 1 ms beyond `MAX_DRIFT`. Other devices apply
+  such an op like any other and at most show the clock warning. It does not add
+  up: a received `r` is always measured against the wall clock, and raising the
+  time by one more millisecond takes 65536 own ticks.
 - **Every op gets its own tick**, also when several ops are written in the
   same database transaction. Two ops of one device therefore never share an
   HLC, and two writes to the same field within one transaction cannot tie.

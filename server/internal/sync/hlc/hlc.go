@@ -131,7 +131,15 @@ func (c *Clock) nowMS() uint64 {
 }
 
 // Now ticks the clock for a local change and returns the new timestamp. If the
-// counter would overflow, it waits for the next millisecond.
+// counter would overflow, it raises the millisecond, also ahead of the wall
+// clock: another device can send a value up to MaxDrift ahead with a full
+// counter, and waiting for the wall clock would block every local write until
+// then. That can lead one millisecond past MaxDrift, but not further step by
+// step, as Observe measures against the wall clock.
+//
+// Only at the very last value of the 48-bit time, where no later timestamp
+// exists, does it still wait rather than hand out one that sorts before others.
+// No other device can bring the clock there.
 func (c *Clock) Now() Timestamp {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,6 +150,10 @@ func (c *Clock) Now() Timestamp {
 		}
 		if c.last.Counter < maxCounter {
 			c.last.Counter++
+			return c.last
+		}
+		if c.last.MS < maxMS {
+			c.last = Timestamp{MS: c.last.MS + 1}
 			return c.last
 		}
 		c.sleep(time.Millisecond)
