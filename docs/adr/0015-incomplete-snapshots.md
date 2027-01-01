@@ -37,7 +37,7 @@ below begins with the test that shows its case. *X* is the incomplete snapshot,
 | # | Finding | Where |
 |---|---|---|
 | 1 | An approving device pins the newest snapshot that passes §15.1. It compares positions and hashes with its own, never the content. So another admin device can name X until its author has synced, and also an incomplete snapshot of a device that started from X. | `pinNewest`, `contradicts` |
-| 2 | The new device compares the pinned snapshot with a replay from the oldest usable snapshot. If *first* and all segments after it are there, X is refused and the scope stays incomplete with a security warning. So the issue is right only in part: the start is **silent** only if *first* or a segment is missing. | `replayAccepts`, `replayBase` |
+| 2 | The new device compares the pinned snapshot with a replay from the oldest usable one it covers. If that is *first* or another good one, and all segments after it are there, X is refused and the scope stays incomplete with a security warning. So the issue is right only in part: the start is **silent** only if there is no such snapshot or a segment is missing. | `replayAccepts`, `replayBase` |
 | 3 | A debt (`snapshot_owed`) is recorded only when a segment is read back. An author that restored a complete database after writing X reads nothing back, owes nothing, and may pin X itself. | `readBackIn`, `owedSnapshot` |
 | 4 | *First* is gone, X is the oldest, G is pinned: the replay starts from X, no segment lies between X and G, the states differ. G is refused with `replay_different`, no replacement is allowed, and the warning names the author of G. A later pinned snapshot meets the same X. So a new invitation does not help. | `replayBase`, `replayAccepts`, `fallbackAllowed` |
 | 5 | Without a checkpoint entry a scope starts from the oldest valid snapshot, here X, with no comparison at all. | `findSnapshot` |
@@ -78,28 +78,34 @@ snapshot, in memory.
 |---|---|
 | **complete** | Every covered segment was read and judged, and the state did not change. |
 | **lacking** | The state changed. The changed state is the *completed* state, as far as the segments could be read. |
-| **open** | The state did not change, but a covered segment is missing, half synced or cannot be judged yet (its key or ACL version has not arrived). |
+| **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). |
 
 - **Shorter way to "complete":** a replay from an older *complete* snapshot that yields
   exactly this state. That is the comparison every join makes today. So where *first* and
   the segments are there, a join does not get slower, and a device that knows one
-  complete snapshot only replays what came after it. *First* covers no segment and is
-  always complete.
+  complete snapshot only replays what came after it. A snapshot without positions, like
+  *first*, claims nothing and is always complete.
 - **Lacking with a gap.** If a covered segment is missing as well, the state is completed
   only in part. Then the snapshot is used like an **open** one, but never named in an
-  approval. What lies below a missing file is not used: no hash leads to it. If a snapshot
-  is known to lack something that cannot be added any more, because the segment is gone
-  since, it is used nowhere, and the scope waits for the file or another snapshot.
+  approval. What lies below a missing file is not used: no hash leads to it. If one of the
+  segments that **changed** the state is gone since, the snapshot is used nowhere, and the
+  scope waits for the file or another snapshot.
 - **Void segments** are passed over, as everywhere. **Invalid** ones add nothing, and the
   rules for a snapshot over an invalid segment (§15.1) stay as they are.
 - "The state changed" uses the comparison of ADR 0004, section 8, with its exception for
   times filled in locally.
-- **Remembered.** The device stores the verdicts "complete" and "lacking" by the file hash
-  of the snapshot, so they outlast a deleted segment, a restart and a restore (from both
-  databases). They rest on what counts under the ACL, so they are dropped when the device
-  leaves a branch. "Open" is tried again when files, keys or the ACL have changed. A file
-  that cannot be read now, or an error of the database, is no verdict.
-- **Own snapshots** are checked like any other. The record of own snapshots
+- **Remembered.** The device stores "complete" and "lacking" by the file hash of the
+  snapshot, for "lacking" with the segments that changed the state. So they outlast a deleted
+  segment, a restart and a restore (from both databases). What counts depends on the ACL. So
+  the hash of the ACL head is stored with each, and a verdict is valid only while that
+  version is on the accepted chain: a backup may stem from a branch that lost.
+- **Open** is not stored as a verdict. The check is repeated once the missing file, key or
+  ACL version is there, not on every sync. A file that is there but cannot be read counts as
+  missing. An error of the database is no verdict and ends the check.
+- **Written from a complete state.** A snapshot the device writes itself from a state that is
+  complete (section 6) is remembered as complete at once, also if an old segment file is gone.
+  Otherwise each approval would write another one.
+- **Other own snapshots** are checked like any other. The record of own snapshots
   (`sync_own_snapshots`) says that a state holds no effect of a void segment, not that it
   is complete. Nor does the device's own verified position say that.
 
@@ -124,8 +130,11 @@ stay and are made **after** this one, with the completed state.
   ADR 0005, section 6, "the device does not fall back to the replayed state": here the
   device trusts nothing the checkpoint did not already commit to. Floors, cutoffs and all
   other rules of ADR 0005 stay.
-- The file is loaded and the changes are added in **one transaction**. If a file cannot be
-  read or the app stops, nothing of the scope is loaded, and the next sync starts over.
+- The file is loaded and the changes are added in **one transaction**. If the app stops,
+  nothing of the scope is loaded, and the next sync starts over.
+- **Purges** among the added changes are listed and warned about like any received purge op,
+  with the author of their segment (ADR 0004, section 2.1). The purge marks of the snapshot
+  itself are listed under its author, as today.
 - A candidate that is refused does not end the search of `searchBase` any more, unless it
   contradicts another one (section 3). This mends finding 7.
 
@@ -133,8 +142,9 @@ stay and are made **after** this one, with the completed state.
 The sync status names the file, its author and the scope and says that the missing changes
 were added. It is no security warning. For an open one it names the missing files and says
 that the app cannot rule out that changes are missing. That notice stays until the verdict
-is found, so **no device starts silently from a snapshot that may be incomplete.**
-When the files arrive later, section 6 adds what was missing.
+is found, so **no device starts silently from a snapshot that may be incomplete** (after a
+compaction with the limit of section 7). When the files arrive later, section 6 adds what was
+missing.
 
 ### 3. When two snapshots contradict each other
 
@@ -142,45 +152,59 @@ The comparison of ADR 0005, section 6, stays. It compares the completed states o
 sides. If G is pinned and X is the oldest, X completed equals G: no warning, and the scope
 starts (finding 4). If the states still differ, one side holds something no segment
 explains. Then, as today, the scope does not start, nothing is discarded, and there is a
-**security warning**. It names **both** files and authors, as the comparison cannot tell
-which one is wrong. Only if S0 covers no segment does it name the pinned one alone.
+**security warning**. It always names **both** files and authors, as the comparison cannot
+tell which one is wrong. That also holds if S0 has no positions: a manipulated admin device
+can back-date such a file and make its values up.
 
 If S0 is **open**, its completed state may itself lack something:
 
 - The replay equals the snapshot: accepted, with the notice for open ones.
-- It differs, and the author of S0 has a newer valid snapshot that covers S0: this S0 is
-  passed over, and the next candidate is taken. The author has replaced it itself.
+- It differs, but S0 is **replaced** (below): it is passed over, and the next candidate is
+  taken.
 - It differs otherwise: as for a contradiction. The notice also names the missing files.
 
-The same rule serves a start without an entry if **all** candidates are open. Those their
-own author has replaced are left out. The oldest of the rest is compared with every valid
-snapshot that covers it. If one differs, the scope stays incomplete and the files are
-named. Otherwise it starts from the oldest, with the notice.
+**Replaced** means that the same author wrote a newer valid snapshot G that covers S0, **and
+that S0 holds nothing G lacks.** The device replays S0 up to the positions of G and adds the
+rows and waiting changes of that, with their clocks, to the completed state of G. Nothing may
+change, and no field may have the same clock and another value. "Newer" alone proves nothing:
+an honest snapshot may be older than X by the same author. If it was written before the
+restore, it may hold a change that X lacks and whose segment is gone.
+
+The same rule serves a start without an entry if **all** candidates are open. Replaced ones
+are left out. The oldest of the rest is compared with every valid snapshot that covers it. If
+one differs, the scope stays incomplete and the files are named. Otherwise it starts from the
+oldest, with the notice. Two snapshots of which neither covers the other cannot be compared;
+then only the notice remains.
 
 A **pinned** snapshot that is open is compared with the later ones in the same way, as it may
 have been named by an old app version. If one differs, the scope stays incomplete. No other
 snapshot takes its place: that would be up to the word of its author. A new invitation by an
 updated admin device helps, as it names a better one (section 5).
 
-**What the exception for a replaced S0 costs.** A manipulated admin device could replace
-its own honest older snapshot and delete a segment that one covers. Then the two are not
-compared. That is no new gap: deleting a segment *between* the two has the same effect
-today (`ReplaySegmentMissing`). While all segments are there, the exception never applies.
+**What the exception for a replaced S0 costs.** It never hides a loss, as G must hold all S0
+does. It can hide an **addition**: a manipulated admin device writes G with made-up values over
+its own honest S0 and deletes a segment S0 covers. Then only the notice is left. Where a segment
+lies *between* the two, deleting that one has the same effect today (`ReplaySegmentMissing`).
+While all segments are there, the exception never applies.
 
 ### 4. Rebuild
 
-A device that already has data must not lose any. So for a rebuild from an **open** base
-two more rules hold, on top of reaching every verified position:
+A device that already has data must not lose any. A rebuild deletes the rows, clocks and
+history of other devices first. So for a rebuild from an **open** base, **also the one the
+scope rests on already**, one more rule holds on top of reaching every verified position:
 
-- The base the scope rests on already comes first, if it may still be used. A rebuild from
-  it loses nothing.
-- Any other open base is used only if no snapshot contradicts it (section 3), and if, in
-  the transaction of the rebuild, **no field clock falls back** that comes from a stream
-  the rebuild takes nothing away from. Waiting changes count as well. Otherwise
-  the transaction is rolled back: data, history and outbox stay, the rebuild stays pending
-  and the scope incomplete, as today without a base.
+- In the transaction of the rebuild, **no field clock may fall back** that comes from a stream
+  the rebuild takes nothing away from. Waiting changes count as well. Otherwise it is rolled
+  back, and the next base is tried. Without one, data, history and outbox stay, the rebuild
+  stays pending and the scope incomplete, as today without a base.
 
-A complete or completed base needs neither: it holds every change up to its frontiers that
+The own base needs this too: section 6 may have added a change to the state that is not in the
+file of the base, and whose segment is gone since. An open base other than the own one is also
+not used if a snapshot contradicts it (section 3).
+
+Among the open ones the order of candidates stays as it is. In particular the own base stays the last resort where
+it covers a void segment (§15.1; ADR 0010, section 4). A base that is complete, or completed
+without a gap, needs no check of the clocks: it holds every change up to its frontiers that
 counts.
 
 ### 5. Approval
@@ -190,59 +214,85 @@ approval normally finds the verdict.
 
 1. First the device brings its own state in order (section 6).
 2. A **complete** snapshot is named as today.
-3. A **lacking** one is passed over, whoever wrote it, like an own one from before the
-   corrected snapshot (§8.4). If no other can be named, the device writes and uploads its
-   own first. If it cannot, the approval fails before anything is written. It never names
-   `kind: "streams"` instead. This is an exception to "never skip the newest" (ADR 0005,
-   section 2): the new device needs the segments behind it anyway, and compaction keeps
-   them (section 7).
+3. A **lacking** one is not named, whoever wrote it. If no other can be named, the device writes
+   and uploads its own first. If it cannot, the approval fails before anything is written. It
+   never names `kind: "streams"` instead. This is an exception to "never skip the newest"
+   (ADR 0005, section 2).
 4. For an **open** one the device writes its own, later one and names that, if its own state
    is complete. If it cannot, and no snapshot contradicts the open one (section 3), it names
    the open one as today; the new device shows the notice itself. If one contradicts
    it, the approval fails before anything is written.
 
-Nobody can block approvals with this, and nobody can push out a good snapshot. A snapshot is
-judged only by its own content and by segments it names itself. Somebody who can only write to
-the folder can delete a segment, which makes snapshots open, not lacking. A device that was
-removed has no valid snapshot any more. The second case of the issue (finding 3) needs no rule
-of its own, as the author has no part in the check.
+**A snapshot that is not named still counts for the floors.** Its author vouches for the
+positions, and only the content is in doubt. So the device first makes the other checks: a
+contradiction to a position it verified stops the approval. Then the positions in the header
+go into the floors and are recorded, as for a snapshot it replaces (§8.4, "Reachable start"
+and "Floors of earlier approvals"). If they cannot be reached from the start to be named, the
+approval fails. Otherwise the new device would count as complete without changes the folder
+held back.
+
+A snapshot is judged only by its own content and by segments it names itself. So nobody can
+make a complete one count as lacking, and a device that was removed has no valid snapshot any
+more. The second case of the issue (finding 3) needs no rule of its own, as the author has no
+part in the check.
+
+**The same comparison as on the new device.** Before the device names a snapshot, also a complete
+or an own one, it makes the comparison of section 3 with the oldest snapshots in the folder, as
+the new device will. If that would stop the new device, the approval fails before anything is
+written. **Limit:** if somebody deletes a segment that X lacks and a good snapshot holds, X
+becomes open and contradicts the good one. Unless X is replaced, nobody can be admitted until the
+file is back or the author of X is removed.
 
 ### 6. Devices that already lack changes
 
 A device that started from X before the update lacks the changes too, and so do its
-snapshots. Each device therefore checks its own state per scope: once after the update, and
-after each start or rebuild from a base that is open.
+snapshots. Each device therefore checks its own state per scope: once after the update, after
+each start or rebuild from a base that is open, and **after every restore and every switch of
+the database**. That the check ran says something about the data, not about a file. So this is
+never carried over, and a backup that says so is not believed.
+
+The state of a scope is **complete** if the check found every segment the device did not apply
+itself, or if its base is remembered as complete, and no own segment is missing (§8.4).
 
 - It follows every stream of another device from its own verified position down, reads the
   segments it did not apply itself and applies those that count, by the rules of reading own
   segments back (§8.4): one transaction, original clocks, purges included, positions
   unchanged. The file of its base is not needed.
 - If that changed anything, it owes a snapshot, as after reading back. The new one raises
-  `snapshot_floor`, so that its own earlier ones do not count for it any more.
-- Until the check has run once, the device writes no snapshot of the scope and names none.
+  `snapshot_floor`, so that its own earlier ones do not count for it any more. In the same
+  transaction the base is remembered as lacking, with the segments that changed something, if
+  they lie below it.
+- Until the check has run, the device writes no snapshot of the scope and names none.
   An approval runs the check first.
-- If a file is missing, what lies above it is applied, the scope shows the notice, and the
-  device looks again on each sync in which files, keys or the ACL have changed. It may go on
-  writing snapshots and approving: a missing file alone is no suspicion
+- If a file is missing or cannot be read, what lies above it is applied, the scope shows the
+  notice, and the check has run. It is repeated when that file, key or ACL version is there.
+  The device may go on writing snapshots and approving: a missing file alone is no suspicion
   (ADR 0010, section 4; ADR 0014, "Honest clubs"). Every other device finds the same gap.
 
 Own streams are left to the existing read-back.
 
 ### 7. Compaction (#341)
 
-- A base C, and the S0 its check starts from, have to be **complete**. A lacking or open
-  snapshot is never C and never S0 there.
+- A base C, and the S0 its check starts from, have to be **complete**, as shown by the check or
+  a remembered verdict. A lacking or open snapshot is never C and never S0 there, whatever the
+  reason of the gap.
 - A lacking snapshot does not count as a device's newest one. If C covers it, it may be
   deleted, before any segment.
 - **While a lacking or open snapshot is there that C does not cover, the scope is not
-  compacted.** A device that uses it needs the segments below. This ends by itself once a
+  compacted.** A device that uses it needs the segments below. This normally ends once a
   complete snapshot that covers it is old enough to be C.
-- After a compaction every later snapshot covers segments that are gone. One that is open
-  **only** for that reason is treated as complete everywhere in this ADR, without a notice:
-  that is the trust of ADR 0004, section 10. The existing rule of §15.2 tells it from a lost
-  file: a valid, usable snapshot of at least 90 days covers the segment. Until #341 is
-  built, no missing file is explained that way. Afterwards a lost old file looks the same;
-  that is a limit.
+- After a compaction every later snapshot covers segments that are gone. A gap is
+  **explained** by that if **another** valid, usable snapshot of at least 90 days covers it
+  (§15.2), and no segment of the stream is left below it, since compaction deletes from the
+  lowest `seq` up. A snapshot never explains its own gap. An explained gap causes **no
+  notice**. In everything else the snapshot stays open: the comparisons and the check of the
+  clocks in a rebuild are made, and it is neither C nor S0 of a compaction. Until #341 is built,
+  no gap is explained.
+- **Limit:** whoever deletes segments from the lowest one up, below an old snapshot, looks like a
+  compaction. Then the notice is missing.
+- **Left to #341:** how an admin device without a remembered verdict gets one once segments
+  are gone, for example a new one. Without an answer only devices that know a complete snapshot
+  could compact, and a single deleted segment could stop compaction for good.
 - The issues below come in a release **before** compaction does. A device that was not updated
   by then may lose the chance to complete its state. #341 has to name that, together with
   #571 and #576.
@@ -258,7 +308,8 @@ Own streams are left to the existing read-back.
   lacks something passes where it was refused before.
 - Own snapshots after a fork (ADR 0010, "Approving a device") are checked here as well before one
   is named.
-- If a device left a branch, its verdicts are gone and the check of section 6 is due again.
+- If a device left a branch, verdicts found under it do not count any more (section 1), and the
+  check of section 6 is due again.
 
 ### 9. States that were never verified (ADR 0014)
 
@@ -268,9 +319,10 @@ Own streams are left to the existing read-back.
   snapshot and approves nobody without a consent. A debt from section 6 is no obstacle to a
   handover, since the snapshot written for it comes from the completed state.
 - An unverified snapshot is completed in the same way on the one device it counts for.
-- **Proof from the anchor:** "exactly the state of that base" means its completed state, as the
-  scope holds that one. Otherwise a base that only lacks a change would count as shown to be
-  wrong, although the device has the change.
+- **Proof from the anchor:** "exactly the state of that base" means its completed state.
+  Otherwise a base that only lacks a change would count as shown to be wrong. The proof may end
+  the mark only if the state **stored on the device** is complete. So section 6 comes first, and
+  the proof after it; if section 6 left a gap, there is no proof.
 - "Open" is no reason for a handover (ADR 0014, section 1): a missing file alone never was one.
 - For finding 11 of ADR 0014 (T lacks a change, and the new device does not know the lost branch)
   the change is now added. Finding 12 (a made-up value) stays as it is: the mark is still needed.
@@ -281,7 +333,8 @@ Own streams are left to the existing read-back.
 |---|---|
 | All segments are in the folder | Update the app. The next sync completes a device that lacks changes. A device that refused to start (finding 4) starts. No invitation, and the author of X is not needed. |
 | The author of X was removed | X is not valid any more. Snapshots of devices that had started from X are completed like X. |
-| A segment is missing, and the author of X is active | Its corrected snapshot replaces X as S0 (section 3). Without one, and if the snapshots differ, the app names the files: bring the missing one back, for example from the version history of the cloud folder. |
+| A segment is missing, and the author of X is active | Its corrected snapshot replaces X as S0, as it holds all X does (section 3). Without one, and if the snapshots differ, the app names the files: bring the missing one back, for example from the version history of the cloud folder. |
+| A segment is missing, and the snapshot that differs is by a device that itself started from X | It cannot replace its snapshot by a complete one, as it never had the change. Bring the file back, or remove that device and invite it again. |
 | The same, and the author of X does not sync any more | Bring the file back, or remove that device, as with any device that is gone. Then X does not count. |
 | A segment is missing that no device applied and no snapshot holds | The change is lost to the club, as before. The app says that it cannot rule this out. |
 
@@ -301,12 +354,14 @@ No versioning is needed, so nothing waits for #571.
 | Attempt | Result |
 |---|---|
 | Delete a covered segment to hide that X is incomplete | "Open" instead of "lacking", with a notice. An admin device with a complete state names its own snapshot. A verdict found before stays. |
+| The same after compaction exists, from the lowest segment up | No notice, if another snapshot of 90 days covers the gap (section 7). Comparisons and the check of the clocks still apply. A new device that has nothing to compare with starts without the change. Accepted limit. |
 | Replace a segment file | It does not have the hash the chain names, so it counts as missing. |
-| Delete files to stop approvals | A missing file **below** a snapshot alone stops no approval. Files after it are needed as before (§8.4, "Reachable start"). |
+| Delete files to stop approvals | A missing file **below** a snapshot alone stops none, unless snapshots contradict each other (section 5, "Limit"). Files after it are needed as before (§8.4, "Reachable start"). |
 | A removed device wants to push out a good snapshot | It can sign nothing that counts. |
 | A manipulated admin leaves changes out of its snapshot | They are added where the segments are there. Without them only the notice remains. |
 | It puts made-up values in | As today: found only by a replay from another snapshot, with a security warning. |
-| It hides an omission behind a made-up later clock | The snapshot then counts as complete. It could write the same value and clock in an ordinary change. |
+| It hides an omission behind a made-up later clock, or another value under the same clock | The snapshot counts as complete, as a change applies only with a newer clock. It can use the name of another device for that, which no ordinary change allows. This is the known limit of snapshots (§15.1). A replay from another snapshot finds it. |
+| It back-dates a snapshot without positions, with made-up values | It becomes S0, and honest snapshots differ from it. As today nobody starts, but the warning now names both (section 3). Removing that device ends it. |
 | It writes many snapshots to cost time | Each is checked once, and it could do so before. Removing the device ends it. |
 
 The refusal of a pinned snapshot that **only** lacks changes turns from a security warning
@@ -338,7 +393,7 @@ has no effect any more, and the same warning today hits honest devices.
 | An approving device names only snapshots it wrote itself | yes, if its own state is complete | **no** | X stays in the folder and remains S0 (finding 4). The warning would then name the approving device. It writes a full snapshot for every approval, and fails where a device cannot write one. |
 | Compare another device's snapshot with the own state | partly | no | A position says where the device is, not when a field was written. If it is ahead, it cannot tell a lack from a later change. And its own state may come from X. |
 | Only the replay from S0, as today | partly | **no** | If S0 is X, good and bad change places. Without S0 there is no result. |
-| **Without a format change:** an older snapshot is no basis if the same author wrote a newer valid one that covers it | no | partly | Solves finding 4 if the author wrote G. It does not help if the author never did, or if a device that started from X wrote the next oldest snapshot. **What is lost:** in a club with one admin device nearly every older snapshot would drop out, *first* included, and with it the only check of a pinned snapshot. A manipulated device could switch the check of its own older state off by writing one more file. **For the choice of a start** it is worse: "newer" does not mean "complete", and the device would move away from the oldest state, which it can check best. We use the rule only where the check has no result (section 3). |
+| **Without a format change:** an older snapshot is no basis if the same author wrote a newer valid one that covers it | no | partly | Solves finding 4 if the author wrote G. It does not help if the author never did, or if a device that started from X wrote the next oldest snapshot. **What is lost:** in a club with one admin device nearly every older snapshot would drop out, *first* included, and with it the only check of a pinned snapshot. A manipulated device could switch the check of its own older state off by writing one more file. "Newer" does not mean "better" either: X itself may be the newer one, over an honest snapshot from before the restore. **For the choice of a start** it is worse still, as the device would move away from the oldest state, which it can check best. We use the rule only where the check has no result, and only if the newer one holds all the older one does (section 3). |
 | Skip S0 whenever it differs, or trust the approving device | – | yes | A real contradiction would no longer warn. |
 | Do not start at all from an open snapshot | yes | yes | One lost old file would keep every new device out for good, and after a compaction all of them. |
 | Delete X from the folder | – | yes | Only compaction deletes snapshots. An old app or a device that is offline may need it. |
@@ -346,10 +401,9 @@ has no effect any more, and the same warning today hits honest devices.
 
 ## Consequences
 
-- A new or rebuilt device ends with every change whose segment is in the folder, whichever
-  snapshot it starts from and whatever its author does.
-- A complete state can be told from an incomplete one without trusting anybody. The
-  comparison between snapshots keeps its force and stops blaming the wrong device.
+- From any **honest** snapshot, complete or not, a new or rebuilt device ends with every change
+  whose segment can be reached in the folder (section 1), whatever the author does since.
+- Whether an honest snapshot is complete can be told without its author. The comparison between snapshots keeps its force and stops blaming the wrong device.
 - Devices that lack changes today are mended by the update, without a new invitation.
 - New code in sensitive places: start, rebuild, approval and the local record of verdicts with
   its migration. Each part gets the `security-reviewer`.
@@ -374,24 +428,35 @@ In this order, all before the next release and before #341:
 1. **#995:** the check of section 1 and its record, used by nothing yet. Tests: a complete, a
    lacking and an open snapshot; one by a device that started from X; the honest cases
    under "Assumed"; void, invalid and not yet readable segments; a replaced file; the record after
-   a deleted file, a restart, a restore and a change of branch; a read and a database error.
+   a deleted file, a restart, a change of branch and a restore, also of a backup from a branch
+   that lost; a segment that changed the state and is gone since; a read and a database error.
 2. **#996:** section 6. Tests: a device that started from X is completed and writes one
-   new snapshot; a missing file that comes later; an interruption; a marked scope; an
-   own newer change is kept.
+   new snapshot; a missing file that comes later, and one that stays unreadable; an
+   interruption; a marked scope; an own newer change is kept; an old backup that says it was
+   checked is checked again, also after a switch of the database; a purge that is added is
+   listed.
 3. **#997:** sections 2 and 3 for scopes with a checkpoint entry. Tests: finding 4 is red first and
    then starts without a warning; X pinned by an old app; a real contradiction still warns and names
-   both; an open S0, replaced by its author and not; an open pinned one that a later one
-   contradicts; a candidate behind a refused one.
+   both, also with an S0 without positions; an open S0, replaced by its author and not; an honest
+   G0 from before the restore and a newer X by the **same author**, pinned, with a segment gone
+   that G0 holds and X lacks: no start; an open pinned one that a later one contradicts; a
+   candidate behind a refused one.
 4. **#998:** start without an entry and rebuild (section 4). Tests: findings 5 to 7 are red first;
    a rebuild after a removal loses nothing, with and without an entry; an open base that would
-   lose a change stays pending; contradicting open ones start nothing.
+   lose a change stays pending, also the **own** one: the state was completed (section 6), the
+   segment is deleted, then a removal; contradicting open ones start nothing, also G0 and X by
+   the same author; the exception for void segments stays the last resort.
 5. **#686:** the approval (section 5). Tests: finding 1 and 3 are red first; X by another device, by a
    removed one and by the approving one itself; a deleted segment does not block; a failed upload;
-   a lacking snapshot makes the scope due once. It needs 1 and 2.
+   a lacking snapshot makes the scope due once; the positions of a snapshot that is not named
+   stay in the floors, and a missing file up to there stops the approval; several approvals with
+   an old file gone write one snapshot; a snapshot the new device would refuse is not named. It also brings the check of the newest snapshot after a
+   sync. It needs 1, 2 and the comparison of 3.
 6. **#999:** the notices in the status, the texts (German, English, French) and the user guide.
 
 #505 changes `findSnapshot` and #972 to #975 the choice of a base; they must not be worked on at the
-same time as 3 and 4. #973 has to compare the completed state (section 9).
+same time as 3 and 4. #973 has to compare the completed state and to wait for section 6
+(section 9). #341 has to meet section 7.
 
 ## Hard limits
 
