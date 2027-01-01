@@ -243,7 +243,7 @@ func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) 
 // nor its field clocks, nor the changes made since, are among them: the next
 // identity takes over the clocks (identity.Replace), and the next Create writes
 // its snapshots from the tables.
-var unfinishedTables = append([]string{"sync_scopes", "sync_uploads", "sync_own_snapshots"}, newClubTables...)
+var unfinishedTables = append([]string{"sync_scopes", "sync_scope_marks", "sync_pinned_types", "sync_uploads", "sync_own_snapshots"}, newClubTables...)
 
 // UndoCreate removes the local state of a club that is not confirmed, in
 // one transaction. It deletes no club data and does not touch the folder. The

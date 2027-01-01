@@ -237,7 +237,8 @@ func TestSnapshotFloorSurvivesRestore(t *testing.T) {
 		{"from before the corrected snapshot", func(a *node, backup string) { editBackup(a.t, backup, `UPDATE sync_streams SET snapshot_floor = ''`) }},
 		{"from an app version without it", func(a *node, backup string) {
 			editBackup(a.t, backup, `ALTER TABLE sync_scopes DROP COLUMN rests_acl`, `ALTER TABLE sync_own_snapshots DROP COLUMN rests_acl`,
-				`ALTER TABLE sync_streams DROP COLUMN snapshot_floor`, `DELETE FROM goose_db_version WHERE version_id >= 66`)
+				`ALTER TABLE sync_streams DROP COLUMN snapshot_floor`, `DROP TABLE sync_scope_marks`, `DROP TABLE sync_pinned_types`,
+				`DELETE FROM goose_db_version WHERE version_id >= 66`)
 		}},
 		{"lower in the backup", func(a *node, backup string) {
 			editBackup(a.t, backup, `UPDATE sync_streams SET snapshot_floor = '000000000001-0000' WHERE snapshot_floor != ''`)

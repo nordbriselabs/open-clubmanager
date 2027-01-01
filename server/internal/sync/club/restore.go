@@ -93,6 +93,12 @@ type RestoreMarks struct {
 	// BaseInvalid are the invalid segments found below the bases of the scopes
 	// (sync_base_invalid, §15.1).
 	BaseInvalid []markBaseInvalid `json:"base_invalid,omitempty"`
+	// FloorsReached are the scopes that reached all their floors once
+	// (sync_scope_marks.floors_reached; ADR 0014, section 5). The mark beside it is not
+	// carried over: it belongs to the restored state.
+	FloorsReached []string `json:"floors_reached,omitempty"`
+	// PinnedTypes are the known types of pinned snapshots (sync_pinned_types).
+	PinnedTypes []markPinnedType `json:"pinned_types,omitempty"`
 	// Undone are the final erasures that did not count (sync_undone_purges, §8.3).
 	Undone []markUndone `json:"undone_purges,omitempty"`
 
@@ -210,6 +216,13 @@ type markBaseInvalid struct {
 	BaseHash string `json:"base_hash"`
 	DeviceID string `json:"device_id"`
 	Seq      uint64 `json:"seq"`
+}
+
+// markPinnedType is a row of sync_pinned_types.
+type markPinnedType struct {
+	Scope string `json:"scope"`
+	Hash  string `json:"hash"`
+	Type  string `json:"type"`
 }
 
 // markUndone is a row of sync_undone_purges.
@@ -420,6 +433,22 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil
 	}); err != nil {
 		return nil, "", fmt.Errorf("club: read invalid segments below the bases: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT scope FROM sync_scope_marks WHERE floors_reached = 1 ORDER BY scope`, func(r scanner) error {
+		var s string
+		err := r.Scan(&s)
+		m.FloorsReached = append(m.FloorsReached, s)
+		return err
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read scopes that reached their floors: %w", err)
+	}
+	if err := scanAll(ctx, q, `SELECT scope, hash, type FROM sync_pinned_types ORDER BY scope, hash`, func(r scanner) error {
+		var p markPinnedType
+		err := r.Scan(&p.Scope, &p.Hash, &p.Type)
+		m.PinnedTypes = append(m.PinnedTypes, p)
+		return err
+	}); err != nil {
+		return nil, "", fmt.Errorf("club: read types of pinned snapshots: %w", err)
 	}
 	if m.Undone, err = readUndone(ctx, q); err != nil {
 		return nil, "", err
@@ -820,6 +849,33 @@ func applyBaseInvalid(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) er
 	return nil
 }
 
+// applyScopeMarks carries over what the mark of an unverified state depends on (ADR
+// 0014, section 5). The mark itself comes with the restored state. That a scope reached
+// all its floors once counts only if both databases say so, like the floors; marks
+// remembered by an app version without it say so of none. The type of a pinned snapshot
+// is known if either database knows it. It names the file by hash, so both should tell
+// the same; if not, the file counts as unverified.
+func applyScopeMarks(ctx context.Context, tx *sql.Tx, trusted *RestoreMarks) error {
+	reached := make([]any, 0, len(trusted.FloorsReached))
+	for _, s := range trusted.FloorsReached {
+		reached = append(reached, s)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sync_scope_marks SET floors_reached = 0 WHERE floors_reached = 1 AND scope NOT IN (SELECT value FROM json_each(?))`,
+		jsonList(reached)); err != nil {
+		return err
+	}
+	for _, p := range trusted.PinnedTypes {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_pinned_types (scope, hash, type) VALUES (?, ?, ?)
+			 ON CONFLICT (scope, hash) DO UPDATE SET type = excluded.type WHERE excluded.type = 'unverified'`,
+			p.Scope, p.Hash, p.Type); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyUndone keeps the final erasures noted as not counting (§8.3) of both
 // databases: a deletion to repeat is named until that is done, and an own erasure
 // noted in one of them is never sent, also if the backup still holds it. So are the
@@ -923,6 +979,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 		return err
 	}
 	if err := applyBaseInvalid(ctx, tx, trusted); err != nil {
+		return err
+	}
+	if err := applyScopeMarks(ctx, tx, trusted); err != nil {
 		return err
 	}
 	if err := applyUndone(ctx, tx, trusted); err != nil {
