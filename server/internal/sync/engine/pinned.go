@@ -485,7 +485,7 @@ func (e *Engine) segmentAt(ctx context.Context, seqs map[uint64]string, seq uint
 	if !ok {
 		return nil, gapOpen, nil
 	}
-	raw, err := e.Tr.Get(ctx, path)
+	raw, err := e.get(ctx, path)
 	if errors.Is(err, transport.ErrNotExist) {
 		return nil, gapOpen, nil
 	}
@@ -581,7 +581,7 @@ func (e *Engine) cutoffFork(ctx context.Context, head *acl.Version, s db.Scope, 
 		}
 		want, known := *fr.Hash, true
 		for seq := fr.Seq; seq > c.Seq; seq-- {
-			raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, s, seq))
+			raw, err := e.get(ctx, layout.SegmentPath(d, s, seq))
 			if errors.Is(err, transport.ErrNotExist) {
 				known = false
 				break
@@ -655,7 +655,7 @@ func (e *Engine) linkBack(pub ed25519.PublicKey, d string, s db.Scope, seq uint6
 // nil with st.Reason set.
 func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVersion uint64, s db.Scope, sc checkpoint.Scope, pinned map[string]checkpoint.Floor, need map[string]target, st *ScopeStart) (*base, error) {
 	path := sc.Snapshot.Path
-	raw, err := e.Tr.Get(ctx, path)
+	raw, err := e.get(ctx, path)
 	if errors.Is(err, transport.ErrNotExist) {
 		st.Reason = StartPinnedMissing
 		return nil, nil
@@ -799,7 +799,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 		if refused[c.path] || (replacement && c.en.HLC < minHLC) {
 			continue
 		}
-		raw, err := e.Tr.Get(ctx, c.path)
+		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}

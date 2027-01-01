@@ -71,7 +71,7 @@ type streamFiles map[string]map[db.Scope]map[uint64]string
 // listSegments lists segments/ once (§13.1 step 1) and keeps only names that
 // match the layout exactly (§6).
 func (e *Engine) listSegments(ctx context.Context) (streamFiles, error) {
-	files, err := e.Tr.List(ctx, "segments/")
+	files, err := e.list(ctx, "segments/")
 	if err != nil {
 		return nil, err
 	}

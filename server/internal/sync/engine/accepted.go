@@ -115,7 +115,7 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 		return b, err
 	}
 	// Not recorded, or forgotten: all the file covers.
-	raw, err := e.Tr.Get(ctx, b.path)
+	raw, err := e.get(ctx, b.path)
 	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != b.hash) {
 		return b, nil
 	}
@@ -292,7 +292,7 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 	if err != nil || own == nil {
 		return nil, err
 	}
-	raw, err := e.Tr.Get(ctx, own.path)
+	raw, err := e.get(ctx, own.path)
 	if errors.Is(err, transport.ErrNotExist) || (err == nil && wire.Hash(raw) != own.hash) {
 		return nil, nil
 	}
@@ -325,7 +325,7 @@ func (e *Engine) replayFromOwnBase(ctx context.Context, chain []*acl.Version, s 
 func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) (string, error) {
 	h := sha256.New()
 	for _, prefix := range []string{"segments/", "snapshots/" + string(s) + "/"} {
-		files, err := e.Tr.List(ctx, prefix)
+		files, err := e.list(ctx, prefix)
 		if err != nil {
 			return "", err
 		}
