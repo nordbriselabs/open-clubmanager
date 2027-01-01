@@ -82,7 +82,8 @@ func scanAssumed(raw sql.NullString) (assumed, error) {
 }
 
 // ownBase returns the base of scope s, or nil without one. While that is due to be
-// checked (recheckBases), a proof or an own snapshot vouches for nothing.
+// checked (recheckBases), a proof or an own snapshot vouches for nothing. Nor does
+// an own snapshot from before the floor (snapshotFloor), ever.
 func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	b := &ownBase{}
 	var stored sql.NullString
@@ -94,6 +95,13 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b.accepted == baseOwn {
+		if old, err := e.supersededPath(ctx, s, b.path); err != nil {
+			return nil, err
+		} else if old {
+			stored.Valid = false
+		}
 	}
 	if stored.Valid {
 		b.assumed, err = scanAssumed(stored)
@@ -157,15 +165,20 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 
 // wroteSettled reports whether this device wrote the snapshot with the given
 // complete-file hash from a settled state (settledState), and what that state
-// rested on, which is not known while the base of s is due to be checked.
+// rested on, which is not known while the base of s is due to be checked. One from
+// before the floor does not count (snapshotFloor).
 func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (assumed, bool, error) {
+	var path string
 	var stored sql.NullString
-	err := e.DB.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END
-		FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&stored)
+	err := e.DB.QueryRowContext(ctx, `SELECT o.path, CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END
+		FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&path, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
 	if err != nil {
+		return nil, false, err
+	}
+	if old, err := e.supersededPath(ctx, s, path); err != nil || old {
 		return nil, false, err
 	}
 	a, err := scanAssumed(stored)

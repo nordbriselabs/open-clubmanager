@@ -36,9 +36,10 @@ var ErrOwnChangesMissing = fmt.Errorf("%w: changes this device sent before its d
 
 // ErrSnapshotOwed: this device read own changes back after a restore and could
 // not yet write the snapshot that holds them (owedSnapshot), or a snapshot it
-// wrote is not in the folder yet (queuedSnapshot). The newest one in the folder
-// may be its own from before, without them. It is an ErrScopeNotStarted: the
-// next sync that can write and upload the snapshot resolves it.
+// wrote is not in the folder yet (queuedSnapshot), or the one it wrote is gone or
+// not usable any more (snapshotFloor). The newest one in the folder may be its own
+// from before, without them. It is an ErrScopeNotStarted: the next sync that can
+// write and upload the snapshot resolves it.
 var ErrSnapshotOwed = fmt.Errorf("%w: a snapshot with the changes this device read back after its database was restored has to be written first", ErrScopeNotStarted)
 
 // heldOwn is the number of own segments of a stream whose changes the history

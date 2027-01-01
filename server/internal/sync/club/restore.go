@@ -240,6 +240,9 @@ type markStream struct {
 	// SnapshotOwed: the device read own segments of the scope back and has
 	// written no snapshot since (migration 52). Absent in older marks.
 	SnapshotOwed bool `json:"snapshot_owed,omitempty"`
+	// SnapshotFloor is the HLC from which on the device's own snapshots of the
+	// scope count (migration 66), or "". Absent in older marks.
+	SnapshotFloor string `json:"snapshot_floor,omitempty"`
 }
 
 type markUpload struct {
@@ -422,11 +425,11 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", err
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed FROM sync_streams WHERE device_id = ? ORDER BY scope`,
+		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed, snapshot_floor FROM sync_streams WHERE device_id = ? ORDER BY scope`,
 		func(r scanner) error {
 			var s markStream
 			var hash sql.NullString
-			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail, &s.SnapshotOwed); err != nil {
+			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail, &s.SnapshotOwed, &s.SnapshotFloor); err != nil {
 				return err
 			}
 			s.Hash = nullPtr(hash)
@@ -883,6 +886,33 @@ func continuesStream(res *RestoreMarks, t markStream) bool {
 	return false
 }
 
+// applySnapshotFloors keeps the higher snapshot floor of both databases per own
+// stream, so that the device's snapshots from before its corrected one do not count
+// again. A value that is no HLC is dropped: the device clock could not go on from it.
+// If that leaves none, the device owes a snapshot again, since it does not know any
+// more which of its own may be incomplete.
+func applySnapshotFloors(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
+	floors, dropped := map[string]string{}, map[string]bool{}
+	for _, s := range slices.Concat(trusted.Streams, res.Streams) {
+		if s.SnapshotFloor == "" {
+			continue
+		}
+		if _, err := hlc.Parse(s.SnapshotFloor); err != nil {
+			dropped[s.Scope] = true
+			continue
+		}
+		floors[s.Scope] = max(floors[s.Scope], s.SnapshotFloor)
+	}
+	for _, s := range slices.Concat(trusted.Streams, res.Streams) {
+		floor := floors[s.Scope]
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_floor = ?1, snapshot_owed = MAX(snapshot_owed, ?2) WHERE device_id = ?3 AND scope = ?4`,
+			floor, floor == "" && dropped[s.Scope], trusted.DeviceID, s.Scope); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // apply raises the restored state to trusted. Both belong to the same club
 // and device (see incompatible).
 func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
@@ -937,6 +967,9 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 				return err
 			}
 		}
+	}
+	if err := applySnapshotFloors(ctx, tx, trusted, res); err != nil {
+		return err
 	}
 	// Files written but not yet uploaded: a segment whose seq is already
 	// counted must still be uploaded with exactly these bytes. Own segments

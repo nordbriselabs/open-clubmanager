@@ -181,48 +181,64 @@ func (e *Engine) scopeStart(ctx context.Context, chain []*acl.Version, s db.Scop
 			}
 		}
 	}
-	sc, ok, err := e.pinNewest(ctx, chain, s)
-	if err != nil || ok {
+	sc, lacks, err := e.pinNewest(ctx, chain, s)
+	if err != nil || lacks == nil {
 		return sc, err
 	}
 	if wrote, err := e.writeToPin(ctx, chain, s); err != nil {
 		return none, err
 	} else if wrote {
-		if sc, ok, err = e.pinNewest(ctx, chain, s); err != nil || ok {
+		if sc, lacks, err = e.pinNewest(ctx, chain, s); err != nil || lacks == nil {
 			return sc, err
 		}
 	}
-	return none, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotUnchecked}
+	return none, &ScopeNotReadyError{Scope: s, Err: lacks}
 }
 
 // pinNewest is scopeStart for a scope this device may vouch for. If
 // snapshots are not checkable (snapUnchecked), it pins this device's own
 // newest usable one instead, whatever other ones are newer, while it is
-// younger than maxOwnPinAge (ADR 0010, section 4). It returns false when there
-// is none: a new one has to be written first.
-func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope) (sc checkpoint.Scope, ok bool, err error) {
+// younger than maxOwnPinAge (ADR 0010, section 4).
+//
+// It passes over this device's own snapshots from before its floor (snapshotFloor),
+// whatever became of the corrected one. With a floor it never returns kind "streams"
+// either: the first data of the club is in snapshots only (§15.4).
+//
+// If a new snapshot has to be written first, lacks is the error that names the
+// reason.
+func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope) (sc checkpoint.Scope, lacks, err error) {
 	none := checkpoint.Scope{}
 	head := chain[len(chain)-1]
 	unchecked := false
 	own, err := e.ownPositions(ctx, head, s)
 	if err != nil {
-		return none, false, err
+		return none, nil, err
+	}
+	floor := ""
+	if self := e.self(); head.IsAdmin(self) && head.Perm(self, s).CanWrite() {
+		// Otherwise none of its own is valid, and it cannot write another one.
+		if floor, err = e.snapshotFloor(ctx, e.DB, s); err != nil {
+			return none, nil, err
+		}
 	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return none, false, err
+		return none, nil, err
 	}
 	for _, c := range slices.Backward(cands) {
+		if e.superseded(c.en, floor) {
+			continue
+		}
 		raw, err := e.Tr.Get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return none, false, err
+			return none, nil, err
 		}
 		b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
 		if err != nil {
-			return none, false, err
+			return none, nil, err
 		}
 		var hdr *segment.SnapshotHeader
 		switch issue {
@@ -231,7 +247,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			// signed it: it may contradict what this device verified.
 			hdr = b.hdr
 		case snapNoKey:
-			return none, false, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
+			return none, nil, &ScopeNotReadyError{Scope: s, Err: club.ErrMissingKey}
 		case snapWaiting:
 			// Only a snapshot an admin device really signed may stop the
 			// approval; any other file is not a valid snapshot.
@@ -240,11 +256,11 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			case h == nil:
 				continue
 			case versionAt(chain, h.ACLVersion) == nil:
-				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotACLPending}
+				return none, nil, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotACLPending}
 			case h.Schema > segment.SchemaVersion:
-				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotNewer}
+				return none, nil, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotNewer}
 			}
-			return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotPurges}
+			return none, nil, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotPurges}
 		case snapInvalid:
 			// A signed snapshot also fails §15.1 when its frontier names
 			// another hash than the segment in the folder. If this device
@@ -258,20 +274,20 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		}
 		conflict, err := e.contradicts(ctx, head, s, own, hdr.Streams)
 		if err != nil {
-			return none, false, err
+			return none, nil, err
 		}
 		if conflict {
-			return none, false, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
+			return none, nil, &ScopeNotReadyError{Scope: s, Author: hdr.DeviceID, Err: ErrSnapshotConflict}
 		}
 		if issue == snapInvalid {
 			replaced, err := e.segmentMismatch(ctx, chain, hdr)
 			if err != nil {
-				return none, false, err
+				return none, nil, err
 			}
 			if replaced {
 				// Not skipped for an older snapshot, which a compaction may
 				// delete before the device has joined (section 2).
-				return none, false, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotSegment}
+				return none, nil, &ScopeNotReadyError{Scope: s, Err: ErrSnapshotSegment}
 			}
 			continue
 		}
@@ -279,7 +295,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			// Not skipped for just any older one, for the same reason.
 			ts, err := hlc.Parse(hdr.HLC)
 			if err != nil {
-				return none, false, err
+				return none, nil, err
 			}
 			// Nor an own one from the future, whose age is not known.
 			if issue != snapOK || hdr.DeviceID != e.self() || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
@@ -287,7 +303,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 			}
 			if e.Now().Sub(ts.Time()) >= maxOwnPinAge {
 				// What is older still does not matter: a new one is written.
-				return none, false, nil
+				return none, ErrSnapshotUnchecked, nil
 			}
 		}
 		// Per stream the higher of the own position and the header's.
@@ -298,13 +314,16 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		}
 		fl, err := floorsOf(own)
 		return checkpoint.Scope{Kind: checkpoint.KindSnapshot,
-			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, true, err
+			Snapshot: &checkpoint.SnapshotRef{Path: c.path, Hash: sha256.Sum256(raw)}, Frontiers: fl}, nil, err
 	}
 	if unchecked {
-		return none, false, nil
+		return none, ErrSnapshotUnchecked, nil
+	}
+	if floor != "" {
+		return none, ErrSnapshotOwed, nil
 	}
 	fl, err := floorsOf(own)
-	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, true, err
+	return checkpoint.Scope{Kind: checkpoint.KindStreams, Frontiers: fl}, nil, err
 }
 
 // signedSnapshot returns the header of the snapshot raw at en if it is
