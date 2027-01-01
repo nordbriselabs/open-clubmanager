@@ -772,7 +772,8 @@ In detail (issue #497):
       That takes nothing back: in this check of old bases, a fork it met before that file,
       or in a rebuild that then failed for another reason, is reported, and a scope
       kept in `sync_rebuild_pending` keeps its reason and its security warning until a
-      search finds a fork or reads everything it needs *(since #988)*. In any other
+      search finds a fork or reads everything it needs in all scopes of the rebuild, also
+      in those behind one without a base *(since #988)*. In any other
       search for a base, such a file makes the sync end with an error
       ([§13.1](#131-discovery), [§17.4](#174-revoking-a-device)).
       Meanwhile the device vouches for no snapshot, its own included, that may lack
@@ -3875,7 +3876,12 @@ it is stored for all of them with its reason, also if a usable base was found be
 the fork and only another scope failed. This also holds if the search for a base ends
 at a file that cannot be read now: a warning found before that file, in that scope or
 an earlier one, is stored; otherwise a scope already pending keeps its reason and its
-warning. The sync still ends with the error. If only an own segment that is needed
+warning. The sync still ends with the error. If a scope has no base and the attempt met
+no warning until then, but one is stored, the client also looks through the scopes
+behind it, as the stored warning does not tell which scope it came from: a warning found
+there is stored and reported, and if a file needed for that cannot be read now, what is
+stored stays, here without an error. So taking the base of one scope away does not lift
+the warning of another. If only an own segment that is needed
 (above) cannot be read now, the rebuild waits without an error, and a scope pending
 with a warning keeps that and its reason unless the attempt met one itself; if that
 file is missing or another one, what the attempt met decides. The warning goes with

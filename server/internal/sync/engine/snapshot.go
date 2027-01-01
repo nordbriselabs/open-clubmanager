@@ -691,12 +691,12 @@ func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
 // a scope of the checkpoint, its floors, with the hashes verified there
 // (rebuildNeed, bridge).
 // Those segments are applied in the rebuild transaction (closeGap). If one
-// scope has no such base, nothing is rebuilt, only that scope's start is
-// reported, and every scope of the rebuild is kept as pending
-// (sync_rebuild_pending) with the reason: pull then applies none of their
-// segments, and the next sync tries again, also when no stream shows the
-// invalid segments anymore. The rebuild that succeeds removes the state in
-// its transaction.
+// scope has no such base, nothing is rebuilt, only that scope's start and
+// the security warnings of others are reported, and every scope of the
+// rebuild is kept as pending (sync_rebuild_pending) with the reason: pull
+// then applies none of their segments, and the next sync tries again, also
+// when no stream shows the invalid segments anymore. The rebuild that
+// succeeds removes the state in its transaction.
 //
 // A scope is also rebuilt when this device left a branch of the ACL (§8.3)
 // and something the scope was built from does not count under the selected
@@ -856,7 +856,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		rep.Starts = append(rep.Starts, skipped...)
 		return e.keepPending(ctx, scopes, rechecked, found, stored, f.beside(skipped), rep)
 	}
-	for _, s := range scopes {
+	for i, s := range scopes {
 		// The same base as on joining: for a scope of the pinned checkpoint
 		// never an older snapshot than the rules of ADR 0005 sections 6 and 7
 		// allow, which a folder writer could otherwise bring back once the
@@ -891,6 +891,13 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			if st != nil {
 				rep.Starts = append(rep.Starts, *st)
 				f.reason, f.warning = st.Reason, st.warns()
+			}
+			if !f.warning && len(skippedStarts(starts)) == 0 {
+				var later []ScopeStart
+				if later, f.partial, err = e.searchLater(ctx, chain, cp, scopes, i+1); err != nil {
+					return err
+				}
+				starts = append(starts, later...)
 			}
 			return fail(f)
 		}
@@ -989,6 +996,31 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	rep.Rebuilt = append(rep.Rebuilt, scopes...)
 	rep.Starts = append(rep.Starts, starts...)
 	return nil
+}
+
+// searchLater looks through scopes from index from on, which a rebuild that failed
+// without a warning has not reached, if one of scopes is pending with a security warning.
+// The warning is stored for all of them alike, so only this tells whether it still holds:
+// whoever takes the base of an earlier scope away must not take it back. It returns the
+// starts with a warning. unread: a file it needed cannot be read now, so the stored
+// warning stays. That is no error, as the rebuild had failed before.
+func (e *Engine) searchLater(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, scopes []db.Scope, from int) (found []ScopeStart, unread bool, err error) {
+	if warned, err := e.warnedPending(ctx, scopes); err != nil || !warned {
+		return nil, false, err
+	}
+	for _, s := range scopes[from:] {
+		_, st, err := e.chooseBase(ctx, chain, cp, s, chain[len(chain)-1])
+		if err != nil {
+			if !unreadable(ctx, err) {
+				return nil, false, err
+			}
+			unread = true
+		}
+		if st != nil && st.warns() {
+			found = append(found, *st)
+		}
+	}
+	return found, unread, nil
 }
 
 // keepPending stores that the rebuild of scopes is pending after it failed

@@ -188,7 +188,8 @@ type lostKeyRef struct {
 }
 
 // lostKeys returns the keys of the epoch that versions of lost commit to and this
-// device has. unread tells that one may be there but cannot be read now.
+// device has. unread tells that one may be in the folder but cannot be read now. An error
+// of the database is returned.
 func (e *Engine) lostKeys(ctx context.Context, lost []*acl.ACL, s db.Scope, epoch uint64) (out [][]byte, unread bool, err error) {
 	var checks []string
 	for _, a := range lost {
@@ -204,9 +205,11 @@ func (e *Engine) lostKeys(ctx context.Context, lost []*acl.ACL, s db.Scope, epoc
 			switch {
 			case ctx.Err() != nil:
 				return nil, false, ctx.Err()
-			case err != nil && !errors.Is(err, club.ErrMissingKey):
+			case errors.Is(err, club.ErrKeyUnreadable):
 				unread = true
 				continue
+			case err != nil && !errors.Is(err, club.ErrMissingKey):
+				return nil, false, err // of the database
 			}
 			if e.lost != nil {
 				e.lost[ref] = k

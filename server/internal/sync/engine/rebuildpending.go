@@ -63,6 +63,19 @@ func (e *Engine) pendingRebuilds(ctx context.Context) (map[db.Scope]rebuildCause
 	return out, rows.Err()
 }
 
+// warnedPending reports whether the rebuild of one of scopes is pending with a security
+// warning.
+func (e *Engine) warnedPending(ctx context.Context, scopes []db.Scope) (bool, error) {
+	for _, s := range scopes {
+		var warned bool
+		err := e.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_rebuild_pending WHERE scope = ? AND security_warning = 1)`, s).Scan(&warned)
+		if err != nil || warned {
+			return warned, err
+		}
+	}
+	return false, nil
+}
+
 // PendingRebuildScopes returns the scopes whose rebuild is pending, as
 // stored in conn (they are incomplete until a rebuild succeeds, also after a
 // restart or a failed sync).
@@ -106,9 +119,9 @@ var errNoCause = errors.New("engine: pending rebuild without a cause")
 type failedRebuild struct {
 	reason  string
 	warning bool
-	// partial: a file the attempt needed cannot be read now, so it does not replace
-	// what an earlier one found. Unless it has a warning itself, a scope already
-	// pending with one keeps that and its reason.
+	// partial: a file the attempt needed, also for searchLater, cannot be read now, so
+	// it does not replace what an earlier one found. Unless it has a warning itself, a
+	// scope already pending with one keeps that and its reason.
 	partial bool
 }
 

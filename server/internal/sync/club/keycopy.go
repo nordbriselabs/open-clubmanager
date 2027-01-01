@@ -86,6 +86,9 @@ func (c *Club) fetchKey(ctx context.Context, s db.Scope, e uint64, recipient, ch
 // errWrongKey is the error of fetchKey for files with another key.
 var errWrongKey = errors.New("club: key file does not hold the key the access list names")
 
+// ErrKeyUnreadable is returned by LostKey when a key file of the folder cannot be read now.
+var ErrKeyUnreadable = errors.New("club: key file cannot be read now")
+
 // errNotParked means a key was not stored because parkKey failed.
 var errNotParked = errors.New("club: no room for another key of the epoch, and the one to give up cannot be kept in the folder")
 
@@ -182,7 +185,8 @@ func (c *Club) shareKey(ctx context.Context, head *acl.Version, s db.Scope, e ui
 // segments from there (ADR 0010, section 2), never for those of others and never
 // for writing: a device that was revoked since may have it.
 //
-// Any other error means that the key may be there but cannot be read now. It
+// ErrKeyUnreadable means that the key may be in the folder but cannot be read now.
+// Any other error, such as one of the database, says nothing about the key. It
 // needs no lock: what it uses never changes after Open.
 func (c *Club) LostKey(ctx context.Context, s db.Scope, e uint64, check string) ([]byte, error) {
 	var have [][]byte
@@ -208,7 +212,7 @@ func (c *Club) LostKey(ctx context.Context, s db.Scope, e uint64, check string) 
 		return nil, fmt.Errorf("%w: %s epoch %d of another branch", ErrMissingKey, s, e)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrKeyUnreadable, err)
 	}
 	return keys.Unwrap(w, c.dev.Age)
 }
