@@ -39,6 +39,10 @@ var (
 	// enrollment checkpoint in the scope, so it does not hand the scope on. It
 	// is an ErrScopeNotStarted: the missing files have to arrive.
 	ErrFloorsOpen = fmt.Errorf("%w: changes named at its own admission are still missing", ErrScopeNotStarted)
+	// ErrScopeUnverified: the state of the scope on this device is marked as not
+	// verified (scopemarks.go), so it hands nothing on, whatever snapshot is in the
+	// folder. It is an ErrScopeNotStarted: no verified state is here.
+	ErrScopeUnverified = fmt.Errorf("%w: its data on this device was never verified, so another admin device has to approve", ErrScopeNotStarted)
 	// ErrSnapshotGap: from the newest snapshot (without one, from the first
 	// segment) a new device would not reach every floor, since a change file in
 	// between is not in the folder, and this device cannot write a snapshot that
@@ -187,6 +191,15 @@ func (e *Engine) planStart(ctx context.Context, chain []*acl.Version, s db.Scope
 	}
 	if !ok {
 		return refuse(ErrScopeNotStarted)
+	}
+	// First of all, as it is no matter which snapshot is in the folder: nothing this
+	// device verified speaks for one of them, nor for its own positions.
+	marks, err := e.scopeMarks(ctx)
+	if err != nil {
+		return none, err
+	}
+	if marks[s] != "" {
+		return refuse(ErrScopeUnverified)
 	}
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil {

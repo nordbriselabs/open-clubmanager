@@ -199,7 +199,8 @@ func pinnedScope(cp *checkpoint.Checkpoint, s db.Scope) (checkpoint.Scope, bool)
 // that the rebuild never rolls the scope back; the base then carries the
 // verified segments that close its gap. It returns the base, or nil with the
 // reason; with a replacement it returns both, and with an error what it found
-// until then. It reads the folder and the local database and writes neither.
+// until then. It reads the folder and the local database and writes neither, but for
+// what the checks of a snapshot record (chooseBase).
 func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, need map[string]target) (*base, *ScopeStart, error) {
 	st := &ScopeStart{Scope: s}
 	// Scope keys first: without them no snapshot can be checked, and a

@@ -279,6 +279,11 @@ func (b *ownBase) coversNothing() bool {
 // if there is one, and reports the others incomplete. Nothing is kept pending: they
 // go on receiving. It does nothing while the check after a branch was left is due.
 //
+// It leaves a marked scope alone (scopemarks.go): another base would verify it as little,
+// so it would be rebuilt on every sync. The report names it as not verified, and as
+// incomplete only for another reason. If members.core is replaced, a marked scope is
+// rebuilt with it like every other one.
+//
 // Another snapshot counts only if something else than the base speaks for the
 // segments it covers (onlyDueBaseVouches), and the base does not replace itself. If a
 // file the choice meets cannot be read now, it is left to the next sync, so that it
@@ -303,10 +308,14 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 	if err != nil {
 		return err
 	}
+	marks, err := e.scopeMarks(ctx)
+	if err != nil {
+		return err
+	}
 	may := readable(chain[len(chain)-1], e.self())
 	due = slices.DeleteFunc(sortedScopes(due), func(s db.Scope) bool {
 		_, waits := pending[s]
-		return waits || !slices.Contains(may, s)
+		return waits || marks[s] != "" || !slices.Contains(may, s)
 	})
 	// All scopes are rebuilt with members.core, which comes first.
 	for _, s := range due {
