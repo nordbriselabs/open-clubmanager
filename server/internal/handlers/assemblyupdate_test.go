@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -197,4 +199,55 @@ func TestAssemblyUpdateWithUnreadableValues(t *testing.T) {
 	ut.clearOutbox()
 	ut.must(admin, http.MethodPut, ut.items+"/"+ut.itemID, jsonObject{"title": "Neuwahlen"})
 	ut.wantChanges("agenda item", jsonObject{"title": "Neuwahlen"})
+}
+
+// An item can be added although another device sent an unreadable position for
+// another item. Such a position counts as 0 and stays as it is; only the new
+// item is recorded for the sync.
+func TestCreateAgendaItemWithUnreadablePositions(t *testing.T) {
+	const admin, table = openapi.ADMIN, "assembly_agenda_items"
+	ut := newAssemblyUpdateTest(t)
+	otherID, _ := ut.must(admin, http.MethodPost, ut.items, jsonObject{"title": "Anträge"})["id"].(string)
+	for _, tc := range []struct {
+		name         string
+		first, other any
+		want         float64
+	}{
+		{"text", 2, "vorn", 3},
+		{"fraction", 2, 7.5, 3},
+		{"negative", 2, -4, 3},
+		{"too large", 2, int64(math.MaxInt32) + 1, 3},
+		{"blob", 2, []byte{0x07}, 3},
+		{"all unreadable", "vorn", 7.5, 1},
+		{"all negative", -4, -2, 1},
+		{"readable", 2, 5, 6},
+		{"readable zeros", 0, 0, 1},
+		{"digits as text", 2, "5", 6},
+		{"largest readable", 2, math.MaxInt32 - 1, math.MaxInt32},
+	} {
+		ut.exec(`UPDATE assembly_agenda_items SET position = ? WHERE id = ?`, tc.first, ut.itemID)
+		ut.exec(`UPDATE assembly_agenda_items SET position = ? WHERE id = ?`, tc.other, otherID)
+		ut.clearOutbox()
+		first, other := ut.storedRow(table, ut.itemID), ut.storedRow(table, otherID)
+
+		rec := ut.send(admin, http.MethodPost, ut.items, jsonObject{"title": "Neu"})
+		var created jsonObject
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || rec.Code != http.StatusCreated {
+			t.Errorf("%s: create: %d %s, want 201", tc.name, rec.Code, rec.Body)
+			continue
+		}
+		if created["position"] != tc.want {
+			t.Errorf("%s: position = %v, want %v", tc.name, created["position"], tc.want)
+		}
+		if got := ut.storedRow(table, ut.itemID); got != first {
+			t.Errorf("%s: first row is %s, want %s", tc.name, got, first)
+		}
+		if got := ut.storedRow(table, otherID); got != other {
+			t.Errorf("%s: other row is %s, want %s", tc.name, got, other)
+		}
+		if got := ut.changes(); len(got) != 1 || got[0]["title"] != "Neu" || got[0]["position"] != tc.want {
+			t.Errorf("%s: recorded changes = %v, want only the new item at %v", tc.name, got, tc.want)
+		}
+		ut.exec(`DELETE FROM assembly_agenda_items WHERE id = ?`, created["id"])
+	}
 }

@@ -17,7 +17,8 @@ import (
 )
 
 // While the base of a scope is due to be checked, the positions taken from it are
-// no evidence for another snapshot of the lost branch (ADR 0010, section 4).
+// no evidence for another snapshot of the lost branch (ADR 0010, section 4), and the
+// device writes no periodic snapshot of it (§15.1).
 
 // dueClub is a club in which a started from the snapshot base of the lost branch
 // that covers segment 1 of author. That file and the one of the base are gone, and
@@ -354,5 +355,31 @@ func TestBaseDueNotPinned(t *testing.T) {
 			}
 			s.wantDue()
 		})
+	}
+}
+
+// The other scopes still get theirs, and the scope itself once its base passed.
+func TestBaseDuePeriodicOfOthers(t *testing.T) {
+	t.Parallel()
+	a := newBranchClub(t, acl.RoleCoach).a
+	// Without any snapshot in the folder each scope needs one.
+	for _, sc := range db.Scopes {
+		for _, p := range a.snapshotsBy(sc, a.dev.ID) {
+			if err := a.tr.Delete(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	a.exec(`UPDATE sync_scopes SET base_due = 1 WHERE scope = ?`, core)
+	chain := a.club.Chain()
+	others := slices.DeleteFunc(slices.Clone(readable(chain[len(chain)-1], a.dev.ID)), func(sc db.Scope) bool { return sc == core })
+	rep, err := a.periodic(chain)
+	if err != nil || len(others) == 0 || !slices.Equal(rep.Snapshots, others) {
+		t.Errorf("snapshots %v, want %v: %v", rep.Snapshots, others, err)
+	}
+	a.exec(`UPDATE sync_scopes SET base_due = 0 WHERE scope = ?`, core)
+	a.exec(`DELETE FROM sync_uploads`)
+	if rep, err = a.periodic(chain); err != nil || !slices.Contains(rep.Snapshots, core) {
+		t.Errorf("snapshots %v once the base passed: %v", rep.Snapshots, err)
 	}
 }

@@ -333,9 +333,12 @@ func (s *Store) CreateAgendaItem(ctx context.Context, eventID string, in AgendaI
 		if err := ensureAssembly(w, eventID); err != nil {
 			return err
 		}
+		// Only positions scanAgendaItem can read count. The others have to stay
+		// out of MAX, which puts text above every number.
 		var last int
 		if err := w.QueryRowContext(w.ctx, `SELECT COALESCE(MAX(position), 0) FROM assembly_agenda_items
-			WHERE event_id = ? AND deleted_at IS NULL`, eventID).Scan(&last); err != nil {
+			WHERE event_id = ? AND deleted_at IS NULL AND typeof(position) = 'integer' AND position BETWEEN 0 AND ?`,
+			eventID, math.MaxInt32).Scan(&last); err != nil {
 			return err
 		}
 		return w.insert("assembly_agenda_items", row{"id": id, "event_id": eventID, "position": last + 1,
