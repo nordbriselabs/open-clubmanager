@@ -151,9 +151,20 @@ func TestApproveEarlierFloorOtherHash(t *testing.T) {
 }
 
 // A position this device took over from the snapshot it started from is not one it
-// verified: if that is made up, it does not count any more once the author is removed.
+// verified: if that is made up, it does not count any more once the author is removed,
+// also if it is stored wrongly or not at all what the snapshot covers.
 func TestApproveEarlierFloorOfBase(t *testing.T) {
 	t.Parallel()
+	for _, stored := range []string{"as loaded", "too low", "not known"} {
+		t.Run(stored, func(t *testing.T) {
+			t.Parallel()
+			testFloorOfBase(t, stored)
+		})
+	}
+}
+
+func testFloorOfBase(t *testing.T, stored string) {
+	t.Helper()
 	a, j := pinnedClub(t)
 	mem := a.tr.(*transport.Memory)
 	b := newNode(t, "b", mem)
@@ -175,6 +186,12 @@ func TestApproveEarlierFloorOfBase(t *testing.T) {
 	j.sync()
 	if _, seq := j.stream(b.dev.ID, core); j.coreBase() != path || seq != 1000 {
 		t.Fatalf("base %s, b's stream at %d", j.coreBase(), seq)
+	}
+	switch stored {
+	case "too low":
+		j.exec(`UPDATE sync_scopes SET assumed = '{}' WHERE scope = ?`, core)
+	case "not known":
+		j.exec(`UPDATE sync_scopes SET assumed = NULL WHERE scope = ?`, core)
 	}
 	j.approves(mem)
 	if got := j.count(`SELECT COUNT(*) FROM sync_start_floors WHERE device_id = ? AND author = ?`, b.dev.ID, j.dev.ID); got != 0 {
