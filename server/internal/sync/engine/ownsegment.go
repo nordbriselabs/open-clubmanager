@@ -144,12 +144,28 @@ func keyCheck(a *acl.ACL, s db.Scope, epoch uint64) string {
 // lostACLs returns the versions of the ACL known outside chain. They were valid
 // when they were stored; one that cannot be read is left out.
 func (e *Engine) lostACLs(ctx context.Context, chain []*acl.Version) ([]*acl.ACL, error) {
+	versions, err := e.lostVersions(ctx, chain)
+	var out []*acl.ACL
+	for _, v := range versions {
+		out = append(out, v.ACL)
+	}
+	return out, err
+}
+
+// lostVersion is a version of lostACLs with the hash the next one names as prev.
+type lostVersion struct {
+	*acl.ACL
+	hash string
+}
+
+// lostVersions returns what lostACLs does, with the hashes, by ascending number.
+func (e *Engine) lostVersions(ctx context.Context, chain []*acl.Version) ([]lostVersion, error) {
 	rows, err := e.DB.QueryContext(ctx, `SELECT hash, body FROM sync_acl_branches ORDER BY version, hash`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*acl.ACL
+	var out []lostVersion
 	for rows.Next() {
 		var hash string
 		var body []byte
@@ -158,7 +174,7 @@ func (e *Engine) lostACLs(ctx context.Context, chain []*acl.Version) ([]*acl.ACL
 		}
 		var a acl.ACL
 		if !slices.ContainsFunc(chain, func(v *acl.Version) bool { return v.Hash() == hash }) && wire.DecodeStrict(body, &a) == nil {
-			out = append(out, &a)
+			out = append(out, lostVersion{&a, hash})
 		}
 	}
 	return out, rows.Err()

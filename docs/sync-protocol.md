@@ -687,15 +687,34 @@ In detail (issue #497):
       ones in these streams build on them; if it is not known what it covers, that
       goes for all but the device's own stream. So a snapshot that covers a segment
       that cannot be read is not checkable if only such a position speaks for it and
-      the segment may be void: a known lost version gave its device the right to
-      write, with the number it may name, the selected chain does not, and the
-      snapshot may stem from that branch ("Changes a base may lack"). A lost version
-      above the head counts as possible. A missing file alone is no suspicion: if
-      the device could write on both branches alike, the snapshot is used. The rule
-      also holds for the device's own snapshots, and the base serves neither as S0
-      nor to replace itself. A rebuild for another reason
-      ([§17.4](#174-revoking-a-device)) may still use it if no other base is left;
-      it stays due then.
+      the segment may be void. There are two reasons for that:
+      - The snapshot names a version at or after the first known fork, and no version
+        of the selected chain up to that one gave the segment's device the right to
+        write the scope, so nothing of it there can count *(added with #953)*. This
+        needs no lost version: the device may know only the first one of a branch it
+        never followed, and the right may come from a later one.
+      - A known lost version gave that device the right to write, and a segment that
+        counts there would not count alike under the version of the selected chain
+        with the same number: that one does not give the right to write, has another
+        epoch of the scope, another key for it or another clock epoch, or the device
+        is an admin only in the lost one, so that a final erasure would not count.
+        The snapshot must be one that may stem from that branch ("Changes a base may
+        lack") and name a version at or after the fork of **that** branch. That is
+        the first lost version whose `prev` is in the selected chain, found by
+        following the hashes; if one in between is not known or cannot be read, the
+        first known fork of all is taken. So a snapshot from between two forks is not
+        suspected because of the second one. The number of the lost version may lie
+        above the one the snapshot names: its author may have left the branch for a
+        shorter one and kept the data. A lost version above the head counts as
+        possible for every snapshot from its fork on. Once the chain reaches its
+        number, the comparison above decides; the growth of the chain alone clears
+        nothing *(since #953)*.
+
+      A missing file alone is no suspicion: if the device could write on both
+      branches alike, the snapshot is used. The rule also holds for the device's own
+      snapshots, and the base serves neither as S0 nor to replace itself. A rebuild
+      for another reason ([§17.4](#174-revoking-a-device)) may still use it if no
+      other base is left; it stays due then.
 
     In both cases changes of the device itself are still sent. A scope stops being
     due only when its snapshot passed or in the transaction that rebuilds it, so
@@ -703,7 +722,21 @@ In detail (issue #497):
     once it may again. Every restore makes the check due again if either database
     knows a lost version. Without one nothing is checked.
     **Limits:** a device that learns of a lost version only after the update does
-    not check its bases again, except after a restore. A scope that is not
+    not check its bases again, except after a restore. If the selected chain let a
+    device write at any time up to the version a snapshot names, a segment of it
+    that cannot be read and does not count only because of a lost version this
+    device does not know goes unnoticed. The same goes for a final erasure by a
+    device that had the right to write, but was no admin, and for a segment with
+    another epoch or clock epoch. Also unnoticed: a device that several opposing
+    fork decisions moved from a lost branch to a third one, which left the chain
+    earlier, and back may write a snapshot that names a version before the fork of
+    that lost branch and still holds data from it. The other way round, a snapshot
+    can be suspected although it lacks nothing and holds nothing void: if the
+    selected chain takes the right to write from a device only after the version the
+    snapshot names, a known lost version with the number of that change left it the
+    right, and the file of a segment the device wrote before is missing. From the
+    files that is the same as a segment of the lost branch. The scope waits until the
+    file is back, as below. A scope that is not
     decidable may stay incomplete although it lacks nothing. If the file of a
     segment that may be void never comes back, a device that started from such a
     base stays affected, also when another admin device writes a good snapshot:
