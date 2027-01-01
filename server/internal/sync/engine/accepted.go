@@ -40,6 +40,8 @@ type ownBase struct {
 	// assumed says how far the state built on it rests on a snapshot this
 	// device neither derived nor proved itself.
 	assumed assumed
+	// due: it still has to be checked (baserecheck.go).
+	due bool
 }
 
 // assumed are the positions, by device, up to which a state may hold effects
@@ -85,8 +87,8 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 	b := &ownBase{}
 	var stored sql.NullString
 	err := e.DB.QueryRowContext(ctx, `SELECT snapshot, hash, COALESCE(accepted, ''),
-		CASE WHEN base_due = 1 AND accepted IN ('proven', 'own') THEN NULL ELSE assumed END FROM sync_scopes WHERE scope = ?`, s).
-		Scan(&b.path, &b.hash, &b.accepted, &stored)
+		CASE WHEN base_due = 1 AND accepted IN ('proven', 'own') THEN NULL ELSE assumed END, base_due FROM sync_scopes WHERE scope = ?`, s).
+		Scan(&b.path, &b.hash, &b.accepted, &stored, &b.due)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,7 +276,7 @@ func (e *Engine) proofState(ctx context.Context, head *acl.Version, s db.Scope) 
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintln(h, own.hash, own.accepted, own.assumed == nil, own.assumed, invalid) // fmt sorts the maps
+		fmt.Fprintln(h, own.hash, own.accepted, own.due, own.assumed == nil, own.assumed, invalid) // fmt sorts the maps
 	}
 	return string(h.Sum(nil)), nil
 }

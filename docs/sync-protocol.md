@@ -677,9 +677,25 @@ In detail (issue #497):
       base is there; until then it is reported incomplete, stays due, and is tried
       again on every sync. Meanwhile the device vouches for no snapshot, its own
       included, that may lack changes its base covers, and writes none of the
-      scope. An approval that would need one fails
+      scope; one it owes is written once the base passed. A snapshot that already
+      waited for upload when the scope became due still goes up, and is judged like
+      any other in the folder. An approval that would need a new one fails
       ([§8.4](#84-rollback-protection)): the base may also hold effects of void
       or invalid segments that no file shows any more.
+    - *What such a base proves* *(added with #938, local only)*: nothing about
+      another snapshot. The positions it covers came from its header, and later
+      ones in these streams build on them; if it is not known what it covers, that
+      goes for all but the device's own stream. So a snapshot that covers a segment
+      that cannot be read is not checkable if only such a position speaks for it and
+      the segment may be void: a known lost version gave its device the right to
+      write, with the number it may name, the selected chain does not, and the
+      snapshot may stem from that branch ("Changes a base may lack"). A lost version
+      above the head counts as possible. A missing file alone is no suspicion: if
+      the device could write on both branches alike, the snapshot is used. The rule
+      also holds for the device's own snapshots, and the base serves neither as S0
+      nor to replace itself. A rebuild for another reason
+      ([§17.4](#174-revoking-a-device)) may still use it if no other base is left;
+      it stays due then.
 
     In both cases changes of the device itself are still sent. A scope stops being
     due only when its snapshot passed or in the transaction that rebuilds it, so
@@ -688,7 +704,19 @@ In detail (issue #497):
     knows a lost version. Without one nothing is checked.
     **Limits:** a device that learns of a lost version only after the update does
     not check its bases again, except after a restore. A scope that is not
-    decidable may stay incomplete although it lacks nothing.
+    decidable may stay incomplete although it lacks nothing. If the file of a
+    segment that may be void never comes back, a device that started from such a
+    base stays affected, also when another admin device writes a good snapshot:
+    that one does not reach the segment, and taking it could discard changes. It
+    goes on receiving and sending. An admin device that is not affected can admit
+    devices. If all are affected, the recovery kit on a fresh device gives one that
+    never saw the state, but only as long as the folder holds a snapshot that covers
+    no such segment, normally the first one of the club, and every other segment
+    after it. Without that, approvals stay blocked until an admin can take over such
+    a state deliberately (issue #945). The same holds if only the file of the base
+    never comes back while the newest snapshot cannot be checked and no other one is
+    usable. Nothing is lost meanwhile: every device goes on receiving and sending,
+    nothing is discarded, and the scope stays due.
 - **Own stream after a lost branch**
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others
@@ -2090,7 +2118,10 @@ prevents duplicates whenever it can see them.
     checkpoint pins it. For approvals see [§8.4](#84-rollback-protection).
     The device repeats an attempt without result only once the files of the
     scope, its keys, records or base have changed.
-  - The device's own verified position is no proof for such a snapshot.
+  - The device's own verified position is no proof for such a snapshot. While the
+    base of the scope is due to be checked, it is none either for one that covers a
+    segment that cannot be read and may be void ([§8.3](#83-concurrent-acl-edits),
+    "Bases from before the rule").
   - **Own base as S0.** Without another S0 the replay starts from the snapshot
     the device itself started from (`sync_scopes`), also if its author lost the
     right to write it since: its state is part of the device's own already.
