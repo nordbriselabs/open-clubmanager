@@ -37,6 +37,9 @@ type QualificationType struct {
 	// of 1 to MaxValidityMonths. ValidityMonths is then nil.
 	ValidityInvalid bool
 	InspectionOnly  bool
+	// StoredNotes is the number of notes an inspection-only type still has
+	// (QualificationNotes). Only ListQualificationTypes sets it.
+	StoredNotes int
 }
 
 // QualificationTypeInput is the writable part of a type.
@@ -48,6 +51,12 @@ type QualificationTypeInput struct {
 	// The stored validity stays as it is until the change unsets this;
 	// ValidityMonths then replaces it, nil with unlimited.
 	KeepInvalidValidity bool
+	// Notes says what an update does with the notes of the type. It is needed
+	// if the type has some and becomes inspection-only (ErrNotesUndecided).
+	Notes NotesDecision
+	// NotesVersion is the version of the notes NotesRemove removes, as returned
+	// by QualificationNotes. Others are never removed (ErrNotesChanged).
+	NotesVersion string
 }
 
 // Qualification is a qualification held by a member.
@@ -89,7 +98,10 @@ func (s *Store) ListQualificationTypes(ctx context.Context) ([]QualificationType
 		}
 		result = append(result, t)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, s.countStoredNotes(ctx, result)
 }
 
 func scanQualType(r scanner) (QualificationType, error) {
@@ -152,7 +164,8 @@ func (s *Store) CreateQualificationType(ctx context.Context, in QualificationTyp
 // its value; it must not use the store. If it returns an error, nothing is
 // saved. The name is only checked for uniqueness if it changes, so a type that
 // shares its name with one from another device stays editable. An invalid
-// validity stays unless change replaces it, see KeepInvalidValidity.
+// validity stays unless change replaces it, see KeepInvalidValidity. Notes of a
+// type that becomes inspection-only need a decision, see Notes.
 func (s *Store) UpdateQualificationType(ctx context.Context, id string, change func(in *QualificationTypeInput) error) (QualificationType, error) {
 	err := s.inWriteTx(ctx, func(w *writer) error {
 		t, err := scanQualType(w.QueryRowContext(ctx, qualTypeSelect+` AND id = ?`, id))
@@ -179,7 +192,10 @@ func (s *Store) UpdateQualificationType(ctx context.Context, id string, change f
 			old, known := before[col]
 			return known && v == old
 		})
-		return affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, set))
+		if err := affected(w.update("qualification_types", `id = ? AND deleted_at IS NULL`, []any{id}, set)); err != nil {
+			return err
+		}
+		return w.decideNotes(id, stored, in)
 	})
 	if err != nil {
 		return QualificationType{}, err

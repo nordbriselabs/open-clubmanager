@@ -179,6 +179,7 @@ func serve(load func() (config.Config, error), wait time.Duration, stop chan os.
 	router.Post("/api/v2/qualification-types", bearerAuthRequired(jwtAuth, api.CreateQualificationType))
 	router.Put("/api/v2/qualification-types/{id}", bearerAuthRequired(jwtAuth, api.UpdateQualificationType))
 	router.Delete("/api/v2/qualification-types/{id}", bearerAuthRequired(jwtAuth, api.DeleteQualificationType))
+	router.Get("/api/v2/qualification-types/{id}/notes", bearerAuthRequired(jwtAuth, api.ListQualificationNotes))
 	router.Get("/api/v2/qualifications", bearerAuthRequired(jwtAuth, api.ListQualifications))
 	router.Delete("/api/v2/qualifications/{id}", bearerAuthRequired(jwtAuth, api.DeleteQualification))
 	router.Post("/api/v2/members/{id}/qualifications", bearerAuthRequired(jwtAuth, api.CreateQualification))

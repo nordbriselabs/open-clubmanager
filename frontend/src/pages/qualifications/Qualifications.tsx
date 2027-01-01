@@ -39,6 +39,7 @@ import {
     fetchQualificationRules,
     fetchQualifications,
     fetchQualificationTypes,
+    isNotesConflict,
     Qualification,
     QualificationRule,
     QualificationRuleStatus,
@@ -49,6 +50,7 @@ import {
 } from '../../api/qualifications';
 import { changedFields } from '../../lib/changedFields';
 import { entriesReadable } from '../../lib/entriesReadable';
+import StoredNotesDialog from './StoredNotesDialog';
 
 const STATUS_COLOR: Record<QualificationStatus, 'success' | 'warning' | 'error'> = {
     valid: 'success', expiring: 'warning', expired: 'error',
@@ -69,14 +71,18 @@ export default function Qualifications() {
     const [editType, setEditType] = useState<Partial<QualificationType> | null>(null);
     const [rules, setRules] = useState<QualificationRule[]>([]);
     const [ruleOpen, setRuleOpen] = useState(false);
+    // The type whose notes are shown; changes wait for the decision about them.
+    const [notesOf, setNotesOf] = useState<{ type: QualificationType; changes?: Partial<QualificationTypeInput> } | null>(null);
 
-    const reload = useCallback(async () => {
+    /** Returns the types, or nothing if loading failed. */
+    const reload = useCallback(async (): Promise<QualificationType[] | undefined> => {
         try {
             const [q, ty, ru] = await Promise.all([fetchQualifications(), fetchQualificationTypes(), fetchQualificationRules()]);
             setList(q);
             setTypes(ty);
             setRules(ru);
             setForbidden(false);
+            return ty;
         } catch (e) {
             if ((e as { response?: { status?: number } }).response?.status === 403) setForbidden(true);
             else addNotification(t('qualifications.loadFailed'));
@@ -164,6 +170,28 @@ export default function Qualifications() {
     ];
 
     const unmet = rules.filter((r) => r.status !== 'met');
+    const typesWithNotes = types.filter((ty) => ty.storedNotes);
+
+    const saveType = async (type: QualificationType, form: QualificationTypeInput) => {
+        const changes = changedFields<Partial<QualificationTypeInput>>(type, form);
+        try {
+            await updateQualificationType(type.id, changes);
+        } catch (e) {
+            if (isNotesConflict(e)) {
+                setNotesOf({ type, changes }); // the type dialog stays open below
+                return;
+            }
+            addNotification(t('qualifications.saveFailed'));
+        }
+        setEditType(null);
+        await reload();
+    };
+
+    /** Reloads and returns whether the type is still there and inspection-only, as far as known. */
+    const stillInspectionOnly = async (id: string) => {
+        const now = await reload();
+        return !now || now.some((ty) => ty.id === id && ty.inspectionOnly);
+    };
 
     const saveRule = async (groupId: string, typeId: string) => {
         setRuleOpen(false);
@@ -217,8 +245,19 @@ export default function Qualifications() {
                                   localeText={{ noRowsLabel: t('qualifications.empty') }} />
                     )}
                     {tab === 1 && (
-                        <DataGrid rows={types} columns={typeCols} autoHeight disableRowSelectionOnClick
-                                  localeText={{ noRowsLabel: t('qualifications.emptyTypes') }} />
+                        <>
+                            {typesWithNotes.map((ty) => (
+                                <Alert key={ty.id} severity="info" sx={{ mb: 2 }} action={
+                                    <Button color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => setNotesOf({ type: ty })}>
+                                        {t('qualifications.notes.show')}
+                                    </Button>
+                                }>
+                                    {t('qualifications.notes.stored', { count: ty.storedNotes, type: ty.name })}
+                                </Alert>
+                            ))}
+                            <DataGrid rows={types} columns={typeCols} autoHeight disableRowSelectionOnClick
+                                      localeText={{ noRowsLabel: t('qualifications.emptyTypes') }} />
+                        </>
                     )}
                     {tab === 2 && (
                         <>
@@ -244,11 +283,21 @@ export default function Qualifications() {
             )}
             {editType && (
                 <TypeDialog type={editType} onClose={() => setEditType(null)} onSave={async (form) => {
+                    if (editType.id) {
+                        await saveType(editType as QualificationType, form);
+                        return;
+                    }
                     setEditType(null);
-                    await run(() => (editType.id
-                        ? updateQualificationType(editType.id, changedFields<Partial<QualificationTypeInput>>(editType, form))
-                        : createQualificationType(form)));
+                    await run(() => createQualificationType(form));
                 }} />
+            )}
+            {notesOf && (
+                <StoredNotesDialog {...notesOf} onClose={() => setNotesOf(null)} onConflict={() => stillInspectionOnly(notesOf.type.id)}
+                                   onSaved={() => {
+                                       setNotesOf(null);
+                                       setEditType(null);
+                                       void reload();
+                                   }} />
             )}
             {ruleOpen && <RuleDialog types={types} onClose={() => setRuleOpen(false)} onSave={saveRule} />}
         </Box>

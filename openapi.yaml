@@ -133,12 +133,20 @@ components:
             members, and not all of them were confirmed. Nothing was saved.
             `replacedIbanMembers` lists them; the same request with their ids
             in `confirmedIbanMemberIds` goes on.
+            `QUALIFICATION_NOTES_UNDECIDED`: a qualification type was not
+            changed (409), since it has notes and would become one that stores
+            only the inspection date. Nothing was saved. `existingNotes` has to
+            say what happens to the notes.
+            `QUALIFICATION_NOTES_CHANGED`: notes of a qualification type were
+            not removed (409), since they are not the ones of `notesVersion` or
+            the type allows notes again. Nothing was saved.
           examples: [INTERNAL_ERROR, MEMBER_VERSION_CONFLICT, DATABASE_TOO_NEW,
             DATABASE_FILE_MISSING, DATABASE_EMPTY_WITH_JOURNAL,
             DATABASE_SWITCH_SYNC_BUSY, DATABASE_SWITCH_SYNC_UNSAFE,
             RESTORE_DATABASE_SWITCHED, KEY_ENTRY_BLOCKED, KEY_ENTRY_DENIED,
             ADMIN_ACCOUNT_REQUIRED, ACCOUNT_OPENS_DEVICE_KEYS,
-            FEE_HAS_PAYMENTS, IBAN_REPLACEMENT_UNCONFIRMED]
+            FEE_HAS_PAYMENTS, IBAN_REPLACEMENT_UNCONFIRMED,
+            QUALIFICATION_NOTES_UNDECIDED, QUALIFICATION_NOTES_CHANGED]
         error:
           type: string
         fields:
@@ -2530,8 +2538,62 @@ components:
             Another device stored a validity that is no whole number from 1 to
             1200. It is left out of `validityMonths` and stays stored until it
             is replaced. A new qualification of the type needs an expiry date.
-        inspectionOnly: { type: boolean, description: Only the inspection date is stored (police clearance certificate). }
+        inspectionOnly:
+          type: boolean
+          description: >-
+            New qualifications store only the inspection date, no note (police
+            clearance certificate).
+        storedNotes:
+          type: integer
+          description: >-
+            Number of notes a type with `inspectionOnly` still has, in the list
+            of types only. Missing means none.
       required: [id, name, validityInvalid, inspectionOnly]
+    QualificationTypeUpdate:
+      type: object
+      description: The fields to change; a missing field keeps its stored value.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        validityMonths: { type: integer, nullable: true, minimum: 1, maximum: 1200, description: null means unlimited. }
+        inspectionOnly: { type: boolean }
+        existingNotes:
+          type: string
+          enum: [keep, remove]
+          description: >-
+            What happens to the stored notes of the type. Needed if it has some
+            and `inspectionOnly` changes to true. `remove` also works later, for
+            a type that is `inspectionOnly` already.
+        notesVersion:
+          type: string
+          description: >-
+            Needed with `remove`: `version` of the notes that were shown. If the
+            stored ones differ, nothing is saved.
+      additionalProperties: false
+    QualificationNotes:
+      type: object
+      description: >-
+        Every note of the qualifications of a type that are not deleted, also of
+        replaced ones and of members who left the club, ordered by member and date.
+      properties:
+        version: { type: string, description: Stands for exactly these notes (`notesVersion`). }
+        notes:
+          type: array
+          items:
+            type: object
+            properties:
+              qualificationId: { type: string }
+              member:
+                type: object
+                properties:
+                  id: { type: string }
+                  number: { type: integer }
+                  firstName: { type: string }
+                  lastName: { type: string }
+                required: [id, number, firstName, lastName]
+              issuedDate: { type: string, format: date, description: Missing if the stored date cannot be read. }
+              note: { type: string }
+            required: [qualificationId, member, note]
+      required: [version, notes]
     QualificationRule:
       type: object
       description: >-
@@ -6216,6 +6278,59 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /qualification-types/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [qualifications]
+      summary: Change a qualification type
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may write
+        `members.core`. Answers 409 and saves nothing when another type has the
+        name (`DUPLICATE_VALUE`), when notes of the type need a decision
+        (`QUALIFICATION_NOTES_UNDECIDED`), and when the notes to remove are not
+        the stored ones (`QUALIFICATION_NOTES_CHANGED`). Removed notes stay in
+        the sync history, in the change files and in backups.
+      operationId: updateQualificationType
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QualificationTypeUpdate' }
+      responses:
+        '200':
+          description: The stored type.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QualificationType' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /qualification-types/{id}/notes:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [qualifications]
+      summary: List all notes of a qualification type
+      description: >-
+        Only the app roles ADMIN and SECRETARY on a device that may read
+        `members.core`; others get 403.
+      operationId: listQualificationNotes
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The notes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QualificationNotes' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /qualification-rules:
     get:
       tags: [qualifications]
