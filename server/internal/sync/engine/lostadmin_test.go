@@ -516,6 +516,13 @@ func (f *failingGet) Get(ctx context.Context, path string) ([]byte, error) {
 	return f.Transport.Get(ctx, path)
 }
 
+func (f *failingGet) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if path == f.path {
+		return nil, errors.New("not readable now")
+	}
+	return f.Transport.GetLimited(ctx, path, limit)
+}
+
 // What a state rests on is only looked up. If the file of the base cannot be read, a
 // device goes on receiving, in this case without any fork.
 func TestRestsNotReadable(t *testing.T) {

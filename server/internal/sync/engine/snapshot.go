@@ -135,7 +135,8 @@ func (e *Engine) ensureBase(ctx context.Context, chain []*acl.Version, cp *check
 // back behind its floors or the streams this device verified (rebuildNeed,
 // bridge). It reads the folder and the local database and writes neither, but
 // for the void and invalid segments it finds below the own base
-// (rememberBaseFinds).
+// (rememberBaseFinds). If a file cannot be read now (unreadable), it returns the start
+// with the error if that carries a security warning found until then.
 func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, rebuild *acl.Version) (*base, *ScopeStart, error) {
 	sc, pinned := pinnedScope(cp, s)
 	if !pinned && rebuild == nil {
@@ -179,7 +180,16 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 	if err == nil && b != nil && rebuild != nil && !b.stillDue {
 		b.stillDue, err = e.staysDue(ctx, chain, s, b)
 	}
-	return b, st, err
+	if err != nil {
+		if !unreadable(ctx, err) || st == nil || !st.warns() {
+			return nil, nil, err
+		}
+		if st.Reason == "" {
+			st.Reason = StartNoBase
+		}
+		return nil, st, err
+	}
+	return b, st, nil
 }
 
 // rebuildSnapshot is findSnapshot for a rebuild after a revocation (§17.4)
@@ -194,7 +204,8 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 // forks from the verified streams), or nil without a start when no snapshot
 // is valid (StartNoBase). A base found after a skipped fork is returned
 // with a start naming it as the replacement, so the warning is reported.
-// Without any base the scope's own one is tried once more (withOwnBase).
+// Without any base the scope's own one is tried once more (withOwnBase). With an
+// error it returns the start as found until then.
 func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db.Scope, need map[string]target) (*base, *ScopeStart, error) {
 	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
@@ -207,18 +218,18 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 	if cands, err = e.withOwnBase(ctx, s, cands); err != nil {
 		return nil, nil, err
 	}
-	behind := gapClosed
+	var st *ScopeStart // once a candidate was skipped
 	for _, c := range cands {
 		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, st, err
 		}
 		b, issue, err := e.examineSnapshot(ctx, chain, c.en, raw, snapUse{rebuild: c.lastResort})
 		if err != nil {
-			return nil, nil, err
+			return nil, st, err
 		}
 		if issue != snapOK {
 			continue
@@ -226,22 +237,20 @@ func (e *Engine) rebuildSnapshot(ctx context.Context, chain []*acl.Version, s db
 		b.path = c.path
 		gap, v, err := e.bridge(ctx, chain, s, b.hdr.Streams, segs, need)
 		if err != nil {
-			return nil, nil, err
+			return nil, st, err
 		}
 		if v != gapClosed {
-			behind = max(behind, v)
+			st = &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: v == gapFork || (st != nil && st.SecurityWarning)}
 			continue
 		}
 		b.gap = gap
-		if behind == gapFork {
-			return b, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: true, Replacement: b.path}, nil
+		if st == nil || !st.SecurityWarning {
+			return b, nil, nil
 		}
-		return b, nil, nil
+		st.Replacement = b.path
+		return b, st, nil
 	}
-	if behind == gapClosed {
-		return nil, nil, nil
-	}
-	return nil, &ScopeStart{Scope: s, Reason: StartRebuildBehind, SecurityWarning: behind == gapFork}, nil
+	return nil, st, nil
 }
 
 // rebuildNeed returns, for scope s with checkpoint entry sc (the zero entry,
@@ -828,8 +837,10 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 			return settleBranches(ctx, tx, rechecked, lost.due)
 		})
 	}
-	// Only recheckBases asks for the rebuild. If a file cannot be read now, the scopes
-	// wait as without a base, and the sync goes on. For any other reason it ends.
+	// If the search for a base meets a file that cannot be read now, the scopes wait as
+	// without a base: with the warning found until then, if any, or else with what an
+	// earlier search found (keepUnread). If only recheckBases asks for the rebuild, the
+	// sync goes on. For any other reason it ends with the error.
 	onlyBases := !due && !slices.ContainsFunc(affected, func(s db.Scope) bool {
 		_, revoked := found[s]
 		return revoked || !stored[s].branch || stored[s].unchecked
@@ -845,11 +856,21 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		// segments after it are compacted; and for every scope never one
 		// that falls behind its floors or the streams this device verified.
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
-		if onlyBases && unreadable(ctx, err) {
-			return e.keepPending(ctx, scopes, rechecked, found, stored, StartNoBase, false, rep)
-		}
 		if err != nil {
-			return err
+			if !unreadable(ctx, err) {
+				return err
+			}
+			var kept error
+			if st == nil {
+				kept = e.keepUnread(ctx, scopes, found, stored, rep)
+			} else {
+				rep.Starts = append(rep.Starts, *st)
+				kept = e.keepPending(ctx, scopes, rechecked, found, stored, st.Reason, st.warns(), rep)
+			}
+			if onlyBases {
+				return kept
+			}
+			return errors.Join(err, kept)
 		}
 		if b == nil {
 			// Without a starting state the scope cannot be rebuilt. Nothing is
@@ -964,6 +985,24 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 func (e *Engine) keepPending(ctx context.Context, scopes, rechecked []db.Scope, found, stored map[db.Scope]rebuildCause, reason string, warning bool, rep *Report) error {
 	settled := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return slices.Contains(scopes, s) })
 	if err := e.markPending(ctx, scopes, settled, found, stored, reason, warning); err != nil {
+		return err
+	}
+	for _, s := range scopes {
+		rep.Incomplete = addScope(rep.Incomplete, s)
+	}
+	return nil
+}
+
+// keepUnread is keepPending after a search that a file which cannot be read now
+// stopped without a result. So a scope already pending keeps its reason and its
+// security warning; only a search that reads everything replaces them.
+func (e *Engine) keepUnread(ctx context.Context, scopes []db.Scope, found, stored map[db.Scope]rebuildCause, rep *Report) error {
+	have, err := e.pendingRebuilds(ctx)
+	if err != nil {
+		return err
+	}
+	open := slices.DeleteFunc(slices.Clone(scopes), func(s db.Scope) bool { _, ok := have[s]; return ok })
+	if err := e.markPending(ctx, open, nil, found, stored, StartNoBase, false); err != nil {
 		return err
 	}
 	for _, s := range scopes {

@@ -761,12 +761,19 @@ In detail (issue #497):
       example because access to a network drive is denied): that is no sign of a fault,
       and anybody with access to the folder can cause it. What the device stored about
       the positions the snapshot covers counts only while its file is missing or
-      unreadable, otherwise the header decides *(both since #936)*. An approval does the
-      same to tell who vouches for a position ([§8.4](#84-rollback-protection), "Floors of
-      earlier approvals"). The scope goes on
+      another one, otherwise the header decides *(both since #936)*. While the file is
+      there and cannot be read now, the snapshot stays due whatever is stored *(since
+      #988)*. An approval also uses what is stored to tell who vouches for a position,
+      and that in both cases ([§8.4](#84-rollback-protection), "Floors of earlier
+      approvals"). The scope goes on
       receiving. It is rebuilt if another usable base is there; until then it is
       reported incomplete, stays due, and is tried again on every sync. If the search
       for that base meets a file that cannot be read now, it waits for the next sync.
+      That takes nothing back: in this check of old bases, a fork it met before that file
+      is reported, and a scope kept in `sync_rebuild_pending` keeps its reason and its
+      security warning until a search finds a fork or reads everything it needs *(since
+      #988)*. In any other search for a base, such a file makes the sync end with an
+      error ([§13.1](#131-discovery), [§17.4](#174-revoking-a-device)).
       Meanwhile the device vouches for no snapshot, its own included, that may lack
       changes its base covers, and writes none of the scope; one it owes is written once
       the base passed. A snapshot that already waited for upload when the scope became
@@ -1317,7 +1324,8 @@ of the stream, or let another admin device approve.
   of the snapshot it started from is missing or unreadable during an approval and the
   stored positions are not known or too low, or if it started from a snapshot of its own
   that had taken the position over. A made-up position then counts also after its author
-  is revoked. What ends that is revoking the device of the stream ("Ways out" below).
+  is revoked. This stays so once the file can be read again, as the record is kept. What
+  ends that is revoking the device of the stream ("Ways out" below).
 - This device's own snapshots are not compared with the recorded positions it read itself.
   So if it went back to a backup, rebuilt the scope from a manipulated snapshot and then
   wrote one of its own, another hash can pass at such a position without a warning.
@@ -2073,6 +2081,14 @@ from the base [§15.1](#151-snapshots) chooses without a pinned snapshot,
 under the same acceptance rules; a scope always needs a base, because the
 initial snapshot ([§15.4](#154-initial-snapshot)) holds data no segment has.
 It MUST NOT skip directly to a checkpoint frontier without a verified base.
+If the search for a base meets a file that is there but cannot be read now, the
+sync ends with an error, and the next one tries again. On first load, that scope
+and those after it in registry order receive nothing until then; in a rebuild
+after a revocation ([§17.4](#174-revoking-a-device)) or after a branch of the ACL
+was left ([§8.3](#83-concurrent-acl-edits)), no scope does. This holds for both
+kinds of checkpoint entry and without one *(for `streams` since #988; the device
+took such a search for one without a result before)*. Only the check of old bases
+goes on ([§8.3](#83-concurrent-acl-edits)).
 A floor `{seq, hash}` of the checkpoint is reached when the base's frontier
 for that stream is exactly `seq` with the same hash in its header, when the
 base's frontier is beyond `seq` (only for a base other than the pinned
@@ -3816,7 +3832,10 @@ succeeds, which removes it in the rebuild's transaction: while it is set, the
 client applies no segment of the scope, reports it incomplete on every sync
 and tries the rebuild again, also when no stream shows the invalidated
 segments any more. When `members.core` is rebuilt, every scope of the
-rebuild is kept pending. A restart does not lift the state, and a restore
+rebuild is kept pending. This also holds if the search for a base ends at a file
+that cannot be read now: a security warning found before that file is stored with
+its reason, otherwise a scope already pending keeps both. The sync still ends with
+the error *(since #988)*. A restart does not lift the state, and a restore
 keeps the replaced database's state ([§8.4](#84-rollback-protection)). The
 same rebuild follows when a device left a branch of the ACL and applied
 segments do not count under the selected chain
