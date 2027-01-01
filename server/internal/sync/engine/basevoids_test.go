@@ -133,24 +133,26 @@ func TestBaseVoidRebuild(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		set  func(t *testing.T, e *node)
-		want bool
+		want bool // rebuilt
+		due  bool // incomplete afterwards, as the base is still due to be checked
 	}{
-		{"pinned", func(*testing.T, *node) {}, true},
+		{"pinned", func(*testing.T, *node) {}, true, false},
 		{"not pinned", func(_ *testing.T, e *node) {
 			e.exec(`UPDATE sync_club SET checkpoint_body = NULL, checkpoint_author = NULL, checkpoint_pinned_at = NULL, checkpoint_required = 0`)
 			e.exec(`DELETE FROM sync_checkpoint_floors`)
-		}, true},
+		}, true, false},
 		{"after a restore", func(t *testing.T, e *node) {
 			backup := filepath.Join(t.TempDir(), "backup.db")
 			e.exec(`VACUUM INTO ?`, backup)
 			if reason := e.restoreBackup(backup); reason != "" {
 				t.Fatal(reason)
 			}
-		}, true},
+		}, true, false},
 		{"known fork", func(_ *testing.T, e *node) {
 			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) SELECT 'lost', version, body, sig, '2026-12-01' FROM sync_acl WHERE version = 2`)
-		}, true},
-		// It never left a branch, so the restore alone makes no difference.
+		}, true, false},
+		// It never left a branch, so it still rebuilds after the restore. But that made
+		// the base due to be checked (§8.3), and no replay is possible: it stays due.
 		{"known fork, then a restore", func(t *testing.T, e *node) {
 			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at) SELECT 'lost', version, body, sig, '2026-12-01' FROM sync_acl WHERE version = 2`)
 			backup := filepath.Join(t.TempDir(), "backup.db")
@@ -161,15 +163,15 @@ func TestBaseVoidRebuild(t *testing.T) {
 			if got := e.rows(`SELECT COALESCE(accepted, 'none') AS accepted FROM sync_scopes WHERE scope = ?`, core); got != "accepted=none \n" {
 				t.Fatalf("after the restore: %s", got)
 			}
-		}, true},
+		}, true, true},
 		// Left since it was accepted: the base has to be checked anew.
 		{"branch left", func(_ *testing.T, e *node) {
 			e.exec(`INSERT INTO sync_acl_branches (hash, version, body, sig, seen_at, left_at, recheck)
 				SELECT 'lost', version, body, sig, '2026-12-01', '2026-12-01', 'done' FROM sync_acl WHERE version = 2`)
 			e.exec(`UPDATE sync_scopes SET accepted = NULL`)
-		}, false},
+		}, false, false},
 		// Nobody but the approving device ever vouched for it, as before.
-		{"unproven", func(_ *testing.T, e *node) { e.exec(`UPDATE sync_scopes SET accepted = 'unproven'`) }, false},
+		{"unproven", func(_ *testing.T, e *node) { e.exec(`UPDATE sync_scopes SET accepted = 'unproven'`) }, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -197,8 +199,8 @@ func TestBaseVoidRebuild(t *testing.T) {
 				t.Fatal(err)
 			}
 			rep := e.sync()
-			if got := slices.Contains(rep.Rebuilt, core) && !e.has(bad) && !slices.Contains(rep.Incomplete, core); got != tc.want {
-				t.Fatalf("rebuilt %v, incomplete %v, starts %+v", rep.Rebuilt, rep.Incomplete, rep.Starts)
+			if got := slices.Contains(rep.Rebuilt, core) && !e.has(bad) && slices.Contains(rep.Incomplete, core) == tc.due; got != tc.want || (e.basesDue() > 0) != tc.due {
+				t.Fatalf("rebuilt %v, incomplete %v, starts %+v, %d due", rep.Rebuilt, rep.Incomplete, rep.Starts, e.basesDue())
 			}
 			c.want(e, 5, "2-2 no_write,4-4 no_write", 1, 3, 5)
 			e.restart()
