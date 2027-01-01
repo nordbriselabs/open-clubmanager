@@ -20,6 +20,7 @@ import (
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/keys"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
@@ -97,6 +98,8 @@ type Engine struct {
 	proven bool
 	// branches is what revalidate found in this sync (unchecked).
 	branches branchCheck
+	// untyped caches unknownPins; nil until that is worked out.
+	untyped map[db.Scope]checkpoint.SnapshotRef
 }
 
 type keyRef struct {
@@ -218,6 +221,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: pinned checkpoint: %w", err)
 	}
+	if err := e.readPinnedTypes(ctx); err != nil {
+		return nil, fmt.Errorf("engine: types of the pinned snapshots: %w", err)
+	}
 	// The floors as every check uses them, before a rebuild or a base load
 	// checks them anew (ADR 0005, section 6).
 	if err := e.syncFloors(ctx, head, cp); err != nil {
@@ -287,6 +293,10 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 		if err != nil {
 			rep.UploadErr = errors.Join(rep.UploadErr, err)
 		}
+	}
+	// Last, as a rebuild goes by what was recorded before its own sync.
+	if err := e.recordFloorsReached(ctx, head); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: reached floors: %w", err))
 	}
 	if unsettled != nil {
 		return nil, unsettled

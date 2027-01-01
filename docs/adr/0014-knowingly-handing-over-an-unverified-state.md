@@ -1,8 +1,9 @@
 # ADR 0014: Knowingly handing over a state that cannot be verified
 
 - **Status:** Accepted; not implemented yet (#945 sync engine, #946 API, #947
-  UI and user guide). So far the app only knows the type of section 4 and refuses it
-  everywhere (#969)
+  UI and user guide). So far the app knows the type of section 4 and refuses it
+  everywhere (#969), and it stores the local state of section 5, which nothing sets or
+  uses for a decision yet (#970)
 - **Date:** 2027-01-01
 - **Issue:** #942
 - **Refines:** §8.3, §8.4, §15.1 and §15.2 of the
@@ -290,8 +291,8 @@ base looks. So there is no list of cases that could have a gap.
 - **Type not known.** The device records the type of the pinned file the first time it
   reads bytes with the pinned hash, also if it does not load them. Until then it cannot
   say that the file is ordinary. Otherwise deleting an unverified snapshot early enough
-  would turn it into an ordinary one. Scopes that started before the update are the one
-  exception (below).
+  would turn it into an ordinary one. The one exception are scopes that rest on the
+  pinned file itself since before the update (below).
 - **Not named.** A limit (section 8).
 
 **"Ever reached all floors"** is a fact the device records for the scope, once since its
@@ -316,10 +317,14 @@ the rebuild it causes (finding 16), and loading a base judges all of them anew
 - that no lost version is known, that no void segment is found, that there is nothing to
   replay (`ReplayNotApplicable`), or an equal replay from any other base than the anchor.
 
-**Devices from before the update.** For a scope that has started already, a type not
-known counts as ordinary, as the old app could load no other. If the file is still there,
-the device reads it once after the update. Whether all floors were reached is taken from
-the rows as they stand. The update itself marks nothing.
+**Devices from before the update.** The pinned file counts as ordinary if `sync_scopes`
+names exactly that file, by path and hash, as the base of the scope: the old app could
+load no other type. Otherwise its type is not known. The old app may have refused the file
+and started from a replacement, or rebuilt the scope from another base since. If the file
+is still there, the device reads it once after the update and then knows the type. Whether
+all floors were reached is taken from the rows as they stand; a floor of the checkpoint
+without a row counts as not reached until the next sync has looked. The update itself
+marks nothing.
 
 #### What the mark does
 
@@ -578,7 +583,7 @@ It may also be completely correct. The app cannot tell, and says that.
 | Old app is | What happens |
 |---|---|
 | a member, any role | It ignores the unverified snapshot and syncs as before. Nobody is stopped. |
-| the new device | The join succeeds, but it refuses the pinned snapshot: nothing of the scope is loaded, it is incomplete, with a security warning. After the update it starts by the table. But if a replacement of ADR 0005, section 7, turns up before the update, it starts from that **without a mark**. The same holds for a start with `kind: "streams"`. The update sets none, only a later rebuild does by the table. |
+| the new device | The join succeeds, but it refuses the pinned snapshot: nothing of the scope is loaded, it is incomplete, with a security warning. After the update it starts by the table. But if a replacement of ADR 0005, section 7, turns up before the update, it starts from that **without a mark**. The update sets none either, but it does not take the pinned file for an ordinary one: its type is not known, or read from the file if that is still there ("Devices from before the update" in section 5). So a later rebuild sets the mark by the table. The same holds for a start with `kind: "streams"`, where no file is pinned. |
 | the recovery kit on a fresh device | Does not start from it. The same holds for new apps. |
 | an admin device that is not affected | It approves from its own state, which is the better way anyway. |
 | an **affected** admin device | It does not know this ADR. A version without #938 and #939 may hand on the same state **without a question and without a mark**. Nothing in the folder can prevent that. |

@@ -64,6 +64,7 @@ func (n *node) reopen() {
 // before65 turns the database of n into one from before migration 65.
 func (n *node) before65() {
 	n.t.Helper()
+	n.before68()
 	n.exec(`ALTER TABLE sync_scopes DROP COLUMN base_due`)
 	n.exec(`ALTER TABLE sync_scopes DROP COLUMN rests_acl`)
 	n.exec(`ALTER TABLE sync_own_snapshots DROP COLUMN rests_acl`)

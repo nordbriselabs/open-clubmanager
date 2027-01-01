@@ -534,6 +534,9 @@ func (e *Engine) checkSnapshot(ctx context.Context, chain []*acl.Version, en lay
 
 // examineSnapshot is checkSnapshot for the given use (branchSnapshot).
 func (e *Engine) examineSnapshot(ctx context.Context, chain []*acl.Version, en layout.Entry, raw []byte, use snapUse) (*base, snapIssue, error) {
+	if err := e.notePinnedType(ctx, en.Scope, raw); err != nil {
+		return nil, snapInvalid, err
+	}
 	head := chain[len(chain)-1]
 	f, err := segment.Parse(raw)
 	if err != nil {
