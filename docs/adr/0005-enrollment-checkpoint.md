@@ -10,7 +10,9 @@
   [ADR 0002](0002-documents-and-attachments.md),
   [ADR 0004](0004-erasure-snapshots-and-compaction.md)
 - **Exception to sections 2, 6 and 7:** a state that cannot be checked, handed
-  over knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md))
+  over knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md)).
+  Its section 5 also marks a start from a replacement as not verified if the
+  pinned snapshot was never read
 
 ## Context
 
