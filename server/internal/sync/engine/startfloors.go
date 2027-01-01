@@ -98,22 +98,18 @@ func (f startFloors) raiseTo(hdr *segment.SnapshotHeader, self string, own map[s
 	}
 }
 
-// known returns the positions this device vouched for in an earlier approval that lie
-// beyond its present ones, own: it went back to a backup since. A snapshot of another
-// device must not contradict them either. Once this device has read the stream again, its
-// present position decides. Its own snapshots are not compared with them: a conflict
-// names the author, and removing that device has to end it.
-func (f startFloors) known(author, self string, own map[string]segment.Frontier) map[string]segment.Frontier {
-	out := map[string]segment.Frontier{}
+// known returns the highest position per stream this device vouches for itself, now or in
+// an earlier approval. A snapshot by author must not contradict them, also where the
+// present position is as high or higher but only comes from the snapshot its state started
+// from: that one may hold a made-up hash. If the stream forked, this names an honest
+// author, as the two cannot be told apart. Once this device has read the stream that far
+// itself again, what it read decides. Its own snapshots are not compared with them: a
+// conflict names the author, and removing that device has to end it.
+func (f startFloors) known(author, self string) map[string]segment.Frontier {
 	if author == self {
-		return out
+		return nil
 	}
-	for d, fr := range f.by[self] {
-		if fr.Seq > out[d].Seq {
-			out[d] = fr
-		}
-	}
-	return out
+	return f.by[self]
 }
 
 // gapAt is the ErrSnapshotGap for the missing file at path. If a single other device

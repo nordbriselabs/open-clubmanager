@@ -407,7 +407,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		}
 		conflict, err := e.contradicts(ctx, head, s, pos, hdr.Streams)
 		if err == nil && !conflict {
-			conflict, err = e.contradicts(ctx, head, s, floors.known(hdr.DeviceID, e.self(), pos), hdr.Streams)
+			conflict, err = e.contradicts(ctx, head, s, floors.known(hdr.DeviceID, e.self()), hdr.Streams)
 		}
 		if err != nil {
 			return none, nil, err

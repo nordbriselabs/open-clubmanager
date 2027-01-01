@@ -1238,11 +1238,11 @@ device that vouched for it still counts (below). Otherwise a
 device that replaced the snapshot of another admin device with its own could start the
 next new device from that one. If the files in between vanished meanwhile, the new device
 would count as complete although it lacks a change. So the device records per stream
-**every** device that vouched for a position, each with the highest one
+who vouched for a position, each device with its highest one
 (`sync_start_floors`): itself, if it read the stream up to there, and the author of the
-snapshot for each stream in its header, also where another device vouches for a higher
-one. It does so before it writes a snapshot that closes a gap behind another one, and
-before the ACL version. Each approval starts from the highest of the recorded positions
+snapshot the approval looks at for each stream in its header, also where another device
+vouches for a higher one. It does so before it writes a snapshot that closes a gap
+behind another one, and before the ACL version. Each approval starts from the highest of the recorded positions
 that count, its own ones and the header frontiers of the snapshot. What of a record
 counts follows from the accepted ACL:
 
@@ -1256,14 +1256,36 @@ counts follows from the accepted ACL:
   position, which no restore lowers, and void segments at the end may lower it.
 
 If the device read a stream itself up to a recorded position, went back to a backup since
-and has not read that far again, a snapshot of another device that names a different
-segment there is a contradiction as above: the approval fails with the security warning
-(`SNAPSHOT_CONFLICT`). That ends once the author of the snapshot or the device of the
-stream is revoked, or a newer snapshot does not contradict any more.
+and has not itself read that far again, a snapshot of another device that names a
+different segment there is a contradiction as above: the approval fails with the security
+warning (`SNAPSHOT_CONFLICT`). That also holds if the device meanwhile started again from
+another device's snapshot that reaches that far or further: otherwise a made-up hash in
+such a snapshot would pass. The warning names the author of the snapshot. That one may be
+honest, if the device of the stream signed two different segments there; this device
+cannot tell. The warning ends
 
-**Limit:** a snapshot this device owes ("Snapshot owed" below) is written before the
-newest one is looked at. If that is one of another device, an approval neither names nor
-records positions only that one knows.
+- once the author of the snapshot is revoked,
+- once the device of the stream is revoked with a cutoff not beyond that position,
+- once this device itself has read the stream that far again, or a segment behind the
+  snapshot it started from if that reaches as far, or
+- once the newest snapshot does not contradict any more, for example as it names a higher
+  position in the stream or is one of this device.
+
+**Limits:**
+
+- A snapshot this device owes ("Snapshot owed" below) is written before the newest one is
+  looked at. If that is one of another device, an approval neither names nor records
+  positions only that one knows.
+- An older snapshot of a second admin device behind the one the approval looks at is not
+  recorded, even if it names the same position. So once the author of the newer one is
+  revoked, that position may not count any more, unless the older file is still there.
+- If this device read a stream itself and then rebuilt the scope from another device's
+  snapshot without proving it ([§15.1](#151-snapshots)), only the author of that one
+  vouches for the positions the snapshot covers, unless an approval recorded this
+  device's own word before.
+- This device's own snapshots are not compared with the recorded positions it read itself.
+  So if it went back to a backup, rebuilt the scope from a manipulated snapshot and then
+  wrote one of its own, another hash can pass at such a position without a warning.
 
 A restore keeps the higher position of both databases, so the record also holds after a
 backup without the change. The record is local: another admin device does not know it, nor
