@@ -761,12 +761,17 @@ In detail (issue #497):
       example because access to a network drive is denied): that is no sign of a fault,
       and anybody with access to the folder can cause it. What the device stored about
       the positions the snapshot covers counts only while its file is missing or
-      unreadable, otherwise the header decides *(both since #936)*. An approval does the
-      same to tell who vouches for a position ([§8.4](#84-rollback-protection), "Floors of
-      earlier approvals"). The scope goes on
+      another one, otherwise the header decides *(both since #936)*. While the file is
+      there and cannot be read now, the snapshot stays due whatever is stored *(since
+      #988)*. An approval also uses what is stored to tell who vouches for a position,
+      and that in both cases ([§8.4](#84-rollback-protection), "Floors of earlier
+      approvals"). The scope goes on
       receiving. It is rebuilt if another usable base is there; until then it is
       reported incomplete, stays due, and is tried again on every sync. If the search
       for that base meets a file that cannot be read now, it waits for the next sync.
+      That takes nothing back: a fork it met before that file is reported, and a scope
+      kept in `sync_rebuild_pending` keeps its reason and its security warning until a
+      search reads everything it needs *(since #988)*.
       Meanwhile the device vouches for no snapshot, its own included, that may lack
       changes its base covers, and writes none of the scope; one it owes is written once
       the base passed. A snapshot that already waited for upload when the scope became
@@ -1317,7 +1322,8 @@ of the stream, or let another admin device approve.
   of the snapshot it started from is missing or unreadable during an approval and the
   stored positions are not known or too low, or if it started from a snapshot of its own
   that had taken the position over. A made-up position then counts also after its author
-  is revoked. What ends that is revoking the device of the stream ("Ways out" below).
+  is revoked. This stays so once the file can be read again, as the record is kept. What
+  ends that is revoking the device of the stream ("Ways out" below).
 - This device's own snapshots are not compared with the recorded positions it read itself.
   So if it went back to a backup, rebuilt the scope from a manipulated snapshot and then
   wrote one of its own, another hash can pass at such a position without a warning.

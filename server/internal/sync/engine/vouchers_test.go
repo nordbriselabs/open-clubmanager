@@ -163,19 +163,19 @@ func TestApproveEarlierFloorOfBase(t *testing.T) {
 	}
 }
 
-func testFloorOfBase(t *testing.T, stored string) {
+// madeUpBase returns a club in which j started from a snapshot of a that names b's
+// stream, which has one segment, at a made-up position. fr are the positions it names.
+func madeUpBase(t *testing.T) (a, b, j *node, mem *transport.Memory, fr map[string]segment.Frontier) {
 	t.Helper()
-	a, j := pinnedClub(t)
-	mem := a.tr.(*transport.Memory)
-	b := newNode(t, "b", mem)
+	a, j = pinnedClub(t)
+	mem = a.tr.(*transport.Memory)
+	b = newNode(t, "b", mem)
 	a.admit(b, acl.RoleBoard)
 	syncAll(a, b)
 	b.member(4, "First", "Of B")
 	b.sync()
 	a.sync()
-	low := segmentFloor(t, b, 1)
-	first := a.frontiers(core)[b.dev.ID].Hash
-	fr := a.frontiers(core)
+	fr = a.frontiers(core)
 	hash := wire.Hash([]byte("made up"))
 	fr[b.dev.ID] = segment.Frontier{Seq: 1000, Hash: &hash}
 	path, _ := a.sealSnapshot(core, hlcAt(time.Now().Add(time.Second), 0), nil, fr)
@@ -187,6 +187,13 @@ func testFloorOfBase(t *testing.T, stored string) {
 	if _, seq := j.stream(b.dev.ID, core); j.coreBase() != path || seq != 1000 {
 		t.Fatalf("base %s, b's stream at %d", j.coreBase(), seq)
 	}
+	return a, b, j, mem, fr
+}
+
+func testFloorOfBase(t *testing.T, stored string) {
+	t.Helper()
+	a, b, j, mem, _ := madeUpBase(t)
+	low, first := segmentFloor(t, b, 1), a.frontiers(core)[b.dev.ID].Hash
 	switch stored {
 	case "too low":
 		j.exec(`UPDATE sync_scopes SET assumed = '{}' WHERE scope = ?`, core)
