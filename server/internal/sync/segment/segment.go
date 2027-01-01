@@ -47,8 +47,15 @@ const (
 	MaxFile = prefixLen + MaxHeader + MaxCiphertext + sigLen
 )
 
-// SnapshotType is the "type" of a snapshot header.
-const SnapshotType = "snapshot"
+const (
+	// SnapshotType is the "type" of a snapshot header.
+	SnapshotType = "snapshot"
+	// UnverifiedSnapshotType is the "type" of a snapshot that hands a state which
+	// cannot be checked over to one new device (ADR 0014, section 4). For everything
+	// else, and for every other device, it is no valid snapshot. Nothing writes or uses
+	// one yet.
+	UnverifiedSnapshotType = "snapshot-unverified"
+)
 
 var (
 	// ErrMalformed is returned for files that violate the framing, the size
@@ -84,9 +91,9 @@ type Frontier struct {
 }
 
 // SnapshotHeader is the header of a snapshot (§15.1): a segment header with
-// "type": "snapshot" and "streams" instead of seq/prev. The spec leaves the
-// remaining fields open; HLC is the snapshot's timestamp, also in its file
-// name.
+// "type" (SnapshotType or UnverifiedSnapshotType) and "streams" instead of
+// seq/prev. The spec leaves the remaining fields open; HLC is the snapshot's
+// timestamp, also in its file name.
 type SnapshotHeader struct {
 	Type       string              `json:"type"`
 	ClubID     string              `json:"club_id"`
@@ -194,8 +201,19 @@ func (h *Header) check() error {
 	return nil
 }
 
-// SnapshotHeader decodes the header as a snapshot header.
-func (f *Frame) SnapshotHeader() (*SnapshotHeader, error) {
+// SnapshotHeader decodes the header as that of an ordinary snapshot. It refuses every
+// other type, UnverifiedSnapshotType too, so that code that does not think of that one
+// never takes it for a verified state.
+func (f *Frame) SnapshotHeader() (*SnapshotHeader, error) { return f.snapshotHeader(SnapshotType) }
+
+// UnverifiedSnapshotHeader decodes the header as that of a snapshot of the type
+// UnverifiedSnapshotType, and refuses every other type. Only a device whose checkpoint
+// pins exactly this file may use it (ADR 0014, section 4).
+func (f *Frame) UnverifiedSnapshotHeader() (*SnapshotHeader, error) {
+	return f.snapshotHeader(UnverifiedSnapshotType)
+}
+
+func (f *Frame) snapshotHeader(typ string) (*SnapshotHeader, error) {
 	var h SnapshotHeader
 	if err := wire.DecodeStrict(f.Header, &h); err != nil {
 		return nil, fmt.Errorf("%w: header: %v", ErrMalformed, err)
@@ -204,7 +222,7 @@ func (f *Frame) SnapshotHeader() (*SnapshotHeader, error) {
 		return nil, fmt.Errorf("%w: snapshot header: "+format, append([]any{ErrMalformed}, args...)...)
 	}
 	switch {
-	case h.Type != SnapshotType:
+	case h.Type != typ:
 		return bad("type %q", h.Type)
 	case !layout.ValidDeviceID(h.DeviceID):
 		return bad("device_id")

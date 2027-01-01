@@ -2252,6 +2252,26 @@ prevents duplicates whenever it can see them.
   only, also in `pending`. A purge on a table outside the allowlist of the
   snapshot's schema version ([§15.3](#153-erasure-gdpr)) makes the snapshot
   invalid.
+- **Type `snapshot-unverified`.** *(Added with #969, without a new protocol, schema
+  or checkpoint version.)* A snapshot whose header has `type: "snapshot-unverified"`
+  hands a state that cannot be checked over to one new device, after an admin agreed to
+  that ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 4).
+  Everything else is as above: path, fields, encryption and signature. The type is
+  covered by the signature and bound to the content, so changing it breaks both, and
+  the file hash as well.
+  - It counts only for the device whose checkpoint names exactly this file. For every
+    other device, and for every other use, it is **not a valid snapshot**: no base for
+    joining or for a rebuild, no S0, no evidence for or against another snapshot, and
+    nothing an approval pins or is stopped by. It does not count when a device decides
+    whether a snapshot is due. Wherever this specification says "snapshot" without
+    naming this type, it means the type `snapshot`.
+  - A device MUST treat a snapshot with a type it does not know as invalid. App versions
+    from before this type do: a member device ignores the file and syncs as before. A new
+    device whose checkpoint names it joins, but loads nothing of the scope, which stays
+    incomplete with a security warning. If a valid snapshot follows that may replace the
+    named one ("Choice of snapshot" below), it starts from that one.
+  - **Not built yet:** no device writes this type, and none starts from it. Until then
+    the device whose checkpoint names such a file refuses it too, like an older app.
 - Snapshots MUST be written by an active admin device. Other devices ignore
   snapshots from non-admin authors.
 - The snapshot signature MUST be by a device that is `active`, has `rw` on
