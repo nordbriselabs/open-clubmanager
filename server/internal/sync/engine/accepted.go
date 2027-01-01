@@ -194,49 +194,48 @@ func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (a a
 
 // fillRests stores which ACL version the base of each scope names where
 // sync_scopes.rests_acl is not known: after the update that added it. So it does not
-// depend on the file of the base later. While that is missing it stays unknown, unless
-// the base can only be a first snapshot of the club, which names version 1.
+// depend on the file of the base later. While that is missing or cannot be read it stays
+// unknown, unless it is gone and was the first snapshot of the club. That is no reason
+// to stop a sync: this runs in every club, also in one without a fork.
 func (e *Engine) fillRests(ctx context.Context, chain []*acl.Version) error {
-	rows, err := e.DB.QueryContext(ctx, `SELECT scope FROM sync_scopes WHERE rests_acl IS NULL`)
+	rows, err := e.DB.QueryContext(ctx, `SELECT scope, snapshot, hash FROM sync_scopes WHERE rests_acl IS NULL`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var scopes []db.Scope
+	bases := map[db.Scope]*ownBase{}
 	for rows.Next() {
 		var s db.Scope
-		if err := rows.Scan(&s); err != nil {
+		own := &ownBase{}
+		if err := rows.Scan(&s, &own.path, &own.hash); err != nil {
 			return err
 		}
-		scopes = append(scopes, s)
+		bases[s] = own
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	rows.Close()
-	for _, s := range scopes {
-		own, err := e.ownBase(ctx, s)
-		if err != nil || own == nil {
-			return err
-		}
-		h, err := e.baseHeader(ctx, own.path, own.hash)
-		if err != nil {
-			return err
-		}
-		var version uint64
-		switch {
-		case h != nil:
+	for s, own := range bases {
+		version := uint64(0)
+		_, err := e.Tr.Get(ctx, own.path)
+		if errors.Is(err, transport.ErrNotExist) {
+			if isFirstSnapshot(chain, own.path) {
+				version = 1
+			}
+		} else if h, err := e.baseHeader(ctx, own.path, own.hash); err != nil {
+			return err // only the context
+		} else if h != nil {
 			version = h.ACLVersion
-		case isFirstSnapshot(chain, own):
-			version = 1
-		default:
+		}
+		if version == 0 {
 			continue
 		}
 		if err := e.storeRests(ctx, s, own, version); err != nil {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // storeRests records that the state of scope s, built on own, rests on a snapshot that
@@ -248,13 +247,12 @@ func (e *Engine) storeRests(ctx context.Context, s db.Scope, own *ownBase, rests
 	})
 }
 
-// isFirstSnapshot reports whether the base own, whose file is gone, can only be a first
-// snapshot of the club (§15.4) or one by the same author: it covers no segment, and its
-// path names the first epoch and a device that was an admin in version 1 and still is.
-func isFirstSnapshot(chain []*acl.Version, own *ownBase) bool {
-	en, ok := layout.Parse(own.path)
-	return ok && own.coversNothing() && en.Epoch == 1 &&
-		writesSnapshots(chain[0].ACL, en.DeviceID, en.Scope) && writesSnapshots(chain[len(chain)-1].ACL, en.DeviceID, en.Scope)
+// isFirstSnapshot reports whether path is that of a first snapshot of the club (§15.4).
+// The device that created the club writes it with the HLC of version 1, which the root
+// key signed, and its clock is later for any other one.
+func isFirstSnapshot(chain []*acl.Version, path string) bool {
+	en, ok := layout.Parse(path)
+	return ok && en.Kind == layout.KindSnapshot && en.Epoch == 1 && en.HLC == chain[0].CreatedHLC && writesSnapshots(chain[0].ACL, en.DeviceID, en.Scope)
 }
 
 // onHead reports in tx whether head is still the accepted ACL version. What

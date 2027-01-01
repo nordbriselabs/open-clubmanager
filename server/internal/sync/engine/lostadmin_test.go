@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
@@ -33,7 +36,13 @@ type lostAdminClub struct {
 const (
 	admitted = "admitted"          // as a new device (ADR 0011, section 1)
 	raised   = "raised by old app" // from a role that could write the scope
+	// admitted, but only after a version of the branch that changed nobody's rights.
+	admittedLater = "admitted in a later version"
+	// admitted, while another admin device wrote a harmless version with that number.
+	admittedBeside = "admitted beside a sibling branch"
 )
+
+var hows = []string{admitted, raised, admittedLater, admittedBeside}
 
 // oldHLC makes a snapshot older than every other one but that of m.
 const oldHLC = "000000000002-0000"
@@ -46,15 +55,25 @@ func newLostAdminClub(t *testing.T, how string, forge bool, at string) *lostAdmi
 	s := &lostAdminClub{branchClub: newBranchClub(t, acl.RoleSecretary)}
 	s.m, s.f = s.c, newNode(t, "f", s.mem)
 	s.a.admit(s.f, acl.RoleBoard)
-	s.b.refresh()
-	if how == admitted {
-		s.m = newNode(t, "m", s.mem)
-		s.b.admit(s.m, acl.RoleBoard)
-	} else {
-		s.b.oldRaise(s.c, acl.RoleBoard)
+	g := newNode(t, "g", s.mem)
+	if how == admittedBeside {
+		s.a.admit(g, acl.RoleBoard)
 	}
 	s.b.refresh()
-	lost := s.b.club.Head()
+	g0 := s.b.club.Head().ACL.Version
+	if how == admittedLater {
+		if _, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if how == raised {
+		s.b.oldRaise(s.c, acl.RoleBoard)
+	} else {
+		s.m = newNode(t, "m", s.mem)
+		s.b.admit(s.m, acl.RoleBoard)
+	}
+	s.b.refresh()
+	lost := slices.Clone(s.b.club.Chain()[g0:])
 	s.follow(s.b, s.m)
 	s.forged = s.m.writeSnapshotHLC(core, "000000000001-0000", func(st *replica.Snapshot) {
 		for i := range st.Rows {
@@ -77,12 +96,34 @@ func newLostAdminClub(t *testing.T, how string, forge bool, at string) *lostAdmi
 	} else {
 		s.taken = s.f.writeSnapshotHLC(core, at, nil, s.f.frontiers(core)).path
 	}
-	s.choose([]*acl.Version{lost}, func() (*acl.Version, error) {
-		// The folder had not brought a the keys of a device admitted there either.
-		for _, putBack := range s.hideKeys(how == admitted) {
-			defer putBack()
+	// The folder had not brought a the keys of a device admitted there either.
+	hidden := s.hideKeys(how != raised)
+	if how == admittedBeside {
+		// g has not seen that version.
+		var putBack []func()
+		for _, v := range lost {
+			putBack = append(putBack, s.remove(layout.SigPath(v.Path())), s.remove(v.Path()))
 		}
-		return s.unchanged()
+		beside, err := g.club.ChangeRole(ctx, g.dev.ID, acl.RoleBoard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, put := range putBack {
+			put()
+		}
+		lost = append(lost, beside)
+	}
+	s.choose(lost, func() (v *acl.Version, err error) {
+		// As many as on the lost branch, so that the one f names is there.
+		for range len(s.f.club.Chain()) - int(g0) {
+			if v, err = s.unchanged(); err != nil {
+				return nil, err
+			}
+		}
+		for _, putBack := range hidden {
+			putBack()
+		}
+		return v, nil
 	})
 	return s
 }
@@ -149,7 +190,7 @@ func (s *lostAdminClub) wantAdmits(n *node) *node {
 // state rests on a snapshot from before the fork: it needs no proof.
 func TestLostAdminValueNotHandedOver(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{admitted, raised} {
+	for _, how := range hows {
 		for issue, first := range map[snapIssue]bool{snapInvalid: true, snapUnchecked: false} {
 			t.Run(fmt.Sprintf("%s, first snapshot there %v", how, first), func(t *testing.T) {
 				t.Parallel()
@@ -167,7 +208,10 @@ func TestLostAdminValueNotHandedOver(t *testing.T) {
 				if got := s.d.issueOf(s.taken); got != issue {
 					t.Errorf("snapshot of f: issue %d, want %d", got, issue)
 				}
-				s.wantAdmits(s.d)
+				// Nor does that one, which joined after the decision, use the snapshot.
+				if e := s.wantAdmits(s.d); e.issueOf(s.taken) != issue {
+					t.Errorf("the new device: issue %d, want %d", e.issueOf(s.taken), issue)
+				}
 			})
 		}
 	}
@@ -177,7 +221,7 @@ func TestLostAdminValueNotHandedOver(t *testing.T) {
 // left the branch, nor on d, which never followed it.
 func TestLostAdminValueNotRebuilt(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{admitted, raised} {
+	for _, how := range hows {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			s := newLostAdminClub(t, how, true, oldHLC)
@@ -193,16 +237,33 @@ func TestLostAdminValueNotRebuilt(t *testing.T) {
 }
 
 // Without the first snapshot nothing proves the one of f. f itself then waits with what
-// it has, as its state stems from the lost branch, and goes on once it is back.
+// it has, as its state stems from the lost branch, and goes on once it is back. A new
+// snapshot of an honest device that never followed the branch does not help it either:
+// it cannot tell that one from one with made-up values.
 func TestLostAdminNoProofWaits(t *testing.T) {
 	t.Parallel()
 	s := newLostAdminClub(t, admitted, true, oldHLC)
 	first := s.remove(s.a.periodicOf(core, s.a.dev.ID)[0])
-	for range 2 {
-		if rep := s.f.sync(); len(rep.Rebuilt) != 0 || !slices.Contains(rep.Incomplete, core) {
-			t.Fatalf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
+	waits := func() {
+		t.Helper()
+		for range 2 {
+			if rep := s.f.sync(); len(rep.Rebuilt) != 0 || !slices.Contains(rep.Incomplete, core) {
+				t.Fatalf("rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
+			}
 		}
 	}
+	waits()
+	s.a.sync()
+	s.a.member(9, "After", "Fork")
+	syncAll(s.a)
+	own := s.a.snapshotsBy(core, s.a.dev.ID)
+	if len(own) == 0 || s.a.issueOf(own[0]) != snapOK {
+		t.Fatalf("a wrote no snapshot it uses: %v", own)
+	}
+	if got := s.f.issueOf(own[0]); got != snapUnchecked {
+		t.Errorf("snapshot of a: issue %d for f, want not checkable", got)
+	}
+	waits()
 	first()
 	if rep := s.f.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.f.isForged() {
 		t.Errorf("rebuilt %v, incomplete %v, forged value %v", rep.Rebuilt, rep.Incomplete, s.f.isForged())
@@ -214,10 +275,14 @@ func TestLostAdminNoProofWaits(t *testing.T) {
 // receiving, but hands the state to nobody.
 func TestLostAdminValueInDueBase(t *testing.T) {
 	t.Parallel()
-	for _, first := range []bool{true, false} {
-		t.Run(fmt.Sprintf("first snapshot there %v", first), func(t *testing.T) {
+	for _, c := range []struct {
+		how   string
+		first bool
+	}{{admitted, true}, {admitted, false}, {admittedLater, true}, {admittedLater, false}} {
+		how, first := c.how, c.first
+		t.Run(fmt.Sprintf("%s, first snapshot there %v", how, first), func(t *testing.T) {
 			t.Parallel()
-			s := newLostAdminClub(t, admitted, true, oldHLC)
+			s := newLostAdminClub(t, how, true, oldHLC)
 			syncAll(s.d)
 			s.d.rebuildFrom(s.taken)
 			putBack := func() {}
@@ -288,7 +353,7 @@ func TestLostAdminBaseVouchesForNothing(t *testing.T) {
 // branch pass by a replay, and nothing is rebuilt.
 func TestLostAdminHonest(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{admitted, raised} {
+	for _, how := range hows {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			s := newLostAdminClub(t, how, false, "")
@@ -421,9 +486,171 @@ func TestLostAdminEmptyBase(t *testing.T) {
 	// Nor if it was never known which version it names.
 	set(empty, wire.Hash(raw))
 	check(baseUnknown)
+	// Only the first snapshot of the club has the HLC of version 1 in its path, and it is
+	// taken for that one only if it is gone, not if it cannot be read now or was replaced.
+	later := layout.SnapshotPath(core, 1, "000000000004-0000", s.a.dev.ID)
+	set(later, "gone")
+	check(baseUnknown)
+	set(first, "replaced")
+	check(baseUnknown)
 	s.remove(first)
+	s.d.eng.Tr = &failingGet{Transport: s.mem, path: first}
 	set(first, "gone")
+	if err := s.d.eng.fillRests(ctx, s.d.club.Chain()); err != nil || s.d.restsACL() != 0 {
+		t.Errorf("not readable: %v, rests on version %d, want not known", err, s.d.restsACL())
+	}
+	s.d.eng.Tr = s.mem
 	check(baseFine)
+}
+
+// failingGet fails to read the file at path, as a folder that is offline for a while.
+type failingGet struct {
+	transport.Transport
+	path string
+}
+
+func (f *failingGet) Get(ctx context.Context, path string) ([]byte, error) {
+	if path == f.path {
+		return nil, errors.New("not readable now")
+	}
+	return f.Transport.Get(ctx, path)
+}
+
+// What a state rests on is only looked up. If the file of the base cannot be read, a
+// device goes on receiving, in this case without any fork.
+func TestRestsNotReadable(t *testing.T) {
+	t.Parallel()
+	s := newBranchClub(t, acl.RoleCoach)
+	// A device that writes no snapshots, for which others would be read too.
+	s.c.exec(`UPDATE sync_scopes SET rests_acl = NULL, assumed = NULL`)
+	s.a.member(9, "Of", "A")
+	s.a.sync()
+	s.c.eng = New(s.c.conn, s.c.club, &failingGet{Transport: s.mem, path: s.c.coreBase()})
+	if rep, err := s.c.eng.Sync(ctx); err != nil || len(rep.Incomplete) != 0 || !s.c.hasMember(9) {
+		t.Errorf("sync: %+v, %v, member %v", rep, err, s.c.hasMember(9))
+	}
+	if got := s.c.restsACL(); got != 0 {
+		t.Errorf("rests on version %d, want not known", got)
+	}
+	s.c.eng = New(s.c.conn, s.c.club, s.mem)
+	if s.c.sync(); s.c.restsACL() != 1 {
+		t.Errorf("rests on version %d, want 1", s.c.restsACL())
+	}
+}
+
+// A lost version the device learns of later makes the bases due that may stem from its
+// branch, once, and no older ones.
+func TestLostVersionFoundLater(t *testing.T) {
+	t.Parallel()
+	s := newLostAdminClub(t, admittedLater, true, oldHLC)
+	syncAll(s.d)
+	s.d.rebuildFrom(s.taken)
+	forget := func() {
+		t.Helper()
+		s.d.exec(`DELETE FROM sync_acl_branches WHERE version = (SELECT MAX(version) FROM sync_acl_branches)`)
+		if n := s.d.count(`SELECT COUNT(*) FROM sync_acl_branches`); n != 1 {
+			t.Fatalf("%d lost versions left, want the harmless one", n)
+		}
+	}
+	forget()
+	if s.d.refresh(); s.d.basesDue() != 1 {
+		t.Errorf("%d bases due, want the one from the branch", s.d.basesDue())
+	}
+	if rep := s.d.sync(); !slices.Contains(rep.Rebuilt, core) || s.d.isForged() || s.d.basesDue() != 0 {
+		t.Errorf("rebuilt %v, forged value %v, %d due", rep.Rebuilt, s.d.isForged(), s.d.basesDue())
+	}
+	if s.d.refresh(); s.d.basesDue() != 0 {
+		t.Error("a version known already makes a base due again")
+	}
+	forget()
+	if s.d.refresh(); s.d.basesDue() != 0 {
+		t.Error("a base from before the fork is due")
+	}
+}
+
+// Nor does a snapshot count as checked that was seen before the lost version was.
+func TestLostVersionFoundLaterSeenSnapshot(t *testing.T) {
+	t.Parallel()
+	s := newLostAdminClub(t, admitted, true, oldHLC)
+	s.d.refresh()
+	s.d.exec(`CREATE TABLE kept AS SELECT * FROM sync_acl_branches`)
+	s.d.exec(`DELETE FROM sync_acl_branches`)
+	defer s.d.eng.withKeys()()
+	s.d.eng.seen = map[string]snapSeen{}
+	en, _ := layout.Parse(s.taken)
+	for _, valid := range []bool{true, false} {
+		seen, err := s.d.eng.seeSnapshot(ctx, s.d.club.Chain(), snapshotFile{path: s.taken, en: en})
+		if err != nil || seen == nil || seen.valid != valid {
+			t.Errorf("seen %+v, %v, want valid %v", seen, err, valid)
+		}
+		s.d.exec(`INSERT INTO sync_acl_branches SELECT * FROM kept WHERE hash NOT IN (SELECT hash FROM sync_acl_branches)`)
+	}
+}
+
+// What the proof of a base rests on outlasts a rebuild from that base without a proof.
+func TestRestsKeptByLastResort(t *testing.T) {
+	t.Parallel()
+	s := newLostAdminClub(t, admitted, false, oldHLC)
+	syncAll(s.d)
+	s.d.rebuildFrom(s.taken)
+	s.d.update()
+	if s.d.sync(); s.d.restsACL() != 1 || s.d.coreBase() != s.taken {
+		t.Fatalf("rests on version %d, base %s", s.d.restsACL(), s.d.coreBase())
+	}
+	s.remove(s.a.periodicOf(core, s.a.dev.ID)[0])
+	s.d.eng = New(s.d.conn, s.d.club, s.d.tr) // the old one remembers the proof
+	done := s.d.eng.withKeys()
+	chain := s.d.club.Chain()
+	head := chain[len(chain)-1]
+	b, _, err := s.d.eng.chooseBase(ctx, chain, nil, core, head)
+	if err != nil || b == nil || !b.lastResort {
+		t.Fatalf("base %+v, %v, want the last resort", b, err)
+	}
+	if err := s.d.eng.inTx(ctx, func(tx *sql.Tx) error {
+		return s.d.eng.rebuildScopes(ctx, tx, head, []db.Scope{core}, map[db.Scope]*base{core: b})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if got := s.d.restsACL(); got != 1 {
+		t.Errorf("rests on version %d, want 1", got)
+	}
+	s.wantAdmits(s.d)
+}
+
+// The same holds if the selected branch revokes an admin, while a change made at the
+// same time loses: on the lost branch the device still was one. An honest club then
+// needs the replay for every snapshot of others.
+func TestLostAdminRevokedOnSelected(t *testing.T) {
+	t.Parallel()
+	s := newBranchClub(t, acl.RoleBoard)
+	syncAll(s.a, s.d)
+	before := s.b.club.Head().ACL.Version
+	lost, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.choose([]*acl.Version{lost}, func() (*acl.Version, error) { return s.a.club.Revoke(ctx, s.c.dev.ID, nil) })
+	syncAll(s.a, s.d)
+	path := s.a.writeSnapshot(core, 0, nil).path
+	if got := s.d.issueOf(path); got != snapOK || len(s.d.eng.proofs) != 1 {
+		t.Errorf("issue %d, %d replays, want 1", got, len(s.d.eng.proofs))
+	}
+	s.remove(s.a.initialSnapshot(core))
+	if got := s.d.issueOf(path); got != snapUnchecked {
+		t.Errorf("without the first snapshot: issue %d, want not checkable", got)
+	}
+	chain := s.d.club.Chain()
+	for version, want := range map[uint64]uint64{before: 0, before + 1: before + 1} {
+		if got, err := s.d.eng.mayHoldForged(ctx, chain, before+1, &segment.SnapshotHeader{Scope: core, Epoch: 1, ACLVersion: version}); err != nil || got != want {
+			t.Errorf("version %d: %d, %v, want %d", version, got, err, want)
+		}
+	}
+	// Both still vouch for their own state.
+	e := newNode(t, "e", s.mem)
+	if _, err := s.d.eng.Approve(ctx, e.dev.ID, s.d.request(e, acl.RoleBoard)); err != nil {
+		t.Error(err)
+	}
 }
 
 // Only the fork of a branch the snapshot may stem from counts, and only if a device

@@ -384,7 +384,12 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	}
 	covered, rests := b.assumed, b.rests
 	if accepted != baseProven && accepted != baseOwn {
-		covered, rests = assumedOf(b.hdr.Streams), b.hdr.ACLVersion
+		covered = assumedOf(b.hdr.Streams)
+		// What a proof of the own base rested on is still known (storeRests). For any
+		// other one rests may come from a proof that failed.
+		if !b.lastResort || rests == 0 {
+			rests = b.hdr.ACLVersion
+		}
 	}
 	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, covered, rests); err != nil {
 		return err

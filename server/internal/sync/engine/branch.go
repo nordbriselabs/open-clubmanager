@@ -530,6 +530,14 @@ type proof struct {
 	rests   uint64
 }
 
+// knownBranches names all versions in sync_acl_branches. The verdict on a snapshot
+// depends on them as well as on the ACL head.
+func (e *Engine) knownBranches(ctx context.Context) (string, error) {
+	var out string
+	err := e.DB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(hash), '') FROM (SELECT hash FROM sync_acl_branches ORDER BY hash)`).Scan(&out)
+	return out, err
+}
+
 // proveSnapshot decides about a snapshot that covers void segments, whose
 // effects its state could hold, or that needs a proof for another reason of
 // branchSnapshot: it is used only if the replay from a snapshot
@@ -540,8 +548,8 @@ type proof struct {
 func (e *Engine) proveSnapshot(ctx context.Context, chain []*acl.Version, b *base) (proof, error) {
 	head := chain[len(chain)-1]
 	// Which snapshot may be S0 also depends on the lost versions known.
-	var lost string
-	if err := e.DB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(hash), '') FROM (SELECT hash FROM sync_acl_branches ORDER BY hash)`).Scan(&lost); err != nil {
+	lost, err := e.knownBranches(ctx)
+	if err != nil {
 		return proof{issue: snapInvalid}, err
 	}
 	if e.proofs == nil || e.proofsHead != head.Sum || e.proofsLost != lost {

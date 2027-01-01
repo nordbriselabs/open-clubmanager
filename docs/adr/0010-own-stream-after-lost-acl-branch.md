@@ -419,7 +419,17 @@ that fork, is evidence. For the second the device stores that version (`rests_ac
 without it, an honest device whose old snapshots are gone could not vouch for its own
 state any more, and an honest club with such a fork could admit nobody. We did not
 trust snapshots of a later epoch that only the selected chain has: an app version
-without this rule may have carried the values over into one. **Limits:** §8.3 of the
+without this rule may have carried the values over into one.
+This only works if the device knows the version that gave the right. So it now stores
+every valid version outside its chain, not just the first one per number: an attacker
+could otherwise put a harmless version before the one that admits the device, or beside
+it. A limit would have to treat every snapshot as unproven once it is exceeded, which
+hands the same attacker a way to block the club. **The price:** it also hits honest
+clubs, for example if the selected branch removed an admin while a concurrent change
+lost. Once no snapshot from before the fork is left and no admin device can vouch for
+its state, approvals stay blocked until a state can be handed over deliberately
+([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md), #945 to #947, not built
+yet). A new invitation needs a device that can vouch. Details and limits: §8.3 of the
 specification.
 
 - **The device's own verified position is no proof** once a void segment is
