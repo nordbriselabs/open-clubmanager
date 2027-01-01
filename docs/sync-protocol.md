@@ -2323,7 +2323,9 @@ prevents duplicates whenever it can see them.
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no
   rebuild pending, no own segment missing after a restore,
-  [§8.4](#84-rollback-protection)), no stream of the scope is `waiting` or `quarantined`
+  [§8.4](#84-rollback-protection)), its base is not due to be checked
+  ([§8.3](#83-concurrent-acl-edits), "Bases from before the rule"),
+  no stream of the scope is `waiting` or `quarantined`
   (with the exception below),
   no file of this device waits for upload (so the segments its own frontier
   names are in the folder) and the outbox holds no change of the scope (the
