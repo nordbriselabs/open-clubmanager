@@ -52,7 +52,7 @@ type base struct {
 	// because this device started from it (snapUse.rebuild).
 	lastResort bool
 	// stillDue: it is this device's own base, which was due to be checked and could
-	// not be. It stays so (onlyDueBaseVouches).
+	// not be. It stays so (onlyDueBaseVouches, staysDue).
 	stillDue bool
 }
 
@@ -168,6 +168,9 @@ func (e *Engine) chooseBase(ctx context.Context, chain []*acl.Version, cp *check
 	}
 	if b != nil {
 		b.need = need
+	}
+	if err == nil && b != nil && rebuild != nil && !b.stillDue {
+		b.stillDue, err = e.staysDue(ctx, chain, s, b)
 	}
 	return b, st, err
 }
@@ -664,8 +667,8 @@ func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
 // the segments that count (capNeed). While that check is due it runs on every
 // sync, and its pending state is found anew each time.
 //
-// So is one whose base an older app version took although it lacks changes
-// (recheckBases).
+// So is one whose base an older app version took although it lacks changes or holds
+// some that do not count (recheckBases).
 func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -720,7 +723,7 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	}
 	// It covers the bases. Without it they may be due on their own.
 	if !due {
-		if err := e.recheckBases(ctx, chain, lost.from, stored); err != nil {
+		if err := e.recheckBases(ctx, chain, lost, stored); err != nil {
 			return err
 		}
 	}

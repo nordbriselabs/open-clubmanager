@@ -926,7 +926,8 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	// And one that may lack changes because its base was not checked yet (§8.3).
+	// And one that may lack changes, or hold some that do not count, because its
+	// base was not checked yet (§8.3).
 	unchecked, err := engine.DueBaseScopes(ctx, conn)
 	if err != nil {
 		return nil, err

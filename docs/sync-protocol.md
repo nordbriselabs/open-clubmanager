@@ -663,16 +663,30 @@ In detail (issue #497):
     So after the update a device that knows a lost version, whether it had
     accepted it or not, checks once per readable scope the snapshot the scope
     started from (`sync_scopes`, `base_due`), before it applies anything. If the
-    snapshot covers nothing, names a version before the fork, or may lack no
-    change by that rule, it passes, also if its author lost the right to write it
-    since. Otherwise a replay decides ([§15.1](#151-snapshots)). What the device
-    had proven or written itself until then vouches for nothing.
-    - *Shown to lack changes* (the replay yields another state, or the snapshot
+    snapshot covers nothing or names a version before the fork, it passes, also if
+    its author lost the right to write it since. So does one that may neither lack a
+    change by that rule nor hold an effect that does not count. Otherwise a replay
+    decides ([§15.1](#151-snapshots)). What the device had proven or written itself
+    until then vouches for nothing.
+    - *Effects that do not count* *(added with #939, local only)*: the snapshot may
+      hold some if it covers
+      - a segment known to be void, from its file or the record,
+      - a segment recorded as invalid whose stream cannot be read in full now, or
+      - a segment that cannot be read and may be void, by the two reasons under
+        "What such a base proves" below. One of the device's own stream is no
+        reason once that stream was settled, as its void segments are recorded then,
+        or if the device is not known to have left a branch. A change of branch that
+        an older app version did not record goes unnoticed here.
+
+      A missing file alone is no reason here either. For a known void segment the
+      record alone would not do: it stops snapshots and approvals as well, but the
+      scope would not be rebuilt once a replay is possible again.
+    - *Shown to be wrong* (the replay yields another state, or the snapshot
       covers an invalid segment): the scope is rebuilt as above. Without a usable
       base nothing is reset: it is kept in `sync_rebuild_pending`, without new
       segments, and tried again on every sync.
     - *Not decidable* (no replay is possible, or the file of the snapshot is
-      missing): that is no sign of a lack, and anybody with access to the folder
+      missing): that is no sign of a fault, and anybody with access to the folder
       can cause it. The scope goes on receiving. It is rebuilt if another usable
       base is there; until then it is reported incomplete, stays due, and is tried
       again on every sync. Meanwhile the device vouches for no snapshot, its own
@@ -710,17 +724,21 @@ In detail (issue #497):
         number, the comparison above decides; the growth of the chain alone clears
         nothing *(since #953)*.
 
+      Nor is a snapshot checkable, whatever the device could write, if it covers a
+      segment that was recorded as invalid below the base and whose stream cannot be
+      read in full now *(added with #939)*.
+
       A missing file alone is no suspicion: if the device could write on both
       branches alike, the snapshot is used. The rule also holds for the device's own
       snapshots, and the base serves neither as S0 nor to replace itself. A rebuild
       for another reason ([§17.4](#174-revoking-a-device)) may still use it if no
-      other base is left; it stays due then.
+      other base is left; it stays due then, unless it passes the check by now.
 
     In both cases changes of the device itself are still sent. A scope stops being
-    due only when its snapshot passed or in the transaction that rebuilds it, so
-    an interruption repeats the check. A scope the device may not read is checked
-    once it may again. Every restore makes the check due again if either database
-    knows a lost version. Without one nothing is checked.
+    due only when its snapshot passed or in the transaction that rebuilds it from
+    another one, so an interruption repeats the check. A scope the device may not
+    read is checked once it may again. Every restore makes the check due again if
+    either database knows a lost version. Without one nothing is checked.
     **Limits:** a device that learns of a lost version only after the update does
     not check its bases again, except after a restore. If the selected chain let a
     device write at any time up to the version a snapshot names, a segment of it
@@ -748,8 +766,14 @@ In detail (issue #497):
     after it. Without that, approvals stay blocked until an admin can take over such
     a state deliberately (issue #945). The same holds if only the file of the base
     never comes back while the newest snapshot cannot be checked and no other one is
-    usable. Nothing is lost meanwhile: every device goes on receiving and sending,
-    nothing is discarded, and the scope stays due.
+    usable, or if the snapshot covers a known void segment and no replay is possible
+    for good, although the device may have proven it before. Nothing is lost
+    meanwhile: every device goes on receiving and sending, nothing is discarded, and
+    the scope stays due. Only if something else, like a revocation with a lower
+    cutoff, asks for a rebuild and no usable base is left, or if the void segment
+    comes back exactly at the position the base names, which shows the base to be
+    wrong, while the first snapshot is missing, the scope receives nothing until there
+    is a usable base; nothing is lost then either.
 - **Own stream after a lost branch**
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others

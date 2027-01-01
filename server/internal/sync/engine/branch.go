@@ -400,6 +400,10 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 // base covers build on it, also those far behind it; if it is not known what it
 // covers, that goes for all. The own stream is no such stream: its position is
 // never taken from a base.
+//
+// It also reports whether the snapshot covers a segment of such a stream, the own
+// one included, that was found invalid below that base (sync_base_invalid). The
+// record names the base, but the segment is as invalid below any other snapshot.
 func (e *Engine) onlyDueBaseVouches(ctx context.Context, chain []*acl.Version, lost lostBranches, h *segment.SnapshotHeader, unread []string) (bool, error) {
 	if len(unread) == 0 {
 		return false, nil
@@ -407,6 +411,15 @@ func (e *Engine) onlyDueBaseVouches(ctx context.Context, chain []*acl.Version, l
 	own, err := e.ownBase(ctx, h.Scope)
 	if err != nil || own == nil || !own.due {
 		return false, err
+	}
+	invalid, err := e.baseInvalid(ctx, h.Scope, own.hash)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range unread {
+		if slices.ContainsFunc(invalid[d], func(seq uint64) bool { return seq <= h.Streams[d].Seq }) {
+			return true, nil
+		}
 	}
 	doubted, err := e.mayHoldVoid(ctx, chain, lost.from, h, unread)
 	if err != nil {

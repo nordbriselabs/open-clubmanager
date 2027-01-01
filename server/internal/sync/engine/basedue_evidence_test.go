@@ -228,11 +228,11 @@ func TestBaseDueMissingFileFromBeforeLowering(t *testing.T) {
 	}
 }
 
-// A device that never followed the lost branch knows only its first version. If the
-// author of the segment got the right to write in the second one, it still shows that
-// the selected chain never gave it that.
-func TestBaseDueRightFromUnknownLostVersion(t *testing.T) {
-	t.Parallel()
+// newUnknownRightClub returns a dueClub in which a, which never followed the lost
+// branch, knows only its first version. c, the author of the void segment, got the
+// right to write in the second one.
+func newUnknownRightClub(t *testing.T) *dueClub {
+	t.Helper()
 	s := &dueClub{branchClub: newBranchClub(t, acl.RoleCoach)}
 	s.author = s.c
 	first, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
@@ -252,6 +252,13 @@ func TestBaseDueRightFromUnknownLostVersion(t *testing.T) {
 	if n, known := s.a.count(`SELECT COUNT(*) FROM sync_acl_branches`), s.a.count(`SELECT COUNT(*) FROM sync_acl_branches WHERE hash = ?`, first.Hash()); n != 1 || known != 1 {
 		t.Fatalf("a knows %d lost versions, the first one: %d", n, known)
 	}
+	return s
+}
+
+// That the selected chain never gave c the right still shows the void segment.
+func TestBaseDueRightFromUnknownLostVersion(t *testing.T) {
+	t.Parallel()
+	s := newUnknownRightClub(t)
 	s.putSecond()
 	s.wantDue()
 	// Refused, or the new device starts from the first snapshot and waits.
@@ -553,16 +560,21 @@ func TestBaseDueGoesOnAndRecovers(t *testing.T) {
 // snapshot no device can admit another for now; nothing is lost.
 func TestBaseDueAllAffectedKit(t *testing.T) {
 	t.Parallel()
-	for _, first := range []bool{true, false} {
-		t.Run(fmt.Sprintf("first snapshot there %v", first), func(t *testing.T) {
+	for _, tc := range []struct{ first, base bool }{{true, false}, {false, false}, {true, true}, {false, true}} {
+		first := tc.first
+		t.Run(fmt.Sprintf("first snapshot there %v, file of the base %v", first, tc.base), func(t *testing.T) {
 			t.Parallel()
 			s := newDueClub(t, true, true)
 			s.a.sync()
 			s.putSecond()
+			initial := s.a.initialSnapshot(core)
+			if tc.base {
+				s.putBase()
+			}
 			own := s.a.member(20, "Own", "Change").ID
 			s.wantDue()
 			if !first {
-				s.remove(s.a.initialSnapshot(core))
+				s.remove(initial)
 			}
 			n := newNode(t, "n", s.mem)
 			c, _, err := club.RecoverNew(ctx, n.conn, n.dev, s.mem, s.a.kit, "Person n", "Laptop", "")
