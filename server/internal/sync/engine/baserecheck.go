@@ -113,9 +113,9 @@ func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, lost lo
 
 // recheckBase checks the base of scope s. cause is set for baseLacks. The author
 // of the base may have lost the right to write it since: that says nothing about
-// its content. A file that cannot be read now, be it that of the base or another one the
-// check needs, is like one that is gone: the base cannot be checked. Errors of the
-// database and the end of ctx are returned.
+// its content. If a file cannot be read now, be it that of the base or another one the
+// check needs, the base cannot be checked. Errors of the database and the end of ctx
+// are returned.
 func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope) (baseVerdict, *rebuildCause, error) {
 	if lost.from == 0 {
 		return baseFine, nil, nil
@@ -140,11 +140,11 @@ func (e *Engine) examineBase(ctx context.Context, chain []*acl.Version, lost los
 		return baseFine, nil, nil
 	}
 	f, cause, err := e.baseFile(ctx, s)
-	if err != nil && !unreadable(ctx, err) {
-		return baseUnknown, nil, err
+	if err != nil {
+		return baseUnknown, nil, err // also if it cannot be read now: it may be later
 	}
 	if f == nil {
-		// Only then what is stored about it decides; its header says more.
+		// Only without the file what is stored about it decides; its header says more.
 		if !own.coversNothing() {
 			return baseUnknown, nil, nil
 		}
@@ -287,7 +287,8 @@ func (b *ownBase) coversNothing() bool {
 // Another snapshot counts only if something else than the base speaks for the
 // segments it covers (onlyDueBaseVouches), and the base does not replace itself. If a
 // file the choice meets cannot be read now, it is left to the next sync, so that it
-// never depends on which files can be read for the moment.
+// never depends on which files can be read for the moment. A fork it met before that is
+// reported all the same.
 //
 // An attempt without a result is repeated on every sync. What may let it succeed is
 // more than the files, keys and records of proofState: also the positions, the history
@@ -356,17 +357,15 @@ func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *chec
 	var starts []ScopeStart
 	for _, s := range scopes {
 		b, st, err := e.chooseBase(ctx, chain, cp, s, head)
-		if err != nil {
+		if b == nil {
+			// Also if the search ended at a file that cannot be read now.
+			if st != nil && st.warns() {
+				rep.Starts = append(rep.Starts, *st)
+			}
 			return false, err
 		}
 		if st != nil {
 			starts = append(starts, *st)
-		}
-		if b == nil {
-			if st != nil && st.warns() {
-				rep.Starts = append(rep.Starts, *st)
-			}
-			return false, nil
 		}
 		if b.stillDue && s == scopes[0] {
 			return false, nil

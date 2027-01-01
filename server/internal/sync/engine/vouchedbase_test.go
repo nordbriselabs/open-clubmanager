@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
@@ -94,6 +95,32 @@ func TestApproveBaseUnreadable(t *testing.T) {
 	if n := x.count(`SELECT COUNT(*) FROM sync_start_floors WHERE scope = ? AND device_id = ? AND author = ? AND seq = 2`, core, b.dev.ID, x.dev.ID); n != 1 {
 		t.Errorf("not recorded as read by x: %s", x.startFloors())
 	}
+}
+
+// If this device vouched for a made-up position because its base could not be read, that
+// stays so once it can be: removing the author of the base does not help, removing the
+// device of the stream does (§8.4, "Limits" and "Ways out of a refused approval").
+func TestApproveBaseUnreadableWayOut(t *testing.T) {
+	t.Parallel()
+	a, b, j, mem, fr := madeUpBase(t)
+	low, first := segmentFloor(t, b, 1), a.frontiers(core)[b.dev.ID].Hash
+	// A newer snapshot than the base to start from.
+	a.sealSnapshot(core, hlcAt(time.Now().Add(time.Minute), 0), nil, fr)
+	j.exec(`UPDATE sync_scopes SET assumed = NULL WHERE scope = ?`, core)
+	j.eng.Tr = &failingGet{Transport: mem, path: j.coreBase()}
+	j.approves(mem)
+	j.eng.Tr = mem
+	// Another approval, with the file, does not take the word back.
+	j.approves(mem)
+	if n := j.count(`SELECT COUNT(*) FROM sync_start_floors WHERE device_id = ? AND author = ? AND seq = 1000`, b.dev.ID, j.dev.ID); n != 1 {
+		t.Fatalf("j does not vouch for the position: %s", j.startFloors())
+	}
+	// As after going back to a backup from before that base.
+	j.exec(`UPDATE sync_streams SET seq = 1, hash = ? WHERE device_id = ? AND scope = ?`, *first, b.dev.ID, core)
+	j.revokes(a)
+	j.wantNotApproved(mem, ErrSnapshotGap)
+	j.revokes(b)
+	wantIssued(t, j.approves(mem).Scopes[core], b.dev.ID, low)
 }
 
 // The end of the approval and an error of the database still stop it.

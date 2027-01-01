@@ -112,7 +112,7 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 	}
 	proof, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
 	if err != nil {
-		return ReplayResult{}, err
+		return ReplayResult{FloorConflicts: res.FloorConflicts}, err
 	}
 	proof.FloorConflicts = res.FloorConflicts
 	switch proof.Verdict {
@@ -138,13 +138,14 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 	}
 	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors, proof)
+	failed := ReplayResult{FloorConflicts: conflicts} // with an error
 	if err != nil {
-		return ReplayResult{}, err
+		return failed, err
 	}
 	own := false
 	if s0 == nil && proof {
 		if s0, err = e.replayFromOwnBase(ctx, chain, s); err != nil {
-			return ReplayResult{}, err
+			return failed, err
 		}
 		if s0 != nil && (s0.path == c.path || s0.hash == c.hash || (older && s0.hdr.HLC >= c.hdr.HLC) ||
 			!covers(c.hdr.Streams, s0.hdr.Streams) || floorConflict(s0.hdr.Streams, floors)) {
@@ -177,11 +178,11 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 				return res, nil
 			}
 			if err != nil {
-				return ReplayResult{}, err
+				return failed, err
 			}
 			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
 			if err != nil {
-				return ReplayResult{}, err
+				return failed, err
 			}
 			// A void segment is passed over; it has no ops. No honest frontier
 			// names one.
@@ -211,7 +212,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	res.Device, res.Seq = "", 0
 	diff, err := replica.CompareReplay(ctx, s, c.state, s0.state, changes)
 	if err != nil {
-		return ReplayResult{}, err
+		return failed, err
 	}
 	if diff != nil && s0.authorGone {
 		// Not enough to call c invalid: nobody vouches for S0 any more.
@@ -237,9 +238,9 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 // the same as its file being gone, which any folder writer can cause; a
 // base it was refused as is never used either (searchBase, pinnedSnapshot).
 // A skipped snapshot is still a signed contradiction of the verified state:
-// replayBase returns those it skipped before S0, oldest first, and the
-// caller reports them with a security warning (replayAccepts). With proof set,
-// S0 must provably cover no void segment.
+// replayBase returns those it skipped before S0, oldest first, also with an error,
+// and the caller reports them with a security warning (replayAccepts). With proof
+// set, S0 must provably cover no void segment.
 func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -255,14 +256,14 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, conflicts, err
 		}
 		// b is also set for a snapshot that fails §15.1 only at the cutoff of
 		// a revoked device (snapCutoff): never S0, but reported like a valid
 		// one when it names a floor lowered to that cutoff with another hash.
 		b, issue, err := e.examineSnapshot(ctx, chain, cand.en, raw, snapUse{s0: proof})
 		if err != nil {
-			return nil, nil, err
+			return nil, conflicts, err
 		}
 		if b == nil || !covers(c.hdr.Streams, b.hdr.Streams) || !usable(b.hdr.Streams, segs) {
 			continue
