@@ -54,6 +54,15 @@ func newDueClub(t *testing.T, void, newer bool) *dueClub {
 	s.second = s.b.writeSnapshotHLC(core, at, nil, s.b.frontiers(core)).path
 	s.putSecond = s.remove(s.second)
 	s.choose([]*acl.Version{v}, s.unchanged)
+	s.start()
+	return s
+}
+
+// start lets a start from base without the file of the segment, and makes the base
+// due without its file.
+func (s *dueClub) start() {
+	t := s.t
+	t.Helper()
 	s.putSegment = s.remove(layout.SegmentPath(s.author.dev.ID, core, 1))
 	s.a.sync()
 	s.a.rebuildFrom(s.base)
@@ -63,7 +72,6 @@ func newDueClub(t *testing.T, void, newer bool) *dueClub {
 	if !s.a.has(s.member) || s.a.basesDue() == 0 {
 		t.Fatalf("member %v, %d due", s.a.has(s.member), s.a.basesDue())
 	}
-	return s
 }
 
 // wantDue checks that a sync of a rebuilds nothing, and that the base stays due.
@@ -191,6 +199,121 @@ func TestBaseDueMissingFileOfTrustedDevice(t *testing.T) {
 	}
 	if rep := e.sync(); len(rep.Incomplete) != 0 || !e.has(s.member) {
 		t.Errorf("incomplete %v, member %v", rep.Incomplete, e.has(s.member))
+	}
+}
+
+// Nor is a device that had the right on the selected chain and lost it before the
+// version the snapshot names: the missing segment may be from before.
+func TestBaseDueMissingFileFromBeforeLowering(t *testing.T) {
+	t.Parallel()
+	s := &dueClub{branchClub: newBranchClub(t, acl.RoleBoard)}
+	s.author = s.c
+	s.member = s.c.member(2, "Of", "Segment").ID
+	s.follow(s.c, s.b)
+	s.a.lowerRole(s.c, acl.RoleCoach)
+	s.b.refresh()
+	lost, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.base = s.b.writeSnapshotHLC(core, "000000000001-0000", nil, s.b.frontiers(core)).path
+	s.second = s.b.writeSnapshotHLC(core, hlcAt(time.Now(), 0), nil, s.b.frontiers(core)).path
+	s.putSecond = s.remove(s.second)
+	s.choose([]*acl.Version{lost}, s.unchanged)
+	s.start()
+	s.putSecond()
+	if rep := s.a.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || s.a.coreBase() != s.second || !s.a.has(s.member) {
+		t.Errorf("rebuilt %v, incomplete %v, %d due, base %s, member %v", rep.Rebuilt, rep.Incomplete, s.a.basesDue(), s.a.coreBase(), s.a.has(s.member))
+	}
+}
+
+// A device that never followed the lost branch knows only its first version. If the
+// author of the segment got the right to write in the second one, it still shows that
+// the selected chain never gave it that.
+func TestBaseDueRightFromUnknownLostVersion(t *testing.T) {
+	t.Parallel()
+	s := &dueClub{branchClub: newBranchClub(t, acl.RoleCoach)}
+	s.author = s.c
+	first, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := []*acl.Version{first, s.b.oldRaise(s.c, acl.RoleBoard)}
+	s.follow(s.b, s.c)
+	s.member = s.c.member(2, "Of", "Segment").ID
+	s.follow(s.c, s.b)
+	s.base = s.b.writeSnapshotHLC(core, "000000000001-0000", nil, s.b.frontiers(core)).path
+	// The newest one, which an approval would name.
+	s.second = s.b.writeSnapshotHLC(core, hlcAt(time.Now(), 0), nil, s.b.frontiers(core)).path
+	s.putSecond = s.remove(s.second)
+	s.choose(lost, s.unchanged)
+	s.start()
+	if n, known := s.a.count(`SELECT COUNT(*) FROM sync_acl_branches`), s.a.count(`SELECT COUNT(*) FROM sync_acl_branches WHERE hash = ?`, first.Hash()); n != 1 || known != 1 {
+		t.Fatalf("a knows %d lost versions, the first one: %d", n, known)
+	}
+	s.putSecond()
+	s.wantDue()
+	// Refused, or the new device starts from the first snapshot and waits.
+	if e, err := s.approve(s.a); err == nil {
+		if rep := e.sync(); e.has(s.member) || !slices.Contains(rep.Incomplete, core) {
+			t.Errorf("new device: member %v, incomplete %v", e.has(s.member), rep.Incomplete)
+		}
+	}
+}
+
+// A lost version above the head may explain the segment. That does not change because
+// the chain reaches its number. The author could write before the fork, so only that
+// version speaks against it.
+func TestBaseDueChainReachesLostVersion(t *testing.T) {
+	t.Parallel()
+	s := &dueClub{branchClub: newBranchClub(t, acl.RoleBoard)}
+	s.author = s.c
+	s.a.lowerRole(s.c, acl.RoleCoach)
+	s.b.refresh()
+	before := s.b.club.Head().ACL.Version
+	var lost []*acl.Version
+	for range 2 {
+		v, err := s.b.club.ChangeRole(ctx, s.b.dev.ID, acl.RoleBoard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost = append(lost, v)
+	}
+	raised := s.b.oldRaise(s.c, acl.RoleBoard)
+	s.follow(s.b, s.c)
+	s.d.refresh() // so it knows all three
+	s.member = s.c.member(2, "Of", "Segment").ID
+	s.follow(s.c, s.b)
+	// As of a device that left the branch for a shorter one, but kept its data.
+	s.base, _ = s.b.sealSnapshotFor(core, before+2, "000000000001-0000", nil, s.b.frontiers(core))
+	s.second, _ = s.b.sealSnapshotFor(core, before+2, "000000000002-0000", nil, s.b.frontiers(core))
+	s.putSecond = s.remove(s.second)
+	s.choose(append(lost, raised), s.unchanged)
+	s.a, s.d = s.d, s.a // d is the one affected
+	s.start()
+	if head := s.a.club.Head().ACL.Version; head != before+2 || raised.ACL.Version != before+3 {
+		t.Fatalf("head %d, lost version %d", head, raised.ACL.Version)
+	}
+	s.putSecond()
+	s.wantDue()
+	if _, err := s.d.club.ChangeRole(ctx, s.d.dev.ID, acl.RoleBoard); err != nil {
+		t.Fatal(err)
+	}
+	s.wantDue()
+	if head := s.a.club.Head().ACL.Version; head != before+3 {
+		t.Fatalf("head %d", head)
+	}
+	// A snapshot from before the fork holds nothing of the lost branch.
+	for version, want := range map[uint64]int{before: 0, before + 1: 1} {
+		h := &segment.SnapshotHeader{Scope: core, Epoch: 1, ACLVersion: version}
+		if got, err := s.a.eng.mayHoldVoid(ctx, s.a.club.Chain(), before+1, h, []string{s.c.dev.ID}); err != nil || len(got) != want {
+			t.Errorf("version %d: doubted %v, %v", version, got, err)
+		}
+	}
+	// The doubt was right: the segment does not count.
+	s.putSegment()
+	if rep := s.a.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || s.a.has(s.member) {
+		t.Errorf("rebuilt %v, incomplete %v, %d due, member %v", rep.Rebuilt, rep.Incomplete, s.a.basesDue(), s.a.has(s.member))
 	}
 }
 

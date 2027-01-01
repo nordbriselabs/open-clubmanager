@@ -408,7 +408,7 @@ func (e *Engine) onlyDueBaseVouches(ctx context.Context, chain []*acl.Version, l
 	if err != nil || own == nil || !own.due {
 		return false, err
 	}
-	doubted, err := e.mayHoldVoid(ctx, chain, h, unread)
+	doubted, err := e.mayHoldVoid(ctx, chain, lost.from, h, unread)
 	if err != nil {
 		return false, err
 	}

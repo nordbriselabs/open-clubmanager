@@ -61,11 +61,17 @@ func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.S
 // mayHoldVoid is the counterpart of mayOmit: it returns those of the devices
 // unread, whose streams the snapshot with header h covers but which cannot be read
 // in full, that may have written a segment there that is void or invalid under
-// chain. The snapshot must be one that may stem from a known lost branch on which
-// the device could write, while on the chain a segment that names the same version
-// does not count. A missing file alone shows nothing. A lost version above the head
-// has no counterpart yet: it always counts as possible.
-func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, unread []string) ([]string, error) {
+// chain. A missing file alone shows nothing. There are two reasons, for a snapshot
+// that names a version at or after the fork (from is lostBranches.from):
+//
+//   - No version of the chain up to the one the snapshot names lets the device
+//     write. That needs no lost version: this device may not know the one that did.
+//   - The snapshot may stem from a known lost branch on which the device could write,
+//     while on the chain a segment that names the same version does not count. That
+//     version may be above the one the snapshot names: a device that left the branch
+//     for a shorter one may have kept its data. One above the head has no counterpart
+//     yet, and always counts as possible.
+func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, from uint64, h *segment.SnapshotHeader, unread []string) ([]string, error) {
 	if len(unread) == 0 {
 		return nil, nil
 	}
@@ -73,10 +79,19 @@ func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, h *segme
 	if err != nil {
 		return nil, err
 	}
+	forked := from != 0 && h.ACLVersion >= from
 	var out []string
+	if forked {
+		for _, d := range unread {
+			if !couldWrite(chain, d, h.Scope, h.ACLVersion) {
+				out = append(out, d)
+			}
+		}
+	}
 	for _, lost := range versions {
 		selected := versionAt(chain, lost.Version)
-		if (selected != nil && lost.Version > h.ACLVersion) || !mayStemFrom(lost, chain[len(chain)-1].ACL, h) {
+		// A snapshot from before the fork holds nothing of the lost branch.
+		if (selected != nil && !forked) || !mayStemFrom(lost, chain[len(chain)-1].ACL, h) {
 			continue
 		}
 		for _, d := range unread {
@@ -90,6 +105,14 @@ func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, h *segme
 		}
 	}
 	return out, nil
+}
+
+// couldWrite reports whether any version of chain up to number last lets device d
+// write in scope s. Otherwise no segment of d there that names one of them counts.
+func couldWrite(chain []*acl.Version, d string, s db.Scope, last uint64) bool {
+	return slices.ContainsFunc(chain, func(v *acl.Version) bool {
+		return v.ACL.Version <= last && v.Perm(d, s).CanWrite()
+	})
 }
 
 // mayStemFrom reports whether the snapshot with header h, which opens with the

@@ -410,7 +410,8 @@ the replay although they lack nothing.
   may be void. The position came from the header of that base, so a second snapshot
   of the lost branch would confirm the first. A missing file alone is no suspicion,
   since anybody with access to the folder can cause it: a known lost version must
-  have given the device a right the selected chain does not. **Limit:** the device
+  have given the device a right the selected chain does not, or *(#953)* the
+  selected chain must never have given it the right to write. **Limit:** the device
   cannot tell from its state alone whether such a segment left something in it. The
   clocks of the fields name their authors, but a snapshot written by a device that
   was an admin only on the lost branch could claim any. So a state is never
