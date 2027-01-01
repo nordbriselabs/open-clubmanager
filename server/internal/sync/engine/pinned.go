@@ -198,8 +198,8 @@ func pinnedScope(cp *checkpoint.Checkpoint, s db.Scope) (checkpoint.Scope, bool)
 // revocation it maps streams to the position a base must reach (bridge), so
 // that the rebuild never rolls the scope back; the base then carries the
 // verified segments that close its gap. It returns the base, or nil with the
-// reason; with a replacement it returns both. It reads the folder and the
-// local database and writes neither.
+// reason; with a replacement it returns both, and with an error what it found
+// until then. It reads the folder and the local database and writes neither.
 func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, need map[string]target) (*base, *ScopeStart, error) {
 	st := &ScopeStart{Scope: s}
 	// Scope keys first: without them no snapshot can be checked, and a
@@ -241,7 +241,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 	if sc.Kind == checkpoint.KindSnapshot && sc.Snapshot != nil {
 		b, err = e.pinnedSnapshot(ctx, chain, cp.ACL.Version, s, sc, pinned, need, st)
 		if err != nil {
-			return nil, nil, err
+			return nil, st, err
 		}
 		if b != nil {
 			// The header may lie at or below a cutoff that lowered a signed
@@ -253,7 +253,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 			// with Reason empty (ADR 0005, section 7).
 			fork, err := e.floorFork(ctx, head, s, pinned, sc.Frontiers)
 			if err != nil {
-				return nil, nil, err
+				return nil, st, err
 			}
 			if fork != "" {
 				st.Fork, st.SecurityWarning, st.Author = fork, true, fork
@@ -274,7 +274,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		var fork string
 		fork, err = e.floorFork(ctx, head, s, pinned, sc.Frontiers)
 		if err != nil {
-			return nil, nil, err
+			return nil, st, err
 		}
 		st.Fork = fork
 		if fork != "" && st.Author == "" && (!st.SecurityWarning || st.Reason == StartPinnedInvalid) {
@@ -283,7 +283,8 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		en, _ := layout.Parse(sc.Snapshot.Path)
 		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, en.HLC, true, need, st)
 	} else {
-		fork, err := e.floorFork(ctx, head, s, pinned, sc.Frontiers)
+		var fork string
+		fork, err = e.floorFork(ctx, head, s, pinned, sc.Frontiers)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -298,7 +299,7 @@ func (e *Engine) startPinned(ctx context.Context, chain []*acl.Version, cp *chec
 		b, behind, err = e.searchBase(ctx, chain, cp, s, sc, "", replacement, need, st)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, st, err
 	}
 	// A candidate skipped as a fork warns even when an earlier deviation
 	// without a warning (the pinned snapshot falling behind) set Reason.
@@ -395,6 +396,10 @@ func (e *Engine) bridge(ctx context.Context, chain []*acl.Version, s db.Scope, h
 			return nil, gapClosed, err
 		}
 		worst = max(worst, v)
+		if worst == gapFork {
+			// Nothing in the other streams changes that, also not a read error.
+			break
+		}
 		if len(gap) > 0 {
 			out[d] = gap
 		}
@@ -879,13 +884,13 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 // no replay yielded another state, not even one that proves nothing.
 func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, replacement, vouched bool, reported map[string]bool, st *ScopeStart) (*base, error) {
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
-	if err != nil {
-		return nil, err
-	}
 	for _, fc := range res.FloorConflicts {
 		if !reported[fc.Path] && !slices.Contains(st.FloorConflicts, fc) {
 			st.FloorConflicts = append(st.FloorConflicts, fc)
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	switch res.Verdict {
 	case ReplayDifferent:
