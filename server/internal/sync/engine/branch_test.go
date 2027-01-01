@@ -125,6 +125,15 @@ func (n *node) wantSettled() {
 	}
 }
 
+// forgets lets n forget the lost version v as if it had never seen it. Its files are
+// gone for that: while they are there, every refresh remembers it again.
+func (s *branchClub) forgets(n *node, v *acl.Version) {
+	s.t.Helper()
+	s.remove(layout.SigPath(v.Path()))
+	s.remove(v.Path())
+	n.exec(`DELETE FROM sync_acl_branches WHERE hash = ?`, v.Hash())
+}
+
 // remove deletes a file from the folder and returns what puts it back.
 func (s *branchClub) remove(path string) (putBack func()) {
 	s.t.Helper()

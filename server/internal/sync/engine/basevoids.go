@@ -99,10 +99,11 @@ func (e *Engine) rememberBaseFinds(ctx context.Context, chain []*acl.Version, s 
 	if len(e.found[s]) == 0 {
 		return nil
 	}
-	streams, err := e.baseStreams(ctx, path, hash)
-	if err != nil || streams == nil {
+	h, err := e.baseHeader(ctx, path, hash)
+	if err != nil || h == nil {
 		return err
 	}
+	streams := h.Streams
 	e.dropFinds(s, func(d string, seq uint64, _ find) bool { return seq > streams[d].Seq })
 
 	voids := map[string][]voidSegment{}
@@ -228,9 +229,9 @@ func (e *Engine) coversInvalid(ctx context.Context, h *segment.SnapshotHeader, h
 	return covers, nil
 }
 
-// baseStreams returns the frontiers of the snapshot at path with the given
+// baseHeader returns the header of the snapshot at path with the given
 // complete-file hash, or nil if that file cannot be read now.
-func (e *Engine) baseStreams(ctx context.Context, path, hash string) (map[string]segment.Frontier, error) {
+func (e *Engine) baseHeader(ctx context.Context, path, hash string) (*segment.SnapshotHeader, error) {
 	raw, err := e.Tr.Get(ctx, path)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return nil, ctx.Err()
@@ -246,7 +247,7 @@ func (e *Engine) baseStreams(ctx context.Context, path, hash string) (map[string
 	if err != nil {
 		return nil, nil
 	}
-	return h.Streams, nil
+	return h, nil
 }
 
 // addRuns records in tx the void segments voids of device's stream of scope s

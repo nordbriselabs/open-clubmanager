@@ -661,7 +661,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := c.saveBranches(ctx, tx, chain, resolved.Remember, lost); err != nil {
+	if err := c.saveBranches(ctx, tx, chain, resolved.Remember); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_acl`); err != nil {

@@ -65,6 +65,8 @@ func (n *node) reopen() {
 func (n *node) before65() {
 	n.t.Helper()
 	n.exec(`ALTER TABLE sync_scopes DROP COLUMN base_due`)
+	n.exec(`ALTER TABLE sync_scopes DROP COLUMN rests_acl`)
+	n.exec(`ALTER TABLE sync_own_snapshots DROP COLUMN rests_acl`)
 	n.exec(`ALTER TABLE sync_streams DROP COLUMN snapshot_floor`)
 	n.exec(`DELETE FROM goose_db_version WHERE version_id >= 65`)
 }

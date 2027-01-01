@@ -58,6 +58,7 @@ func parseSnapshotScope(p string) (db.Scope, bool) {
 type snapSeen struct {
 	hash string   // complete-file hash the result belongs to
 	head [32]byte // hash of the ACL head it was checked under
+	lost string   // the versions outside the chain known then (knownBranches)
 	// valid: the snapshot passes every check of §15.1.
 	valid bool
 	// invalid: it fails one of them (snapInvalid). One that is neither cannot be
@@ -392,8 +393,8 @@ func (e *Engine) newMarks(ctx context.Context, s db.Scope, marks map[markRef]boo
 }
 
 // seeSnapshot checks one snapshot file for snapshotDue, or returns what an
-// earlier run learned about the same bytes under the same ACL head. It
-// returns nil for a file that vanished.
+// earlier run learned about the same bytes under the same ACL head, with the same
+// lost versions known. It returns nil for a file that vanished.
 func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapshotFile) (*snapSeen, error) {
 	head := chain[len(chain)-1]
 	raw, err := e.Tr.Get(ctx, c.path)
@@ -404,14 +405,18 @@ func (e *Engine) seeSnapshot(ctx context.Context, chain []*acl.Version, c snapsh
 		return nil, err
 	}
 	hash := wire.Hash(raw)
-	if seen, ok := e.seen[c.path]; ok && seen.hash == hash && seen.head == head.Sum {
+	lost, err := e.knownBranches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if seen, ok := e.seen[c.path]; ok && seen.hash == hash && seen.head == head.Sum && seen.lost == lost {
 		return &seen, nil
 	}
 	b, issue, err := e.checkSnapshot(ctx, chain, c.en, raw)
 	if err != nil {
 		return nil, err
 	}
-	seen := snapSeen{hash: hash, head: head.Sum, invalid: issue == snapInvalid}
+	seen := snapSeen{hash: hash, head: head.Sum, lost: lost, invalid: issue == snapInvalid}
 	if issue == snapOK {
 		seen.valid, seen.acl, seen.hlc, seen.streams = true, b.hdr.ACLVersion, b.hdr.HLC, b.hdr.Streams
 		seen.marks = map[markRef]bool{}
@@ -588,7 +593,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 			return err
 		}
 		if settled != nil {
-			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed); err != nil {
+			if err := recordOwnSnapshot(ctx, tx, head, s, path, hash, next.assumed, next.rests); err != nil {
 				return err
 			}
 		}

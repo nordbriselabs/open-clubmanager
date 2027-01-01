@@ -40,10 +40,12 @@ type Resolution struct {
 	Fork *Fork
 	// Rejected lists invalid candidates and valid ones on losing branches.
 	Rejected []Rejection
-	// Remember are the versions outside Chain that have to be kept locally so
-	// that an undecided fork stays known when its files vanish from the
-	// folder: competing versions (at most maxRemembered per fork without a
-	// root signature behind them) with every version needed to verify them.
+	// Remember are all valid versions outside Chain, by ascending number. They have
+	// to be kept locally: an undecided fork stays known when its files vanish from
+	// the folder, and after the decision the sync engine judges snapshots by the
+	// rights every one of them gave (§8.3). One left out would hide them. So their
+	// number is not limited: an admin can sign any number, but each one was read
+	// from the folder and verified already.
 	Remember []*Version
 }
 
@@ -94,11 +96,6 @@ func (f *Fork) Tip(hash string) *Tip {
 	}
 	return own
 }
-
-// maxRemembered bounds how many competing versions of one fork are
-// remembered: an admin could sign any number of them, and one is enough to
-// know about the fork.
-const maxRemembered = 8
 
 // node is a valid ACL version in the tree of all valid versions.
 type node struct {
@@ -324,7 +321,12 @@ func Resolve(g *Genesis, cands []Candidate, accepted *[32]byte) (*Resolution, er
 	for _, n := range lost {
 		res.Rejected = append(res.Rejected, Rejection{Path: n.v.Path(), Err: ErrLostConcurrent, Lost: n.v})
 	}
-	res.Remember = remember(genesis, chain, decided, in)
+	for _, n := range valid {
+		if !in[n] {
+			res.Remember = append(res.Remember, n.v)
+		}
+	}
+	slices.SortFunc(res.Remember, func(a, b *Version) int { return compare(b, a) })
 	return res, nil
 }
 
@@ -393,39 +395,4 @@ func newFork(at *node, line []*node) *Fork {
 		return compare(a.Version, b.Version)
 	})
 	return f
-}
-
-// remember returns Resolution.Remember for the undecided forks along the
-// followed chain and the decided one.
-func remember(genesis *node, chain, decided []*node, in map[*node]bool) []*Version {
-	var out []*Version
-	add := func(n *node) {
-		var missing []*Version
-		for ; n != nil && n.v != nil && !in[n]; n = n.parent {
-			in[n] = true
-			missing = append(missing, n.v)
-		}
-		slices.Reverse(missing)
-		out = append(out, missing...)
-	}
-	if len(decided) > 0 {
-		add(decided[len(decided)-1])
-	}
-	seen := map[*node]bool{}
-	for _, n := range slices.Concat([]*node{genesis}, chain, decided) {
-		if _, open := n.next(); !open || seen[n] {
-			continue
-		}
-		seen[n] = true
-		unsigned := 0
-		for _, c := range n.children {
-			if c.root != nil {
-				add(c.root)
-			} else if unsigned < maxRemembered {
-				unsigned++
-				add(c)
-			}
-		}
-	}
-	return out
 }

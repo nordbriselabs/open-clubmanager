@@ -43,12 +43,15 @@ type base struct {
 	accepted, head string
 	// assumed belongs to accepted: what the state still rests on.
 	assumed assumed
+	// rests is the ACL version named by the snapshot that state rests on, or 0 if it
+	// is not known (ownBase.rests).
+	rests uint64
 	// settled is set for a snapshot this device is about to write from a
 	// settled state (settledState).
 	settled *ownBase
 	// authorGone: its author may not write it any more (snapUse.own).
 	authorGone bool
-	// lastResort: it covers a void segment without a proof and passed only
+	// lastResort: it needs a proof (branchSnapshot), has none and passed only
 	// because this device started from it (snapUse.rebuild).
 	lastResort bool
 	// stillDue: it is this device's own base, which was due to be checked and could
@@ -60,7 +63,8 @@ type base struct {
 // a base, or a snapshot to pin.
 type snapUse struct {
 	// s0: the base of a replay that has to prove another snapshot. It must
-	// provably cover no void segment: the device read all it covers.
+	// provably cover no void segment: the device read all it covers. Nor may it
+	// need a proof itself (mayOmit, mayHoldForged).
 	s0 bool
 	// own: the snapshot this device itself started from, as such a base
 	// (replayFromOwnBase), or nil. Its author may have lost the right to write
@@ -378,11 +382,16 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	} else if !ok && accepted != baseUnproven {
 		accepted = ""
 	}
-	rests := b.assumed
+	covered, rests := b.assumed, b.rests
 	if accepted != baseProven && accepted != baseOwn {
-		rests = assumedOf(b.hdr.Streams)
+		covered = assumedOf(b.hdr.Streams)
+		// What a proof of the own base rested on is still known (storeRests). For any
+		// other one rests may come from a proof that failed.
+		if !b.lastResort || rests == 0 {
+			rests = b.hdr.ACLVersion
+		}
 	}
-	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, rests); err != nil {
+	if err := replica.SetBase(ctx, tx, s, b.path, b.hash, accepted, covered, rests); err != nil {
 		return err
 	}
 	// Until pull went through its streams: the positions of the base may lie
@@ -506,7 +515,8 @@ const (
 	// snapUnchecked: the snapshot passes every check of §15.1, but may stem
 	// from a branch of the ACL the root key decided against, and a segment it
 	// covers cannot be checked now, or it covers a void segment, or may lack one
-	// that counts, and no replay proves its state (branchSnapshot). checkSnapshot
+	// that counts or hold made-up values, and no replay proves its state
+	// (branchSnapshot). checkSnapshot
 	// then returns the base anyway; only pinnedSnapshot uses it, on joining.
 	snapUnchecked
 	// snapCutoff: the snapshot passes every check of §15.1 except that the
@@ -646,7 +656,7 @@ func (e *Engine) otherSegment(ctx context.Context, d string, s db.Scope, fr segm
 // mayAuthor reports whether ACL version v lets the author of the snapshot
 // header h write it: active, with rw on admin and on the scope.
 func mayAuthor(v *acl.Version, h *segment.SnapshotHeader) bool {
-	return v.IsAdmin(h.DeviceID) && v.Perm(h.DeviceID, h.Scope).CanWrite()
+	return writesSnapshots(v.ACL, h.DeviceID, h.Scope)
 }
 
 // revalidate re-evaluates the streams of revoked devices against their final
@@ -727,6 +737,9 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 	var rechecked []db.Scope
 	if due {
 		rechecked = readable(head, self)
+	}
+	if err := e.fillRests(ctx, chain); err != nil {
+		return err
 	}
 	// It covers the bases. Without it they may be due on their own.
 	if !due {

@@ -912,7 +912,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		}
 	case ReplayEqual:
 		if len(res.voids) > 0 {
-			b.accepted, b.assumed = baseProven, res.assumed
+			b.accepted, b.assumed, b.rests = baseProven, res.assumed, res.rests
 		}
 	}
 	// ReplayEqual, or ReplayNotApplicable / ReplaySegmentMissing: the

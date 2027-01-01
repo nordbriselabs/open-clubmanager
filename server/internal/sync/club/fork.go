@@ -110,13 +110,15 @@ var forgetAccepted = []string{
 }
 
 // saveBranches stores in tx, before sync_acl is replaced by chain, the
-// versions to remember for undecided forks and the accepted versions that
+// valid versions outside it, of undecided forks and lost ones (remember,
+// Resolution.Remember), and the accepted versions that
 // are not in chain: this device leaves them for a branch the root key
 // selected, and they are kept to check that later (§8.3). The data applied
 // under them has to be checked again before anything else is applied; the
-// engine does that on its next sync (recheck). lost are the valid versions
-// on branches the root key decided against.
-func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lost []*acl.Version) error {
+// engine does that on its next sync (recheck). Versions seen for the first time
+// make the snapshots due that the scopes started from and that may stem from
+// their branch (base_due).
+func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember []*acl.Version) error {
 	hashes := make([]any, 0, len(chain))
 	for _, v := range chain {
 		hashes = append(hashes, v.Hash())
@@ -145,30 +147,41 @@ func (c *Club) saveBranches(ctx context.Context, tx *sql.Tx, chain, remember, lo
 	if _, err := tx.ExecContext(ctx, releaseQuarantines+` AND EXISTS (SELECT 1 FROM sync_acl WHERE hash NOT IN (SELECT value FROM json_each(?)))`, jsonList(hashes)); err != nil {
 		return err
 	}
-	// Of a fork that was already decided when this device saw it, one version
-	// next to each of the chain's is kept: the engine needs to know from which
-	// version number on a snapshot may stem from a lost branch, and what counted
-	// there (mayOmit). No data was applied under it here (recheck stays NULL).
-	for _, v := range lost {
-		n := v.ACL.Version
-		if n > uint64(len(chain)) || !slices.ContainsFunc(chain, func(p *acl.Version) bool { return v.Prev != nil && p.Hash() == *v.Prev }) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sync_acl_branches (hash, version, body, sig) SELECT ?, ?, ?, ?
-			 WHERE NOT EXISTS (SELECT 1 FROM sync_acl_branches WHERE version = ? AND hash != ?)`,
-			v.Hash(), n, v.Raw, v.Sig, n, chain[n-1].Hash()); err != nil {
-			return err
-		}
+	// Nothing was applied here under the others (recheck stays NULL). But a snapshot
+	// may stem from their branch, and the engine needs to know which rights each of
+	// them gave (mayOmit, mayHoldVoid, mayHoldForged).
+	selected := map[string]bool{}
+	for _, v := range chain {
+		selected[v.Hash()] = true
 	}
-	for _, v := range remember {
-		if _, err := tx.ExecContext(ctx,
+	forks := map[string]uint64{} // with which version the branch left the chain
+	var lowest uint64            // of those of new versions
+	for _, v := range remember { // ascending, each with all it follows
+		fork := v.ACL.Version
+		if v.Prev != nil && !selected[*v.Prev] {
+			fork = forks[*v.Prev]
+		}
+		forks[v.Hash()] = fork
+		res, err := tx.ExecContext(ctx,
 			`INSERT INTO sync_acl_branches (hash, version, body, sig) VALUES (?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING`,
-			v.Hash(), v.ACL.Version, v.Raw, v.Sig); err != nil {
+			v.Hash(), v.ACL.Version, v.Raw, v.Sig)
+		if err != nil {
 			return err
 		}
+		if added, err := res.RowsAffected(); err != nil {
+			return err
+		} else if added > 0 && (lowest == 0 || fork < lowest) {
+			lowest = fork
+		}
 	}
-	return nil
+	if lowest == 0 {
+		return nil
+	}
+	// The snapshots the scopes started from were judged without the new ones. A state
+	// that rests on one from before the fork does not depend on them: everything since
+	// was derived from segments, which the chain alone decides about.
+	_, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET base_due = 1 WHERE base_due = 0 AND (rests_acl IS NULL OR rests_acl >= ?)`, lowest)
+	return err
 }
 
 // BranchLeftAt returns when this device last left accepted ACL versions for

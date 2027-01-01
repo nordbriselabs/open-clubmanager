@@ -264,13 +264,19 @@ func TestResolveRemember(t *testing.T) {
 		}
 	}
 
-	// An admin can sign any number of competitors: only some are kept.
+	// All are kept, also later ones of a branch: one left out would hide the rights
+	// it gave. That holds while the fork is open and once it is decided.
 	many := []*Version{f.v1, f.v2}
-	for ms := range uint64(3 * maxRemembered) {
-		many = append(many, f.next(f.v2, 300+ms, false))
+	for ms := range uint64(20) {
+		v := f.next(f.v2, 300+ms, false)
+		many = append(many, v, f.next(v, 400+ms, false))
 	}
-	if res := f.resolve(nil, cands(many...)); len(res.Remember) != maxRemembered || len(res.Fork.Tips) != 3*maxRemembered {
+	if res := f.resolve(nil, cands(many...)); len(res.Remember) != 40 || len(res.Fork.Tips) != 20 {
 		t.Errorf("%d remembered, %d tips", len(res.Remember), len(res.Fork.Tips))
+	}
+	many = append(many, f.next(many[3], 500, true))
+	if res := f.resolve(nil, cands(many...)); len(res.Remember) != 38 || res.Fork != nil || len(res.Chain) != 5 {
+		t.Errorf("%d remembered, %d in the chain, fork %v", len(res.Remember), len(res.Chain), res.Fork)
 	}
 }
 

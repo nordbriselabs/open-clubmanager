@@ -236,7 +236,8 @@ func TestSnapshotFloorSurvivesRestore(t *testing.T) {
 	}{
 		{"from before the corrected snapshot", func(a *node, backup string) { editBackup(a.t, backup, `UPDATE sync_streams SET snapshot_floor = ''`) }},
 		{"from an app version without it", func(a *node, backup string) {
-			editBackup(a.t, backup, `ALTER TABLE sync_streams DROP COLUMN snapshot_floor`, `DELETE FROM goose_db_version WHERE version_id = 66`)
+			editBackup(a.t, backup, `ALTER TABLE sync_scopes DROP COLUMN rests_acl`, `ALTER TABLE sync_own_snapshots DROP COLUMN rests_acl`,
+				`ALTER TABLE sync_streams DROP COLUMN snapshot_floor`, `DELETE FROM goose_db_version WHERE version_id >= 66`)
 		}},
 		{"lower in the backup", func(a *node, backup string) {
 			editBackup(a.t, backup, `UPDATE sync_streams SET snapshot_floor = '000000000001-0000' WHERE snapshot_floor != ''`)
@@ -710,7 +711,7 @@ func TestSnapshotFloorVouchesForNothing(t *testing.T) {
 	}
 	for path, want := range map[string]bool{stale: false, good: true} {
 		hash := record(path)
-		if _, mine, err := a.eng.wroteSettled(ctx, core, hash); err != nil || mine != want {
+		if _, _, mine, err := a.eng.wroteSettled(ctx, core, hash); err != nil || mine != want {
 			t.Errorf("%s: recorded as an own one %v, %v, want %v", path, mine, err, want)
 		}
 		// Without the record the state rests on all the base covers.

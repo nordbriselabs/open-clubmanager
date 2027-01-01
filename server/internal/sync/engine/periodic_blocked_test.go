@@ -23,13 +23,14 @@ import (
 // "Periodic snapshots", ADR 0004 section 7).
 
 // onlyThere is a club in which the device x was admitted on the lost branch
-// only and wrote a member there, which b and d applied.
+// only and wrote a member there, which b and d applied. It is no admin, so that it
+// could not write snapshots there (mayHoldForged, lostadmin_test.go).
 func onlyThere(t *testing.T) (s *branchClub, x *node, member string) {
 	t.Helper()
 	s = newBranchClub(t, acl.RoleCoach)
 	x = newNode(t, "x", s.mem)
 	before := s.b.club.Head().ACL.Version
-	s.b.admit(x, acl.RoleBoard)
+	s.b.admit(x, acl.RoleSecretary)
 	s.follow(s.b, x, s.d)
 	member = x.member(2, "Never", "Admitted").ID
 	s.follow(x, s.b, s.d)
@@ -145,6 +146,12 @@ func TestPeriodicSnapshotDespiteVersionAboveHead(t *testing.T) {
 	s.remove(s.a.initialSnapshot(core))
 	if rep := s.d.sync(); len(rep.Rebuilt) != 0 || !slices.Contains(rep.Incomplete, core) {
 		t.Fatalf("d without a base: rebuilt %v, incomplete %v", rep.Rebuilt, rep.Incomplete)
+	}
+	// c is still on the lost branch. Its last version is gone before a saw it.
+	if v := s.c.club.Head(); v.ACL.Version != top {
+		t.Fatalf("c is at version %d, want %d", v.ACL.Version, top)
+	} else {
+		s.forgets(s.a, v)
 	}
 	if n := s.a.written(DefaultMaxAttempts + 1); n != 0 {
 		t.Errorf("a, which does not know version %d, wrote %d snapshots", top, n)
@@ -400,7 +407,7 @@ func TestPeriodicSnapshotStillStopped(t *testing.T) {
 		s.b.sync()
 		// As if b had never stored the version the segment names: nothing
 		// explains the segment then.
-		s.b.exec(`DELETE FROM sync_acl_branches WHERE version = ?`, top)
+		s.forgets(s.b, s.c.club.Head())
 		if ok, err := s.b.heldByLostBranch(s.c.dev.ID); err != nil || ok {
 			t.Errorf("passed over without a version %d: %v, %v", top, ok, err)
 		}

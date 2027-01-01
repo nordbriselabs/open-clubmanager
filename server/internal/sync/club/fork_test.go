@@ -696,15 +696,17 @@ func TestRestoreKeepsFork(t *testing.T) {
 	}
 }
 
-// A device that sees a fork only after the kit decided it remembers one of
-// the versions that lost, however many there are, and has nothing to check.
+// A device that sees a fork only after the kit decided it remembers all
+// versions that lost, those with the same number and later ones of a branch
+// too, and has nothing to check.
 func TestDecidedForkIsRemembered(t *testing.T) {
 	s := newForkSetup(t)
 	chosen := s.signed(s.a, s.base, 5, nil)
 	s.publish(chosen)
 	s.a.refresh()
 	for ms := range uint64(12) {
-		s.publish(s.signed(s.c, s.base, 10+ms, nil))
+		v := s.signed(s.c, s.base, 10+ms, nil)
+		s.publish(v, s.signed(s.c, v, 50+ms, nil))
 	}
 	s.a.refresh()
 	root := s.a.recover(s.kit, chosen.Hash())
@@ -712,8 +714,11 @@ func TestDecidedForkIsRemembered(t *testing.T) {
 		s.b.refresh()
 		s.b.mustFollow(root)
 		if n := queryInt(t, s.b.conn, `SELECT COUNT(*) * 100 + COUNT(recheck) * 10 + COUNT(left_at) FROM sync_acl_branches WHERE version = ? AND hash != ?`,
-			chosen.ACL.Version, chosen.Hash()); n != 100 {
-			t.Errorf("remembered versions: %d, want 100 (one, not accepted before)", n)
+			chosen.ACL.Version, chosen.Hash()); n != 1200 {
+			t.Errorf("remembered versions: %d, want 1200 (all 12, not accepted before)", n)
+		}
+		if n := queryInt(t, s.b.conn, `SELECT COUNT(*) FROM sync_acl_branches WHERE version > ?`, chosen.ACL.Version); n != 12 {
+			t.Errorf("later versions of the branches: %d, want 12", n)
 		}
 	}
 }

@@ -69,6 +69,9 @@ type ReplayResult struct {
 	// assumed is what a proof by this replay rests on: nothing with an S0 that
 	// provably covers no void segment, else what S0 rests on.
 	assumed assumed
+	// rests is the ACL version named by the snapshot a proof by this replay rests on
+	// (ownBase.rests).
+	rests uint64
 }
 
 // FloorConflict names a validly signed snapshot that names the seq of a
@@ -152,7 +155,7 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	if s0 == nil {
 		return ReplayResult{Verdict: ReplayNotApplicable, FloorConflicts: conflicts}, nil
 	}
-	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts, ownBase: own, assumed: assumed{}}
+	res := ReplayResult{Base: s0.path, FloorConflicts: conflicts, ownBase: own, assumed: assumed{}, rests: s0.rests}
 	if own {
 		res.assumed = s0.assumed
 	}

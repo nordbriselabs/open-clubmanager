@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,8 +40,9 @@ type dueClub struct {
 func newDueClub(t *testing.T, void, newer bool) *dueClub {
 	t.Helper()
 	s := &dueClub{branchClub: newBranchClub(t, acl.RoleCoach)}
-	// Without a new epoch, which alone would make the snapshots invalid.
-	v := s.b.oldRaise(s.c, acl.RoleBoard)
+	// Without a new epoch, which alone would make the snapshots invalid. Not to an admin,
+	// which could have written snapshots (mayHoldForged, lostadmin_test.go).
+	v := s.b.oldRaise(s.c, acl.RoleSecretary)
 	s.follow(s.b, s.c)
 	if s.author = s.b; void {
 		s.author = s.c
@@ -239,7 +241,7 @@ func newUnknownRightClub(t *testing.T) *dueClub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost := []*acl.Version{first, s.b.oldRaise(s.c, acl.RoleBoard)}
+	second := s.b.oldRaise(s.c, acl.RoleBoard)
 	s.follow(s.b, s.c)
 	s.member = s.c.member(2, "Of", "Segment").ID
 	s.follow(s.c, s.b)
@@ -247,7 +249,9 @@ func newUnknownRightClub(t *testing.T) *dueClub {
 	// The newest one, which an approval would name.
 	s.second = s.b.writeSnapshotHLC(core, hlcAt(time.Now(), 0), nil, s.b.frontiers(core)).path
 	s.putSecond = s.remove(s.second)
-	s.choose(lost, s.unchanged)
+	// The files of the second one are gone before a saw them.
+	s.forgets(s.a, second)
+	s.choose([]*acl.Version{first}, s.unchanged)
 	s.start()
 	if n, known := s.a.count(`SELECT COUNT(*) FROM sync_acl_branches`), s.a.count(`SELECT COUNT(*) FROM sync_acl_branches WHERE hash = ?`, first.Hash()); n != 1 || known != 1 {
 		t.Fatalf("a knows %d lost versions, the first one: %d", n, known)
@@ -476,7 +480,9 @@ func TestBaseDueUnknownFork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, lost := newTwoForksClub(t)
-			s.a.exec(query, lost[1].Hash())
+			if s.a.exec(query, lost[1].Hash()); strings.HasPrefix(query, "DELETE") {
+				s.forgets(s.a, lost[1])
+			}
 			if fork := lost[0].ACL.Version; !s.doubtsC(fork-1) || s.doubtsC(s.a.club.Chain()[0].ACL.Version) {
 				t.Errorf("doubted from between the forks %v, from before both %v", s.doubtsC(fork-1), s.doubtsC(1))
 			}

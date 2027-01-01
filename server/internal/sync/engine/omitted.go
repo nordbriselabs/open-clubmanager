@@ -108,6 +108,57 @@ func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, from uin
 	return out, nil
 }
 
+// mayHoldForged reports whether the snapshot with header h may hold values that a
+// device made up in a snapshot of its own on a lost branch, where it was allowed to
+// write one but is not under chain: another admin device may have started from that
+// one. No segment shows such values, and no file has to be missing. It returns the
+// number of the version with which the lowest such branch left the chain, or 0. A state
+// that rests on a snapshot from before that version holds nothing of the kind
+// (restsBefore). from is lostBranches.from.
+//
+// The right is compared with the version of the chain with the same number, or with
+// its head while there is none. As for mayHoldVoid, h need not name the lost version
+// itself or a later one, only one at or after the fork.
+func (e *Engine) mayHoldForged(ctx context.Context, chain []*acl.Version, from uint64, h *segment.SnapshotHeader) (uint64, error) {
+	if from == 0 || h.ACLVersion < from {
+		return 0, nil
+	}
+	versions, err := e.lostVersions(ctx, chain)
+	if err != nil {
+		return 0, err
+	}
+	head := chain[len(chain)-1].ACL
+	forks := forksOf(chain, versions, from)
+	lowest := uint64(0)
+	for _, lost := range versions {
+		fork := forks[lost.hash]
+		if h.ACLVersion < fork || (lowest != 0 && lowest <= fork) || !mayStemFrom(lost.ACL, head, h) {
+			continue
+		}
+		selected := head
+		if v := versionAt(chain, lost.Version); v != nil {
+			selected = v.ACL
+		}
+		if slices.ContainsFunc(lost.Devices, func(d acl.Device) bool {
+			return writesSnapshots(lost.ACL, d.DeviceID, h.Scope) && !writesSnapshots(selected, d.DeviceID, h.Scope)
+		}) {
+			lowest = fork
+		}
+	}
+	return lowest, nil
+}
+
+// writesSnapshots reports whether a lets device d write snapshots of scope s (§15.1).
+func writesSnapshots(a *acl.ACL, d string, s db.Scope) bool {
+	return a.IsAdmin(d) && a.Perm(d, s).CanWrite()
+}
+
+// restsBefore reports whether a state that rests on a snapshot naming version rests, 0
+// if that is not known, is from before version fork. Without a fork any state is.
+func restsBefore(rests, fork uint64) bool {
+	return fork == 0 || (rests != 0 && rests < fork)
+}
+
 // forksOf returns, by hash, the number of the version with which the branch of each of
 // the versions lost left chain. They are in ascending order (lostVersions). Numbers
 // alone do not show it, as several branches may use the same ones, so the hashes of
