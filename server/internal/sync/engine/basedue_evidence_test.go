@@ -232,7 +232,7 @@ func TestBaseDueGoesOnAndRecovers(t *testing.T) {
 // All admin devices are affected and the files never come back. With the recovery
 // kit a fresh device starts from the first snapshot of the club, as long as that is
 // there: it never saw the unchecked state, and admits devices. Without that
-// snapshot there is no way out.
+// snapshot no device can admit another for now; nothing is lost.
 func TestBaseDueAllAffectedKit(t *testing.T) {
 	t.Parallel()
 	for _, first := range []bool{true, false} {
@@ -324,19 +324,29 @@ func TestBaseDueNoReplayFromIt(t *testing.T) {
 }
 
 // An approval names no such snapshot that lies in the folder already, whoever
-// wrote it.
+// wrote it. Nor one of the device itself that waited for upload when the base
+// became due: the approval uploads it first.
 func TestBaseDueNotPinned(t *testing.T) {
 	t.Parallel()
-	for _, own := range []bool{false, true} {
-		t.Run(fmt.Sprintf("own %v", own), func(t *testing.T) {
+	for _, tc := range []struct{ own, queued bool }{{}, {own: true}, {own: true, queued: true}} {
+		t.Run(fmt.Sprintf("own %v, queued %v", tc.own, tc.queued), func(t *testing.T) {
 			t.Parallel()
 			s := newDueClub(t, true, true)
 			s.a.sync()
 			// Or a would name that one, which holds nothing of the segment.
 			s.remove(s.a.initialSnapshot(core))
-			if own {
+			if tc.own {
 				path, raw := s.a.sealSnapshot(core, hlcAt(time.Now(), 0), nil, s.positions())
-				s.mem.Put(path, raw)
+				if tc.queued {
+					s.a.exec(`INSERT INTO sync_uploads (path, data) VALUES (?, ?)`, path, raw)
+					defer func() {
+						if _, err := s.mem.Get(ctx, path); err != nil {
+							t.Errorf("the snapshot was not uploaded, so nothing was tested: %v", err)
+						}
+					}()
+				} else {
+					s.mem.Put(path, raw)
+				}
 				s.a.exec(`INSERT INTO sync_own_snapshots (path, scope, hash, assumed) VALUES (?, ?, ?, '{}')`, path, core, wire.Hash(raw))
 			} else {
 				s.putSecond()
@@ -355,6 +365,48 @@ func TestBaseDueNotPinned(t *testing.T) {
 			}
 			s.wantDue()
 		})
+	}
+}
+
+// A snapshot the device owes as well (owedSnapshot) waits until the base passed the
+// check. The debt stays until then.
+func TestBaseDueOwedSnapshot(t *testing.T) {
+	t.Parallel()
+	s := newDueClub(t, false, false)
+	s.a.member(20, "Own", "Change")
+	s.a.sync()
+	s.a.exec(`UPDATE sync_streams SET snapshot_owed = 1 WHERE device_id = ? AND scope = ?`, s.a.dev.ID, core)
+	before := s.a.snapshotsBy(core, s.a.dev.ID)
+	for range 2 {
+		s.wantDue()
+		// Also without the report of the same sync that the scope is incomplete.
+		rep, err := s.a.periodic(s.a.club.Chain())
+		if err != nil || slices.Contains(rep.Snapshots, core) {
+			t.Fatalf("snapshots %v, %v", rep.Snapshots, err)
+		}
+		s.a.exec(`DELETE FROM sync_uploads`) // of the other scopes
+		if got := s.a.snapshotsBy(core, s.a.dev.ID); !slices.Equal(got, before) || !s.a.owed() {
+			t.Fatalf("snapshots %v, want %v; owed %v", got, before, s.a.owed())
+		}
+	}
+	e := newNode(t, "e", s.mem)
+	if _, err := s.a.eng.Approve(ctx, e.dev.ID, s.a.request(e, acl.RoleBoard)); !errors.Is(err, ErrSnapshotOwed) {
+		t.Errorf("approval: %v", err)
+	}
+
+	s.putBase()
+	s.putSegment()
+	if rep := s.a.sync(); len(rep.Rebuilt)+len(rep.Incomplete) != 0 || !slices.Equal(rep.Snapshots, []db.Scope{core}) || s.a.owed() || s.a.basesDue() != 0 {
+		t.Fatalf("rebuilt %v, incomplete %v, snapshots %v, owed %v, %d due", rep.Rebuilt, rep.Incomplete, rep.Snapshots, s.a.owed(), s.a.basesDue())
+	}
+	s.d.sync()
+	for _, p := range s.a.snapshotsBy(core, s.a.dev.ID) {
+		if !slices.Contains(before, p) && s.d.issueOf(p) != snapOK {
+			t.Errorf("another device does not use the snapshot: issue %d", s.d.issueOf(p))
+		}
+	}
+	if rep := s.a.sync(); len(rep.Snapshots) != 0 {
+		t.Errorf("snapshots %v without a debt", rep.Snapshots)
 	}
 }
 

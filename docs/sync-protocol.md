@@ -677,7 +677,9 @@ In detail (issue #497):
       base is there; until then it is reported incomplete, stays due, and is tried
       again on every sync. Meanwhile the device vouches for no snapshot, its own
       included, that may lack changes its base covers, and writes none of the
-      scope. An approval that would need one fails
+      scope; one it owes is written once the base passed. A snapshot that already
+      waited for upload when the scope became due still goes up, and is judged like
+      any other in the folder. An approval that would need a new one fails
       ([§8.4](#84-rollback-protection)): the base may also hold effects of void
       or invalid segments that no file shows any more.
     - *What such a base proves* *(added with #938, local only)*: nothing about
@@ -708,9 +710,13 @@ In detail (issue #497):
     that one does not reach the segment, and taking it could discard changes. It
     goes on receiving and sending. An admin device that is not affected can admit
     devices. If all are affected, the recovery kit on a fresh device gives one that
-    never saw the state, as long as the folder holds a snapshot that covers no such
-    segment, normally the first one of the club, and every other segment after it.
-    Without that there is no way out: nobody can tell what the state rests on.
+    never saw the state, but only as long as the folder holds a snapshot that covers
+    no such segment, normally the first one of the club, and every other segment
+    after it. Without that, approvals stay blocked until an admin can take over such
+    a state deliberately (issue #945). The same holds if only the file of the base
+    never comes back while the newest snapshot cannot be checked and no other one is
+    usable. Nothing is lost meanwhile: every device goes on receiving and sending,
+    nothing is discarded, and the scope stays due.
 - **Own stream after a lost branch**
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others
