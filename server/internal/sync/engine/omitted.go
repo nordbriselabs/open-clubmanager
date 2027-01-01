@@ -58,6 +58,40 @@ func (e *Engine) mayOmit(ctx context.Context, chain []*acl.Version, h *segment.S
 	return out, nil
 }
 
+// mayHoldVoid is the counterpart of mayOmit: it returns those of the devices
+// unread, whose streams the snapshot with header h covers but which cannot be read
+// in full, that may have written a segment there that is void or invalid under
+// chain. The snapshot must be one that may stem from a known lost branch on which
+// the device could write, while on the chain a segment that names the same version
+// does not count. A missing file alone shows nothing. A lost version above the head
+// has no counterpart yet: it always counts as possible.
+func (e *Engine) mayHoldVoid(ctx context.Context, chain []*acl.Version, h *segment.SnapshotHeader, unread []string) ([]string, error) {
+	if len(unread) == 0 {
+		return nil, nil
+	}
+	versions, err := e.lostACLs(ctx, chain)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, lost := range versions {
+		selected := versionAt(chain, lost.Version)
+		if (selected != nil && lost.Version > h.ACLVersion) || !mayStemFrom(lost, chain[len(chain)-1].ACL, h) {
+			continue
+		}
+		for _, d := range unread {
+			void := lost.Perm(d, h.Scope).CanWrite()
+			if selected != nil {
+				void = countsOnlyIn(lost, selected.ACL, d, h.Scope, lost.IsAdmin(d))
+			}
+			if void && !slices.Contains(out, d) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out, nil
+}
+
 // mayStemFrom reports whether the snapshot with header h, which opens with the
 // key head commits to, may have been written on a branch that holds lost. Every
 // later version of that branch keeps the epochs so far and their keys, so it
@@ -77,7 +111,7 @@ func mayStemFrom(lost, head *acl.ACL, h *segment.SnapshotHeader) bool {
 // countsOnlyIn reports whether a segment of device d in scope s that names the
 // version selected of the chain and counts there would not count, or with
 // another clock epoch, under lost, the version of a lost branch with the same
-// number.
+// number. mayHoldVoid asks the same with the two exchanged.
 func countsOnlyIn(selected, lost *acl.ACL, d string, s db.Scope, purge bool) bool {
 	if !selected.Perm(d, s).CanWrite() {
 		return false // it does not count under selected either

@@ -51,6 +51,9 @@ type base struct {
 	// lastResort: it covers a void segment without a proof and passed only
 	// because this device started from it (snapUse.rebuild).
 	lastResort bool
+	// stillDue: it is this device's own base, which was due to be checked and could
+	// not be. It stays so (onlyDueBaseVouches).
+	stillDue bool
 }
 
 // snapUse says what examineSnapshot checks a snapshot for. The zero value is
@@ -381,7 +384,7 @@ func (e *Engine) loadBase(ctx context.Context, tx *sql.Tx, s db.Scope, b *base) 
 	}
 	// Until pull went through its streams: the positions of the base may lie
 	// behind the folder (club.Club.Revoke).
-	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1 WHERE scope = ?`, s); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_scopes SET unread = 1, base_due = ? WHERE scope = ?`, b.stillDue, s); err != nil {
 		return err
 	}
 	if _, err := a.RetryPending([]db.Scope{s}); err != nil {
@@ -873,7 +876,8 @@ func (e *Engine) revalidate(ctx context.Context, chain []*acl.Version, cp *check
 		if purges, err = e.rebuildFromBases(ctx, tx, head, scopes, bases); err != nil {
 			return err
 		}
-		if err := settleBases(ctx, tx, rechecked); err != nil {
+		passed := slices.DeleteFunc(slices.Clone(rechecked), func(s db.Scope) bool { return bases[s] != nil && bases[s].stillDue })
+		if err := settleBases(ctx, tx, passed); err != nil {
 			return err
 		}
 		return settleBranches(ctx, tx, rechecked, lost.due)

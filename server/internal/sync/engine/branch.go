@@ -316,6 +316,23 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 		}
 	}
 	b.accepted, b.assumed = baseAccepted, assumedOf(h.Streams)
+	doubt, err := e.onlyDueBaseVouches(ctx, chain, lost, h, cv.unread)
+	if err != nil {
+		return snapInvalid, err
+	}
+	if doubt {
+		// The device's state holds what its own base does. A rebuild from it that
+		// something else asks for, like a revocation, changes nothing about that: the
+		// base is used if no other one is left, and stays due.
+		own, err := e.ownBase(ctx, h.Scope)
+		if err != nil {
+			return snapInvalid, err
+		}
+		if !use.rebuild || own.hash != b.hash {
+			return snapUnchecked, nil
+		}
+		b.stillDue = true
+	}
 	switch {
 	case use.s0:
 		if len(omits) > 0 || len(cv.lowest) > 0 || len(cv.unread) > 0 {
@@ -374,6 +391,40 @@ func (e *Engine) judgeSnapshot(ctx context.Context, chain []*acl.Version, b *bas
 	}
 	b.accepted, b.assumed = baseProven, p.assumed
 	return p.issue, nil
+}
+
+// onlyDueBaseVouches reports whether a stream of unread, which the snapshot with
+// header h covers but which cannot be read in full, may hold a segment that does
+// not count (mayHoldVoid), and nothing but the scope's base speaks against it,
+// which is due to be checked itself (baserecheck.go). Positions in the streams that
+// base covers build on it, also those far behind it; if it is not known what it
+// covers, that goes for all. The own stream is no such stream: its position is
+// never taken from a base.
+func (e *Engine) onlyDueBaseVouches(ctx context.Context, chain []*acl.Version, lost lostBranches, h *segment.SnapshotHeader, unread []string) (bool, error) {
+	if len(unread) == 0 {
+		return false, nil
+	}
+	own, err := e.ownBase(ctx, h.Scope)
+	if err != nil || own == nil || !own.due {
+		return false, err
+	}
+	doubted, err := e.mayHoldVoid(ctx, chain, h, unread)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range doubted {
+		if d == e.self() {
+			continue
+		}
+		if own.assumed == nil || own.assumed[d] > 0 {
+			return true, nil
+		}
+		// An own snapshot may rest on an earlier base than the present one.
+		if ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, h.Streams[d]); err != nil || !ok {
+			return true, err
+		}
+	}
+	return false, nil
 }
 
 // voidCover is what is known about the segments a snapshot covers.

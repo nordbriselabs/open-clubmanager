@@ -175,6 +175,9 @@ func (b *ownBase) coversNothing() bool {
 // replaceBases rebuilds the scopes whose base could not be checked from another one
 // if there is one, and reports the others incomplete. Nothing is kept pending: they
 // go on receiving. It does nothing while the check after a branch was left is due.
+//
+// Another snapshot counts only if something else than the base speaks for the
+// segments it covers (onlyDueBaseVouches), and the base does not replace itself.
 func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, rep *Report) error {
 	due, err := DueBaseScopes(ctx, e.DB)
 	if err != nil || len(due) == 0 {
@@ -196,6 +199,12 @@ func (e *Engine) replaceBases(ctx context.Context, chain []*acl.Version, cp *che
 	// All scopes are rebuilt with members.core, which comes first.
 	for _, s := range due {
 		if slices.Contains(rep.Rebuilt, s) {
+			// With members.core, or for another reason, and maybe from the same base.
+			if own, err := e.ownBase(ctx, s); err != nil {
+				return err
+			} else if own != nil && own.due {
+				rep.Incomplete = addScope(rep.Incomplete, s)
+			}
 			continue
 		}
 		scopes := []db.Scope{s}
@@ -235,6 +244,9 @@ func (e *Engine) replaceBase(ctx context.Context, chain []*acl.Version, cp *chec
 			if st != nil && st.warns() {
 				rep.Starts = append(rep.Starts, *st)
 			}
+			return false, nil
+		}
+		if b.stillDue && s == scopes[0] {
 			return false, nil
 		}
 		if b.own, err = e.ownOps(ctx, chain, s); err != nil {

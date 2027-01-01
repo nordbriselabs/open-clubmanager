@@ -405,6 +405,17 @@ the replay although they lack nothing.
 
 - **The device's own verified position is no proof** once a void segment is
   covered, also if its file is gone and only the record shows it.
+  *(Refined during implementation, #938:)* nor is it while the base of the scope is
+  due to be checked (§8.3) and the snapshot covers a segment that cannot be read and
+  may be void. The position came from the header of that base, so a second snapshot
+  of the lost branch would confirm the first. A missing file alone is no suspicion,
+  since anybody with access to the folder can cause it: a known lost version must
+  have given the device a right the selected chain does not. **Limit:** the device
+  cannot tell from its state alone whether such a segment left something in it. The
+  clocks of the fields name their authors, but a snapshot written by a device that
+  was an admin only on the lost branch could claim any. So a state is never
+  released by itself; §8.3 of the specification names what is left if the files
+  never come back.
 - **S0** is a valid snapshot that provably covers no void segment, normally one
   from before the fork. Such a one always comes first. Without it, the base this
   device itself started from (path and hash in `sync_scopes`) serves, even if its

@@ -324,6 +324,11 @@ func TestMayOmitRules(t *testing.T) {
 			}
 		}
 	}
+	// The other way round, a segment of the lost branch does not count (mayHoldVoid).
+	readOnly := version(func(a *acl.ACL) { a.Devices[0].Role = "ro" })
+	if !countsOnlyIn(selected, readOnly, "d", core, false) || countsOnlyIn(readOnly, selected, "d", core, false) {
+		t.Error("a right only the lost branch gives makes no segment void")
+	}
 	// What does not count on the selected chain either is void, not omitted.
 	if countsOnlyIn(version(func(a *acl.ACL) { a.Devices[0].Role = "ro" }), selected, "d", core, false) {
 		t.Error("a void segment counts as omitted")
