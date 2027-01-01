@@ -822,6 +822,15 @@ In detail (issue #497):
       snapshots, and the base serves neither as S0 nor to replace itself. A rebuild
       for another reason ([§17.4](#174-revoking-a-device)) may still use it if no
       other base is left; it stays due then, unless it passes the check by now.
+    - *A scope marked as not verified* ([§15.1](#151-snapshots), "State that was never
+      verified") *(added with #971)*: the check runs as for any other scope, and the base
+      may pass, for example because the device knows no lost version. That ends `base_due`,
+      but **never the mark**, and neither does a change of branch, with or without a
+      rebuild. While the base cannot be checked, the device does not look for another one:
+      that would verify the state as little, and the scope would be rebuilt on every sync.
+      It is not incomplete for that reason, but reported as not verified. It is still
+      rebuilt together with `members.core`, for a revocation, after a change of branch, or
+      if its base is shown to be wrong; the mark stays then too.
 
     In both cases changes of the device itself are still sent. A scope stops being
     due only when its snapshot passed or in the transaction that rebuilds it from
@@ -1243,7 +1252,7 @@ names the scope:
 |---|---|
 | `SNAPSHOT_GAP` | A segment file the new device needs is missing, and the device cannot write a snapshot that closes the gap. Names the first missing file, and the device that vouches for the position if that is a single other one |
 | `SNAPSHOT_SEGMENT_MISMATCH` | The newest snapshot is not checkable ([§15.1](#151-snapshots)), and the device has no usable one of its own and cannot write one now, or that one would not reach the floors. The same code stands for a segment file that does not match the newest snapshot |
-| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
+| `SCOPE_NOT_STARTED` | The device has no starting state of the scope, its state there was never verified ([§15.1](#151-snapshots)), its base has to be checked, an own floor is open, own segments are missing, or it owes a snapshot ("Snapshot owed" below) it cannot write or upload now |
 
 The device checks all scopes before it writes a snapshot for any of them. It also checks
 whether it could write one, and whether that one, also an owed one, would be a start. So
@@ -2619,8 +2628,9 @@ prevents duplicates whenever it can see them.
     is due, all own streams of readable scopes were settled since
     ([§8.3](#83-concurrent-acl-edits)), the history holds every own segment of
     the scope that counts, the base is not due to be checked
-    ([§8.3](#83-concurrent-acl-edits), "Bases from before the rule"), and it is not
-    one that only the approving device vouched for.
+    ([§8.3](#83-concurrent-acl-edits), "Bases from before the rule"), it is not
+    one that only the approving device vouched for, and the scope is not marked as not
+    verified ("State that was never verified" below).
     The record also holds up to which positions the state rests on a snapshot
     the device neither derived nor proved itself: those of its base, or, if
     that is an own or a proven snapshot, those that one rests on. Once a void
@@ -2640,6 +2650,29 @@ prevents duplicates whenever it can see them.
     too. And if no other base is usable, a rebuild may use the own base although it may
     hold such values, under the conditions of "Rebuild from the own base": they are in
     the device's state already.
+- **State that was never verified.** *(Added with #971;
+  [ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5. Local
+  only.)* A device can mark a scope as not verified, for one of two reasons: an admin
+  handed the state over as such (`handover`), or the scope rests on another base than one
+  the enrollment checkpoint vouches for (`other_base`).
+  - The scope receives, sends and can be edited like any other.
+  - The device vouches for nothing in it. It writes no snapshot of it, neither a periodic
+    one nor one for an approval nor one it owes ([§8.4](#84-rollback-protection),
+    "Snapshot owed"). Its state is never settled, and snapshots it wrote before the mark
+    count like those of any other device.
+  - It approves no device that may read the scope, whatever start the usual rules would
+    find: the snapshot of another device, an older one of its own, or `kind: "streams"`.
+    The approval is refused before anything is written and has a reason of its own.
+    Another admin device without the mark can approve.
+  - The mark is kept apart from the record of the base (`sync_scope_marks`,
+    [§20](#20-local-state)), so nothing that changes that record ends it: not a later
+    sync, a restart, a new ACL version, a rebuild, the check of old bases or a change of
+    branch ([§8.3](#83-concurrent-acl-edits)).
+  - The report of a sync names every marked scope the device may read, with the reason and,
+    for a handover, the device it came from. The scope is complete once all floors are
+    reached, as ever, but that does not make it verified.
+  - **Not built yet:** no device sets a mark or ends one. The app does not show it, and an
+    approval refused for it has the code `SCOPE_NOT_STARTED` (#946).
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -2769,6 +2802,7 @@ prevents duplicates whenever it can see them.
   rebuild pending, no own segment missing after a restore,
   [§8.4](#84-rollback-protection)), its base is not due to be checked
   ([§8.3](#83-concurrent-acl-edits), "Bases from before the rule"),
+  the scope is not marked as not verified ("State that was never verified" above),
   no stream of the scope is `waiting` or `quarantined`
   (with the exception below),
   no file of this device waits for upload (so the segments its own frontier
@@ -4169,7 +4203,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. While that snapshot is due to be checked, a row also keeps it due and other snapshots over the segment not checkable, as long as the stream cannot be read in full ([§8.3](#83-concurrent-acl-edits)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, which ACL version that snapshot names ([§8.3](#83-concurrent-acl-edits)), and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
-| `sync_scope_marks` | Per scope: whether its state counts as not verified and for which of two reasons, an unverified handover or another base than one the checkpoint vouches for; and whether all its floors were reached once since it started, at the end of a sync with no rebuild pending. A rebuild keeps both. A restore takes the mark from the backup, and the second only if both databases say so ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5). **Not used yet:** no device sets a mark or decides by it |
+| `sync_scope_marks` | Per scope: whether its state counts as not verified and for which of two reasons, an unverified handover or another base than one the checkpoint vouches for; and whether all its floors were reached once since it started, at the end of a sync with no rebuild pending. That is recorded only while the device may read the scope: otherwise its state does not follow the folder. What is recorded stays without that right. A rebuild keeps both, and a floor that is lowered later takes nothing back. A restore takes the mark from the backup, and the second only if both databases say so ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5). While a scope is marked, the device vouches for nothing in it ([§15.1](#151-snapshots), "State that was never verified"). **Not built yet:** no device sets a mark, and nothing decides by the second |
 | `sync_pinned_types` | Per snapshot file named by the enrollment checkpoint, by its hash: whether it is an ordinary or an unverified one ([§15.1](#151-snapshots)), recorded when the device first reads bytes with that hash, also if it does not use the file. Not known without a row. Kept from both databases by a restore ([§8.4](#84-rollback-protection)). Not used yet either |
 | `sync_start_floors` | Per scope, stream and vouching device the highest floor this device named in the checkpoints of its approvals, with the hash of the segment, so that no later approval names a lower one; the higher one of both databases after a restore ([§8.4](#84-rollback-protection)) |
 | `sync_own_snapshots` | Path, scope and hash of the snapshots this device wrote from a settled state, the positions that state rested on and the ACL version of the snapshot it rested on ([§15.1](#151-snapshots)); emptied when it leaves a branch of the ACL and on a restore |

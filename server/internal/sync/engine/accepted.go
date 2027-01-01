@@ -140,7 +140,8 @@ func (e *Engine) ownBase(ctx context.Context, s db.Scope) (*ownBase, error) {
 // branch is due, every own stream was settled since (until then the changes of
 // its void segments are in the local state only), the history holds all own
 // segments that count (after a restore it may not), and the base is neither due to
-// be checked (recheckBases) nor one that only the approving device vouched for.
+// be checked (recheckBases) nor one that only the approving device vouched for. The
+// state of a marked scope is never settled (scopemarks.go).
 func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Scope) (*ownBase, error) {
 	lost, err := e.lostBranches(ctx, chain)
 	if err != nil || e.proven || len(lost.due) > 0 {
@@ -156,7 +157,8 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 		`SELECT (SELECT COUNT(*) FROM sync_void_runs v WHERE v.device_id = ?1 AND NOT `+settledRun+`)
 		   + (SELECT COUNT(*) FROM sync_streams WHERE ?2 AND device_id = ?1 AND seq > 0 AND own_checked = 0 AND scope IN (SELECT value FROM json_each(?3))),
 		 (SELECT COUNT(*) FROM sync_streams s WHERE s.device_id = ?1 AND s.scope = ?4 AND `+missingOwn+`),
-		 (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?4 AND base_due = 1)`,
+		 (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?4 AND base_due = 1)
+		   + (SELECT COUNT(*) FROM sync_scope_marks WHERE scope = ?4 AND mark IS NOT NULL)`,
 		self, lost.left, string(scopes), s).Scan(&open, &missing, &due); err != nil {
 		return nil, err
 	}
@@ -173,12 +175,14 @@ func (e *Engine) settledState(ctx context.Context, chain []*acl.Version, s db.Sc
 // wroteSettled reports whether this device wrote the snapshot with the given
 // complete-file hash from a settled state (settledState), and what that state
 // rested on (ownBase.assumed and rests); assumed is not known while the base of s is
-// due to be checked. One from before the floor does not count (snapshotFloor).
+// due to be checked. One from before the floor does not count (snapshotFloor), and none
+// does while the scope is marked (scopemarks.go).
 func (e *Engine) wroteSettled(ctx context.Context, s db.Scope, hash string) (a assumed, rests uint64, wrote bool, err error) {
 	var path string
 	var stored sql.NullString
 	err = e.DB.QueryRowContext(ctx, `SELECT o.path, CASE WHEN EXISTS (SELECT 1 FROM sync_scopes b WHERE b.scope = o.scope AND b.base_due = 1) THEN NULL ELSE o.assumed END,
-		COALESCE(o.rests_acl, 0) FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?`, s, hash).Scan(&path, &stored, &rests)
+		COALESCE(o.rests_acl, 0) FROM sync_own_snapshots o WHERE o.scope = ? AND o.hash = ?
+		  AND NOT EXISTS (SELECT 1 FROM sync_scope_marks m WHERE m.scope = o.scope AND m.mark IS NOT NULL)`, s, hash).Scan(&path, &stored, &rests)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, false, nil
 	}

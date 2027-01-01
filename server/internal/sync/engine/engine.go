@@ -138,6 +138,10 @@ type Report struct {
 	// rebuild succeeds, and so is one that lacks changes of this device's own
 	// segments (readBack) until they are read back.
 	Incomplete []db.Scope
+	// Unverified lists the readable scopes whose state is marked as not verified
+	// (scopemarks.go). One that is not in Incomplete as well has reached all floors, but
+	// nobody vouches for its state: it must not be reported as simply complete.
+	Unverified []UnverifiedScope
 	// MissingKeys lists the keys without which changes this device sent before
 	// its database was restored cannot be taken from its own void segments
 	// (settleOwn). Their scopes are incomplete until the key file is in the
@@ -297,6 +301,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	// Last, as a rebuild goes by what was recorded before its own sync.
 	if err := e.recordFloorsReached(ctx, head); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: reached floors: %w", err))
+	}
+	if rep.Unverified, err = e.unverified(ctx, head, cp); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: unverified scopes: %w", err))
 	}
 	if unsettled != nil {
 		return nil, unsettled

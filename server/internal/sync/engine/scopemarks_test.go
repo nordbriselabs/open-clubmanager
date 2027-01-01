@@ -13,7 +13,8 @@ import (
 )
 
 // What a device records per scope for the mark of ADR 0014, section 5: the type of the
-// pinned snapshot, and that all floors were reached once. Nothing uses it yet.
+// pinned snapshot, and that all floors were reached once. Nothing uses it yet. What the
+// mark itself does is in scopemarked_test.go.
 
 // pinnedTypes returns the recorded types of the pinned member data snapshots of n.
 func (n *node) pinnedTypes() string {
@@ -132,7 +133,8 @@ func TestPinnedTypeRecorded(t *testing.T) {
 }
 
 // That all floors were reached is recorded at the end of the first sync in which they
-// are, and stays when one is lowered or found forked later.
+// are, and stays when one is found forked later. For one that is lowered see
+// TestFloorsReachedOutlastsLoweredFloor.
 func TestFloorsReachedRecorded(t *testing.T) {
 	t.Parallel()
 	a, j := pinnedClub(t)

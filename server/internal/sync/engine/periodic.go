@@ -90,11 +90,11 @@ type markRef struct{ table, pk string }
 // prefixes alone: no file of this device waits for upload (its frontier
 // segments are in the folder), the scope's starting state is present, its
 // rebuild is not pending, its base is not due to be checked (which rep.Incomplete
-// lacks if replaceBases failed), it is complete (floors reached), no stream of it
-// waits or is quarantined for another reason than a segment of a lost branch
-// of the ACL (streamsStop), and its outbox is empty (writePeriodic). A sync
-// blocked after a restore never gets here. The scopes written are added to
-// rep.Snapshots; the caller uploads them.
+// lacks if replaceBases failed), it is not marked as unverified (snapshotKey), it is
+// complete (floors reached), no stream of it waits or is quarantined for another
+// reason than a segment of a lost branch of the ACL (streamsStop), and its outbox
+// is empty (writePeriodic). A sync blocked after a restore never gets here. The
+// scopes written are added to rep.Snapshots; the caller uploads them.
 func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, rep *Report) error {
 	head := chain[len(chain)-1]
 	self := e.self()
@@ -154,13 +154,15 @@ func (e *Engine) snapshotKey(ctx context.Context, chain []*acl.Version, s db.Sco
 	// The local state holds the ops of this device's own segments, also of
 	// those that are void: until these are sent again (settleOwn) it must not
 	// become a snapshot (ADR 0010, section 2).
-	// Nor must one that lacks some of them after a restore (readBack).
+	// Nor must one that lacks some of them after a restore (readBack), nor one that
+	// nobody verified (scopemarks.go).
 	var queued, base, blocked int
 	if err := e.DB.QueryRowContext(ctx,
 		`SELECT (SELECT COUNT(*) FROM sync_uploads), (SELECT COUNT(*) FROM sync_scopes WHERE scope = ?1),
 		   (SELECT COUNT(*) FROM sync_rebuild_pending WHERE scope = ?1)
 		   + (SELECT COUNT(*) FROM sync_void_runs v WHERE v.scope = ?1 AND v.device_id = ?2 AND NOT `+settledRun+`)
-		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?2 AND `+missingOwn+`)`,
+		   + (SELECT COUNT(*) FROM sync_streams s WHERE s.scope = ?1 AND s.device_id = ?2 AND `+missingOwn+`)
+		   + (SELECT COUNT(*) FROM sync_scope_marks WHERE scope = ?1 AND mark IS NOT NULL)`,
 		s, self).Scan(&queued, &base, &blocked); err != nil {
 		return nil, err
 	}
