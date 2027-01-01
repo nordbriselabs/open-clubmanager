@@ -11,8 +11,9 @@
   [ADR 0004](0004-erasure-snapshots-and-compaction.md)
 - **Exception to sections 2, 6 and 7:** a state that cannot be checked, handed
   over knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md)).
-  Its section 5 also marks a start from a replacement as not verified if the
-  pinned snapshot was never read
+  Its section 5 also marks every scope of the checkpoint as not verified that
+  starts from anything but the pinned ordinary snapshot or the first snapshot of
+  the club, so also from a replacement or with `kind: "streams"`
 
 ## Context
 
