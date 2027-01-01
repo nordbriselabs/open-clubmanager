@@ -663,6 +663,11 @@ This ADR changes no other rule text, as nothing of it is built. §8.3, §8.4, §
     itself, also not with a snapshot of another device, which `pinNewest` would take.
   - Before it names `kind: "streams"`, the approval tries to write a snapshot itself
     (`writeToPin`). Whichever of #943 and #945 comes first does this.
+  - *Built (#966):* all three. An approval is refused for a base in doubt
+    (`ErrScopeUnchecked`) and for an own floor not reached (`ErrFloorsOpen`), and it
+    writes a snapshot before it names `kind: "streams"`. #967 added that floors also hold
+    over several approvals ([§8.4](../sync-protocol.md#84-rollback-protection), "Floors of
+    earlier approvals"). A handover (#945) has to record its floors the same way.
 - **#945:** the type of section 4; the mark, the record that all floors were reached and
   the type of the pinned file as local state that outlasts a rebuild and a restore; the
   table, applied in one place for every start and every rebuild; the anchor, the proof and

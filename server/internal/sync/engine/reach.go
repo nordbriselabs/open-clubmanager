@@ -25,16 +25,7 @@ type noStart struct {
 	// newest valid one, which would be the one to pin again otherwise.
 	after string
 	// floors are the floors the new device needs at least.
-	floors map[string]segment.Frontier
-}
-
-// raise lifts every position in pos to the one in to if that is higher.
-func raise(pos, to map[string]segment.Frontier) {
-	for d, fr := range to {
-		if o, ok := pos[d]; !ok || fr.Seq > o.Seq {
-			pos[d] = fr
-		}
-	}
+	floors startFloors
 }
 
 // firstMissing returns the path of the first segment file of scope s that is not in
