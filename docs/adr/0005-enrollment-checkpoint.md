@@ -9,6 +9,8 @@
 - **Builds on:** [ADR 0001](0001-collaboration-and-sync-architecture.md),
   [ADR 0002](0002-documents-and-attachments.md),
   [ADR 0004](0004-erasure-snapshots-and-compaction.md)
+- **Exception to sections 2, 6 and 7:** a state that cannot be checked, handed
+  over knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md))
 
 ## Context
 
