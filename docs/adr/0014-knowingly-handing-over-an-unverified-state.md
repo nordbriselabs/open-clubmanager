@@ -6,7 +6,7 @@
 - **Issue:** #942
 - **Refines:** §8.3, §8.4, §15.1 and §15.2 of the
   [sync protocol specification](../sync-protocol.md) (protocol version 1)
-- **Builds on:** [ADR 0005](0005-enrollment-checkpoint.md), sections 2, 6 and 7,
+- **Builds on:** [ADR 0005](0005-enrollment-checkpoint.md), sections 2 and 6 to 8,
   and [ADR 0010](0010-own-stream-after-lost-acl-branch.md), section 4. It adds an
   exception to both
 - **Condition for:** #341 (compaction), see section 7
@@ -57,9 +57,12 @@ admin device that is still an admin.
 | 12 | The same with T holding a value made up by a device that was an admin only on the lost branch (#944). Here the approving device holds T for good too. The new device shows the made-up value, and takes T as S0 too. | tested |
 | 13 | The pinned snapshot is deleted before the first sync, and the lost branch is longer than the selected one. A T with a later clock then passes as the replacement of ADR 0005, section 7, once the selected chain has reached its version number. The new device starts from it as `accepted`. | tested |
 | 14 | A snapshot of the lost branch without any frontier passes as well, although the device knows the lost version: a base that covers no segment is never looked at further (`coversNothing`). | tested: `checkSnapshot` and `recheckBase` |
+| 15 | A rebuild chooses its base by the same rules as a start, but needs one that reaches every floor and every position the device verified, with the segments in the folder (`rebuildNeed`, `bridge`). So a scope that started from an older base with segments missing can come to rest on T later. | read |
+| 16 | A floor lowered by a revocation counts as not reached again at once (`syncFloors`), in the same sync and **before** the rebuild for that revocation. So the floors as stored do not show whether the scope had ever reached them all. | read |
+| 17 | A device that loses the right to read a scope keeps the state of it, its row in `sync_scopes` included. If it gets the right back, it goes on from there. | read |
 
 Findings 1 to 3 answer the main question of #942: **the new device cannot be left
-to find out by itself.** It needs a signed statement. Findings 11 to 14 show that
+to find out by itself.** It needs a signed statement. Findings 11 to 15 show that
 it cannot be left to find out either when the statement **no longer** holds: what
 the ordinary rules call a good base depends on the lost versions a device knows.
 
@@ -78,8 +81,8 @@ All of this must hold. The device checks it again when the consent arrives.
    the new device reaches every floor (#943). If there is one, the app uses it and
    does not ask. A consent sent anyway is ignored. In a scope that is marked on the
    approving device itself (section 5), what the ordinary rules find is not enough:
-   it would hold T for good (finding 11). There, only the way out of section 5
-   spares the question.
+   it would hold T for good (finding 11). There, only the end of the mark spares the
+   question.
 2. **Not checkable, not wrong.** At least one scope the new device may read is
    concerned for one of these reasons:
    - its base is due to be checked and neither verdict is possible (§8.3);
@@ -205,31 +208,31 @@ signature. The checkpoint stays at version 1 and pins path and hash.
 
 - **Signed and confirmed.** The header is covered by the signature of the approving
   device and bound to the content. The file hash is in the checkpoint, and so in the
-  confirmation code. Nobody with access to the folder can add or remove the mark.
-- **Setting the mark does not depend on what the new device knows** (finding 1).
-  Section 5 makes sure that the same holds for removing it.
+  confirmation code. Nobody with access to the folder can add or remove the type.
+- **What the new device knows plays no part** (finding 1): the type tells it.
+  Section 5 makes sure that the same holds for the end of the mark.
 - **Code that does not know the type refuses it** (finding 5). That holds for old
   apps and for every place in our own code that nobody thought of. A flag in an
   ordinary snapshot would fail the other way round: whoever forgets to read it takes
   the state for a good one.
 
 Only these uses are allowed, and only on a device whose checkpoint pins exactly this
-file and was written by the author of the snapshot:
+file and was written by the author of the snapshot. What they do to the mark is in the
+table of section 5.
 
-| Use | Result |
+| Use | Allowed |
 |---|---|
-| Start of the scope on joining | yes, marked (section 5) |
+| Start of the scope on joining | yes |
 | Comparison with a replay from the anchor (section 5), while the scope rests on it | yes, also if its author lost the right to write it since: the state is part of this device's own already |
-| Rebuild of that device for another reason, such as a revocation | only if no other base is usable **and its author may still write it**; the mark stays |
+| Rebuild of that device for another reason, such as a revocation | only if no other base is usable **and its author may still write it** |
 
 **If the author is revoked later or loses the right,** the snapshot is no start and no
 base for a rebuild any more, as for every snapshot (§15.1; ADR 0010, section 4). We
 make no exception: the author may have been revoked because it was manipulated. A
 running device keeps its data and its mark and goes on. If it then needs a rebuild and
 no other base is usable, the scope stays as it is, incomplete, and the way out is a new
-invitation (ADR 0010, section 4, "No S0 left"). If it had not started yet, it starts
-only from another base, and the scope is marked all the same (section 5). This is a
-limit we accept.
+invitation (ADR 0010, section 4, "No S0 left"). If it had not started yet, it needs
+another base. This is a limit we accept.
 
 For everything else, and for **every other device**, it is no valid snapshot. It is
 never S0, never a base for joining or for a rebuild, and never a reason for or
@@ -242,43 +245,82 @@ new file.
 On the approving device nothing changes: `base_due` and every record stay, and it
 still writes no other snapshot of the scope.
 
-### 5. The new device
+### 5. The mark on the new device
 
-**When a scope is marked.** A scope *starts* when the device has no starting state for it
-(no row in `sync_scopes`) and loads one, also if it had one long ago. **What it starts
-from decides, in the same transaction, and nothing else does:**
+A scope of a device can be **marked** as not verified. The mark belongs to the scope,
+not to a snapshot file. It means `accepted = 'unproven'`, `base_due = 1`, and a local
+mark of its own with one of two reasons: a **handover**, if the pinned file is known to be
+an unverified snapshot, or else **another base** than one the checkpoint vouches for. The
+local mark alone decides, as today's code may change the other two meanwhile.
 
-> A scope that the checkpoint of the device names starts **marked**, unless it starts from
->
-> 1. exactly the pinned file, and that is an ordinary snapshot; or
-> 2. the anchor (below).
->
-> A scope that no checkpoint names starts by the ordinary rules, unmarked.
+#### The table
 
-Why the device did not take the pinned file does not matter, nor how good the other base
-looks. So there is no list of cases that could have a gap. For every way to start:
+A base gets under a scope in two ways. The scope **starts**, if the device has no state
+of it (no row in `sync_scopes`). Or it is **rebuilt**, for whatever reason. **Only three
+things decide about the mark, in the transaction that loads the base: what the checkpoint
+says about the scope, which base it is, and whether the scope had ever reached all
+floors.** This table is the one place that says how. Everywhere else this ADR only refers
+to it.
 
-| The scope starts | Marked? |
-|---|---|
-| from the pinned ordinary snapshot | no |
-| from the pinned unverified snapshot | **yes** |
-| from another base, as the pinned unverified one cannot be loaded: its author was removed before the first sync, it is shown to be wrong, or it is gone again | **yes** |
-| from a replacement of a pinned snapshot that was never loaded: missing, other bytes at its path, invalid, or read but not usable (author removed, a later cutoff, or gone while the device still waited for an ACL version or an update) | **yes**, also if that one is known to be ordinary |
-| with `kind: "streams"`, from any base but the anchor | **yes**: the checkpoint vouches for no base, and T may turn up after the approval (finding 11) |
-| from the anchor, whatever the checkpoint pins | no. What the device has then is the anchor and the segments it read and judged itself. If some up to a floor are missing, the scope is incomplete as ever, but not unverified |
-| after a later **change of role**, not named by the checkpoint | no. Limit, section 8 |
-| on a **fresh device with the recovery kit**, which has no checkpoint | no. Limit, section 8. So the app names this way only under the condition of section 2. On a device that has started already the kit neither sets nor removes a mark |
-| after a **restore** | If the backup holds the state of the scope, this is no start: the mark comes with the data. If not, the rows above apply. The checkpoint is carried over (§8.4), with the recorded type of the pinned file (below) |
-| by creating the club | no. The device writes the anchor itself |
+| What happens | Pinned, ordinary | Pinned, unverified or type not known | `streams` | Not named by a checkpoint |
+|---|---|---|---|---|
+| Start or rebuild from the **pinned file** | not marked | **marked** | – | – |
+| Start or rebuild from the **anchor** | not marked | not marked | not marked | not marked |
+| **Start** from any other base | **marked** | **marked** | **marked** | not marked |
+| **Rebuild** from any other base, **before** the scope ever reached all floors | **marked** | **marked** | **marked** | not marked |
+| **Rebuild** from any other base, **after** that | as before | **marked** | **marked** | not marked |
+| No base is loaded, but a **full replay from the anchor** yields the state | not marked | not marked | not marked | not marked |
+| **Anything else** | as before | as before | as before | not marked |
 
-A **rebuild** is no start. It carries the mark over and sets none; only the proof below
-removes it.
+"Not marked" ends a mark that is there. "As before" keeps one and sets none. The anchor,
+the full replay and what they need are below.
 
-*Marked* means: `accepted = 'unproven'`, `base_due = 1`, and a mark with one of two
-reasons (new column, set by #945): a **handover**, if the pinned file is known to be an
-unverified snapshot, or else **another base** than one the checkpoint vouches for. The
-mark belongs to the **scope**, not to the snapshot file. It alone decides, as today's
-code may change `accepted` and `base_due` meanwhile. While it is set:
+Why the device did not take the pinned file does not matter, nor how good the other
+base looks. So there is no list of cases that could have a gap.
+
+- **Pinned, ordinary.** An admin vouched for that file, so it ends a mark as well. Until
+  the scope has reached all floors, the device never held what the admin had seen, and
+  another base decides what it gets, like a start. After that, a rebuild from another
+  base is the situation of every device today. A mark there would hit each of them at the
+  first rebuild after its pinned file was compacted. That is a limit (section 8).
+- **Pinned, unverified, and `streams`.** Nobody ever vouched for a base. So reaching the
+  floors changes nothing, and neither does an earlier proof: if the anchor is gone later
+  and the scope is rebuilt from T, it is marked again.
+- **Type not known.** The device records the type of the pinned file the first time it
+  reads bytes with the pinned hash, also if it does not load them. Until then it cannot
+  say that the file is ordinary. Otherwise deleting an unverified snapshot early enough
+  would turn it into an ordinary one. Scopes that started before the update are the one
+  exception (below).
+- **Not named.** A limit (section 8).
+
+**"Ever reached all floors"** is a fact the device records for the scope, once since its
+start, at the end of a sync in which the scope has a state, every floor is reached and it
+waits for no rebuild. A rebuild goes by what was recorded **before** that sync. Neither a
+rebuild nor a floor that is lowered or found forked later takes it back. The floors as
+stored would give a wrong answer: a revocation that lowers one opens it again just before
+the rebuild it causes (finding 16), and loading a base judges all of them anew
+(`floorsFromBase`).
+
+**Anything else** is, among others:
+
+- a **restore**: the state of the backup comes back with its mark, or without one. If the
+  backup has no state of the scope, that scope starts. The checkpoint is carried over
+  (§8.4), and so is the type of the pinned file, if either database knows it. All floors
+  count as reached once only if both databases say so, like the floors themselves
+  (ADR 0005, section 8);
+- a scope the device could not read for a while: its state stays (finding 17), and so
+  does the mark. If it had never started, it starts;
+- the recovery kit on a device that has started already; a restart; a new ACL version; a
+  change of branch without a rebuild;
+- that no lost version is known, that no void segment is found, that there is nothing to
+  replay (`ReplayNotApplicable`), or an equal replay from any other base than the anchor.
+
+**Devices from before the update.** For a scope that has started already, a type not
+known counts as ordinary, as the old app could load no other. If the file is still there,
+the device reads it once after the update. Whether all floors were reached is taken from
+the rows as they stand. The update itself marks nothing.
+
+#### What the mark does
 
 - The scope works: it receives, sends and may be written. After a start from the
   unverified snapshot the floors are reached, since that was written at the positions
@@ -289,13 +331,16 @@ code may change `accepted` and `base_due` meanwhile. While it is set:
   for an approval, has no settled state (§15.1), and pins no other snapshot without
   the question (section 1).
 - **Its positions prove nothing** in any stream the base covers, later ones included.
-  Another snapshot is a possible base for it only if every segment that covers can be
-  read. The narrower rule of #938 (a missing file alone is no suspicion) does not
-  apply here: this device may not know the lost version that makes a file suspicious.
+  A snapshot other than the pinned file is a possible base for it only if every segment
+  that covers can be read. The narrower rule of #938 (a missing file alone is no
+  suspicion) does not apply here: this device may not know the lost version that makes a
+  file suspicious.
 - The purge marks of the base are listed as on every join (§15.1).
 
-**The way out is a proof from the anchor.** The *anchor* of a scope is a valid
-snapshot (§15.1, its author still allowed to write it) that
+#### The anchor and the proof
+
+The *anchor* of a scope is a valid snapshot (§15.1, its author still allowed to write
+it) that
 
 - names ACL version **1**, and
 - has no frontier above 0, so it covers no segment.
@@ -309,17 +354,20 @@ to be believed for these.
 
 **Two anchors.** An honest club has one per scope, or several with the same content. If
 the device finds two with different content (compared like a replay), it cannot tell
-which one is true. Then **none** serves as the anchor, at a start either: there is no
-proof, a mark stays, and a security warning names the authors. Only a device that was an
-admin in version 1 and still is can cause this.
+which one is true. Then **none** serves as the anchor, and a security warning names the
+authors. The warning comes in **every** scope the device can read, marked or not, and
+also if the second one turns up after the start. It sets no mark by itself: a scope that
+rests on one of them stays as it is until the next rebuild. Only a device that was an
+admin in version 1 and still is can cause this, and it can sign any state already.
 
-The proof is one of two:
+**What counts as a proof:**
 
-1. the scope is **rebuilt from the anchor** with every segment after it up to the
-   positions of the device, in the transaction of that rebuild; or
+1. a **rebuild from the anchor** with every segment after it up to the floors and the
+   positions of the device, in the transaction of that rebuild. No rebuild does with
+   less (finding 15); or
 2. a **full replay from the anchor** up to the frontiers of the base the scope rests on
-   **now** (`sync_scopes`) yields exactly the state of that base. After a rebuild this is
-   no longer the one the scope started from.
+   **now** (`sync_scopes`) that yields exactly the state of that base. After a rebuild
+   this is no longer the one the scope started from.
 
 In both, every segment in between has to be read and judged. If one is missing, or its
 key is, or it names a version above the head, there is no proof. If the replay yields
@@ -330,6 +378,10 @@ locally"): a `created_at` without a field clock on both sides is not compared. S
 case 2 such a time may still come from T. We accept that: it is no proof of anything,
 and honest devices differ in it too.
 
+**A start from the anchor** proves nothing and needs no proof. What the device has then
+is the anchor and the segments it read and judged itself. If some up to a floor are
+missing, the scope is incomplete as ever, but not unverified.
+
 **Why this holds against the attack** (findings 11 to 13). The anchor holds what the
 club had before any fork. Whether a segment after it counts follows from its bytes, the
 selected chain and the committed key, and not from what a device knows about a fork
@@ -338,79 +390,88 @@ in it: a change that T lacks is applied from its segment, and a value that only 
 does not appear. By deleting files an attacker can only **prevent** the proof. Then the
 mark stays.
 
-**Nothing else removes it,** but for the pinned ordinary snapshot itself ("Not loaded"
-below). Not: that no lost version is known, that no void segment is found, that there is
-nothing to replay (`ReplayNotApplicable`), a rebuild from or an equal replay with any
-other base, however good it looks, a missing base, a restart, a new ACL version, a
-change of branch. Today `base_due` goes in more than one place, and none of them may
-touch the mark:
+Today `base_due` goes in more than one place, and none of them may touch the mark but as
+the table says:
 
 - `recheckBase` with its short cuts (findings 7 and 14), through `recheckBases`;
 - `revalidate`, which calls `settleBases` for all scopes once the check after a change
   of branch is done, with or without a rebuild;
 - every rebuild, which deletes the row of `sync_scopes` and writes a new one.
 
-**Which base the scope may use.** This is a second question, apart from the mark. The
-device records the type of the pinned file the first time it reads bytes with the pinned
-hash, also if it does not load them. Once that is known to be an unverified snapshot, the
-pinned entry counts as `kind: "streams"`: a base older than the pinned one is allowed,
-and the floors stay. Otherwise the device could never recover (finding 8).
+#### Which base the scope may use
 
-- **The anchor always comes first** for such a scope and for `kind: "streams"`. If it is
-  there with all segments, the device starts or rebuilds from it or proves its state by
-  it, also on the first sync. A scope that is marked for a replacement (below) is proven
-  or rebuilt by it in the same way. The device looks for the anchor again on every sync,
-  but repeats a failed replay only after a file, a key or the ACL has changed.
-- **Another base** by the ordinary rules is used only if the scope has to be rebuilt or
-  started anyway and the anchor does not serve: after a revocation, after a change of
-  branch, or when the snapshot is shown to be wrong. The scope is marked then too, or
-  stays so.
-- **Shown to be wrong** is here only what does not depend on known lost versions: a
-  replay from the anchor differs, or the snapshot covers an invalid segment or names a
-  void one as a position. A replay from any other S0 says nothing about an unverified
-  snapshot, neither for nor against it: that S0 may be T.
-- In this case, also before the first sync, there is **no security warning** against the
-  approving device, which had said that the state is unverified (finding 4). Any
-  other deviation of ADR 0005, section 7, warns as before.
+This is a second question, apart from the mark.
 
-**When the files come back.** The approving device does what §8.3 says already: it
+- **Pinned, ordinary or type not known:** ADR 0005, section 7, unchanged. If the pinned
+  file cannot be used, only a replacement at or beyond the floors may follow, never an
+  older one. So the anchor is no replacement there; it only ends a mark. The strict rule
+  alone is not enough (finding 13), hence the table.
+- **Pinned and known to be unverified:** the entry counts as `kind: "streams"`. A base
+  older than the pinned one is allowed, and the floors stay. Otherwise the device could
+  never recover (finding 8).
+
+For a scope known to be unverified and for `streams`, the order is:
+
+1. the **anchor**, if every segment up to the floors and the positions of the device is
+   there;
+2. at a start, the pinned file;
+3. at a start, the anchor also if the **last** segments up to a floor are missing, as
+   long as it is usable (§15.1: no gap below the newest segment present). The scope is
+   incomplete until they come. That T is there too changes nothing, also if T would reach
+   the floors;
+4. another base by the ordinary rules. At a start this is the case without an anchor, or
+   if a segment in the **middle** is missing, which makes the anchor unusable. At a
+   rebuild it is the case as soon as any segment of point 1 is missing;
+5. at a rebuild, the pinned file last (section 4).
+
+A base of point 4 or 5 is used only if the scope has to be started or rebuilt anyway:
+after a revocation, after a change of branch, or when its state is shown to be wrong.
+`replaceBases`, which takes any other base as soon as one is there, leaves a marked scope
+alone.
+
+In **every marked scope** the device looks for the anchor on each sync and tries the
+proof, whatever the reason of the mark. It repeats a failed replay only after a file, a
+key or the ACL has changed. Unless the pinned file is known to be unverified, it looks for
+that one too, and rebuilds the scope from it if it is an ordinary one that passes every
+check.
+
+**Shown to be wrong** is for an unverified snapshot only what does not depend on known
+lost versions: a replay from the anchor differs, or the snapshot covers an invalid
+segment or names a void one as a position. A replay from any other S0 says nothing about
+it, neither for nor against: that S0 may be T. In this case, also before the first sync,
+there is **no security warning** against the approving device, which had said that the
+state is unverified (finding 4). Any other deviation of ADR 0005, section 7, warns as
+before.
+
+**When the files come back,** the approving device does what §8.3 says already: it
 rebuilds without the unauthorised changes and keeps its own. The new device does the
 same as soon as the anchor and all segments are there. It can need more files than the
 approving one, since that one may also use a later snapshot from before a fork it knows.
-If the anchor does not come back, the new device stays marked (see "Honest clubs").
 
-**Not loaded, and not known to be unverified.** The pinned file is missing, other bytes
-lie at its path, or it is an ordinary snapshot that the device read but could not use.
-Then the strict rule of ADR 0005, section 7, applies as before: only a replacement at or
-beyond the floors, never an older one. That rule alone is not enough (finding 13), so the
-start is marked. The way out is the one above and, for this case only, a second one: the
-pinned file is there with the pinned hash, is an ordinary snapshot that passes every
-check, and the scope is rebuilt from it by ADR 0005. If it turns out to be an unverified
-one, the mark stays, with the reason "handover". After a start with `kind: "streams"`
-only the anchor helps.
+### 6. An admin device with a marked scope
 
-### 6. An admin device that started this way
-
-It may use the same way, with the same conditions and a new consent for each new
-device. Otherwise the club would depend on one device again. It cannot always tell
-which devices are in doubt; section 2 says what it shows then. The new snapshot is
-marked like the first. So a state may pass through several hands, and the mark goes
-with it every time. Every device in such a chain has the same way out, and none needs
-to know what the one before it knew.
+It may hand the scope over in the same way, with the same conditions and a new consent
+for each new device. Otherwise the club would depend on one device again. It cannot
+always tell which devices are in doubt; section 2 says what it shows then. The new
+snapshot has the type of section 4 like the first. So a state may pass through several
+hands, and the statement goes with it every time. Every device in such a chain has the
+same way out, and none needs to know what the one before it knew.
 
 ### 7. Compaction (#341)
 
 - An unverified snapshot is never the base C and never S0 of a compaction.
-- A device whose base is unverified or due deletes nothing in that scope.
-- It is kept like a valid one while it is newer than C, and its frontiers go into
-  `L[d]`. A join may still need it and the segments after it (ADR 0010, section 4).
+- A device whose base is marked or due deletes nothing in that scope.
+- An unverified snapshot is kept like a valid one while it is newer than C, and its
+  frontiers go into `L[d]`. A join may still need it and the segments after it
+  (ADR 0010, section 4).
 - The way out has to work before compaction does: #945 to #947 come before #341.
 
 **Open for #341:** an admin device that is not affected may delete segments that an
 affected one would need. For a **marked** scope the first compaction is final, as it
-deletes the anchor: afterwards only a new invitation helps. The anchor is not kept for
-this, since erased values have to leave the folder. The addendum to ADR 0004 has to say
-so, and how a device whose base is only due recovers.
+deletes the anchor: afterwards only a new invitation helps, or the pinned file if that is
+an ordinary one. The anchor is not kept for this, since erased values have to leave the
+folder. The addendum to ADR 0004 has to say so, and how a device whose base is only due
+recovers.
 
 ### 8. What it does not cover
 
@@ -429,19 +490,24 @@ so, and how a device whose base is only due recovers.
 - **Devices admitted before this ADR.** If an older app version handed such a state
   on, it carries no mark. Migration 65 makes the base due on a device that knows a
   lost version (§8.3). One that knows none cannot notice.
-- **An unmarked admin device that does not know the lost version at all** (§8.3,
-  "Limits"; #753). It cannot see that anything is in doubt, and its approval is an
-  ordinary one. This is an existing limit of snapshots in general. A scope that is
-  marked under this ADR is not concerned: the mark is set and removed without regard to
-  known lost versions, on the device that received the state and on every further one.
-- **Scopes that no checkpoint names:** those a device gains later by a change of its role
-  (ADR 0005, section 6), and all scopes of a fresh device with the recovery kit. They
-  start by the ordinary rules from the oldest valid snapshot, without this question and
-  without a mark. If the anchor is gone, that may be T. This is the same limit, and we
-  keep it on purpose: no admin said what these scopes should start from, so only the
-  anchor could spare them the mark. After a compaction, or once the founding device is no
-  admin any more, every such start would be marked for good, and after a recovery no other
-  admin device would be there to invite the device again.
+- **Scopes that carry no mark by the table, and a device that does not know the lost
+  version** (§8.3, "Limits"; #753). It cannot see that anything is in doubt. It may take T
+  for good, and its approvals are ordinary ones. This is the existing limit of snapshots
+  in general. A device it approves gets an ordinary pinned file, and no mark either. In
+  this ADR the limit remains in two places:
+  - **A scope with an ordinary pinned file that had reached all its floors** and is
+    rebuilt from another base. This is the situation of every device that joined with a
+    checkpoint so far.
+  - **Scopes that no checkpoint names:** those a device gains later by a change of its
+    role (ADR 0005, section 6), and all scopes of a fresh device with the recovery kit,
+    of the founding device and of devices from before the checkpoint. They start and are
+    rebuilt by the ordinary rules. We keep that on purpose: no admin said what
+    they should start from, so only the anchor could spare them the mark. After a
+    compaction, or once the founding device is no admin any more, every such start would
+    be marked for good, and after a recovery no other admin device would be there to
+    invite the device again. So the app names the recovery kit only under the condition
+    of section 2, and warns before a role is extended to a scope whose base is due or
+    marked on the device that does it.
 
 ## What a new device may receive
 
@@ -478,13 +544,19 @@ It may also be completely correct. The app cannot tell, and says that.
 - **The price is lasting.** If the files never come back and every admin device is
   affected, each approval asks again, no ordinary snapshot of the scope is written,
   and it is not compacted. Erased values then stay in the folder, encrypted.
-- **Ordinary joins pay too,** without any fork: if the pinned snapshot cannot be loaded
-  and a replacement takes its place, or if nothing was pinned because the folder held no
-  valid snapshot at the approval. The first takes a vanished file, or an author removed
-  between approval and first sync; the second mostly the time between the removal of the
-  only author and the next snapshot. Both are rare, and with the anchor and all segments
-  there the mark goes by itself. Otherwise the device carries it until the pinned file is
-  back, or until it is invited again, now with a valid snapshot to pin.
+- **Ordinary joins pay too,** without any fork, if the pinned snapshot cannot be used and
+  a replacement takes its place, at the start or in a rebuild before all floors were
+  reached. That takes a vanished file, or an author removed between approval and first
+  sync, and is rare. With the anchor and all segments there the mark goes by itself.
+  Otherwise the device carries it until the pinned file is back and usable, with the
+  segments after it, or until it is invited again. A right to read that is taken away and given back costs nothing.
+- **Joins with `kind: "streams"` mostly pay for good.** Nothing was pinned because the
+  folder held no valid snapshot at the approval, so no valid anchor either. Unless that
+  one comes back or its author becomes an admin again, only a new invitation helps, once
+  there is a valid snapshot to pin. The same can hit a device that joined this way before
+  the update, at its next rebuild. This is the time between the removal of the only
+  author and the next snapshot. To make it rarer still, the approval first tries to
+  write a snapshot itself (#943, #945).
 - **What the strict way out costs.** Nothing, if the files come back with the first
   snapshot of the club and its author is still an admin device. Otherwise the new device
   stays marked although nothing may be wrong, also if the approving device could clear
@@ -504,7 +576,7 @@ It may also be completely correct. The app cannot tell, and says that.
 | Old app is | What happens |
 |---|---|
 | a member, any role | It ignores the unverified snapshot and syncs as before. Nobody is stopped. |
-| the new device | The join succeeds, but it refuses the pinned snapshot: nothing of the scope is loaded, it is incomplete, with a security warning. After the update it starts, marked. But if a replacement of ADR 0005, section 7, turns up before the update, it starts from that **without a mark**, and the update sets none later. The same holds for a start with `kind: "streams"`. |
+| the new device | The join succeeds, but it refuses the pinned snapshot: nothing of the scope is loaded, it is incomplete, with a security warning. After the update it starts by the table. But if a replacement of ADR 0005, section 7, turns up before the update, it starts from that **without a mark**. The same holds for a start with `kind: "streams"`. The update sets none, only a later rebuild does by the table. |
 | the recovery kit on a fresh device | Does not start from it. The same holds for new apps. |
 | an admin device that is not affected | It approves from its own state, which is the better way anyway. |
 | an **affected** admin device | It does not know this ADR. A version without #938 and #939 may hand on the same state **without a question and without a mark**. Nothing in the folder can prevent that. |
@@ -522,22 +594,27 @@ approving device cannot see the version of the new one.
 
 ## Threats
 
+*The table* is the one of section 5. None of its answers depends on known lost versions.
+
 | Attempt | Result |
 |---|---|
 | Delete files until all admin devices are affected | Causes the question, which a person decides. It cannot cause a handover. |
-| Delete the files of the lost ACL version too, so that the new device suspects nothing | What the scope starts from sets the mark, and only a proof from the anchor ends it. Neither asks for known lost versions. |
-| Leave T, all segments and no first snapshot in the folder, so that the new device rebuilds from T or takes it for S0 | T is no anchor. The mark stays, whether the device uses T or not. |
-| Delete the unverified snapshot before the new device has read it, so that T replaces it | T has to reach every floor and not be older than the pinned one. If it does, the scope starts marked. |
-| Let the new device read the unverified snapshot but not load it, for example since its author is removed, so that it starts from T | The scope starts marked: T is neither the pinned file nor the anchor. |
-| Delete all snapshots before an approval, so that nothing is pinned, and put T back afterwards | The same. |
-| Delete the first snapshot and wait for a change of role or a recovery on a fresh device | Works, if T is valid by the ordinary rules and the device does not know the lost version. Limit of section 8, as today. |
+| Delete the files of the lost ACL version too, so that the new device suspects nothing | Changes nothing in the table. |
+| Leave T, all segments and no first snapshot in the folder, so that the new device rebuilds from T or takes it for S0 | T is no anchor. The scope stays marked, whether the device uses T or not. |
+| Delete the unverified snapshot before the new device has read it, so that T replaces it | T has to reach every floor and not be older than the pinned one. If it does, the scope is marked, also in every later rebuild from T: the type stays unknown. |
+| Let the new device read the unverified snapshot but not load it, for example since its author is removed, so that it starts from T | Marked. |
+| Delete all snapshots before an approval, so that nothing is pinned, and put T back afterwards | Marked. |
+| Hold back the last segments, so that the device starts from the anchor or the pinned ordinary snapshot, and cause a rebuild from T later, for example by a revocation | Marked, as the scope had never reached all floors. |
+| Let the device prove its state, then delete the anchor and wait for a rebuild from T | Marked again after a handover or with `streams`. With an ordinary pinned file see the next row. |
+| Delete the pinned ordinary snapshot of a device that has reached its floors, and wait for a rebuild | Works, if T is valid by the ordinary rules, reaches every position of the device, and the device does not know the lost version. Limit of section 8, as today. |
+| Delete the first snapshot and wait for a change of role or a recovery on a fresh device | The same limit. |
 | Delete the first snapshot for good | The mark of a handover can never go on the device. It costs a new invitation, not a check. |
-| Put a forged anchor there | It needs the key of a device that is an admin in version 1 and now. Such a device can sign any state already (§15.1). Beside the true one it proves nothing and causes a warning. |
-| Remove the mark, or add it to an ordinary snapshot | Breaks signature and hash. |
+| Put a forged anchor there | It needs the key of a device that is an admin in version 1 and now. Such a device can sign any state already (§15.1). Beside the true one it proves nothing and causes a warning on every device that can read the scope. |
+| Change the type of a snapshot | Breaks signature and hash. |
 | Point other devices to the unverified snapshot | It counts only for the device whose checkpoint pins it. |
 | Get a consent used for another device or after files changed | The state ID differs; nothing is written. |
 | Delete more files after the consent | The same, as long as no checkpoint is stored. After that the handed-over state is fixed by its hash. |
-| A manipulated approving admin leaves the mark out | Possible, and no new power: an admin with `rw` can sign any state already (§15.1). |
+| A manipulated approving admin writes the state as an ordinary snapshot | Possible, and no new power: an admin with `rw` can sign any state already (§15.1). |
 | The device that lost its rights wants its changes to live on | It can gain: after a consent they reach one more device. That is the **accepted risk** of this ADR. It stays visible, per device, and ends when the anchor and all segments are back. |
 
 **Metadata.** Anybody who can read the folder sees from the header type that a handover
@@ -551,13 +628,12 @@ itself already.
 
 - The club can admit devices again in every case of section 1, also without any
   snapshot that can be checked.
-- No state becomes verified by a decision. A scope of the checkpoint starts marked unless
-  it starts from the pinned ordinary snapshot or from the anchor. The mark goes only by a
-  proof from the anchor, or with the pinned ordinary snapshot itself.
+- No state becomes verified by a decision. The table of section 5 alone says when a scope
+  is marked and when that ends.
 - After the first compaction (#341), or without the first snapshot, a marked device can
   only be invited again, unless a pinned ordinary snapshot comes back.
-- New code in sensitive places: a second snapshot type, a local column and its
-  migration, the replay from the anchor, the rule for `streams` in a rebuild, and the
+- New code in sensitive places: a second snapshot type, local columns and their
+  migration, the replay from the anchor, the order of bases in section 5, and the
   consent in the approval. #945 gets the `security-reviewer`.
 - Each handover writes one more full snapshot per concerned scope. A marked device may
   have to replay the whole history of the scope.
@@ -565,8 +641,9 @@ itself already.
   floors; that both devices lose the unauthorised change and keep their own once the
   anchor and all segments are back, also if the new one does not know the lost version
   and if a floor names the void segment; that the replay from the anchor yields an honest
-  state exactly; and that an app from before this ADR behaves as in the table above over
-  a whole join, not only for the single checks of finding 5.
+  state exactly; that findings 15 to 17, which were only read, hold; and that an app from
+  before this ADR behaves as in the table above over a whole join, not only for the
+  single checks of finding 5.
 
 ### Changes to other documents
 
@@ -576,54 +653,80 @@ This ADR changes no other rule text, as nothing of it is built. §8.3, §8.4, §
 
 ### The issues that follow
 
-- **#943:** a scope whose base is in doubt must not be approved with
-  `kind: "streams"` (finding 6). Checking the files from segment 1 on does not catch
-  it if they are all there.
-- **#945:** the type of section 4, the mark and the proof from the anchor, `streams`
-  for a rebuild, no false warning, consent and snapshot file stored together before the
-  ACL version, and the tests with an older app. "Complete" there means "all floors
+- **#943:**
+  - A scope whose base is in doubt must not be approved with `kind: "streams"`
+    (finding 6). Checking the files from segment 1 on does not catch it if they are all
+    there.
+  - An admin device does not pass on a scope in which it has not reached all floors
+    itself, also not with a snapshot of another device, which `pinNewest` would take.
+  - Before it names `kind: "streams"`, the approval tries to write a snapshot itself
+    (`writeToPin`). Whichever of #943 and #945 comes first does this.
+- **#945:** the type of section 4; the mark, the record that all floors were reached and
+  the type of the pinned file as local state that outlasts a rebuild and a restore; the
+  table, applied in one place for every start and every rebuild; the anchor, the proof and
+  the order of bases; no false warning; consent and snapshot file stored together before
+  the ACL version; and the tests with an older app. "Complete" there means "all floors
   reached"; the status says *not verified*. It also needs #939, which changes the same
-  check. Tests it needs beyond the issue:
-  - the new device does not know the lost branch, all segments are there, the first
-    snapshot is gone, and T is in the folder: once with a **change missing** in T, once
+  check. Tests it needs beyond the issue; unless they say otherwise, T is in the folder,
+  the anchor is not, and the device does not know the lost branch:
+  - **every cell of the table**, and the cases listed under "anything else", among them a
+    backup from before and one from after the start of the scope, and a right to read that
+    is taken away and given back, before and after the start;
+  - the anchor is gone, all segments are there: once with a **change missing** in T, once
     with a **value made up** as in #944 (findings 11 and 12). The mark stays over more
-    syncs, a restart and a rebuild for a revocation, and an approval asks;
-  - then the first snapshot comes back: the mark goes, and the state is right;
-  - a marked device **leaves a branch of the ACL**, with and without a rebuild: the mark
-    stays (`revalidate`, `settleBases`);
-  - a base without frontiers that names a later version is no anchor (finding 14);
-  - every row of the table "When a scope is marked" (section 5). In the next four, T is
-    in the folder, the anchor is not, and the device does not know the lost branch:
-  - the pinned snapshot is gone before the first sync (finding 13): starts from T, marked.
-    It comes back as an ordinary one: the mark goes. As an unverified one: it stays;
+    syncs, a restart and a rebuild for a revocation, and an approval asks. Then the
+    anchor comes back: the mark goes, and the state is right;
+  - **start from the anchor with the end of a stream missing, then a revocation with a
+    rebuild**, with `streams` and with an unverified pinned file. Without the anchor the
+    scope rests on T, marked. With the anchor but still without the segments too. With
+    both it is rebuilt from the anchor, not marked;
+  - the same **with an ordinary pinned file** as the start. If that file or the missing
+    segments are gone at the rebuild: T, marked. The mark goes once the segments are
+    there with the anchor or with the pinned file. If all of it is there at the rebuild:
+    rebuilt from the pinned file, not marked;
+  - a scope with an ordinary pinned file **had reached all floors**, and a revocation
+    lowers one of them and causes a rebuild from another base in the same sync: no mark
+    (finding 16);
+  - the **proof was given, the anchor is gone, rebuild from T**: marked again after a
+    handover, with `streams`, and if the pinned file was never read; as before with an
+    ordinary one;
+  - an anchor with a gap, at a start, for `streams`: if the **last** segments are missing,
+    the scope starts from the anchor, incomplete and not marked. If one in the **middle**
+    is missing, it starts from T, marked;
+  - the pinned file is gone before the first sync (finding 13) and comes back later: as an
+    ordinary one the mark goes, as an unverified one it stays;
   - a pinned ordinary snapshot was read but not loaded (author removed, later cutoff):
     starts from T, marked;
   - the author of the unverified snapshot is revoked. Before the first sync, after the
-    file was read: **starts from T, marked**, no security warning. After it: data and mark
+    file was read: starts from T, marked, **no security warning**. After it: data and mark
     stay;
   - the unverified snapshot is **shown to be wrong before the first sync** (it covers an
-    invalid segment, or names a void one as a position): starts from T, marked. With the
-    anchor and all segments there: starts from the anchor, unmarked;
-  - `kind: "streams"`: from T marked, from the anchor unmarked, also with a segment missing;
-  - two anchors with different content: the mark stays, and there is a warning;
+    invalid segment, or names a void one as a position): starts from T, marked, no
+    security warning. With the anchor and all segments there: from the anchor, not marked;
+  - a marked device **leaves a branch of the ACL**, with and without a rebuild: the mark
+    stays (`revalidate`, `settleBases`);
+  - a base without frontiers that names a later version is no anchor (finding 14);
+  - two anchors with different content: neither serves, and there is a warning, also in a
+    scope that is not marked and if the second one comes after the start;
   - a scope rebuilt from another base is compared by that base, not by the first one;
-  - a restore of a backup from before the start of the scope, and of one from after it;
-  - a change of role and a recovery on a fresh device start unmarked (the limit);
   - a new admin device writes no ordinary snapshot and approves nobody without a new
     consent (finding 2), and the same one further on in the chain;
-  - a resumed approval takes the same file, or a new one if that does not serve any more.
+  - a resumed approval takes the same file, or a new one if that does not serve any more;
+  - an existing database is updated: nothing is marked by that.
 - **#946:** the answer also names role and person of the new device and known void
   segments, and says if the list of devices could not be narrowed down or is empty. The
-  status tells the two reasons of a mark apart (section 5).
+  status tells the two reasons of a mark apart (section 5). Before a role is extended, the
+  API says for which new scopes the base is due or marked on this device (section 8).
 - **#947:** shows the role, and "any device" for an empty list. It also says to bring
   back the **first snapshot of the club** together with the segments, that the new device
   needs the current version, what to look at afterwards, and that a device that stays
   marked can be revoked and invited again. It names the recovery kit as a way only while
   that first snapshot **and every segment after it** are there. The text for the reason
-  "another base" must not speak of a handover: nobody consented to anything there.
+  "another base" must not speak of a handover: nobody consented to anything there. It
+  shows the warning of #946 when a role is extended.
 - **#944:** brings the third reason of section 1. #945 does not have to wait for it: the
-  way out of section 5 does not depend on it. The one that is merged second adds the
-  reason to the approval and a test for it. Both belong in the same release. #944 also
+  table and the proof of section 5 do not depend on it. The one that is merged second adds
+  the reason to the approval and a test for it. Both belong in the same release. #944 also
   has to look at a base without frontiers, which passes unread today (finding 14).
 
 ## Alternatives considered
@@ -635,11 +738,11 @@ This ADR changes no other rule text, as nothing of it is built. §8.3, §8.4, §
 | Clear `base_due` on request | One click would make the state verified for good: for snapshots, for all later approvals, and for compaction, which would then delete the evidence. Nothing would be corrected when the files come back. |
 | Start a new club | Gives up history, devices, keys and the recovery kit, and the app has no guided way for it. The state taken along would be just as unverified, but nobody could see it any more. It remains for the cases of section 8. |
 | Let the new device find out by itself (`unproven` as today) | Fails without the files of the lost version, and does not stop snapshots and approvals (findings 1 and 2). |
-| Let the mark go with any base the ordinary rules accept | What they accept depends on known lost versions. T would pass on a device that knows none (findings 11 and 12). The first version of this ADR had this hole. |
+| Let the mark go with any base the ordinary rules accept | What they accept depends on known lost versions. T would pass on a device that knows none (findings 11 and 12). |
 | Carry the approving device's knowledge of the fork along, signed, and decide with it | It can be incomplete: that device may have joined late, know only one of several lost versions (§8.3 keeps one per number), or have got its own state by a handover. Nobody could tell. A proof must not rest on it, and the proof from the anchor does not need it. As a mere hint it would add a format and nothing else. |
 | Take any snapshot without frontiers for the anchor | It may come from a lost branch and hold made-up values (finding 14). |
-| Mark a scope only in listed cases (the unverified snapshot is loaded, or the pinned one was never read) | The second version of this ADR did. A case between them was open: read, but never loaded. |
-| Mark every start that is not from the anchor, also without a checkpoint | Would mark every scope gained later and every recovery for good once the anchor is compacted or its author gone (section 8). |
+| Mark a scope only in listed cases, or only at its start | Earlier versions of this ADR did. Each list had a gap: a pinned file that was read but never loaded, then a rebuild before the floors were reached. |
+| Mark every base that is not the anchor, also without a checkpoint or after the floors were reached | Would mark every scope gained later, every recovery, and every device at the first rebuild after its pinned file was compacted, for good once the anchor is gone (section 8). |
 | No start at all if the pinned snapshot cannot be loaded | Safe too, but it would take the replacement of ADR 0005, section 7, from every ordinary join. The mark keeps that and is just as safe. |
 | A new field in the checkpoint (version 2) | Only the new device reads it. The snapshot in the folder would look ordinary to all others. An older app on the new device would fail the join for good (finding 9). |
 | A flag in the ordinary snapshot header | Old apps refuse it as well. But in our own code one forgotten check would make it a good snapshot. |

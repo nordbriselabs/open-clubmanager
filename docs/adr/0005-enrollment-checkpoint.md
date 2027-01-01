@@ -9,11 +9,11 @@
 - **Builds on:** [ADR 0001](0001-collaboration-and-sync-architecture.md),
   [ADR 0002](0002-documents-and-attachments.md),
   [ADR 0004](0004-erasure-snapshots-and-compaction.md)
-- **Exception to sections 2, 6 and 7:** a state that cannot be checked, handed
-  over knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md)).
-  Its section 5 also marks every scope of the checkpoint as not verified that
-  starts from anything but the pinned ordinary snapshot or the first snapshot of
-  the club, so also from a replacement or with `kind: "streams"`
+- **Exception to sections 2, 6 and 7, addition to section 8:** a state that cannot
+  be checked, handed over knowingly
+  ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md)). The table in its
+  section 5 says which scopes of any checkpoint are marked as not verified, also
+  after a start from a replacement or with `kind: "streams"`, and after a rebuild
 
 ## Context
 
