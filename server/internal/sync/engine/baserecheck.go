@@ -9,6 +9,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 )
 
 // An app version without the rule for snapshots that lack changes (mayOmit) may
@@ -16,11 +17,11 @@ import (
 // sync_scopes.base_due on a device that knows such a branch, whether it followed it
 // or not, and so does a restore. The next sync looks at the base of each scope:
 //
-//   - It lacks nothing: the mark goes.
-//   - It is shown to lack changes: revalidate rebuilds the scope, or keeps it
-//     pending while there is no other base (recheckBases).
+//   - It lacks nothing and holds nothing that does not count: the mark goes.
+//   - It is shown to lack changes, or to hold such effects: revalidate rebuilds the
+//     scope, or keeps it pending while there is no other base (recheckBases).
 //   - Neither can be shown, for example because a file is gone: that is no sign of a
-//     lack, and anybody with access to the folder can cause it. The scope goes on
+//     fault, and anybody with access to the folder can cause it. The scope goes on
 //     receiving, is reported incomplete and keeps the mark. It is rebuilt only if
 //     another base is there (replaceBases).
 //
@@ -63,8 +64,8 @@ func DueBaseScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 // for another reason, which takes a new base anyway. What this check left there
 // before is found anew, but a lack once shown stays until the base is fine or
 // replaced. A scope that waited only for members.core waits no longer once that does
-// not. from is lostBranches.from.
-func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, from uint64, stored map[db.Scope]rebuildCause) error {
+// not.
+func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, lost lostBranches, stored map[db.Scope]rebuildCause) error {
 	due, err := DueBaseScopes(ctx, e.DB)
 	if err != nil {
 		return err
@@ -78,7 +79,7 @@ func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, from ui
 		if !slices.Contains(due, s) || (waits && !mine(s)) {
 			continue
 		}
-		verdict, cause, err := e.recheckBase(ctx, chain, from, s)
+		verdict, cause, err := e.recheckBase(ctx, chain, lost, s)
 		if err != nil {
 			return err
 		}
@@ -111,19 +112,19 @@ func (e *Engine) recheckBases(ctx context.Context, chain []*acl.Version, from ui
 // recheckBase checks the base of scope s. cause is set for baseLacks. The author
 // of the base may have lost the right to write it since: that says nothing about
 // its content.
-func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, from uint64, s db.Scope) (baseVerdict, *rebuildCause, error) {
+func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost lostBranches, s db.Scope) (baseVerdict, *rebuildCause, error) {
 	own, err := e.ownBase(ctx, s)
 	if err != nil {
 		return baseUnknown, nil, err
 	}
-	if from == 0 || own == nil || own.coversNothing() {
+	if lost.from == 0 || own == nil || own.coversNothing() {
 		return baseFine, nil, nil
 	}
 	f, cause, err := e.baseFile(ctx, s)
 	if err != nil || f == nil {
 		return baseUnknown, nil, err
 	}
-	if f.hdr.ACLVersion < from {
+	if f.hdr.ACLVersion < lost.from {
 		return baseFine, nil, nil // from before the fork
 	}
 	cv, err := e.coveredVoids(ctx, chain, f.hdr, true)
@@ -133,11 +134,9 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, from uin
 	if cv.invalid {
 		return baseLacks, cause, nil
 	}
-	omits, err := e.mayOmit(ctx, chain, f.hdr, cv)
-	if err != nil {
+	if suspect, err := e.suspectBase(ctx, chain, lost, f.hdr, own.hash, cv); err != nil {
 		return baseUnknown, nil, err
-	}
-	if len(omits) == 0 {
+	} else if !suspect {
 		return baseFine, nil, nil
 	}
 	b, _, err := e.examineSnapshot(ctx, chain, f.en, f.raw, snapUse{own: own})
@@ -155,6 +154,52 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, from uin
 		return baseLacks, cause, nil
 	}
 	return baseUnknown, nil, nil
+}
+
+// suspectBase reports whether the base with header h and the given complete-file
+// hash needs a proof by replay to pass. It may lack changes that count (mayOmit), or
+// hold effects of a covered segment that does not count: one known to be void (cv,
+// the result of coveredVoids) or recorded as invalid, or one that cannot be read and
+// may be either (mayHoldVoid). A missing file alone is no reason, and neither is one
+// of the own stream once that was settled: its void segments are recorded then.
+func (e *Engine) suspectBase(ctx context.Context, chain []*acl.Version, lost lostBranches, h *segment.SnapshotHeader, hash string, cv voidCover) (bool, error) {
+	if len(cv.lowest) > 0 {
+		return true, nil
+	}
+	if invalid, err := e.coversInvalid(ctx, h, hash, cv); err != nil || invalid {
+		return invalid, err
+	}
+	if omits, err := e.mayOmit(ctx, chain, h, cv); err != nil || len(omits) > 0 {
+		return len(omits) > 0, err
+	}
+	doubted, err := e.mayHoldVoid(ctx, chain, lost.from, h, cv.unread)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range doubted {
+		if d != e.self() {
+			return true, nil // its position comes from the base itself
+		}
+		if ok, err := e.verifiedPosition(ctx, chain, lost, h.Scope, d, h.Streams[d]); err != nil || !ok {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// staysDue reports whether scope s still has to be checked once it is rebuilt from
+// b: that is the base it started from already, which is due and does not pass.
+func (e *Engine) staysDue(ctx context.Context, chain []*acl.Version, s db.Scope, b *base) (bool, error) {
+	own, err := e.ownBase(ctx, s)
+	if err != nil || own == nil || !own.due || own.hash != b.hash {
+		return false, err
+	}
+	lost, err := e.lostBranches(ctx, chain)
+	if err != nil {
+		return false, err
+	}
+	verdict, _, err := e.recheckBase(ctx, chain, lost, s)
+	return verdict != baseFine, err
 }
 
 // coversNothing reports whether the base is known to cover no segment, like the
