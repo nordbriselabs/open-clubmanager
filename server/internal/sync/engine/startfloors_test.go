@@ -9,6 +9,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/checkpoint"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -172,6 +173,25 @@ func TestStartFloorsRecorded(t *testing.T) {
 	c.x.wantNotApproved(c.mem, ErrSnapshotGap)
 	if after := c.x.startFloors(); after != before {
 		t.Errorf("recorded by a refused approval: %s, before %s", after, before)
+	}
+}
+
+// At the same seq the hash of the snapshot a new device starts from counts, and a higher
+// floor stays.
+func TestStartFloorsAtSnapshot(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64, hash string) segment.Frontier { return segment.Frontier{Seq: seq, Hash: &hash} }
+	f := startFloors{pos: map[string]segment.Frontier{}, by: map[string]string{}}
+	f.raise(map[string]segment.Frontier{"same": at(3, "x"), "other hash": at(3, "x"), "higher": at(5, "x"), "lower": at(2, "x")}, "earlier")
+	f.raiseTo(&segment.SnapshotHeader{DeviceID: "now", Streams: map[string]segment.Frontier{
+		"same": at(3, "x"), "other hash": at(3, "y"), "higher": at(4, "y"), "lower": at(3, "y"), "new": at(1, "y")}})
+	for d, want := range map[string]struct {
+		seq      uint64
+		hash, by string
+	}{"same": {3, "x", "earlier"}, "other hash": {3, "y", "now"}, "higher": {5, "x", "earlier"}, "lower": {3, "y", "now"}, "new": {1, "y", "now"}} {
+		if got := f.pos[d]; got.Seq != want.seq || frontierHash(got) != want.hash || f.by[d] != want.by {
+			t.Errorf("%s: %d %s by %s, want %+v", d, got.Seq, frontierHash(got), f.by[d], want)
+		}
 	}
 }
 
