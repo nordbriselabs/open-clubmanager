@@ -1157,10 +1157,10 @@ admin MUST provide an authenticated checkpoint containing `club_id`,
 `root_sign_pub`, the ACL version that admits the device and its full hash,
 plus for each scope the device can read either the path and complete-file
 SHA-256 hash of the newest valid snapshot of the scope (`kind: "snapshot"`)
-or, if the folder holds no valid snapshot of the scope, no snapshot
-(`kind: "streams"`). In both cases it names per stream a position (`seq`
-and complete-file hash; sequence `0` has a `null` hash): the admin's own
-verified position at approval, or, with a pinned snapshot, the higher of
+or, if the folder holds no valid snapshot of the scope and the admin's device
+cannot write one, no snapshot (`kind: "streams"`). In both cases it names per
+stream a position (`seq` and complete-file hash; sequence `0` has a `null`
+hash): the admin's own verified position at approval, or, with a pinned snapshot, the higher of
 that position and the snapshot's header frontier, because the snapshot may
 come from another admin device the approving admin is behind. If the
 admin's verified chain names the header's `seq` with a different hash,
@@ -1183,6 +1183,43 @@ that runs further ahead than the maximum drift), approval
 fails before the ACL version is written and names the scope. A snapshot that
 contradicts a position the admin verified still stops the approval, also behind
 one that is not checkable.
+
+**Reachable start.** *(Added with #943, without a new format or protocol version:
+it changes only when an admin device approves and which snapshot it pins.)* The new
+device reads each stream file by file from what is pinned. One missing file would
+hold it for ever, in the access list already and never complete. So the admin device
+names a start only if the new device can reach every floor from it:
+
+- For each stream whose floor lies beyond the header frontier of the snapshot, every
+  segment file after that frontier up to the floor is in the folder. The stream of a
+  revoked device needs every file up to its cutoff, also if the floor lies before
+  that ([§13.2](#132-verification) rule 6). Files no floor needs do not count: void
+  segments behind the last one that counts, and files beyond a cutoff. A void segment
+  before the floor does count, since the hash chain runs through it. The device lists
+  the folder for this and reads no file, so it does not notice a file that is there but
+  damaged.
+- If one is missing, the device writes and uploads a snapshot of its own first and
+  pins that, by the conditions above. The HLC of the new one lies behind the one it
+  replaces. **The floors are never lowered for this:** they stay at least at the header
+  frontiers of the replaced snapshot. If the files up to those are missing as well, the
+  new one would not help, and the approval fails.
+- With no valid snapshot in the folder the device writes one too. It names
+  `kind: "streams"` only if it cannot, if all files from segment 1 up to the floors are
+  there, and if the base of the scope is not due to be checked
+  ([§8.3](#83-concurrent-acl-edits)).
+- A device that has not reached every floor of its own checkpoint in a scope approves
+  nobody who may read it, whoever wrote the newest snapshot.
+
+If no such start is found, the approval fails before the ACL version is written and
+names the scope. The error is `SNAPSHOT_GAP` with the first missing file, or
+`SCOPE_NOT_STARTED` if the base or an own floor is the reason. The device checks all
+scopes, also whether it could write a snapshot, before it writes one for any of them, so
+an approval refused for this writes none. The ways out are to bring the file back, or to approve
+with another admin device. If an approval was interrupted after its ACL version was
+written, the same rule holds when it goes on: as long as it finds no start, every sync
+reports the reason, no checkpoint is written, and the new device waits. It goes on once
+the file is back or the device can write a snapshot; the admin may also revoke the new
+device. A checkpoint that is stored already is uploaded unchanged.
 
 The checkpoint is a signed JSON body, framed like a segment, encrypted with
 age to the joining device only and written to

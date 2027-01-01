@@ -415,7 +415,7 @@ func TestNothingWrittenWithKeyOfOtherBranch(t *testing.T) {
 	a.sync()
 	before = a.sending()
 	defer a.eng.withKeys()()
-	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, other, nil, true); err != nil || wrote || a.sending() != before {
+	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, other, nil, snapWrite{again: true}); err != nil || wrote || a.sending() != before {
 		t.Errorf("snapshot written: %v, %v", wrote, err)
 	}
 	// Only the key kept it from being written: the same call with the right one
@@ -424,7 +424,7 @@ func TestNothingWrittenWithKeyOfOtherBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, right, nil, true); err != nil || !wrote {
+	if wrote, err := a.eng.writePeriodic(ctx, a.club.Chain(), core, right, nil, snapWrite{again: true}); err != nil || !wrote {
 		t.Errorf("no snapshot with the right key: %v, %v", wrote, err)
 	}
 }

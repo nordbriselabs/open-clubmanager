@@ -130,7 +130,7 @@ func (e *Engine) periodicSnapshots(ctx context.Context, chain []*acl.Version, re
 		if err != nil {
 			return err
 		}
-		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, owed)
+		wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: owed})
 		if err != nil {
 			return err
 		}
@@ -180,17 +180,19 @@ func (e *Engine) snapshotKey(ctx context.Context, chain []*acl.Version, s db.Sco
 // which compaction may delete what a newer one covers (ADR 0010, section 4).
 const maxOwnPinAge = 30 * 24 * time.Hour
 
-// writeToPin writes and uploads a snapshot of scope s for an approval while
-// newer ones of others cannot be checked. It returns false when this device
-// cannot vouch for its state of the scope now (settledState) or may not write
-// a snapshot of it, or when its HLC runs so far ahead of its wall clock that
-// pinNewest would not take the snapshot.
-func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
+// writeToPin writes and uploads a snapshot of scope s for an approval that
+// cannot pin one of those in the folder (pinNewest). It lies behind the HLC
+// after, if that is not "". It returns false when this device cannot vouch for
+// its state of the scope now (settledState) or may not write a snapshot of it,
+// or when its HLC, or after, runs so far ahead of its wall clock that pinNewest
+// would not take the snapshot. With dry set it writes nothing, and returns
+// whether every check before that passes.
+func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scope, after string, dry bool) (bool, error) {
 	var clock string
 	if err := e.DB.QueryRowContext(ctx, `SELECT hlc FROM sync_device WHERE id = 1`).Scan(&clock); err != nil {
 		return false, err
 	}
-	if ts, err := hlc.Parse(clock); err != nil || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
+	if ts, err := hlc.Parse(max(clock, after)); err != nil || ts.Time().After(e.Now().Add(hlc.MaxDrift)) {
 		return false, err
 	}
 	open, err := UnreachedFloorScopes(ctx, e.DB)
@@ -210,8 +212,8 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 	if err != nil || settled == nil {
 		return false, err
 	}
-	if wrote, err := e.writePeriodic(ctx, chain, s, key, settled, true); err != nil || !wrote {
-		return false, err
+	if wrote, err := e.writePeriodic(ctx, chain, s, key, settled, snapWrite{again: true, after: after, dry: dry}); err != nil || !wrote || dry {
+		return wrote && err == nil, err
 	}
 	// A failed upload stays queued: the next sync repeats it.
 	_, err = replica.Upload(ctx, e.DB, e.Tr)
@@ -475,6 +477,16 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 	return 0
 }
 
+// snapWrite says how writePeriodic writes a snapshot.
+type snapWrite struct {
+	// again: also if the folder holds one that says the same (wroteSame).
+	again bool
+	// after is an HLC the snapshot has to lie behind, or "".
+	after string
+	// dry: write nothing, but return whether the checks before that pass.
+	dry bool
+}
+
 // writePeriodic writes a snapshot of scope s from the local state, in one
 // transaction: its frontiers are this device's stream positions of the
 // scope (snapshotFrontiers), its HLC a new tick of the device clock, its
@@ -486,7 +498,7 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // without a field clock (Snapshot.CheckClocks): no device of this version
 // would use the snapshot. It also writes none that this device would not use
 // itself after an ACL fork (branchSnapshot) or for another reason
-// (wouldBeValid), and, unless again is set, none
+// (wouldBeValid), and, unless how.again is set, none
 // while a snapshot it wrote before with the same frontiers and ACL version is
 // in the folder (wroteSame): another one would say the same, whatever keeps that
 // one from counting, unless it is invalid, and the scope would be due again on
@@ -495,7 +507,7 @@ func authorRevoked(chain []*acl.Version, raw []byte) uint64 {
 // replay, and it is recorded as an own one with its upload. Nothing is written
 // either if the head of chain is no longer the accepted version: a device
 // removed since has its key.
-func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, again bool) (bool, error) {
+func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.Scope, key []byte, settled *ownBase, how snapWrite) (bool, error) {
 	head := chain[len(chain)-1]
 	read := func(tx *sql.Tx) (map[string]segment.Frontier, *replica.Snapshot, error) {
 		var unsent int
@@ -554,7 +566,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	if err != nil || issue != snapOK {
 		return false, err
 	}
-	if !again {
+	if !how.again {
 		if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
 			return false, err
 		}
@@ -563,6 +575,9 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 	// ask for that. So this one has to be valid, or each sync would add another.
 	if ok, err := e.wouldBeValid(ctx, s, checked, state); err != nil || !ok {
 		return false, err
+	}
+	if how.dry {
+		return true, nil
 	}
 	wrote := false
 	err = e.inTx(ctx, func(tx *sql.Tx) error {
@@ -577,7 +592,7 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		if err != nil {
 			return err
 		}
-		if err := raiseClockTo(ctx, tx, floor); err != nil {
+		if err := raiseClockTo(ctx, tx, max(floor, how.after)); err != nil {
 			return err
 		}
 		ts, err := e.tick(ctx, tx)

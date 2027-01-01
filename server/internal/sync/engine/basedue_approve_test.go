@@ -107,7 +107,7 @@ func TestBaseDueNotSettled(t *testing.T) {
 					t.Errorf("due %v: settled state %+v, %v", due, b, err)
 				}
 				before := len(s.a.snapshotsBy(core, s.a.dev.ID))
-				wrote, err := s.a.eng.writeToPin(ctx, chain, core)
+				wrote, err := s.a.eng.writeToPin(ctx, chain, core, "", false)
 				if n := len(s.a.snapshotsBy(core, s.a.dev.ID)) - before; err != nil || wrote == due || (n == 0) != due {
 					t.Errorf("due %v: wrote %v (%d files), %v", due, wrote, n, err)
 				}

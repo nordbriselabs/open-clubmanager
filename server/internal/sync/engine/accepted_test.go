@@ -147,8 +147,12 @@ func TestStateNotSettled(t *testing.T) {
 				}
 			}
 			want := ErrSnapshotUnchecked
-			if tc.name == "own segments missing in the history" {
-				want = ErrOwnChangesMissing // refused before any snapshot is looked at
+			// Two are refused before any snapshot is looked at.
+			switch tc.name {
+			case "own segments missing in the history":
+				want = ErrOwnChangesMissing
+			case "floor not reached":
+				want = ErrFloorsOpen
 			}
 			if sc, err := c.r.startOf(core, c.r.club.Chain()); !errors.Is(err, want) {
 				t.Errorf("checkpoint entry %+v, %v (newest %s)", sc, err, other)

@@ -120,11 +120,12 @@ func TestIssueSkipsForgedSnapshots(t *testing.T) {
 	wantPinned(t, mem, a.mustStart(core), good.path)
 }
 
-// Without a valid snapshot in the folder the entry has kind "streams" with
-// the own positions as floors.
+// Without a valid snapshot in the folder, and if the device cannot write one,
+// the entry has kind "streams" with the own positions as floors.
 func TestIssueStreams(t *testing.T) {
 	a := replayClub(t)
 	deleteSnapshots(t, a, core)
+	a.cannotWrite(core)
 	sc := a.mustStart(core)
 	if sc.Kind != checkpoint.KindStreams || sc.Snapshot != nil {
 		t.Fatalf("entry %+v", sc)
@@ -179,21 +180,22 @@ func TestIssueSnapshotConflict(t *testing.T) {
 		seq      uint64
 		change   func(a *node, mem *transport.Memory)
 		conflict bool
+		gap      bool // nothing shows the conflict, but the new device needs the files
 	}{
-		{"same seq, segment in the folder", 3, func(*node, *transport.Memory) {}, true},
-		{"same seq, segment gone", 3, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 3)) }, true},
-		{"prev of the next segment", 2, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 2)) }, true},
-		{"prev further back", 1, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 1)) }, true},
+		{"same seq, segment in the folder", 3, func(*node, *transport.Memory) {}, true, false},
+		{"same seq, segment gone", 3, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 3)) }, true, false},
+		{"prev of the next segment", 2, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 2)) }, true, false},
+		{"prev further back", 1, func(a *node, mem *transport.Memory) { mem.Delete(ctx, seg(a, 1)) }, true, false},
 		{"next segment gone", 2, func(a *node, mem *transport.Memory) {
 			mem.Delete(ctx, seg(a, 2))
 			mem.Delete(ctx, seg(a, 3))
-		}, false},
+		}, false, true},
 		{"next segment does not verify", 1, func(a *node, mem *transport.Memory) {
 			mem.Delete(ctx, seg(a, 1))
 			raw, _ := mem.Get(ctx, seg(a, 2))
 			raw[len(raw)-1] ^= 1
 			mem.Put(seg(a, 2), raw)
-		}, false},
+		}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := replayClub(t)
@@ -202,6 +204,13 @@ func TestIssueSnapshotConflict(t *testing.T) {
 			path, _ := a.sealSnapshot(core, "fffffffffff0-0000", nil, map[string]segment.Frontier{a.dev.ID: {Seq: tc.seq, Hash: &other}})
 			tc.change(a, mem)
 			sc, err := a.startOf(core, a.club.Chain())
+			var nr *ScopeNotReadyError
+			if tc.gap {
+				if !errors.Is(err, ErrSnapshotGap) || !errors.As(err, &nr) || nr.Author != "" {
+					t.Fatalf("error %v", err)
+				}
+				return
+			}
 			if !tc.conflict {
 				if err != nil {
 					t.Fatal(err)
@@ -210,7 +219,6 @@ func TestIssueSnapshotConflict(t *testing.T) {
 				wantIssued(t, sc, a.dev.ID, own)
 				return
 			}
-			var nr *ScopeNotReadyError
 			if !errors.Is(err, ErrSnapshotConflict) || !errors.As(err, &nr) || nr.Scope != core || nr.Author != a.dev.ID {
 				t.Fatalf("error %v", err)
 			}
@@ -378,11 +386,12 @@ func TestApproveJoinsDevice(t *testing.T) {
 	}
 }
 
-// A scope without a valid snapshot: the new device waits for one and then
-// starts from it, against the floors of the checkpoint.
+// A scope without a valid snapshot, which a cannot write either: the new device
+// waits for one and then starts from it, against the floors of the checkpoint.
 func TestApproveScopeWithoutSnapshot(t *testing.T) {
 	a, j := pinnedClub(t)
 	deleteSnapshots(t, a, core)
+	a.cannotWrite(core)
 	if _, err := a.eng.Approve(ctx, j.dev.ID, a.request(j, acl.RoleBoard)); err != nil {
 		t.Fatal(err)
 	}

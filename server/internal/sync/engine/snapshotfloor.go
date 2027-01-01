@@ -44,10 +44,11 @@ func (e *Engine) supersededPath(ctx context.Context, s db.Scope, path string) (b
 	return err == nil && e.superseded(en, floor), err
 }
 
-// raiseClockTo lets the device clock continue after floor in tx, so that the next
-// snapshot is not itself one from before it. The clock is behind it only if the
-// database was changed by other means: a restore keeps the higher of both clocks.
-func raiseClockTo(ctx context.Context, tx *sql.Tx, floor string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE sync_device SET hlc = ?1 WHERE id = 1 AND hlc < ?1`, floor)
+// raiseClockTo lets the device clock continue after at in tx, so that the next
+// snapshot is not itself one from before it. The clock is behind a snapshotFloor only
+// if the database was changed by other means: a restore keeps the higher of both
+// clocks. It may be behind the snapshot of another device that an approval replaces.
+func raiseClockTo(ctx context.Context, tx *sql.Tx, at string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE sync_device SET hlc = ?1 WHERE id = 1 AND hlc < ?1`, at)
 	return err
 }

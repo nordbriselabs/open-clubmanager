@@ -137,6 +137,7 @@ func codedFailure(err error) (int, openapi.ErrorResponse) {
 		// the missing key itself).
 		{club.ErrMissingKey, http.StatusConflict, "MISSING_KEY"},
 		{engine.ErrSnapshotSegment, http.StatusConflict, "SNAPSHOT_SEGMENT_MISMATCH"},
+		{engine.ErrSnapshotGap, http.StatusConflict, "SNAPSHOT_GAP"},
 		{engine.ErrScopeNotStarted, http.StatusConflict, "SCOPE_NOT_STARTED"},
 		{engine.ErrSnapshotConflict, http.StatusConflict, "SNAPSHOT_CONFLICT"},
 		{engine.ErrSnapshotPurges, http.StatusConflict, "SNAPSHOT_PURGES"},

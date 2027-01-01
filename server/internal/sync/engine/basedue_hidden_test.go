@@ -118,14 +118,9 @@ func TestBaseCheckHiddenVoid(t *testing.T) {
 	if n := s.a.written(2); n != 0 || s.a.basesDue() == 0 || s.a.coreBase() != s.base || len(s.a.pending()) == 0 {
 		t.Errorf("%d snapshots written, %d due, base %s, pending %+v", n, s.a.basesDue(), s.a.coreBase(), s.a.pending())
 	}
-	// The only snapshot left is invalid now, so an approval names none.
-	e, err := s.approve(s.a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rep := e.sync(); e.has(s.member) || !slices.Contains(rep.Incomplete, core) {
-		t.Errorf("new device: member %v, incomplete %v", e.has(s.member), rep.Incomplete)
-	}
+	// The only snapshot left is invalid now. An approval without one (kind
+	// "streams") is refused as well while the state is in doubt.
+	s.wantRefused()
 	putFirst()
 	s.wantRecovered()
 	if !s.a.has(own) {
@@ -241,14 +236,8 @@ func TestBaseDueRecordedInvalidForAnother(t *testing.T) {
 			s.a.exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) SELECT scope, hash, ?, 1 FROM sync_scopes WHERE scope = ?`, s.b.dev.ID, core)
 			for range 2 {
 				s.wantDue()
-				if !there.first {
-					s.wantRefused()
-				} else if e, err := s.approve(s.a); err != nil {
-					t.Error(err)
-				} else if rep := e.sync(); e.has(s.member) || !slices.Contains(rep.Incomplete, core) {
-					// It starts from the first snapshot, and waits for the missing file.
-					t.Errorf("new device: member %v, incomplete %v", e.has(s.member), rep.Incomplete)
-				}
+				// From the first snapshot the new device would wait for the missing file.
+				s.wantRefused()
 				s.a.reopen()
 			}
 			// It is valid after all, as if found on another branch.

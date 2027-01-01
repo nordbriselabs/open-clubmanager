@@ -84,6 +84,8 @@ func TestCollabErrorApproval(t *testing.T) {
 		{inScope(engine.ErrSnapshotNewer), "SNAPSHOT_NEWER", "finance"},
 		{inScope(engine.ErrSnapshotACLPending), "SNAPSHOT_ACL_PENDING", "finance"},
 		{inScope(engine.ErrSnapshotSegment), "SNAPSHOT_SEGMENT_MISMATCH", "finance"},
+		{inScope(engine.ErrSnapshotGap), "SNAPSHOT_GAP", "finance"},
+		{inScope(engine.ErrFloorsOpen), "SCOPE_NOT_STARTED", "finance"},
 	} {
 		rec := httptest.NewRecorder()
 		collabError(rec, tc.err)
