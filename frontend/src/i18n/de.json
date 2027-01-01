@@ -1826,6 +1826,8 @@
         "empty": "Keine Termine in diesem Zeitraum.",
         "endBeforeStart": "Das Ende liegt vor dem Beginn.",
         "untilHelp": "Leer lassen für eine Serie ohne Ende.",
+        "untilBeforeStart": "Die Serie endet vor dem Beginn am {{date}}.",
+        "untilBeforeStartInZone": "Die Serie endet vor dem Beginn am {{date}} (Zeitzone des Termins: {{zone}}).",
         "audienceHelp": "Ohne Gruppen, Abteilungen und Rollen gilt der Termin für den ganzen Verein.",
         "fields": {
             "title": "Titel",
@@ -1865,7 +1867,8 @@
         "tasks": "Aufgaben zur Vorbereitung",
         "tasksEmpty": "Keine Aufgaben mit diesem Termin verknüpft.",
         "agenda": "Tagesordnung",
-        "assemblyNoRecurrence": "Eine Mitgliederversammlung wird nicht wiederholt."
+        "assemblyNoRecurrence": "Eine Mitgliederversammlung wird nicht wiederholt.",
+        "assemblyRecurs": "Eine Mitgliederversammlung wird sonst nicht wiederholt. Hier ist nach einem Abgleich noch eine Wiederholung gespeichert: Du kannst sie behalten oder „Keine“ wählen."
     },
     "assemblies": {
         "title": "Mitgliederversammlung",

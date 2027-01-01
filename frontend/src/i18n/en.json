@@ -1826,6 +1826,8 @@
         "empty": "No events in this period.",
         "endBeforeStart": "The end is before the start.",
         "untilHelp": "Leave empty for a series without end.",
+        "untilBeforeStart": "The series ends before the start on {{date}}.",
+        "untilBeforeStartInZone": "The series ends before the start on {{date}} (time zone of the event: {{zone}}).",
         "audienceHelp": "Without groups, sections and roles the event is for the whole club.",
         "fields": {
             "title": "Title",
@@ -1865,7 +1867,8 @@
         "tasks": "Tasks to prepare",
         "tasksEmpty": "No tasks are linked to this event.",
         "agenda": "Agenda",
-        "assemblyNoRecurrence": "A general meeting does not repeat."
+        "assemblyNoRecurrence": "A general meeting does not repeat.",
+        "assemblyRecurs": "A general meeting does not normally repeat. After a sync, a recurrence is still stored here: you can keep it or choose “Never”."
     },
     "assemblies": {
         "title": "General meeting",

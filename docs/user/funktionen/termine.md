@@ -34,6 +34,8 @@ Klickst du auf einen Termin, zeigt er unter **Aufgaben zur Vorbereitung** die [A
 
 Beim Bearbeiten eines Termins ändern sich nur die Felder, die du geändert hast. Beginn, Ende und **Ganztägig** werden immer zusammen gespeichert, ebenso **Wiederholung** und **Wiederholen bis**.
 
+Macht ein Gerät aus einem Termin eine Mitgliederversammlung und ein anderes zugleich eine Serie, zeigt der Dialog nach dem Abgleich die gespeicherte Wiederholung: Du kannst sie behalten oder auf **Keine** setzen.
+
 ## Serien bearbeiten
 
 Bei wiederkehrenden Terminen hast du die Wahl:

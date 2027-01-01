@@ -1231,6 +1231,8 @@
         "empty": "Aucun événement sur cette période.",
         "endBeforeStart": "La fin est avant le début.",
         "untilHelp": "Laisser vide pour une série sans fin.",
+        "untilBeforeStart": "La série se termine avant le début, le {{date}}.",
+        "untilBeforeStartInZone": "La série se termine avant le début, le {{date}} (fuseau horaire de l'événement : {{zone}}).",
         "audienceHelp": "Sans groupes, sections ni rôles, l'événement concerne tout le club.",
         "fields": {
             "title": "Titre",
@@ -1270,7 +1272,8 @@
         "tasks": "Tâches de préparation",
         "tasksEmpty": "Aucune tâche n'est liée à cet événement.",
         "agenda": "Ordre du jour",
-        "assemblyNoRecurrence": "Une assemblée générale ne se répète pas."
+        "assemblyNoRecurrence": "Une assemblée générale ne se répète pas.",
+        "assemblyRecurs": "Une assemblée générale ne se répète normalement pas. Après une synchronisation, une répétition est encore enregistrée ici : vous pouvez la garder ou choisir « Aucune »."
     },
     "assemblies": {
         "title": "Assemblée générale",

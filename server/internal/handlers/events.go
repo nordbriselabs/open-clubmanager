@@ -164,23 +164,22 @@ func (req eventRequest) apply(in *store.EventInput) error {
 		return settingsError("end must not be before start")
 	case times && in.End.Sub(in.Start) > 366*24*time.Hour:
 		return settingsError("an event lasts at most one year")
+	case in.TimeZone != stored.TimeZone && !validTimeZone(in.TimeZone):
+		return settingsError("timeZone must be an IANA time zone such as Europe/Berlin")
 	// The end of an event that does not recur has no effect, so a stored one
 	// does not matter.
 	case (times || series) && in.RecurrenceUntil != nil && (req.RecurrenceUntil.Set || in.Recurrence != store.RecurNone) &&
-		in.RecurrenceUntil.Before(dateOf(in.Start)):
+		in.RecurrenceUntil.Before(store.EventDay(in.Start, in.TimeZone)):
 		return settingsError("recurrenceUntil must not be before the start date")
-	}
-	if in.TimeZone != stored.TimeZone {
-		// An empty name would load as UTC.
-		if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {
-			return settingsError("timeZone must be an IANA time zone such as Europe/Berlin")
-		}
 	}
 	return nil
 }
 
-func dateOf(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+// validTimeZone reports whether name can be loaded. An empty one would load as
+// UTC.
+func validTimeZone(name string) bool {
+	_, err := time.LoadLocation(name)
+	return err == nil && name != ""
 }
 
 func audienceFilter(group, section, role *string) store.AudienceFilter {

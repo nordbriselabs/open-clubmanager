@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -265,6 +266,113 @@ func TestEventUpdateKeepsForeignValues(t *testing.T) {
 	b.exec(`UPDATE events SET category = 'other'`)
 	b.refused(openapi.ADMIN, jsonObject{"recurrence": "weekly"}, http.StatusBadRequest, "recurrenceUntil must not be before")
 	b.put(jsonObject{"recurrence": "weekly", "recurrenceUntil": nil}, jsonObject{"recurrence": "weekly", "recurrence_until": nil})
+}
+
+// The end of a series is compared with the day the event starts on in its own
+// time zone, as in the calendar.
+func TestEventSeriesEndUsesTheTimeZoneOfTheEvent(t *testing.T) {
+	const tooEarly = "recurrenceUntil must not be before"
+	b := newEventAPI(t)
+	days := func(id string) []string {
+		t.Helper()
+		rec := b.send(openapi.ADMIN, http.MethodGet, eventsPath+"?from=2026-10-01&to=2026-12-31", nil)
+		var list []openapi.EventOccurrence
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+		}
+		found := []string{}
+		for _, o := range list {
+			if o.EventId == id {
+				found = append(found, o.OccurrenceDate.String())
+			}
+		}
+		return found
+	}
+	for _, tc := range []struct {
+		name, zone, start, end, until string
+		ok                            bool
+	}{
+		{"New York, last day is the start", "America/New_York", "2026-10-14T00:00:00Z", "2026-10-14T01:00:00Z", "2026-10-13", true},
+		{"New York, the day before", "America/New_York", "2026-10-14T00:00:00Z", "2026-10-14T01:00:00Z", "2026-10-12", false},
+		{"Berlin, last day is the start", "Europe/Berlin", "2026-10-13T22:30:00Z", "2026-10-13T23:30:00Z", "2026-10-14", true},
+		{"Berlin, the day before", "Europe/Berlin", "2026-10-13T22:30:00Z", "2026-10-13T23:30:00Z", "2026-10-13", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := jsonObject{"title": "Practice", "category": "training", "start": tc.start, "end": tc.end,
+				"timeZone": tc.zone, "recurrence": "weekly", "recurrenceUntil": tc.until}
+			created := b.send(openapi.ADMIN, http.MethodPost, eventsPath, body)
+			b.must(openapi.ADMIN, http.MethodPut, b.path, b.full())
+			if !tc.ok {
+				if created.Code != http.StatusBadRequest || !strings.Contains(created.Body.String(), tooEarly) {
+					t.Errorf("create: %d %s, want 400 with %q", created.Code, created.Body, tooEarly)
+				}
+				b.refused(openapi.ADMIN, body, http.StatusBadRequest, tooEarly)
+				return
+			}
+			var event openapi.Event
+			if err := json.Unmarshal(created.Body.Bytes(), &event); created.Code != http.StatusCreated || err != nil {
+				t.Errorf("create: %d %s, want 201", created.Code, created.Body)
+			} else if got := days(event.Id); !reflect.DeepEqual(got, []string{tc.until}) {
+				t.Errorf("created event occurs on %v, want only %s", got, tc.until)
+			}
+			if rec := b.send(openapi.ADMIN, http.MethodPut, b.path, body); rec.Code != http.StatusOK {
+				t.Errorf("change: %d %s, want 200", rec.Code, rec.Body)
+			} else if got := days(b.id); !reflect.DeepEqual(got, []string{tc.until}) {
+				t.Errorf("changed event occurs on %v, want only %s", got, tc.until)
+			}
+		})
+	}
+
+	// The time zone that is stored after the change counts: one sent alone
+	// moves the day of the start, one not sent is the stored one.
+	b.must(openapi.ADMIN, http.MethodPut, b.path, jsonObject{"start": "2026-10-14T00:00:00Z", "end": "2026-10-14T01:00:00Z",
+		"timeZone": "America/New_York", "recurrence": "weekly", "recurrenceUntil": "2026-10-20"})
+	b.put(jsonObject{"recurrenceUntil": "2026-10-13"}, jsonObject{"recurrence_until": "2026-10-13"})
+	b.refused(openapi.ADMIN, jsonObject{"timeZone": "Europe/Berlin"}, http.StatusBadRequest, tooEarly)
+	b.refused(openapi.ADMIN, jsonObject{"timeZone": "Mars/Olympus"}, http.StatusBadRequest, "timeZone must be")
+	// A stored one that cannot be loaded counts as UTC.
+	b.exec(`UPDATE events SET time_zone = 'Mars/Olympus'`)
+	b.refused(openapi.ADMIN, jsonObject{"recurrenceUntil": "2026-10-13"}, http.StatusBadRequest, tooEarly)
+	b.put(jsonObject{"recurrenceUntil": "2026-10-14"}, jsonObject{"recurrence_until": "2026-10-14"})
+}
+
+// Another device can leave an event that does not recur with an end of the
+// series before its start. It stays in the calendar and in the exports, and
+// the stored end stays as it is.
+func TestEventWithoutRecurrenceIgnoresStoredEnd(t *testing.T) {
+	b := newEventAPI(t)
+	b.exec(`UPDATE events SET recurrence = 'none', recurrence_until = '2026-10-20'`)
+	b.put(jsonObject{"start": "2026-10-27T17:00:00Z", "end": "2026-10-27T18:00:00Z"},
+		jsonObject{"starts_at": "2026-10-27T17:00:00.000Z", "ends_at": "2026-10-27T18:00:00.000Z"})
+	for path, want := range map[string]string{
+		eventsPath + "?from=2026-10-01&to=2026-10-31":        `"occurrenceDate":"2026-10-27"`,
+		"/api/v2/calendar.ics?from=2026-10-01&to=2026-10-31": "DTSTART:20261027T170000Z",
+		b.path + "/ics":                 "DTSTART:20261027T170000Z",
+		b.path + "/ics?date=2026-10-27": "DTSTART:20261027T170000Z",
+	} {
+		if rec := b.send(openapi.ADMIN, http.MethodGet, path, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %s", path, rec.Code, rec.Body, want)
+		}
+	}
+	var until string
+	if err := b.conn.QueryRow(`SELECT recurrence_until FROM events WHERE id = ?`, b.id).Scan(&until); err != nil || until != "2026-10-20" {
+		t.Errorf("stored end = %q, %v, want 2026-10-20", until, err)
+	}
+}
+
+// Two devices can make an event a general meeting and a series with an end. It
+// stays a series when other fields change, moves behind that end only without
+// the recurrence, and accepts no other recurrence.
+func TestEventUpdateOfARecurringAssembly(t *testing.T) {
+	b := newEventAPI(t)
+	b.exec(`UPDATE events SET category = 'assembly'`)
+	b.put(jsonObject{"title": "Annual meeting"}, jsonObject{"title": "Annual meeting"})
+	later := jsonObject{"start": "2026-11-10T16:00:00Z", "end": "2026-11-10T17:00:00Z", "allDay": false, "timeZone": "Europe/Berlin"}
+	b.refused(openapi.ADMIN, later, http.StatusBadRequest, "recurrenceUntil must not be before")
+	b.refused(openapi.ADMIN, jsonObject{"recurrence": "weekly", "recurrenceUntil": nil}, http.StatusBadRequest, "does not recur")
+	later["recurrence"], later["recurrenceUntil"] = "none", nil
+	b.put(later, jsonObject{"starts_at": "2026-11-10T16:00:00.000Z", "ends_at": "2026-11-10T17:00:00.000Z",
+		"recurrence": "none", "recurrence_until": nil})
 }
 
 // A new event needs title, category, start and end; everything else has a

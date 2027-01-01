@@ -2304,7 +2304,10 @@ components:
           type: string
           format: date
           nullable: true
-          description: Last day (inclusive) an occurrence may start on; open-ended when empty.
+          description: >-
+            Last day (inclusive) in the time zone of the event an occurrence may
+            start on; open-ended when empty. Without effect when the recurrence
+            is none.
         exceptions:
           type: array
           description: Local dates of excluded occurrences.
@@ -5718,11 +5721,11 @@ paths:
       description: >-
         A missing field keeps its stored value; exceptions are always kept. The
         result is checked with the stored fields: the end not before the start,
-        the end of the series not before the start date, no recurrence for an
-        `assembly`. A stored value this version does not know, for example a
-        category of a newer one, does not block changing other fields and may
-        be sent back unchanged; it cannot be set anew. A stored
-        `recurrenceUntil` that cannot be read is not cleared by null.
+        the end of the series not before the start date in the time zone of the
+        event, no recurrence for an `assembly`. A stored value this version does
+        not know, for example a category of a newer one, does not block changing
+        other fields and may be sent back unchanged; it cannot be set anew. A
+        stored `recurrenceUntil` that cannot be read is not cleared by null.
       operationId: updateEvent
       security:
         - bearerAuth: []

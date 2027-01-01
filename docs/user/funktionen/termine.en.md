@@ -34,6 +34,8 @@ When you click an event, **Tasks to prepare** shows the [tasks](aufgaben.md) lin
 
 Editing an event changes only the fields you edited. Start, end and **All day** are always saved together, and so are **Recurrence** and **Repeat until**.
 
+If one device turns an event into a general meeting while another makes it a series, the dialog shows the stored recurrence after the sync: you can keep it or set it to **Never**.
+
 ## Editing recurring events
 
 For recurring events you can choose:
