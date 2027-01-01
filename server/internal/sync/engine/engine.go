@@ -80,10 +80,12 @@ type Engine struct {
 	checked     map[segmentRef]segmentCheck
 	checkedHead [32]byte
 	// proofs caches proveSnapshot by complete-file hash under the ACL head
-	// proofsHead and with the versions outside its chain known then, proofsLost.
-	proofs     map[string]proof
-	proofsHead [32]byte
-	proofsLost string
+	// proofsHead, with the versions outside its chain known then, proofsLost, and the
+	// bases of marked scopes, proofsMarked.
+	proofs       map[string]proof
+	proofsHead   [32]byte
+	proofsLost   string
+	proofsMarked string
 	// found are the void and the invalid segments the checks met, by scope, device
 	// and seq, until rememberBaseFinds recorded those below the base.
 	found map[db.Scope]map[string]map[uint64]find
@@ -101,8 +103,9 @@ type Engine struct {
 	// untyped caches unknownPins; nil until that is worked out.
 	untyped map[db.Scope]checkpoint.SnapshotRef
 	// firsts caches by path what firstFiles read. Like seen it must never be used to
-	// choose a base.
-	firsts map[string]firstSeen
+	// choose a base. firstReads counts the reads.
+	firsts     map[string]firstSeen
+	firstReads uint64
 	// conflicts is what firstConflicts returned last.
 	conflicts []FirstSnapshotConflict
 }

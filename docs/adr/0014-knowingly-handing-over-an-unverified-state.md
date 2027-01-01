@@ -347,8 +347,11 @@ marks nothing.
   that covers can be read. The narrower rule of #938 (a missing file alone is no
   suspicion) does not apply here: this device may not know the lost version that makes a
   file suspicious.
-- **Its base is no S0** (§15.1, "Own base as S0"), however it was accepted. T would
-  otherwise prove another snapshot like it, and an honest one would count as wrong.
+- **Its base is no S0** (§15.1), however it was accepted, and also if it lies in the
+  folder as a valid snapshot like any other. T would otherwise prove another snapshot like
+  it, and an honest one would count as wrong. What a replay from it showed before the mark
+  does not count any more. Another snapshot that is not the base may still be T and serve
+  as S0 (finding 12).
 - **A cutoff does not rest on its positions without a question.** *(Added with #972.)*
   A removal takes the cutoffs from the positions of the device that signs it (§17.4),
   and they count for **every** device, for good. The positions of a marked scope may

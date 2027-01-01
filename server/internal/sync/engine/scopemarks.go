@@ -19,8 +19,8 @@ import (
 // vouches for nothing in it. It writes no snapshot of it (snapshotKey), its state is not
 // settled (settledState), the snapshots it wrote before count like those of another
 // device (wroteSettled), its base proves no other snapshot and refutes none
-// (replayFromOwnBase), it approves nobody who may read it (planStart), and a cutoff does
-// not rest on a position in it without asking (club.Club.Revoke). The mark
+// (replayBase, replayFromOwnBase), it approves nobody who may read it (planStart), and a
+// cutoff does not rest on a position in it without asking (club.Club.Revoke). The mark
 // alone decides that: what sync_scopes says about the base (base_due, accepted) goes on
 // by its own rules and may change meanwhile.
 
@@ -60,6 +60,23 @@ func (e *Engine) scopeMarks(ctx context.Context) (map[db.Scope]string, error) {
 		out[s] = mark
 	}
 	return out, rows.Err()
+}
+
+// markedBase returns the complete-file hash of the base of scope s if that is marked, and
+// "" otherwise. Nothing may be concluded from a replay that starts there.
+func (e *Engine) markedBase(ctx context.Context, s db.Scope) (string, error) {
+	var hash string
+	err := e.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.hash), '') FROM sync_scopes b JOIN sync_scope_marks m USING (scope)
+		WHERE b.scope = ? AND m.mark IS NOT NULL`, s).Scan(&hash)
+	return hash, err
+}
+
+// markedBases names all bases of marked scopes. What a replay proved depends on them.
+func (e *Engine) markedBases(ctx context.Context) (string, error) {
+	var out string
+	err := e.DB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(scope || ' ' || hash), '') FROM (SELECT b.scope, b.hash
+		FROM sync_scopes b JOIN sync_scope_marks m USING (scope) WHERE m.mark IS NOT NULL ORDER BY b.scope)`).Scan(&out)
+	return out, err
 }
 
 // unverified returns the marked scopes this device may read in head, for the report. A

@@ -2662,8 +2662,10 @@ prevents duplicates whenever it can see them.
     one nor one for an approval nor one it owes ([§8.4](#84-rollback-protection),
     "Snapshot owed"). Its state is never settled, and snapshots it wrote before the mark
     count like those of any other device.
-  - Its base is no S0 (above), however it was accepted: it may be a manipulated snapshot,
-    which would prove another one like it and refute an honest one *(since #972)*.
+  - Its base is no S0 (above), however it was accepted, and also if it is a valid snapshot
+    like any other: it may be a manipulated one, which would prove another like it and
+    refute an honest one. This goes for every replay comparison, and a result from before
+    the mark does not count any more *(since #972)*.
   - For a removal its positions count as not known
     ([§17.4](#174-revoking-a-device)) *(since #972)*.
   - It approves no device that may read the scope, whatever start the usual rules would
@@ -3207,7 +3209,15 @@ names a later version may come from a lost branch of the ACL.
   the second one turns up after the scope started. The warning marks nothing and changes no
   base.
 - While a file cannot be read, a warning found before stays until the app is restarted. A
-  snapshot whose state cannot be built at all is left out of the comparison.
+  snapshot whose state cannot be built at all is left out of the comparison, as if it were
+  not there. A sync that ends with an error has no report, so no warning either; the next
+  one looks again.
+- Looking for them must not become expensive for anybody who may write to the folder. No
+  file is read beyond the size limit ([§11.2](#112-encryption)); a larger one is no
+  snapshot. A file whose header does not match its name, or shows that it is no first
+  snapshot, is read once while it keeps its size and time. One that is damaged or not
+  signed by its author may still be arriving: of these, one per scope is read again in
+  each sync, in turn.
 - **Not built yet:** the app does not show the warning, and no base is chosen by this.
 
 ## 16. Schema evolution

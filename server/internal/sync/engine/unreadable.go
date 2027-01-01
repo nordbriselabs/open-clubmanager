@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
 
@@ -20,6 +21,16 @@ func (e readError) Unwrap() error { return e.error }
 func (e *Engine) get(ctx context.Context, path string) ([]byte, error) {
 	raw, err := e.Tr.Get(ctx, path)
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
+		err = readError{err}
+	}
+	return raw, err
+}
+
+// getLimited is get for a file no larger than a segment or a snapshot can be. A larger one
+// is not read in full: transport.ErrTooLarge, which is not marked either.
+func (e *Engine) getLimited(ctx context.Context, path string) ([]byte, error) {
+	raw, err := e.Tr.GetLimited(ctx, path, segment.MaxFile)
+	if err != nil && !errors.Is(err, transport.ErrNotExist) && !errors.Is(err, transport.ErrTooLarge) {
 		err = readError{err}
 	}
 	return raw, err

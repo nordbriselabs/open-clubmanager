@@ -240,9 +240,14 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 // A skipped snapshot is still a signed contradiction of the verified state:
 // replayBase returns those it skipped before S0, oldest first, also with an error,
 // and the caller reports them with a security warning (replayAccepts). With proof
-// set, S0 must provably cover no void segment.
+// set, S0 must provably cover no void segment. The base of a marked scope is never S0: a
+// replay from it says nothing for or against c (ADR 0014, section 5).
 func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	marked, err := e.markedBase(ctx, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -272,7 +277,7 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 			conflicts = append(conflicts, FloorConflict{Path: cand.path, Author: b.hdr.DeviceID})
 			continue
 		}
-		if issue != snapOK {
+		if issue != snapOK || b.hash == marked {
 			continue
 		}
 		b.path = cand.path

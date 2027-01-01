@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/store"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -185,8 +187,11 @@ func TestFirstSnapshotNotBuilt(t *testing.T) {
 	}
 	wantFirstConflict(t, j, j.sync(), a)
 	a.member(2, "Later", "Change")
-	a.putFirst(core, 1)
+	second := a.putFirst(core, 1)
 	wantFirstConflict(t, j, j.sync(), a, core)
+	// Nor does it keep a warning that is over.
+	a.take(second)
+	wantFirstConflict(t, j, j.sync(), a)
 }
 
 // While a file cannot be read, a warning stays, and the sync goes on. Without one there
@@ -194,22 +199,22 @@ func TestFirstSnapshotNotBuilt(t *testing.T) {
 func TestFirstSnapshotNotReadable(t *testing.T) {
 	t.Parallel()
 	a, j, mem := firstClub(t)
-	blocked := ""
-	j.tr = &blockedTransport{mem, &blocked}
+	tr := &getFails{Transport: mem}
+	j.tr = tr
 	j.reopen()
 	wantFirstConflict(t, j, j.sync(), a)
 	a.member(2, "Later", "Change")
 	second := a.putFirst(core, 1)
-	blocked = second
+	tr.fail = second
 	wantFirstConflict(t, j, j.sync(), a)
-	blocked = ""
+	tr.fail = ""
 	wantFirstConflict(t, j, j.sync(), a, core)
-	blocked = second
+	tr.fail = second
 	for range 2 {
 		wantFirstConflict(t, j, j.sync(), a, core)
 	}
 	// A third one that can never be read hides nothing.
-	blocked = a.putFirst(core, 2)
+	tr.fail = a.putFirst(core, 2)
 	j.reopen()
 	wantFirstConflict(t, j, j.sync(), a, core)
 }
@@ -222,9 +227,7 @@ func TestFirstSnapshotOthersReadOnce(t *testing.T) {
 	a.member(2, "Later", "Change")
 	a.sync()
 	later := a.writeSnapshot(core, 1, nil).path
-	ct := &snapshotReads{Transport: mem, reads: map[string]int{}}
-	j.tr = ct
-	j.reopen()
+	ct := j.countReads(mem)
 	for range 3 {
 		j.sync()
 	}
@@ -236,15 +239,129 @@ func TestFirstSnapshotOthersReadOnce(t *testing.T) {
 	wantFirstConflict(t, j, j.sync(), a, core)
 }
 
-// snapshotReads counts how often each snapshot is read.
+// snapshotReads counts how often each snapshot is read, and keeps those read without a
+// limit.
 type snapshotReads struct {
 	transport.Transport
-	reads map[string]int
+	reads     map[string]int
+	unlimited []string
 }
 
 func (r *snapshotReads) Get(ctx context.Context, path string) ([]byte, error) {
 	if strings.HasPrefix(path, "snapshots/") {
-		r.reads[path]++
+		r.unlimited = append(r.unlimited, path)
 	}
 	return r.Transport.Get(ctx, path)
+}
+
+func (r *snapshotReads) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if strings.HasPrefix(path, "snapshots/") {
+		r.reads[path]++
+	}
+	return r.Transport.GetLimited(ctx, path, limit)
+}
+
+// countReads lets n use the folder through a new snapshotReads, as after a restart.
+func (n *node) countReads(tr transport.Transport) *snapshotReads {
+	n.t.Helper()
+	ct := &snapshotReads{Transport: tr, reads: map[string]int{}}
+	n.tr = ct
+	n.reopen()
+	return ct
+}
+
+// firstPath returns the name of a snapshot of the member data by n at the given counter,
+// as anybody who may write to the folder can choose it.
+func (n *node) firstPath(counter int) string {
+	return layout.SnapshotPath(core, 1, hlcAt(time.Now(), counter), n.dev.ID)
+}
+
+// A file larger than any snapshot is never read in full. It is none, so a conflict that
+// is over is over.
+func TestFirstSnapshotOversized(t *testing.T) {
+	t.Parallel()
+	a, j, mem := firstClub(t)
+	a.member(2, "Later", "Change")
+	second := a.putFirst(core, 1)
+	huge := a.firstPath(2)
+	mem.Put(huge, make([]byte, segment.MaxFile+1))
+	ct := j.countReads(mem)
+	wantFirstConflict(t, j, j.sync(), a, core)
+	// The same under the name of one that was checked before.
+	mem.Put(second, make([]byte, segment.MaxFile+1))
+	for range 3 {
+		wantFirstConflict(t, j, j.sync(), a)
+	}
+	if len(ct.unlimited) != 0 || ct.reads[huge] != 1 {
+		t.Errorf("read without a limit %v; huge file read %d times, want once", ct.unlimited, ct.reads[huge])
+	}
+}
+
+// Copies of a first snapshot under other names are none, and read once. Only files that
+// look damaged are read again, as their content may still arrive: one in each sync,
+// however many there are. Nobody can make a header count without the signature.
+func TestFirstSnapshotManyFiles(t *testing.T) {
+	t.Parallel()
+	a, j, mem := firstClub(t)
+	raw, err := mem.Get(ctx, a.initialSnapshot(core))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copies, damaged []string
+	for i := range 4 {
+		copies = append(copies, a.firstPath(i))
+		mem.Put(copies[i], raw)
+	}
+	for i := range 4 {
+		path := a.putFirst(core, 10+i)
+		unsigned := a.take(path)
+		unsigned[len(unsigned)-1] ^= 1
+		mem.Put(path, unsigned)
+		damaged = append(damaged, path)
+	}
+	ct := j.countReads(mem)
+	j.sync()
+	for range 3 {
+		clear(ct.reads)
+		wantFirstConflict(t, j, j.sync(), a)
+		reads := 0
+		for _, p := range append(damaged, copies...) {
+			reads += ct.reads[p]
+		}
+		if reads != 1 {
+			t.Errorf("read %v, want one damaged file", ct.reads)
+		}
+	}
+	// Nothing is remembered about files that are gone.
+	for _, p := range append(damaged, copies...) {
+		mem.Delete(ctx, p)
+	}
+	j.sync()
+	if got := len(j.eng.firsts); got != len(readable(j.club.Head(), j.dev.ID)) {
+		t.Errorf("%d files remembered", got)
+	}
+}
+
+// A cloud client may create a file with its final size and time before it has the
+// content. Once that is there the warning comes, also with other damaged files around.
+func TestFirstSnapshotArrivesLater(t *testing.T) {
+	t.Parallel()
+	a, j, mem := firstClub(t)
+	for i := range 2 {
+		mem.Put(a.firstPath(i), []byte("no snapshot"))
+	}
+	a.member(2, "Later", "Change")
+	second := a.putFirst(core, 5)
+	raw := a.take(second)
+	mem.Put(second, make([]byte, len(raw)))
+	wantFirstConflict(t, j, j.sync(), a)
+	half := append(slices.Clone(raw[:len(raw)/2]), make([]byte, len(raw)-len(raw)/2)...)
+	mem.Put(second, half)
+	for range 3 {
+		wantFirstConflict(t, j, j.sync(), a)
+	}
+	mem.Put(second, raw)
+	j.sync()
+	j.sync()
+	wantFirstConflict(t, j, j.sync(), a, core)
 }
