@@ -222,6 +222,58 @@ func TestBaseCheckRecordedInvalid(t *testing.T) {
 	}
 }
 
+// That find is recorded for the base alone, but holds for every snapshot that covers
+// the segment. So another one does not replace the base either, whether the file of
+// the base is there or not. Once the segment can be read, it decides.
+func TestBaseDueRecordedInvalidForAnother(t *testing.T) {
+	t.Parallel()
+	for _, there := range []struct{ base, first bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("files there %+v", there), func(t *testing.T) {
+			t.Parallel()
+			s := newDueClub(t, false, true)
+			if !there.first {
+				s.remove(s.a.initialSnapshot(core))
+			}
+			if there.base {
+				s.putBase()
+			}
+			s.putSecond()
+			s.a.exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) SELECT scope, hash, ?, 1 FROM sync_scopes WHERE scope = ?`, s.b.dev.ID, core)
+			for range 2 {
+				s.wantDue()
+				if !there.first {
+					s.wantRefused()
+				} else if e, err := s.approve(s.a); err != nil {
+					t.Error(err)
+				} else if rep := e.sync(); e.has(s.member) || !slices.Contains(rep.Incomplete, core) {
+					// It starts from the first snapshot, and waits for the missing file.
+					t.Errorf("new device: member %v, incomplete %v", e.has(s.member), rep.Incomplete)
+				}
+				s.a.reopen()
+			}
+			// It is valid after all, as if found on another branch.
+			s.putSegment()
+			if rep := s.a.sync(); len(rep.Incomplete)+len(s.a.pending()) != 0 || s.a.basesDue() != 0 || !s.a.has(s.member) {
+				t.Fatalf("incomplete %v, pending %+v, %d due, member %v", rep.Incomplete, s.a.pending(), s.a.basesDue(), s.a.has(s.member))
+			}
+			if e := s.admits(); !e.has(s.member) {
+				t.Error("the new device lacks the member")
+			}
+		})
+	}
+}
+
+// A record of a segment behind what the other snapshot covers says nothing about it.
+func TestBaseDueRecordedInvalidBeyondAnother(t *testing.T) {
+	t.Parallel()
+	s := newDueClub(t, false, true)
+	s.putSecond()
+	s.a.exec(`INSERT INTO sync_base_invalid (scope, base_hash, device_id, seq) SELECT scope, hash, ?, 2 FROM sync_scopes WHERE scope = ?`, s.b.dev.ID, core)
+	if rep := s.a.sync(); !slices.Contains(rep.Rebuilt, core) || len(rep.Incomplete) != 0 || s.a.basesDue() != 0 || s.a.coreBase() != s.second {
+		t.Errorf("rebuilt %v, incomplete %v, %d due, base %s", rep.Rebuilt, rep.Incomplete, s.a.basesDue(), s.a.coreBase())
+	}
+}
+
 // A missing segment of the own stream is no suspicion once that was settled: the
 // device knows its void segments then.
 func TestBaseCheckMissingOwnSegment(t *testing.T) {
@@ -256,6 +308,12 @@ func TestBaseCheckMissingOwnSegment(t *testing.T) {
 		if got, err := s.c.eng.suspectBase(ctx, chain, lost, h, wire.Hash(raw), cv); err != nil || got == settled {
 			t.Errorf("settled %v: suspect %v, %v", settled, got, err)
 		}
+	}
+	// A device not known to have left a branch has nothing to settle first.
+	s.c.exec(`UPDATE sync_streams SET own_checked = 0 WHERE device_id = ? AND scope = ?`, s.c.dev.ID, core)
+	lost.left = false
+	if got, err := s.c.eng.suspectBase(ctx, chain, lost, h, wire.Hash(raw), cv); err != nil || got {
+		t.Errorf("never left: suspect %v, %v", got, err)
 	}
 }
 

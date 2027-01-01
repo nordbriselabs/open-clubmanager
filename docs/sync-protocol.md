@@ -674,7 +674,9 @@ In detail (issue #497):
       - a segment recorded as invalid whose stream cannot be read in full now, or
       - a segment that cannot be read and may be void, by the two reasons under
         "What such a base proves" below. One of the device's own stream is no
-        reason once that stream was settled, as its void segments are recorded then.
+        reason once that stream was settled, as its void segments are recorded then,
+        or if the device is not known to have left a branch. A change of branch that
+        an older app version did not record goes unnoticed here.
 
       A missing file alone is no reason here either. For a known void segment the
       record alone would not do: it stops snapshots and approvals as well, but the
@@ -722,6 +724,10 @@ In detail (issue #497):
         number, the comparison above decides; the growth of the chain alone clears
         nothing *(since #953)*.
 
+      Nor is a snapshot checkable, whatever the device could write, if it covers a
+      segment that was recorded as invalid below the base and whose stream cannot be
+      read in full now *(added with #939)*.
+
       A missing file alone is no suspicion: if the device could write on both
       branches alike, the snapshot is used. The rule also holds for the device's own
       snapshots, and the base serves neither as S0 nor to replace itself. A rebuild
@@ -764,8 +770,10 @@ In detail (issue #497):
     for good, although the device may have proven it before. Nothing is lost
     meanwhile: every device goes on receiving and sending, nothing is discarded, and
     the scope stays due. Only if something else, like a revocation with a lower
-    cutoff, asks for a rebuild and no usable base is left, the scope receives nothing
-    until there is one; nothing is lost then either.
+    cutoff, asks for a rebuild and no usable base is left, or if the void segment
+    comes back exactly at the position the base names, which shows the base to be
+    wrong, while the first snapshot is missing, the scope receives nothing until there
+    is a usable base; nothing is lost then either.
 - **Own stream after a lost branch**
   ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md)). Own segments
   written under a losing branch may be void for the others

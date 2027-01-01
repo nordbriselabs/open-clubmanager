@@ -41,7 +41,7 @@ const (
 )
 
 // DueBaseScopes returns the scopes whose base still has to be checked, as stored
-// in conn: they may lack changes.
+// in conn: they may lack changes, or hold effects that do not count.
 func DueBaseScopes(ctx context.Context, conn *sql.DB) ([]db.Scope, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT scope FROM sync_scopes WHERE base_due = 1 ORDER BY scope`)
 	if err != nil {
@@ -161,7 +161,10 @@ func (e *Engine) recheckBase(ctx context.Context, chain []*acl.Version, lost los
 // hold effects of a covered segment that does not count: one known to be void (cv,
 // the result of coveredVoids) or recorded as invalid, or one that cannot be read and
 // may be either (mayHoldVoid). A missing file alone is no reason, and neither is one
-// of the own stream once that was settled: its void segments are recorded then.
+// of the own stream once that was settled, as its void segments are recorded then, or
+// if this device is not known to have left a branch (verifiedPosition). A stream with
+// a missing file is never settled, so asking for that always would keep such a device
+// incomplete for good.
 func (e *Engine) suspectBase(ctx context.Context, chain []*acl.Version, lost lostBranches, h *segment.SnapshotHeader, hash string, cv voidCover) (bool, error) {
 	if len(cv.lowest) > 0 {
 		return true, nil
