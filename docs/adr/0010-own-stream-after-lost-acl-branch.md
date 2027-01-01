@@ -15,6 +15,8 @@
 - **Builds on:** [ADR 0009](0009-acl-fork-decision-and-skipped-epochs.md);
   section 4 adds an exception to
   [ADR 0005](0005-enrollment-checkpoint.md), section 2
+- **Exception to section 4:** a state that cannot be checked, handed over
+  knowingly ([ADR 0014](0014-knowingly-handing-over-an-unverified-state.md))
 
 ## Context
 
