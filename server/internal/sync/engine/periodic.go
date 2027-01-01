@@ -231,6 +231,10 @@ func (e *Engine) writeToPin(ctx context.Context, chain []*acl.Version, s db.Scop
 // checked (snapUnchecked), a scope is also due until the folder holds a
 // usable one of this device that names the head: two admin devices that cannot
 // check each other's would otherwise write snapshots in turn for ever.
+//
+// Snapshots of this device from before its floor (snapshotFloor) do not count. If
+// one of them is newer than the newest valid one, the corrected snapshot is gone or
+// no longer usable, and the scope is due.
 func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Scope) (bool, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
@@ -248,15 +252,35 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 			delete(e.seen, p)
 		}
 	}
+	floor, err := e.snapshotFloor(ctx, e.DB, s)
+	if err != nil {
+		return false, err
+	}
 	latest := e.Now().Add(hlc.MaxDrift)
-	var newest *snapSeen
+	// newest is the newest valid one, and ahead the newest valid one of this
+	// device that lies ahead of the clock, looked for only with a floor.
+	var newest, ahead *snapSeen
 	var revokedAt uint64
 	unchecked := false
 	for i := len(cands) - 1; i >= 0 && newest == nil; i-- {
-		if ts, err := hlc.Parse(cands[i].en.HLC); err != nil || ts.Time().After(latest) {
+		c := cands[i]
+		if e.superseded(c.en, floor) {
+			// For other devices this incomplete one is the newest again, unless the
+			// corrected one only lies ahead of the clock.
+			break
+		}
+		if ts, err := hlc.Parse(c.en.HLC); err != nil || ts.Time().After(latest) {
+			if err == nil && floor != "" && ahead == nil && c.en.DeviceID == e.self() {
+				if ahead, err = e.seeSnapshot(ctx, chain, c); err != nil {
+					return false, err
+				}
+				if ahead != nil && !ahead.valid {
+					ahead = nil
+				}
+			}
 			continue
 		}
-		seen, err := e.seeSnapshot(ctx, chain, cands[i])
+		seen, err := e.seeSnapshot(ctx, chain, c)
 		if err != nil {
 			return false, err
 		}
@@ -272,13 +296,17 @@ func (e *Engine) snapshotDue(ctx context.Context, chain []*acl.Version, s db.Sco
 			revokedAt = max(revokedAt, seen.revokedAt)
 		}
 	}
+	if newest == nil {
+		// Otherwise every change would bring another one ahead of the clock.
+		newest = ahead
+	}
 	if newest == nil || newest.acl < revokedAt {
 		return true, nil
 	}
 	if unchecked {
 		mine := false
 		for _, c := range cands {
-			if mine || c.en.DeviceID != e.self() {
+			if mine || c.en.DeviceID != e.self() || e.superseded(c.en, floor) {
 				continue
 			}
 			seen, err := e.seeSnapshot(ctx, chain, c)
@@ -516,8 +544,21 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		return false, err
 	}
 	if !again {
-		if same, err := e.wroteSame(ctx, chain, s, checked); err != nil || same {
+		same, refused, err := e.wroteSame(ctx, chain, s, checked, key)
+		if err != nil || same {
 			return false, err
+		}
+		if refused {
+			// This one has to pass the same check, or each sync would add another.
+			plain, err := state.Encode()
+			if err != nil {
+				return false, err
+			}
+			if _, err := replica.DecodeSnapshot(ctx, e.DB, segment.SchemaVersion, s, plain); errors.Is(err, replica.ErrInvalidOp) {
+				return false, nil
+			} else if err != nil {
+				return false, err
+			}
 		}
 	}
 	wrote := false
@@ -527,6 +568,13 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		}
 		streams, state, err := read(tx)
 		if err != nil || state == nil || !sameFrontiers(streams, checked) {
+			return err
+		}
+		floor, err := e.snapshotFloor(ctx, tx, s)
+		if err != nil {
+			return err
+		}
+		if err := raiseClockTo(ctx, tx, floor); err != nil {
 			return err
 		}
 		ts, err := e.tick(ctx, tx)
@@ -548,8 +596,10 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 		}
 		// This one holds what was read back (owedSnapshot): snapshotKey lets none
 		// be written while own changes are missing. Until it is in the folder,
-		// the file in sync_uploads stands for the debt (queuedSnapshot).
-		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 0 WHERE device_id = ? AND scope = ? AND snapshot_owed = 1`, dev.ID, s); err != nil {
+		// the file in sync_uploads stands for the debt (queuedSnapshot). From then
+		// on the own ones from before it do not count (snapshotFloor).
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_owed = 0, snapshot_floor = MAX(snapshot_floor, ?)
+			WHERE device_id = ? AND scope = ? AND snapshot_owed = 1`, ts.String(), dev.ID, s); err != nil {
 			return err
 		}
 		wrote = true
@@ -559,14 +609,21 @@ func (e *Engine) writePeriodic(ctx context.Context, chain []*acl.Version, s db.S
 }
 
 // wroteSame reports whether the folder holds a snapshot of scope s signed by
-// this device that names the head of chain and the frontiers streams.
-func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier) (bool, error) {
+// this device that names the head of chain and the frontiers streams. One from
+// before the floor (snapshotFloor) does not count, and neither does one whose
+// content this device refuses itself: refused reports one of these. Any other
+// counts, whatever keeps it from being used. key is the one of the head's epoch.
+func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope, streams map[string]segment.Frontier, key []byte) (same, refused bool, err error) {
+	floor, err := e.snapshotFloor(ctx, e.DB, s)
+	if err != nil {
+		return false, false, err
+	}
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for _, c := range cands {
-		if c.en.DeviceID != e.self() {
+		if c.en.DeviceID != e.self() || e.superseded(c.en, floor) {
 			continue
 		}
 		raw, err := e.Tr.Get(ctx, c.path)
@@ -574,13 +631,41 @@ func (e *Engine) wroteSame(ctx context.Context, chain []*acl.Version, s db.Scope
 			continue
 		}
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
-		if h := e.signedSnapshot(chain, c.en, raw); h != nil && h.ACLVersion == uint64(len(chain)) && sameFrontiers(h.Streams, streams) {
-			return true, nil
+		h := e.signedSnapshot(chain, c.en, raw)
+		if h == nil || h.ACLVersion != uint64(len(chain)) || !sameFrontiers(h.Streams, streams) {
+			continue
 		}
+		invalid, err := e.invalidContent(ctx, h, raw, key)
+		if err != nil {
+			return false, false, err
+		}
+		if !invalid {
+			return true, false, nil
+		}
+		refused = true
 	}
-	return false, nil
+	return false, refused, nil
+}
+
+// invalidContent reports whether the content of the signed snapshot raw with header
+// h is invalid (DecodeSnapshot). It is false if key does not open it, or a newer app
+// version wrote it.
+func (e *Engine) invalidContent(ctx context.Context, h *segment.SnapshotHeader, raw, key []byte) (bool, error) {
+	f, err := segment.Parse(raw)
+	if err != nil || h.Schema > segment.SchemaVersion {
+		return false, nil
+	}
+	plain, err := f.Open(key, h.Nonce)
+	if err != nil {
+		return false, nil
+	}
+	_, err = replica.DecodeSnapshot(ctx, e.DB, h.Schema, h.Scope, plain)
+	if errors.Is(err, replica.ErrInvalidOp) {
+		return true, nil
+	}
+	return false, err
 }
 
 // sameFrontiers reports whether a and b name the same positions; a missing

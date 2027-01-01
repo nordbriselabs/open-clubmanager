@@ -1274,6 +1274,32 @@ reads them back:
   another condition of [§15.1](#151-snapshots)) admits no device that may read
   it meanwhile. A restore keeps the mark and the waiting files of both
   databases.
+- **Corrected snapshot** *(added with #687, local only)*. The incomplete snapshot
+  stays in the folder. It would be the newest usable one again if the corrected one
+  vanished (a cloud client, a folder set back), became invalid (after a change of
+  branch, [§8.3](#83-concurrent-acl-edits)) or could not be checked any more (while
+  the base of the scope is due to be checked). So the device stores the HLC of the
+  corrected snapshot per scope (`sync_streams.snapshot_floor`), in the transaction
+  that queues the snapshot and clears the mark. From then on its **own** snapshots
+  of the scope with an earlier HLC do not count for it:
+  - An approval does not name one. If no other snapshot is usable, the device
+    writes and uploads a new one first. If it cannot, the approval fails before
+    anything is written. It never names kind `streams` instead: the initial
+    snapshot ([§15.4](#154-initial-snapshot)) may be one of those passed over, and
+    its data is in no segment.
+  - One that is newer than the newest valid snapshot in the folder makes the scope
+    due ([§15.1](#151-snapshots), "Periodic snapshots"), so the next sync run that
+    allows it writes a new one. One with the same positions does not prevent that.
+  - None vouches for itself as a recorded own snapshot ([§15.1](#151-snapshots),
+    "Own snapshots").
+
+  The value never falls. Reading segments back again raises it to the HLC of the
+  snapshot corrected then, and a restore keeps the higher one of both databases. A
+  change of branch, a rebuild and a check of the base leave it alone. The device
+  clock continues after it, so that every new snapshot counts, also if the clock ran
+  ahead when it was stored. Without a stored value all own snapshots count.
+  Snapshots of other devices are judged as before, and nothing in the folder
+  changes.
 - If a file or key is missing, a hash does not fit or a segment does not count,
   nothing local is dropped. The scope stays incomplete, also in the sync status,
   and the next run tries again. Meanwhile the device MUST NOT write a snapshot
@@ -1315,9 +1341,11 @@ starts from the oldest valid snapshot and replays every segment. Another admin
 device cannot tell it from a complete one, so until its author has synced with
 this version, an approval by another admin device may still name it. A device
 that restored a database holding all changes after an older app version wrote
-such a snapshot reads nothing back and owes nothing. Nothing notices when the
-corrected snapshot is removed from the folder later: the incomplete one is then
-the newest again. Compaction
+such a snapshot reads nothing back and owes nothing. If the corrected snapshot is
+removed from the folder later, the incomplete one is the newest again for other
+admin devices until its author has synced. If the initial snapshot is gone, the
+incomplete one may be the oldest: a joining device then replays from it, finds that
+the pinned snapshot differs, and stays incomplete with a security warning. Compaction
 ([§15.2](#152-compaction)) is not implemented; its replay check has to refuse
 such a snapshot as a base.
 
@@ -2279,7 +2307,9 @@ prevents duplicates whenever it can see them.
     the device neither derived nor proved itself: those of its base, or, if
     that is an own or a proven snapshot, those that one rests on. Once a void
     segment up to there is known, the snapshot needs a replay like any other.
-    The record is dropped when the device leaves a branch and on a restore.
+    The record is dropped when the device leaves a branch and on a restore. One of a
+    snapshot from before the corrected one ([§8.4](#84-rollback-protection)) does not
+    count.
   - A device writes a snapshot that covers void segments only with a proof by
     replay, or from a settled state if none of them lies at or below the
     positions that state rests on.
@@ -2406,7 +2436,9 @@ prevents duplicates whenever it can see them.
   segment was accepted. A purge applied on the device (written there or
   received) also triggers a snapshot of its scope in the next sync run, and
   so does reading own segments back after a restore
-  ([§8.4](#84-rollback-protection), "Snapshot owed").
+  ([§8.4](#84-rollback-protection), "Snapshot owed"). The device's own snapshots
+  from before the corrected one do not count, and one of them that is newer than the
+  newest valid one makes the scope due ("Corrected snapshot" there).
   Implemented at the end of every sync run, after the pull: an active
   device with `rw` on `admin` and on the scope in the head writes it only
   when the scope is complete (starting state present, floors reached, no
@@ -2428,6 +2460,11 @@ prevents duplicates whenever it can see them.
   snapshot, and the next sync run decides anew. "Newest valid snapshot" is the
   newest by HLC that passes every check of this section; a scope without one is
   due as well.
+  A due scope gets no further snapshot while the folder holds one this device signed
+  with the same frontiers and ACL version: it would say the same. That holds
+  whatever keeps that one from being used, for example while it is not checkable,
+  but not for one whose content the device itself refuses as invalid *(added with
+  #687)*. Then it writes one only if the new content passes the same check.
   While a newer one is not checkable, a scope is also due until the folder
   holds a usable snapshot of this device that names the current ACL version.
   Then the thresholds apply again, so that two admin devices that cannot check
@@ -3790,7 +3827,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_spare_keys` | Wrapped scope keys a restore found no room for, because the replaced database holds another key of the same epoch, and whether each was a draft ([§8.4](#84-rollback-protection)) |
 | `sync_key_recipients` | Who may have which scope key ([§9](#9-scope-keys-and-epochs), [ADR 0012](adr/0012-new-epoch-when-a-key-is-with-a-non-reader.md)): scope, `key_checks` entry and recipient of every key file this device wrote for an ACL version, stored before the first file, the device itself where it kept the key of a skipped epoch back without such a record, but not where it only receives such a key, and the devices the folder named when a change went on without a new epoch. Kept until the device leaves the club, and from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_acl_branches` | ACL versions outside the accepted chain ([§8.3](#83-concurrent-acl-edits)): the competing versions of forks that were undecided when seen, and the versions this device had accepted and left for a branch the root key selected, with the time and whether the data applied under them is still due to be checked; kept across restarts and restores ([§8.4](#84-rollback-protection)) |
-| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)) |
+| `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)); whether the device owes a snapshot of the scope, and the HLC of the last one it owed and wrote, from which on its own ones count, kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |

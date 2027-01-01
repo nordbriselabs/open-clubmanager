@@ -240,6 +240,9 @@ type markStream struct {
 	// SnapshotOwed: the device read own segments of the scope back and has
 	// written no snapshot since (migration 52). Absent in older marks.
 	SnapshotOwed bool `json:"snapshot_owed,omitempty"`
+	// SnapshotFloor is the HLC from which on the device's own snapshots of the
+	// scope count (migration 66), or "". Absent in older marks.
+	SnapshotFloor string `json:"snapshot_floor,omitempty"`
 }
 
 type markUpload struct {
@@ -422,11 +425,11 @@ func readMarks(ctx context.Context, q queryer) (*RestoreMarks, string, error) {
 		return nil, "", err
 	}
 	if err := scanAll(ctx, q,
-		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed FROM sync_streams WHERE device_id = ? ORDER BY scope`,
+		`SELECT scope, seq, hash, status, failures, detail, snapshot_owed, snapshot_floor FROM sync_streams WHERE device_id = ? ORDER BY scope`,
 		func(r scanner) error {
 			var s markStream
 			var hash sql.NullString
-			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail, &s.SnapshotOwed); err != nil {
+			if err := r.Scan(&s.Scope, &s.Seq, &hash, &s.Status, &s.Failures, &s.Detail, &s.SnapshotOwed, &s.SnapshotFloor); err != nil {
 				return err
 			}
 			s.Hash = nullPtr(hash)
@@ -936,6 +939,11 @@ func apply(ctx context.Context, tx *sql.Tx, trusted, res *RestoreMarks) error {
 				trusted.DeviceID, s.Scope); err != nil {
 				return err
 			}
+		}
+		// Nor do the device's snapshots from before its corrected one count again.
+		if _, err := tx.ExecContext(ctx, `UPDATE sync_streams SET snapshot_floor = ?1 WHERE device_id = ?2 AND scope = ?3 AND snapshot_floor < ?1`,
+			s.SnapshotFloor, trusted.DeviceID, s.Scope); err != nil {
+			return err
 		}
 	}
 	// Files written but not yet uploaded: a segment whose seq is already
