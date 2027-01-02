@@ -62,6 +62,10 @@ const (
 	// maxInviteID is the longest invite id a rejection repeats. An invite has one of 7
 	// characters.
 	maxInviteID = 64
+	// maxShownRequests is how many requests joinRequests lists for each invite whose proof
+	// they have, and how many of all others together. Anybody who can write to the folder
+	// can write any number of the latter.
+	maxShownRequests = 20
 )
 
 // inviteMarker is invites/<marker>.json.

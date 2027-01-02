@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -95,11 +96,14 @@ func TestSignatureWithWhiteSpace(t *testing.T) {
 func TestChangeTooLargeForOthers(t *testing.T) {
 	s := newForkSetup(t)
 	large := s.signed(s.a, s.base, 100, func(a *acl.ACL) {
+		// Not in a name, which the change could shorten.
+		a.Roles["x"] = acl.Role{}
 		raw, err := a.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Device(s.b.dev.ID).Person += strings.Repeat("x", acl.MaxFile-len(raw)-10)
+		delete(a.Roles, "x")
+		a.Roles[strings.Repeat("x", acl.MaxFile-len(raw)-10)] = acl.Role{}
 	})
 	s.publish(large)
 	s.a.refresh()
@@ -119,6 +123,65 @@ func TestChangeTooLargeForOthers(t *testing.T) {
 	}
 	if s.a.refresh(); s.a.club.Head().Sum != large.Sum {
 		t.Errorf("head %d after the next refresh", s.a.club.Head().ACL.Version)
+	}
+}
+
+// An admin device can fill the list up to the limit with a name. It can still be removed,
+// also with the recovery kit and with the kit on a new device: the new version shortens the
+// name, and the other devices accept that.
+func TestRemoveWithFullList(t *testing.T) {
+	for how, remove := range map[string]func(t *testing.T, s *forkSetup) (*acl.Version, error){
+		"admin": func(_ *testing.T, s *forkSetup) (*acl.Version, error) {
+			return s.a.club.Revoke(ctx, s.c.dev.ID, nil)
+		},
+		"kit": func(_ *testing.T, s *forkSetup) (*acl.Version, error) {
+			return s.a.club.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil)
+		},
+		"kit on a new device": func(t *testing.T, s *forkSetup) (*acl.Version, error) {
+			n := newNode(t, "n", s.mem)
+			c, _, err := RecoverNew(ctx, n.conn, n.dev, s.mem, s.kit, "Person n", "Laptop", "")
+			if err != nil {
+				return nil, err
+			}
+			return c.RevokeWithRoot(ctx, s.kit, s.c.dev.ID, nil, AcceptUnknown(db.Scopes...))
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			s := newForkSetup(t)
+			full := s.signed(s.c, s.base, 100, func(a *acl.ACL) {
+				raw, err := a.Encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.Device(s.c.dev.ID).Person += strings.Repeat("x", acl.MaxFile-len(raw))
+			})
+			if len(full.Raw) != acl.MaxFile {
+				t.Fatalf("setup: list of %d bytes", len(full.Raw))
+			}
+			s.publish(full)
+			if s.a.refresh(); s.a.club.Head().Sum != full.Sum {
+				t.Fatalf("setup: head %d", s.a.club.Head().ACL.Version)
+			}
+			v, err := remove(t, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.b.refresh()
+			head := s.b.club.Head()
+			d := head.Device(s.c.dev.ID)
+			// With the kit, a second version confirms the removal.
+			if d.Active() || d.RevokedIn != v.ACL.Version || s.b.club.Fork() != nil {
+				t.Fatalf("head %d, removed in %d, want %d", head.ACL.Version, d.RevokedIn, v.ACL.Version)
+			}
+			if !strings.HasPrefix(d.Person, "Person cx") || len(d.Person) != acl.MaxName {
+				t.Errorf("name of %d bytes: %.20s", len(d.Person), d.Person)
+			}
+			for _, n := range []*node{s.a, s.b} {
+				if got := head.Device(n.dev.ID); got.Person != "Person "+n.name || got.DeviceName != "Laptop" {
+					t.Errorf("names of %s: %q, %q", n.name, got.Person, got.DeviceName)
+				}
+			}
+		})
 	}
 }
 

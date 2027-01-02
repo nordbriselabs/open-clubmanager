@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"filippo.io/age"
 
@@ -212,6 +213,37 @@ func Sign(a *ACL, priv ed25519.PrivateKey) (raw, sig []byte, err error) {
 		return nil, nil, fmt.Errorf("%w: %d bytes", ErrTooLarge, len(raw))
 	}
 	return raw, wire.Sign(priv, raw), nil
+}
+
+// minCut is the shortest length in bytes that SignShortened cuts names to.
+const minCut = 64
+
+// SignShortened is Sign for the next version of a list that may be near MaxFile. Otherwise
+// an admin device could fill the list, and nobody could remove it. If a is too large, it
+// shortens the names in a to MaxName, and further down to minCut while that is not enough.
+// Rule 5 of §8.2 does not cover names, so every app version accepts that. The role of a
+// removed device counts as a name too: it has no effect any more, and nothing else limits it.
+func SignShortened(a *ACL, priv ed25519.PrivateKey) (raw, sig []byte, err error) {
+	raw, sig, err = Sign(a, priv)
+	for limit := MaxName; errors.Is(err, ErrTooLarge) && limit >= minCut; limit /= 2 {
+		for i := range a.Devices {
+			d := &a.Devices[i]
+			d.Person, d.DeviceName = cut(d.Person, limit), cut(d.DeviceName, limit)
+			if !d.Active() {
+				d.Role = cut(d.Role, limit)
+			}
+		}
+		raw, sig, err = Sign(a, priv)
+	}
+	return raw, sig, err
+}
+
+// cut returns the first limit bytes of s, without a character it would cut in two.
+func cut(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return strings.ToValidUTF8(s[:limit], "")
 }
 
 // Validation errors. Each maps to a rule of §8.2 or to the format of §8.1.

@@ -457,15 +457,33 @@ it was pinned before ([§17.2](#172-inviting-a-device)). Otherwise a new device 
 the room that its own removal needs. Everything else a request adds to the list has a fixed
 size. This is no rule of [§8.2](#82-validity): a list with a longer name stays valid.
 
-**Limits:** an admin device can sign a version near the limit on purpose. It could stop
+**Shortened names.** An admin device can fill a list up to the limit with names on purpose,
+and one with an app version from before the limit for names can let in a very long one. So
+that a device can still be removed then, also with the recovery kit, a device that would
+sign a list larger than 16 MiB first shortens the names in it *(since #1007)*: `person` and
+`device_name` of every device, and `role` of removed devices, where it has no effect any
+more. It cuts them to 1,024 bytes, and if that is not enough, to half of that and so on
+down to 64 bytes, always between two characters. A list that fits is not changed. Older
+apps accept the shorter names, as rule 5 of [§8.2](#82-validity) covers the keys, the
+version a device was added in and its removal, but not its names.
+
+**Limits:** an admin device can still sign a version near the limit that holds something
+else than names, such as definitions of roles or very many devices. It could stop
 everybody's sync before too ([§21](#21-security-considerations)). After it, a change that
-needs more room is refused, also a removal. The same can happen if an admin device with an
-app version from before the limit for names approves a request with a very long one. The
-number of ACL files in the folder is not limited. Readers check them one at a time in
-ascending order of the version in the name and keep of an invalid one only its name and a
-short reason *(since #1007)*. So invalid files cost time, but the memory they take does not
-depend on their size. Valid versions stay in memory. Only an admin device or the root key
-can sign them.
+needs more room is refused, also a removal. Roles can be reset with the recovery kit
+([§17.5](#175-recovery)). The number of ACL files in the folder is not limited. Readers
+check them one at a time in ascending order of the version in the name and keep of an
+invalid one only its name and a short reason *(since #1007)*. So invalid files cost time,
+but the memory they take does not depend on their size.
+
+Valid versions stay in memory and in the local database, also those of a lost branch, as
+forks are recognised by them ([§8.3](#83-concurrent-acl-edits)). The root key and every
+active admin device can sign them. So can a device that was an admin once: if it was
+removed or got another role since, it can still sign versions that follow an old one in
+which it was an admin. Once a root-signed version has decided against them they change
+nothing any more ([§8.3](#83-concurrent-acl-edits)), but each can have 16 MiB, every device
+keeps them, and their number is not limited. This is a residual risk, so such a device must
+lose access to the folder too.
 
 `device_name` is optional. It is the name the person gave the device
 (e.g. "Laptop"), so people can tell their devices apart when one is lost.
@@ -1993,7 +2011,9 @@ the current database is then refused, and an older copy raised to them can use a
   reading there, and a larger file counts as one with a wrong key. An age file with
   a 32-byte key for one recipient has 232 bytes, and the rest is room. A device MUST
   NOT write a larger one: if it holds a key from a larger file that an older app read,
-  it wraps the key again before it writes the copy for itself.
+  it wraps the key again before it writes the copy for itself. A larger key copy that an
+  older app put into the folder is not read any more. That is very unlikely, as the app
+  itself only writes files of 232 bytes.
 
 The `admin` scope has a key for future use (club settings). ACL files
 themselves are not encrypted, because every device must be able to verify
@@ -3668,6 +3688,13 @@ request less than 1 KiB. Each of the other files takes less than 400 bytes. So e
 app ever wrote fits, unless it is a request with longer names, which is malformed anyway. A
 rejection leaves `invite_id` empty if the request names one of more than 64 bytes, and there
 is none for a request that is too large. Such a device waits until the person cancels.
+
+**Number of requests.** The number of requests in the folder is not limited, but the admin
+device lists only some *(since #1007)*: at most 20 for each of its invites whose proof they
+have, and at most 20 of all others together. This hides no request that could be approved:
+if several requests have the proof of an unused invite, all of them are contested. Once
+listed ones are rejected, others take their place. The admin device keeps the content of a
+request in memory only while it is valid.
 
 **Cancelling.** While waiting, the new device may withdraw its request: it
 deletes its request, challenge and reveal (and any rejection notice) and its

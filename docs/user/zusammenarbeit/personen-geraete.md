@@ -33,6 +33,8 @@ Für jede Einladung gibt es nur **einen** Versuch: Zieht die Person ihre Anfrage
 | „Diese Anfrage stammt von einer älteren App-Version“ | Die Person aktualisiert Open ClubManager auf ihrem Gerät und tritt mit einer neuen Einladung neu bei |
 | „Sicherheitswarnung: Eine fremde Datei liegt im Ordner“ | Im Ordner liegt eine Datei zu diesem Beitritt, die keines der beiden Geräte geschrieben hat. Anfrage ablehnen, neue Einladung erstellen |
 
+Liegen sehr viele fehlerhafte Anfragen im Ordner, zeigt die App nur einen Teil davon. Lehnst du die angezeigten ab, erscheinen die nächsten. Anfragen, die du annehmen kannst, siehst du immer.
+
 ## Rollen
 
 Die fünf Rollen sind fest vorgegeben:
