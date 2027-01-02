@@ -72,9 +72,10 @@ const (
 	// StartReplayUnverified: a segment the base covers is in the folder but
 	// does not verify (yet), so the replay comparison cannot be made, or the
 	// base covers a void segment without the replay that has to prove its
-	// state (§15.1), or it or the older snapshot it is compared with is known to lack the
-	// changes of a segment that cannot be read now (ADR 0015, section 1). No security warning (a folder writer must not be able to
-	// blame a snapshot author); retried with the next sync.
+	// state (§15.1), or it or the older snapshot it is compared with is known to
+	// lack the changes of a segment that cannot be read now (ADR 0015, section
+	// 1). No security warning (a folder writer must not be able to blame a
+	// snapshot author); retried with the next sync.
 	StartReplayUnverified = "replay_unverified"
 	// StartNoBase: no snapshot meets the rules (kind "streams" without a
 	// usable valid snapshot, or no replacement for the pinned one). The
