@@ -4300,8 +4300,8 @@ type Transport interface {
     // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
     // larger file; it stops after limit+1 bytes, also when the file grew after
     // List. Used for files with a size limit: checkpoints (ADR 0005), ACL
-    // versions (§8.1), key files (§9), segments and snapshots (§11.2), and the
-    // files of a join (§17.2).
+    // versions (§8.1), key files (§9), segments and snapshots (§11.2), the
+    // files of a join (§17.2), and club.json (§7).
     GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists,
     // and with ErrBlocked if something else stands in place of a directory.
