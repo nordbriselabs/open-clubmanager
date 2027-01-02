@@ -436,7 +436,7 @@ func addStarts(starts, more []ScopeStart) []ScopeStart {
 // count any more. It returns the number of own segments with one read back, or
 // errClocksFellBack if an open base lacks a change this device has (ADR 0015, section 4).
 func (e *Engine) rebuildFromBases(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) (int, error) {
-	held, err := e.readHeld(ctx, tx, scopes, bases)
+	held, err := e.readHeld(ctx, tx, scopes, bases, false)
 	if err != nil {
 		return 0, err
 	}
@@ -451,10 +451,8 @@ func (e *Engine) rebuildFromBases(ctx context.Context, tx *sql.Tx, head *acl.Ver
 	if err := e.rebuildScopes(ctx, tx, head, scopes, bases); err != nil {
 		return 0, err
 	}
-	for _, h := range held {
-		if err := h.check(ctx, tx); err != nil {
-			return 0, err
-		}
+	if err := checkHeld(ctx, tx, held); err != nil {
+		return 0, err
 	}
 	return purges, e.noteUndone(ctx, tx, head, erased, scopes)
 }

@@ -21,9 +21,11 @@ type heldRow struct{ table, pk string }
 
 func NewHeldClocks() *HeldClocks { return &HeldClocks{cells: map[heldRow]map[string]Clock{}} }
 
-// AddState adds the clocks of s for which counts is true, or all of them if it is nil. A
+// AddState adds the clocks of s for which counts is true, or all of them if it is nil. counts
+// gets the table, the encoded primary key and the column, or PurgeAll for a final erasure. That
+// stands for the fields it erased as well, which have its clock. A
 // field without a clock was written by no change, so it is left out.
-func (h *HeldClocks) AddState(s *Snapshot, counts func(Clock) bool) {
+func (h *HeldClocks) AddState(s *Snapshot, counts func(table, pk, col string, c Clock) bool) {
 	for i := range s.Rows {
 		h.add(&s.Rows[i], counts)
 	}
@@ -35,10 +37,10 @@ func (h *HeldClocks) AddState(s *Snapshot, counts func(Clock) bool) {
 // AddChange adds the clocks of a change that was applied, whatever replaced it since.
 func (h *HeldClocks) AddChange(ch Change) { h.add(ch.row(), nil) }
 
-func (h *HeldClocks) add(r *Row, counts func(Clock) bool) {
+func (h *HeldClocks) add(r *Row, counts func(table, pk, col string, c Clock) bool) {
 	k := heldRow{r.T, op.EncodePK(r.PK)}
 	put := func(col string, c Clock) {
-		if c == (Clock{}) || (counts != nil && !counts(c)) {
+		if c == (Clock{}) || (counts != nil && !counts(k.table, k.pk, col, c)) {
 			return
 		}
 		if h.cells[k] == nil {
@@ -53,8 +55,8 @@ func (h *HeldClocks) add(r *Row, counts func(Clock) bool) {
 		put(PurgeAll, star)
 	}
 	for col, cell := range r.Cells {
-		if erased && col == "deleted_at" {
-			continue // the erasure sets it
+		if erased && (col == "deleted_at" || (counts != nil && cell.Clock == star)) {
+			continue // the erasure set it
 		}
 		put(col, cell.Clock)
 	}

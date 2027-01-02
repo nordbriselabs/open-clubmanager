@@ -4176,18 +4176,36 @@ rests on already.
   the files show that this client had followed another branch of it, and those of void segments.
   A change that came with the present base names no segment. It does not count if that base
   covers more of the stream than the rebuild keeps, or if its HLC lies within a void segment.
+  The HLC alone does not name a change, as a device may give the same one to several in different
+  segments. So the client tells them apart by table, primary key and column too.
+- **Settling the own stream** ([§8.3](#83-concurrent-acl-edits)) also rebuilds scopes, if own
+  changes need another clock epoch. The same check holds there for what came from other devices.
+  Own changes are left out, as settling takes some of them back on purpose. Without a base these
+  own changes wait, and the report says `rebuild_behind`, or why the named snapshot was not used.
+  An open base that loses nothing is used, so a missing file below it alone does not hold them
+  back.
 - What a final erasure in the new state absorbs did not fall back, nor did the same change
   (HLC and device) under another clock epoch.
 - A base that was refused for this is tried again when the access list, the positions to reach
   or a file, key or ACL version it waits for changed, after an hour, and after a restart. Each
   attempt writes all scopes of the rebuild before it knows the result.
-- **Limits.** The client cannot see everything it would lose: a change that came with the base
-  and is hidden by a newer one, one of a removed device that came with a base beyond the cutoff,
-  or another value under the same clock. An own change that is only in the state, because the own
-  segment is missing after a restore, is lost if a complete snapshot without it is used; the
-  scope is reported incomplete then. If only this client has a change, or if its state holds
-  made-up clocks of a manipulated snapshot, the scope stays pending until the file is back, a
-  complete snapshot or one with the change arrives, or the device is admitted anew.
+- **Limits: what may still be lost without a notice.**
+  - A change that came with the base and is hidden by a newer one that goes now. That holds for
+    final erasures too: if one came with the base, and a later one of the same row lies behind the
+    cutoff of a removed device, an open base without the first can bring the value back.
+  - A change that came with the base if the base goes beyond the cutoff of its removed device, or if
+    its HLC lies between the first and the last one of a void segment of the same device.
+  - All of the stream of a removed device that signed two branches, also the valid part before the
+    fork, if its file is gone.
+  - Another value under the same clock.
+  - An own change that is only in the state, because the own segment is missing after a restore, if a
+    complete snapshot without it is used, or any without it while the own stream is settled. The
+    scope is reported incomplete then, as the own segment is missing.
+- **Limits: what may hold a scope up** until the file is back, a complete snapshot or one with the
+  change arrives, or the device is admitted anew. The data stays.
+  - Only this client has a change, or its state holds made-up clocks of a manipulated snapshot.
+  - A removed device signed two branches and deletes the files that show it. What the client has of
+    it up to the cutoff then counts, and no open base holds that.
 
 A final erasure ([§15.3](#153-erasure-gdpr)) above the cutoff does not count any
 more either. When a client applied it, it also erased the values of the client's

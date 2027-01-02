@@ -13,6 +13,7 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/db"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/op"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/replica"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/segment"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
@@ -177,6 +178,7 @@ type heldScope struct {
 	scope   db.Scope
 	b       *base
 	self    string
+	others  bool // readHeld
 	streams map[string]*heldStream
 	state   *replica.Snapshot
 	history []heldOp
@@ -189,28 +191,33 @@ type heldStream struct {
 	// history.
 	upTo, base uint64
 	applied    map[uint64]bool
-	// at are the segments each change of the history came with, by its HLC. One that was void
+	// at are the segments each field of a change of the history came with. One that was void
 	// may have been sent again.
-	at   map[string][]uint64
+	at   map[heldField][]uint64
 	runs []voidRun
 }
+
+// heldField is a field a change wrote, or replica.PurgeAll for a final erasure. The HLC alone
+// does not name a change: a device may give the same one to several, in different segments.
+type heldField struct{ table, pk, col, hlc string }
 
 // heldOp is a change of another device in the history.
 type heldOp struct {
 	device     string
 	seq, epoch uint64
-	raw        string
+	op         op.Op
 }
 
 // readHeld reads in tx, before anything is reset, what those of scopes hold that are about to
-// be rebuilt from an open base.
-func (e *Engine) readHeld(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base) ([]*heldScope, error) {
+// be rebuilt from an open base. With others set only what came from other devices counts.
+// checkHeld compares it with the state after the rebuild.
+func (e *Engine) readHeld(ctx context.Context, tx *sql.Tx, scopes []db.Scope, bases map[db.Scope]*base, others bool) ([]*heldScope, error) {
 	var out []*heldScope
 	for _, s := range scopes {
 		if !bases[s].mayLack() {
 			continue
 		}
-		h := &heldScope{scope: s, b: bases[s], self: e.self(), streams: map[string]*heldStream{}}
+		h := &heldScope{scope: s, b: bases[s], self: e.self(), others: others, streams: map[string]*heldStream{}}
 		if err := h.read(ctx, tx); err != nil {
 			return nil, err
 		}
@@ -219,10 +226,20 @@ func (e *Engine) readHeld(ctx context.Context, tx *sql.Tx, scopes []db.Scope, ba
 	return out, nil
 }
 
+// checkHeld returns errClocksFellBack if a scope of held lost something in the rebuild in tx.
+func checkHeld(ctx context.Context, tx *sql.Tx, held []*heldScope) error {
+	for _, h := range held {
+		if err := h.check(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *heldScope) stream(device string) *heldStream {
 	st := h.streams[device]
 	if st == nil {
-		st = &heldStream{applied: map[uint64]bool{}, at: map[string][]uint64{}}
+		st = &heldStream{applied: map[uint64]bool{}, at: map[heldField][]uint64{}}
 		if device == h.self {
 			st.upTo = math.MaxUint64
 		}
@@ -235,21 +252,28 @@ func (h *heldScope) read(ctx context.Context, tx *sql.Tx) (err error) {
 	if h.state, err = replica.ReadState(ctx, tx, h.scope); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT device_id, seq, clock_epoch, hlc, op FROM sync_history WHERE scope = ?`, h.scope)
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, seq, clock_epoch, op FROM sync_history WHERE scope = ?`, h.scope)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var o heldOp
-		var hlc string
-		if err := rows.Scan(&o.device, &o.seq, &o.epoch, &hlc, &o.raw); err != nil {
+		var raw string
+		if err := rows.Scan(&o.device, &o.seq, &o.epoch, &raw); err != nil {
 			return err
+		}
+		if o.op, err = decodeOp(raw); err != nil {
+			return fmt.Errorf("history: %w", err)
 		}
 		st := h.stream(o.device)
 		st.applied[o.seq] = true
-		if at := st.at[hlc]; !slices.Contains(at, o.seq) {
-			st.at[hlc] = append(at, o.seq)
+		f := heldField{o.op.T, op.EncodePK(o.op.PK), replica.PurgeAll, o.op.HLC}
+		if o.op.Purge != nil {
+			st.at[f] = append(st.at[f], o.seq)
+		}
+		for f.col = range o.op.Set {
+			st.at[f] = append(st.at[f], o.seq)
 		}
 		if o.device != h.self { // the rebuild applies the own ones again itself
 			h.history = append(h.history, o)
@@ -312,17 +336,20 @@ func (h *heldScope) keeps(device string, seq uint64) bool {
 	return seq <= st.upTo && !st.void(seq) && !h.forked(device)
 }
 
-// counts reports whether the rebuild has to keep a field with the clock c. It has to take away
+// counts reports whether the rebuild has to keep the field col of a row with the clock c. It has to take away
 // what lies behind the cutoff of a removed device and what came with a void segment. Of a
 // change that came with the present base nobody knows the segment. So it does not count if that
 // base covers more of the stream than the rebuild keeps, nor if a void segment holds its clock.
-func (h *heldScope) counts(c replica.Clock) bool {
+func (h *heldScope) counts(table, pk, col string, c replica.Clock) bool {
 	d := c.Device
 	if d == "" {
 		d = h.self // from before the device had an id
 	}
+	if h.others && d == h.self {
+		return false
+	}
 	st := h.stream(d)
-	if at := st.at[c.HLC]; len(at) > 0 {
+	if at := st.at[heldField{table, pk, col, c.HLC}]; len(at) > 0 {
 		return slices.ContainsFunc(at, func(seq uint64) bool { return h.keeps(d, seq) })
 	}
 	t := h.b.taken[d]
@@ -342,11 +369,7 @@ func (h *heldScope) check(ctx context.Context, tx *sql.Tx) error {
 		if !h.keeps(o.device, o.seq) {
 			continue
 		}
-		parsed, err := decodeOp(o.raw)
-		if err != nil {
-			return fmt.Errorf("history: %w", err)
-		}
-		before.AddChange(replica.FromOp(parsed, o.epoch, o.device))
+		before.AddChange(replica.FromOp(o.op, o.epoch, o.device))
 	}
 	state, err := replica.ReadState(ctx, tx, h.scope)
 	if err != nil {

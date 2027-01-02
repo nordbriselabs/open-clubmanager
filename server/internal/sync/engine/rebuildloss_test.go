@@ -447,8 +447,22 @@ func TestRebuildFromTheOwnBaseOverVoidsAfterAll(t *testing.T) {
 
 // The own base holds the effect of a void segment nobody knew of, as its file was missing. The
 // rebuild finds that one on the way from another base, which is open. The effect goes away.
+// That is so too if a segment that counts has a change with the same HLC, in another row or in
+// another column of the same one.
 func TestRebuildTakesTheEffectOfAVoidSegmentItFinds(t *testing.T) {
 	t.Parallel()
+	for name, same := range map[string]*op.Op{"alone": nil,
+		"another row": ptrTo(named("m3", "0000019a1b2c-0002", "Counts")),
+		"another column": {T: "members", PK: map[string]any{"id": "m1"}, HLC: "0000019a1b2c-0002",
+			Set: map[string]any{"last_name": "Counts"}}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			takesTheEffect(t, same)
+		})
+	}
+}
+
+func takesTheEffect(t *testing.T, same *op.Op) {
 	c := &lossClub{voidClub: newVoidClub(t, acl.RoleBoard)}
 	c.x = newNode(t, "x", c.mem)
 	c.a.admit(c.x, acl.RoleBoard)
@@ -465,6 +479,9 @@ func TestRebuildTakesTheEffectOfAVoidSegmentItFinds(t *testing.T) {
 	if c.e.sync(); c.e.coreBase() != c.good || c.nameOf("m1") != "Forged" {
 		t.Fatalf("from %q, m1 is %q", c.e.coreBase(), c.nameOf("m1"))
 	}
+	if same != nil {
+		c.adds(*same)
+	}
 	bad := c.removesX()
 	putClean()
 	putBack()
@@ -475,6 +492,129 @@ func TestRebuildTakesTheEffectOfAVoidSegmentItFinds(t *testing.T) {
 	if c.rebuilds(clean, bad, 1, 3); c.nameOf("m1") != "X" {
 		t.Errorf("m1 is %q", c.nameOf("m1"))
 	}
+}
+
+// A removed device gives a change behind its cutoff the HLC of a harmless one before it, in
+// another row or in another column of the same row. The change goes all the same, also if only
+// an open base is left.
+func TestRebuildTakesAChangeWithTheClockOfAKeptOne(t *testing.T) {
+	t.Parallel()
+	for _, kept := range []op.Op{named("m3", "0000019a1b2c-0009", "Kept"),
+		{T: "members", PK: map[string]any{"id": "m1"}, HLC: "0000019a1b2c-0009", Set: map[string]any{"last_name": "Kept"}}} {
+		t.Run(kept.PK["id"].(string), func(t *testing.T) {
+			rebuilding(t, func(t *testing.T, c *lossClub) {
+				put := func(seq uint64, prev *string, o op.Op) *string {
+					raw := c.x.craft(craft{scope: core, seq: seq, prev: prev, ops: []op.Op{o}})
+					c.mem.Put(layout.SegmentPath(c.x.dev.ID, core, seq), raw)
+					return ptrTo(wire.Hash(raw))
+				}
+				first := put(1, nil, kept)
+				c.a.sync()
+				put(2, first, named("m1", "0000019a1b2c-0009", "Forged"))
+				if c.e.sync(); c.nameOf("m1") != "Forged" {
+					t.Fatalf("m1 is %q", c.nameOf("m1"))
+				}
+				c.revokeX()
+				open := c.seals(c.r, 2, 3, nil) // r has read nothing of x
+				c.remove(c.path(1))
+				if c.rebuilds(open, "", 1, 2, 3); c.nameOf("m1") != "X" {
+					t.Errorf("m1 is %q", c.nameOf("m1"))
+				}
+				if n := c.e.count(`SELECT COUNT(*) FROM members WHERE first_name = 'Kept' OR last_name = 'Kept'`); n != 1 {
+					t.Error("the change before the cutoff is gone")
+				}
+			})
+		})
+	}
+}
+
+// A final erasure behind the cutoff goes too, with the clocks it gave the erased columns.
+func TestRebuildTakesAnErasureBehindTheCutoff(t *testing.T) {
+	openPurgeGate(t)
+	rebuilding(t, func(t *testing.T, c *lossClub) {
+		c.mem.Put(layout.SegmentPath(c.x.dev.ID, core, 1), c.x.craft(craft{scope: core, seq: 1, ops: []op.Op{
+			{T: "members", PK: map[string]any{"id": "m1"}, HLC: "0000019a1b2c-0008", Set: map[string]any{"deleted_at": "2026-01-02T00:00:00.000Z"}},
+			purgeOp("members", map[string]any{"id": "m1"}, "0000019a1b2c-0009")}}))
+		if c.e.sync(); c.nameOf("m1") == "X" {
+			t.Fatal("m1 is not erased")
+		}
+		c.revokeX()
+		c.noneBy(c.e) // it wrote one for the erasure
+		open := c.seals(c.r, 2, 3, nil)
+		c.remove(c.path(1))
+		if c.rebuilds(open, "", 1, 2, 3); c.nameOf("m1") != "X" {
+			t.Errorf("m1 is %q", c.nameOf("m1"))
+		}
+	})
+}
+
+// An own change needs another clock epoch, which also rebuilds the scope. That loses no change
+// either, and the own one waits. Once the file is back, it is sent.
+func TestSettlingLosesNoChange(t *testing.T) {
+	t.Parallel()
+	rebuilding(t, func(t *testing.T, c *lossClub) {
+		c.remove(c.good)
+		x := c.seals(c.r, 2, 3, lacks(2))
+		c.settles(x, c.remove(c.path(2)))
+	})
+}
+
+// The same if the own base cannot be used and the open one comes after it.
+func TestSettlingLosesNoChangeAfterAnUnusableBase(t *testing.T) {
+	t.Parallel()
+	c := &lossClub{voidClub: openClub(t, 3)}
+	own := c.seals(c.a, 1, 3, lacks(2))
+	c.e = c.searches()
+	if rep := c.e.sync(); len(rep.Starts) != 0 || c.e.coreBase() != own || !c.e.has("m2") {
+		t.Fatalf("starts %+v, from %q", rep.Starts, c.e.coreBase())
+	}
+	c.seals(c.r, 2, 3, lacks(2))
+	c.noneBy(c.e)
+	c.settles(own, c.remove(c.path(2)))
+}
+
+// settles checks that an own change of e that needs another clock epoch costs no data while
+// segment 2 is gone, and that it is sent once putBack was called, after a rebuild from base.
+func (c *lossClub) settles(base string, putBack func()) {
+	c.t.Helper()
+	own := c.e.member(30, "Own", "Change").ID
+	c.e.exec(`UPDATE sync_outbox SET clock_epoch = 2`)
+	for range 2 {
+		rep := c.e.sync()
+		if len(rep.Rebuilt) != 0 || !slices.Contains(rep.Incomplete, core) || !c.e.has("m2") || !c.e.has(own) || c.e.count(`SELECT COUNT(*) FROM sync_outbox`) == 0 {
+			c.t.Fatalf("rebuilt %v, incomplete %v, m2 %v, own change %v", rep.Rebuilt, rep.Incomplete, c.e.has("m2"), c.e.has(own))
+		}
+		if len(rep.Starts) == 0 {
+			c.t.Error("the report does not say why")
+		}
+		wantNoWarning(c.t, rep)
+	}
+	putBack()
+	if rep := c.e.sync(); !slices.Contains(rep.Rebuilt, core) || c.e.coreBase() != base || !c.e.has("m2") || !c.e.has(own) {
+		c.t.Errorf("rebuilt %v from %q", rep.Rebuilt, c.e.coreBase())
+	}
+	if c.a.sync(); !c.a.has(own) {
+		c.t.Error("the own change was not sent")
+	}
+}
+
+// An open base that holds all the device has holds no own change up, although its file never
+// comes back.
+func TestSettlingFromAnOpenBase(t *testing.T) {
+	t.Parallel()
+	rebuilding(t, func(t *testing.T, c *lossClub) {
+		c.remove(c.good)
+		open := c.seals(c.r, 2, 3, nil)
+		c.remove(c.path(1))
+		own := c.e.member(30, "Own", "Change").ID
+		c.e.exec(`UPDATE sync_outbox SET clock_epoch = 2`)
+		if rep := c.e.sync(); !slices.Contains(rep.Rebuilt, core) || c.e.coreBase() != open || !c.e.has("m2") {
+			t.Errorf("rebuilt %v from %q", rep.Rebuilt, c.e.coreBase())
+		}
+		if c.a.sync(); !c.a.has(own) {
+			t.Error("the own change was not sent")
+		}
+	})
 }
 
 // If the rebuild is interrupted or a file cannot be read, nothing has changed, and the next sync

@@ -350,11 +350,19 @@ frontiers that counts.
   may lack it. And of a removed device whose stream goes on behind its cutoff, or a stream with
   void segments, not everything is left out of the check, but only what has to go: the history says
   which segment a change came with. Otherwise the commonest rebuild, after the removal of a device
-  that had written on, would check nothing of its stream.
+  that had written on, would check nothing of its stream. A change is told by table, primary key,
+  column and HLC. By the HLC alone a removed device could give a change behind its cutoff the one of
+  a harmless change before it, and so keep it on devices that find only open bases.
 - **Not checked** is what the client cannot tell apart from that: a change that came with the base if
-  that base goes beyond the cutoff, or if a void segment holds its HLC, and the stream of a removed
-  device if the files show that the client followed another branch of it. If the files for that are
-  missing, the changes count, and the data stays.
+  that base goes beyond the cutoff, or if its HLC lies within a void segment, and all of the stream
+  of a removed device if the files show that the client followed another branch of it, also the part
+  before the fork. If the files for that are
+  missing, the changes count, and the data stays. So a removed device that signed two branches and
+  deletes one can hold the scope up where only open bases are left.
+- **Settling the own stream** rebuilds too (ADR 0010, section 2), and makes the same check, but only for
+  what came from other devices: it takes own changes back on purpose, and these would count as
+  lost. Refusing every open base there instead would be simpler. But then one old file that never
+  comes back would hold own changes back for good, although the snapshot holds all there is.
 - **Another clock epoch** for the same change is not a loss: after a change of branch a segment may
   count under another one.
 - **A refused base** is remembered in memory for an hour, unless something it waits for arrives.
@@ -362,12 +370,14 @@ frontiers that counts.
   sync, and 0.2 s with the memory. Without it every sync of a pending scope would pay that for each
   open base.
 - **Erasures.** The mark of a final erasure is a clock like any other. So an open base without one
-  whose segment is gone is not used, and the value does not come back.
+  whose segment is gone is not used, as far as the client knows of it. **Limit:** an erasure that came
+  with the base can be hidden by a later one of the same row. If that one lies behind the cutoff of a
+  removed device, nothing shows the first any more once it goes, and the value can come back.
 - **Tests** (`rebuildloss_test.go`): with the rule switched on for complete bases too, no rebuild in the
   other tests of the engine was refused but those that lose changes on purpose. That was a one-time
   check.
 - **Still open:** an own change that is only in the state, as the own segment is gone after a restore,
-  is lost if a complete base without it is used. The scope is reported incomplete then. To refuse
+  is lost if a complete base without it is used, or any without it when the own stream is settled. The scope is reported incomplete then. To refuse
   that, the device would first have to know that the segment cannot be read back: while a rebuild
   waits, it is not read back.
 

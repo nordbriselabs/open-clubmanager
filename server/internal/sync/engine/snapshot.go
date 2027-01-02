@@ -1147,7 +1147,9 @@ func revokedUpTo(ctx context.Context, tx rowQuerier, head *acl.Version, s db.Sco
 // the positions this device verified, and ends the wait for a rebuild. It
 // returns errGapLost if a stream would end short of them, or if a purge that erased
 // values from the own history is gone and they cannot be read back now: they would
-// be empty here, and takeBack could send them like that later.
+// be empty here, and takeBack could send them like that later. It does not see whether an open
+// base lacks a change: the caller has to call readHeld before it changes anything in tx, and
+// checkHeld after this.
 func (e *Engine) rebuildScopes(ctx context.Context, tx *sql.Tx, head *acl.Version, scopes []db.Scope, bases map[db.Scope]*base) error {
 	lacking := map[db.Scope]map[ownRef]bool{}
 	for _, s := range scopes {
