@@ -2,7 +2,7 @@
 
 - **Status:** Accepted; the check of section 1 is built (#995), each device completes its
   own state and remembers what its base lacks (section 6, #996), and a start by the
-  checkpoint uses and compares completed states (sections 2 and 3, first part of #997). The
+  checkpoint uses and compares completed states (sections 2 and 3, partly, #997). The
   rest follows with #686, #997, #998 and #999
 - **Date:** 2027-01-01
 - **Issue:** #685
@@ -213,13 +213,32 @@ that lacks the changes of a segment that is gone is not used (section 1); an S0 
 then, as if its own file were gone. If the file of that segment is there and only cannot be read
 now, the scope waits. In the proof after a fork (section 8), which still compares the files as they
 are, no snapshot that is known to lack changes is an S0, also if the device started from it.
+
+*(Built with the second part of #997:)* the notices that stay, and what is open in a warning.
+
+- A notice follows from what the device stored about its base and its state (sections 1 and 6),
+  not from the sync that started the scope. So every sync repeats it, also after a restart and a
+  rebuild, and for a scope without an entry. That changes may be missing ends once everything
+  below the positions could be checked, or if the base is known to be complete. That changes
+  **were** added stays true as long as the scope rests on that base; the app decides how long to
+  show it (#999).
+- No file need be missing for an open snapshot: its author may have named a file that the device
+  of the stream did not sign, or a position that does not lead to the cutoff of a removed device.
+  So each open segment is named with its stream, its position and the reason. Of the missing
+  ones that is only the **topmost missing one per stream**, as no hash leads further down. Once
+  that is back, the next one may be named. At most 100 are listed, with the number of the
+  rest: missing files first, then wrong signatures and positions, which may point to a
+  manipulation. A device that may write can add any number of the others.
+- If a device was removed since the base was found complete, that has to be confirmed once from its
+  file and the way to the cutoff. While a file is missing for that, the notice is there. Without a
+  removal the file of the base is not needed.
+- The warning about a contradiction names the open segments below either snapshot in the same way.
+  It stays a security warning: whoever can delete files could hide a real contradiction otherwise.
+
 **Not built yet:**
 
 - the rules for a replaced S0 and for an open snapshot against older and later ones. Until then an
   S0 that is open and differs counts as a contradiction, which starts nothing;
-- the names of the missing files in the notice of such a contradiction;
-- the notice that stays until the verdict is found (section 2): the sync that starts the scope
-  reports it once;
 - going on after a refused candidate;
 - the completed state in the proof after a fork (section 8): a snapshot of the lost branch that
   lacks a change stays refused, as a start or rebuild without an entry would load it without the

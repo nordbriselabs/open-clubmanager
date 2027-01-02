@@ -79,11 +79,16 @@ func (c *completeness) missing() []segmentRef {
 type waitKind int
 
 const (
-	// waitNone: for nothing that can arrive while the app runs, such as an update.
-	waitNone waitKind = iota
-	waitFile          // the file ref
-	waitKey           // the key of epoch n
-	waitACL           // the ACL version n
+	waitNone waitKind = iota // for nothing that is known
+	waitFile                 // the file ref
+	waitKey                  // the key of epoch n
+	waitACL                  // the ACL version n
+
+	// Nothing that can arrive while the app runs ends these.
+
+	waitApp       // an update: this app version cannot read or apply the segment
+	waitSignature // the device of the stream did not sign the file
+	waitCutoff    // the position does not lead to the cutoff of the removed device
 )
 
 // snapWait is one reason why the check of a snapshot is not final.
@@ -418,7 +423,7 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 				// Nothing of it counts. But the position may be made up, and then the
 				// snapshot may lack what the real stream holds: it is never complete.
 				w.refused, run.off[w.frontier.device] = true, true
-				w.waits = append(w.waits, snapWait{kind: waitNone, ref: w.frontier})
+				w.waits = append(w.waits, snapWait{kind: waitCutoff, ref: w.frontier})
 				return nil
 			}
 			run.untied[w.frontier.device] = wait.ref
@@ -455,7 +460,7 @@ func (e *Engine) walk(ctx context.Context, chain []*acl.Version, s db.Scope, w *
 		// Otherwise its author could have it stored as complete whatever it leaves out.
 		foreign := func() {
 			run.refuse(w)
-			w.waits = append(w.waits, snapWait{kind: waitNone, ref: r})
+			w.waits = append(w.waits, snapWait{kind: waitSignature, ref: r})
 			w.next = segmentRef{}
 		}
 		f, err := segment.Parse(raw)
@@ -509,10 +514,13 @@ func (e *Engine) waitFor(head *acl.Version, h *segment.Header, r segmentRef) sna
 	switch {
 	case h.ACLVersion > head.ACL.Version:
 		return snapWait{kind: waitACL, ref: r, n: h.ACLVersion}
-	case h.Schema <= segment.SchemaVersion && e.keys[keyRef{r.scope, h.Epoch}] == nil:
+	case h.Schema > segment.SchemaVersion:
+		return snapWait{kind: waitApp, ref: r}
+	case e.keys[keyRef{r.scope, h.Epoch}] == nil:
 		return snapWait{kind: waitKey, ref: r, n: h.Epoch}
 	}
-	return snapWait{kind: waitNone, ref: r}
+	// All else that verify lets wait is a change this app version does not support.
+	return snapWait{kind: waitApp, ref: r}
 }
 
 // leadsToCutoff reports whether the stream of r, a position a snapshot names, may count:

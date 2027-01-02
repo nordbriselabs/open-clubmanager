@@ -116,6 +116,9 @@ type Service struct {
 	// incomplete are the readable scopes without a starting snapshot after
 	// the last sync; Status adds the stored pending rebuilds.
 	incomplete []db.Scope
+	// bases are the notices of the last sync about snapshots that lack changes or may
+	// lack some (ADR 0015, section 2).
+	bases []engine.BaseNotice
 	// joinRejected is set when an admin rejected this device's join request
 	// and the device left the club; cleared by the next join attempt.
 	joinRejected bool
@@ -253,7 +256,7 @@ func (s *Service) closeLocked() {
 		_ = s.tr.Close()
 	}
 	s.dev, s.club, s.engine, s.tr, s.path = nil, nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete = nil, 0, 0, nil, "", nil
+	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete, s.bases = nil, 0, 0, nil, "", nil, nil
 	s.lastSync, s.folderMissing = time.Time{}, false
 	s.joinRejected, s.joinFailed = false, nil
 }
@@ -265,7 +268,7 @@ func (s *Service) dropClubLocked() {
 		_ = s.tr.Close()
 	}
 	s.club, s.engine, s.tr, s.path = nil, nil, nil, ""
-	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete = nil, 0, 0, nil, "", nil
+	s.requests, s.lostOwn, s.badKeys, s.ownKeys, s.lastErr, s.incomplete, s.bases = nil, 0, 0, nil, "", nil, nil
 	s.lastSync, s.folderMissing = time.Time{}, false
 }
 
@@ -569,6 +572,11 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 			s.ownKeys = slices.Clone(rep.MissingKeys)
 			s.incomplete = slices.Clone(rep.Incomplete)
 		}
+		// Also if a later step failed: anybody who may write to the folder can make each
+		// upload fail.
+		if rep != nil {
+			s.bases = slices.Clone(rep.Bases)
+		}
 	}
 	s.mu.Unlock()
 	return s.Status(ctx)
@@ -755,6 +763,10 @@ type Status struct {
 	WaitingChanges     int
 	IncompleteAreas    int
 	ClockWarnings      int
+	// Bases lists the areas that rest on a snapshot that lacked changes, or may lack some,
+	// as of the last sync (ADR 0015, section 2). It is no warning. The API does not pass it
+	// on yet (#999).
+	Bases []engine.BaseNotice
 	// Purges lists every purge this device applied, newest first; entries
 	// carry a warning on admin devices only (ADR 0004 section 2.1).
 	Purges []engine.PurgeEntry
@@ -860,6 +872,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	st.LastError, st.Syncing = s.lastErr, s.syncing
 	st.LostChanges, st.BadKeys, st.MissingOwnKeys = s.lostOwn, s.badKeys, slices.Clone(s.ownKeys)
 	st.IncompleteAreas = len(s.incomplete)
+	st.Bases = slices.Clone(s.bases)
 	if !s.lastSync.IsZero() {
 		t := s.lastSync
 		st.LastSync = &t

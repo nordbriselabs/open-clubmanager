@@ -70,11 +70,11 @@ func wantNotice(t *testing.T, rep *Report, want ...BaseNotice) {
 }
 
 // wantContradiction checks that the member data of n did not start, with a warning that
-// names both snapshots.
-func (n *node) wantContradiction(rep *Report, refused, older string, author, olderAuthor *node) {
+// names both snapshots and the segments open below them.
+func (n *node) wantContradiction(rep *Report, refused, older string, author, olderAuthor *node, open ...OpenSegment) {
 	n.t.Helper()
 	wantIncomplete(n.t, n, rep, ScopeStart{Reason: StartReplayDifferent, SecurityWarning: true, Author: author.dev.ID,
-		Contradiction: &Contradiction{Path: refused, Author: author.dev.ID, BasePath: older, BaseAuthor: olderAuthor.dev.ID}})
+		Contradiction: &Contradiction{Path: refused, Author: author.dev.ID, BasePath: older, BaseAuthor: olderAuthor.dev.ID, Open: open}})
 }
 
 // The first snapshot of the club is gone and the incomplete one of an older app is the
@@ -164,7 +164,7 @@ func TestStartFromAnIncompleteSnapshotWithAGap(t *testing.T) {
 	c := a.pins(stale)
 	putBack := removeAll(t, mem, a.dev.ID, 2, 2)
 	rep := c.sync()
-	wantNotice(t, rep, BaseNotice{Scope: core, Path: stale, Author: a.dev.ID, Completed: true,
+	wantNotice(t, rep, BaseNotice{Scope: core, Path: stale, Author: a.dev.ID, Completed: true, MayLack: true,
 		Open: []OpenSegment{{Device: a.dev.ID, Seq: 2, Reason: OpenMissing}}})
 	if len(rep.Starts) != 0 || c.coreBase() != stale || c.hasMember(2) || !c.hasMember(3) {
 		t.Fatalf("starts %+v, from %q, member 2 %v, 3 %v", rep.Starts, c.coreBase(), c.hasMember(2), c.hasMember(3))

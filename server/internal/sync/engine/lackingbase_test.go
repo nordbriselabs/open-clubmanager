@@ -188,7 +188,7 @@ func TestStartFromAForkBelowTheCutoff(t *testing.T) {
 		c.r.sync()
 		path, _ := c.r.sealSnapshot(core, hlcAt(time.Now(), 1), nil, map[string]segment.Frontier{c.w.dev.ID: {Seq: 2, Hash: ptrTo(wire.Hash(fork))}})
 		c.removeW()
-		want := OpenSegment{Device: c.w.dev.ID, Seq: 2, Reason: OpenUnclear}
+		want := OpenSegment{Device: c.w.dev.ID, Seq: 2, Reason: OpenCutoff}
 		if missing {
 			c.remove(c.path(3))
 			want = OpenSegment{Device: c.w.dev.ID, Seq: 3, Reason: OpenMissing}
@@ -198,7 +198,7 @@ func TestStartFromAForkBelowTheCutoff(t *testing.T) {
 		if e.coreBase() != path {
 			t.Fatalf("from %q, starts %+v", e.coreBase(), rep.Starts)
 		}
-		wantNotice(t, rep, BaseNotice{Scope: core, Path: path, Author: c.r.dev.ID, Open: []OpenSegment{want}})
+		wantNotice(t, rep, BaseNotice{Scope: core, Path: path, Author: c.r.dev.ID, MayLack: true, Open: []OpenSegment{want}})
 	}
 }
 

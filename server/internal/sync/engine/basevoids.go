@@ -271,18 +271,26 @@ func (e *Engine) baseHeader(ctx context.Context, path, hash string) (*segment.Sn
 	if err != nil && !errors.Is(err, transport.ErrNotExist) {
 		return nil, ctx.Err()
 	}
-	if err != nil || wire.Hash(raw) != hash {
+	if err != nil {
 		return nil, nil
+	}
+	return headerOf(raw, hash), nil
+}
+
+// headerOf returns the header of the snapshot raw, or nil if its hash is not hash.
+func headerOf(raw []byte, hash string) *segment.SnapshotHeader {
+	if wire.Hash(raw) != hash {
+		return nil
 	}
 	f, err := segment.Parse(raw)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	h, err := f.SnapshotHeader()
 	if err != nil {
-		return nil, nil
+		return nil
 	}
-	return h, nil
+	return h
 }
 
 // addRuns records in tx the void segments voids of device's stream of scope s

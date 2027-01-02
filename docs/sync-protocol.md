@@ -1750,7 +1750,8 @@ differ, and the device does not start. Without an entry for the scope there is n
 compare with: when the
 device chooses its start, or a rebuild its base, from the folder alone, it
 may take the incomplete one. It then takes the missing changes from the segments;
-without their files they are missing without a notice. Compaction
+without their files they are missing, and the device only reports that it cannot rule that
+out ([§15.1](#151-snapshots)). Compaction
 ([§15.2](#152-compaction)) is not implemented; its replay check has to refuse such a
 snapshot as a base.
 
@@ -2842,18 +2843,33 @@ prevents duplicates whenever it can see them.
   the changes it lacks.
   - If both are the same then, the scope starts. A base that lacks changes is loaded
     together with them in one transaction. They keep their clocks, get history entries,
-    and a purge among them is listed with the author of its segment. The sync report says
-    that changes were added, and which covered segments could not be checked and why. That
-    is no security warning. A base that follows from a complete S0 is not checked itself.
+    and a purge among them is listed with the author of its segment. A base that follows
+    from a complete S0 is not checked itself.
   - If they still differ, one of them holds something no segment explains. The scope does
     not start, and the security warning names both files and both authors, as either may be
-    wrong.
+    wrong. If covered segments of either could not be checked, it also names these and the
+    reason. It MUST stay a security warning then.
   - A snapshot that is known to lack the changes of a segment that cannot be read now is
     not used, neither as a base nor as S0. As a base the scope waits for the file. An S0 is
     passed over if the file is gone. If it is there and only cannot be read now, the scope
     waits as well: without the comparison it might start from made-up values.
   - In a proof (above), S0 is compared as its file is. So one that is known to lack changes
     is none, also if it is the base of the device itself.
+
+  For **every** readable scope, each sync reports the file and the author of its base if that
+  lacked changes that were added, and if it cannot rule out that changes are missing, as a
+  segment below the positions could not be checked ([§8.4](#84-rollback-protection), "Changes
+  missing below a position"). Each such segment is named with its stream, its position and the
+  reason: the file is missing or cannot be read, its key or its version of the access list is
+  not there yet, this app version cannot read or apply it, the device of the stream did not
+  sign it, the position does not lead on to the cutoff of a removed device, or it is unclear.
+  Of the missing files that is the topmost missing one per stream: what lies below it is not
+  known until it is back. At most 100 segments are listed, and the number of the rest: missing
+  files first, then the wrong signatures and the positions that do not lead to a cutoff. The
+  same goes for the list in a security warning, which never depends on it. A base
+  known to be complete causes no notice; after the removal of a device that has to be
+  confirmed from its file. The notice is no security warning. That changes may be
+  missing ends by itself once everything could be checked.
 
   **Limits.** If a segment below S0 is missing, S0 may lack something that the base holds.
   Then the scope does not start, also if the author of S0 wrote a newer one. The other way

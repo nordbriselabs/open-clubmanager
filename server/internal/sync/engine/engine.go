@@ -98,6 +98,12 @@ type Engine struct {
 	opens map[string]openCheck
 	// fillWaits holds, by scope, what fillBelow found missing the last time.
 	fillWaits map[db.Scope][]snapWait
+	// baseWaits holds, by ACL head and hash of a base remembered as complete, what has to
+	// arrive before it makes sense to ask again whether that holds after a removal.
+	baseWaits map[string][]snapWait
+	// otherBases holds, by hash of the base, the size and time of another file at its path
+	// that baseComplete read.
+	otherBases map[string]string
 	// fillFinds holds, by scope, the void and the invalid segments fillBelow found until
 	// they are stored.
 	fillFinds map[db.Scope]unstoredFinds
@@ -176,8 +182,8 @@ type Report struct {
 	// as planned, why it is incomplete or which replacement it started
 	// from (ADR 0005, sections 6 and 7).
 	Starts []ScopeStart
-	// Bases lists the scopes of the pinned enrollment checkpoint that this run started from
-	// a snapshot that lacked changes or may lack some (ADR 0015, section 2).
+	// Bases lists the readable scopes that rest on a snapshot that lacked changes or may
+	// lack some (ADR 0015, section 2). It is repeated on every sync while that is so.
 	Bases []BaseNotice
 	// FloorForks lists the streams this run quarantined because a verified
 	// segment at the seq of a floor of the pinned enrollment checkpoint has
@@ -342,6 +348,9 @@ func (e *Engine) Sync(ctx context.Context) (*Report, error) {
 	}
 	if rep.Unverified, err = e.unverified(ctx, head, cp); err != nil {
 		return nil, errors.Join(unsettled, fmt.Errorf("engine: unverified scopes: %w", err))
+	}
+	if rep.Bases, err = e.baseNotices(ctx, chain); err != nil {
+		return nil, errors.Join(unsettled, fmt.Errorf("engine: notices about the bases: %w", err))
 	}
 	if unsettled != nil {
 		return nil, unsettled
