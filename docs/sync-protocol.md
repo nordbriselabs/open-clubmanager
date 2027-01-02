@@ -1427,7 +1427,9 @@ be checked again ([§8.3](#83-concurrent-acl-edits)). The recorded void segments
 about files, not about positions, and the device passes over a run only where
 it follows the stream's position. So are the invalid segments found below a base
 ([§15.1](#151-snapshots)), each for the base it names, and the known types of pinned
-snapshots, each for the file it names. That a scope reached all its floors once stays
+snapshots, each for the file it names. The same goes for whether a snapshot holds the
+changes it claims to hold, each with the ACL version it was checked under, so that what a
+backup brings from a lost branch does not count. That a scope reached all its floors once stays
 recorded only if both databases say so ([§20](#20-local-state)). Quarantined streams are
 checked once more, as
 [§13.2](#132-verification) says. The record of the device's own snapshots and
@@ -2681,6 +2683,23 @@ prevents duplicates whenever it can see them.
     reached, as ever, but that does not make it verified.
   - **Not built yet:** no device sets a mark or ends one. The app does not show it, and an
     approval refused for it has the code `SCOPE_NOT_STARTED` (#946).
+- **Snapshots that lack changes.** *(Added with #995, without a new format, sync schema
+  or protocol version; [ADR 0015](adr/0015-incomplete-snapshots.md), section 1.)* A
+  snapshot of an app version from before the read-back of own segments
+  ([§8.4](#84-rollback-protection)) may lack changes of segments it covers. A device can
+  find that out without its author: it follows each stream from the snapshot's frontier
+  down by the hashes, and applies the segments that count under
+  [§13.2](#132-verification) to the state of the snapshot once more, in memory. If that
+  changes nothing, the snapshot is *complete*. If it changes something, the snapshot
+  *lacks* that. If it changes nothing, but a covered segment is missing or cannot be read
+  or judged yet, the result is *open*. So it is if the hashes lead to a file the device of
+  the stream did not validly sign, or if the position named for a removed device does not
+  lead on to its cutoff: nothing of that stream is added then, but the real one may hold
+  what the snapshot lacks. The device remembers the first two per snapshot file
+  and version of the access list (`sync_snapshot_verdicts`, [§20](#20-local-state)).
+  "Complete" is no proof of the content, as made-up values are not found this way.
+  **Not built yet:** nothing makes this check in a sync or uses its result (#996 to #999,
+  #686).
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
   revocation or after compaction, returning after a long time) MUST list
@@ -4243,6 +4262,7 @@ Each device keeps these tables in its local SQLite. They are never synced.
 | `sync_streams` | Per `(device_id, scope)`: last applied `seq`, file hash, status (`ok`, `waiting`, `quarantined`); for the device's own streams the last segment written, whether the stream is settled, and up to which segment it was in this database ([§8.3](#83-concurrent-acl-edits)); whether the device owes a snapshot of the scope, and the HLC of the last one it owed and wrote, from which on its own ones count, kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_void_runs` | Per run of consecutive void segments ([§13.2](#132-verification)): stream, first and last `seq`, hash of the segment before the run and of its last one, the distinct reasons with the ACL version and epoch named (at most 32), whether the device signed a segment that does not fit behind it, and whether admin devices warn. For an own stream that ends with a run, it gives the last segment that counts. Also holds void segments the device found only by reading a file below its own base, so that this base stays no proof once the file is gone ([§15.1](#151-snapshots)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
 | `sync_base_invalid` | Per invalid segment found below the snapshot a scope started from ([§15.1](#151-snapshots)): scope, hash of that snapshot, device and `seq`, so that the snapshot stays no proof once the file is gone. While that snapshot is due to be checked, a row also keeps it due and other snapshots over the segment not checkable, as long as the stream cannot be read in full ([§8.3](#83-concurrent-acl-edits)). Kept from both databases by a restore ([§8.4](#84-rollback-protection)) |
+| `sync_snapshot_verdicts` | Per snapshot file checked against its own segments ([§15.1](#151-snapshots), "Snapshots that lack changes") and the ACL version it was checked under, both by hash: whether it is complete or lacks changes, for the latter device, `seq` and hash of the segments that hold them, and whether another covered segment could not be read or judged. Counts only while that ACL version is on the accepted chain. Kept from both databases by a restore ([§8.4](#84-rollback-protection)). Not used yet |
 | `sync_scopes` | Per readable scope: path and hash of the snapshot its local state started from, up to which positions the state rests on a snapshot the device neither derived nor proved, which ACL version that snapshot names ([§8.3](#83-concurrent-acl-edits)), and how the device accepted it ([§15.1](#151-snapshots)): all checks passed, proven by a replay, written by itself, or only vouched for by the approving device; whether an app version without the rule for snapshots that lack changes chose it and it is still due to be checked ([§8.3](#83-concurrent-acl-edits)); and whether a sync has gone through all its streams since that snapshot was loaded, a backup was restored or another database file was chosen ([§17.4](#174-revoking-a-device)) |
 | `sync_scope_marks` | Per scope: whether its state counts as not verified and for which of two reasons, an unverified handover or another base than one the checkpoint vouches for; and whether all its floors were reached once since it started, at the end of a sync with no rebuild pending. That is recorded only while the device may read the scope: otherwise its state does not follow the folder. What is recorded stays without that right. A rebuild keeps both, and a floor that is lowered later takes nothing back. A restore takes the mark from the backup, and the second only if both databases say so ([ADR 0014](adr/0014-knowingly-handing-over-an-unverified-state.md), section 5). While a scope is marked, the device vouches for nothing in it ([§15.1](#151-snapshots), "State that was never verified"). **Not built yet:** no device sets a mark, and nothing decides by the second |
 | `sync_pinned_types` | Per snapshot file named by the enrollment checkpoint, by its hash: whether it is an ordinary or an unverified one ([§15.1](#151-snapshots)), recorded when the device first reads bytes with that hash, also if it does not use the file. Not known without a row. Kept from both databases by a restore ([§8.4](#84-rollback-protection)). Not used yet either |

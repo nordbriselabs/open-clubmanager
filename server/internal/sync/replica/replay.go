@@ -127,7 +127,7 @@ func buildScratch(ctx context.Context, scope db.Scope, snap *Snapshot, changes [
 // without a field clock in a column whose default is not constant. No change
 // wrote them, so each device filled in its own, such as the time of the insert
 // in created_at. The cell stays, with its zero clock: a clock or a row on one
-// side only is still a difference.
+// side only is still a difference. It replaces the map of such a row and does not change it.
 func dropLocalValues(ctx context.Context, tx *sql.Tx, st *Snapshot) error {
 	for i := range st.Rows {
 		r := &st.Rows[i]
@@ -135,10 +135,18 @@ func dropLocalValues(ctx context.Context, tx *sql.Tx, st *Snapshot) error {
 		if err != nil {
 			return err
 		}
+		var drop []string
 		for c, cell := range r.Cells {
 			if cell.Clock == (Clock{}) && m.columns[c].localDefault() {
-				r.Cells[c] = Cell{}
+				drop = append(drop, c)
 			}
+		}
+		if len(drop) == 0 {
+			continue
+		}
+		r.Cells = maps.Clone(r.Cells)
+		for _, c := range drop {
+			r.Cells[c] = Cell{}
 		}
 	}
 	return nil

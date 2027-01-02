@@ -92,6 +92,11 @@ type Engine struct {
 	// ownPrev caches the hash each of this device's own segments names for the
 	// one before it, while some cannot be read back (readBackScope).
 	ownPrev map[segmentRef]string
+	// opens holds the results of checkComplete that are not final, by complete-file
+	// hash of the snapshot.
+	opens map[string]openCheck
+	// keepBytes overrides maxKeptBytes when positive.
+	keepBytes int
 	// readFailed is set when checkSegment could not read a file that is there.
 	readFailed bool
 	// proven is set while revalidate rebuilds after a branch of the ACL was

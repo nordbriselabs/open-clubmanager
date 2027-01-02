@@ -1,6 +1,7 @@
 # ADR 0015: Snapshots that lack changes they claim to hold
 
-- **Status:** Accepted; not implemented yet (#686, #995 to #999)
+- **Status:** Accepted; the check of section 1 is built (#995) and used by nothing yet
+  (#686, #996 to #999)
 - **Date:** 2027-01-01
 - **Issue:** #685
 - **Refines:** §8.4, §15.1, §15.2 and §17.4 of the
@@ -78,7 +79,7 @@ snapshot, in memory.
 |---|---|
 | **complete** | Every covered segment was read and judged, and the state did not change. |
 | **lacking** | The state changed. The changed state is the *completed* state, as far as the segments could be read. |
-| **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). |
+| **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). Also if the hashes lead to a file the device of the stream did not sign, or a removed device's position does not lead to its cutoff (below). |
 
 - **Shorter way to "complete":** a replay from an older *complete* snapshot that yields
   exactly this state. That is the comparison every join makes today. So where *first* and
@@ -91,7 +92,23 @@ snapshot, in memory.
   segments that **changed** the state is gone since, the snapshot is used nowhere, and the
   scope waits for the file or another snapshot.
 - **Void segments** are passed over, as everywhere. **Invalid** ones add nothing, and the
-  rules for a snapshot over an invalid segment (§15.1) stay as they are.
+  rules for a snapshot over an invalid segment (§15.1) stay as they are. A stream ends
+  before an invalid segment (§13.2), so nothing above one is added either. That takes a
+  segment the device of the stream validly signed itself. If the hashes lead to any other
+  file, only the author of the snapshot vouches for it, and the verdict is "open". Otherwise
+  a manipulated admin device could build such a chain for another device's stream and have a
+  snapshot without its changes stored as complete *(made precise with #995)*.
+- **Streams of a removed device** count only if they lead on to the exact segment at its
+  cutoff (§13.2, rule 6). The snapshot may name a position below it, so the device also
+  follows the stream from the cutoff down to there. If a file in between is missing, the
+  stream cannot be judged, and the verdict is "open". Otherwise the former key holder could
+  bring another branch of its stream in *(made precise with #995; the replays of today do
+  not check this)*. If the position does not lead to the cutoff, nothing of the stream is
+  added, and the snapshot is never "complete": the position may be made up to hide that it
+  lacks what the real stream holds. The verdict is "open", or "lacking" with a gap if another
+  stream changed the state. **Cost:** an honest snapshot whose author had taken over another
+  branch of that stream before the removal stays "open" for good. Newer snapshots of the scope
+  can be complete.
 - "The state changed" uses the comparison of ADR 0004, section 8, with its exception for
   times filled in locally.
 - **Remembered.** The device stores "complete" and "lacking" by the file hash of the
@@ -101,7 +118,8 @@ snapshot, in memory.
   version is on the accepted chain: a backup may stem from a branch that lost.
 - **Open** is not stored as a verdict. The check is repeated once the missing file, key or
   ACL version is there, not on every sync. A file that is there but cannot be read counts as
-  missing. An error of the database is no verdict and ends the check.
+  missing. An error of the database is no verdict and ends the check. What an open check waits
+  for is kept in memory, so it is repeated once after a restart *(#995)*.
 - **Written from a complete state.** A snapshot the device writes itself from a state that is
   complete (section 6) is remembered as complete at once, also if an old segment file is gone.
   Otherwise each approval would write another one.
@@ -384,8 +402,13 @@ has no effect any more, and the same warning today hits honest devices.
   usually from the last one known to be complete.
 - **After the update:** each device reads the segments below its base once per scope.
 - Reading is linear in the covered segments; each is one file, one decryption and its changes.
-  Memory is that of the comparison used today: two states of the scope. **Not measured.** The
-  issues below have to measure a large scope and keep the check off the path of an ordinary sync.
+  Memory is that of the comparison used today: two states of the scope. Measured with #995 on a
+  development machine, with the folder in memory: 3000 segments with 60,000 changes of 5000 members
+  took 2.9 s and up to 113 MiB more heap, against 7.9 s for the comparison of today. 50 segments
+  after a complete snapshot took 1.6 s and 41 MiB, a remembered verdict less than 1 ms. Since then
+  one check keeps at most 32 MiB of uncompressed changes in memory. What lies beyond is read
+  a second time when it is applied, so a large scope costs time and is never "open" for that. The issues
+  below have to keep the check off the path of an ordinary sync.
 - A scope too large to be written as one snapshot (#533) gets no new one, so its old one
   stays the newest and keeps being checked. Snapshots in parts (#534) have to be checked as a
   whole. If the check cannot be made for the size, the verdict is "open", not an error.
@@ -419,15 +442,21 @@ has no effect any more, and the same warning today hits honest devices.
   contradicts, the device works on with a notice.
 - **Limit:** an open base may bring a rebuild to a stop that would go through today. The data
   stays, but the scope receives nothing until a file or a better snapshot arrives.
-- **Assumed, to be shown by tests:** that the check finds nothing in honest snapshots, among
-  them those with changes that wait for a row of another scope, equal member numbers, purges, values
-  from older schema versions and segments of a device that left a branch; that adding old
-  changes leaves no false conflict notice; and findings 1 to 7.
+- **Shown by tests with #995** (`completeness_honest_test.go`): the check finds nothing in honest
+  snapshots, among them those with changes that wait for a row of another scope or their own row,
+  equal member numbers, purges, segments of older schema versions, and segments of a device that
+  was removed or left a branch. No case failed. Every upcaster so far only adds columns, tables or
+  values. One that **derives** a value from an old change would break this, since the state of a
+  device that applied that change before does not hold the value with its clock. Such a schema
+  version has to solve that first.
+- **Still assumed, to be shown by tests:** that adding old changes leaves no false conflict notice;
+  and findings 1 to 7.
 
 ### Changes to other documents
 
-None yet, as nothing of it is built. §8.4, §15.1, §15.2, §17.4 and §20 of the specification and
-`docs/data-model.md` follow with the issues below.
+With #995: §8.4 (restore), §15.1 ("Snapshots that lack changes") and §20 of the specification and
+`docs/data-model.md`, as far as the check and its record go. The rest of §8.4, §15.1, §15.2 and
+§17.4 follows with the issues below.
 
 ### The issues that follow
 
