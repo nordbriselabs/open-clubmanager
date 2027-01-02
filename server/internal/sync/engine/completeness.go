@@ -23,8 +23,9 @@ import (
 // changes nothing.
 //
 // "Complete" is no proof of the content: a snapshot may still hold made-up values. What
-// was found is kept in completerecord.go. A start or rebuild by the enrollment checkpoint
-// uses it (completedstart.go), nothing else does yet (#998, #999, #686). The state of the
+// was found is kept in completerecord.go. Every start and a rebuild by the enrollment
+// checkpoint use it (completedstart.go, opensearch.go), nothing else does yet (#998, #999,
+// #686). The state of the
 // device itself is checked in the same way (fillbelow.go).
 
 // snapVerdict says what the check of a snapshot against its own segments found.

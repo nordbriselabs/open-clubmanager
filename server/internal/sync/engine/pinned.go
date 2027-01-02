@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -106,8 +107,9 @@ const (
 // It is also reported for a scope that started from its pinned base (Reason
 // and Replacement empty) when FloorConflicts or Fork warns. When rebuilding after a
 // revocation it also reports StartRebuildBehind for a scope the checkpoint
-// does not name (rebuildSnapshot). If a rebuild did not happen, it also reports the
-// scopes that had a base but a security warning, without Replacement (skippedStarts).
+// does not name (rebuildSnapshot), and on joining StartReplayDifferent or
+// StartReplayUnverified for such a scope that did not start (findSnapshot). If a rebuild did
+// not happen, it also reports the scopes that had a base but a security warning, without Replacement (skippedStarts).
 type ScopeStart struct {
 	Scope db.Scope
 	// Reason is one of the Start* values: the first deviation found, at the
@@ -807,7 +809,8 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 // open one that contradicts another, if its author replaced it (section 3). The base found then
 // has to cover each of these, and so was compared with it. Without one, the first of these
 // contradictions is recorded with its warning, also with an error. Any other
-// contradiction ends the search. On a rebuild the scope's own base is tried once more at the
+// contradiction ends the search. On joining, a later candidate that lacks nothing is preferred
+// to an open one (finalAfter). On a rebuild the scope's own base is tried once more at the
 // end (withOwnBase), as a replacement if a candidate contradicted the verified state.
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]target, st *ScopeStart) (b *base, behind gapVerdict, err error) {
 	segs, err := e.scopeSegments(ctx, s)
@@ -838,7 +841,7 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			st.SecurityWarning = true
 		}
 	}()
-	for _, c := range cands {
+	for i, c := range cands {
 		if sc.Snapshot != nil && c.path == sc.Snapshot.Path {
 			continue
 		}
@@ -923,6 +926,18 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			// A rebuild takes away what the device has. Nobody can say what this one lacks, so
 			// the data stays as it is, as it did while the search ended at the first one.
 			continue
+		}
+		if need == nil && b.completion != nil && !b.completion.found.final() {
+			better, conflicts, err := e.finalAfter(ctx, chain, cp, s, sc, b, cands, i, over, replacement, minHLC)
+			if err != nil {
+				return nil, behind, err
+			}
+			for _, fc := range conflicts {
+				if !refused[fc.Path] && !slices.Contains(st.FloorConflicts, fc) {
+					st.FloorConflicts = append(st.FloorConflicts, fc)
+				}
+			}
+			b = cmp.Or(better, b)
 		}
 		return b, behind, nil
 	}

@@ -117,14 +117,14 @@ func TestUnverifiedNoStart(t *testing.T) {
 		a.admitPinned(j, acl.RoleBoard, nil)
 		j.refresh()
 		j.eng.keys = map[keyRef][]byte{}
-		if b, err := j.eng.findSnapshot(ctx, j.club.Chain(), core); err != nil || b == nil || b.path != first {
+		if b, _, err := j.eng.findSnapshot(ctx, j.club.Chain(), core); err != nil || b == nil || b.path != first {
 			t.Fatalf("base %+v, %v, want %s", b, err, first)
 		}
 		if err := a.tr.Delete(ctx, first); err != nil {
 			t.Fatal(err)
 		}
-		if b, err := j.eng.findSnapshot(ctx, j.club.Chain(), core); err != nil || b != nil {
-			t.Fatalf("base %+v, %v, want none", b, err)
+		if b, st, err := j.eng.findSnapshot(ctx, j.club.Chain(), core); err != nil || b != nil || st != nil {
+			t.Fatalf("base %+v, %+v, %v, want none", b, st, err)
 		}
 	})
 	t.Run("streams", func(t *testing.T) {
