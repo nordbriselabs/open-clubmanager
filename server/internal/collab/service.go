@@ -560,7 +560,9 @@ func (s *Service) Sync(ctx context.Context) (*Status, error) {
 		}
 		s.folderMissing = errors.Is(shown, ErrStorageMissing)
 		if err == nil {
-			s.lastSync = s.Now()
+			if !s.folderMissing { // it can have been gone just for the key copies
+				s.lastSync = s.Now()
+			}
 			// The files stay in the folder: every refresh reports all of them.
 			s.lostOwn = len(res.LostOwn)
 			s.badKeys = len(res.BadKeys)

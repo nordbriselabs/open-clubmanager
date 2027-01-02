@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/acl"
+	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/club"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/layout"
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/transport"
 )
@@ -152,9 +153,10 @@ func (f *clubFolder) use(ctx context.Context) (*openFolder, error) {
 	return f.cur, nil
 }
 
-// verify checks that the folder holds the club: its signed club.json, or, if
-// that is missing (§7 tolerates it), the newest access list version this device
-// accepted. An empty or half-synced folder holds neither yet.
+// verify checks that the folder holds the club: its signed club.json, or, if that
+// or its signature is missing, the newest access list version this device
+// accepted. An invalid club.json is not a missing one. An empty or half-synced
+// folder holds neither yet.
 func verify(ctx context.Context, lf *transport.LocalFolder, genesis *acl.Genesis, head *acl.Version) error {
 	if genesis == nil {
 		return errors.New("club not known yet")
@@ -174,11 +176,11 @@ func verify(ctx context.Context, lf *transport.LocalFolder, genesis *acl.Genesis
 }
 
 func readGenesis(ctx context.Context, lf *transport.LocalFolder) (*acl.Genesis, error) {
-	raw, err := lf.Get(ctx, layout.Genesis)
+	raw, err := club.ReadGenesisFile(ctx, lf, layout.Genesis)
 	if err != nil {
 		return nil, err
 	}
-	sig, err := lf.Get(ctx, layout.GenesisSig)
+	sig, err := club.ReadGenesisFile(ctx, lf, layout.GenesisSig)
 	if err != nil {
 		return nil, err
 	}
@@ -233,18 +235,29 @@ func (f *clubFolder) GetLimited(ctx context.Context, path string, limit int64) (
 
 // Create succeeds only if the file is in the folder at the path afterwards. If
 // the folder moved during the write, the caller keeps the file as unsent and
-// writes it again.
+// writes it again. ErrExists as well is only returned if the file is there:
+// callers may take it for written.
 func (f *clubFolder) Create(ctx context.Context, path string, data []byte) error {
 	o, err := f.use(ctx)
 	if err != nil {
 		return err
 	}
 	defer f.release(o)
-	if err := o.Create(ctx, path, data); err != nil {
+	err = o.Create(ctx, path, data)
+	exists := errors.Is(err, transport.ErrExists)
+	if err != nil && !exists || f.sameDir(o.LocalFolder, f.dir) {
 		return err
 	}
-	if f.sameDir(o.LocalFolder, f.dir) {
-		return nil
+	if exists {
+		at, useErr := f.use(ctx)
+		if useErr != nil {
+			return useErr
+		}
+		defer f.release(at)
+		if at.Exists(path) {
+			return err
+		}
+		return fmt.Errorf("%w: folder moved before writing %s", ErrStorageMissing, path)
 	}
 	// Moved, or an identity that is not stable: look for the file itself.
 	got, err := f.GetLimited(ctx, path, int64(len(data)))

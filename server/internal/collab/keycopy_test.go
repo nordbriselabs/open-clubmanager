@@ -17,12 +17,14 @@ import (
 	"github.com/nordbriselabs/open-clubmanager/server/internal/sync/wire"
 )
 
-// A key copy that cannot be written is shown as an error, but the sync counts
-// as done and the other values of the status are current.
-func TestStatusWithFailedKeyCopy(t *testing.T) {
+// failedKeyCopy returns an admin device that owes the folder a key copy it cannot write,
+// because there is a directory with that name (blocked).
+func failedKeyCopy(t *testing.T) (a *node, blocked string) {
+	t.Helper()
 	ctx := context.Background()
 	shared := t.TempDir()
-	a, b := newNode(t), newNode(t)
+	a = newNode(t)
+	b := newNode(t)
 	created, err := a.newClub(ctx, shared, "TSV", "Petra", "Laptop", "pw-a")
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +66,7 @@ func TestStatusWithFailedKeyCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocked := layout.KeyCopyPath(db.ScopeMembersCore, 2, layout.RootRecipient, check)
+	blocked = layout.KeyCopyPath(db.ScopeMembersCore, 2, layout.RootRecipient, check)
 	if err := os.Mkdir(filepath.Join(a.status(t).StoragePath, filepath.FromSlash(blocked)), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,13 @@ func TestStatusWithFailedKeyCopy(t *testing.T) {
 	if err := a.svc.Recover(ctx, "", created.RecoveryKit, "", "", "", false, own.Hash(), nil); err != nil {
 		t.Fatal(err)
 	}
+	return a, blocked
+}
 
+// A key copy that cannot be written is shown as an error, but the sync counts
+// as done and the other values of the status are current.
+func TestStatusWithFailedKeyCopy(t *testing.T) {
+	a, blocked := failedKeyCopy(t)
 	now := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	a.svc.Now = func() time.Time { return now }
 	st := a.sync(t)

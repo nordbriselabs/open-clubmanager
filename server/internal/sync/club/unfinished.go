@@ -176,10 +176,10 @@ func CheckUnfinished(ctx context.Context, conn *sql.DB, tr transport.Transport) 
 	}
 	held := false       // the folder holds the club
 	var unreadErr error // the first reason why something could not be read
-	raw, err := tr.Get(ctx, layout.Genesis)
+	raw, err := ReadGenesisFile(ctx, tr, layout.Genesis)
 	if err == nil {
 		var sig []byte
-		if sig, err = tr.Get(ctx, layout.GenesisSig); err == nil {
+		if sig, err = ReadGenesisFile(ctx, tr, layout.GenesisSig); err == nil {
 			if g, err := acl.ParseGenesis(raw, sig); err == nil {
 				if g.ClubID != clubID {
 					return fmt.Errorf("%w: it holds another club", ErrUnfinishedUnchecked)
