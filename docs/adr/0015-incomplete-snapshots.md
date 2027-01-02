@@ -77,7 +77,7 @@ snapshot, in memory.
 
 | Verdict | When |
 |---|---|
-| **complete** | Every covered segment was read and judged, and the state did not change. |
+| **complete** | Every covered segment was read and judged, and the state did not change. The exception is a stream of a removed device that does not lead on to its cutoff: nothing of it counts, so its segments are not read (below). |
 | **lacking** | The state changed. The changed state is the *completed* state, as far as the segments could be read. |
 | **open** | The state did not change, but a covered segment is missing, half synced, cannot be read now or cannot be judged yet (its key or ACL version has not arrived). |
 
@@ -93,8 +93,11 @@ snapshot, in memory.
   scope waits for the file or another snapshot.
 - **Void segments** are passed over, as everywhere. **Invalid** ones add nothing, and the
   rules for a snapshot over an invalid segment (§15.1) stay as they are. A stream ends
-  before an invalid segment (§13.2), so nothing above one is added either *(made precise
-  with #995)*.
+  before an invalid segment (§13.2), so nothing above one is added either. That takes a
+  segment the device of the stream validly signed itself. If the hashes lead to any other
+  file, only the author of the snapshot vouches for it, and the verdict is "open". Otherwise
+  a manipulated admin device could build such a chain for another device's stream and have a
+  snapshot without its changes stored as complete *(made precise with #995)*.
 - **Streams of a removed device** count only if they lead on to the exact segment at its
   cutoff (§13.2, rule 6). The snapshot may name a position below it, so the device also
   follows the stream from the cutoff down to there. If a file in between is missing, the
@@ -397,7 +400,9 @@ has no effect any more, and the same warning today hits honest devices.
   Memory is that of the comparison used today: two states of the scope. Measured with #995 on a
   development machine, with the folder in memory: 3000 segments with 60,000 changes of 5000 members
   took 2.9 s and up to 113 MiB more heap, against 7.9 s for the comparison of today. 50 segments
-  after a complete snapshot took 1.6 s and 41 MiB, a remembered verdict less than 1 ms. The issues
+  after a complete snapshot took 1.6 s and 41 MiB, a remembered verdict less than 1 ms. Since then
+  one check keeps the changes of at most 8 MiB of segment files in memory. What lies beyond is read
+  a second time when it is applied, so a large scope costs time and is never "open" for that. The issues
   below have to keep the check off the path of an ordinary sync.
 - A scope too large to be written as one snapshot (#533) gets no new one, so its old one
   stays the newest and keeps being checked. Snapshots in parts (#534) have to be checked as a

@@ -15,7 +15,7 @@ import (
 // version it was found under (acl_head) is on the accepted chain. So nothing has to be
 // deleted when the device leaves a branch, and a backup from a lost branch brings nothing
 // that counts. Later versions change nothing about a segment that could be judged, but for
-// the stream of a removed device (withdrawn).
+// the stream of a device they remove (stillCounts).
 
 // storedSegment is a segmentRef as sync_snapshot_verdicts.segments holds it. The scope is
 // that of the row.
@@ -51,7 +51,7 @@ func (e *Engine) recallVerdict(ctx context.Context, chain []*acl.Version, hash s
 			continue
 		}
 		newest = i
-		out = &completeness{verdict: snapComplete}
+		out = &completeness{verdict: snapComplete, at: i}
 		if verdict != "lacking" {
 			continue
 		}

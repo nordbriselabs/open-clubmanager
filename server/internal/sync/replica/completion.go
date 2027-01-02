@@ -133,6 +133,27 @@ func (c *Completion) State() (*Snapshot, bool, error) {
 	return st, true, nil
 }
 
+// Yields reports whether the state with the changes added so far is exactly that of the
+// snapshot want, as CompareReplay compares them.
+func (c *Completion) Yields(want *Snapshot) (bool, error) {
+	if _, err := c.a.RetryPending([]db.Scope{c.scope}); err != nil {
+		return false, err
+	}
+	st, err := ReadState(c.ctx, c.tx, c.scope)
+	if err != nil {
+		return false, err
+	}
+	if err := dropLocalValues(c.ctx, c.tx, st); err != nil {
+		return false, err
+	}
+	other, err := buildScratch(c.ctx, c.scope, want, nil)
+	if err != nil {
+		return false, err
+	}
+	diff, err := compareStates(other, st)
+	return diff == nil && err == nil, err
+}
+
 // Close closes the scratch database, which may hold decrypted data.
 func (c *Completion) Close() error {
 	if c.tx != nil {
