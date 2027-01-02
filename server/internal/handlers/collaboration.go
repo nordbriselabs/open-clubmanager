@@ -109,6 +109,8 @@ func codedFailure(err error) (int, openapi.ErrorResponse) {
 		{club.ErrNewerInviteCode, http.StatusBadRequest, "NEWER_INVITE_CODE"},
 		{identity.ErrBadRecoveryKit, http.StatusBadRequest, "BAD_RECOVERY_KIT"},
 		{club.ErrKitMismatch, http.StatusBadRequest, "KIT_MISMATCH"},
+		// A name the person typed for this device. A request with one is ErrBadRequest.
+		{acl.ErrNameTooLong, http.StatusBadRequest, "NAME_TOO_LONG"},
 		{club.ErrNotAdmin, http.StatusForbidden, "NOT_ADMIN"},
 		{club.ErrUnknownRole, http.StatusBadRequest, "UNKNOWN_ROLE"},
 		{club.ErrNoInvite, http.StatusNotFound, "NO_INVITE"},

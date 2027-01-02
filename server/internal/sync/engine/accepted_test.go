@@ -579,16 +579,12 @@ type countingTransport struct {
 	fail  bool
 }
 
-func (t *countingTransport) Get(ctx context.Context, path string) ([]byte, error) {
+func (t *countingTransport) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if strings.HasPrefix(path, "segments/") {
 		t.reads++
-	}
-	return t.Transport.Get(ctx, path)
-}
-
-func (t *countingTransport) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
-	if t.fail && strings.HasPrefix(path, "segments/") {
-		return nil, errors.New("not readable now")
+		if t.fail {
+			return nil, errors.New("not readable now")
+		}
 	}
 	return t.Transport.GetLimited(ctx, path, limit)
 }
@@ -645,8 +641,7 @@ func TestProofAfterReadError(t *testing.T) {
 	// The base covers segments: only reading them shows that none is void.
 	first := c.r.writeSnapshotAt(core, 1, nil, c.at(2))
 	c.remove(c.a.initialSnapshot(core))
-	ct := &countingTransport{Transport: c.mem, fail: true}
-	c.a.eng = New(c.a.conn, c.a.club, ct)
+	c.a.eng = New(c.a.conn, c.a.club, &failingGet{Transport: c.mem, path: c.path(1)})
 	if got := c.voidSnapshot(c.a, 2, nil, c.at(4)); got != snapUnchecked {
 		t.Fatalf("issue %d (base %s)", got, first.path)
 	}

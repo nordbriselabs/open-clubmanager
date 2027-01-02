@@ -122,6 +122,10 @@ func (s *Service) Create(ctx context.Context, folder, clubName, person, deviceNa
 	if err := refuseCreateWithPurges(ctx, conn); err != nil {
 		return nil, err
 	}
+	// Before the folder of the club is made.
+	if err := acl.CheckNames(strings.TrimSpace(person), strings.TrimSpace(deviceName)); err != nil {
+		return nil, err
+	}
 	info, err := CheckFolder(folder)
 	if err != nil {
 		return nil, err
@@ -323,6 +327,10 @@ func (s *Service) Join(ctx context.Context, folder, code, person, deviceName, pa
 	if _, _, err := club.ParseInviteCode(code); err != nil {
 		return nil, err
 	}
+	// Before the backup and the new device keys.
+	if err := acl.CheckNames(strings.TrimSpace(person), strings.TrimSpace(deviceName)); err != nil {
+		return nil, err
+	}
 	dir, err := clubDir(folder)
 	if err != nil {
 		return nil, err
@@ -484,6 +492,10 @@ func (s *Service) Recover(ctx context.Context, folder, kitText, person, deviceNa
 // identity it started with: the access list may name it already. Any other one
 // takes a new identity.
 func (s *Service) recoverNew(ctx context.Context, tr transport.Transport, kitText, person, deviceName, password string, replaceLocalData bool, branch string, opts []club.RecoverOption) (c *club.Club, err error) {
+	// Before the backup and the new device keys.
+	if err := acl.CheckNames(strings.TrimSpace(person), strings.TrimSpace(deviceName)); err != nil {
+		return nil, err
+	}
 	pending, err := club.RecoveryPending(ctx, s.conn)
 	if err != nil {
 		return nil, err

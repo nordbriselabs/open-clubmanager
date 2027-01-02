@@ -175,6 +175,9 @@ func CreateIn(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transp
 	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, nil, err
 	}
+	if err := acl.CheckNames(person, deviceName); err != nil {
+		return nil, nil, err
+	}
 	root, err := identity.Generate()
 	if err != nil {
 		return nil, nil, err
@@ -576,7 +579,7 @@ func (c *Club) refreshOwn(ctx context.Context, own *acl.Version, use *recovery) 
 	awaitsCheckpoint := required && !pinned
 	seen := map[[32]byte]uint64{}
 	for _, cand := range cands {
-		if e, ok := layout.Parse(cand.Path); ok && e.Kind == layout.KindACL {
+		if e, ok := layout.Parse(cand.Path); ok && e.Kind == layout.KindACL && !cand.TooLarge {
 			seen[sha256.Sum256(cand.Raw)] = e.Version
 		}
 	}
@@ -776,18 +779,27 @@ func (c *Club) remoteCandidates(ctx context.Context) ([]acl.Candidate, unpaired,
 			alone.unsigned = append(alone.unsigned, f.Path)
 			continue
 		}
-		raw, err := c.tr.Get(ctx, f.Path)
+		raw, err := c.tr.GetLimited(ctx, f.Path, acl.MaxFile)
 		if errors.Is(err, transport.ErrNotExist) {
 			alone.sigOnly = append(alone.sigOnly, f.Path)
+			continue
+		}
+		if errors.Is(err, transport.ErrTooLarge) {
+			// Anybody who may write to the folder can put it there: it must not
+			// end the sync.
+			out = append(out, acl.Candidate{Path: f.Path, TooLarge: true})
 			continue
 		}
 		if err != nil {
 			return nil, alone, unreadable(err)
 		}
-		sig, err := c.tr.Get(ctx, layout.SigPath(f.Path))
+		sig, err := c.tr.GetLimited(ctx, layout.SigPath(f.Path), acl.MaxSigFile)
 		if errors.Is(err, transport.ErrNotExist) {
 			alone.unsigned = append(alone.unsigned, f.Path)
 			continue
+		}
+		if errors.Is(err, transport.ErrTooLarge) {
+			sig, err = nil, nil // no signature verifies
 		}
 		if err != nil {
 			return nil, alone, unreadable(err)

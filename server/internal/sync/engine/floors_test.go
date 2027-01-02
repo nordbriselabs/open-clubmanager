@@ -311,7 +311,7 @@ func TestFloorRule2FileUnusable(t *testing.T) {
 	t.Run("too large", func(t *testing.T) {
 		a, j, path := setup(t)
 		a.tr.(*transport.Memory).Put(path, make([]byte, segment.MaxFile+1))
-		j.eng.Tr = failGet{j.tr, path} // only a limited read is allowed
+		j.watchReads() // only a limited read is allowed
 		wantCoreIncomplete(t, j.sync())
 		wantFloor(t, j, a.dev.ID, 2, false)
 	})

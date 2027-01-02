@@ -22,6 +22,41 @@ import (
 
 const aclType = "ocm.acl"
 
+// Limits for the files of an ACL version in the folder (§8.1). A larger file is not read
+// in full and is not valid.
+const (
+	// MaxFile is the size of the largest list. A version repeats all devices and epochs
+	// of the one before it. A device takes up to 1.5 KiB, even if it was removed with a
+	// cutoff in every scope, and its names (MaxName) up to 13 KiB more in JSON. A change
+	// of rights takes up to 400 bytes for new epochs. If somebody who can write to the
+	// folder occupies the next epochs each time, it skips up to 64 per scope, which takes
+	// up to 24 KiB. So thousands of changes fit, and hundreds under such an attack: a club
+	// that got there would have gigabytes of older versions, which every device holds in
+	// memory.
+	MaxFile = 16 << 20
+	// MaxSigFile is the size of the largest signature file. A signature has 86
+	// characters; white space around it is allowed (wire.Verify).
+	MaxSigFile = 4 << 10
+)
+
+// MaxName is the largest size in bytes of each name of a new device (Person and
+// DeviceName). Without it a device could be let in with a name that fills the list up to
+// MaxFile, and then no version could remove it. It is no rule of §8.2: a list from before
+// it with a longer name stays valid.
+const MaxName = 1 << 10
+
+// ErrNameTooLong is returned for a name of a new device larger than MaxName.
+var ErrNameTooLong = errors.New("acl: name too long")
+
+// CheckNames returns ErrNameTooLong if one of the names of a new device is too long.
+// Everything that puts a device into the list calls it.
+func CheckNames(person, deviceName string) error {
+	if n := max(len(person), len(deviceName)); n > MaxName {
+		return fmt.Errorf("%w: %d bytes, at most %d", ErrNameTooLong, n, MaxName)
+	}
+	return nil
+}
+
 // AuthorRoot is the author of ACL versions signed with the root key.
 const AuthorRoot = "root"
 
@@ -166,11 +201,15 @@ func (v *Version) Next(author string, created hlc.Timestamp) *ACL {
 	return n
 }
 
-// Sign encodes a and signs it with the author's key.
+// Sign encodes a and signs it with the author's key. It fails with ErrTooLarge instead of
+// returning a version that no device would read.
 func Sign(a *ACL, priv ed25519.PrivateKey) (raw, sig []byte, err error) {
 	raw, err = a.Encode()
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(raw) > MaxFile {
+		return nil, nil, fmt.Errorf("%w: %d bytes", ErrTooLarge, len(raw))
 	}
 	return raw, wire.Sign(priv, raw), nil
 }
@@ -190,6 +229,9 @@ var (
 	ErrLostConcurrent = errors.New("acl: on a branch the root key decided against")    // §8.3
 	ErrRollback       = errors.New("acl: chain does not contain the accepted version") // §8.4
 )
+
+// ErrTooLarge is the ErrMalformed of a list larger than MaxFile.
+var ErrTooLarge = fmt.Errorf("%w: larger than an access list can be", ErrMalformed)
 
 // ErrMissingPrev is the ErrBadPrev of a file whose previous version is not
 // among the valid ones, so nothing else in the file could be checked.

@@ -428,6 +428,33 @@ the folder could substitute a scope key they know.)*
 
 `.sig` file: signature by `author` (its `sign_pub`, or `root_sign_pub` for `root`).
 
+**Size.** An ACL file has at most 16 MiB and its `.sig` file at most 4 KiB *(since
+#1002)*. Readers stop reading there. A larger file counts as a damaged one: it is no
+version, the sync goes on with the others, and the preview of the recovery kit names it as
+an invalid file ([§17.5](#175-recovery)). A device MUST NOT sign a larger list: the change
+fails, and no version is written. No club gets near the limit. Every version
+repeats the one before it, so lists only grow. A device takes up to 1.5 KiB, and its names
+up to 13 KiB more. A change of rights takes up to 400 bytes for new epochs. If somebody who
+can write to the folder occupies the next epochs each time, it skips up to 64 in every
+scope ([§9](#9-scope-keys-and-epochs)) and takes up to 24 KiB. So thousands of changes fit,
+or hundreds under such an attack, and before that the older versions would take gigabytes,
+which every device holds in memory. A signature has 86 characters, and the rest is room for
+white space around it.
+
+**Names.** `person` and `device_name` of a new device have at most 1,024 bytes each in
+UTF-8 *(since #1002)*. A device MUST NOT add one with a longer name, whether it creates the
+club, recovers it or approves a request: a request with a longer name is malformed, also if
+it was pinned before ([§17.2](#172-inviting-a-device)). Otherwise a new device could take
+the room that its own removal needs. Everything else a request adds to the list has a fixed
+size. This is no rule of [§8.2](#82-validity): a list with a longer name stays valid.
+
+**Limits:** an admin device can sign a version near the limit on purpose. It could stop
+everybody's sync before too ([§21](#21-security-considerations)). After it, a change that
+needs more room is refused, also a removal. The same can happen if an admin device with an
+app version from before the limit for names approves a request with a very long one. The
+number of ACL files in the folder is not limited, so many of them can still take much
+memory.
+
 `device_name` is optional. It is the name the person gave the device
 (e.g. "Laptop"), so people can tell their devices apart when one is lost.
 
@@ -2005,6 +2032,11 @@ Header:
   bytes. Readers MUST reject malformed framing. `hdr_len` MUST be at most
   65,536 bytes, ciphertext at most 16 MiB, and decompressed plaintext at most
   64 MiB; enforce each limit before allocating or decompressing untrusted input.
+  So a segment or snapshot file has at most 16,842,824 bytes, and no device reads
+  further. A larger file counts as a damaged one in the same place: it holds up
+  its own stream and is retried and then quarantined ([§13.2](#132-verification)),
+  or it is no valid snapshot ([§15.1](#151-snapshots)). It is no read error, which
+  could end the sync *(everywhere since #1002)*.
 
 ### 11.3 Writing
 
@@ -4182,7 +4214,8 @@ type Transport interface {
     Get(ctx context.Context, path string) ([]byte, error)
     // GetLimited reads at most limit bytes and fails with ErrTooLarge for a
     // larger file; it stops after limit+1 bytes, also when the file grew after
-    // List (used for files with a size limit, e.g. checkpoints, ADR 0005).
+    // List. Used for files with a size limit: checkpoints (ADR 0005), ACL
+    // versions (§8.1), segments and snapshots (§11.2).
     GetLimited(ctx context.Context, path string, limit int64) ([]byte, error)
     // Create writes a new file. It MUST fail with ErrExists if the path exists,
     // and with ErrBlocked if something else stands in place of a directory.

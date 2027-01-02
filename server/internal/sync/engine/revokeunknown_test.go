@@ -73,6 +73,13 @@ func (b *blockedTransport) Get(ctx context.Context, path string) ([]byte, error)
 	return b.Transport.Get(ctx, path)
 }
 
+func (b *blockedTransport) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
+	if *b.path != "" && strings.HasPrefix(path, *b.path) {
+		return nil, errBlocked
+	}
+	return b.Transport.GetLimited(ctx, path, limit)
+}
+
 func (c *unknownClub) path(seq int) string { return layout.SegmentPath(c.w.dev.ID, fin, uint64(seq)) }
 
 // wantKept checks that exactly the first n transactions of w are left on r.

@@ -83,12 +83,12 @@ type cancelAt struct {
 	cancel func()
 }
 
-func (f *cancelAt) Get(ctx context.Context, path string) ([]byte, error) {
+func (f *cancelAt) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == f.path {
 		f.cancel()
 		return nil, ctx.Err()
 	}
-	return f.Transport.Get(ctx, path)
+	return f.Transport.GetLimited(ctx, path, limit)
 }
 
 // The end of the sync is no read error, and neither is an error of the database.
@@ -157,11 +157,11 @@ type foundAt struct {
 	found func()
 }
 
-func (f *foundAt) Get(ctx context.Context, path string) ([]byte, error) {
+func (f *foundAt) GetLimited(ctx context.Context, path string, limit int64) ([]byte, error) {
 	if path == f.path {
 		f.found()
 	}
-	return f.Transport.Get(ctx, path)
+	return f.Transport.GetLimited(ctx, path, limit)
 }
 
 // A lost version that another action stores while a base is checked, or between the

@@ -375,7 +375,7 @@ func (e *Engine) pinNewest(ctx context.Context, chain []*acl.Version, s db.Scope
 		if e.superseded(c.en, floor) {
 			continue
 		}
-		raw, err := e.Tr.Get(ctx, c.path)
+		raw, err := e.get(ctx, c.path)
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
@@ -548,7 +548,7 @@ func (e *Engine) segmentMismatch(ctx context.Context, chain []*acl.Version, h *s
 				return false, nil
 			}
 		}
-		raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
+		raw, err := e.get(ctx, layout.SegmentPath(d, h.Scope, fr.Seq))
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}
@@ -579,7 +579,7 @@ func (e *Engine) contradicts(ctx context.Context, head *acl.Version, s db.Scope,
 			}
 			continue
 		}
-		raw, err := e.Tr.Get(ctx, layout.SegmentPath(d, s, fr.Seq+1))
+		raw, err := e.get(ctx, layout.SegmentPath(d, s, fr.Seq+1))
 		if errors.Is(err, transport.ErrNotExist) {
 			continue
 		}

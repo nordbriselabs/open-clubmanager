@@ -421,6 +421,10 @@ func join(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.
 	if err != nil {
 		return nil, err
 	}
+	// The admin device would refuse the request (checkRequest).
+	if err := acl.CheckNames(person, deviceName); err != nil {
+		return nil, err
+	}
 	// One club per device (v1), and a joining device starts empty (§15.4).
 	if err := RequireNoClub(ctx, conn); err != nil {
 		return nil, err
@@ -639,8 +643,9 @@ func (c *Club) joinRequests(ctx context.Context) ([]JoinRequest, error) {
 }
 
 // checkRequest verifies one request: format, file name, self-signature,
-// invite (known, unexpired, unused v2 invite) and HMAC proof. A v1 request
-// is checked up to its signature and then refused as outdated.
+// length of the names (acl.MaxName), invite (known, unexpired, unused v2
+// invite) and HMAC proof. A v1 request is checked up to the names and then
+// refused as outdated.
 func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID string, raw, sig []byte) JoinRequest {
 	out := JoinRequest{DeviceID: fileDeviceID}
 	var req joinRequest
@@ -658,7 +663,7 @@ func (c *Club) checkRequest(ctx context.Context, head *acl.Version, fileDeviceID
 		out.Err = ErrBadRequest
 		return out
 	}
-	if wire.Verify(pub, raw, sig) != nil {
+	if wire.Verify(pub, raw, sig) != nil || acl.CheckNames(req.Person, req.DeviceName) != nil {
 		out.Err = ErrBadRequest
 		return out
 	}
@@ -889,6 +894,10 @@ func pinnedDevice(p *pin) (acl.Device, error) {
 	pub, err := wire.ParsePublicKey(req.SignPub)
 	if err != nil || identity.DeviceID(pub) != req.DeviceID {
 		return acl.Device{}, errPinMismatch
+	}
+	// An app version without this limit may have pinned it.
+	if acl.CheckNames(req.Person, req.DeviceName) != nil {
+		return acl.Device{}, ErrBadRequest
 	}
 	return acl.Device{
 		DeviceID: req.DeviceID, SignPub: req.SignPub, AgeRecipient: req.AgeRecipient,

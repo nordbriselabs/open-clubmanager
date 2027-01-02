@@ -480,7 +480,10 @@ func Upload(ctx context.Context, conn *sql.DB, tr transport.Transport) (int, err
 		err := tr.Create(ctx, f.path, f.data)
 		if errors.Is(err, transport.ErrExists) {
 			// A previous attempt may have succeeded before the crash.
-			got, gerr := tr.Get(ctx, f.path)
+			got, gerr := tr.GetLimited(ctx, f.path, int64(len(f.data)))
+			if errors.Is(gerr, transport.ErrTooLarge) {
+				got, gerr = nil, nil // another file
+			}
 			if gerr != nil {
 				return n, gerr
 			}

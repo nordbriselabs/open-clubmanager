@@ -1459,6 +1459,7 @@
             "BAD_INVITE_CODE": "We do not know this invite code. Check it or ask for a new invite.",
             "BAD_RECOVERY_KIT": "The emergency key is incomplete or contains a typo.",
             "KIT_MISMATCH": "This emergency key belongs to another club.",
+            "NAME_TOO_LONG": "Your name or the name of this device is too long. Nothing was changed. Please enter a shorter name.",
             "ALREADY_IN_CLUB": "This device already belongs to a club. Several clubs are not supported yet.",
             "CREATION_PENDING": "Setting up a club was not finished on this device. Undo it first under \"Collaboration\". Your data is kept.",
             "UNFINISHED_CLUB_IN_USE": "The unfinished folder holds files that do not come from this device. So nothing was undone and nothing was changed. Check who has access to the folder.",

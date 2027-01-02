@@ -456,6 +456,9 @@ func (c *Club) recover(ctx context.Context, kitText, person, deviceName, branch 
 		}
 		switch {
 		case d == nil:
+			if err := acl.CheckNames(person, deviceName); err != nil {
+				return err
+			}
 			next.Devices = append(next.Devices, acl.Device{
 				DeviceID: c.dev.ID, SignPub: c.dev.SignPubB64(), AgeRecipient: c.dev.AgeRecipient(),
 				Person: person, DeviceName: deviceName, Role: role, Status: acl.StatusActive, AddedIn: next.Version,
@@ -663,6 +666,9 @@ func adminRole(a *acl.ACL) string {
 // folder of the same club (ErrOtherClub), and it does not forget the club,
 // whatever fails. The caller records the storage location at the end.
 func RecoverNew(ctx context.Context, conn *sql.DB, dev *identity.Device, tr transport.Transport, kitText, person, deviceName, branch string, opts ...RecoverOption) (*Club, *acl.Version, error) {
+	if err := acl.CheckNames(person, deviceName); err != nil {
+		return nil, nil, err
+	}
 	use := newRecovery(opts)
 	pending, err := RecoveryPending(ctx, conn)
 	if err != nil {

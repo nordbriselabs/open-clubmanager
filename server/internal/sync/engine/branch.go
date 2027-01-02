@@ -202,7 +202,7 @@ func (e *Engine) segmentFile(ctx context.Context, r segmentRef) ([]byte, error) 
 			return raw, err
 		}
 	}
-	return e.Tr.GetLimited(ctx, path, segment.MaxFile)
+	return e.get(ctx, path)
 }
 
 // streamCheck is the result of checking a stream prefix.

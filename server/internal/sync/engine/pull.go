@@ -320,7 +320,7 @@ func (e *Engine) pullStream(ctx context.Context, chain []*acl.Version, device st
 			}
 			return nil
 		}
-		raw, err := e.Tr.Get(ctx, path)
+		raw, err := e.get(ctx, path)
 		if errors.Is(err, transport.ErrNotExist) {
 			if noCutoff {
 				return e.setStatus(ctx, device, s, StatusOK, 0, noSegmentCounts)
@@ -495,7 +495,7 @@ func (e *Engine) checkCutoffPrefix(ctx context.Context, pos position, c acl.Cuto
 		if !ok {
 			return wait, fmt.Sprintf("revoked device: segment %d up to the cutoff missing", q), nil
 		}
-		raw, err := e.Tr.Get(ctx, path)
+		raw, err := e.get(ctx, path)
 		if errors.Is(err, transport.ErrNotExist) {
 			return wait, fmt.Sprintf("revoked device: segment %d up to the cutoff missing", q), nil
 		}
