@@ -69,7 +69,8 @@ type ReplayResult struct {
 	// either (ADR 0015, section 1, "Shorter way").
 	complete bool
 	// passed names the first S0 that differs and was passed over, as its author replaced it
-	// (replayFrom), or is nil.
+	// (replayFrom), or is nil. It is also set with an error, also if only that kept S0 from
+	// being passed over.
 	passed *Contradiction
 	// voids are the verified void segments the replay passed over.
 	voids []*checked
@@ -132,7 +133,7 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 	}
 	proof, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
 	if err != nil {
-		return ReplayResult{FloorConflicts: res.FloorConflicts}, err
+		return ReplayResult{FloorConflicts: res.FloorConflicts, passed: cmp.Or(res.passed, proof.passed)}, err
 	}
 	proof.FloorConflicts = res.FloorConflicts
 	proof.passed = cmp.Or(res.passed, proof.passed)
@@ -156,11 +157,12 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 	var first *Contradiction
 	for {
 		res, err := e.replayOnce(ctx, chain, s, c, older, floors, proof, over)
-		if err != nil || res.passed == nil {
+		ended := err != nil || res.passed == nil
+		first = cmp.Or(first, res.passed)
+		if ended {
 			res.passed = first
 			return res, err
 		}
-		first = cmp.Or(first, res.passed)
 		over[res.Base] = true
 	}
 }
@@ -272,6 +274,9 @@ func (e *Engine) replayOnce(ctx context.Context, chain []*acl.Version, s db.Scop
 		if older && !own && !start.found.final() {
 			// S0 may lack something itself. If its author replaced it, the next one is taken,
 			// and c is compared with S0 in another way (compareOpen).
+			differs := &Contradiction{BasePath: res.Base, BaseAuthor: res.BaseAuthor, Open: res.Open, OpenMore: res.OpenMore}
+			// The difference is there also if nobody can read now who replaced S0.
+			failed.passed = differs
 			files, err := e.snapshotFiles(ctx, s)
 			if err != nil {
 				return failed, err
@@ -279,7 +284,7 @@ func (e *Engine) replayOnce(ctx context.Context, chain []*acl.Version, s db.Scop
 			if over, err := e.replaced(ctx, chain, s, s0, files, floors); err != nil {
 				return failed, err
 			} else if over {
-				res.passed = &Contradiction{BasePath: res.Base, BaseAuthor: res.BaseAuthor, Open: res.Open, OpenMore: res.OpenMore}
+				res.passed = differs
 			}
 		}
 		return res, nil

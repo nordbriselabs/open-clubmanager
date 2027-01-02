@@ -89,6 +89,57 @@ func (h *Holding) Lacks(other *Holding) (*Difference, error) {
 	return nil, nil
 }
 
+// Clashes returns the first field that has the same clock in h and other and another value, or
+// nil. No change explains that, whatever one of them lacks. A waiting change counts like the
+// row it waits for. What a final erasure on either side absorbs does not count, nor does a
+// field without a clock that a device filled in itself (dropLocalValues).
+func (h *Holding) Clashes(other *Holding) *Difference {
+	ours := map[rowKey][]*Row{}
+	for _, r := range h.parts() {
+		k := keyOf(r)
+		ours[k] = append(ours[k], r)
+	}
+	for _, r := range other.parts() {
+		k, m := keyOf(r), h.metas[r.T]
+		for _, own := range ours[k] {
+			absorbed := map[string]bool{}
+			_, erased := r.PurgeMark()
+			if _, starred := own.PurgeMark(); starred || erased {
+				for _, c := range m.purgeable() {
+					absorbed[c] = true
+				}
+			}
+			for _, c := range slices.Sorted(maps.Keys(r.Cells)) {
+				a, both := own.Cells[c]
+				b := r.Cells[c]
+				if !both || absorbed[c] || a.Clock != b.Clock || (a.Clock == (Clock{}) && m.columns[c].localDefault()) {
+					continue
+				}
+				if !reflect.DeepEqual(a.V, b.V) {
+					return &Difference{Table: r.T, PK: k.pk, Column: c}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// parts returns the rows of h, and its waiting changes as rows.
+func (h *Holding) parts() []*Row {
+	out := make([]*Row, 0, len(h.state.Rows)+len(h.state.Pending))
+	for i := range h.state.Rows {
+		out = append(out, &h.state.Rows[i])
+	}
+	for i := range h.state.Pending {
+		out = append(out, h.state.Pending[i].row())
+	}
+	return out
+}
+
+func keyOf(r *Row) rowKey {
+	return rowKey{slices.IndexFunc(db.SyncedTables, func(t db.Table) bool { return t.Name == r.T }), op.EncodePK(r.PK)}
+}
+
 // row returns the change as cells with their clocks. An erasure sets deleted_at with its
 // own clock, as in a snapshot row (PurgeMark).
 func (ch *Change) row() *Row {
@@ -105,8 +156,9 @@ func (ch *Change) row() *Row {
 // lacksRow compares the row r of another state with that of h by the rules of Apply.
 func (h *Holding) lacksRow(r *Row) *Difference {
 	m := h.metas[r.T]
-	diff := &Difference{Table: r.T, PK: op.EncodePK(r.PK)}
-	own := h.rows[rowKey{slices.IndexFunc(db.SyncedTables, func(t db.Table) bool { return t.Name == r.T }), diff.PK}]
+	k := keyOf(r)
+	diff := &Difference{Table: r.T, PK: k.pk}
+	own := h.rows[k]
 	if own == nil {
 		return diff
 	}

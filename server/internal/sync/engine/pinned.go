@@ -118,7 +118,9 @@ type ScopeStart struct {
 	// one an honest folder and honest devices never produce. On a rebuild
 	// it is also set when a later candidate was skipped as a fork
 	// (StartRebuildBehind in ReplacementIssues), so that a warning is never
-	// hidden behind a first deviation without one. It is also set, with
+	// hidden behind a first deviation without one. So it is when the scope did
+	// not start and a candidate passed over in the search contradicts another
+	// snapshot (searchBase). It is also set, with
 	// Reason empty, when the scope started from its valid pinned base and
 	// Fork names a fork below a cutoff.
 	SecurityWarning bool
@@ -780,7 +782,7 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 		}
 		b.gap = gap
 	}
-	b, _, err = e.replayAccepts(ctx, chain, s, sc, b, baseUse{rebuild: need != nil, vouched: need == nil}, nil, st)
+	b, _, _, err = e.replayAccepts(ctx, chain, s, sc, b, baseUse{rebuild: need != nil, vouched: need == nil}, nil, st)
 	return b, err
 }
 
@@ -801,8 +803,11 @@ func (e *Engine) pinnedSnapshot(ctx context.Context, chain []*acl.Version, aclVe
 // gap of a candidate that was skipped because it did not. The floors of sc
 // are the ones lowered to the cutoffs (effectiveFloors). A candidate that cannot
 // be used and contradicts no other snapshot does not end the search (ADR 0015,
-// section 2); on a rebuild only one that is known to lack nothing may follow it. A
-// contradiction ends it. On a rebuild the scope's own base is tried once more at the
+// section 2); on a rebuild only one that is known to lack nothing may follow it. Nor does an
+// open one that contradicts another, if its author replaced it (section 3). The base found then
+// has to cover each of these, and so was compared with it. Without one, the first of these
+// contradictions is recorded with its warning, also with an error. Any other
+// contradiction ends the search. On a rebuild the scope's own base is tried once more at the
 // end (withOwnBase), as a replacement if a candidate contradicted the verified state.
 func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *checkpoint.Checkpoint, s db.Scope, sc checkpoint.Scope, minHLC string, replacement bool, need map[string]target, st *ScopeStart) (b *base, behind gapVerdict, err error) {
 	segs, err := e.scopeSegments(ctx, s)
@@ -821,8 +826,18 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 	// Candidates already reported as a floor conflict or a fork, so that replayAccepts
 	// does not report them again as a skipped S0.
 	refused := map[string]bool{}
-	// passed: a candidate could not be used although it contradicts no other one.
+	// passed: a candidate could not be used although it contradicts no other one, or one
+	// was passed over, which are in over.
 	passed := false
+	var over []passedOver
+	defer func() {
+		// Nothing holds what they hold, so what the first one contradicts is as open as it was
+		// without the newer one of its author. An error is no reason to forget it.
+		if b == nil && len(over) > 0 {
+			st.noteContradiction(replacement || st.Reason != "", over[0].Contradiction)
+			st.SecurityWarning = true
+		}
+	}()
 	for _, c := range cands {
 		if sc.Snapshot != nil && c.path == sc.Snapshot.Path {
 			continue
@@ -887,13 +902,21 @@ func (e *Engine) searchBase(ctx context.Context, chain []*acl.Version, cp *check
 			}
 			b.gap = gap
 		}
-		b, contradicts, err := e.replayAccepts(ctx, chain, s, sc, b, baseUse{noted: replacement || st.Reason != "", rebuild: need != nil, passed: passed, candidate: true}, refused, st)
+		b, skipped, contradicts, err := e.replayAccepts(ctx, chain, s, sc, b, baseUse{noted: replacement || st.Reason != "", rebuild: need != nil, passed: passed, candidate: true}, refused, st)
+		if skipped != nil {
+			over = append(over, *skipped)
+		}
 		if err != nil || contradicts {
 			return nil, behind, err
 		}
 		if b == nil {
 			// Nothing speaks against the others. They have to pass the same checks.
 			passed = true
+			continue
+		}
+		if slices.ContainsFunc(over, func(o passedOver) bool { return !covers(b.hdr.Streams, o.streams) }) {
+			// Nobody compared it with the one passed over (compareOpen), nor with what that one
+			// contradicts. A later one may cover both.
 			continue
 		}
 		if passed && need != nil && b.completion != nil && !b.completion.found.final() {
@@ -920,6 +943,13 @@ type baseUse struct {
 	candidate, passed bool
 }
 
+// passedOver is a candidate for a base that contradicts another snapshot and was passed over
+// as its author replaced it, with the positions it names.
+type passedOver struct {
+	Contradiction
+	streams map[string]segment.Frontier
+}
+
 // replayAccepts runs the replay comparison of ADR 0005 section 6 for base b
 // and returns b if it may be used: the replay equals it, or the covered
 // segments are not retained back to an older usable snapshot (the trust
@@ -940,12 +970,17 @@ type baseUse struct {
 //
 // An open b, and one for which an S0 or another candidate was passed over, is then compared
 // with the other snapshots (compareOpen). In a rebuild, an open b for which an S0 was passed
-// over is refused. An open one the scope rests on already is not compared: what it holds is in
-// the state, and it is the last resort (ADR 0015, section 4).
+// over is refused. An open one the scope rests on already is not compared with those that
+// cover it, and with those it covers only after another candidate was passed over: what it
+// holds is in the state, and it is the last resort (ADR 0015, section 4).
 //
 // contradicts says that b was refused as it differs from another snapshot. Then nobody can
-// tell which one is wrong, and no other base may take its place.
-func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, use baseUse, reported map[string]bool, st *ScopeStart) (_ *base, contradicts bool, err error) {
+// tell which one is wrong, and no other base may take its place. If b is a candidate that its
+// author replaced, it is returned in skipped instead, and the caller has to see to it that the
+// contradiction is not forgotten (searchBase). An S0 that differs from b and was passed over
+// counts as a contradiction if b cannot be used or there is an error before compareOpen could
+// settle it.
+func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.Scope, sc checkpoint.Scope, b *base, use baseUse, reported map[string]bool, st *ScopeStart) (_ *base, skipped *passedOver, contradicts bool, err error) {
 	noteConflicts := func(conflicts []FloorConflict) {
 		for _, fc := range conflicts {
 			if !reported[fc.Path] && !slices.Contains(st.FloorConflicts, fc) {
@@ -954,33 +989,54 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		}
 	}
 	unverified := func() { st.note(use.noted, b.path, StartReplayUnverified, false, "") }
-	contradiction := func(c Contradiction) (*base, bool, error) {
+	contradiction := func(c Contradiction) (*base, *passedOver, bool, error) {
+		c.Path, c.Author = b.path, b.hdr.DeviceID
 		if use.candidate && !use.rebuild && b.completion != nil && !b.completion.found.final() {
 			// An open one is no start if its author replaced it (ADR 0015, section 3). The
-			// next one has to hold what it holds (baseUse.passed).
+			// next one has to hold what it holds (searchBase).
 			files, err := e.snapshotFiles(ctx, s)
-			if err != nil {
-				return nil, false, err
+			over := false
+			if err == nil {
+				over, err = e.replaced(ctx, chain, s, b, files, sc.Frontiers)
 			}
-			if over, err := e.replaced(ctx, chain, s, b, files, sc.Frontiers); err != nil || over {
-				return nil, false, err
+			if err != nil {
+				st.noteContradiction(use.noted, c)
+				return nil, nil, true, err
+			}
+			if over {
+				return nil, &passedOver{c, b.hdr.Streams}, false, nil
 			}
 		}
-		c.Path, c.Author = b.path, b.hdr.DeviceID
 		st.noteContradiction(use.noted, c)
-		return nil, true, nil
+		return nil, nil, true, nil
 	}
 	res, err := e.compareReplayFrom(ctx, chain, s, b, true, sc.Frontiers)
 	noteConflicts(res.FloorConflicts)
+	// failed is for an error before b was compared with an S0 that was passed over.
+	failed := func(err error) (*base, *passedOver, bool, error) {
+		if res.passed != nil {
+			c := *res.passed
+			c.Path, c.Author = b.path, b.hdr.DeviceID
+			st.noteContradiction(use.noted, c)
+		}
+		return nil, nil, res.passed != nil, err
+	}
+	// unusable is for a b that cannot be checked before that.
+	unusable := func(differs bool) (*base, *passedOver, bool, error) {
+		if res.passed != nil {
+			return contradiction(*res.passed)
+		}
+		unverified()
+		return nil, nil, differs, nil
+	}
 	if err != nil {
-		return nil, false, err
+		return failed(err)
 	}
 	switch res.Verdict {
 	case ReplayDifferent:
 		return contradiction(Contradiction{BasePath: res.Base, BaseAuthor: res.BaseAuthor, Open: res.Open, OpenMore: res.OpenMore})
 	case ReplaySegmentInvalid:
-		unverified()
-		return nil, false, nil
+		return unusable(false)
 	case ReplayVoidUnproven:
 		lowest := map[string]uint64{}
 		for _, v := range res.voids {
@@ -992,8 +1048,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		case b.accepted == baseOwn && b.assumed.vouches(lowest): // needs no replay
 		case b.lastResort && !res.differs:
 		case !use.vouched:
-			unverified()
-			return nil, res.differs, nil
+			return unusable(res.differs)
 		default:
 			b.accepted = baseUnproven
 		}
@@ -1008,11 +1063,10 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 	if over := res.passed != nil || use.passed; !res.complete || over {
 		done, err := e.complete(ctx, chain, s, b)
 		if err != nil {
-			return nil, false, err
+			return failed(err)
 		}
 		if done.gone != nil {
-			unverified()
-			return nil, false, nil
+			return unusable(false)
 		}
 		open := !done.found.final()
 		if open && use.rebuild && res.passed != nil {
@@ -1022,7 +1076,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 		if open && use.rebuild {
 			own, err := e.ownBase(ctx, s)
 			if err != nil {
-				return nil, false, err
+				return failed(err)
 			}
 			open = own == nil || own.hash != b.hash
 		}
@@ -1030,7 +1084,7 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 			others, err := e.compareOpen(ctx, chain, s, b, open, sc.Frontiers)
 			noteConflicts(others.floorConflicts)
 			if err != nil {
-				return nil, false, err
+				return failed(err)
 			}
 			if o := others.contradicts; o != nil {
 				c := Contradiction{BasePath: o.path, BaseAuthor: o.hdr.DeviceID}
@@ -1038,13 +1092,14 @@ func (e *Engine) replayAccepts(ctx context.Context, chain []*acl.Version, s db.S
 				return contradiction(c)
 			}
 			if others.unread {
+				// b holds what the S0 that was passed over holds.
 				unverified()
-				return nil, false, nil
+				return nil, nil, false, nil
 			}
 		}
 	}
 	b.voids = res.voids
-	return b, false, nil
+	return b, nil, false, nil
 }
 
 // beyondFloors reports whether a header frontier exceeds its floor; a

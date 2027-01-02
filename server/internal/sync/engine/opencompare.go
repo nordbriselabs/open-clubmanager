@@ -23,7 +23,7 @@ type openComparison struct {
 	contradicts *base
 	waits       []snapWait
 	// unread: a segment with changes another snapshot lacks is there and cannot be read now,
-	// so there is no result.
+	// so nothing is known about that one. A contradiction with any other counts all the same.
 	unread bool
 	// floorConflicts lists the snapshots that were left out as they name the seq of a floor
 	// with another hash, oldest first.
@@ -56,8 +56,9 @@ type openCompare struct {
 //
 // A snapshot that fails a check of §15.1 or cannot be checked does not count, nor does the
 // base of a marked scope (ADR 0014), nor one that contradicts floors (replayBase). They are
-// read one after another, and no more than the state of b and two others are in memory at a
-// time. It runs within a sync run (scope keys of the run) and writes only what the checks of a
+// read one after another, so the memory does not grow with their number: beside the state of b
+// there are at most the one that is compared, that one completed, and b with the changes up to
+// it. It runs within a sync run (scope keys of the run) and writes only what the checks of a
 // snapshot record.
 func (e *Engine) compareOpen(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, above bool, floors map[string]checkpoint.Floor) (openComparison, error) {
 	c := &openCompare{e: e, chain: chain, scope: s, b: b, floors: floors}
@@ -105,7 +106,7 @@ func (c *openCompare) run(ctx context.Context, above bool) (err error) {
 			}
 		}
 		if above {
-			if err := c.above(ctx, o, theirs); err != nil || c.out.contradicts != nil || c.out.unread {
+			if err := c.above(ctx, o, theirs); err != nil || c.out.contradicts != nil {
 				return err
 			}
 		}
@@ -186,7 +187,8 @@ func (c *openCompare) above(ctx context.Context, o *base, theirs *replica.Holdin
 	}
 	// What o lacks itself says nothing against b if o is known to lack the changes of a
 	// segment that is gone, or is open and was replaced by its author: the newer one covers b
-	// as well. But b still has to explain what o holds, if that can be told.
+	// as well. But b still has to explain what o holds, if that can be told, and otherwise at
+	// least hold no other value with the same clock.
 	excused := done.gone != nil
 	if !excused && !done.found.final() {
 		if excused, err = c.e.replaced(ctx, c.chain, c.scope, o, c.files, c.floors); err != nil {
@@ -199,6 +201,8 @@ func (c *openCompare) above(ctx context.Context, o *base, theirs *replica.Holdin
 			return err
 		}
 		excused = lacks == nil
+	} else if excused {
+		excused = follows.Clashes(theirs) == nil
 	}
 	if !excused {
 		c.out.contradicts, c.out.waits = o, done.found.waits
@@ -209,7 +213,7 @@ func (c *openCompare) above(ctx context.Context, o *base, theirs *replica.Holdin
 // replaced reports whether the author of the snapshot b wrote a newer valid one that covers
 // it (ADR 0015, section 3). files are the snapshots of scope s. That only keeps an open b from
 // being what others have to follow from: one that is used still has to hold all b holds
-// (compareOpen).
+// (compareOpen), and in a search to cover b (searchBase).
 func (e *Engine) replaced(ctx context.Context, chain []*acl.Version, s db.Scope, b *base, files []snapshotFile, floors map[string]checkpoint.Floor) (bool, error) {
 	for _, f := range slices.Backward(files) {
 		if f.en.DeviceID != b.hdr.DeviceID || f.en.HLC <= b.hdr.HLC {

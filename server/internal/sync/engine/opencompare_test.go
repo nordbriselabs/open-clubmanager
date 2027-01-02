@@ -178,6 +178,87 @@ func TestOpenSnapshotAgainstOneThatCoversIt(t *testing.T) {
 	}
 }
 
+// renamed returns a change of a snapshot that gives the member of segment 1 another name, as if
+// w had written it at the time hlc, or with the clock it has if hlc is empty.
+func renamed(to, hlc string) func(*replica.Snapshot) {
+	return func(s *replica.Snapshot) {
+		for i := range s.Rows {
+			if r := &s.Rows[i]; r.T == "members" && r.PK["id"] == "m1" {
+				cell := r.Cells["first_name"]
+				cell.V = to
+				if hlc != "" {
+					cell.HLC = hlc
+				}
+				r.Cells["first_name"] = cell
+			}
+		}
+	}
+}
+
+// That the author of O replaced it only excuses what O lacks. A value O holds with the clock
+// the named snapshot has for another one is a contradiction, also if a segment between them
+// is missing, and although the newer one of that author does not show it any more.
+func TestReplacedOneWithAnotherValueStillCounts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		madeUp bool
+		o      func(*replica.Snapshot)
+	}{
+		"another value": {true, nil},
+		"only lacks it": {false, lacks(1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := openClub(t, 4)
+			named := c.seals(c.r, 1, 2, func(s *replica.Snapshot) {
+				lacks(3, 4)(s)
+				if tc.madeUp {
+					renamed("Mallory", "")(s)
+				}
+			})
+			o := c.seals(c.a, 2, 4, tc.o)
+			c.seals(c.a, 3, 4, renamed("Later", "0000019a1b2c-0100"))
+			c.remove(c.path(1))
+			c.remove(c.path(3))
+			if tc.madeUp {
+				c.contradicts(named, o, c.r, c.a, c.missing(1), c.missing(3))
+			} else {
+				c.startsOpen(named, c.r, false, c.missing(1))
+			}
+		})
+	}
+}
+
+// Nor does it excuse what O holds and the named snapshot cannot explain although every
+// segment between them is there.
+func TestReplacedOneWithAnUnexplainedValueStillCounts(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 3)
+	named := c.seals(c.r, 1, 2, lacks(3))
+	o := c.seals(c.a, 2, 3, renamed("Mallory", "0000019a1b2c-0100"))
+	c.seals(c.a, 3, 3, nil)
+	c.remove(c.path(1))
+	c.contradicts(named, o, c.r, c.a, c.missing(1))
+}
+
+// A snapshot written after the named one names the segment at its floor with another hash. It
+// is no S0, as it is not older, and is reported with a warning all the same.
+func TestOpenSnapshotReportsALaterFloorConflict(t *testing.T) {
+	t.Parallel()
+	c := openClub(t, 2)
+	named := c.seals(c.a, 1, 2, nil)
+	hash := c.hashes[0] // not that of segment 2
+	forked, _ := c.r.sealSnapshot(core, hlcAt(time.Now().Add(2*time.Second), 0), nil,
+		map[string]segment.Frontier{c.w.dev.ID: {Seq: 2, Hash: &hash}})
+	c.remove(c.path(2)) // with the file the forked one is invalid
+	e := c.a.pins(named)
+	rep := e.sync()
+	wantStarts(t, rep, ScopeStart{Scope: core, FloorConflicts: []FloorConflict{{Path: forked, Author: c.r.dev.ID}}})
+	if len(rep.Starts) != 1 || !rep.Starts[0].warns() || e.coreBase() != named {
+		t.Errorf("starts %+v, from %q", rep.Starts, e.coreBase())
+	}
+}
+
 // The incomplete snapshot is the oldest, a segment below it is missing, and its author wrote
 // the corrected one. That one is used, with a notice, also if the checkpoint names no
 // snapshot and the incomplete one is the first candidate.
@@ -303,6 +384,17 @@ func (n *node) wantNoContradiction(s db.Scope) int {
 	defer func() { n.eng.Tr = before }()
 	defer n.eng.withKeys()()
 	chain, valid := n.club.Chain(), 0
+	// No two honest ones have different values for the same clock either.
+	held := map[string]*replica.Holding{}
+	defer func() {
+		for p, h := range held {
+			for q, other := range held {
+				if diff := h.Clashes(other); diff != nil {
+					n.t.Errorf("%s: %s and %s clash in %v", n.name, p, q, diff)
+				}
+			}
+		}
+	}()
 	for _, without := range []bool{false, true} {
 		if without {
 			n.eng.Tr = hidden{before}
@@ -324,6 +416,11 @@ func (n *node) wantNoContradiction(s db.Scope) int {
 				continue
 			}
 			valid++
+			if held[f.path] == nil {
+				if held[f.path], err = replica.NewHolding(ctx, s, b.state, nil); err != nil {
+					n.t.Fatal(err)
+				}
+			}
 			b.path, b.completion = f.path, &completion{found: &completeness{}, state: b.state}
 			got, err := n.eng.compareOpen(ctx, chain, s, b, true, nil)
 			if err != nil {

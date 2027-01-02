@@ -98,6 +98,63 @@ func TestHoldingRules(t *testing.T) {
 	}
 }
 
+// Only another value with the same clock clashes, whichever of the two states is asked, and
+// nothing that one of them lacks.
+func TestHoldingClashes(t *testing.T) {
+	const gone, later = "2026-02-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z"
+	insert := insertMember("m1", h1)
+	set := func(pk, hlc string, values map[string]any) Change { return member(pk, hlc, devA, 1, values) }
+	name := func(value, hlc string) Change { return set("m1", hlc, map[string]any{"first_name": value}) }
+	number := set("m9", h2, map[string]any{"number": int64(7), "first_name": "Waits"})
+	for what, tc := range map[string]struct {
+		a, b []Change
+		want string
+	}{
+		"same value":                 {[]Change{insert, name("B", h2)}, []Change{insert, name("B", h2)}, ""},
+		"other value, same clock":    {[]Change{insert, name("B", h2)}, []Change{insert, name("C", h2)}, "members first_name"},
+		"other value, other clock":   {[]Change{insert, name("B", h2)}, []Change{insert, name("C", h3)}, ""},
+		"no row":                     {nil, []Change{insert}, ""},
+		"beside other rows":          {[]Change{insertMember("m2", h1), insert, name("B", h2)}, []Change{insert, name("C", h2)}, "members first_name"},
+		"erased on one side":         {[]Change{insert, purgeChange("m1", h3, devA, gone)}, []Change{insert, name("C", h2)}, ""},
+		"same erasure, other time":   {[]Change{insert, purgeChange("m1", h2, devA, gone)}, []Change{insert, purgeChange("m1", h2, devA, later)}, "members deleted_at"},
+		"waits, and is in the other": {[]Change{number}, []Change{insertMember("m9", h1), number}, ""},
+		"waits with another value": {[]Change{number}, []Change{insertMember("m9", h1),
+			set("m9", h2, map[string]any{"first_name": "Other"})}, "members first_name"},
+		"both wait": {[]Change{number}, []Change{set("m9", h2, map[string]any{"first_name": "Other"})}, "members first_name"},
+	} {
+		var side [2]*Holding
+		for i, changes := range [][]Change{tc.a, tc.b} {
+			h, err := NewHolding(ctx, db.ScopeMembersCore, stateWith(t, changes...), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			side[i] = h
+		}
+		for i := range side {
+			got := ""
+			if diff := side[i].Clashes(side[1-i]); diff != nil {
+				got = diff.Table + " " + diff.Column
+			}
+			if got != tc.want {
+				t.Errorf("%s: %q, want %q", what, got, tc.want)
+			}
+		}
+	}
+	// Times a device filled in itself.
+	sc := newStatusCase(t, nil)
+	own, err := NewHolding(ctx, db.ScopeInventory, sc.c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewHolding(ctx, db.ScopeInventory, sc.s0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := own.Clashes(other); diff != nil {
+		t.Errorf("local times: %v", diff)
+	}
+}
+
 // Times each device filled in itself differ and do not count. The same value with a clock
 // does.
 func TestHoldingLocalTimes(t *testing.T) {

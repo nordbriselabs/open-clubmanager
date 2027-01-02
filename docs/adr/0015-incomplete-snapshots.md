@@ -247,7 +247,8 @@ others, and going on after a refused candidate, for a scope with an entry.
   these is missing, it has to hold all the open one holds, and nothing more can be told. If it does
   not, it is completed first. If it is open and replaced, or known to lack the changes of a segment
   that is gone, what it lacks itself is no evidence, but the open one still has to explain what it
-  holds.
+  holds. If a segment between them is missing, nobody can tell that, but two values with the same
+  clock stay a contradiction.
 - **Snapshots that do not count:** those that fail a check of §15.1, those that are not checkable,
   and the base of a marked scope. One that names the `seq` of a floor with another hash is not
   compared either, as it is never S0, but it causes its own security warning
@@ -255,12 +256,20 @@ others, and going on after a refused candidate, for a scope with an entry.
   makes no snapshot "not checkable", so nobody can push one out by deleting. After a fork, or if
   void segments are known, that is so, and only the notice is left. Accepted, as in section 8.
 - **Searching on.** A candidate that could not be used is passed over, and so is an open and replaced
-  one that contradicts another. The one that is used then has to hold what they hold. Any other
-  contradiction ends the search, also one with a snapshot whose effects of void segments nobody
-  can prove. In a **rebuild**, until the rule on field clocks is built (section 4), only a base
-  that lacks nothing may follow one that could not be used or a replaced S0 that differs: before, the
-  rebuild stayed pending then, and the data stayed. The base a scope rests on is not compared with
-  the others in a rebuild.
+  one that contradicts another. Once one was passed over, the one that is used has to hold what all
+  valid snapshots it covers hold, also if it is complete itself. A replaced one that contradicts
+  another is not forgotten: only a base that **covers** it may start the scope, as only such a base
+  is compared with it. One that does not is passed over as well. If the search ends without a base,
+  the first of these contradictions is reported with its security warning, beside what else was
+  found. Otherwise a folder writer could hide it by spoiling a segment between the replaced one and
+  the newer one. So it is with a replaced S0 that differs from a base that cannot be used after that.
+  Any other contradiction ends the search, also one with a snapshot whose effects of void segments
+  nobody can prove.
+- **In a rebuild**, until the rule on field clocks is built (section 4), only a base that lacks
+  nothing may follow one that could not be used or a replaced S0 that differs: before, the rebuild
+  stayed pending then, and the data stayed. An open base the scope rests on is not compared with
+  the snapshots that cover it, and with those it covers only after another candidate was passed
+  over, and then it is not used in any case.
 - **Migrations.** All up to 72 were read for this. None changes a value of a synced table: they add
   tables, columns with a constant default or `NULL`, and local tables. So honest snapshots from
   before and after one hold the same values for the same clocks. A later one that changes values

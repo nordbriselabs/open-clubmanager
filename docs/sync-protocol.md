@@ -2867,16 +2867,24 @@ prevents duplicates whenever it can see them.
   - A snapshot that covers an open base has to follow from it by the segments between them, or
     if one of these is missing, to hold everything the base holds. If the covering one lacks
     something itself, it is completed first. One that is open and replaced, or known to lack the
-    changes of a segment that is gone, is no evidence for what the base holds beyond it.
+    changes of a segment that is gone, is no evidence for what the base holds beyond it. But what
+    it holds has to follow from the base, or if a segment between them is missing, at least no
+    value may differ that has the same clock in both. If a segment it lacks is there and only
+    cannot be read now, the scope waits as above.
   - Snapshots that fail a check, or cannot be checked as after a fork, do not count. One that
     names the `seq` of a floor with another hash causes its own warning.
   - In any other case the scope does not start, with the same security warning.
   - A candidate for a replacement, or for `kind: "streams"`, that cannot be used does not end the
-    search, and an open and replaced one that contradicts another is passed over. What follows
-    has to hold everything they hold. Any other contradiction ends the search.
+    search, and an open and replaced one that contradicts another is passed over. Any later
+    candidate, also a complete one, has to hold everything that each valid snapshot it covers
+    holds. It MUST NOT be used unless it covers every replaced one that was passed over for a
+    contradiction. Without such a base the first of these contradictions is reported with the
+    same security warning, whatever else is reported. Any other contradiction ends the search.
+  - If a base cannot be used after a replaced S0 that differs from it was passed over, that
+    difference is reported as a contradiction.
   - On a rebuild the device has data to lose. There only a candidate that lacks nothing may follow
-    one that could not be used, or a replaced S0 that differs. The base the scope rests on is
-    not compared in this way, as its state is in the database already.
+    one that could not be used, or a replaced S0 that differs. An open base the scope rests on
+    is not compared with the snapshots that cover it, as its state is in the database already.
 
   For **every** readable scope, each sync reports the file and the author of its base if that
   lacked changes that were added, and if it cannot rule out that changes are missing, as a
