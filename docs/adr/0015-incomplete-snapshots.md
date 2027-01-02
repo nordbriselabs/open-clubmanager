@@ -235,11 +235,42 @@ are, no snapshot that is known to lack changes is an S0, also if the device star
 - The warning about a contradiction names the open segments below either snapshot in the same way.
   It stays a security warning: whoever can delete files could hide a real contradiction otherwise.
 
+*(Built with the third part of #997:)* the rules for a replaced S0, for an open snapshot against the
+others, and going on after a refused candidate, for a scope with an entry.
+
+- **"Older" is not told by the clock.** An open snapshot has to hold what every valid snapshot holds
+  that it **covers**, whatever its HLC: an admin device that is behind may write one later that
+  covers less and holds a missing change. In the same way "later" means: covers the open one.
+- **A base for which a replaced S0 was passed over** is compared with the older ones also if it is
+  complete itself. So the word of the author of S0 alone never takes anything away.
+- **A later one** has to be what follows from the open one by the segments between them. If one of
+  these is missing, it has to hold all the open one holds, and nothing more can be told. If it does
+  not, it is completed first. If it is open and replaced, or known to lack the changes of a segment
+  that is gone, what it lacks itself is no evidence, but the open one still has to explain what it
+  holds.
+- **Snapshots that do not count:** those that fail a check of §15.1, those that are not checkable,
+  and the base of a marked scope. One that names the `seq` of a floor with another hash is not
+  compared either, as it is never S0, but it causes its own security warning
+  ([ADR 0005](0005-enrollment-checkpoint.md), section 6). In a club without a fork a missing file
+  makes no snapshot "not checkable", so nobody can push one out by deleting. After a fork, or if
+  void segments are known, that is so, and only the notice is left. Accepted, as in section 8.
+- **Searching on.** A candidate that could not be used is passed over, and so is an open and replaced
+  one that contradicts another. The one that is used then has to hold what they hold. Any other
+  contradiction ends the search, also one with a snapshot whose effects of void segments nobody
+  can prove. In a **rebuild**, until the rule on field clocks is built (section 4), only a base
+  that lacks nothing may follow one that could not be used or a replaced S0 that differs: before, the
+  rebuild stayed pending then, and the data stayed. The base a scope rests on is not compared with
+  the others in a rebuild.
+- **Migrations.** All up to 72 were read for this. None changes a value of a synced table: they add
+  tables, columns with a constant default or `NULL`, and local tables. So honest snapshots from
+  before and after one hold the same values for the same clocks. A later one that changes values
+  without a new clock would make them contradict each other. It has to solve that first.
+
 **Not built yet:**
 
-- the rules for a replaced S0 and for an open snapshot against older and later ones. Until then an
-  S0 that is open and differs counts as a contradiction, which starts nothing;
-- going on after a refused candidate;
+- in a search, preferring a candidate that is complete or can be completed to an older open one
+  (section 2);
+- a start or a rebuild without an entry (#998), and the comparison before an approval (#686);
 - the completed state in the proof after a fork (section 8): a snapshot of the lost branch that
   lacks a change stays refused, as a start or rebuild without an entry would load it without the
   change.
@@ -505,6 +536,14 @@ has no effect any more, and the same warning today hits honest devices.
 
 - **Join:** nothing extra where the comparison is made today and succeeds. Otherwise all covered
   segments are read once.
+- **Start from an open snapshot:** every other valid snapshot of the scope that covers it or is
+  covered by it is read, decrypted and built in memory once, one after another. Measured with #997
+  on a development machine, with the folder in memory and 5000 members: 2.6 s without an old
+  snapshot, 19 s with 20 and 34 s with 40, so about 0.8 s for each, and 39, 70 and 74 MiB more
+  heap. So the time grows with the number of old snapshots and the memory does not. This is paid
+  once, for the start. While a contradiction keeps the scope from starting, every sync pays it up to
+  the first snapshot that differs, as it did for the comparison before. Compaction (#341) bounds the
+  number.
 - **Approval and admin devices:** new. The newest snapshot of another device is replayed once,
   usually from the last one known to be complete.
 - **After the update:** each device reads the segments below its base once per scope for its
@@ -548,7 +587,8 @@ has no effect any more, and the same warning today hits honest devices.
 
 - From any **honest** snapshot, complete or not, a new or rebuilt device ends with every change
   whose segment can be reached in the folder (section 1), whatever the author does since.
-- Whether an honest snapshot is complete can be told without its author. The comparison between snapshots keeps its force and stops blaming the wrong device.
+- Whether an honest snapshot is complete can be told without its author. The comparison between
+  snapshots keeps its force and stops blaming the wrong device.
 - Devices that lack changes today are mended by the update, without a new invitation.
 - New code in sensitive places: start, rebuild, approval and the local record of verdicts with
   its migration. Each part gets the `security-reviewer`.
@@ -567,6 +607,10 @@ has no effect any more, and the same warning today hits honest devices.
   leaves no false conflict notice, and an own newer change stays. A base counts as lacking also if
   a later change hides the one it lacks, and after the removal that takes the later one away the
   earlier one is there, as long as its file is. Without the file the rebuild needs #998.
+- **Shown by tests with #997** (`opencompare_test.go`, `completeness_honest_test.go`): honest
+  snapshots do not contradict each other, with and without the segments between them. Among them are
+  those with waiting changes, purges, edits of a row another device erased, older schema versions,
+  and those around a restore, a removal and a fork of the access list.
 - **Still assumed, to be shown by tests:** findings 1 to 7.
 
 ### Changes to other documents

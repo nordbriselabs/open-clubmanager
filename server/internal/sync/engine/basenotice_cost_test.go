@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -156,6 +157,31 @@ func TestForeignFileAtTheBaseIsReadOnce(t *testing.T) {
 	}
 	putBack()
 	wantNotice(t, e.sync())
+}
+
+// The real file is found also if the other one had the same size and time: once the place was
+// empty, and when the file was read for another reason.
+func TestBaseBackAfterAForeignFile(t *testing.T) {
+	t.Parallel()
+	c, e, base := knownComplete(t)
+	c.removeW()
+	e.refresh()
+	files, err := c.mem.List(ctx, base)
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	remembered := map[string]string{e.text(`SELECT hash FROM sync_scopes WHERE scope = 'members.core'`): fmt.Sprintf("%d %s", files[0].Size, files[0].ModTime)}
+	defer e.eng.withKeys()()
+	e.eng.otherBases = maps.Clone(remembered)
+	putBack := c.remove(base)
+	if _, err := e.eng.baseNotices(ctx, e.club.Chain()); err != nil || len(e.eng.otherBases) != 0 {
+		t.Errorf("remembered %v although the place is empty, %v", e.eng.otherBases, err)
+	}
+	putBack()
+	e.eng.otherBases = remembered
+	if ok, err := e.eng.completeState(ctx, e.club.Chain(), core, e.frontiers(core)); err != nil || !ok {
+		t.Errorf("complete %v although the file was read, %v", ok, err)
+	}
 }
 
 // Nobody can push the reasons that point to a manipulation out of the list.

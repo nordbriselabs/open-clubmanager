@@ -20,11 +20,11 @@ func TestNoticeStaysUntilChecked(t *testing.T) {
 	for _, lacks := range []bool{true, false} {
 		mem, a, _, stale, good := corrected(t)
 		mustDelete(t, mem, a.initialSnapshot(core))
-		path := stale
+		path, other := stale, good // would contradict it while the file is missing
 		if !lacks {
-			mustDelete(t, mem, stale)
-			path = good
+			path, other = good, stale
 		}
+		mustDelete(t, mem, other)
 		c := a.pins(path)
 		putBack := removeAll(t, mem, a.dev.ID, 2, 2)
 		want := BaseNotice{Scope: core, Path: path, Author: a.dev.ID, Completed: lacks, MayLack: true,
@@ -71,30 +71,40 @@ func TestNoticeWithoutACheckpointEntry(t *testing.T) {
 // one, but names the missing file, and ends by itself once that is there.
 func TestContradictionNamesMissingFiles(t *testing.T) {
 	t.Parallel()
-	mem, a, _, stale, good := corrected(t)
+	mem, a, b, stale, corrected := corrected(t)
 	mustDelete(t, mem, a.initialSnapshot(core))
+	mustDelete(t, mem, corrected)
+	good := b.writeSnapshot(core, 1, nil).path
 	c := a.pins(good)
 	putBack := removeAll(t, mem, a.dev.ID, 2, 2)
 	for range 2 {
-		c.wantContradiction(c.sync(), good, stale, a, a, OpenSegment{Device: a.dev.ID, Seq: 2, Reason: OpenMissing})
+		c.wantContradiction(c.sync(), good, stale, b, a, OpenSegment{Device: a.dev.ID, Seq: 2, Reason: OpenMissing})
 	}
 	putBack()
 	c.wantComplete(c.sync(), good)
 }
 
-// Nobody can turn the warning about made-up values into a notice by deleting segments.
+// Nobody can turn the warning about made-up values into a notice by deleting segments, whether
+// or not the author of the older snapshot replaced it.
 func TestContradictionStaysWithMissingFiles(t *testing.T) {
 	t.Parallel()
-	mem, a, b, stale, _ := corrected(t)
-	mustDelete(t, mem, a.initialSnapshot(core))
-	forged := b.writeSnapshot(core, 1, rename("Bert", "Mallory"))
-	c := a.pins(forged.path)
-	for _, gone := range []struct{ first, last, open uint64 }{{3, 3, 3}, {2, 3, 3}, {1, 3, 3}, {1, 1, 1}, {1, 2, 2}} {
-		putBack := removeAll(t, mem, a.dev.ID, gone.first, gone.last)
-		c.restart()
-		c.exec(`DELETE FROM sync_snapshot_verdicts`)
-		c.wantContradiction(c.sync(), forged.path, stale, b, a, OpenSegment{Device: a.dev.ID, Seq: gone.open, Reason: OpenMissing})
-		putBack()
+	for _, replaced := range []bool{false, true} {
+		mem, a, b, stale, good := corrected(t)
+		mustDelete(t, mem, a.initialSnapshot(core))
+		older := good
+		if !replaced {
+			older = stale
+			mustDelete(t, mem, good)
+		}
+		forged := b.writeSnapshot(core, 1, rename("Bert", "Mallory"))
+		c := a.pins(forged.path)
+		for _, gone := range []struct{ first, last, open uint64 }{{3, 3, 3}, {2, 3, 3}, {1, 3, 3}, {1, 1, 1}, {1, 2, 2}} {
+			putBack := removeAll(t, mem, a.dev.ID, gone.first, gone.last)
+			c.restart()
+			c.exec(`DELETE FROM sync_snapshot_verdicts`)
+			c.wantContradiction(c.sync(), forged.path, older, b, a, OpenSegment{Device: a.dev.ID, Seq: gone.open, Reason: OpenMissing})
+			putBack()
+		}
 	}
 }
 

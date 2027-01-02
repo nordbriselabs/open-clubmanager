@@ -56,7 +56,7 @@ func (n *node) honest(s db.Scope) string {
 
 // wantHonest lets each author write a snapshot of every scope and checks it on all of
 // them, without what they know of earlier ones. It must be complete, and there must be
-// one of members.core by each.
+// one of members.core by each. None contradicts another one in the folder.
 func wantHonest(t *testing.T, authors ...*node) {
 	t.Helper()
 	for _, author := range authors {
@@ -72,6 +72,9 @@ func wantHonest(t *testing.T, authors ...*node) {
 				wantComplete(t, n, path)
 			}
 		}
+	}
+	for _, n := range authors {
+		n.wantNoContradiction(core)
 	}
 }
 

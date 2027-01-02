@@ -119,7 +119,8 @@ type Contradiction struct {
 	// Path and Author are those of the snapshot that was refused.
 	Path   string
 	Author string
-	// BasePath and BaseAuthor are those of the older one it was compared with.
+	// BasePath and BaseAuthor are those of the one it was compared with. That one is older, or
+	// covers the refused one (compareOpen).
 	BasePath   string
 	BaseAuthor string
 	// Open lists the segments below either of them that could not be checked. Without them
@@ -159,7 +160,7 @@ func (e *Engine) baseNotices(ctx context.Context, chain []*acl.Version) ([]BaseN
 			return nil, err
 		}
 		if !st.done || st.gap {
-			complete, err := e.baseComplete(ctx, chain, s, n.Path, hash, known)
+			complete, err := e.baseComplete(ctx, chain, s, n.Path, hash, known, nil)
 			if err != nil {
 				return nil, err
 			}

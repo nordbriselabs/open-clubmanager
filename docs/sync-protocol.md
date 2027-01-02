@@ -2855,6 +2855,28 @@ prevents duplicates whenever it can see them.
     waits as well: without the comparison it might start from made-up values.
   - In a proof (above), S0 is compared as its file is. So one that is known to lack changes
     is none, also if it is the base of the device itself.
+  - An S0 that is open and differs is *replaced* if its author wrote a newer valid snapshot
+    that covers it. It is passed over then, and the next one is taken. Otherwise it is a
+    contradiction as above.
+  - A base that is open MUST hold everything that **each** valid snapshot it covers holds, also
+    a replaced one, whatever its HLC, and also if segments between them are missing: every row,
+    field and waiting change, with the same or a newer clock. Two values with the same clock
+    are a contradiction. Times a device filled in itself (`created_at` without a clock) and
+    what a purge in the base absorbs do not count. So it is for any base for which a
+    replaced snapshot was passed over.
+  - A snapshot that covers an open base has to follow from it by the segments between them, or
+    if one of these is missing, to hold everything the base holds. If the covering one lacks
+    something itself, it is completed first. One that is open and replaced, or known to lack the
+    changes of a segment that is gone, is no evidence for what the base holds beyond it.
+  - Snapshots that fail a check, or cannot be checked as after a fork, do not count. One that
+    names the `seq` of a floor with another hash causes its own warning.
+  - In any other case the scope does not start, with the same security warning.
+  - A candidate for a replacement, or for `kind: "streams"`, that cannot be used does not end the
+    search, and an open and replaced one that contradicts another is passed over. What follows
+    has to hold everything they hold. Any other contradiction ends the search.
+  - On a rebuild the device has data to lose. There only a candidate that lacks nothing may follow
+    one that could not be used, or a replaced S0 that differs. The base the scope rests on is
+    not compared in this way, as its state is in the database already.
 
   For **every** readable scope, each sync reports the file and the author of its base if that
   lacked changes that were added, and if it cannot rule out that changes are missing, as a
@@ -2872,13 +2894,12 @@ prevents duplicates whenever it can see them.
   missing ends by itself once everything could be checked.
 
   **Limits.** If a segment below S0 is missing, S0 may lack something that the base holds.
-  Then the scope does not start, also if the author of S0 wrote a newer one. The other way
-  round, the device does not compare a base it could not check in full with the older and
-  the later snapshots, and only reports it.
-  **Not built yet:** both of that, and to go on with the next candidate after a refused
-  replacement (rest of #997); a start or a rebuild without an entry, and the completed state
-  in the proof a snapshot needs after a fork ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md),
-  section 4) (#998);
+  Then the scope does not start unless the author of S0 wrote a newer one. If that author
+  made something up in the newer one, and a segment below the older one is missing, only the
+  notice is left. With nothing to compare an open base with, it is only reported.
+  **Not built yet:** a start or a rebuild without an entry, to prefer a complete candidate to an
+  older open one, and the completed state in the proof a snapshot needs after a fork
+  ([ADR 0010](adr/0010-own-stream-after-lost-acl-branch.md), section 4) (#998);
   the use for approvals (#686). The app does not show the notices (#999).
 - **Purge marks of an adopted snapshot.** A device that adopts a snapshot
   without replaying the history it covers (joining, rebuilding after a
