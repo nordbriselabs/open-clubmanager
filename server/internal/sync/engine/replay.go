@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -67,6 +68,10 @@ type ReplayResult struct {
 	// complete, with ReplayEqual: S0 is complete and C follows from it, so C lacks nothing
 	// either (ADR 0015, section 1, "Shorter way").
 	complete bool
+	// passed names the first S0 that differs and was passed over, as its author replaced it
+	// (replayFrom), or is nil. It is also set with an error, also if only that kept S0 from
+	// being passed over.
+	passed *Contradiction
 	// voids are the verified void segments the replay passed over.
 	voids []*checked
 	// differs, with ReplayVoidUnproven: a replay yielded another state than C,
@@ -128,32 +133,48 @@ func (e *Engine) compareReplayFrom(ctx context.Context, chain []*acl.Version, s 
 	}
 	proof, err := e.replayFrom(ctx, chain, s, c, older, floors, true)
 	if err != nil {
-		return ReplayResult{FloorConflicts: res.FloorConflicts}, err
+		return ReplayResult{FloorConflicts: res.FloorConflicts, passed: cmp.Or(res.passed, proof.passed)}, err
 	}
 	proof.FloorConflicts = res.FloorConflicts
+	proof.passed = cmp.Or(res.passed, proof.passed)
 	switch proof.Verdict {
 	case ReplayEqual, ReplayDifferent, ReplaySegmentInvalid:
 		return proof, nil
 	}
 	return ReplayResult{Verdict: ReplayVoidUnproven, FloorConflicts: res.FloorConflicts, voids: res.voids,
-		differs: res.Verdict == ReplayDifferent || proof.differs}, nil
+		differs: res.Verdict == ReplayDifferent || proof.differs, passed: proof.passed}, nil
 }
 
 // replayFrom makes one replay for compareReplayFrom. With proof set, only a
 // snapshot that provably covers no void segment is taken as S0, or without one
 // the snapshot this device itself started from (replayFromOwnBase).
+//
+// With older, an S0 that is open, differs and was replaced by its author (replaced) is passed
+// over, and the next one is taken. The result then says so (passed), and c has to hold
+// everything S0 holds (compareOpen).
 func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool) (ReplayResult, error) {
-	files, err := e.listSegments(ctx)
+	over := map[string]bool{}
+	var first *Contradiction
+	for {
+		res, err := e.replayOnce(ctx, chain, s, c, older, floors, proof, over)
+		ended := err != nil || res.passed == nil
+		first = cmp.Or(first, res.passed)
+		if ended {
+			res.passed = first
+			return res, err
+		}
+		over[res.Base] = true
+	}
+}
+
+// replayOnce makes the replay of replayFrom with the oldest S0 that is not in over. It sets
+// passed if that one has to be added to over and the replay repeated.
+func (e *Engine) replayOnce(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, older bool, floors map[string]checkpoint.Floor, proof bool, over map[string]bool) (ReplayResult, error) {
+	segs, err := e.scopeSegments(ctx, s)
 	if err != nil {
 		return ReplayResult{}, err
 	}
-	segs := map[string]map[uint64]string{}
-	for d, byScope := range files {
-		if len(byScope[s]) > 0 {
-			segs[d] = byScope[s]
-		}
-	}
-	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors, proof)
+	s0, conflicts, err := e.replayBase(ctx, chain, s, c, segs, older, floors, proof, over)
 	failed := ReplayResult{FloorConflicts: conflicts} // with an error
 	if err != nil {
 		return failed, err
@@ -202,56 +223,16 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 			return res, nil
 		}
 	}
-	var changes []replica.Change
-	for _, d := range slices.Sorted(maps.Keys(c.hdr.Streams)) {
-		to := c.hdr.Streams[d]
-		from := s0.hdr.Streams[d]
-		prev := frontierHash(from)
-		for seq := from.Seq + 1; seq <= to.Seq; seq++ {
-			res.Device, res.Seq = d, seq
-			path, ok := segs[d][seq]
-			if !ok {
-				res.Verdict = ReplaySegmentMissing
-				return res, nil
-			}
-			raw, err := e.get(ctx, path)
-			if errors.Is(err, transport.ErrNotExist) {
-				res.Verdict = ReplaySegmentMissing
-				return res, nil
-			}
-			if err != nil {
-				return failed, err
-			}
-			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
-			if err != nil {
-				return failed, err
-			}
-			// A void segment is passed over; it has no ops. No honest frontier
-			// names one.
-			if chk.verdict != accept && (chk.verdict != void || seq == to.Seq) {
-				if chk.verdict == reject || chk.verdict == fatal {
-					e.noteFind(d, s, seq, findInvalid)
-				}
-				res.Verdict = ReplaySegmentInvalid
-				return res, nil
-			}
-			if chk.verdict == void {
-				res.voids = append(res.voids, chk)
-			}
-			for _, o := range chk.ops {
-				changes = append(changes, replica.FromOp(o, chk.clockEpoch, d))
-			}
-			prev = chk.hash
-		}
-		// Also with no segment between them: S0 and C at the same position
-		// of a stream must name the same segment there.
-		if to.Seq > 0 && prev != frontierHash(to) {
-			res.Device, res.Seq = d, to.Seq
-			res.Verdict = ReplaySegmentInvalid
-			return res, nil
-		}
+	between, err := e.segmentsBetween(ctx, chain, s, segs, s0.hdr.Streams, c.hdr.Streams)
+	if err != nil {
+		return failed, err
 	}
-	res.Device, res.Seq = "", 0
+	res.voids = between.voids
+	if between.stop != ReplayEqual {
+		res.Verdict, res.Device, res.Seq = between.stop, between.device, between.seq
+		return res, nil
+	}
+	changes := between.changes
 	base, follows := s0.state, true
 	if older {
 		// If S0 is complete and c is what follows from it, c is complete as well. Otherwise
@@ -290,6 +271,22 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		if older {
 			res.Open, res.OpenMore = openSegments(slices.Concat(start.found.waits, c.completion.found.waits)...)
 		}
+		if older && !own && !start.found.final() {
+			// S0 may lack something itself. If its author replaced it, the next one is taken,
+			// and c is compared with S0 in another way (compareOpen).
+			differs := &Contradiction{BasePath: res.Base, BaseAuthor: res.BaseAuthor, Open: res.Open, OpenMore: res.OpenMore}
+			// The difference is there also if nobody can read now who replaced S0.
+			failed.passed = differs
+			files, err := e.snapshotFiles(ctx, s)
+			if err != nil {
+				return failed, err
+			}
+			if over, err := e.replaced(ctx, chain, s, s0, files, floors); err != nil {
+				return failed, err
+			} else if over {
+				res.passed = differs
+			}
+		}
 		return res, nil
 	}
 	res.Verdict = ReplayEqual
@@ -299,6 +296,70 @@ func (e *Engine) replayFrom(ctx context.Context, chain []*acl.Version, s db.Scop
 		}
 	}
 	return res, nil
+}
+
+// betweenSegments is the result of segmentsBetween.
+type betweenSegments struct {
+	// stop is ReplayEqual if every segment was read and judged. Otherwise it is
+	// ReplaySegmentMissing or ReplaySegmentInvalid, for the segment seq of device.
+	stop   ReplayVerdict
+	device string
+	seq    uint64
+	// changes are those of the segments that count, and voids the void ones passed over.
+	changes []replica.Change
+	voids   []*checked
+}
+
+// segmentsBetween reads and verifies the segments after the frontiers from up to the
+// frontiers to, which cover them. segs are the segment files of scope s.
+func (e *Engine) segmentsBetween(ctx context.Context, chain []*acl.Version, s db.Scope, segs map[string]map[uint64]string, from, to map[string]segment.Frontier) (betweenSegments, error) {
+	out := betweenSegments{stop: ReplayEqual}
+	stop := func(why ReplayVerdict, device string, seq uint64) (betweenSegments, error) {
+		out.stop, out.device, out.seq = why, device, seq
+		return out, nil
+	}
+	for _, d := range slices.Sorted(maps.Keys(to)) {
+		last := to[d]
+		prev := frontierHash(from[d])
+		for seq := from[d].Seq + 1; seq <= last.Seq; seq++ {
+			path, ok := segs[d][seq]
+			if !ok {
+				return stop(ReplaySegmentMissing, d, seq)
+			}
+			raw, err := e.get(ctx, path)
+			if errors.Is(err, transport.ErrNotExist) {
+				return stop(ReplaySegmentMissing, d, seq)
+			}
+			if err != nil {
+				return out, err
+			}
+			chk, err := e.verify(ctx, chain, d, s, seq, prev, raw)
+			if err != nil {
+				return out, err
+			}
+			// A void segment is passed over; it has no ops. No honest frontier
+			// names one.
+			if chk.verdict != accept && (chk.verdict != void || seq == last.Seq) {
+				if chk.verdict == reject || chk.verdict == fatal {
+					e.noteFind(d, s, seq, findInvalid)
+				}
+				return stop(ReplaySegmentInvalid, d, seq)
+			}
+			if chk.verdict == void {
+				out.voids = append(out.voids, chk)
+			}
+			for _, o := range chk.ops {
+				out.changes = append(out.changes, replica.FromOp(o, chk.clockEpoch, d))
+			}
+			prev = chk.hash
+		}
+		// Also with no segment between them: two snapshots at the same position of a
+		// stream must name the same segment there.
+		if last.Seq > 0 && prev != frontierHash(last) {
+			return stop(ReplaySegmentInvalid, d, last.Seq)
+		}
+	}
+	return out, nil
 }
 
 // allLeadToCutoff reports whether the position of every removed device in hdr is known to
@@ -335,8 +396,8 @@ func (e *Engine) allLeadToCutoff(ctx context.Context, head *acl.Version, s db.Sc
 // completion says so: replayFrom then has no result. Without older, where S0 is compared as
 // its file is, none that is known to lack changes is taken (knownLacking).
 // The base of a marked scope is never S0: a replay from it says nothing for or against c
-// (ADR 0014, section 5).
-func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool) (*base, []FloorConflict, error) {
+// (ADR 0014, section 5). Nor is one in over.
+func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scope, c *base, segs map[string]map[uint64]string, older bool, floors map[string]checkpoint.Floor, proof bool, over map[string]bool) (*base, []FloorConflict, error) {
 	cands, err := e.snapshotFiles(ctx, s)
 	if err != nil {
 		return nil, nil, err
@@ -347,7 +408,7 @@ func (e *Engine) replayBase(ctx context.Context, chain []*acl.Version, s db.Scop
 	}
 	var conflicts []FloorConflict
 	for _, cand := range cands {
-		if cand.path == c.path || (older && cand.en.HLC >= c.hdr.HLC) {
+		if cand.path == c.path || over[cand.path] || (older && cand.en.HLC >= c.hdr.HLC) {
 			continue
 		}
 		raw, err := e.get(ctx, cand.path)

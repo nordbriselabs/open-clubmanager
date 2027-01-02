@@ -89,6 +89,12 @@ func (n *node) sealSnapshotFor(s db.Scope, aclVersion uint64, hlc string, mutate
 // sealSnapshotEpoch is sealSnapshotFor naming the epoch epoch, with its key.
 func (n *node) sealSnapshotEpoch(s db.Scope, epoch, aclVersion uint64, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
 	n.t.Helper()
+	return n.sealSnapshotAs(s, segment.SchemaVersion, epoch, aclVersion, hlc, mutate, streams)
+}
+
+// sealSnapshotAs is sealSnapshotEpoch naming the schema version schema.
+func (n *node) sealSnapshotAs(s db.Scope, schema int, epoch, aclVersion uint64, hlc string, mutate func(*replica.Snapshot), streams map[string]segment.Frontier) (string, []byte) {
+	n.t.Helper()
 	tx, err := n.conn.BeginTx(ctx, nil)
 	if err != nil {
 		n.t.Fatal(err)
@@ -112,7 +118,7 @@ func (n *node) sealSnapshotEpoch(s db.Scope, epoch, aclVersion uint64, hlc strin
 	nonce, _ := segment.NewNonce()
 	hdr := segment.SnapshotHeader{
 		Type: segment.SnapshotType, ClubID: n.club.Genesis().ClubID, DeviceID: n.dev.ID, Scope: s,
-		Streams: streams, Epoch: epoch, ACLVersion: aclVersion, Schema: segment.SchemaVersion,
+		Streams: streams, Epoch: epoch, ACLVersion: aclVersion, Schema: schema,
 		Nonce: nonce, HLC: hlc,
 	}
 	data, err := segment.Seal(hdr, nonce, plain, key, n.dev.Sign)

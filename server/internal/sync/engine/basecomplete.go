@@ -137,18 +137,20 @@ func (e *Engine) completeState(ctx context.Context, chain []*acl.Version, s db.S
 	}
 	// What is stored from this lasts, so the file of the base has to be there, unlike for a
 	// notice.
-	if h, err := e.baseHeader(ctx, path, hash); err != nil || h == nil {
+	h, err := e.baseHeader(ctx, path, hash)
+	if err != nil || h == nil {
 		return false, err
 	}
-	return e.baseComplete(ctx, chain, s, path, hash, known)
+	return e.baseComplete(ctx, chain, s, path, hash, known, h)
 }
 
 // baseComplete reports whether the base of scope s with path and hash, about which known is
 // stored, is known to be complete. Its file is read only if a device was removed since that
 // was found, and then the answer is no while the file, or one on the way to the cutoff, is
 // missing. A yes is stored under the newest version of chain. A no is kept in memory until
-// the file it waits for is there, as every sync asks (baseNotices).
-func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Scope, path, hash string, known *completeness) (bool, error) {
+// the file it waits for is there, as every sync asks (baseNotices). h is the header of the
+// base if the caller has just read it, or nil.
+func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Scope, path, hash string, known *completeness, h *segment.SnapshotHeader) (bool, error) {
 	if known == nil || known.verdict != snapComplete {
 		return false, nil
 	}
@@ -163,33 +165,40 @@ func (e *Engine) baseComplete(ctx context.Context, chain []*acl.Version, s db.Sc
 		}
 		delete(e.baseWaits, key)
 	}
-	// Another file at the place of the base is not read again until its size or time changes,
-	// as in fileArrived.
-	files, err := e.list(ctx, path)
-	if err != nil {
-		return false, ctx.Err()
-	}
-	stamp := ""
-	for _, f := range files {
-		if f.Path == path {
-			stamp = fmt.Sprintf("%d %s", f.Size, f.ModTime)
-		}
-	}
-	if stamp == "" || e.otherBases[hash] == stamp {
-		return false, nil
-	}
-	raw, err := e.get(ctx, path)
-	if err != nil {
-		return false, ctx.Err()
-	}
-	h := headerOf(raw, hash)
 	if h == nil {
-		if e.otherBases == nil {
-			e.otherBases = map[string]string{}
+		// Another file at the place of the base is not read again until its size or time
+		// changes, as in fileArrived.
+		files, err := e.list(ctx, path)
+		if err != nil {
+			return false, ctx.Err()
 		}
-		e.otherBases[hash] = stamp
-		return false, nil
+		stamp := ""
+		for _, f := range files {
+			if f.Path == path {
+				stamp = fmt.Sprintf("%d %s", f.Size, f.ModTime)
+			}
+		}
+		if stamp == "" {
+			// The next file there may be the real one, also with the same size and time.
+			delete(e.otherBases, hash)
+			return false, nil
+		}
+		if e.otherBases[hash] == stamp {
+			return false, nil
+		}
+		raw, err := e.get(ctx, path)
+		if err != nil {
+			return false, ctx.Err()
+		}
+		if h = headerOf(raw, hash); h == nil {
+			if e.otherBases == nil {
+				e.otherBases = map[string]string{}
+			}
+			e.otherBases[hash] = stamp
+			return false, nil
+		}
 	}
+	delete(e.otherBases, hash)
 	stands, wait, err := e.stillCounts(ctx, chain, s, h, known)
 	if err != nil {
 		return false, err

@@ -81,9 +81,6 @@ func CompareReplay(ctx context.Context, scope db.Scope, c, base *Snapshot, chang
 // the pending changes until none can be applied any more, and returns the
 // resulting state of scope. The database is closed before it returns.
 func buildScratch(ctx context.Context, scope db.Scope, snap *Snapshot, changes []Change) (st *Snapshot, err error) {
-	if snap == nil {
-		return nil, errors.New("no snapshot")
-	}
 	conn, err := openScratch(ctx)
 	if err != nil {
 		return nil, err
@@ -98,6 +95,14 @@ func buildScratch(ctx context.Context, scope db.Scope, snap *Snapshot, changes [
 		return nil, err
 	}
 	defer tx.Rollback()
+	return stateOf(ctx, tx, scope, snap, changes)
+}
+
+// stateOf returns the state buildScratch describes. tx is one of an empty scratch database.
+func stateOf(ctx context.Context, tx *sql.Tx, scope db.Scope, snap *Snapshot, changes []Change) (*Snapshot, error) {
+	if snap == nil {
+		return nil, errors.New("no snapshot")
+	}
 	a := NewApplier(ctx, tx)
 	a.ignoreRefs = true
 	if err := a.Load(scope, snap); err != nil {
@@ -117,7 +122,8 @@ func buildScratch(ctx context.Context, scope db.Scope, snap *Snapshot, changes [
 	if _, err := a.RetryPending([]db.Scope{scope}); err != nil {
 		return nil, err
 	}
-	if st, err = ReadState(ctx, tx, scope); err != nil {
+	st, err := ReadState(ctx, tx, scope)
+	if err != nil {
 		return nil, err
 	}
 	return st, dropLocalValues(ctx, tx, st)

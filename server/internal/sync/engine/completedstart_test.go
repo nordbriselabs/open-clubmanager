@@ -156,11 +156,12 @@ func TestStartFromTheSnapshotOfAFollower(t *testing.T) {
 }
 
 // A covered segment is missing. The device adds what it can read, and says what it could
-// not check. Without an older snapshot nothing contradicts that.
+// not check. Without another snapshot nothing contradicts that.
 func TestStartFromAnIncompleteSnapshotWithAGap(t *testing.T) {
 	t.Parallel()
-	mem, a, _, stale, _ := corrected(t)
+	mem, a, _, stale, good := corrected(t)
 	mustDelete(t, mem, a.initialSnapshot(core))
+	mustDelete(t, mem, good)
 	c := a.pins(stale)
 	putBack := removeAll(t, mem, a.dev.ID, 2, 2)
 	rep := c.sync()

@@ -47,6 +47,10 @@ func overVoid(t *testing.T, pinned, older bool, mutate func(*replica.Snapshot)) 
 	c.write("vc")
 	c.r.sync()
 	fr := c.r.frontiers(core)
+	// The one r wrote on its own would contradict from while segment 2 is missing.
+	for _, honest := range c.r.snapshotsBy(core, c.r.dev.ID) {
+		c.remove(honest)
+	}
 	from, _ = c.r.sealSnapshot(core, "0000019a1b2c-0100", mutate, fr)
 	putBack := c.remove(c.path(2))
 	if older {
